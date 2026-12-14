@@ -112,7 +112,9 @@ try {
     assert.match(prompt, /GM-only/);
     assert.match(prompt, /prepared explanation of Visitors/);
     assert.match(prompt, /one or two short sentences/);
-    assert.match(prompt, /one short visible gesture/);
+    assert.match(prompt, /Professor Mari as the woman who helped the player found the village/);
+    assert.match(prompt, /how Mari reacts to this particular place/);
+    assert(messages.some(({ content }) => content.includes('"arrival":"one local detail narrated before she speaks"')));
     assert.match(prompt, /Villages context: Professor Mari/);
     assert.doesNotMatch(prompt, /wondering why I['’]m here/i);
     assert(messages.some(({ content }) => content.includes('{"greeting":') && content.includes('"farewell":')));
@@ -139,10 +141,14 @@ try {
   scene = (await request("/rooms/greet", { sessionId: scene.id })).session;
   assert.equal(scene.status, "active");
   assert.equal((await request("/rooms/greet", { sessionId: scene.id })).session.id, scene.id);
-  assert(scene.lines[0].content.includes("Juniper Crossing"));
-  assert.equal(scene.lines[0].speakerId, "__professor_mari__");
-  assert.equal(scene.lines[1].id, `${scene.id}-visitors-1`);
-  assert.equal(scene.lines[1].content, "Me too!");
+  const introduction = scene.lines[0].content;
+  assert.equal(scene.lines[0].kind, "narration");
+  assert.match(introduction, /Professor Mari.*helped you found the village/);
+  assert.match(introduction, /blonde curls.*hoodie/i);
+  assert(scene.lines[1].content.includes("Juniper Crossing"));
+  assert.equal(scene.lines[1].speakerId, "__professor_mari__");
+  assert.equal(scene.lines[2].id, `${scene.id}-visitors-1`);
+  assert.equal(scene.lines[2].content, "Me too!");
   assert.equal(
     scene.lines
       .map((line: any) => line.content)
@@ -276,7 +282,7 @@ try {
     await replayComplete(messages);
     return {
       content: JSON.stringify({
-        arrival: "Mari pauses by the gate.",
+        arrival: "She pushes her glasses up her nose and grins at the gate.",
         greeting: "A fresh hello.",
         farewell: "A fresh farewell. I'll be here another day.",
       }),
@@ -285,8 +291,15 @@ try {
     };
   };
   const replay = (await request("/rooms/greet", { sessionId: replayId })).session;
-  assert.equal(replay.lines[0].content, "Mari pauses by the gate.");
-  assert.equal(replay.lines[1].content, "A fresh hello.");
+  assert.equal(replay.lines[0].content, introduction);
+  assert.equal(replay.lines[1].content, "She pushes her glasses up her nose and grins at the gate.");
+  assert(replay.lines[0].readingBeat);
+  assert.equal(
+    replay.lines[0].readingBeat,
+    replay.lines[1].readingBeat,
+    "The introduction and the gesture share a page when they fit",
+  );
+  assert.equal(replay.lines[2].content, "A fresh hello.");
   assert(new Set(replay.lines.flatMap((line: any) => line.staging?.map((cue: any) => cue.expression) ?? [])).size >= 6);
   assert.deepEqual(
     fixtureVillageState(server.records.get("villages-village").data, server.records).episodes.records.find(
@@ -352,7 +365,9 @@ try {
   assert.equal(server.records.get("villages-village").data.visitorIntroduction.completedAt, "");
   scene = (await request("/rooms/continue", { sessionId: scene.id })).session;
   assert.equal(scene.status, "active");
-  assert.equal(scene.lines[0].id, `${scene.id}-visitors-0`);
+  assert.equal(scene.lines[0].kind, "narration");
+  assert.match(scene.lines[0].content, /Professor Mari.*helped you found the village/);
+  assert.equal(scene.lines[1].id, `${scene.id}-visitors-0`);
   assert.equal(server.calls(), 1, "Explicit fallback does not buy a replacement greeting");
   await closeIntroduction(scene);
   assert(server.records.get("villages-village").data.visitorIntroduction.completedAt);
@@ -410,7 +425,7 @@ for (const advanceDays of [0, 60]) {
             ? { greeting: "Juniper Crossing! Good to see the garden." }
             : {
                 scene: [
-                  { kind: "visible", text: "Mari brushes the dew off her glasses." },
+                  { kind: "visible", text: "She brushes the dew off her glasses." },
                   {
                     kind: "speech",
                     who: "__professor_mari__",
@@ -427,11 +442,13 @@ for (const advanceDays of [0, 60]) {
     };
     const greeted = (await request("/rooms/greet", { sessionId: entered.id })).session;
     assert.equal(greeted.status, "active");
-    assert.equal(greeted.lines[advanceDays ? 1 : 3].id, entered.id + "-visitors-0");
+    assert.equal(greeted.lines[advanceDays ? 2 : 4].id, entered.id + "-visitors-0");
+    assert.match(greeted.lines[0].content, /Professor Mari.*helped you found the village/);
     if (!advanceDays) {
-      assert.equal(greeted.lines[2].content, "Hi, Player.");
+      assert.equal(greeted.lines[1].content, "She brushes the dew off her glasses.");
+      assert.equal(greeted.lines[3].content, "Hi, Player.");
       assert(
-        greeted.lines[1].staging.some(
+        greeted.lines[2].staging.some(
           (cue: any) => cue.characterId === "__professor_mari__" && cue.expression && cue.look?.target === "player",
         ),
       );

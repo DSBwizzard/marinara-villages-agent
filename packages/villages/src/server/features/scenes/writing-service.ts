@@ -1122,14 +1122,15 @@ export function createSceneWriting({
         ? buildVenueSceneBlocks({
             direction: blocksFor([
               "GM of Villages. Write Professor Mari’s two spoken parts in her playful, warmly sarcastic voice. Her character and the world are reference material. Keep GM-only information private.",
-              "Mari helped found this Village. Give her one quick personal hello about something she sees here. Stop there. The game supplies the transition and her prepared explanation of Visitors.",
+              "The narrator has already introduced Professor Mari as the woman who helped the player found the village and described her curls and hoodie. Continue that paragraph in arrival with one sentence showing how Mari reacts to this particular place.",
+              "Give her one quick personal hello in her own voice. Stop there. The game supplies the transition and her prepared explanation of Visitors.",
               "After the tutorial, give her one warm goodbye inviting the player to find her for a chat during her day in the Village. Leave the player’s response and Mari’s departure to the game. Never infer absence or events from elapsed time.",
               venueWritingDirection(village.narrationStyle, player.name, "compact"),
             ]),
             identity: blocksFor([...profiles, ...visitorStatus]),
             authoredInstructions,
             format: blocksFor([
-              'Return JSON {"greeting":"one quick hello","farewell":"one quick goodbye"}. Speech only. Each is one short conversational beat, one or two short sentences, about 15–25 words each. Optional "arrival" is one short visible gesture. No preamble, tutorial or extra paragraphs.',
+              'Return JSON {"greeting":"one quick hello","farewell":"one quick goodbye","arrival":"one local detail narrated before she speaks"}. Greeting and farewell are speech only. Give each one or two short sentences, about 15–25 words each. No preamble, tutorial or extra paragraphs.',
             ]),
             frame: blocksFor([
               JSON.stringify({
