@@ -153,12 +153,17 @@ export function narrationSceneNotices(
     );
     result("venue", updated ? (action.target ? "Room entry updated" : "Room entry added") : "No Room change saved");
   } else if (turn?.narration?.readset.focusedDecision?.offered) {
-    result("venue", turn.accessRequest ? "Permission awaits confirmation if still available." : "No travel yet.");
+    result(
+      "venue",
+      turn.accessRequest
+        ? "Permission awaits confirmation if still available."
+        : "Trip offered. Confirm to go together.",
+    );
   } else if (turn?.accessRequest && !episode.commandReceipts.some((r) => r.kind === "access")) {
     result("venue", "No new permission saved");
   } else if (turn?.moveWithZoneId) {
     const moved = episode.commandReceipts.some((r) => r.movement?.actorId === "player");
-    result("venue", moved ? "Moved together" : "No move saved");
+    result("venue", moved ? "Moved together" : "No offer to go together right now.");
   }
   for (const view of views) {
     const { version } = view;

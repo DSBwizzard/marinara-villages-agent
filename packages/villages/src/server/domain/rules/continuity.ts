@@ -86,6 +86,30 @@ function latestRelationshipVersions(collection: ContinuityCollection, field: "re
   return latest;
 }
 
+// A correction can change warmth without spending any of the day's loss allowance.
+// Include hidden versions in the arithmetic, never as sources for a memory.
+export function relationshipLosses(collection: ContinuityCollection) {
+  const owners = new Map(collection.records.map((record) => [record.id, record.owner]));
+  const losses = new Set<string>();
+  const totals = new Map<string, number>();
+  const entries = collection.versions.flatMap((v) => {
+    const owner = owners.get(v.rootId);
+    return owner && v.about[0] && v.relationshipDay && v.relationshipScore !== undefined
+      ? [{ id: v.id, revision: v.createdRevision, day: v.relationshipDay, pair: relationshipKey(owner, v.about[0]) }]
+      : [];
+  });
+  for (const [pair, baseline] of Object.entries(collection.relationshipBaselines ?? {}))
+    if (baseline.relationshipDay)
+      entries.push({ id: "", revision: baseline.createdRevision, day: baseline.relationshipDay, pair });
+  for (const { id, day, pair } of entries.sort((a, b) => a.revision - b.revision)) {
+    const key = pair + day.date;
+    const total = day.lost + day.breach;
+    if (id && total > (totals.get(key) ?? 0)) losses.add(id);
+    totals.set(key, total);
+  }
+  return losses;
+}
+
 export const latestRelationshipScores = (collection: ContinuityCollection) =>
   latestRelationshipVersions(collection, "relationshipScore");
 export const latestRomanticInterests = (collection: ContinuityCollection) =>

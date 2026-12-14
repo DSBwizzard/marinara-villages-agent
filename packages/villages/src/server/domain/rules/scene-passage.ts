@@ -13,7 +13,7 @@ export type ScenePassage = {
   privateGuidance?: true;
   /** Only new requests reserve a complete caption line for public words. */
   publicLines?: true;
-  contributions?: { words: number; attempt: boolean };
+  contributions?: { words: number; attempt: boolean; linked?: true };
 };
 
 export function captureScenePassage(
@@ -146,7 +146,10 @@ export function readScenePassage(
   const body = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
   const captions =
     !scope.privateGuidance && (scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
-  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|[ \t]*action(?:[ \t]+[^\]\s]+)?[ \t]*)\]:)/u);
+  const linked =
+    allowReaction && scope.kind === "room" && scope.contributions?.linked && !scope.privateGuidance && body === prose;
+  const inline: z.infer<typeof reaction>[] = [];
+  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|[ \t]*action\b[^\]\r\n]*)\]:)/u);
   const segments: {
     kind: "dialogue" | "narration";
     text: string;
@@ -158,7 +161,10 @@ export function readScenePassage(
   for (const [index, paragraph] of paragraphs.entries()) {
     const impression = paragraph.startsWith("[impression]:");
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
-    const actor = action?.[1];
+    // The performer caused the reaction. The listener owns it. Bind the two at
+    // this public paragraph only, before any wrapping or later dialogue.
+    const attribution = /^\[action[ \t]+([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\]:/u.exec(paragraph);
+    const actor = action?.[1] ?? (linked ? attribution?.[1] : undefined);
     const performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
@@ -172,11 +178,30 @@ export function readScenePassage(
           )
         : undefined;
     let remaining = paragraph
-      .slice(action?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0))
+      .slice(
+        action?.[0].length ?? attribution?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0),
+      )
       .trim();
-    if (/\[\s*(?:whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC"))) return invalid;
+    if (/\[\s*(?:action|whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC")))
+      return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
+    if (
+      attribution &&
+      linked &&
+      performer &&
+      remaining.length <= NARRATION_SEGMENT_CHARACTERS &&
+      !remaining.includes("\n")
+    ) {
+      const [, , owner, change] = attribution;
+      const signal = reaction.safeParse({
+        owner,
+        about: performer,
+        seen: segments.length + 1,
+        ...(change === "warmer" || change === "cooler" ? { warmth: change } : { romance: change }),
+      });
+      if (signal.success) inline.push(signal.data);
+    }
     const canSpeak = captions && !impression && remaining === paragraph.trim();
     // Identify the speaker only at original boundaries, never after wrapping.
     const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
@@ -228,11 +253,13 @@ export function readScenePassage(
   }
   const trailer = notes ? raw.slice(notes.index) : "";
   const header = /^\n[ \t]*\[memories\][ \t]*:/iu.exec(trailer);
-  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
-    const content = trailer.slice(header[0].length).trim();
+  if ((header || inline.length) && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+    const content = header ? trailer.slice(header[0].length).trim() : "";
     const wrapper =
       content.startsWith("[") && content.endsWith("]") ? parseSceneObject('{"rows":' + content + "}") : undefined;
-    const batch = wrapper && Object.keys(wrapper).length === 1 ? wrapper.rows : [parseSceneObject(content)];
+    const notes =
+      wrapper && Object.keys(wrapper).length === 1 ? wrapper.rows : content ? [parseSceneObject(content)] : [];
+    const batch = Array.isArray(notes) ? [...inline, ...notes] : inline;
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
       const pairs = new Set<string>();
       const keep = batch.flatMap((raw) => {

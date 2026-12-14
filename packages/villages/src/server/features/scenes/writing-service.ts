@@ -504,6 +504,7 @@ export function createSceneWriting({
             contributions: {
               words: writerSubmission!.filter((p) => p.kind === "speech").length,
               attempt: writerSubmission!.some((p) => p.kind === "attempt"),
+              linked: true as const,
             },
           }),
         },
@@ -624,9 +625,9 @@ export function createSceneWriting({
                   "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
                 : "")
             : "";
-        const reminder = relationshipCast
+        const reminder = reaction
           ? recall +
-            '\nOn [spoken] or [action] turns, consider lasting fondness and attraction separately. Let kindness, vulnerability, shared fun or harm count when they change how someone feels. Keep trust and boundaries specific to what happened. Flirting, apology or refusal alone earns nothing. For changed feelings only, end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. Use warmer/cooler and/or romance grows/fades, unwelcome for aversion, eases for less aversion. One per pair. Defaults to the player\'s single utterance. For multiple utterances add spoken (1-based). Only to credit a visible action that changes feelings, prefix its paragraph [action ID]: using player or the acting resident ID. Cite that result with seen (paragraph number starting at 1). Leave other prose unmarked. For another Villager\'s contribution add about (their ID) and seen. Omit guesses.'
+            '\nOn [spoken] or [action] turns, consider lasting fondness and attraction separately. Mark changed feelings only. Let kindness, vulnerability, shared fun or harm count when they change how someone feels. Keep trust and boundaries specific to what happened. Flirting, apology or refusal alone earns nothing. A betrayal can hurt even if honestly admitted. A promised repair is still pending. Let later conduct matter.\nIf one person’s public words or deed change another resident’s feelings, start that single paragraph with [action performerID -> listenerID warmer]: then write the moment naturally. The listener feels warmer toward the performer. Use cooler for hurt, grows/fades for attraction, unwelcome/eases for aversion. Use player as performer only for a visible Do result. For a reaction to player speech instead end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. For multiple utterances add spoken (1-based). One change per pair. Leave routine exchanges unmarked.'
           : recall;
         const blocks = buildVenueSceneBlocks({
           direction: direction.map((text) => ({ text })),
@@ -1782,7 +1783,9 @@ export function createSceneWriting({
         focused
           ? [
               "## Scene reply reminder",
-              `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
+              focused.kind === "move"
+                ? "Would you go there with the player right now? If ready, start with [move together]. You can still joke, tease or complain. If you need something first, are unsure or decline, reply without a tag and make the wait or refusal clear. A playful aside need not hold up the trip."
+                : `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
               plan
                 ? "If offering, on the tag line write only the words you say aloud, without quotes or labels. On a separate line you may continue the public scene with gestures and reactions. Leave booking to the player."
                 : "Write the public moment in your own voice, including your answer and any gestures. Make clear who responds and what they decide. Stop before travel or entry. The player must confirm.",
