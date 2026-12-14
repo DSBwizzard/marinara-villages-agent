@@ -132,6 +132,13 @@ const source =
 const nodes = parseVillagesInlineMarkdown(source);
 const text = readingText(nodes);
 const pages = paginateReading(nodes, (start, end) => end - start <= 45);
+const wide = parseVillagesInlineMarkdown("**I thought you were going to run.** ".repeat(12).trim());
+const bites = paginateReading(wide, () => true, false, true);
+assert.equal(bites.length, 3);
+assert.equal(paginateReading(wide, () => true).length, 1, "Other readers keep their page sizes");
+const parts = bites.map(({ start, end }) => readingText(sliceReadingNodes(wide, start, end)));
+assert.equal(parts.join(""), readingText(wide));
+assert.ok(parts.every((part) => part.trim().split(/\s+/u).length === 28 && part.trim().endsWith(".")));
 const longSentence = "She folds the letter, sets it beside the cup, and looks out across the empty garden.";
 const clauses = paginateReading(parseVillagesInlineMarkdown(longSentence), (a, b) => b - a <= 54, false, true);
 assert.equal(longSentence.slice(0, clauses[0].end), "She folds the letter, sets it beside the cup, ");
