@@ -116,7 +116,7 @@ On a phone, Locations uses one full-width scrolling page with category filters, 
 
 Scenes use one GM response for dialogue and gameplay updates. This build requires fresh Scene format 5; retired formats are rejected without conversion or changes to their saved bytes. In an ordinary shared room, the GM writes the exchange as prose. Villages saves the passage for the people who experienced it. Ordinary conversation stays in your Zone. When you mix a thought with speech or action in a shared room, only the public parts reach the writer. The people present can remember the reply. A reply guided by a thought alone stays in player playback. Use the focused actions below to change travel, permissions or appointments.
 
-The Visitor tutorial introduces Professor Mari and her role in founding the village. She opens and closes the lesson with a brief, personal remark. The game supplies the explanation in between.
+The GM introduces Professor Mari at the entrance and writes her personal greeting and farewell. The game supplies the explanation in between.
 
 A reading step can be a single word, a stretch of narration, or speech together with the speaker’s action. A blank line gives the scene a pause. Villages fits longer passages to your screen. Use **Next** to read on. Each person remembers only the parts they could hear or see. A visible event can be witnessed even when nobody has spoken. You can reread the narrator’s impressions in playback. Later Scenes draw on what people saw or heard and on each character’s own saved feelings. If Mara’s smile seemed rehearsed to you, that impression stays in the original Scene. Mara can have her own reason for smiling.
 

@@ -134,23 +134,6 @@ export function appendVisitorIntroductionTutorial(scene: VenueScene, farewellId?
     else explanation.push(line);
   }
   scene.lines.splice(farewellIndex, 0, ...explanation);
-
-  // Introduce her even if the player skips personalization. Read any local detail
-  // with this paragraph while keeping the original Episode and its witnesses intact.
-  const arrival = scene.lines[0];
-  scene.lines.unshift({
-    id: scene.id + "-visitors-intro",
-    role: "assistant",
-    kind: "narration",
-    content:
-      "At the entrance, you spot Professor Mari, the woman who helped you found the village. Blonde curls spill over the shoulders of her oversized navy hoodie.",
-    at,
-    speakerId: "__venue_scene__",
-    name: "Narration",
-    zoneId: scene.zoneId,
-    heardBy: ["player", PROFESSOR_MARI_ID],
-    ...(arrival?.kind === "narration" && arrival.readingBeat ? { readingBeat: arrival.readingBeat } : {}),
-  });
 }
 
 export function completeVisitorIntroduction(state: VillageState, scene: VenueScene) {

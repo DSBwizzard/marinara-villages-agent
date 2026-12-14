@@ -269,7 +269,7 @@ const legacy = acceptNarration(
 );
 assert.equal(legacy.episode!.segments.length, 1, "A retained older opening does not require a new farewell or request");
 const legacyScene = structuredClone(scene);
-legacyScene.lines.at(-1)!.content = "Previously saved farewell.";
+legacyScene.lines[7].content = "Previously saved farewell.";
 const frozenLegacy = memoryHash(legacyScene.lines);
 appendVisitorIntroductionTutorial(legacyScene, "a-new-farewell-must-not-rewrite-saved-dialogue");
 assert.equal(memoryHash(legacyScene.lines), frozenLegacy);
@@ -282,13 +282,12 @@ const accepted = acceptNarration(
 const bookends = structuredClone(scene);
 bookends.lines = structuredClone(accepted.episode!.segments);
 appendVisitorIntroductionTutorial(bookends, bookends.lines.at(-1)!.id);
-assert.match(bookends.lines[0].content, /Professor Mari.*helped you found the village/);
-assert.equal(bookends.lines[1].content, bookendRaw.segments[0].text);
-assert(bookends.lines[1].heardBy.includes("player"));
-assert(!bookends.lines[1].heardBy.includes("unlisted-actor"));
-assert.equal(bookends.lines[2].content, "Anyway, wondering why I'm here?");
+assert.equal(bookends.lines[0].content, bookendRaw.segments[0].text);
+assert(bookends.lines[0].heardBy.includes("player"));
+assert(!bookends.lines[0].heardBy.includes("unlisted-actor"));
+assert.equal(bookends.lines[1].content, "Anyway, wondering why I'm here?");
 assert.equal(bookends.lines.at(-2)!.content, bookendRaw.segments[1].text);
-assert.equal(bookends.lines.length, 11, "Narration introduces the speaker before the generated pair and tutorial");
+assert.equal(bookends.lines.length, 10, "One generated pair surrounds the seven fixed paragraphs and closing beat");
 assert.deepEqual(
   publicSceneLiveReply(bookends).lines.map((line) => line.id),
   bookends.lines.map((line) => line.id),
@@ -299,14 +298,14 @@ echoed.lines = structuredClone(accepted.episode!.segments);
 echoed.lines[0].content += "\nAnyway, wondering why I’m here?";
 const farewellId = echoed.lines.at(-1)!.id;
 appendVisitorIntroductionTutorial(echoed, farewellId);
-assert.equal(echoed.lines[2].content, "Me too!");
+assert.equal(echoed.lines[1].content, "Me too!");
 assert.equal(echoed.lines.at(-2)!.content, bookendRaw.segments[1].text);
 const savedEcho = memoryHash(echoed.lines);
 appendVisitorIntroductionTutorial(echoed, farewellId);
 assert.equal(memoryHash(echoed.lines), savedEcho, "Reopening must not reinsert the question");
 const hiddenIntro = structuredClone(bookends);
-hiddenIntro.lines.push({ ...bookends.lines[1], id: "private-intro", heardBy: [PROFESSOR_MARI_ID] });
-hiddenIntro.lines.push({ ...bookends.lines[1], id: "held-intro" });
+hiddenIntro.lines.push({ ...bookends.lines[0], id: "private-intro", heardBy: [PROFESSOR_MARI_ID] });
+hiddenIntro.lines.push({ ...bookends.lines[0], id: "held-intro" });
 hiddenIntro.submissions.push({
   id: "held-intro-turn",
   at: due.toISOString(),
