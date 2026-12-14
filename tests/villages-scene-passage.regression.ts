@@ -592,7 +592,7 @@ await runCase("scene-passage/full-room", async () => {
         assert(messages.some((row) => row.content.includes("[action performerID -> listenerID warmer]")));
         return {
           content:
-            "Kit waits.\n\n[action mara -> kit cooler]: " +
+            "Kit waits.\n[action mara -> kit cooler] " +
             denial +
             "\n\n[action nell -> guest warmer]: Nell offers a seat.",
           finishReason: "stop",

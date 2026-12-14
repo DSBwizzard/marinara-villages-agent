@@ -149,7 +149,7 @@ export function readScenePassage(
   const linked =
     allowReaction && scope.kind === "room" && scope.contributions?.linked && !scope.privateGuidance && body === prose;
   const inline: z.infer<typeof reaction>[] = [];
-  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|[ \t]*action\b[^\]\r\n]*)\]:)/u);
+  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression\]:|[ \t]*action\b[^\]\r\n]*\](?::|(?=\s))))/u);
   const segments: {
     kind: "dialogue" | "narration";
     text: string;
@@ -169,7 +169,9 @@ export function readScenePassage(
       ? /^\[([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+(?:warmer|cooler|grows|fades|unwelcome|eases)\]:/u.exec(paragraph)
       : null;
     if (incomplete && (!scope.actors.includes(incomplete[1]) || !scope.actors.includes(incomplete[2]))) return invalid;
-    const attribution = /^\[action[ \t]+([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\]:/u.exec(paragraph);
+    const attribution = /^\[action[ \t]+([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\](?::|(?=\s))/u.exec(
+      paragraph,
+    );
     const actor = action?.[1] ?? (linked ? attribution?.[1] : undefined);
     const performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
