@@ -1,3 +1,5 @@
+import { refreshWorkReservations } from "./venue-work.js";
+import { agendaCalendar } from "./weekly-agenda.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { restoreResidenceRequests } from "./residence-agreement.js";
@@ -132,6 +134,8 @@ export function captureSceneContinuity(state: VillageState, scene: VenueScene, n
   const facts = cloneSceneFacts(
     Object.fromEntries(sceneContinuityFields.map((key) => [key, state[key]])) as unknown as SceneContinuity["facts"],
   );
+  // The simulation cursor can lag behind an arrival. Project shifts once at admission.
+  refreshWorkReservations(facts, agendaCalendar(state, new Date(now)));
   const attending = new Set([
     ...scene.participants.map((person) => person.characterId),
     ...(scene.sceneAttendance?.occupants ?? []).map((person) => person.characterId),

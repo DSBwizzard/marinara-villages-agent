@@ -21,7 +21,7 @@ export function assertWorkSchedules(venues: VillageVenue[], workers?: readonly s
     }
 }
 /** Rebuild for the queried civil week, including historical absence projections. */
-export function refreshWorkReservations(state: VillageState, now: Date): void {
+export function refreshWorkReservations(state: Pick<VillageState, "villagers" | "venues">, now: Date): void {
   for (const resident of state.villagers) {
     if (!resident.agenda) continue;
     resident.agenda.reservations = (resident.agenda.reservations ?? []).filter((row) => row.source !== "work");
