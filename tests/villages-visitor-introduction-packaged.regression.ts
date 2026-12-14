@@ -114,8 +114,9 @@ try {
     assert.match(prompt, /one or two short sentences/);
     assert.match(prompt, /introduce Professor Mari by name/);
     assert.match(prompt, /helped the player found this village/);
-    assert.match(prompt, /one vivid detail of her appearance/);
-    assert.match(prompt, /two brief sentences of narration/);
+    assert.match(prompt, /glimpse of her appearance/);
+    assert.match(prompt, /before anyone speaks/);
+    assert.match(prompt, /one short paragraph of narration/);
     assert.doesNotMatch(prompt, /one short visible gesture|narrator has already introduced/);
     assert.match(prompt, /Villages context: Professor Mari/);
     assert.doesNotMatch(prompt, /wondering why I['’]m here/i);
