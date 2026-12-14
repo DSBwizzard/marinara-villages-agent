@@ -12,7 +12,7 @@ import { foundingIdentity } from "./founding-requests.js";
 import { influenceSettings } from "./owned-routine.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { continuityContextRevision } from "./continuity-library.js";
-import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
+import { foundingHistoryReady, founderCanWait } from "./starting-history.js";
 
 export function foundingReadyForPlay(state: Pick<VillageState, "foundingPreparation">): boolean {
   return !state.foundingPreparation || state.foundingPreparation.status === "ready";
@@ -34,7 +34,7 @@ function routinesOnly(state: VillageState): boolean {
       const task = marker.tasks?.[person.characterId];
       return (
         !!person.agenda &&
-        historyReviewed(state.startingHistory, person) &&
+        founderCanWait(state, person) &&
         (task?.routine?.status === "completed" || task?.routine?.status === "failed") &&
         task.wish?.status === "completed"
       );

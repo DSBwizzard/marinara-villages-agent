@@ -181,6 +181,17 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
 }
 
 await runCase("resident-planning/one-gm", async () => {
+  const held = fixture();
+  await held.service.reconcile(held.now);
+  const previouslyQueued = held.queued.pop()!.input;
+  const founders = held.state.villagers.map((p) => p.incarnation);
+  held.state.founderIncarnations = founders;
+  held.state.startingHistory.reviewed = {};
+  held.state.startingHistory.deferredFounders = founders;
+  await held.service.reconcile(held.now);
+  assert.equal(held.queued.length, 0, "Deferred founders cannot start social activity");
+  await assert.rejects(held.service.handler.generate(previouslyQueued), /history is pending/);
+  assert.equal(held.calls.length, 0);
   const f = fixture();
   await f.service.reconcile(f.now);
   assert.equal(f.calls.length, 0);

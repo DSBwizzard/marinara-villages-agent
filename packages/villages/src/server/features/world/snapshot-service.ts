@@ -224,6 +224,7 @@ export function createVillageSnapshot({
         ? {
             arrivalHistory: {
               people: arrivals,
+              ...(village.startingHistory.conflicts.length ? { conflict: true as const } : {}),
               ...(village.startingHistory.loreReview ? { loreReview: village.startingHistory.loreReview } : {}),
             },
           }

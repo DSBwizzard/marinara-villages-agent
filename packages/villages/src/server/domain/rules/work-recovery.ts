@@ -210,6 +210,7 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   return (
     job.kind !== "personal-mail" &&
     job.kind !== "weekly-agenda" &&
+    job.kind !== "starting-ties" &&
     !(
       job.kind === "agenda" &&
       record(job.input) &&

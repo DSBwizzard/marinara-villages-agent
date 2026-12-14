@@ -111,6 +111,7 @@ export function RosterScreen({
                 )
               }
               jobs={snapshot.backgroundWork}
+              conflict={snapshot.arrivalHistory.conflict}
               loreReview={snapshot.arrivalHistory.loreReview}
               onChange={async () => controller.setSnapshot(await request("/setup/preparation"))}
             />

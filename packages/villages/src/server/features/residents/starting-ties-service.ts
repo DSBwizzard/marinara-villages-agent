@@ -3,6 +3,7 @@ import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { z } from "zod";
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
 import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
+import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { Handler } from "../../domain/models/background-model.js";
@@ -63,7 +64,13 @@ function promptSources(sources: AuthoredSource[]) {
   }
   return [...unique.values()];
 }
-function source(state: VillageState, legacy = false, capturedIds?: ReadonlySet<string>, legacyBudget = false) {
+function source(
+  state: VillageState,
+  legacy = false,
+  capturedIds?: ReadonlySet<string>,
+  legacyBudget = false,
+  held: string[] = [],
+) {
   // A later arrival gets its own review. It cannot invalidate a request already paid for.
   const people = (legacy ? state.villagers : cardCharacters(state)).filter(
     (person) => !capturedIds || capturedIds.has(person.characterId),
@@ -75,7 +82,7 @@ function source(state: VillageState, legacy = false, capturedIds?: ReadonlySet<s
     admission: "admission" in resident ? resident.admission : undefined,
   }));
   const pending = people
-    .filter((person) => !historyReviewed(state.startingHistory, person))
+    .filter((person) => !held.includes(person.characterId) && !historyReviewed(state.startingHistory, person))
     .map((person) => person.characterId);
   const incarnations = new Map(actors.map((actor) => [actor.id, actor.incarnation]));
   incarnations.set("player", continuityActor(state, "player")!.incarnation);
@@ -129,7 +136,12 @@ function source(state: VillageState, legacy = false, capturedIds?: ReadonlySet<s
     playerBackground: state.playerBackground,
     playerIdentity: readPlayerIdentity(state).description,
     selectedLorebookIds: state.selectedLorebookIds,
-    clarifications: state.startingHistory.clarifications.filter((row) => !row.retired),
+    clarifications: state.startingHistory.clarifications.filter(
+      (row) =>
+        !row.retired &&
+        row.actorIds.every((id) => incarnations.has(id)) &&
+        (!held.length || row.actorIds.some((id) => pending.includes(id))),
+    ),
   };
 }
 function evidence(snapshot: ReturnType<typeof source>): AuthoredSource[] {
@@ -309,8 +321,13 @@ export function createStartingTies(ports: StartingTiesPorts) {
     result: Prepared,
     cachedLore?: NonNullable<VillageState["startingHistory"]["lorePassages"]>,
   ) {
-    if (!input.indexCards) return;
+    if (!input.indexCards || (input.reading && result.retain === undefined && !input.loreBatch)) return;
     return selectedCardPassages(input.indexCards, input.sources, result.retain ?? {}, cachedLore);
+  }
+  function loreSelectionsFor(input: any, parsed: Prepared) {
+    return input.reading && !input.loreBatch && parsed.retainLore === undefined
+      ? {}
+      : selectLorePassages(input.sources, parsed.retainLore);
   }
   function validateResult(input: any, parsed: Prepared): Prepared {
     const known = new Set(["player", ...input.source.actors.map((actor: { id: string }) => actor.id)]);
@@ -354,14 +371,50 @@ export function createStartingTies(ports: StartingTiesPorts) {
     review?: unknown,
     citedOnly = false,
   ): Prepared {
-    if (["length", "max_tokens"].includes(answer.finishReason ?? ""))
-      throw new Error(
-        (answer.content ?? "").trim()
-          ? `Starting history stopped mid-reply at the ${maxTokens.toLocaleString("en-US")}-token output limit.`
-          : `The model reached the ${maxTokens.toLocaleString("en-US")}-token output limit before returning any starting history.`,
-      );
+    const failure = completionFailure(answer, "starting-history", maxTokens);
+    if (failure)
+      throw new WorkFailureError({
+        ...failure,
+        message:
+          failure.cause === "empty_output"
+            ? "The model returned no starting history."
+            : (answer.content ?? "").trim()
+              ? "Starting history stopped mid-reply at the " +
+                maxTokens.toLocaleString("en-US") +
+                "-token output limit."
+              : "The model reached the " +
+                maxTokens.toLocaleString("en-US") +
+                "-token output limit before returning any starting history.",
+      });
     const raw = asRecord(extractModelJsonObject(answer));
-    if (input.savedReading) {
+    // A bad index for the next arrival cannot veto today's valid claims.
+    // Discard only the optional index and revalidate every claim and conflict.
+    if (
+      input.reading === "optional" &&
+      !input.loreBatch &&
+      !input.savedReading &&
+      review === undefined &&
+      numbered &&
+      ("retain" in raw || "retainLore" in raw)
+    ) {
+      try {
+        return readHistory(input, raw, numbered, review, citedOnly, answer.content);
+      } catch {
+        delete raw.retain;
+        delete raw.retainLore;
+      }
+    }
+    return readHistory(input, raw, numbered, review, citedOnly, answer.content);
+  }
+  function readHistory(
+    input: any,
+    raw: Record<string, unknown>,
+    numbered: boolean,
+    review: unknown,
+    citedOnly: boolean,
+    content: string | null,
+  ): Prepared {
+    if (input.savedReading || input.reading === "skip") {
       delete raw.retain;
       delete raw.retainLore;
     }
@@ -397,7 +450,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     }
     const parsed = result.data;
     const cards = cardSelections(input, parsed);
-    const lore = selectLorePassages(input.sources, parsed.retainLore);
+    const lore = loreSelectionsFor(input, parsed);
     if (review !== undefined) {
       // Review only the admitted response. Every row needs an explicit decision.
       // Deferred evidence stays available for arrivals and out of ordinary play prompts.
@@ -409,9 +462,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         .strict()
         .parse(review);
       memoryRequire(
-        numbered &&
-          decision.responseHash === memoryHash(answer.content) &&
-          decision.notes.length === parsed.notes.length,
+        numbered && decision.responseHash === memoryHash(content) && decision.notes.length === parsed.notes.length,
         "That starting-history response changed before review.",
       );
       const retained = [...Object.values(cards ?? {}), ...Object.values(lore)].flatMap((row) => row.passages);
@@ -454,6 +505,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
           !Object.hasOwn(input.source, "setting"),
           new Set<string>(input.source.actors.map((actor: { id: string }) => actor.id)),
           Object.hasOwn(input.source, "loreTokenBudget"),
+          input.held,
         ),
       ) &&
     input.sourceHash ===
@@ -468,7 +520,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     const model = await ports
       .villagesLanguageModels()
       .resolveForRequest({ connectionId: await ports.villagesConnectionIdFor("system") });
-    const reuseReading = !!input.savedReading;
+    const reuseReading = !!input.savedReading || input.reading === "skip";
     const messages = input.loreBatch
       ? [
           {
@@ -483,17 +535,18 @@ export function createStartingTies(ports: StartingTiesPorts) {
             role: "system" as const,
             content:
               'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
-              "Use only roster identities in for and about. Use an exact ID or a unique roster name. For anyone marked useId, copy their ID. The ID player always means the player. If a passage describes someone outside this roster, keep it for future arrivals. Never substitute a person on the roster for someone absent. Create no note about the absent person. For each perspective put only the feeling's owner in for and only its recipient in about. Consider every supported direction involving a pending person, including existing Villagers and Visitors toward a newcomer. Seed each independent status, boundary or obligation as its own information note with all parties in about and only actual knowers in for. Keep feelings separate as perspectives and history as experience. Skip already established stances and anyone awaiting clarification. For additional passages that restate existing ties without creating a new note, return their exact citations in optional covered[]. A newcomer’s account of two established people is only that newcomer’s belief. Keep each private perspective with its one owner. A mutual tie can support two independent perspectives. Rumor, belief and one-sided feelings do not establish reciprocity. Never author the player's feelings, intentions, consent or obligations. Preserve known family, friendships, marriages and boundaries. Keep past events as history, for exactly those who know them. " +
+              "Focus on pending people and both directions of each tie involving them. Use roster IDs or unique names, always IDs for useId. Never substitute absent people. For shared facts list only real knowers in for and the parties in about. Record each status, obligation or boundary separately. Use experience for past events. For private feelings use one perspective per direction, owner in for, recipient in about. Never infer reciprocity or author the player’s feelings, consent or obligations. Keep existing stances and clarifications. A newcomer’s account of established people is only their belief. " +
               "For a supported current stance, put attitude on one perspective about exactly one other person. Score the axes independently using signed integer bands. Zero means neutral or unspecified. Positive Warmth 1/2/3/4: open, friendly, close (best friends), devoted even at a cost. Negative: guarded, distant, actively avoidant, hostile even at a cost. Positive Romance 1/2/3/4: curiosity, attraction, wanting to date, wanting partnership. Negative: mild reluctance, avoiding advances, seeking romantic distance, lasting aversion. Friendship, kinship or marriage alone says nothing about attraction; platonic affection alone says nothing about aversion. Distinguish present feelings from past, hypothetical and illustrative dialogue. Omit attitude on history alone. " +
-              "Keep notes concise and limited to interpersonal history. For a shared fact put its actual knowers together in one note. When close friendship supports Warmth, also give each supported direction its own scored perspective. Cite only a brief exact clause, keeping punctuation and spelling. Ask a question with both citations only for incompatible social facts affecting relationships or knowledge. Respect clarifications. " +
+              "Keep notes brief. Preserve family, friendships, marriages, boundaries and secrets. Cite short exact clauses. For evidence repeating established ties use optional covered[]. Ask for clarification with both citations only for incompatible claims. " +
               (!reuseReading && input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
-                ? 'In "retain", give each readCards ID a list of citations from its readForLater sources, or []. Use only sources marked readForLater for that card. Keep excerpts up to 600 characters for future arrivals: identities, aliases, roles, ties, history, knowledge and boundaries, including absent people. Keep direction and qualifiers. Use a source number alone only when the whole field is useful for a future arrival. Prefer a short excerpt in a mixed field. '
+                ? (input.reading
+                    ? "Optional retain for later arrivals. Omit if unsure. "
+                    : "Required retain for later arrivals. ") +
+                  "For retain, each readCards ID maps to its own readForLater citations (up to 600 characters each), or []. "
                 : "") +
               (!reuseReading && input.sources.some((row: AuthoredSource) => row.readLore)
-                ? 'For the sources marked readLore, return "retainLore" with exactly one slot per marked source in order. Use null for no useful passages, true to retain the whole entry, or an array of {quote,occurrence?} for brief exact excerpts. Select brief exact passages useful when a different person arrives: identity, aliases, places or roles identifying people, relationships, shared history, who knows what and boundaries. Include absent or unnamed people and keep qualifiers, direction and secrets intact. Omit unrelated material. Use true only when the whole entry is needed. Each excerpt can contain up to 600 UTF-16 units. '
-                : "") +
-              (reuseReading
-                ? "The source passages have already been indexed. Return only notes, conflicts and any covered citations. "
+                ? (input.reading ? "Optional retainLore. " : "Required retainLore. ") +
+                  "Provide one slot per readLore source, in order, null for none, true for the whole entry or [{quote,occurrence?}] for exact excerpts up to 600 characters. Preserve direction, qualifiers and secrecy. "
                 : "") +
               LORE_REFERENCE_RULE,
           },
@@ -539,7 +592,8 @@ export function createStartingTies(ports: StartingTiesPorts) {
       const saved = steps.find(
         (step) => step.status === "completed" && step.key === "starting-ties-v2:" + input.sourceHash,
       )?.response;
-      if (!saved || ["length", "max_tokens"].includes(saved.finishReason ?? "")) return;
+      if (!saved) return;
+      if (completionFailure(saved, "starting-history", 8192)) return { ...input, reading: "skip" };
       try {
         const raw = asRecord(extractModelJsonObject(saved));
         const reading = expandCitations(
@@ -550,7 +604,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         const parsed = resultSchema.parse({ ...reading, notes: [], conflicts: [] });
         cardSelections(input, parsed, (await readState()).startingHistory.lorePassages ?? {});
         selectLorePassages(input.sources, parsed.retainLore);
-        return { ...input, savedReading: { retain: parsed.retain, retainLore: parsed.retainLore } };
+        return { ...input, reading: "skip", savedReading: { retain: parsed.retain, retainLore: parsed.retainLore } };
       } catch {
         return;
       }
@@ -580,30 +634,44 @@ export function createStartingTies(ports: StartingTiesPorts) {
     },
     generate: async (input) => {
       if (!input.sources.length) return { notes: [], conflicts: [] };
+      function parseGeneration(answer: Parameters<typeof parseResult>[1], numbered: boolean, limit?: number) {
+        try {
+          return parseResult(input, answer, numbered, limit);
+        } catch (error) {
+          if (error instanceof WorkFailureError) throw error;
+          throw new WorkFailureError({
+            cause: "invalid_reply",
+            stage: "starting-history",
+            message: error instanceof Error ? error.message : "Invalid starting history.",
+          });
+        }
+      }
       const legacyKey = "starting-ties:" + input.sourceHash;
       const saved = readSavedBackgroundCheckpoint(legacyKey);
-      if (saved) return parseResult(input, saved, false);
+      if (saved) return parseGeneration(saved, false);
       const numbered = !input.loreBatch;
       const checkpointId = numbered ? "starting-ties-v2:" + input.sourceHash : legacyKey;
       const current = numbered && readSavedBackgroundCheckpoint(checkpointId);
-      if (current) return parseResult(input, current, true);
+      if (current) return parseGeneration(current, true);
       const { model, messages, maxTokens, fitted } = await fitRequest(input);
       for (let offset = 0; offset < (input.loreUse?.length ?? 0); offset += 24)
         await recordLoreUse(input.loreUse.slice(offset, offset + 24), "Starting history");
       const answer = await ports.completeWithRoom(model, messages, Math.min(maxTokens, fitted.maxTokens ?? maxTokens), {
+        ...(input.reading ? { reasoningEffort: "none" as const } : {}),
         responseFormat: { type: "json_object" },
         debugMode: false,
         temperature: 0.1,
         usagePurpose: "checks",
         checkpointId,
       });
-      return parseResult(input, answer, numbered, Math.min(maxTokens, fitted.maxTokens ?? maxTokens));
+      return parseGeneration(answer, numbered, Math.min(maxTokens, fitted.maxTokens ?? maxTokens));
     },
     apply: (state, input, raw) => {
       memoryRequire(valid(state, input), "starting history source changed");
+      memoryRequire(!state.startingHistory.conflicts.length, "Resolve the open history question first.");
       const result = validateResult(input, resultSchema.parse(raw));
       const selections = cardSelections(input, result, state.startingHistory.lorePassages ?? {});
-      const loreSelections = selectLorePassages(input.sources, result.retainLore);
+      const loreSelections = loreSelectionsFor(input, result);
       delete state.startingHistory.loreReview;
       if (input.loreBatch) {
         memoryRequire(
@@ -722,6 +790,43 @@ export function createStartingTies(ports: StartingTiesPorts) {
       }
       for (const actor of input.source.actors)
         if (pending.has(actor.id)) state.startingHistory.reviewed[actor.id] = actor.incarnation;
+      const history = state.startingHistory;
+      if (history.deferredFounders) {
+        history.deferredFounders = history.deferredFounders.filter((id) =>
+          state.villagers.some((p) => p.incarnation === id && !historyReviewed(history, p)),
+        );
+        if (!history.deferredFounders.length) delete history.deferredFounders;
+      }
+    },
+    async afterFailure(input, failure, recovering) {
+      if (failure?.stage !== "starting-history" || input.loreBatch) return;
+      if (!recovering) {
+        const state = await ports.readVillageState({ memories: true });
+        if (
+          valid(state, input) &&
+          source(state).pending.some((id) => !input.source.actors.some((a: { id: string }) => a.id === id))
+        )
+          await queue();
+      }
+      if (!input.atFounding) return;
+      await ports.mutateVillageState(
+        (state) => {
+          if (!valid(state, input) || state.startingHistory.conflicts.length || state.startingHistory.loreReview)
+            return false;
+          const pending = new Set(input.source.pending);
+          const deferred = state.villagers
+            .filter(
+              (p) =>
+                pending.has(p.characterId) &&
+                (!state.founderIncarnations || state.founderIncarnations.includes(p.incarnation)),
+            )
+            .map((p) => p.incarnation);
+          if (!deferred.length || deferred.every((id) => state.startingHistory.deferredFounders?.includes(id)))
+            return false;
+          state.startingHistory.deferredFounders = deferred;
+        },
+        { memories: true },
+      );
     },
     async afterApply(input) {
       if (!input.startingHistoryReview) await queue();
@@ -729,11 +834,23 @@ export function createStartingTies(ports: StartingTiesPorts) {
   };
   type Decision = { hash: string; choice: "all" | "limited" | "batch" };
   async function admit(decision?: Decision) {
-    const state = await ports.readVillageState({ memories: true }),
-      snapshot = source(state);
+    const state = await ports.readVillageState({ memories: true });
+    let snapshot = source(state);
     if (!snapshot.pending.length || state.startingHistory.conflicts.length) return;
-    // Preserve older saved requests too: their job IDs include the evidence hash from the version that admitted them.
-    if ((await ports.pendingStartingHistoryInputs(state.seed)).some((input) => valid(state, input))) return;
+    // Keep the original receipt for each failed group. A later newcomer may proceed
+    // without repurchasing that work or speaking for an unreviewed person.
+    const held: string[] = [];
+    for (const { input, failed } of await ports.pendingStartingHistoryInputs(state.seed)) {
+      if (!valid(state, input)) continue;
+      if (!failed) return;
+      held.push(...(asRecord(asRecord(input).source).pending as string[]));
+    }
+    // The newcomer still needs the entire roster to identify e.g. a sibling
+    // awaiting retry. Only the newcomer can finish preparation in this request.
+    if (held.length) {
+      snapshot = source(state, false, undefined, false, held);
+      if (!snapshot.pending.length) return;
+    }
     const authored = evidence(snapshot);
     const entries =
       (await ports.readStartingLore?.(state.selectedLorebookIds, {
@@ -759,7 +876,8 @@ export function createStartingTies(ports: StartingTiesPorts) {
     };
     if (over && state.startingHistory.loreReview?.hash !== review.hash) {
       await ports.mutateVillageState((current) => {
-        if (memoryHash(source(current)) === memoryHash(snapshot)) current.startingHistory.loreReview = review;
+        if (memoryHash(source(current, false, undefined, false, held)) === memoryHash(snapshot))
+          current.startingHistory.loreReview = review;
       });
     }
     if (over && decision && (decision.hash !== review.hash || state.startingHistory.loreReview?.hash !== review.hash))
@@ -786,6 +904,8 @@ export function createStartingTies(ports: StartingTiesPorts) {
       source: snapshot,
       sources,
       indexCards,
+      reading: batch ? "batch" : "optional",
+      ...(held.length ? { held } : {}),
       ...(batch ? { loreBatch: true } : {}),
       ...(!batch && state.foundingPreparation && !foundingHistoryReady(state) ? { atFounding: true } : {}),
       loreUse: [] as import("../../../shared/contracts/lore.js").LoreUse[],
