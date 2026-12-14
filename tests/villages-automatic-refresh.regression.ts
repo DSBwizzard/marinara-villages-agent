@@ -192,7 +192,7 @@ async function main() {
               const input = JSON.parse(String(messages.at(-1).content));
               return { content: JSON.stringify(keyedStarterReply(input, "Astronomy activity")), finishReason: "stop" };
             }
-            if (String(messages[0]?.content).includes("Plan the entire coming week")) {
+            if (JSON.parse(String(messages.at(-1)?.content)).residents) {
               weeklyResponses++;
               assert.equal(options.maxTokens, Math.min(8_192, weeklyOutputLimit));
               if (options.maxTokens < minimumWeeklyReplyTokens)
@@ -202,8 +202,8 @@ async function main() {
                 residents: Array<{
                   name: string;
                   brief?: string;
-                  characterCard?: string;
-                  days: [string, string, number][];
+                  characterCard?: object;
+                  days: [string, number][];
                   slots?: unknown[];
                 }>;
               };
@@ -217,11 +217,11 @@ async function main() {
               for (const { name, brief, characterCard, days, slots } of input.residents) {
                 const attempt = (requestsByResident.get(name) ?? 0) + 1;
                 requestsByResident.set(name, attempt);
-                assert.match(characterCard ?? brief ?? "", new RegExp(`${name} values independence`));
-                assert.match(characterCard ?? brief ?? "", /Curious and inventive/);
+                assert.match(JSON.stringify(characterCard ?? brief), new RegExp(`${name} values independence`));
+                assert.match(JSON.stringify(characterCard ?? brief), /Curious and inventive/);
                 assert.equal(slots, undefined, "The provider sees day counts without exact schedule slots.");
                 let index = 0;
-                for (const [id, , count] of days) {
+                for (const [id, count] of days) {
                   assert.ok(!Object.hasOwn(plans, id), "Each resident and date has its own ID.");
                   plans[id] = Array.from({ length: count }, () => `${name} pursuit ${attempt}/${++index}`);
                 }
@@ -758,7 +758,7 @@ async function main() {
     await settleBackgroundWork();
     assert.equal(weeklyResponses, 6, "An incomplete reply spends only one automatic request per resident.");
     const incomplete = (await backgroundWorkSummaries()).find((job) => job.kind === "weekly-agenda");
-    assert.match(incomplete?.error ?? "", /too few usable activities/i);
+    assert.match(incomplete?.error ?? "", /Each requested Agenda day needs its own activity list/i);
     assert.ok(
       !(await readVillageState()).villagers.some((resident) =>
         agendaBlocksFor(resident.agenda!, date(22)).some(({ activity }) => activity.includes("pursuit 3/")),
@@ -848,10 +848,14 @@ async function main() {
     const secondDay = agendaBlocksFor(recoveredWeek, date(44));
     assert.ok(secondDay.some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
     assert.ok(
-      secondDay.every(
-        ({ activity }) => !["Ari pursuit 6/1", recentSuggestion, "Try an unavailable venue"].includes(activity),
-      ),
+      secondDay.some(({ activity }) => activity === "Ari pursuit 6/1"),
+      "A habit may recur on a different day",
     );
+    assert.ok(
+      secondDay.some(({ activity }) => activity === recentSuggestion),
+      "A habit can carry over from last week",
+    );
+    assert.ok(secondDay.every(({ activity }) => activity !== "Try an unavailable venue"));
     assert.ok(agendaBlocksFor(recoveredWeek, date(49)).some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
 
     setToday(43);
