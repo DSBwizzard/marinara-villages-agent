@@ -383,6 +383,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
     return {
       ...authority,
       movementCompanions: authority.movementCompanions.map((p) => ({ ...p, name: publicName(p.id, p.name) })),
+      historyVersion: owner.head.publicVersion,
       ...(active ? { liveReplyId: reply.id } : {}),
       lines: active ? await showReadings(owner, scene.lines, currentLines) : lines,
       playback,

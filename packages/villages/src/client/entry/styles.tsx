@@ -1980,10 +1980,10 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-vn-label { align-self: flex-start; margin: 0; padding: 0; border-radius: 0; background: transparent; color: var(--marinara-chat-chrome-highlight-text, var(--primary)); font-size: .72rem; font-weight: 650; line-height: 1.35; letter-spacing: 0; text-transform: none; }
 .${ELEMENT_TAG}-scene-message { display: flex; align-items: flex-start; gap: .75rem; padding: .65rem 0; }
 .${ELEMENT_TAG}-scene-message + .${ELEMENT_TAG}-scene-message { border-top: 1px solid var(--marinara-chat-chrome-panel-divider, var(--border)); }
-.${ELEMENT_TAG}-scene-message-face { flex: 0 0 2.5rem; width: 2.5rem; height: 2.5rem; display: grid; place-items: center; color: var(--foreground); }
+.${ELEMENT_TAG}-scene-message-face { flex: 0 0 2.5rem; width: 2.5rem; height: 2.5rem; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; color: var(--foreground); }
 .${ELEMENT_TAG}-scene-message-face > svg { width: 1.5rem; height: 1.5rem; }
 .${ELEMENT_TAG}-scene-message-face > img { width: 100%; height: 100%; object-fit: contain; }
-.${ELEMENT_TAG}-scene-message-face .${ELEMENT_TAG}-avatar { width: 100%; height: 100%; }
+.${ELEMENT_TAG}-scene-message-face .${ELEMENT_TAG}-chat-vn-portrait { display: flex; box-sizing: border-box; width: 100%; height: 100%; min-width: 0; min-height: 0; border-radius: .4rem; }
 .${ELEMENT_TAG}-scene-message-body { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .${ELEMENT_TAG}-scene-message-name { margin: 0 0 .2rem; font-size: .875rem; font-weight: 650; color: var(--marinara-chat-chrome-highlight-text, var(--primary)); }
 .${ELEMENT_TAG}-scene-message-body .${ELEMENT_TAG}-chat-vn-text { margin: 0; white-space: pre-wrap; }

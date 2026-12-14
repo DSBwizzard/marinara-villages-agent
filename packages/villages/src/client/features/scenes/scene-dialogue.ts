@@ -53,6 +53,8 @@ type ReadingStep = RoomLine & {
   run: number;
   asides: RoomLine[];
   actionId?: string;
+  // Starting node of each source line within a combined reading step.
+  sources?: { id?: string; first: number; end?: number }[];
   parse?: () => VillagesMarkdownNode[];
 };
 
@@ -117,6 +119,7 @@ function orderedReadingStep(
   );
   const head = (!labelEach && speaker) || parts[0];
   const nodes: VillagesMarkdownNode[] = [];
+  const sources: NonNullable<ReadingStep["sources"]> = [];
   for (const [index, part] of parts.entries()) {
     const spoken = isAttributedSceneDialogue(part);
     if (index)
@@ -144,6 +147,7 @@ function orderedReadingStep(
         { kind: "text", text: " " },
       );
     }
+    const first = nodes.length;
     const content = sceneLineParser(part)(part.content);
     if (spoken && parts.length > 1 && !part.sourceQuoted) {
       const words = readingText(content).trim();
@@ -154,6 +158,7 @@ function orderedReadingStep(
     }
     if (!spoken && speaker) nodes.push({ kind: "styled", style: "scene-direction", children: content });
     else nodes.push(...content);
+    sources.push({ id: part.id, first, end: nodes.length });
     if ((parts.length > 1 || labelEach) && part.correction)
       nodes.push({ kind: "text", text: "\nCorrection — " + part.correction });
   }
@@ -162,6 +167,7 @@ function orderedReadingStep(
     ...(labelEach ? { kind: "narration", speakerId: "__venue_scene__", name: "Narration", viaDoorway: undefined } : {}),
     ...(parts.length > 1 || labelEach ? { correction: undefined } : {}),
     id: parts[0].id,
+    sources,
     key: JSON.stringify([replyKey, parts.map((part) => part.id), paragraph]),
     text: readingText(nodes),
     paragraph,
@@ -169,6 +175,35 @@ function orderedReadingStep(
     asides,
     parse: () => nodes,
   };
+}
+
+// Freeze the reader's position when Transcript opens. The history endpoint still
+// owns which rows exist. Only the unread live reply needs a local display limit.
+export function transcriptLimit(
+  lines: RoomLine[],
+  steps: ReadingStep[],
+  at: number,
+  visibleEnd: number,
+  visibleAsides: RoomLine[],
+) {
+  const limit = new Map<string, VillagesMarkdownNode[]>();
+  for (const line of lines) if (line.id) limit.set(line.id, []);
+  for (const [i, step] of steps.entries()) {
+    const nodes = step.parse?.() ?? sceneLineParser(step)(step.text);
+    const sources = step.sources ?? [{ id: step.id, first: 0 }];
+    const reached = i === at ? sliceReadingNodes(nodes, 0, visibleEnd) : nodes;
+    for (const { id, first, end } of sources) {
+      if (!id) continue;
+      const shown = reached.slice(first, end);
+      if (!shown.length) continue;
+      const prior = limit.get(id)!;
+      if (prior.length && !step.run) prior.push({ kind: "text", text: "\n\n" });
+      prior.push(...shown);
+    }
+    for (const aside of i === at ? visibleAsides : step.asides) if (aside.id) limit.delete(aside.id);
+    if (i === at) break;
+  }
+  return limit;
 }
 
 // Older saved introductions can already contain both copies. Keep their original records intact.
@@ -224,6 +259,10 @@ function legacyReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] 
       previous.text = readingText(nodes);
       previous.parse = () => nodes;
       previous.actionId = line.id;
+      previous.sources = [
+        { id: previous.id, first: 0, end: spoken.length },
+        { id: line.id, first: spoken.length + 1 },
+      ];
       previous.key = JSON.stringify([replyKey, previous.id, line.id, 0]);
       continue;
     }

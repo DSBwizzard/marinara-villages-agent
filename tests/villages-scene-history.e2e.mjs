@@ -16,8 +16,9 @@ window.fetch=(url,options)=>new Promise(resolve=>window.pending.push({url,signal
   finish:(value,status=200)=>resolve(new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}}))}));
 function Harness(){
   const [sceneId,setScene]=useState('A'),[scope,setScope]=useState('a'.repeat(64)),[shown,setShown]=useState(true);
-  window.historyHarness={setScene,setScope,setShown};
-  return shown?<SceneHistory sceneId={sceneId} scope={scope} playerName='Player' playerPortrait={{url:avatar+'#player',crop:null}} portraits={{resident:{url:avatar+'#resident',crop:null}}} nameStyle={noop} speechStyle={noop} onClose={()=>setShown(false)}/>:null;
+  const [expected,setExpected]=useState();
+  window.historyHarness={setScene,setScope,setShown,setExpected};
+  return shown?<SceneHistory historyVersion={expected} sceneId={sceneId} scope={scope} playerName='Player' playerPortrait={{url:avatar+'#player',crop:null}} portraits={{resident:{url:avatar+'#resident',crop:null}}} nameStyle={noop} speechStyle={noop} onClose={()=>setShown(false)}/>:null;
 }
 const root=createRoot(document.getElementById('root'));
 root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
@@ -129,6 +130,14 @@ await withBrowser(browser, async () => {
     await expect(rows.first()).toContainText("Exact paragraph 120");
     await expect(page.getByRole("region", { name: "Scene errors", exact: true })).toHaveCount(0);
 
+    await page.evaluate(() => window.historyHarness.setExpected("1".repeat(64)));
+    await finish(await pending(), payload(500, { version: "3".repeat(64) }));
+    await expect(page.getByRole("region", { name: "Scene errors", exact: true })).toContainText(
+      "Scene history changed",
+    );
+    await expect(rows).toHaveCount(0);
+    await page.evaluate(() => window.historyHarness.setExpected(undefined));
+    await finish(await pending(), payload(120, { version: "2".repeat(64), olderCursor: "older-120" }));
     await older.click();
     const staleScene = await pending();
     await page.evaluate(() => window.historyHarness.setScene("B"));
