@@ -111,6 +111,9 @@ try {
     assert.match(prompt, /warmly sarcastic/);
     assert.match(prompt, /GM-only/);
     assert.match(prompt, /prepared explanation of Visitors/);
+    assert.match(prompt, /one or two short sentences/);
+    assert.match(prompt, /one short visible gesture/);
+    assert.match(prompt, /Villages context: Professor Mari/);
     assert.doesNotMatch(prompt, /wondering why I['’]m here/i);
     assert(messages.some(({ content }) => content.includes('{"greeting":') && content.includes('"farewell":')));
     assert.doesNotMatch(prompt, /choice:|listed option|Memory terms|spoken line>|scene array/);

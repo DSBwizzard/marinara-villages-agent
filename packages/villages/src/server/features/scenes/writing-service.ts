@@ -24,6 +24,7 @@ import {
 } from "../../../shared/helpers/scene-composer.js";
 import { sceneAgendaContext, scenePlanDestination } from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
+import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
 import {
   badGateway,
@@ -260,7 +261,13 @@ export function createSceneWriting({
               : lodging
                 ? `They have a guest room at ${village.venues.find((venue) => venue.id === lodging.venueId)?.name ?? "a local inn"}.`
                 : "They are staying somewhere off-map nearby. This grants no access to a Village room.";
-        const profile = venueCardProfile(card, player.name, false, false);
+        // The Visitor tutorial supplies its own situation. The assistant card also contains unrelated lessons.
+        const profile = venueCardProfile(
+          scene.visitorIntroduction ? { ...card, scenario: MARI_VILLAGES_CONTEXT } : card,
+          player.name,
+          false,
+          false,
+        );
         const status = scene.visitorIntroduction
           ? "\nVillage role: Professor Mari is making the Village's first Visitor introduction. She will stay for 24 hours after this introduction finishes, exploring public Venues and staying off-map nearby overnight. She has no local job, Agenda or Wish."
           : visitor
@@ -1115,14 +1122,14 @@ export function createSceneWriting({
         ? buildVenueSceneBlocks({
             direction: blocksFor([
               "GM of Villages. Write Professor Mari’s two spoken parts in her playful, warmly sarcastic voice. Her character and the world are reference material. Keep GM-only information private.",
-              "She helped the player found this Village. Use a detail she can see here for a greeting or joke. Leave the player free to listen. End the greeting on that personal note. The game supplies the transition and her prepared explanation of Visitors. She then says goodbye in her own words with a callback, invites the player to find her for a chat and says she’ll be around for another day. The game handles her departure.",
-              "Do not write the tutorial, the player's part, or any game actions. Never infer absence or events from elapsed time.",
+              "Mari helped found this Village. Give her one quick personal hello about something she sees here. Stop there. The game supplies the transition and her prepared explanation of Visitors.",
+              "After the tutorial, give her one warm goodbye inviting the player to find her for a chat during her day in the Village. Leave the player’s response and Mari’s departure to the game. Never infer absence or events from elapsed time.",
               venueWritingDirection(village.narrationStyle, player.name, "compact"),
             ]),
             identity: blocksFor([...profiles, ...visitorStatus]),
             authoredInstructions,
             format: blocksFor([
-              'Return one JSON object with both strings: {"greeting":"Mari’s spoken welcome before the tutorial","farewell":"Mari’s personal goodbye after it"}. Speech only in both. You may add "arrival" for a brief visible action before she speaks.',
+              'Return JSON {"greeting":"one quick hello","farewell":"one quick goodbye"}. Speech only. Each is one short conversational beat, one or two short sentences, about 15–25 words each. Optional "arrival" is one short visible gesture. No preamble, tutorial or extra paragraphs.',
             ]),
             frame: blocksFor([
               JSON.stringify({
