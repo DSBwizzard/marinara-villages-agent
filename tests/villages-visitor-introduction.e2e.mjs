@@ -46,13 +46,11 @@ await withBrowser(browser, async () => {
       lines: [],
       submissions: [],
     };
-    const extra =
-      " We can leave the biscuits on the bench for now. I promise the pigeons are more interested in my boots than your lunch. They know exactly who dropped the crumbs.";
     const savedLines = [
-      "A story can bump into you here." + extra + "\n\nYou look unconvinced.",
+      "A story can bump into you here.\n\nYou look unconvinced.",
       "Anyway, wondering why I'm here?",
       "Me too!",
-      "I'm off to see the stalls." + extra,
+      "I'm off to see the stalls.",
       "Do keep in touch.",
     ].map((content, i) => ({
       id: "mari-" + i,
@@ -134,13 +132,6 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const paragraph = page.getByRole("region", { name: "Current paragraph" });
     await expect(paragraph).toContainText("A story can bump into you here.");
-    const readBites = async () => {
-      await expect(paragraph).not.toContainText("dropped the crumbs");
-      for (let i = 0; i < 10 && !(await paragraph.textContent()).includes("crumbs"); i++)
-        await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
-      await expect(paragraph).toContainText("crumbs");
-    };
-    await readBites();
     const sprite = page.locator(`img[src="${spriteUrl}"]`).first();
     await expect(sprite).toBeVisible();
     await sprite.evaluate(async (image) => {
@@ -166,7 +157,6 @@ await withBrowser(browser, async () => {
     await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("I'm off to see the stalls.");
-    await readBites();
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(paragraph).toContainText("A story can bump into you here.");

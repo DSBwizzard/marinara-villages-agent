@@ -54,7 +54,7 @@ export function paginateReading(
   nodes: readonly VillagesMarkdownNode[],
   fits: (start: number, end: number) => boolean,
   atomic = false,
-  scene = false,
+  splitOversized = false,
 ): ReadingPage[] {
   const text = readingText(nodes);
   if (!text.length || atomic) return [{ start: 0, end: text.length }];
@@ -65,8 +65,7 @@ export function paginateReading(
   while (start < text.length) {
     while (boundaries[first]! <= start) first++;
     let low = first,
-      // Scene dialogue and narration should pause even on a wide screen.
-      high = Math.min(boundaries.length - 1, scene ? first + 31 : Infinity),
+      high = boundaries.length - 1,
       best = first - 1;
     while (low <= high) {
       const middle = Math.floor((low + high) / 2);
@@ -75,7 +74,7 @@ export function paginateReading(
         low = middle + 1;
       } else high = middle - 1;
     }
-    if (best < first && scene) {
+    if (best < first && splitOversized) {
       const ends = [
         ...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(start, boundaries[first])),
       ].map(({ index, segment }) => start + index + segment.length);
@@ -106,7 +105,7 @@ export function paginateReading(
           break;
         }
         if (
-          scene &&
+          splitOversized &&
           clause === undefined &&
           tail.length >= (boundaries[best]! - start) / 2 &&
           /[,;:—–]["'”’)]*$/u.test(tail)
