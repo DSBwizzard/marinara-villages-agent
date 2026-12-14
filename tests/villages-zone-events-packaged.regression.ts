@@ -637,6 +637,12 @@ try {
           ? JSON.stringify({
               scene: [
                 { kind: "visible", text: "The room is bright." },
+                { kind: "speech", who: "neighbor", text: "Did you hear that?" },
+                { kind: "speech", who: "neighbor", whisper: "player", text: "Private words." },
+                { kind: "speech", who: "distant", text: "Not present." },
+                { kind: "visible", actors: [], text: "No performer." },
+                { kind: "visible", who: "neighbor", actors: ["neighbor"], text: "Ambiguous performer." },
+                { kind: "visible", text: "x".repeat(2001) },
                 { kind: "writing", text: "A placard hangs on the door.", inscription: "The kitchen is closed." },
               ],
             })
@@ -673,6 +679,11 @@ try {
       opened.lines.some((line: { content: string }) => line.content === "These should have gone in last week."),
       reply === "speech",
     );
+    if (reply === "forbidden-writing")
+      assert.deepEqual(
+        opened.lines.map((line: { content: string }) => line.content),
+        ["The room is bright.", "Did you hear that?"],
+      );
     assert(!opened.lines.some((line: { content: string }) => line.content.includes("placard")));
     await greet();
     assert.equal(completions, before + 1, "The same Scene can never purchase a second spontaneous opening");

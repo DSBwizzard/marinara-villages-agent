@@ -248,7 +248,7 @@ export function* sceneWriterParts(
   const splitView = !!readset.finalResidentCrossings && sceneDoorwayActors(readset).size > 0;
   const ordered = flatReply || readset.writerBeats === 4;
   const ordinaryProse = readset.proseSceneReply && !content.trimStart().startsWith("{");
-  const reply: Fields | null =
+  let reply: Fields | null =
     flatReply &&
     (readset.focusedDecision?.reply === "outcome" ||
       (readset.focusedDecision?.kind === "plan" && readset.focusedDecision.reply === "offer"))
@@ -268,6 +268,54 @@ export function* sceneWriterParts(
             : null
           : readWriterFrames(content);
   if (!reply) return false;
+  // Mari is the only speaker. The field names fix the order around the tutorial.
+  // Saved requests with a scene array still use their original explicit boundary.
+  if (
+    flatReply &&
+    readset.visitorIntroductionFarewell === 2 &&
+    readset.source.scene.visitorIntroduction &&
+    only(reply, ["arrival", "greeting", "farewell"])
+  ) {
+    const { arrival, greeting, farewell } = reply;
+    if (typeof greeting !== "string" || !greeting.trim()) return false;
+    const speech = { kind: "speech", who: PROFESSOR_MARI_ID };
+    reply = {
+      scene: [
+        ...(typeof arrival === "string" && arrival.trim() && arrival.length <= NARRATION_SEGMENT_CHARACTERS
+          ? [{ kind: "visible", text: arrival }]
+          : []),
+        { ...speech, text: greeting },
+        ...(typeof farewell === "string" && farewell.trim() && farewell.length <= NARRATION_SEGMENT_CHARACTERS
+          ? [{ ...speech, text: farewell, choice: "farewell" }]
+          : []),
+      ],
+    };
+  }
+  // Spontaneous openings have no effects or inter-entry dependencies. Keep only
+  // independently public entries. Never convert private or unlisted speech to scenery.
+  if (flatReply && readset.villagerOpening && only(reply, ["scene"]) && Array.isArray(reply.scene)) {
+    if (reply.scene.length > MAX_NARRATION_SEGMENTS) return false;
+    const present = (id: unknown) => identifier(id) && readset.source.scene.activeIds.includes(identify(id) ?? "");
+    const scene = reply.scene.filter(
+      (row) =>
+        object(row) &&
+        only(row, ["kind", "text", "who", "actors"]) &&
+        typeof row.text === "string" &&
+        row.text.trim() &&
+        row.text.length <= NARRATION_SEGMENT_CHARACTERS &&
+        ((row.kind === "speech" && present(row.who) && row.actors === undefined) ||
+          (row.kind === "visible" &&
+            (row.who === undefined || present(row.who)) &&
+            (row.actors === undefined ||
+              (row.who === undefined &&
+                Array.isArray(row.actors) &&
+                row.actors.length > 0 &&
+                row.actors.length <= 32 &&
+                row.actors.every(present))))),
+    );
+    if (scene.length !== reply.scene.length) omit("invalid_action_option");
+    reply = { scene };
+  }
   const wireBeats = flatReply
     ? flatSceneBeats(reply, readset)
     : only(reply, ["beats", "memories"]) && Array.isArray(reply.beats)

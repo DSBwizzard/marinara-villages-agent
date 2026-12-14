@@ -104,18 +104,12 @@ export function appendVisitorIntroductionTutorial(scene: VenueScene, farewellId?
       "So that's all I have for you about Visitors. All the company, considerably less paperwork. And who knows, if they like it enough, maybe you can convince them to move into the Village proper.",
       "Thinking",
     ],
-    [
-      "dialogue",
-      "I’ll be looking around until tomorrow. Come find me if you’d like to talk about something that isn’t a tutorial. I’m excellent company when I’m not explaining buttons.",
-      "Wave",
-    ],
     ["narration", "With a little wave, Mari sets off to look around the village.", "Wave"],
   ];
   const at = scene.lines.at(-1)?.at ?? scene.startedAt;
   const sprite = scene.continuity?.facts.visitors?.find((person) => person.characterId === PROFESSOR_MARI_ID)?.sprite;
   const explanation: VenueScene["lines"][number][] = [];
   for (const [index, [kind, content, mood]] of paragraphs.entries()) {
-    if (farewellId && index === 7) continue;
     const id = `${scene.id}-visitors-${index}`;
     if (scene.lines.some((line) => line.id === id)) continue;
     const expression = resolveSpriteExpression(sprite, mood, false, 0);
@@ -131,7 +125,7 @@ export function appendVisitorIntroductionTutorial(scene: VenueScene, farewellId?
       heardBy: ["player", PROFESSOR_MARI_ID],
       ...(expression ? { staging: [{ characterId: PROFESSOR_MARI_ID, expression }] } : {}),
     };
-    if (farewellId && index === 8) scene.lines.push(line);
+    if (farewellId && kind === "narration") scene.lines.push(line);
     else explanation.push(line);
   }
   scene.lines.splice(farewellIndex, 0, ...explanation);

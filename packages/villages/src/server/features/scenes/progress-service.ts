@@ -282,7 +282,7 @@ export function createSceneProgress({
             const farewellFormat = publication?.readset.visitorIntroductionFarewell;
             const farewellId =
               farewellFormat === 2
-                ? narrationLineId(episode.id, MARI_FAREWELL_BEAT)
+                ? episode.segments.find((line) => line.id === narrationLineId(episode.id, MARI_FAREWELL_BEAT))?.id
                 : farewellFormat
                   ? episode.segments.at(-1)!.id
                   : undefined;
