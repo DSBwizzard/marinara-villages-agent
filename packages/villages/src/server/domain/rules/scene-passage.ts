@@ -145,7 +145,8 @@ export function readScenePassage(
   const suffix = movement || aside;
   const body = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
   const captions =
-    !scope.privateGuidance && (scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
+    !scope.privateGuidance &&
+    (scope.publicLines || scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
   const linked =
     allowReaction && scope.kind === "room" && scope.contributions?.linked && !scope.privateGuidance && body === prose;
   const inline: z.infer<typeof reaction>[] = [];
@@ -233,7 +234,8 @@ export function readScenePassage(
         !scope.actors.includes(speakerId) ||
         !words ||
         caption[0].length > NARRATION_SEGMENT_CHARACTERS ||
-        /[\[\]{}<>*\x60]/u.test(words.normalize("NFKC"))
+        /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
+        words.replace(/(\*{1,2})[\p{L}\p{M}\p{N}’'-]+\1/gu, "").includes("*")
       ) {
         local.push(line);
         continue;

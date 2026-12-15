@@ -7,7 +7,7 @@ import {
 import { readScenePassage } from "./scene-passage.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
-import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { sceneInputComposition, sceneDraftSpeech, sceneDraftParts } from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
 import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
 import { mapNpcReferences } from "./npc-participation.js";
@@ -286,9 +286,36 @@ export function decodeTaggedSceneReply(
   issue?: SceneReplyIssue;
 } {
   if (readset.plainWhisper) {
-    // A private exchange is one passage. Never elevate a gesture or a quote
-    // inside that passage into attributed speech or a command.
     const action = readset.source.scene.contactGeneration?.sceneAction;
+    const composition = sceneInputComposition(readset.source);
+    if (action?.kind === "whisper" && composition !== undefined) {
+      const directory = sceneSpeakerDirectory(
+        readset.source.scene,
+        readset.npcSpeakerNames,
+        readset.npcCandidates,
+        readset.npcSpeakerLabels,
+      );
+      const accepted = !!action.proposal && /^\[agree\]\s+/u.test(content.trim());
+      const result = readScenePassage(
+        accepted ? content.trim().replace(/^\[agree\]\s+/u, "") : content,
+        {
+          kind: "room",
+          actors: [action.actorId],
+          publicLines: true,
+          contributions: {
+            words: sceneDraftSpeech(readset.source.input, composition).length,
+            attempt:
+              !action.proposal && sceneDraftParts(readset.source.input, composition).some((p) => p.kind === "do"),
+          },
+        },
+        (name) => directory.resolveAlias(name)?.id ?? directory.shortCaption(name),
+        !action.proposal && readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+      );
+      return {
+        ...result,
+        ...(result.value && (accepted || action.proposal === "separate") && { acceptedProposal: true as const }),
+      };
+    }
     if (action?.kind === "whisper" && action.proposal) {
       const accepted = /^\[agree\]\s+/u.test(content.trim());
       const prose = content.trim().replace(/^\[agree\]\s+/u, "");

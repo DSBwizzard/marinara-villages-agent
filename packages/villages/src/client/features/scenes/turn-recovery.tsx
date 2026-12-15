@@ -129,7 +129,9 @@ function readSceneDraft(
           ? { kind: "call", zoneId: saved.recipient.zoneId }
           : saved.recipient?.kind === "address" && typeof saved.recipient.actorId === "string"
             ? { kind: "address", actorId: saved.recipient.actorId }
-            : undefined,
+            : saved.recipient?.kind === "whisper" && typeof saved.recipient.actorId === "string"
+              ? saved.recipient
+              : undefined,
       editVersion: saved.editVersion,
       composition: readDraftComposition(saved.text, saved.composition ?? saved.sayLength),
     };
@@ -217,7 +219,10 @@ export function useTurnRecovery(ports: {
         !saved?.plan &&
           !saved?.moveWith &&
           !saved?.accessRequest &&
-          (!saved?.sceneAction || saved.sceneAction.kind === "address" || saved.sceneAction.kind === "call") &&
+          (!saved?.sceneAction ||
+            saved.sceneAction.kind === "address" ||
+            saved.sceneAction.kind === "call" ||
+            saved.sceneAction.kind === "whisper") &&
           pendingDraft
           ? ""
           : draft.text,
@@ -308,7 +313,10 @@ export function useTurnRecovery(ports: {
           pending.plan ||
           pending.moveWith ||
           pending.accessRequest ||
-          (pending.sceneAction && pending.sceneAction.kind !== "address" && pending.sceneAction.kind !== "call")
+          (pending.sceneAction &&
+            pending.sceneAction.kind !== "address" &&
+            pending.sceneAction.kind !== "call" &&
+            pending.sceneAction.kind !== "whisper")
         )
           return;
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)

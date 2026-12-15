@@ -719,7 +719,7 @@ function submittedSceneSpeech(context: NarrationSourceContext) {
     context.scene.contactGeneration?.accessRequest ||
     context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
     context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
-    context.scene.contactGeneration?.sceneAction?.kind === "whisper" ||
+    (context.scene.contactGeneration?.sceneAction?.kind === "whisper" && composition === undefined) ||
     (context.scene.contactGeneration?.plan && composition === undefined)
   )
     return [{ text: context.input, start: 0, end: context.input.length }];

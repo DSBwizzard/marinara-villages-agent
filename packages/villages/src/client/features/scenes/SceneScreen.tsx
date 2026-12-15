@@ -98,7 +98,13 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
   };
   const composition = currentDraftComposition();
   const parts = roomDraftParts.current;
-  const recipient = parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.recipient : undefined;
+  const [privateMode, setPrivateMode] = useState<{
+    sceneId: string;
+    recipient: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "whisper" }>;
+  }>();
+  const recipient =
+    (parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.recipient : undefined) ??
+    (privateMode && privateMode.sceneId === sceneId ? privateMode.recipient : undefined);
   const sameFailedTurn =
     room?.operation?.kind === "turn" &&
     roomErrorTrace?.submissionId === room.operation.id &&
@@ -210,6 +216,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onRecipient={(choice) => {
             composerEditVersionRef.current++;
             const current = roomDraftParts.current;
+            setPrivateMode(choice?.kind === "whisper" ? { sceneId: room.id, recipient: choice } : undefined);
             if (current?.sceneId === room.id && current.text === roomDraft) current.recipient = choice;
             rememberSceneRecipient(
               snapshot?.worldScope ?? "",
@@ -391,13 +398,11 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onDraft={(value, next: SceneComposition) => {
             composerEditVersionRef.current++;
             roomSubmissionIdRef.current = null;
-            const current = roomDraftParts.current;
             roomDraftParts.current = {
               sceneId: room.id,
               text: value,
               composition: next,
-              recipient:
-                value && current?.sceneId === room.id && current.text === roomDraft ? current.recipient : undefined,
+              recipient,
             };
             setRoomDraft(value);
           }}
@@ -407,12 +412,6 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onPlan={(plan, message) => sendRoom(undefined, undefined, { plan, message })}
           onMoveWith={(moveWith, message) => sendRoom(undefined, undefined, { moveWith, message })}
           onAskAccess={(accessRequest, message) => sendRoom(undefined, undefined, { accessRequest, message })}
-          onWhisper={(actorId, message, proposal) =>
-            sendRoom(undefined, undefined, {
-              sceneAction: { kind: "whisper", actorId, ...(proposal && { proposal }) },
-              message,
-            })
-          }
           onViewVenue={() => {
             const place =
               snapshot?.settings.venues.find((place) => place.id === room.placeId) ??

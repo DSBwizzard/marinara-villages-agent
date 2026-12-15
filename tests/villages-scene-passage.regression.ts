@@ -722,6 +722,54 @@ await runCase("scene-passage/shared-date", async () => {
   }
 });
 
+await runCase("scene-passage/composed-whisper", async () => {
+  const h = await packagedSceneServer({ rawCompletion: true });
+  try {
+    const active = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+    const say = 'My private worry. "Who took the moonstone?"';
+    let calls = 0;
+    h.model.chatComplete = async (messages) => {
+      calls++;
+      assert(messages.at(-1)!.content.includes("moonstone"));
+      return {
+        content: '[action player]: You lean on the stall.\n\nMara: "It was *my* moonstone."',
+        finishReason: "stop",
+      };
+    };
+    const response = await h.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: active.id,
+        expectedSceneRevision: active.sceneRevision,
+        submissionId: "private-act",
+        message: say + "\n\nI lean on the stall.",
+        composition: [
+          { kind: "say", end: say.length },
+          { kind: "do", end: say.length + 2 + "I lean on the stall.".length },
+        ],
+        mode: "chat",
+        targetId: "mara",
+        sceneAction: { kind: "whisper", actorId: "mara" },
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body.slice(0, 500));
+    assert.equal(calls, 1);
+    const { e } = episode(h, "private-act");
+    assert.equal(e.segments[1].speakerId, "mara");
+    assert.equal(e.segments[1].kind, "whisper");
+    assert.deepEqual(e.segments[1].heardBy.toSorted(), ["mara", "player"]);
+    assert(
+      e.grounding.some(
+        (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === "Who took the moonstone?",
+      ),
+    );
+    assert(!e.grounding.some((row) => row.excerpt?.includes("private worry")));
+    assert(e.segments[0].heardBy.includes("mara"));
+  } finally {
+    await h.stop();
+  }
+});
 await runCase("scene-passage/private-history", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
   try {

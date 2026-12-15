@@ -533,7 +533,10 @@ export function useSendRoom(ports: {
         sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
         message: string;
       },
-      recipient?: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "address" | "call" }>,
+      recipient?: Extract<
+        import("../../../shared/contracts/village.js").SceneAction,
+        { kind: "address" | "call" | "whisper" }
+      >,
     ) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
       const editVersion = composerEditVersionRef?.current ?? 0;

@@ -464,7 +464,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
           request.body.moveWithZoneId !== undefined ||
           (action.data.kind === "address" || action.data.kind === "call"
             ? composition === undefined && sayLength === undefined
-            : composition !== undefined || sayLength !== undefined) ||
+            : action.data.kind !== "whisper" && (composition !== undefined || sayLength !== undefined)) ||
           ("actorId" in action.data ? action.data.actorId : "") !== request.body.targetId)
       )
         throw badRequest("Choose one Scene action.");

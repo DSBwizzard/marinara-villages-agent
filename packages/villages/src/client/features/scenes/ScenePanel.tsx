@@ -50,7 +50,6 @@ import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
 import { useReadingPages } from "../../shared/useReadingPages.js";
 import { DialogueReader } from "../../shared/DialogueReader.js";
 import { SceneHistory } from "./SceneHistory.js";
-import { ReportSceneTurn } from "./ReportSceneTurn.js";
 import { SceneOffers } from "./SceneOffers.js";
 import { classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
 import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
@@ -61,7 +60,6 @@ import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
 import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
 import { SceneMoveWithForm } from "./SceneMoveWithForm.js";
-import { SceneWhisperForm } from "./SceneWhisperForm.js";
 import type { SceneAccessRequest, SceneMoveWith } from "../../../shared/contracts/village.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import type { ZoneLayout } from "../../../shared/helpers/zone-layout.js";
@@ -219,7 +217,6 @@ export function RoomPanel({
   onPlan,
   onSceneAction,
   onAskAccess,
-  onWhisper,
   onMoveWith,
   sendOnEnter,
   spriteCardFlipEnabled,
@@ -273,13 +270,11 @@ export function RoomPanel({
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: (
-    recipient?: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "call" | "address" }>,
+    recipient?: Extract<
+      import("../../../shared/contracts/village.js").SceneAction,
+      { kind: "call" | "address" | "whisper" }
+    >,
   ) => void;
-  onWhisper?: (
-    actorId: string,
-    message: string,
-    proposal?: import("../../../shared/contracts/relationships.js").PersonalChoice,
-  ) => Promise<boolean | undefined>;
   onAskAccess?: (accessRequest: SceneAccessRequest, message: string) => Promise<boolean | undefined>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
   onPlan?: (plan: ScenePlan, message: string) => Promise<boolean | undefined>;
@@ -309,7 +304,7 @@ export function RoomPanel({
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [history, setHistory] = useState<{ limit?: ReturnType<typeof transcriptLimit> }>();
   const historyOpen = !!history;
-  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" | "whisper" }>();
+  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" }>();
   const portraitActionsRef = useRef<HTMLDivElement>(null);
   const portraitTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -720,7 +715,11 @@ export function RoomPanel({
     !!recipient &&
     !doorwayVoices.some((c) => c.characterId === recipient) &&
     !directions.some((d) => "zone:" + d.id === recipient);
-  const blockedRecipient = !!recipient && (!addressableDraft || missingRecipient);
+  const whisper = draftRecipient?.kind === "whisper" ? draftRecipient : undefined;
+  const whisperName = whisper && room.participants.find((person) => person.characterId === whisper.actorId)?.name;
+  const blockedRecipient = whisper
+    ? !room.whisperRecipientIds?.includes(whisper.actorId) || !spoken.length
+    : !!recipient && (!addressableDraft || missingRecipient);
   const selectRecipient = (id: string) =>
     !id
       ? undefined
@@ -749,7 +748,7 @@ export function RoomPanel({
   const submitComposer = () => {
     if (!canSend || !draft.trim() || blockedRecipient) return;
     setActionsView(null);
-    onSend(selectRecipient(recipient));
+    onSend(whisper ?? selectRecipient(recipient));
   };
 
   useLayoutEffect(() => {
@@ -886,7 +885,7 @@ export function RoomPanel({
             }}
           />
           <LoreActivitySlot entries={room.lore ?? emptyLore} />
-          {notices.length > 0 ? (
+          {!waitingToCompose && notices.length > 0 ? (
             <div className={`${ELEMENT_TAG}-room-notices`} aria-live="polite">
               <button
                 type="button"
@@ -1252,7 +1251,7 @@ export function RoomPanel({
             const accessDestinations =
               room.accessDestinations?.find(({ actorId }) => actorId === villager.characterId)?.destinations ?? [];
             const canAskAccess = !!onAskAccess && accessDestinations.length > 0;
-            const canWhisper = !!onWhisper && !!room.whisperRecipientIds?.includes(villager.characterId);
+            const canWhisper = !!onRecipient && !!room.whisperRecipientIds?.includes(villager.characterId);
             const openPortrait = portraitMenu?.actorId === villager.characterId ? portraitMenu : undefined;
             const isSpeaker = villager.characterId === speaker?.characterId;
             const mobileSlot = mobileLayout[villager.characterId];
@@ -1334,17 +1333,7 @@ export function RoomPanel({
                           }
                         }}
                       >
-                        {openPortrait.form === "whisper" && onWhisper ? (
-                          <SceneWhisperForm
-                            actorId={villager.characterId}
-                            name={villager.name}
-                            disabled={!canSend || !canWhisper}
-                            onClose={closePortraitMenu}
-                            onSend={async (message, proposal) => {
-                              if (await onWhisper(villager.characterId, message, proposal)) closePortraitMenu();
-                            }}
-                          />
-                        ) : openPortrait.form === "access" && onAskAccess ? (
+                        {openPortrait.form === "access" && onAskAccess ? (
                           <SceneMoveWithForm
                             onDiscuss={draft || recipient ? undefined : discussInstead}
                             name={villager.name}
@@ -1420,7 +1409,11 @@ export function RoomPanel({
                                 className="villages-scene-portrait-move"
                                 aria-label={"Whisper to " + villager.name}
                                 title="Whisper"
-                                onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "whisper" })}
+                                onClick={() => {
+                                  setAddress(undefined);
+                                  onRecipient?.({ kind: "whisper", actorId: villager.characterId });
+                                  closePortraitMenu();
+                                }}
                               >
                                 <SceneActionIcon name="whisper" />
                               </button>
@@ -1604,7 +1597,7 @@ export function RoomPanel({
             {!ended && busy && !retrying ? waiting : null}
           </div>
         </DialogueReader>
-        {!ended && !room.visitorIntroduction && room.status === "active" && (
+        {!waitingToCompose && !ended && !room.visitorIntroduction && room.status === "active" && (
           <SceneOffers
             key={JSON.stringify([replyKey, room.sceneRevision])}
             sceneId={room.id}
@@ -1637,9 +1630,6 @@ export function RoomPanel({
           >
             <SceneActionIcon name="transcript" />
           </button>
-          {room.liveReplyId && step?.id && worldScope && !introductionActive ? (
-            <ReportSceneTurn key={step.id} sceneId={room.id} scope={worldScope} lineId={step.id} />
-          ) : null}
           {!waitingToCompose && !ended && !introductionActive && (
             <button
               ref={moveTriggerRef}
@@ -1715,6 +1705,26 @@ export function RoomPanel({
                 </button>
               </div>
             ) : null}
+            {canCompose && whisper && (
+              <div role="status" className={ELEMENT_TAG + "-scene-spoken-preview"}>
+                <strong>
+                  {room.whisperRecipientIds?.includes(whisper.actorId)
+                    ? "Whispering to " + (whisperName ?? "recipient")
+                    : "Whisper recipient unavailable"}
+                </strong>{" "}
+                {spoken.length ? "Actions can be seen." : "Quote your words in Say."}{" "}
+                <button
+                  type="button"
+                  aria-label="Stop whispering"
+                  onClick={() => {
+                    setAddress(undefined);
+                    onRecipient?.(undefined);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
             {canCompose && spoken.length ? (
               <p className={`${ELEMENT_TAG}-scene-spoken-preview`}>
                 Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
@@ -1749,7 +1759,8 @@ export function RoomPanel({
                       </button>
                     ))}
                   </div>
-                  {recipient || ((doorwayVoices.length > 0 || directions.length > 0) && addressableDraft) ? (
+                  {!whisper &&
+                  (recipient || ((doorwayVoices.length > 0 || directions.length > 0) && addressableDraft)) ? (
                     <select
                       aria-label="Address your words"
                       value={recipient}

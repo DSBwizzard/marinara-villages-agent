@@ -405,7 +405,10 @@ export function useSceneInterruptedSubmission(ports: {
           plan ||
           moveWithZoneId ||
           accessRequest ||
-          (sceneAction && sceneAction.kind !== "address" && sceneAction.kind !== "call")
+          (sceneAction &&
+            sceneAction.kind !== "address" &&
+            sceneAction.kind !== "call" &&
+            sceneAction.kind !== "whisper")
         )
           return;
         restoredSceneDraftRef.current = restoreKey;

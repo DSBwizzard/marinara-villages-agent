@@ -494,7 +494,8 @@ export function compactSceneExchange(
         pastExchange: "e" + exchangeNumber,
         inputWithheld: true,
         groundedInput: [...inputs.values()].map(([row]) => ({ kind: "speech", who: "player", text: row.text })),
-        historyLines: segmentsWithAudience.map(({ segment, shared }) => ({
+        historyLines: segmentsWithAudience.map(({ segment, shared, caption }) => ({
+          ...(caption && { speakerName: caption }),
           kind: segment.kind === "narration" ? "visible" : "speech",
           who: segment.kind === "narration" ? segment.performedBy : segment.speakerId,
           text: "text" in segment ? segment.text : "",
@@ -531,9 +532,11 @@ export function compactSceneExchange(
         }
       : {}),
     historyLines: segmentsWithAudience.map(
-      ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections }) => {
+      ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections, caption }) => {
+        const name = caption && kind !== "narration" ? { speakerName: caption } : {};
         return {
           ...((!dialogueOnly || kind !== "narration") && { pastSpeaker: speakerId }),
+          ...name,
           kind: kind === "dialogue" ? "speech" : kind === "narration" ? "visible" : kind,
           ...text,
           ...(performedBy ? { who: performedBy } : {}),

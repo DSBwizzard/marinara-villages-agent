@@ -353,7 +353,8 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       value.sceneId &&
         line &&
         line.delivery === "whisper" &&
-        line.targetId === actorId &&
+        (line.targetId === actorId ||
+          (line.kind === "whisper" && line.speakerId === actorId && line.targetId === "player")) &&
         actorId !== "player" &&
         cast.has(actorId) &&
         line.heardBy.length === 2 &&

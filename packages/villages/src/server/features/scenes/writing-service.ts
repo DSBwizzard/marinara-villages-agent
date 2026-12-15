@@ -340,28 +340,31 @@ export function createSceneWriting({
       hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
     );
     let spoken = 0;
-    const submission = whisper
-      ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
-      : conversationalAction || (focused && (moveWith || accessRequest || inputComposition === undefined))
+    const submission =
+      whisper && inputComposition === undefined
         ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
-        : roomAction || sceneAction?.kind === "approach"
-          ? [{ kind: "attempt" as const, text: input }]
-          : inputComposition === undefined
-            ? undefined
-            : sceneDraftParts(input, inputComposition).flatMap<{
-                kind: "speech" | "private" | "attempt";
-                text: string;
-                source?: { spoken: number };
-              }>(({ kind, text }) => {
-                if (kind === "do") return [{ kind: "attempt", text }];
-                return sceneSayPieces(text, Array.isArray(inputComposition))
-                  .filter((piece) => piece.text.trim())
-                  .flatMap((piece): { kind: "private" | "speech"; text: string; source?: { spoken: number } }[] => {
-                    if (piece.kind === "private") return [{ ...piece, kind: "private" }];
-                    const source = { spoken: ++spoken };
-                    return initialListeners.length ? [{ ...piece, kind: "speech", source }] : [];
-                  });
-              });
+        : conversationalAction || (focused && (moveWith || accessRequest || inputComposition === undefined))
+          ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
+          : roomAction || sceneAction?.kind === "approach"
+            ? [{ kind: "attempt" as const, text: input }]
+            : inputComposition === undefined
+              ? undefined
+              : sceneDraftParts(input, inputComposition).flatMap<{
+                  kind: "speech" | "private" | "attempt";
+                  text: string;
+                  source?: { spoken: number };
+                }>(({ kind, text }) => {
+                  if (kind === "do") return [{ kind: "attempt", text }];
+                  return sceneSayPieces(text, Array.isArray(inputComposition))
+                    .filter((piece) => piece.text.trim())
+                    .flatMap((piece): { kind: "private" | "speech"; text: string; source?: { spoken: number } }[] => {
+                      if (piece.kind === "private") return [{ ...piece, kind: "private" }];
+                      const source = { spoken: ++spoken };
+                      return initialListeners.length ? [{ ...piece, kind: "speech", source }] : [];
+                    });
+                });
+    if (whisper && !spoken && inputComposition !== undefined)
+      throw badRequest("Quote the words you want to whisper in Say.");
     // Keep the original input in the evidence readset. Only the writer's view can select context.
     const passage =
       proseOrdinary && !scene.contactGeneration?.contactKind && submission
@@ -1735,12 +1738,22 @@ export function createSceneWriting({
           direction: blocksFor(compactDirection),
           identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
+            ...(inputComposition !== undefined
+              ? [
+                  'Write each private spoken line as Name: "their own words" on its own line. Use the supplied speaker name. Put gestures in separate paragraphs. Never repeat private guidance as spoken words.',
+                  ...(submission?.some((p) => p.kind === "attempt") && !proposal
+                    ? [
+                        "Describe the observable result of the player’s Do in a separate paragraph beginning [action player]:. No thoughts or whispered information in that public action.",
+                      ]
+                    : []),
+                ]
+              : []),
             proposal
               ? "This is a private decision with the player. " +
                 (proposal === "separate" || proposal === "stopSharing"
                   ? "The player ends the arrangement. Respond in your voice."
                   : "Only if you freely agree to the exact request, start with [agree]. Otherwise reply naturally without a tag. Feelings alone never decide consent.")
-              : "Whisper back to the player. Write the private moment in natural prose, including your answer and any gestures. Only the two of you share it. Use what you actually remember. Leave missing details uncertain.",
+              : "Whisper back in your own voice. Keep your words private. Preserve who said what and leave gaps open.",
             ...(!proposal && !context.protections.length && findCardCharacter(village, whisper.actorId)
               ? [
                   'Only for changed feelings toward the player, append one private line [memories]: {"owner":' +

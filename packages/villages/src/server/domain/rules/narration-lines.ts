@@ -86,13 +86,17 @@ export function narrationLines(
     const action = scene.contactGeneration.sceneAction;
     memoryRequire(action?.kind === "whisper", "Whisper needs its captured recipient");
     for (const line of lines) {
+      if (line.kind === "narration" && line.performedBy === "player" && !action.proposal) continue;
       memoryRequire(
-        line.kind === "narration" && line.heardBy.includes(action.actorId) && line.heardBy.includes("player"),
+        (line.kind === "narration" || line.speakerId === action.actorId) &&
+          line.heardBy.includes(action.actorId) &&
+          line.heardBy.includes("player"),
         "Whisper participants must share the same Zone",
       );
       line.heardBy = [action.actorId, "player"];
       line.delivery = "whisper";
-      line.targetId = action.actorId;
+      if (line.kind !== "narration") line.kind = "whisper";
+      line.targetId = line.kind === "narration" ? action.actorId : "player";
       delete line.soundOnly;
     }
   }
