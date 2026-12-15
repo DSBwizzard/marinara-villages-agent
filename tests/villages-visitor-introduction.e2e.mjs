@@ -149,11 +149,14 @@ await withBrowser(browser, async () => {
       .locator("article")
       .first()
       .locator("." + tag + "-scene-message-name");
-    await expect(face.locator("img")).toBeVisible();
-    await face.locator("img").evaluate((image) => image.decode());
+    const portrait = face.locator("img");
+    await expect(portrait).toBeVisible();
+    // A lazy portrait can have a layout box before Chromium has started loading it.
+    await expect.poll(() => portrait.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+    await portrait.evaluate((image) => image.decode());
     const box = await face.boundingBox();
     const title = await name.boundingBox();
-    const photo = await face.locator("img").boundingBox();
+    const photo = await portrait.boundingBox();
     assert.ok(
       photo.x + photo.width <= title.x && photo.height <= box.height + 1,
       "Loaded portrait stays inside its column",
