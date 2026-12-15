@@ -525,12 +525,12 @@ export function createSceneWriting({
         source: { ...readset.source, ...sceneCompositionFields(inputComposition!) },
         scenePassage: passage && {
           ...passage,
+          boundedNotes: true,
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
               words: writerSubmission!.filter((p) => p.kind === "speech").length,
               attempt: writerSubmission!.some((p) => p.kind === "attempt"),
-              ...(reaction && { linked: true as const }),
             },
           }),
         },
@@ -571,6 +571,22 @@ export function createSceneWriting({
             ? { privateTo: whisper.actorId }
             : { listening: ["player", ...listeners] }),
       };
+      const labels: string[] = [];
+      if ((!passage?.privateGuidance && passage?.kind === "room") || focused) {
+        const roles = passageLabels(selectedContext);
+        const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, selectedContext.npcCandidates, roles);
+        for (const { characterId, name } of cast) {
+          if (
+            !(passage?.actors ?? listeners).includes(characterId) ||
+            contactPosition(scene, characterId) !== scene.zoneId
+          )
+            continue;
+          const label = [roles[characterId], npcSpeakerNames[characterId], name].find(
+            (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
+          );
+          if (label) labels.push(label + ": “…”");
+        }
+      }
       const sharedStart = (people: typeof cast, remote = false) => {
         const solo = !people.length;
         const direction = [
@@ -618,8 +634,20 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. Only a completed handoff changes possession. Follow the latest witnessed change across visits. Distinguish hearsay. Leave gaps open.",
+              text: "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. Only a completed handoff changes possession. Follow the latest witnessed change across visits. Leave unseen events unknown. Dialogue records what was said. Current facts govern.",
             },
+            ...(!remote && !solo
+              ? [
+                  {
+                    text:
+                      "Write the public scene directly in natural paragraphs. Keep thoughts private. " +
+                      (labels.length
+                        ? "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n" +
+                          labels.join("\n")
+                        : "Begin after the player’s words."),
+                  },
+                ]
+              : []),
           ],
         };
       };
@@ -649,25 +677,9 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           writerSubmission.some((part) => part.kind === "speech" || part.kind === "attempt") &&
           !passage.privateGuidance;
-        const captions = !passage.privateGuidance;
-        const labels: string[] = [];
-        if (captions && !remote) {
-          const roles = passageLabels(selectedContext);
-          const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, selectedContext.npcCandidates, roles);
-          for (const { characterId, name } of people) {
-            const label = [npcSpeakerNames[characterId], name, roles[characterId]].find(
-              (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
-            );
-            if (label) labels.push(label + ": “…”");
-          }
-        }
         const format = remote
           ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
-          : solo
-            ? "Write in paragraphs. Use private thoughts only to guide this reply."
-            : labels.length
-              ? "Write the public scene directly in natural paragraphs. Begin each speaker’s paragraph with Name: and keep their dialogue and gestures together. Leave scenery unlabelled and thoughts private."
-              : "Write the public scene directly in natural paragraphs. Begin after the player's words. Keep private thoughts private.";
+          : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
           "Continue from the attempt. Show its outcome once through what changes or how people react. It can fail. Answer what the player looks for when observable. Keep concealed details private.";
@@ -692,7 +704,7 @@ export function createSceneWriting({
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
         const changes = reaction
-          ? 'On [spoken] or [action] turns, consider lasting fondness and attraction separately. Mark changed feelings only. Include feelings between residents. Weigh deeds, risks and betrayal. Flirting, apology or refusal alone earns nothing. A promised repair is pending.\nFor a resident change start a paragraph [action performerID -> listenerID warmer]: with the deed and reaction. The listener feels warmer toward the performer. Use cooler for hurt, grows/fades for attraction, unwelcome/eases for aversion. Use player as performer only for visible Do results. For player speech instead end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. For multiple utterances add spoken (1-based). One change per direction. Omit routine reactions and other labels.'
+          ? 'For lasting changes only, consider fondness and attraction separately. Optional final private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. Use warmth warmer/cooler or romance grows/fades/unwelcome/eases. Default: one player utterance. For resident speech or a deed add "about":"performer ID" (player for Do). Mark the deed [action ID]:. One per direction.'
           : "";
         const blocks = buildVenueSceneBlocks({
           ...sharedStart(people, remote),
@@ -709,20 +721,7 @@ export function createSceneWriting({
               }),
             },
           ],
-          metadata:
-            remote || solo
-              ? []
-              : [
-                  {
-                    text: [
-                      format,
-                      labels.length ? "Use these names for the people here.\n" + labels.join("\n") : "",
-                      changes,
-                    ]
-                      .filter(Boolean)
-                      .join("\n"),
-                  },
-                ],
+          metadata: changes ? [{ text: changes }] : [],
           circumstances: [
             ...references.map(({ block }) => block),
             ...(passage.meetLocal
@@ -1577,7 +1576,8 @@ export function createSceneWriting({
         conversation: context.parts.flatMap((part) =>
           selectedAppointment && conversationalAction && part.targets.some(({ id }) => id === selectedAppointment.id)
             ? [{ ...part.block, optional: undefined }]
-            : part.block.evidenceId === "relationship-attitudes" ||
+            : (focused && part.passageReference) ||
+                part.block.evidenceId === "relationship-attitudes" ||
                 part.block.evidenceId === "focused-perspective" ||
                 part.block.evidenceId?.startsWith("shared-correction:")
               ? [part.block]

@@ -96,6 +96,10 @@ await runCase("scene-prefix/current-native-context", async () => {
             .join("\n");
         prefixes.push(prefix);
         assert.equal(changing.includes("[memories]"), change !== "protected");
+        assert(
+          stable.includes("Write the public scene directly") && !changing.includes("Write the public scene directly"),
+        );
+        assert(!stable.includes("[memories]"));
         const frame = messages.find((row) => row.content.includes("## Current Scene reference"));
         assert.equal(frame?.role, "user");
         assert(!frame.cacheBreakpoint);
@@ -517,7 +521,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert(teaRequest.indexOf("No fixed hour.") < teaRequest.indexOf("## Current Scene reference"));
     assert(teaRequest.includes("2026-11-09") && teaRequest.includes("2026-11-10"));
     assert.equal(teaRequest.split("No fixed hour.").length, 2);
-    assert(teaRequest.indexOf("last break in this conversation") > teaRequest.indexOf("No fixed hour."));
+    assert(teaRequest.indexOf("Previous visit after") > teaRequest.indexOf("No fixed hour."));
     assert.match(teaRequest, /Resuming after a break.*yesterday/);
     assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));

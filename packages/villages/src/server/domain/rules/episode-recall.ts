@@ -297,7 +297,10 @@ export function sharedSceneExchange(
           (actor) =>
             actor.id === line.contributorId && actor.incarnation === continuityActor(state, actor.id)?.incarnation,
         );
-      reply.push((channel === "words" || contribution) && line.name ? line.name + ": " + row.text : row.text);
+      // Preserve witnessed wording as speech. A caption on a mixed
+      // contribution is not testimony that every sentence is a fact.
+      const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : row.text;
+      reply.push((channel === "words" || contribution) && line.name ? line.name + ": " + content : content);
     } else if (heard) reply.push("Sound only: " + sound);
   }
   return {

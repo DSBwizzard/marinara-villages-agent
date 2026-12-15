@@ -55,6 +55,7 @@ import { estimatedTextTokens, recallTerms } from "./text-recall.js";
 import type { RecallPriority } from "./recall-priority.js";
 import { hasWritingEvidence, type VenueWritingBlock } from "./venue-writing.js";
 import { sceneContinuityView } from "./scene-continuity.js";
+import { evaluateZoneAccess } from "./venue-access.js";
 import { narrationAccessScopes } from "./narration-access.js";
 import { sceneElapsed, capturedSceneCalendar } from "./scene-calendar.js";
 import {
@@ -72,7 +73,7 @@ import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
 import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
 import { sceneHearingAudience, scenePresentIds } from "./scene-record.js";
-import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
+import { recalledAppointment, sceneAppointmentFacts } from "./agenda-overview.js";
 
 type Part = {
   block: VenueWritingBlock;
@@ -631,6 +632,10 @@ export function narrationContinuityContext(
     const stamp = when
       ? {
           transcriptAt: when.date + " " + when.time,
+          ...(localHistory &&
+            Date.parse(calendar.instant) - Date.parse(when.instant) >= 300_000 && {
+              sharedElapsed: sceneElapsed(when, calendar),
+            }),
           ...(view.sceneId !== scene.id || episodeOrder.get(view.id)! <= (through ?? -1)
             ? {
                 beforeBreak: true as const,
@@ -749,19 +754,54 @@ export function narrationContinuityContext(
   const elapsedMinutes =
     previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.at)) / 60_000);
   const local = new ZonedDate(at, calendar.timeZone);
-  const confirmedAppointments = sceneConfirmedAppointments(state, writerIds, views, local);
-  const knownAppointments = passage
-    ? confirmedAppointments.filter((row) => audience.every((id) => row.knownBy.includes(id)))
-    : confirmedAppointments;
-  if (knownAppointments.length)
+  const appointments = sceneAppointmentFacts(
+    state,
+    writerIds,
+    views,
+    local,
+    passage || focusedActorId ? audience : undefined,
+  );
+  if (appointments.confirmedAppointments || (localHistory && appointments.recentAppointments))
     parts.push({
       ...emptyPart(),
-      ...(passage && { passageReference: true as const }),
+      ...(localHistory && { passageReference: true as const }),
       block: {
-        text: JSON.stringify({ confirmedAppointments: knownAppointments }),
+        text: JSON.stringify(
+          localHistory ? appointments : { confirmedAppointments: appointments.confirmedAppointments },
+        ),
         evidenceId: "confirmed-appointments",
       },
     });
+  // Permission is shared only with the issuer and player in this venue.
+  if (localHistory && audience.length === 2 && venue.access?.permissions.length) {
+    const playerInvitations = (venue.zones ?? []).flatMap((zone) => {
+      const decision = evaluateZoneAccess(venue, zone, "player", {
+        sceneId: scene.id,
+        at: local,
+        environment: state.narrative,
+      });
+      const grant =
+        decision.allowed &&
+        decision.permissionId &&
+        venue.access?.permissions.find((g) => g.id === decision.permissionId);
+      return grant && writerIds.includes(grant.issuerId) && audience.includes(grant.issuerId)
+        ? [
+            {
+              to: zone.name,
+              from: grant.issuerId,
+              duration: grant.duration,
+              ...(grant.expiresAt && { until: grant.expiresAt }),
+            },
+          ]
+        : [];
+    });
+    if (playerInvitations.length)
+      parts.push({
+        ...emptyPart(),
+        passageReference: true as const,
+        block: { text: JSON.stringify({ playerInvitations }), evidenceId: "shared-permission" },
+      });
+  }
   const instant = local.getTime();
   const bookedEpisodes = new Set<string>();
   for (const booking of state.residentPlans.appointments ?? []) {
@@ -869,7 +909,7 @@ export function narrationContinuityContext(
     for (const [key, group] of groups)
       parts.push({
         ...group.part,
-        ...(passage &&
+        ...(localHistory &&
           audience.every((id) => group.knownFor.some(({ actorId }) => actorId === id)) && {
             passageReference: true as const,
             // Preserve each holder's knowledge proof without granting citation or edit authority.
@@ -1092,7 +1132,7 @@ export function narrationContinuityContext(
       targets: [target],
       provenance: { [continuityHolderKey(room)]: [continuityVersionUnit(versionId)] },
       block: {
-        text: JSON.stringify({ roomEntry: entry }),
+        text: JSON.stringify({ roomEntry: localHistory ? { text: entry.text } : entry }),
         evidenceId: "room-context:" + entry.id,
         ...(!required ? { optional: "memory" as const } : {}),
       },

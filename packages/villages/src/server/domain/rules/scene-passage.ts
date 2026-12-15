@@ -13,6 +13,8 @@ export type ScenePassage = {
   privateGuidance?: true;
   /** Only new requests reserve a complete caption line for public words. */
   publicLines?: true;
+  /** A complete single-line record delimits private assessments on new public turns. */
+  boundedNotes?: true;
   meetLocal?: true;
   privateReply?: true;
   contributions?: { words: number; attempt: boolean; linked?: true };
@@ -94,7 +96,7 @@ const relationshipLabels = new Set<string>([
 export function readScenePassage(
   content: string,
   scope: ScenePassage,
-  resolveSpeaker?: (name: string) => string | undefined,
+  resolveSpeaker?: (name: string, exact?: boolean) => string | undefined,
   allowReaction = false,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
@@ -141,10 +143,44 @@ export function readScenePassage(
     }
     return { value: { segments } };
   }
-  // Quarantine the entire private section even if the label is malformed.
-  // Only a complete header authorizes reading a reaction.
   const notes = /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
-  const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
+  let prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
+  let trailer = notes ? raw.slice(notes.index) : "";
+  // Old requests reserved the entire tail. A new single-line assessment can
+  // end before the story does. Resume only at unambiguous public boundaries.
+  if (scope.boundedNotes && trailer) {
+    const lines = trailer.trim().split(/\r?\n/u);
+    const onlyRecords = lines.every((line) => {
+      const entry = /^\[memories\]:[ \t]*(\{.*\}|\[.*\])$/u.exec(line.trim());
+      const wrapper = entry && parseSceneObject('{"entry":' + entry[1] + "}");
+      return wrapper && Object.keys(wrapper).length === 1;
+    });
+    if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1)))
+      return invalid;
+    if (lines.length > 1 && !onlyRecords) {
+      const record = /^\[memories\]:[ \t]*(\[.*\])[ \t]*$/u.exec(lines[0]);
+      const data = record && parseSceneObject('{"rows":' + record[1] + "}");
+      if (
+        !allowReaction ||
+        !scope.publicLines ||
+        scope.privateGuidance ||
+        scope.privateReply ||
+        !trailer.startsWith("\n") ||
+        !data ||
+        Object.keys(data).length !== 1 ||
+        !z.array(reaction).max(8).safeParse(data.rows).success
+      )
+        return invalid;
+      for (const line of lines.slice(1)) {
+        if (!line.trim()) continue;
+        const name = /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim())?.[1];
+        const id = name && passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
+        if (!id || !scope.actors.includes(id) || /[\[\]{}<>\x60]/u.test(line.normalize("NFKC"))) return invalid;
+      }
+      prose += "\n\n" + lines.slice(1).join("\n").trim();
+      trailer = "";
+    }
+  }
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
   const movement = /\n[ \t]*\[move\b[^\r\n\[\]]*\]$/iu.exec(prose);
@@ -191,6 +227,7 @@ export function readScenePassage(
     const direction = /^\[(action[ \t]+)?([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\](?::|(?=\s))/u.exec(
       paragraph,
     );
+    if (scope.boundedNotes && direction) return invalid;
     if (direction && !direction[1]) {
       const known = (id: string) => scope.actors.includes(id) || scope.actors.includes(resolveSpeaker?.(id) ?? "");
       if (!linked || !known(direction[2]) || !known(direction[3]) || !relationshipLabels.has(direction[4]))
@@ -313,7 +350,6 @@ export function readScenePassage(
       return true;
     }
   }
-  const trailer = notes ? raw.slice(notes.index) : "";
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
   if ((header || inline.length) && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
     const content = header ? trailer.slice(header[0].length).trim() : "";
@@ -338,8 +374,20 @@ export function readScenePassage(
         )
           return [];
         const words = scope.contributions?.words ?? 1;
-        const line = seen && segments[seen - 1];
-        if (seen) {
+        let line = seen ? segments[seen - 1] : undefined;
+        if (scope.boundedNotes) {
+          if (seen || spoken || !scope.contributions) return [];
+          if (data.about !== undefined) {
+            // A mixed caption identifies the storyteller's focus, not the
+            // performer of every gesture or the speaker of every quotation.
+            const evidence = segments.filter(
+              (s) => !s.narratorOnly && (s.kind === "dialogue" ? s.speakerId === about : s.actors?.[0] === about),
+            );
+            if (evidence.length !== 1) return [];
+            line = evidence[0];
+            line.id = "reaction-" + (segments.indexOf(line) + 1);
+          } else if (words !== 1) return [];
+        } else if (seen) {
           if (spoken || !line || line.narratorOnly || (about === "player" && !scope.contributions?.attempt)) return [];
           if (line.kind === "dialogue" ? line.speakerId !== about : line.actors?.[0] !== about) return [];
           line.id = "reaction-" + seen;

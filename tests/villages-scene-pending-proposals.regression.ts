@@ -221,6 +221,23 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
     assert.equal((await post("/agendas/mara/appointments", { token: offer.token })).statusCode, 200);
     assert.equal((await world()).residentPlans.appointments?.length, 1);
+    await send("What did we arrange?", "Mara: “Next week, I think.”", [
+      '"status":"upcoming"',
+      '"when":"tomorrow 12:00',
+      '"activity":"Compare maps"',
+    ]);
+    mock.timers.setTime(Date.parse("2026-11-11T10:00:00.000Z"));
+    await send("When was that again?", "Mara: “Today at noon.”", ['"when":"today 12:00', "Next week, I think."]);
+    await send(
+      "What about later?",
+      "Let me check.",
+      ['"when":"today 12:00', '"status":"upcoming"'],
+      [],
+      true,
+      undefined,
+      false,
+      { ...plan, time: { ...plan.time, startMinute: 780, endMinute: 810 } },
+    );
     const fit = host.model.fitContext;
     host.model.fitContext = (messages, options) => {
       mock.timers.setTime(Date.parse("2026-11-12T10:00:00.000Z"));

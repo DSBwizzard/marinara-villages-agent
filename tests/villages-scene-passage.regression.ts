@@ -74,13 +74,13 @@ await runCase("scene-passage/reaction", async () => {
     try {
       demo.model.chatComplete = async () => ({
         content:
-          '[action player]: You give Mara your last dry coat.\n\nShe takes it. “I won’t forget this.”\n[memories]: [{"owner":"mara","seen":1,"warmth":"warmer"}]',
+          '[action player]: You give Mara your last dry coat.\n\nShe takes it. “I won’t forget this.”\n[memories]: [{"owner":"mara","about":"player","warmth":"warmer"}]',
         finishReason: "stop",
       });
       await send(demo, "dry-coat", "I give her my coat.", "do");
       assert.deepEqual(await scores(demo), [3, 0]);
       demo.model.chatComplete = async () => ({
-        content: 'A coat hangs on the peg.\n[memories]: [{"owner":"mara","seen":1,"warmth":"warmer"}]',
+        content: 'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","warmth":"warmer"}]',
         finishReason: "stop",
       });
       await send(demo, "uncredited-coat", "I look around.", "do");
@@ -173,10 +173,10 @@ await runCase("scene-passage/reaction", async () => {
     let calls = 0;
     host.model.chatComplete = async (m) => {
       calls++;
-      const reminder = m.find((row) => row.content.includes("consider lasting fondness"))!.content;
+      const reminder = m.find((row) => row.content.includes("consider fondness"))!.content;
       assert(m.at(-1)!.content.startsWith("[spoken]"));
       assert(!m.at(-1)!.content.includes("lasting trust"));
-      assert.match(reminder, /consider lasting fondness and attraction separately.*changed feelings only/u);
+      assert.match(reminder, /lasting changes only.*consider fondness and attraction separately/u);
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
@@ -294,7 +294,7 @@ await runCase("scene-passage/repair-reply", async () => {
         const next = m.map((r) => r.content).join("\n");
         assert(next.includes(question) && next.includes(correction));
         assert(lines.every((line) => !next.includes(line)));
-        assert(next.includes("changed feelings only"));
+        assert(next.includes("lasting changes only"));
         return { content: '“Pasta. Want some?”\n[memories]: {"owner":"mara","warmth":"warmer"}', finishReason: "stop" };
       };
       await send(cold, "follow-correction", "I would love to help. What are you making?");
@@ -539,9 +539,9 @@ await runCase("scene-passage/full-room", async () => {
         content:
           "[ action mara]: " +
           gesture +
-          "\n\nMara: “" +
+          "\n\nMara: She nods. “" +
           promise +
-          '”\n[memories]: [{"owner":"kit","about":"mara","seen":1,"warmth":"warmer"},{"owner":"nell","warmth":"warmer"},{"owner":"guest","warmth":"warmer"}]',
+          '”\n[memories]: [{"owner":"kit","about":"mara","warmth":"warmer"},{"owner":"nell","warmth":"warmer"},{"owner":"guest","warmth":"warmer"}]',
         finishReason: "stop",
       };
     };
@@ -591,12 +591,13 @@ await runCase("scene-passage/full-room", async () => {
       await checkWitnesses(cold);
       const denial = "Mara pushes Kit’s gift back across the table. “You shouldn’t have opened my mail.”";
       cold.model.chatComplete = async (messages) => {
-        assert(messages.some((row) => row.content.includes("[action performerID -> listenerID warmer]")));
+        assert(messages.some((row) => row.content.includes("[action ID]:")));
+        assert(!messages.some((row) => row.content.includes(" -> listenerID")));
         return {
           content:
-            "Kit waits.\n[action mara -> kit cooler] " +
+            "Kit waits.\n[action mara]: " +
             denial +
-            "\n\n[action nell -> guest warmer]: Nell offers a seat.",
+            '\n\n[action nell]: Nell offers a seat.\n[memories]: [{"owner":"kit","about":"mara","warmth":"cooler"},{"owner":"guest","about":"nell","warmth":"warmer"}]',
           finishReason: "stop",
         };
       };
@@ -720,7 +721,7 @@ await runCase("scene-passage/promises", async () => {
       );
       return {
         content:
-          "[action kit -> mara grows]: Kit asks Mara for a kiss. She smiles and leans in.\n\n[action mara -> kit grows]: Mara kisses Kit. Kit draws her closer.",
+          '[action kit]: Kit asks Mara for a kiss. She smiles and leans in.\n\n[action mara]: Mara kisses Kit. Kit draws her closer.\n[memories]: [{"owner":"mara","about":"kit","romance":"grows"},{"owner":"kit","about":"mara","romance":"grows"}]',
         finishReason: "stop",
       };
     };
@@ -1636,6 +1637,45 @@ await runCase("scene-passage/trailer", async () => {
       segments: [{ kind: "narration", text: words }],
     });
   const note = '[memories]: [{"owner":"mara","warmth":"cooler"}]';
+  const current = {
+    ...room,
+    actors: ["mara", "kit"],
+    contributions: { words: 1, attempt: false },
+    publicLines: true as const,
+    boundedNotes: true as const,
+  };
+  const names = (name: string) => name.toLowerCase();
+  const deed = '\n[memories]: [{"owner":"kit","about":"mara","warmth":"warmer"}]';
+  const invite = "Mara: “Join me?”";
+  const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
+  const misplaced = invite + "\n" + note + "\n\n" + yes;
+  const restored = readScenePassage(misplaced, current, names, true).value;
+  assert.deepEqual(
+    restored?.segments.map((s) => s.text),
+    ["Join me?", yes.slice(5)],
+  );
+  assert(!restored?.keep);
+  assert(readScenePassage(invite + deed, current, names, true).value?.keep);
+  for (const prose of [
+    invite + "\n" + invite,
+    "Mara: Kit passes the cup.",
+    "A quiet pause.",
+    "[impression]: A doubt.",
+  ]) {
+    const unproved = readScenePassage(prose + deed, current, names, true);
+    assert(unproved.value && !unproved.value.keep);
+  }
+  for (const tail of [
+    "private continuation",
+    "Other: “I know.”",
+    "Kit: [private] My secret.",
+    note + "\nUnknown text",
+  ]) {
+    assert.equal(readScenePassage(invite + "\n" + note + "\n" + tail, current, names, true).value, null);
+  }
+  assert.equal(readScenePassage(invite + "\n[memories]: {broken\n" + yes, current, names, true).value, null);
+  assert.equal(readScenePassage(invite + "\n" + note + " " + yes, current, names, true).value, null);
+  assert.equal(readScenePassage(misplaced, ordinary, names, true).value?.segments.length, 1);
   assert.deepEqual(
     readScenePassage(words + " " + note, ordinary, undefined, true),
     readScenePassage(words + "\n" + note, ordinary, undefined, true),
@@ -1686,7 +1726,7 @@ await runCase("scene-passage/trailer", async () => {
     let calls = 0;
     h.model.chatComplete = async () => {
       calls++;
-      return { content: words + "\n[move 99]\n[memories]: {broken\nprivate continuation", finishReason: "stop" };
+      return { content: words + "\n[move 99]\n[memories]: {broken", finishReason: "stop" };
     };
     const play = await send(h, "trailer", "Would you come along?");
     assert.equal(calls, 1);
@@ -1709,6 +1749,23 @@ await runCase("scene-passage/trailer", async () => {
         ["Mara considers it."],
       );
       assert.doesNotMatch(JSON.stringify(next.view("mara")), /privately relieved/);
+      const continuation = "She fumbles her cup. “Yes, before I lose my nerve!”";
+      cold.model.chatComplete = async () => ({
+        content: "The kettle whistles.\n" + note + "\n\nMara: " + continuation,
+        finishReason: "stop",
+      });
+      const restored = await send(cold, "mid-reply", "How about now?");
+      assert(restored.lines.some((l: { content: string }) => l.content === continuation));
+      const saved = episode(cold, "mid-reply");
+      for (const who of ["player", "mara"]) assert(saved.view(who).some((l) => l.text === continuation));
+      assert.doesNotMatch(JSON.stringify(saved.e.segments), /memories|cooler/);
+      assert.deepEqual(await scores(cold), [0, 0]);
+      cold.model.chatComplete = async (messages) => {
+        assert(messages.some((m) => m.role === "assistant" && m.content.includes(continuation)));
+        assert(!messages.some((m) => m.content.includes(note)));
+        return { content: "Mara smiles.", finishReason: "stop" };
+      };
+      await send(cold, "mid-reply-return", "Shall we?");
     } finally {
       await cold.stop();
     }

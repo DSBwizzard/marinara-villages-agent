@@ -471,25 +471,54 @@ export function recalledAppointment(world: VillageState, view: ContinuityView, n
   return { status: past ? "past" : "confirmed", activity: booking.activity, time: booking.time };
 }
 
-export function sceneConfirmedAppointments(
+/** Project only terms that survive each participant's current view. A past slot does not prove attendance. */
+export function sceneAppointmentFacts(
   world: VillageState,
   writerIds: readonly string[],
   views: readonly ContinuityView[],
   now: ZonedDate,
+  audience?: readonly string[],
 ) {
-  return currentAppointments(world, now).flatMap((booking) => {
-    if (booking.cancelled || !writerIds.includes(booking.resident.id)) return [];
+  const today = Date.parse(agendaDateKey(now));
+  const confirmedAppointments = [],
+    recentAppointments = [];
+  for (const booking of world.residentPlans.appointments ?? []) {
+    if (!writerIds.includes(booking.resident.id)) continue;
+    const time = booking.time;
+    const days = (Date.parse(time.date) - today) / 86_400_000;
+    if (days < -1) continue;
     const knownBy = views.flatMap((view) =>
-      view.id === booking.id &&
-      view.holder.kind === "actor" &&
-      recalledAppointment(world, view, now)?.status === "confirmed"
+      view.id === booking.id && view.holder.kind === "actor" && recalledAppointment(world, view, now)
         ? [view.holder.id]
         : [],
     );
-    return knownBy.length
-      ? [{ resident: booking.resident.id, with: "player", activity: booking.activity, time: booking.time, knownBy }]
-      : [];
-  });
+    if (!knownBy.length || audience?.some((id) => !knownBy.includes(id))) continue;
+    const venue = findLocation(world, time.venueId);
+    const zone = venue && resolveVenueZone(venue, time.zoneId ?? "exterior");
+    if (!venue || !zone) continue;
+    const place = zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name;
+    const when =
+      (days === 0 ? "today" : days === 1 ? "tomorrow" : days === -1 ? "yesterday" : time.date) +
+      " " +
+      workTime(time.startMinute) +
+      "–" +
+      workTime(time.endMinute);
+    const past = calendarAt(now, time.date, time.endMinute) <= now;
+    const status = booking.cancelled
+      ? "cancelled"
+      : past
+        ? "slot ended"
+        : calendarAt(now, time.date, time.startMinute) <= now
+          ? "underway"
+          : "upcoming";
+    const fact = { resident: booking.resident.id, with: "player", activity: booking.activity, status, when, place };
+    if (booking.cancelled || past) recentAppointments.push(fact);
+    else confirmedAppointments.push({ ...fact, time, knownBy });
+  }
+  return {
+    ...(confirmedAppointments.length && { confirmedAppointments }),
+    ...(recentAppointments.length && { recentAppointments: recentAppointments.slice(-3) }),
+  };
 }
 
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {

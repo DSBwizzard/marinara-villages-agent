@@ -45,6 +45,7 @@ export type VenueWritingBlock = {
   beforeBreak?: true;
   previousVisit?: true;
   sinceBreak?: string;
+  sharedElapsed?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[];
   sharedExchange?: { player: string; reply: string };
@@ -160,19 +161,19 @@ export function assembleVenueWritingMessages(
         text = [];
       }
     }
-    // Keep changing context outside the cached conversation, including on a second return.
+    // Only timestamp an exchange that survived audience filtering and fitting.
+    if (block === transcriptEnd && block.sharedElapsed && !block.beforeBreak)
+      messages.push({ role: "user", content: "Last shared exchange: " + block.sharedElapsed + "." });
     if (block === transcriptEnd && breakAfter?.transcriptAt)
       messages.push({
         role: "user",
         content:
           (breakAfter === transcriptEnd ? "Resuming after a break. " : "") +
-          (breakAfter.previousVisit
-            ? "Separate visits. The last break in this conversation followed the previous visit’s exchange "
-            : "The last break in this conversation followed the exchange ") +
-          (breakAfter.sinceBreak ? breakAfter.sinceBreak + " " : "") +
-          "at " +
+          (breakAfter.previousVisit ? "Previous visit" : "Last break") +
+          " after " +
           breakAfter.transcriptAt +
-          ". Time between exchanges only. Intervening events unknown.",
+          (breakAfter.sinceBreak ? " (" + breakAfter.sinceBreak + ")" : "") +
+          ". Intervening events unknown.",
       });
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);
