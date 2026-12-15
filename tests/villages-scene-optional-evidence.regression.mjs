@@ -753,7 +753,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         const notices = changes.find((change) => change.submissionId === "first").notices;
         assert.deepEqual(
           notices.map((notice) => notice.text),
-          ["Schedule saved in People"],
+          ["Shared availability"],
         );
         const slot = version.agenda.time;
         if (version.agenda.available) {

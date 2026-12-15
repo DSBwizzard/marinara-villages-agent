@@ -369,19 +369,12 @@ await withBrowser(browser, async () => {
     session.operation = null;
     await load();
     const callsBeforeReport = turns.length;
-    const latestLine = session.lines.at(-1).id;
-    await page.getByRole("button", { name: "Report this turn" }).click();
-    await page.getByRole("button", { name: "Copy turn report" }).click();
-    assert.equal(reports.at(-1), latestLine);
-    assert.match(await page.evaluate(() => window.copiedSceneError), /Published with omissions or repairs/);
-    assert.match(await page.evaluate(() => window.copiedSceneError), /invalid_action_option/);
+    await expect(page.getByRole("button", { name: "Report this turn" })).toHaveCount(0);
     await page.getByRole("button", { name: "Transcript", exact: true }).click();
     const earliestInput = session.lines.find(({ inputOf }) => inputOf);
-    await page
-      .locator(`[data-line-id="${earliestInput.id}"]`)
-      .getByRole("button", { name: "Report this turn" })
-      .click();
-    await expect.poll(() => reports.at(-1)).toBe(earliestInput.id);
+    await expect(page.locator(`[data-line-id="${earliestInput.id}"]`)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Report this turn" })).toHaveCount(0);
+    assert.deepEqual(reports, []);
     assert.equal(turns.length, callsBeforeReport);
     await page.getByRole("button", { name: "Close Transcript" }).click();
     await page.getByRole("button", { name: "Move", exact: true }).click();

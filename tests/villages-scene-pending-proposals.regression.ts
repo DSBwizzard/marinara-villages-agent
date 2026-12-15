@@ -783,6 +783,16 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send("Noon?", "[offer time] You: Tomorrow sounds perfect.", [], [], true, undefined, false, plan);
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    for (const ambiguous of [
+      '"Noon works." You: I agree.',
+      '"Noon," you say.',
+      '"Noon" is written across the calendar.',
+      '"Noon." Mara points to «Noon».',
+      "\"Noon.\" Kit adds 'Good.'.",
+    ]) {
+      await send("Is noon any good?", "[offer time] " + ambiguous, [], [], true, undefined, false, plan);
+      assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    }
     const mixed = '"Jam." Mara laughs. "At noon?"';
     await send("Would noon work?", "[offer time]\n" + mixed, [], [], true, undefined, false, plan);
     const exchange = (await world()).episodes.records.at(-1)!.segments;
@@ -790,7 +800,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send(
       "How about tomorrow?",
-      "[offer time] I would enjoy that.\nMara folds the corner of the page.",
+      '[offer time]\n"I would enjoy that." Mara folds the corner of the page.',
       ["The player proposes this appointment"],
       ["agendaDestinations"],
       true,

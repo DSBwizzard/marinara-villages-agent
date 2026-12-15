@@ -258,7 +258,7 @@ await withBrowser(browser, async () => {
       chips.y >= location.y + location.height && Math.abs(chips.x - location.x) < 1,
       "chips stay below the location on the left",
     );
-    if ((await tray.getAttribute("aria-expanded")) === "true") await tray.click();
+    await expect(tray).toHaveCount(0);
     const dockAfterClose = await dock.boundingBox();
     let combined = "",
       pageCount = 0;

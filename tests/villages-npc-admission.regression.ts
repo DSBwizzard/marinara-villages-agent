@@ -416,7 +416,7 @@ await runCase("npc-admission/desire-memory", () => {
   assert.deepEqual(continuityWishes(f.state, npc, false, at), []);
   assert(continuityMemoryLibrary(f.state, {}, at).entries.some((row) => row.text === spoken));
   const notices = narrationSceneNotices(f.state, episode);
-  assert(notices.some((row) => row.kind === "memory"));
+  assert(!notices.some((row) => row.kind === "memory"), "Routine recall stays in the library");
   assert(notices.every((row) => !row.wishUpdate));
   const saved = shared.find(({ version }) => version.text === spoken)!;
   const oldNotice = {

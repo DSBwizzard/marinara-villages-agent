@@ -408,7 +408,17 @@ export function decodeTaggedSceneReply(
     )
       return { value: null, issue: "structured_reply" };
     const first = match[2].split(/\r?\n/u, 1)[0].trim();
-    if (!singleSpeakerWords(first)) {
+    // Accept one clearly bounded utterance followed by a gesture just as if
+    // they were on separate lines. Only the utterance can anchor the offer.
+    const pair = /^("[^"\n]+[.!?…]"|“[^“”\n]+[.!?…]”)[ \t]+(\p{Lu}[^\n]*[.!?…])$/u.exec(first);
+    if (
+      pair &&
+      singleSpeakerWords(pair[1]) &&
+      !unmarkedQuotation.test(pair[2].normalize("NFKC")) &&
+      !pair[2].normalize("NFKC").includes(":")
+    ) {
+      content = content.replace(first, () => pair[1] + "\n" + pair[2]);
+    } else if (!singleSpeakerWords(first)) {
       // Usable public prose, without a safe spoken appointment anchor.
       return readScenePassage(match[2], { kind: "room", actors: [] });
     }

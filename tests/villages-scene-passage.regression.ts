@@ -713,6 +713,28 @@ await runCase("scene-passage/promises", async () => {
         .view("mara")
         .some((row) => row.text.includes("Let’s try")),
     );
+    h.model.chatComplete = async (messages) => {
+      assert(
+        !messages.some(
+          (row) => row.content.includes("Our first promise") || row.content.includes("Dating exclusively"),
+        ),
+      );
+      return {
+        content:
+          "[action kit -> mara grows]: Kit asks Mara for a kiss. She smiles and leans in.\n\n[action mara -> kit grows]: Mara kisses Kit. Kit draws her closer.",
+        finishReason: "stop",
+      };
+    };
+    await send(h, "two-residents", "I step aside to give them room.", "do");
+    const { profiles } = (await h.app.inject("/api/villages/relationships")).json();
+    for (const [id, other] of [
+      ["mara", "kit"],
+      ["kit", "mara"],
+    ]) {
+      const profile = profiles.find((p: { characterId: string }) => p.characterId === id);
+      assert.equal(profile.scores.find((s: { person: { id: string } }) => s.person.id === other)?.romanticInterest, 1);
+      assert.equal(profile.dating, "exclusive");
+    }
     await agree("mara", "endExclusive", 'Mara: "We can see other people."');
     assert.deepEqual(await status(), { mara: "date", kit: "exclusive" });
   } finally {

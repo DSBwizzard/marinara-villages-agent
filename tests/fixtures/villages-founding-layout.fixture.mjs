@@ -1946,7 +1946,7 @@ export async function verifyFoundingLayout(group) {
           return canvas.toDataURL("image/png").split(",")[1];
         });
         generationImage = "data:image/png;base64," + image;
-        const mapWarning = root.getByText("Upload or generate a map image before continuing.", { exact: true });
+        const mapWarning = root.getByText("Choose a starter map, upload an image or generate one.", { exact: true });
         await expect(root.locator(".villages-quick-venue-card")).toHaveCount(0);
         await expect(root.getByRole("navigation", { name: "Venue sections" })).toHaveCount(0);
         await advance();

@@ -1320,7 +1320,8 @@ await runCase("scene-narration/accepted-notices", async () => {
       turn.acceptance.rejected.map((row) => row.id),
       ["optional"],
     );
-    if (preference === "follow") {
+    // Old Follow preferences no longer hide a Wish the player actually learned.
+    if (preference !== "forget") {
       assert.equal(turn.recordEvents?.length, 1);
       assert.deepEqual(turn.recordEvents?.[0].wishUpdate, { actorId: f.actorId, wishId: wish.id, state: "revealed" });
       assert.equal(turn.recordEvents?.[0].text, "Wish shared");
