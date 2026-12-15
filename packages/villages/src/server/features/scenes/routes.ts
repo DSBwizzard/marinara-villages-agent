@@ -36,7 +36,7 @@ import { dismissSceneNotice, readSceneChanges, readSceneErrorDetails, replayScen
 import { activeVenueSession, requireLiveVenueSession, touchVenueSession } from "./live-session.js";
 import { readVillageState, mutateVillageState } from "../world/village-store.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
+import { acceptSceneAccess, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
 import { scenePlan } from "../../domain/decoding/agenda-codec.js";
 import { sceneAccessRequest } from "../../domain/decoding/narration-submission.js";
 import { contactPosition } from "../../domain/rules/venue-contact.js";
@@ -133,24 +133,20 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
     async (request, reply) => {
       try {
         const { token, act } = request.body ?? {};
-        if (
-          typeof token !== "string" ||
-          !/^[a-f0-9]{64}$/u.test(token) ||
-          (act !== "accept" && act !== "refuse" && act !== "withdraw")
-        )
-          throw badRequest("Choose a current offer.");
+        if (typeof token !== "string" || !/^[a-f0-9]{64}$/u.test(token) || act !== "accept")
+          throw badRequest("Choose a current permission.");
         const sceneId = readChatId(request.params.id);
         return await sceneQueries().withSceneDecision(sceneId, async (scene) => {
           const world = await mutateVillageState(
             (world) => {
-              decideSceneOffer(world, scene, token, act, villageNow(world.clock?.advanceMs ?? 0).toISOString());
+              acceptSceneAccess(world, scene, token, villageNow(world.clock?.advanceMs ?? 0).toISOString());
             },
             { memories: true },
           );
           return { offers: sceneOfferChoices(world, scene, villageNow(world.clock?.advanceMs ?? 0).toISOString()) };
         });
       } catch (error) {
-        return fail(reply, error, "recording the player’s offer decision");
+        return fail(reply, error, "accepting access");
       }
     },
   );

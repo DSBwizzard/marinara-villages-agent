@@ -226,9 +226,7 @@ await withBrowser(browser, async () => {
             : []),
         ],
         knownWishes:
-          characterId === "mara"
-            ? [{ wishId: "swim", text: "Learn to swim", at: now, status: "open", followed: true, facts: [] }]
-            : [],
+          characterId === "mara" ? [{ wishId: "swim", text: "Learn to swim", at: now, status: "open", facts: [] }] : [],
         access: [{ venueId: "harbour", zoneId: "public", active: true, name: "Harbour" }],
       })),
       starting: { pending: false },
@@ -317,7 +315,6 @@ await withBrowser(browser, async () => {
         wishId: `shared-${index}`,
         text: `Shared wish ${index + 1}`,
         at: now,
-        followed: true,
         status: "open",
         facts: [],
       })),
@@ -603,12 +600,7 @@ await withBrowser(browser, async () => {
           wishes:
             relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"))?.knownWishes ?? [],
         };
-      else if (/\/wishes\/[^/]+\/follow$/.test(path)) {
-        const profile = relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"));
-        profile.knownWishes.find((wish) => path.includes("/" + wish.wishId + "/")).followed =
-          request.postDataJSON().followed;
-        value = { wishes: profile.knownWishes };
-      } else if (path.endsWith("/agendas/mara/regenerate")) {
+      else if (path.endsWith("/agendas/mara/regenerate")) {
         if (heldAgenda) {
           const pending = heldAgenda;
           pending.started++;

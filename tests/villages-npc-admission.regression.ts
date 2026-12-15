@@ -374,7 +374,7 @@ await runCase("npc-admission/tagged-turn", () => {
       '[command]: {"id":"second","type":"move","who":"other-id","to":"somewhere"}',
       '[keep]: {"id":"cites-crossing","source":["beat-1"]}',
       '[keep]: {"id":"cites-position","source":[{"input":"I watch.","ground":{"at":{"after":"beat-1"}}}]}',
-      "[other-id] [work]: {}",
+      "[other-id] [agenda]: {}",
     ].join("\n"),
     { ...withPeople(people), authoritativeSceneBeats: true, explicitSceneEvidence: true },
   ).value!;

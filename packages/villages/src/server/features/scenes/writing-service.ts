@@ -5,8 +5,8 @@ import {
   relationshipPlayView,
   PLAY_RELATIONSHIP_RULE,
 } from "../../domain/rules/authored-relationships.js";
-import { availableProposalAnswers, pendingNativeProposals } from "../../domain/rules/scene-pending-proposals.js";
-import { sceneOfferReference } from "../../domain/rules/scene-offers.js";
+import { availableProposalAnswers } from "../../domain/rules/scene-pending-proposals.js";
+import { sceneAppointmentReference } from "../../domain/rules/scene-offers.js";
 import { sceneAudienceMatches } from "../../domain/rules/scene-send-audience.js";
 import type { CapabilityResolvedLanguageModel } from "@marinara-engine/shared";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
@@ -52,7 +52,6 @@ import { findLocation, findNpc, npcProfile, NPC_PREFIX } from "../../domain/rule
 import { worldCharacterReferences } from "../../domain/rules/npc-cast.js";
 import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../../domain/rules/visitors.js";
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
-import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
 import {
   INVITATION_OUTCOMES,
   SCENE_PERSONAL_NOTE,
@@ -301,7 +300,7 @@ export function createSceneWriting({
           : undefined;
     const sceneAction = scene.contactGeneration?.sceneAction;
     const availability = sceneAction?.kind === "availability" ? sceneAction : undefined;
-    const offerInquiry = sceneAction?.kind === "offer" ? sceneAction : undefined;
+    const appointmentDiscussion = sceneAction?.kind === "offer" ? sceneAction : undefined;
     const roomAction = sceneAction?.kind === "room" ? sceneAction : undefined;
     const whisper = sceneAction?.kind === "whisper" ? sceneAction : undefined;
     const proposal = whisper?.proposal;
@@ -320,7 +319,7 @@ export function createSceneWriting({
     ) {
       throw conflict("That character is no longer close enough to whisper to.", "SCENE_STALE");
     }
-    const conversationalAction = availability ?? offerInquiry;
+    const conversationalAction = availability ?? appointmentDiscussion;
     const ordinary = mode === "chat" && !nativeCommands && !scene.visitorIntroduction;
     const call = sceneAction?.kind === "call";
     const addressed = sceneAction?.kind === "address" || call;
@@ -397,7 +396,6 @@ export function createSceneWriting({
         (availability && !authority.villagers.some((row) => row.characterId === availability.actorId && row.agenda)))
     )
       throw conflict("That resident is unavailable. Review the Scene.");
-    const classifyProposals = !!offerInquiry;
     const roomOptions = roomAction?.target && sceneRoomActionOptions(authority, scene, capturedAt);
     const selectedRepair =
       roomOptions && roomAction?.operation === "repair"
@@ -424,7 +422,7 @@ export function createSceneWriting({
         tagged,
         rememberFor,
         recall,
-        offerInquiry ? [offerInquiry.actorId] : [],
+        appointmentDiscussion ? [appointmentDiscussion.actorId] : [],
         writerInput,
         focused?.actorId ?? conversationalAction?.actorId ?? whisper?.actorId,
         changedRoom ? [changedRoom.id] : selectedRepair?.entries,
@@ -821,34 +819,10 @@ export function createSceneWriting({
         sprites = ordinary ? [] : Object.entries(presentation.sprites),
         loreUses = inspectedLoreUse(loreInspection, "GM");
       const blocksFor = (texts: string[]): VenueWritingBlock[] => texts.filter(Boolean).map((text) => ({ text }));
-      const residence = {
-        homes: [],
-        requests: offerInquiry
-          ? context.residence.requests.filter(
-              (row) =>
-                row.status === "pending" &&
-                row.requiredIds.includes("player") &&
-                row.requiredIds.includes(offerInquiry.actorId),
-            )
-          : [],
-      };
       const sortedAccess = context.access.toSorted(
         (a, b) => Number(b.venueId === scene.placeId) - Number(a.venueId === scene.placeId),
       );
-      const access = sortedAccess.filter(
-        (scope, index) =>
-          index < 12 ||
-          (classifyProposals &&
-            scope.authorities.some(
-              (row) =>
-                selectedIds.includes(row.actorId) &&
-                row.workOffers.some(
-                  (offer) =>
-                    !offer.approvedIds.includes(row.actorId) ||
-                    (offer.requiredIds.includes("player") && !offer.approvedIds.includes("player")),
-                ),
-            )),
-      );
+      const access = sortedAccess.slice(0, 12);
       const showAccess =
         access.length > 0 &&
         (selectedIds.length > 0 ||
@@ -860,13 +834,7 @@ export function createSceneWriting({
         scope.authorities.filter((row) => selectedIds.includes(row.actorId)),
       );
       const canManageAccess = accessWriters.some(
-        (row) =>
-          row.venuePolicy ||
-          row.zones.length ||
-          row.permissions.length ||
-          row.bans.length ||
-          row.work.length ||
-          row.workOffers.length,
+        (row) => row.venuePolicy || row.zones.length || row.permissions.length || row.bans.length,
       );
       const localVisitZones = (sceneLayoutVenue(venue, scene).zones ?? [])
         .filter(
@@ -1085,59 +1053,26 @@ export function createSceneWriting({
               : "Waiting or calling for someone can end with just what the player observes. ") +
             "Historical speakers cannot answer from elsewhere. "
           : "");
-      const availableProposals = classifyProposals
-        ? [
-            ...pendingNativeProposals(
-              showAccess
-                ? access.map((scope) => ({
-                    ...scope,
-                    authorities: scope.authorities.map((row) => ({
-                      ...row,
-                      workOffers: row.workOffers.filter((offer) => offer.requiredIds.includes("player")),
-                    })),
-                  }))
-                : [],
-              residence,
-              initialListeners,
-            ),
-            ...context.pendingOffers.filter((p) => p.kind !== "booking"),
-            ...context.pendingOffers.filter((p) => p.kind === "booking"),
-          ]
-        : [];
-      const selectedOffer = offerInquiry?.token
-        ? sceneOfferReference(authority, scene, calendar.instant, offerInquiry.token, offerInquiry.actorId)
+      const selectedAppointment = appointmentDiscussion
+        ? sceneAppointmentReference(
+            authority,
+            scene,
+            calendar.instant,
+            appointmentDiscussion.token,
+            appointmentDiscussion.actorId,
+          )
         : undefined;
-      const pendingProposals = availableProposals
-        .filter(
-          (proposal) =>
-            proposal.actor === offerInquiry?.actorId &&
-            (!("holders" in proposal) || proposal.holders.includes("player")),
-        )
-        .filter((proposal) =>
-          selectedOffer
-            ? proposal.kind === selectedOffer.kind &&
-              (proposal.kind === "housing"
-                ? "person" in selectedOffer &&
-                  proposal.person === selectedOffer.person &&
-                  proposal.venue === selectedOffer.venue
-                : proposal.id === selectedOffer.id)
-            : !offerInquiry?.token &&
-              (proposal.kind === "work" ||
-                proposal.kind === "housing" ||
-                availableProposalAnswers(proposal).includes("present")),
-        );
-      if (offerInquiry && !pendingProposals.length)
-        throw conflict("That offer changed. Open the offers again.", "OFFER_CHANGED");
-      if (offerInquiry && !offerInquiry.token) {
-        for (const proposal of pendingProposals)
-          if (proposal.kind === "work" || proposal.kind === "housing") proposal.presentationOnly = true;
-      }
-      residence.requests = residence.requests.filter((row) =>
-        pendingProposals.some(
-          (proposal) => proposal.kind === "housing" && proposal.venue === row.venue && proposal.person === row.person,
-        ),
-      );
-      const housing = narrationResidencePrompt(residence, false);
+      const pendingProposals = selectedAppointment
+        ? context.pendingOffers.filter(
+            (p) =>
+              p.actor === appointmentDiscussion?.actorId &&
+              p.holders.includes("player") &&
+              p.kind === selectedAppointment.kind &&
+              p.id === selectedAppointment.id,
+          )
+        : [];
+      if (appointmentDiscussion && pendingProposals.length !== 1)
+        throw conflict("That appointment changed. Check the current time.", "OFFER_CHANGED");
       const loreBlocks = lore.map((text, index): VenueWritingBlock => ({
         text: "Relevant world lore: " + text,
         optional: "lore",
@@ -1317,9 +1252,7 @@ export function createSceneWriting({
               " Only the owner knows a private score." +
               " An existing private Memory becomes known to another person only through fresh evidence available to them. Put the choice and terms on the same part as the words or action that settles it. Each settled agreement or disclosure needs its matching decision. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
             : "",
-          offerInquiry
-            ? "Address only the offered terms for the selected resident. Leave the offer pending if undecided."
-            : "",
+          appointmentDiscussion ? "Discuss only the selected appointment. Leave it unchanged if undecided." : "",
           roomAction?.operation === "repair"
             ? "Resolve the attempted Room action. An unsuccessful attempt is ordinary visible narration."
             : "",
@@ -1400,16 +1333,6 @@ export function createSceneWriting({
             scene.contactGeneration?.trespassReactionId && canManageAccess && showAccess
               ? 'An authorized witness may use choice:"access.decide", terms:{venue,zone,decision:{outcome,visitor:"player"}} to dismiss from the current Zone, ban that Zone, or ban the Venue. Use the current Venue and Zone, or zone:null for a Venue ban.'
               : "",
-            ...pendingProposals.flatMap((proposal) => {
-              if (proposal.kind !== "work") return [];
-              const offer = access
-                .find(({ venueId }) => venueId === proposal.venue)
-                ?.authorities.find(({ actorId }) => actorId === proposal.actor)
-                ?.workOffers.find(({ id }) => id === proposal.id);
-              if (!offer) return [];
-              const terms = offer.terms;
-              return ["Existing work proposal " + proposal.id + ": " + JSON.stringify(terms)];
-            }),
             context.codeRequestedMemory
               ? "The game records the exact requested fact. To acknowledge it only on acceptance, use the remember choice on the recipient’s words. Keep any other offers pending."
               : requestedMemory
@@ -1483,7 +1406,6 @@ export function createSceneWriting({
                 },
               ]
             : []),
-          ...(housing ? [{ evidenceId: "native-housing", text: housing }] : []),
           ...(windows.length || slots.length
             ? [
                 {
@@ -1622,17 +1544,9 @@ export function createSceneWriting({
               p.actor,
               p.kind,
               ...("signed" in p && p.signed ? ["already signed"] : []),
-              ...(p.kind === "work"
-                ? [p.venue, p.id]
-                : p.kind === "housing"
-                  ? [p.venue, p.person]
-                  : [
-                      p.meeting ? [p.meeting.activity, p.meeting.time] : (p.subject ?? p.refs[0]),
-                      ...(p.kind === "appointment" && !p.canAgree ? ["slot unavailable"] : []),
-                    ]),
-              availableProposalAnswers(p).filter((answer) =>
-                offerInquiry?.token ? answer !== "counter" : answer === "present",
-              ),
+              [p.meeting.activity, p.meeting.time],
+              ...(p.kind === "appointment" && !p.canAgree ? ["slot unavailable"] : []),
+              availableProposalAnswers(p).filter((answer) => answer !== "counter"),
             ]),
           ) +
           '. For each proposal discussed, choose one of its listed answers. Attach choice:"proposal N answer" to the resident’s words. Use question or defer for unsettled terms. The player decides for themselves.' +
@@ -1748,7 +1662,7 @@ export function createSceneWriting({
           ]),
           transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
           conversation: context.parts.flatMap((part) =>
-            selectedOffer && part.targets.some(({ id }) => id === selectedOffer.id)
+            selectedAppointment && part.targets.some(({ id }) => id === selectedAppointment.id)
               ? [{ ...part.block, optional: undefined }]
               : part.block.evidenceId === "relationship-attitudes" || part.block.evidenceId === "focused-perspective"
                 ? [part.block]
@@ -1761,12 +1675,7 @@ export function createSceneWriting({
               availability ? "Answer the availability inquiry for " + availability.date + "." : "",
               proposalReminder,
             ]),
-            ...blocks.filter(
-              ({ evidenceId, text }) =>
-                evidenceId === "agenda-sharing" ||
-                evidenceId === "native-housing" ||
-                text.startsWith("Existing work proposal "),
-            ),
+            ...blocks.filter(({ evidenceId }) => evidenceId === "agenda-sharing"),
           ],
         });
       const whisperBlocks =
@@ -1882,10 +1791,9 @@ export function createSceneWriting({
               : context.access.filter(
                   ({ venueId }) =>
                     (standingWithdrawal.length > 0 && venueId === scene.placeId) ||
-                    visitOptions.some((option) => option.venueId === venueId) ||
-                    pendingProposals.some((proposal) => proposal.kind === "work" && proposal.venue === venueId),
+                    visitOptions.some((option) => option.venueId === venueId),
                 ),
-          residence: fitted.evidenceIds.includes("native-housing") ? residence : { homes: [], requests: [] },
+          residence: { homes: [], requests: [] },
           places: [],
         },
         fitted.evidenceIds,
@@ -2344,7 +2252,7 @@ export function createSceneWriting({
               const needsCurrentTerms =
                 action &&
                 ((action.kind === "whisper" && !!action.proposal) ||
-                  (action.kind === "offer" && !!action.token) ||
+                  action.kind === "offer" ||
                   (action.kind === "room" && !!action.target));
               const current = await readVillageState(plan || needsCurrentTerms ? { memories: true } : undefined);
               const now = villageNow(current.clock?.advanceMs ?? 0);
@@ -2368,10 +2276,9 @@ export function createSceneWriting({
               if (
                 freshScene &&
                 action?.kind === "offer" &&
-                action.token &&
-                !sceneOfferReference(current, freshScene, now.toISOString(), action.token, action.actorId)
+                !sceneAppointmentReference(current, freshScene, now.toISOString(), action.token, action.actorId)
               )
-                throw conflict("That offer changed. Open the offers again.", "OFFER_CHANGED");
+                throw conflict("That appointment changed. Check the current time.", "OFFER_CHANGED");
               if (freshScene && action?.kind === "room" && action.target) {
                 const options = sceneRoomActionOptions(current, freshScene, now.toISOString());
                 if (

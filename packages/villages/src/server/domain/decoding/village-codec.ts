@@ -1478,9 +1478,6 @@ export function coerceVillageState(
       .map((id) => id.trim())
       .filter(Boolean)
       .slice(-MAX_SIMULATION_RECORDS),
-    wishFollowing: Object.fromEntries(
-      Object.entries(asRecord(raw.wishFollowing)).filter(([, v]) => typeof v === "boolean"),
-    ) as Record<string, boolean>,
     ...(raw.formerLetterFonts
       ? {
           formerLetterFonts: Object.fromEntries(

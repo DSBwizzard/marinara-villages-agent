@@ -78,7 +78,6 @@ await withBrowser(browser, async () => {
       return hold;
     };
     let summary = "Known relationship";
-    let followed = false;
     let agendaName = "Current agenda";
     const agreement =
       "Visit the fair together only if Delia comes and the north path is open. " +
@@ -130,7 +129,6 @@ await withBrowser(browser, async () => {
             text: characterId + " shared Wish",
             at: "2026-11-05T00:00:00Z",
             facts: [],
-            followed,
           },
         ],
       }));
@@ -145,14 +143,7 @@ await withBrowser(browser, async () => {
       const readsWeek = url.pathname.endsWith("/agendas") && url.searchParams.has("characterId");
       reads.push(url.pathname);
       let json;
-      if (url.pathname.endsWith("/follow")) {
-        followed = route.request().postDataJSON().followed;
-        json = {
-          wishes: profiles().find(
-            (profile) => profile.characterId === url.pathname.split("/villagers/")[1].split("/")[0],
-          ).knownWishes,
-        };
-      } else if (url.pathname.endsWith("/relationships/inspect"))
+      if (url.pathname.endsWith("/relationships/inspect"))
         json = {
           processing: [],
           conflicts: [],
@@ -325,16 +316,16 @@ await withBrowser(browser, async () => {
 
     await chooseSection("Wishes");
     await page.getByRole("button", { name: "Open Wish: mara shared Wish" }).click();
-    const beforeFollow = pause("/api/villages/relationships");
+    const beforeRefresh = pause("/api/villages/relationships");
     await page.evaluate(() => window.h.refresh());
-    await expect.poll(() => beforeFollow.started).toBeGreaterThan(0);
-    const followedRead = page.waitForResponse((response) =>
+    await expect.poll(() => beforeRefresh.started).toBeGreaterThan(0);
+    const refreshedProfiles = page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith("/relationships"),
     );
     await expect(page.getByRole("button", { name: "Follow", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveCount(0);
-    beforeFollow.gate.resolve();
-    await (await followedRead).finished();
+    beforeRefresh.gate.resolve();
+    await (await refreshedProfiles).finished();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     hold = null;
     await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveCount(0);

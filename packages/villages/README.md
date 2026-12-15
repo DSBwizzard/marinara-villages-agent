@@ -248,7 +248,7 @@ Each Zone exposes **Entry** with **Open to everyone** or **Invitation only**, pl
 
 **Venue ideas** can propose Home and Work assignments during Founding. Review the proposed names, rooms and people, then choose **Use changes** or **Discard**. Map pins and unrelated Venues stay in place. Founding’s final People review shows homes, sleeping places, who runs each Venue and work.
 
-Home and Work show current arrangements. Existing housing and work proposals keep their exact terms and signatures. You can review and answer a pending offer in the Scene. New job and housing proposals are deferred. REPAIR can correct an arrangement.
+Home and Work show current arrangements. Use REPAIR to correct an arrangement. Scene conversations about housing and work do not change assignments.
 
 ### Activities and Keepsakes
 

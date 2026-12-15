@@ -512,7 +512,7 @@ export function reconcileVenueAccess(venue: VillageVenue, knownActors?: string[]
       grant.revoked = true;
   }
 }
-function workRequirements(
+export function workRequirements(
   venue: VillageVenue,
   characterId: string,
   terms: import("../../../shared/helpers/venue-work.js").VenueWork | null,

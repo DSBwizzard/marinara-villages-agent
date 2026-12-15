@@ -109,7 +109,6 @@ const episode = z
               "contact",
               "scene",
               "appointment",
-              "offer-decision",
               "meeting",
               "mail",
             ]),
@@ -774,16 +773,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         !source.actorId || receipt.witnesses.includes(source.actorId),
         "native source has a non-witness author",
       );
-      memoryRequire(
-        !source.act ||
-          (receipt.kind === "offer-decision" &&
-            !value.sceneId &&
-            !value.opportunity &&
-            source.actorId === "player" &&
-            receipt.id.startsWith("player-offer-" + source.act + "-") &&
-            source.act !== "offer"),
-        "invalid native offer decision",
-      );
+      memoryRequire(!source.act, "native records cannot answer offers");
       continue;
     }
     if (source.kind === "written") {

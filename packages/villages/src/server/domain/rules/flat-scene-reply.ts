@@ -168,13 +168,7 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
         if (action?.kind !== "availability" || who !== action.actorId || ++scopedSelections !== 1) return null;
       }
       if (typeof selection === "string" && selection.startsWith("proposal ")) {
-        if (
-          action?.kind !== "offer" ||
-          who !== action.actorId ||
-          ++scopedSelections !== 1 ||
-          (!action.token && !selection.endsWith(" present"))
-        )
-          return null;
+        if (action?.kind !== "offer" || who !== action.actorId || ++scopedSelections !== 1) return null;
       }
       if (selection === "circumstance") {
         if (action?.kind !== "room") return null;
@@ -392,7 +386,7 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
     !repairClearances
   )
     return null;
-  if (readset.scopedSceneActions && action?.kind === "offer" && action.token && scopedSelections !== 1) return null;
+  if (readset.scopedSceneActions && action?.kind === "offer" && scopedSelections !== 1) return null;
   if (focused ? !answer : readset.proposedTime && !planningDecisions) return null;
   return result;
 }

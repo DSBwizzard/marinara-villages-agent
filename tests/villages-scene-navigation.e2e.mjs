@@ -172,7 +172,7 @@ await withBrowser(browser, async () => {
 import {ConfirmationProvider} from './packages/villages/src/client/shared/confirmation.js';
     import {useVillageController} from './packages/villages/src/client/shell/useVillageController.js';
     import {VillagerDossier} from './packages/villages/src/client/features/residents/villages-dossier.js';
-    const wishes=[{wishId:'garden',text:'Share gardening stories',status:'open',at:'2026-10-26T00:00:00.000Z',followed:true,facts:[]}];
+    const wishes=[{wishId:'garden',text:'Share gardening stories',status:'open',at:'2026-10-26T00:00:00.000Z',facts:[]}];
     const request=async(path,options)=>{
       if(options?.method==='POST')throw Error('Scene profile attempted a mutation');
       if(path.endsWith('/signature'))return {available:true,status:'ready'};

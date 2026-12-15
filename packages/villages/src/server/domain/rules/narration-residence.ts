@@ -11,28 +11,23 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { requestResidenceMove, decideResidenceMove } from "./residence-move.js";
-import { assertResidenceAgreement, householdIds, matchesResidenceCapture } from "./residence-agreement.js";
+import {
+  assertResidenceAgreement,
+  householdIds,
+  matchesResidenceCapture,
+  residenceApprovers,
+} from "./residence-agreement.js";
 
 /** Native requests and availability only; remote room contents never enter the prompt. */
-function playerSpareRoom(venue: VillageVenue, zone: VillageVenueZone) {
-  return (
-    zone.kind === "personal" &&
-    !venueSleepers(venue, zone.id).length &&
-    (!zone.ownerId || zone.ownerId === "player") &&
-    (zone.ownerId === "player" || (venue.occupancy.playerHome && zoneManagers(venue, zone).includes("player")))
-  );
-}
 function bedroomSpeakers(venue: VillageVenue, zone: VillageVenueZone) {
   if (zone.kind !== "personal") return zoneManagers(venue, zone);
-  const spare = playerSpareRoom(venue, zone);
   return [
     ...new Set([
       ...(zone.ownerId ? [zone.ownerId] : []),
       ...venueSleepers(venue, zone.id),
       ...(zone.access?.managerIds ?? []),
-      ...(spare ? ["player"] : []),
     ]),
-  ].filter((id) => id !== "player" || spare);
+  ];
 }
 export function narrationResidenceContext(state: VillageState, actors: string[], at: string) {
   return {
@@ -47,6 +42,7 @@ export function narrationResidenceContext(state: VillageState, actors: string[],
             (zone) =>
               zone.kind !== "exterior" &&
               !zoneClosed(zone) &&
+              !residenceApprovers(venue, zone).includes("player") &&
               (zone.kind !== "personal" || bedroomSpeakers(venue, zone).some((id) => actors.includes(id))),
           )
           .map((zone) => ({ id: zone.id, name: zone.name, kind: zone.kind, managerIds: bedroomSpeakers(venue, zone) })),
@@ -171,7 +167,7 @@ export function narrationResidencePrompt(context: ReturnType<typeof narrationRes
     }) +
     ". Each required person decides their own participation. A request alone does not move anyone." +
     (commands
-      ? " Choose the exact supplied sleeping Zone and mover. Each resident can request their own room or offer one in their home. The player confirms their own decision in the Scene."
+      ? " Choose the exact supplied sleeping Zone and mover. Each resident can request their own room or offer one in their home."
       : "")
   );
 }
@@ -196,7 +192,7 @@ export function applyNarrationResidence(
   );
   memoryRequire(
     !readset.explicitSceneEvidence || command.type !== "residence.decide" || command.by !== "player",
-    "confirm the player's residence decision in the Scene",
+    "resident speech cannot approve a move for the player",
   );
   const now = new ZonedDate(at, readset.calendar.timeZone),
     witnesses = narrationWitnesses(sources);
@@ -221,13 +217,6 @@ export function applyNarrationResidence(
     const home = snapshot.homes.find((home) => home.id === command.venue);
     memoryRequire(home && matchesHome(home), "the supplied Residence availability changed");
     const person = command.person ?? command.by;
-    const playerOffer = sources.find(
-      (proof) =>
-        proof.actorId === "player" &&
-        proof.kind === "speech" &&
-        proof.unitId === "input" &&
-        proof.perceptions.some((listener) => listener.actorId === command.by && listener.channel === "words"),
-    );
     const shared = home.sleepZones.filter((room) => room.kind !== "personal");
     const bedroom = command.zone
       ? home.sleepZones.find((zone) => zone.id === command.zone)
@@ -238,13 +227,9 @@ export function applyNarrationResidence(
     memoryRequire(
       bedroom &&
         liveRoom &&
-        (bedroom.kind !== "personal" ||
-          bedroom.managerIds?.includes(command.by) ||
-          (playerOffer &&
-            person === command.by &&
-            bedroom.managerIds?.includes("player") &&
-            playerSpareRoom(venue, liveRoom))) &&
-        (!readset.explicitSceneEvidence || command.by !== "player") &&
+        !residenceApprovers(venue, liveRoom).includes("player") &&
+        (bedroom.kind !== "personal" || bedroom.managerIds?.includes(command.by)) &&
+        command.by !== "player" &&
         (person === command.by ||
           home.householdIds.includes(command.by) ||
           home.managerIds.includes(command.by) ||
@@ -252,16 +237,7 @@ export function applyNarrationResidence(
       "the resident must propose a specific available bedroom for themselves or their household",
     );
     statement = " proposed " + arrangementHomeTerms(venue, arrangementPerson(state, person), bedroom.id) + ".";
-    requestResidenceMove(
-      state,
-      person,
-      command.venue,
-      command.by === "player" ? "player" : "villager",
-      bedroom.id,
-      receiptId,
-      now,
-      command.by,
-    );
+    requestResidenceMove(state, person, command.venue, "villager", bedroom.id, receiptId, now, command.by);
   } else {
     let move = snapshot.requests.find((move) => move.person === command.person && move.venue === command.venue);
     if (move) {

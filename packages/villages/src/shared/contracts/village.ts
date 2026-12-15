@@ -645,7 +645,7 @@ type RoomParticipant = {
 };
 export type SceneAction =
   | { kind: "availability"; actorId: string; date: string }
-  | { kind: "offer"; actorId: string; token?: string }
+  | { kind: "offer"; actorId: string; token: string }
   | { kind: "room"; operation: "change" | "repair"; target?: string }
   | { kind: "approach" }
   | { kind: "whisper"; actorId: string; proposal?: import("./relationships.js").PersonalChoice }

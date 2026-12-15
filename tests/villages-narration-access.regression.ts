@@ -23,7 +23,6 @@ import {
 } from "../packages/villages/src/server/domain/rules/narration-sources.js";
 import { applyAccessCommand, evaluateZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
-import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
@@ -750,81 +749,6 @@ await runCase("narration-access/overnight-agreement", () => {
 });
 
 await runCase("narration-access/work-consent", () => {
-  for (const kind of ["manager", "player", "self", "other"]) {
-    const compact = fixture(true);
-    const { state, cafe, actorId } = compact;
-    state.venues.push(cafe.location);
-    delete state.worldPlaces.places[cafe.id];
-    const workerId = "another-resident";
-    state.villagers.push({
-      ...state.villagers[0],
-      characterId: workerId,
-      incarnation: "worker-incarnation",
-    });
-    const ownWork = kind === "self" || kind === "other";
-    if (ownWork) {
-      cafe.location.access!.managerIds = ["player"];
-      for (const zone of cafe.location.zones!) {
-        zone.controllerIds = [];
-        if (zone.access) {
-          zone.access.managerIds = ["player"];
-          zone.access.inviterIds = [];
-        }
-      }
-    }
-    const captured = {
-      ...compact.readset,
-      access: narrationAccessScopes(state, ["player", actorId], cafe.id),
-      taggedSceneReply: true as const,
-      explicitSceneEvidence: true as const,
-      decisionBeats: true as const,
-    };
-    // A listener may witness the offer without being a writer with authority over it.
-    if (ownWork)
-      captured.source = {
-        ...captured.source,
-        actors: [...captured.source.actors, continuityActor(state, workerId)!],
-      };
-    const worker = kind === "player" ? "player" : kind === "self" ? actorId : workerId;
-    const reply =
-      `[${actorId}] [work]: ` +
-      JSON.stringify({
-        characterId: worker,
-        activity: "Keep the library",
-        zoneId: "parlor",
-        accessZoneIds: ["parlor"],
-        days: ["Monday"],
-        startMinute: 540,
-        endMinute: 1020,
-        line: "Would the Monday library shift from nine to five work for you?",
-      });
-    const decoded = decodeTaggedSceneReply(reply, captured);
-    if (kind === "player") {
-      assert.equal(decoded.value, null);
-      assert.equal(state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers?.length ?? 0, 0);
-      continue;
-    }
-    const raw = decoded.value!;
-    const result = acceptNarration(
-      state,
-      { raw, readset: captured, responseDigest: memoryHash(reply) },
-      "compact-work",
-      at,
-    );
-    if (kind === "other") {
-      assert.equal(result.held, true);
-      assert.equal(state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers?.length ?? 0, 0);
-      continue;
-    }
-    assert(!result.held, JSON.stringify(result.rejected));
-    const offers = state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers ?? [];
-    assert.deepEqual(
-      offers.map((offer) => offer.characterId),
-      [worker],
-      JSON.stringify(result.rejected),
-    );
-    assert.equal(result.episode!.segments[0].content, "Would the Monday library shift from nine to five work for you?");
-  }
   const unadmitted = fixture(true);
   const negative = unadmitted.publication(
     [

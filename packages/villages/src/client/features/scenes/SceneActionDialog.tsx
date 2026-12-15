@@ -10,7 +10,7 @@ export function SceneActionDialog({
   sceneId,
   kind,
   residents = [],
-  token,
+  token = "",
   disabled,
   onClose,
   onSend,
@@ -50,14 +50,14 @@ export function SceneActionDialog({
           if (
             disabled ||
             (kind === "room" && (!options || (operation === "repair" && !target))) ||
-            (kind === "offer" && !actorId)
+            (kind === "offer" && (!actorId || !token))
           )
             return;
           const message = String(new FormData(event.currentTarget).get("message") ?? "").trim();
           if (!message) return;
           const action: SceneAction =
             kind === "offer"
-              ? { kind, actorId, ...(token ? { token } : {}) }
+              ? { kind, actorId, token }
               : kind === "room"
                 ? { kind, operation, ...(target ? { target } : {}) }
                 : { kind };

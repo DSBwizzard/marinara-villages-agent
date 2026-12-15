@@ -14,7 +14,7 @@ import {
   sceneApproachRanges,
 } from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
-import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { mapNpcReferences } from "./npc-participation.js";
 import { npcNameKey } from "./npc-index.js";
 import {
@@ -1065,14 +1065,13 @@ export function decodeTaggedSceneReply(
     let text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
     const control = speaker?.trim().toLowerCase();
     const reserved = taggedHeader ? reservedControl(speaker ?? "") : undefined;
+    if (meta.includes("work")) return { value: null, issue: "invalid_action_option" };
     const declaresDecision =
       authoredDecisions &&
       (reserved === "action" ||
         narration === "!" ||
         speaker?.startsWith("!") ||
-        meta.some((tag) =>
-          ["agenda", "appointment", "work", "introduce", "trip", "bedroom"].includes(tag.split(" ", 1)[0]),
-        ));
+        meta.some((tag) => ["agenda", "appointment", "introduce", "trip", "bedroom"].includes(tag.split(" ", 1)[0])));
     if (
       authoredDecisions &&
       (reserved === "visit" || (reserved === "command" && (control !== reserved || meta.length)))
@@ -1239,6 +1238,14 @@ export function decodeTaggedSceneReply(
         continue;
       }
       const decision = asRecord(effect.decision);
+      if (
+        control === "command" &&
+        (effect.type === "residence.request" ||
+          effect.type === "residence.decide" ||
+          (effect.type === "access.decide" &&
+            ["work-propose", "work-decide"].includes(String(asRecord(decision.management).action))))
+      )
+        return { value: null, issue: "invalid_action_option" };
       const playerDecision =
         authoritative &&
         control === "command" &&
@@ -1256,10 +1263,7 @@ export function decodeTaggedSceneReply(
             marked
           )) ||
           effect.type === "permission.grant" ||
-          (["access.decide", "permission.revoke", "residence.request", "residence.decide"].includes(
-            String(effect.type),
-          ) &&
-            !marked))
+          (["access.decide", "permission.revoke"].includes(String(effect.type)) && !marked))
       )
         return { value: null, issue: "invalid_action_option" };
       if (playerDecision && anchor && ((anchor.targetId !== undefined && anchor.targetId !== "player") || hasCommand)) {
@@ -1324,14 +1328,6 @@ export function decodeTaggedSceneReply(
           effect.owner === anchor.speakerId
         )
           effect.for = [effect.owner];
-        if (
-          effect.type === "residence.request" &&
-          anchor.kind === "dialogue" &&
-          Array.isArray(effect.source) &&
-          effect.source.length === 1 &&
-          typeof asRecord(effect.source[0]).spoken === "number"
-        )
-          effect.source.push({ segment: anchor.id });
         effect.source ??= [
           {
             segment: anchor.id,
@@ -1431,9 +1427,8 @@ export function decodeTaggedSceneReply(
     if (declaresDecision || encounterBeat || proposalAnswer) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
-    const work = !!readset.explicitSceneEvidence && meta.includes("work");
     const agenda = authoredDecisions && meta.includes("agenda");
-    const decisionTag = appointment || work || agenda;
+    const decisionTag = appointment || agenda;
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
     const gameSpeech = authoritative && !authoredDecisions && (introduction || reserved === "action");
     const emptyAnchor = authoritative && narration === "!" && !text;
@@ -1723,7 +1718,7 @@ export function decodeTaggedSceneReply(
       if (
         (introduction &&
           (!introducedName || introductionSpeech.length > NARRATION_SEGMENT_CHARACTERS || choice || decisionTag)) ||
-        (decisionTag && (choice || admission || Number(appointment) + Number(work) + Number(agenda) !== 1))
+        (decisionTag && (choice || admission || Number(appointment) + Number(agenda) !== 1))
       ) {
         issue = "invalid_dialogue_tag";
         continue;
@@ -1734,15 +1729,9 @@ export function decodeTaggedSceneReply(
             id,
             kind: "dialogue",
             speakerId,
-            text: introducedName
-              ? introductionSpeech
-              : appointment
-                ? "Appointment offered."
-                : work
-                  ? "Work proposed."
-                  : text,
+            text: introducedName ? introductionSpeech : appointment ? "Appointment offered." : text,
             requires: requirements,
-            ...(choice || work || agenda ? { targetId: "player" } : {}),
+            ...(choice || agenda ? { targetId: "player" } : {}),
           };
       let valid = true;
       for (const tag of meta) {
@@ -1778,7 +1767,6 @@ export function decodeTaggedSceneReply(
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
         else if (tag === "appointment" && appointment && !beat.offerAppointment) beat.offerAppointment = true;
-        else if (tag === "work" && work && !beat.offerWork) beat.offerWork = true;
         else if (tag === "agenda" && agenda && !beat.shareAgenda) beat.shareAgenda = true;
         else if (kind === "name" && !readset.explicitNpcIntroduction && index >= 0 && target && !beat.speakerLabel)
           beat.speakerLabel = target;
@@ -1808,7 +1796,7 @@ export function decodeTaggedSceneReply(
       }
       if (spokenRecord && !hasWords) return { value: null, issue: "missing_spoken_part" };
       if (!readset.explicitNpcIntroduction && alias?.name && !beat.speakerLabel) beat.speakerLabel = alias.name;
-      if ((appointment && (text || readset.compactSceneDecisions)) || work || agenda) {
+      if ((appointment && (text || readset.compactSceneDecisions)) || agenda) {
         if (appointment) beat.compactAppointment = true;
         // These beats own their effect and exact spoken evidence.
         const record = text ? parsePrivateRecord(text) : null;
@@ -1932,29 +1920,6 @@ export function decodeTaggedSceneReply(
               ids.add(effectId);
               bind(beat, effectId);
             }
-          } else if (work && readset.access.some((row) => row.venueId === scene.placeId)) {
-            const terms = venueWorkSchema.safeParse(termsRecord);
-            if (terms.success && terms.data.characterId !== "player") {
-              const { activity, days, startMinute, endMinute } = terms.data;
-              beat.text = authoredDecisions
-                ? line
-                : `The proposed shift is ${activity}, ${days.join(", ")}, ${workTime(startMinute)} to ${workTime(endMinute)}.`;
-              commands.push({
-                id: effectId,
-                type: "access.decide",
-                by: speakerId,
-                venue: scene.placeId,
-                zone: null,
-                at: id,
-                source,
-                decision: {
-                  outcome: "access-management",
-                  management: { action: "work-propose", characterId: terms.data.characterId, terms: terms.data },
-                },
-              });
-              ids.add(effectId);
-              bind(beat, effectId);
-            }
           }
         }
         if (authoredDecisions && !ids.has(effectId)) return { value: null, issue: "invalid_action_option" };
@@ -2008,12 +1973,9 @@ export function decodeTaggedSceneReply(
       const { number, answer } = proposalAnswer;
       answers.set(number, { beat: id, answer });
       if (answer === "agree" || answer === "decline" || answer === "withdraw") {
-        const effect = proposalEffect(proposals[number - 1], answer, id);
-        const list = effect.command ? commands : keep;
-        const record = effect.command ?? effect.keep!;
-        if (list.length >= (effect.command ? 16 : 32) || ids.has(record.id))
-          return { value: null, issue: "reply_limits" };
-        list.push(record);
+        const record = proposalEffect(proposals[number - 1], answer, id);
+        if (keep.length >= 32 || ids.has(record.id)) return { value: null, issue: "reply_limits" };
+        keep.push(record);
         ids.add(record.id);
         bind(anchor, record.id);
       }
@@ -2060,17 +2022,11 @@ export function decodeTaggedSceneReply(
   if (proposals.length) {
     // A fully specified native decision already identifies its topic. Give it the same evidence and publication checks.
     const bound = bindSceneSourcePositions({ segments: all, commands, keep }, true, readset.recognizeDirectOfferSpeech);
-    for (const effect of [
-      ...(bound.commands as Record<string, unknown>[]),
-      ...(bound.keep as Record<string, unknown>[]),
-    ]) {
+    for (const effect of bound.keep as Record<string, unknown>[]) {
       if (
         (effect.retire || effect.current === false || effect.text === null) &&
         proposals.some(
-          (p) =>
-            (p.kind === "offer" || p.kind === "appointment" || p.kind === "booking") &&
-            typeof effect.replace === "string" &&
-            (p.id === effect.replace || p.refs.includes(effect.replace)),
+          (p) => typeof effect.replace === "string" && (p.id === effect.replace || p.refs.includes(effect.replace)),
         )
       )
         return { value: null, issue: "missing_proposal_answer" };
@@ -2098,15 +2054,11 @@ export function decodeTaggedSceneReply(
           (effect.at !== undefined ? row.id === effect.at : decidingSources.includes(row.id)),
       );
       const answer =
-        effect.type === "access.decide"
-          ? asRecord(asRecord(effect.decision).management).accept
-          : effect.type === "residence.decide"
-            ? effect.approved
-            : effect.accept === proposals[index].actor
-              ? true
-              : asRecord(effect.closeOffer).reason === "refused"
-                ? false
-                : undefined;
+        effect.accept === proposals[index].actor
+          ? true
+          : asRecord(effect.closeOffer).reason === "refused"
+            ? false
+            : undefined;
       if (
         previous ||
         typeof answer !== "boolean" ||
@@ -2331,7 +2283,6 @@ export function decodeTaggedSceneReply(
       (parts !== undefined || simpleAsides.has(beat)) &&
       (required.has(beat.id) ||
         beat.introduceName ||
-        beat.offerWork ||
         beat.offerAppointment ||
         beat.compactAppointment ||
         beat.shareAgenda ||

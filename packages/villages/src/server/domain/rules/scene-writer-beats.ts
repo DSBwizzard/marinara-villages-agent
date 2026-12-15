@@ -4,7 +4,6 @@ import { flatSceneBeats } from "./flat-scene-reply.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { readOrdinaryScene, sceneDoorwayActors } from "./ordinary-scene-reply.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
-import { publicWorkRoute } from "../../../shared/helpers/venue-work.js";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
 import { modelJsonWithinBounds, readModelJsonObject } from "./json-reply.js";
 
@@ -999,15 +998,10 @@ function writerPart(
       (choice === "move" || choice === "depart" || choice.startsWith("enter "))
     ) {
       return null;
-    } else if (["agenda", "appointment", "work"].includes(choice)) {
+    } else if (["agenda", "appointment"].includes(choice)) {
       if (kind !== "words" || !terms || Object.hasOwn(terms, "counter")) return null;
       qualifier = choice;
-      if (choice === "work" && !Object.hasOwn(terms, "accessZoneIds")) {
-        if (typeof terms.zoneId !== "string") return null;
-        const route = publicWorkRoute(readset.source.venue, terms.zoneId, readset.visibleAccessZones);
-        if (!route) return null;
-        body = JSON.stringify({ ...terms, accessZoneIds: route, line: prose });
-      } else body = JSON.stringify({ ...terms, line: prose });
+      body = JSON.stringify({ ...terms, line: prose });
     } else if (
       /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|decline plan|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
         choice,
@@ -1036,25 +1030,6 @@ function writerPart(
       )
         return null;
       command = { type: choice, who, entry: terms.entry };
-    } else if (choice === "end-work") {
-      if (
-        kind !== "words" ||
-        !who ||
-        !terms ||
-        !only(terms, ["venue", "characterId"]) ||
-        !identifier(terms.characterId)
-      )
-        return null;
-      command = {
-        type: "access.decide",
-        by: who,
-        venue: terms.venue,
-        zone: null,
-        decision: {
-          outcome: "access-management",
-          management: { action: "work-propose", characterId: terms.characterId, terms: null },
-        },
-      };
     } else if (choice === "handover") {
       if (
         kind !== "words" ||
@@ -1100,12 +1075,6 @@ function writerPart(
           management: { action: "zone-policy", policy: { ...zone.policy, ...terms.changes } },
         },
       };
-    } else if (choice === "residence.request") {
-      if (kind !== "words" || !who || !terms || !only(terms, ["person", "venue", "zone", "spoken"])) return null;
-      const { spoken, ...home } = terms;
-      if (spoken !== undefined && (typeof spoken !== "number" || !Number.isSafeInteger(spoken) || spoken < 1))
-        return null;
-      command = { type: choice, by: who, ...home, ...(spoken === undefined ? {} : { source: [{ spoken }] }) };
     } else {
       const by = ["access.decide", "permission.revoke"];
       const mover = ["move", "depart", "move.decide"];

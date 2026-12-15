@@ -237,7 +237,6 @@ await runCase("common-wishes/founding", async () => {
     assert.equal(own[0].text, wish);
     assert.equal(own[0].facts.length, 1);
     assert.deepEqual(continuityWishes(state, "mara", false, at), [], "preparation grants no Player knowledge");
-    await assert.rejects(f.feature.setWishFollowing("mara", own[0].wishId, false), /unavailable/);
   } finally {
     f.close();
   }
@@ -328,8 +327,6 @@ await runCase("common-wishes/knowledge", async () => {
       },
       { memories: true },
     );
-    await f.feature.setWishFollowing("mara", shared.wishId, false);
-    assert.equal(continuityWishes(await f.cold(), "mara", false, at)[0].followed, false);
     const current = await f.cold(),
       view = inspectContinuityMemory(current, shared.wishId, "player", true, at);
     current.continuity = changeContinuityMemory(

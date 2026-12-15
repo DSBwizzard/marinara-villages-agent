@@ -130,10 +130,7 @@ export const sceneActionInput = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("offer"),
       actorId: id,
-      token: z
-        .string()
-        .regex(/^[a-f0-9]{64}$/u)
-        .optional(),
+      token: z.string().regex(/^[a-f0-9]{64}$/u),
     })
     .strict(),
   z.object({ kind: z.literal("room"), operation: z.enum(["change", "repair"]), target: id.optional() }).strict(),

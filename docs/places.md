@@ -6,7 +6,7 @@ Ordinary conversation stays in one Zone. Leaving the last person in the conversa
 
 Choose **Report this turn** while reading a reply or under the message that started it in **Transcript**. You can copy the turn reference and diagnostics without including what anyone said.
 
-After Founding, Home and Work show current arrangements. Pending offers keep their original terms and signatures. New job and housing proposals are deferred. REPAIR can correct an arrangement.
+After Founding, Home and Work show current arrangements. Conversations about housing or work leave those assignments unchanged. Use REPAIR to correct an arrangement.
 
 Click or tap a character and use the shoeprints to open **Move With**. Pick a known, connected Zone you can both enter and ask for that trip. To negotiate before inviting them, write a draft and choose **Discuss instead** to move it to Say. If they agree, choose **Go to** to make that crossing together before the next reply. You can ask a resident to go somewhere in ordinary Say and hear their answer. The shared-room writer keeps people in their current Zones for that reply. Use **Move With** for a new trip together. The resulting position governs the next exchange. **Move** checks access and capacity for each traveler and honors older saved company agreements.
 

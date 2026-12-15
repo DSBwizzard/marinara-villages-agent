@@ -14,7 +14,7 @@ import {
 } from "../../../domain/rules/founding-tasks.js";
 import { extractModelJsonObject } from "../../../domain/rules/json-reply.js";
 import { continuityActor } from "../../../domain/rules/continuity-actors.js";
-import { continuityWishes, continuityContextRevision } from "../../../domain/rules/continuity-library.js";
+import { continuityContextRevision } from "../../../domain/rules/continuity-library.js";
 import { retainNativeFact } from "../../../domain/rules/native-continuity.js";
 import { memoryHash, memoryRequire, memoryTimestamp } from "../../../domain/rules/memory-integrity.js";
 import { continuityConstraints, continuityProtectionFingerprint } from "../../../domain/rules/continuity.js";
@@ -206,17 +206,7 @@ export function createWishes(ports: Ports) {
       completeFoundingTask(state, input.characterId, "wish", input.revision);
     },
   };
-  async function setWishFollowing(actorId: string, wishId: string, followed: boolean) {
-    await ports.mutateVillageState(
-      (state) => {
-        if (!continuityWishes(state, actorId, false, villageNow().toISOString()).some((wish) => wish.wishId === wishId))
-          throw notFound("Wish unavailable.");
-        (state.wishFollowing ??= {})[actorId + ":" + wishId] = followed;
-      },
-      { memories: true },
-    );
-  }
-  return { queueFoundingWish, handler, setWishFollowing };
+  return { queueFoundingWish, handler };
 }
 const binding = createActivationBinding<ReturnType<typeof createWishes>>("Wishes are unavailable.");
 export const configureWishes = (service: ReturnType<typeof createWishes>) =>

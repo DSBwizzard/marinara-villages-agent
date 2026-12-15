@@ -528,23 +528,7 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
         const original = assertSource(source);
         const party = record.offer!.participants.find((party) => party.id === event.by),
           episode = byEpisode.get(source.episodeId);
-        if (source.kind === "native") {
-          memoryRequire(
-            episode?.commandReceipts.some(
-              (receipt) =>
-                receipt.id === source.committedReceiptId &&
-                receipt.kind === "offer-decision" &&
-                receipt.targetId === record.id,
-            ),
-            "player confirmation belongs to another offer",
-          );
-          const prior = record.offer!.events.slice(0, record.offer!.events.indexOf(event));
-          const ancestry = [...new Set(prior.flatMap((row) => row.sources.map(continuitySourceUnit)))];
-          memoryRequire(
-            memoryHash(ancestry) === memoryHash(episode?.dependencies[source.unitId]),
-            "player confirmation lost the original offer evidence",
-          );
-        }
+        memoryRequire(source.kind !== "native", "offer decisions need witnessed speech");
         memoryRequire(
           original.act === event.act &&
             source.act === event.act &&

@@ -160,7 +160,6 @@ export function continuityWishes(state: VillageState, actorId: string, inspectio
         text: version.text,
         at: version.at,
         status: version.closed?.reason ?? "open",
-        followed: state.wishFollowing?.[actorId + ":" + record.id] !== false,
         details: rows
           .filter((row) => row.version.parentId === record.id && row.head.current)
           .map((row) => ({ id: row.record.id, kind: row.version.facet ?? row.version.class, text: row.version.text })),

@@ -22,10 +22,6 @@
       "path": "/villagers/:characterId/wishes/inspect"
     },
     {
-      "method": "patch",
-      "path": "/villagers/:characterId/wishes/:wishId/follow"
-    },
-    {
       "method": "get",
       "path": "/mailbox"
     },

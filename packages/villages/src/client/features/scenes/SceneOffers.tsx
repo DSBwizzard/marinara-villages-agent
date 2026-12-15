@@ -21,9 +21,6 @@ type Offers = {
   offers: {
     token: string;
     terms: string;
-    canWithdraw: boolean;
-    canDecide?: boolean;
-    actorIds?: string[];
     permission?: true;
     move?: { actorId: string; zoneId: string };
   }[];
@@ -107,12 +104,12 @@ export function SceneOffers({
       if (mounted.current) setBusy(false);
     }
   }
-  async function choose(token: string, act: "accept" | "refuse" | "withdraw") {
+  async function acceptAccess(token: string) {
     setBusy(true);
     try {
-      const reply = await request<Offers>(path, { method: "POST", body: JSON.stringify({ token, act }) });
+      const reply = await request<Offers>(path, { method: "POST", body: JSON.stringify({ token, act: "accept" }) });
       if (mounted.current) {
-        if (!Array.isArray(reply.offers)) throw new Error("Refresh the offer to check the saved decision.");
+        if (!Array.isArray(reply.offers)) throw new Error("Refresh the Scene to check your access.");
         setChoices(reply.offers);
         setError("");
         if (choices.some((o) => o.token === token && o.permission)) {
@@ -125,7 +122,7 @@ export function SceneOffers({
         }
       }
     } catch (cause) {
-      if (mounted.current) setError(messageFrom(cause, "Couldn’t record the decision."));
+      if (mounted.current) setError(messageFrom(cause, "Couldn’t save permission."));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -218,7 +215,7 @@ export function SceneOffers({
             <button
               type="button"
               disabled={disabled || busy}
-              onClick={() => (move ? onMove(move.zoneId, false, [move.actorId]) : void choose(token, "accept"))}
+              onClick={() => (move ? onMove(move.zoneId, false, [move.actorId]) : void acceptAccess(token))}
             >
               {move ? terms : "Accept access to " + terms}
             </button>

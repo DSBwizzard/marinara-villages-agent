@@ -604,7 +604,6 @@ export type VillageState = {
   planningUsage: { dateKey: string; count: number };
   processedActionIds: string[];
   /** Versioned evidence-backed task records; empty for villages that have not adopted the Progress Engine. */
-  wishFollowing?: Record<string, boolean>;
   villagers: VillageVillager[];
   /** Writing styles retained when residents leave, keyed by character ID. */
   formerLetterFonts?: Record<string, string>;

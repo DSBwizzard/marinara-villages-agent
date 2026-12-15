@@ -1,15 +1,11 @@
 import type { VillageState, VillageVenue } from "../models/world.js";
-import { workTime, type VenueWork, type WorkOfferView } from "../../../shared/helpers/venue-work.js";
+import { workTime, type VenueWork } from "../../../shared/helpers/venue-work.js";
 import { readPlayerIdentity } from "./player-identity.js";
-import { memoryHash } from "./memory-integrity.js";
 
 export function arrangementPerson(world: VillageState, id: string) {
   return id === "player"
     ? readPlayerIdentity(world).name || "Player"
     : (world.villagers.find((r) => r.characterId === id)?.cardSnapshot.name ?? id);
-}
-export function workTermsKey(venueId: string, offer: WorkOfferView) {
-  return memoryHash([venueId, offer.id, offer.characterId, offer.requiredIds, offer.terms]);
 }
 const roomName = (venue: VillageVenue, id: string) => venue.zones?.find((room) => room.id === id)?.name;
 export function arrangementWorkTerms(venue: VillageVenue, worker: string, terms: VenueWork | null) {

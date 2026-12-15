@@ -377,13 +377,6 @@ export function prepareNarrationNative(
     const remoteDeparture =
       readset.proseSceneReply && command.type === "depart" && context.lines[row.segment].narratorOnly;
     const sources = remoteDeparture ? [] : command.source.map((ref) => bindNarrationSource(ref, context));
-    if (readset.taggedSceneReply && beat.kind === "dialogue" && beat.offerWork)
-      memoryRequire(
-        sources.every((source) =>
-          source.perceptions.some((person) => person.actorId === "player" && person.channel === "words"),
-        ),
-        "the Player must hear the Work proposal",
-      );
     if (effect.id === reply.visitCommandId)
       memoryRequire(narrationWitnesses(sources).includes("player"), "the Player must hear the visit invitation");
     if (

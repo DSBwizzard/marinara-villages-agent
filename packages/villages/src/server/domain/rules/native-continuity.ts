@@ -138,7 +138,6 @@ export function retainNativeFact(
     room?: Extract<ContinuityHolder, { kind: "room" }>;
     authoredRoomParagraph?: true;
     roomChange?: { target?: ContinuityTarget; retire?: true; expiresInMinutes?: number };
-    offerDecision?: { target: ContinuityTarget; act: "accept" | "refuse" | "withdraw" };
     context?: ContinuityEvidence[];
     provenance?: string[];
     ancestry?: ContinuityEvidence[];
@@ -153,23 +152,12 @@ export function retainNativeFact(
     "room",
     "authoredRoomParagraph",
     "roomChange",
-    "offerDecision",
     "context",
     "provenance",
     "ancestry",
     "screening",
   ]);
   const { room, roomChange } = meaning;
-  const decision = meaning.offerDecision;
-  memoryRequire(
-    !decision ||
-      (!room &&
-        receipt.kind === "offer-decision" &&
-        receipt.targetId === decision.target.id &&
-        receipt.id.startsWith("player-offer-" + decision.act + "-") &&
-        receipt.witnesses.includes("player")),
-    "invalid player decision receipt",
-  );
   memoryRequire(
     !meaning.authoredRoomParagraph ||
       (room &&
@@ -243,7 +231,6 @@ export function retainNativeFact(
     unitId: "native:" + receipt.id,
     fingerprint: memoryHash(receipt),
     kind: "native",
-    ...(decision ? { actorId: "player", act: decision.act } : {}),
     excerpt: receipt.text,
     committedReceiptId: receipt.id,
     perceptions: holders.map((holder) => ({
@@ -298,35 +285,23 @@ export function retainNativeFact(
             id: "fact",
             holders: room ? [room] : holders,
             ...(meaning.owner ? { owner: meaning.owner } : {}),
-            ...(decision
+            ...(room
               ? {
-                  target: decision.target,
-                  ...(decision.act === "accept"
-                    ? { accept: "player" }
-                    : {
-                        closeOffer: {
-                          by: "player",
-                          reason: decision.act === "withdraw" ? ("withdrawn" as const) : ("refused" as const),
-                        },
-                      }),
+                  room: {
+                    knownBy: receipt.observedBy ?? [],
+                    ...(roomChange?.expiresInMinutes !== undefined
+                      ? { expiresInMinutes: roomChange.expiresInMinutes }
+                      : {}),
+                  },
+                  ...(roomChange?.target ? { target: roomChange.target } : {}),
+                  ...(roomChange?.retire ? { retire: "ended" as const } : {}),
                 }
-              : room
-                ? {
-                    room: {
-                      knownBy: receipt.observedBy ?? [],
-                      ...(roomChange?.expiresInMinutes !== undefined
-                        ? { expiresInMinutes: roomChange.expiresInMinutes }
-                        : {}),
-                    },
-                    ...(roomChange?.target ? { target: roomChange.target } : {}),
-                    ...(roomChange?.retire ? { retire: "ended" as const } : {}),
-                  }
-                : {
-                    class: meaning.class ?? "experience",
-                    about: subjects,
-                    ...(meaning.current === undefined ? {} : { current: meaning.current }),
-                  }),
-            ...(roomChange?.retire || decision ? {} : { text: receipt.text }),
+              : {
+                  class: meaning.class ?? "experience",
+                  about: subjects,
+                  ...(meaning.current === undefined ? {} : { current: meaning.current }),
+                }),
+            ...(roomChange?.retire ? {} : { text: receipt.text }),
             sourceIds: [source.id],
             ...(meaning.screening ? { screening: meaning.screening } : {}),
           },
@@ -340,7 +315,7 @@ export function retainNativeFact(
             subjects,
             ...(room ? { room } : {}),
             sources: [source],
-            supplied: decision ? [decision.target] : roomChange?.target ? [roomChange.target] : [],
+            supplied: roomChange?.target ? [roomChange.target] : [],
             protectedRoots: meaning.screening
               ? state.continuity.records
                   .filter((record) =>
@@ -373,11 +348,6 @@ export function retainNativeFact(
           meaning.authoredRoomParagraph,
         )
       : state.continuity;
-  const decisionSources = decision
-    ? state.continuity.records
-        .find((row) => row.id === decision.target.id)!
-        .offer!.events.flatMap((event) => event.sources.map(continuitySourceUnit))
-    : [];
   const episode: AcceptedEpisode = {
     format: 1,
     id,
@@ -396,13 +366,12 @@ export function retainNativeFact(
     offered: [],
     commandReceipts: [receipt],
     dependencies:
-      context.length || provenance.length || ancestry.length || decisionSources.length
+      context.length || provenance.length || ancestry.length
         ? {
             [source.unitId]: [
               ...context.map(continuitySourceUnit),
               ...provenance.map(continuityVersionUnit),
               ...ancestry.map(continuitySourceUnit),
-              ...new Set(decisionSources),
             ],
           }
         : {},

@@ -82,7 +82,6 @@ const segment = z.discriminatedUnion("kind", [
       shareAgenda: z.literal(true).optional(),
       shareBedroom: z.literal(true).optional(),
       declinePlan: z.literal(true).optional(),
-      offerWork: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
       paragraphStarts,

@@ -273,13 +273,7 @@ export function readSceneNarrationReply(
         segments.length > 0 &&
         segments.every((value) => {
           const row = asRecord(value);
-          return (
-            row.kind === "dialogue" &&
-            row.speakerId === recipient &&
-            !row.introduceName &&
-            !row.offerAppointment &&
-            !row.offerWork
-          );
+          return row.kind === "dialogue" && row.speakerId === recipient && !row.introduceName && !row.offerAppointment;
         }),
       "only the reminder recipient can reply",
     );

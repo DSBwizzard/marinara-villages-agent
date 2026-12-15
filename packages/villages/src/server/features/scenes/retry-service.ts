@@ -120,10 +120,7 @@ export function createSceneRetry(ports: RetryPorts) {
     const units = [episodeId, ...episode.continuityVersionIds, ...introduced];
     if (introduced.size) {
       for (const row of state.continuity.versions) if (!ownedVersions.has(row.id)) introduced.delete(row.rootId);
-      if (
-        Object.keys(state.wishFollowing ?? {}).some((key) => introduced.has(key.slice(key.lastIndexOf(":") + 1))) ||
-        state.residentPlans.plans.some((plan) => plan.wishId && introduced.has(plan.wishId))
-      )
+      if (state.residentPlans.plans.some((plan) => plan.wishId && introduced.has(plan.wishId)))
         unavailable("A Wish from that reply already has a follow-up.");
     }
     const jobs = await ports.documents().list(VILLAGES_PACKAGE_ID, "background-work");
