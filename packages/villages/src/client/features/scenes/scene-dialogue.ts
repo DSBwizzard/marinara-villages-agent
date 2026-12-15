@@ -119,6 +119,7 @@ function orderedReadingStep(
       part.kind === "side",
   );
   const head = (!labelEach && speaker) || parts[0];
+  const oneVoice = !labelEach && speech.length === parts.length;
   const nodes: VillagesMarkdownNode[] = [];
   const sources: NonNullable<ReadingStep["sources"]> = [];
   for (const [index, part] of parts.entries()) {
@@ -126,7 +127,7 @@ function orderedReadingStep(
     if (index)
       nodes.push({
         kind: "text",
-        text: labelEach || (!spoken && !isAttributedSceneDialogue(parts[index - 1])) ? "\n\n" : " ",
+        text: oneVoice || labelEach || (!spoken && !isAttributedSceneDialogue(parts[index - 1])) ? "\n\n" : " ",
       });
     if (spoken && labelEach) {
       const delivery = speechDelivery(part);
@@ -150,7 +151,7 @@ function orderedReadingStep(
     }
     const first = nodes.length;
     const content = sceneLineParser(part)(part.content);
-    if (spoken && parts.length > 1 && !part.sourceQuoted) {
+    if (spoken && !oneVoice && parts.length > 1 && !part.sourceQuoted) {
       const words = readingText(content).trim();
       if (!quotedSpeech(words)) {
         content.unshift({ kind: "text", text: "“" });

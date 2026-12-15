@@ -198,7 +198,10 @@ export async function currentScenePrompt(...args: Parameters<typeof prepareScene
   return (await prepareScenePrompt(...args)).prompt;
 }
 
-export function scenePromptPacket(prompt: string, root: "calendar" | "player" | "location" | "interaction"): any {
+export function scenePromptPacket(
+  prompt: string,
+  root: "calendar" | "player" | "location" | "interaction" | "venue",
+): any {
   const packet = prompt.split("\n").find((line) => line.startsWith(`{"${root}":`));
   assert(packet, "The GM receives the requested structured Scene packet");
   return JSON.parse(packet);

@@ -129,7 +129,7 @@ try {
     assert.doesNotMatch(prompt, /choice:|listed option|Memory terms|spoken line>|scene array/);
     assert.match(prompt, /24 hours after this introduction finishes/);
     assert(!prompt.includes("Agreement to accompany:"), "Introduction requests cannot solicit movement agreements");
-    const timing = scenePromptPacket(messages.map((message: any) => message.content).join("\n"), "calendar");
+    const timing = scenePromptPacket(messages.map((message: any) => message.content).join("\n"), "venue");
     assert.equal(timing.founding.date, localDate(world.setupAt, world.timeZone));
     assert.equal(timing.founding.elapsedDays, 1);
     assert.equal(timing.founding.time.slice(0, 2), "12");
@@ -433,7 +433,7 @@ for (const advanceDays of [0, 60]) {
       await complete(messages, options);
       assert.equal(options?.responseFormat, undefined);
       const prompt = messages.map((message) => message.content).join("\n");
-      const timing = scenePromptPacket(prompt, "calendar");
+      const timing = scenePromptPacket(prompt, "venue");
       assert.equal(timing.founding.date, localDate(foundingAt, "Pacific/Kiritimati"));
       assert.equal(timing.founding.elapsedDays, 90, "Founding age follows the Village clock, including its advance");
       const current = new Date(Date.parse(foundingAt) + 90 * 86_400_000).toISOString();

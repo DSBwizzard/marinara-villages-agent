@@ -401,8 +401,10 @@ await runCase("gm-effects/relationship-answer", async () => {
         const scene = (await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
         cold.model.chatComplete = async (messages) => {
           const text = messages.map((row) => row.content).join("\n");
-          assert(text.includes('["mara","player","open to company, some romantic curiosity"]'));
-          assert.doesNotMatch(text, /relationshipScore|romanticInterest|\["player","mara"/);
+          assert.doesNotMatch(text, /relationshipScore|romanticInterest/);
+          const attitudes = text.split("\n").find((line) => line.includes("Private attitudes"));
+          assert(attitudes && attitudes.includes('["mara","player","open to company, some romantic curiosity"]'));
+          assert.doesNotMatch(attitudes, /\["player","mara"/);
           return { content: "Mara makes room beside her.", finishReason: "stop" };
         };
         const response = await cold.app.inject({

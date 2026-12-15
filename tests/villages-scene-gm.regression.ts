@@ -92,7 +92,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
             ),
         );
         assert.match(messages.at(-1).content, /\[keep closed\].*conditions, different terms/u);
-        assert.match(messages.at(-1).content, /The player must confirm/u);
+        assert.match(messages.at(-1).content, /Stop before travel or entry\. The player confirms\./u);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {
           content: "[grant access] Yes, you can use the workshop now.",

@@ -620,11 +620,7 @@ export function createSceneWriting({
                   ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
             : []),
-          ...(people.length > 1
-            ? [
-                "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
-              ]
-            : []),
+          ...(people.length > 1 ? ["Leave room for an intimate answer."] : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
         const format = remote
