@@ -82,6 +82,15 @@ const reaction = z
   })
   .strict();
 
+// A field name or value can identify broken formatting. Only a validated
+// directed action below can turn that formatting into a saved change.
+const relationshipLabels = new Set<string>([
+  "warmth",
+  "romance",
+  ...reaction.shape.warmth.unwrap().options,
+  ...reaction.shape.romance.unwrap().options,
+]);
+
 export function readScenePassage(
   content: string,
   scope: ScenePassage,
@@ -179,18 +188,16 @@ export function readScenePassage(
     // this public paragraph only, before any wrapping or later dialogue.
     // An incomplete direction can be removed as formatting, but it cannot
     // identify the performer or authorize a relationship change.
-    const incomplete = linked
-      ? /^\[([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+(?:warmer|cooler|grows|fades|unwelcome|eases)\]:/u.exec(paragraph)
-      : null;
-    if (
-      incomplete &&
-      !incomplete.slice(1).every((id) => scope.actors.includes(id) || scope.actors.includes(resolveSpeaker?.(id) ?? ""))
-    )
-      return invalid;
-    const attribution = /^\[action[ \t]+([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\](?::|(?=\s))/u.exec(
+    const direction = /^\[(action[ \t]+)?([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\](?::|(?=\s))/u.exec(
       paragraph,
     );
-    const actor = action?.[1] ?? (linked ? attribution?.[1] : undefined);
+    if (direction && !direction[1]) {
+      const known = (id: string) => scope.actors.includes(id) || scope.actors.includes(resolveSpeaker?.(id) ?? "");
+      if (!linked || !known(direction[2]) || !known(direction[3]) || !relationshipLabels.has(direction[4]))
+        return invalid;
+    }
+    const attribution = direction?.[1] ? direction : undefined;
+    const actor = action?.[1] ?? (linked ? attribution?.[2] : undefined);
     let performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
@@ -205,11 +212,7 @@ export function readScenePassage(
         : undefined;
     let remaining = paragraph
       .slice(
-        action?.[0].length ??
-          attribution?.[0].length ??
-          incomplete?.[0].length ??
-          heading?.length ??
-          (impression ? "[impression]:".length : 0),
+        action?.[0].length ?? direction?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0),
       )
       .trim();
     if (
@@ -225,7 +228,7 @@ export function readScenePassage(
       remaining.length <= NARRATION_SEGMENT_CHARACTERS &&
       !remaining.includes("\n")
     ) {
-      const [, , owner, change] = attribution;
+      const [, , , owner, change] = attribution;
       const signal = reaction.safeParse({
         owner,
         about: performer,

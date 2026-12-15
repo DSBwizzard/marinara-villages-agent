@@ -1613,12 +1613,25 @@ await runCase("scene-passage/trailer", async () => {
   assert.deepEqual(readScenePassage("[kit -> mara warmer]: " + words, ordinary, undefined, true).value, {
     segments: [{ kind: "narration", text: words }],
   });
-  assert.deepEqual(
-    readScenePassage("[Kit -> Mara warmer]: " + words, ordinary, (name) => name.toLowerCase(), true).value,
-    {
+  const resolve = (name: string) => name.toLowerCase();
+  for (const prefix of ["[Kit -> Mara warmer]: ", "[Kit -> Mara warmth] ", "[Kit -> Mara romance]: "]) {
+    assert.deepEqual(readScenePassage(prefix + words, ordinary, resolve, true).value, {
       segments: [{ kind: "narration", text: words }],
-    },
-  );
+    });
+    assert.equal(readScenePassage(prefix + words, room, resolve, true).value, null);
+    assert.equal(readScenePassage(prefix + words, ordinary, resolve, false).value, null);
+  }
+  for (const prefix of ["[Kit -> Mara private] ", "[Kit -> Stranger warmth] ", "[Kit -> Mara whisper]: "])
+    assert.equal(readScenePassage(prefix + words, ordinary, resolve, true).value, null);
+  const answer = "Kit: “What do you think?”\n\n[Kit -> Mara warmth] " + words + "\n\nMara: “Tomorrow.”";
+  const result = readScenePassage(answer, { ...ordinary, publicLines: true }, resolve, true).value;
+  assert.deepEqual(result, {
+    segments: [
+      { kind: "dialogue", speakerId: "kit", text: "What do you think?" },
+      { kind: "narration", text: words },
+      { kind: "dialogue", speakerId: "mara", text: "Tomorrow." },
+    ],
+  });
   for (const trailer of [" [memories] : broken", " [memories]: broken"])
     assert.deepEqual(readScenePassage(words + trailer, ordinary, undefined, true).value, {
       segments: [{ kind: "narration", text: words }],
