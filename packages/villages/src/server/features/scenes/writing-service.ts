@@ -1725,12 +1725,15 @@ export function createSceneWriting({
               "## Scene reply reminder",
               focused.kind === "move"
                 ? "Would you go there with the player right now?\n[move together] = yes, ready now. A joke or teasing is fine.\n[stay here] = no, unsure, or need something first."
-                : focused.kind === "access"
-                  ? `[grant access] = you choose to ${invitationEffect}.\n[keep closed] = refusal, conditions, different terms or uncertainty.`
-                  : `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
-              plan
-                ? "Answer in your own voice. The player confirms before booking."
-                : "First line: one bracketed decision above. Next paragraph: answer in your own voice. Stop before travel or entry. The player confirms.",
+                : "[" +
+                  INVITATION_OUTCOMES[focused.kind][0] +
+                  "] = you choose to " +
+                  invitationEffect +
+                  ".\n[" +
+                  INVITATION_OUTCOMES[focused.kind][1] +
+                  "] = refusal, conditions, different terms or uncertainty.",
+              "First line: one bracketed decision above. Next paragraph: answer in your own voice. " +
+                (plan ? "The player confirms before booking." : "Stop before travel or entry. The player confirms."),
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
             ? undefined

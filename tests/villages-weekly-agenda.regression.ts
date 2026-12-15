@@ -1133,7 +1133,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       if (calls === 3) {
         assert(prompt.includes("The player proposes this appointment"));
         assert(prompt.includes("[offer time]"));
-        assert(prompt.includes("without a tag"));
+        assert(prompt.includes("[leave open]") && prompt.includes("First line: one bracketed decision"));
         return {
           content: "[offer time] " + offer,
           finishReason: "stop",
