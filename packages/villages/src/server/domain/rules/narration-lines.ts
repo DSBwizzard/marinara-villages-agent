@@ -1,4 +1,7 @@
-import { addressedOccupant } from "./scene-trespass.js";
+import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
+import { sceneHearingAudience } from "./scene-record.js";
+import { firstSceneQuote } from "./scene-quoted-passage.js";
+import { addressedOccupant, unawareAtStart } from "./scene-trespass.js";
 import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { NpcIdentity } from "../models/places.js";
 import type { NarrationReadset } from "../models/narration-model.js";
@@ -38,6 +41,8 @@ export function narrationLines(
     | "orderedSceneBeats"
     | "writerBeats"
     | "plainWhisper"
+    | "focusedDecision"
+    | "scenePassage"
     | "proseSceneReply"
     | "taggedSceneReply"
     | "metNpcIds"
@@ -111,13 +116,8 @@ export function narrationLines(
     }
   }
   // A quiet entry grants no sight. Only an attributed reaction or direct speech establishes contact going forward.
-  const waiting = new Set([
-    ...(scene.unawareOccupants ?? []),
-    ...(scene.contactGeneration?.trespassReactionId ? (scene.trespassReaction?.witnesses ?? []) : []),
-  ]);
+  const waiting = unawareAtStart(scene);
   if (waiting.size) {
-    const direct = addressedOccupant(scene);
-    if (direct) waiting.delete(direct);
     for (const line of lines) {
       if (line.kind !== "narration") {
         waiting.delete(line.speakerId);
@@ -142,11 +142,74 @@ export function narrationLines(
   const nameReveals = new Map<number, string>();
   const newlyHeard = new Set(scene.pendingNpcAdmissions?.map(({ npc }) => npc.id));
   const nameFromHeader = nameFormat.npcSpeakerNames !== undefined;
+  // The recipient owns a response even when it mixes gestures and quoted material.
+  // Set the portrait only after routing. In particular it cannot wake an occupant or introduce a local.
+  const passage = nameFormat.scenePassage;
+  const selected =
+    nameFormat.focusedDecision?.actorId ?? (nameFormat.plainWhisper ? addressedOccupant(scene) : undefined);
+  const room = passage?.kind === "room" && !passage.privateGuidance && !scene.pendingNpcAdmissions?.length;
+  const participants = selected || room ? sceneHearingAudience(scene).map(([id]) => id) : [];
+  const directory = participants.length
+    ? sceneSpeakerDirectory(
+        { ...scene, contactGeneration: undefined, activeIds: participants },
+        nameFormat.npcSpeakerNames,
+        [],
+      )
+    : undefined;
+  const single =
+    room &&
+    !passage.meetLocal &&
+    !scene.unawareOccupants?.length &&
+    participants.length === 1 &&
+    passage.actors.includes(participants[0])
+      ? participants[0]
+      : undefined;
+
+  // An opening name can frame the subject of a mixed paragraph for the reader.
+  // It has no force as a speaker label, including in a group or a quoted story.
+  function portraitOf(line: VenueReplyLine) {
+    if (
+      !directory ||
+      line.kind !== "narration" ||
+      line.contributorId ||
+      line.performedBy ||
+      line.narratorOnly ||
+      line.contactHidden ||
+      !line.heardBy.includes("player")
+    )
+      return;
+    const text = line.content;
+    const caption = /^([^:\n]{1,100}):[ \t]+\S/u.exec(text);
+    const first = /^([\p{L}\p{M}’-]+?)(?:['’]s)?(?=\s)/u.exec(text)?.[1];
+    const named = caption
+      ? (directory.resolveAlias(caption[1])?.id ?? directory.shortCaption(caption[1]))
+      : first && /["“][^"”]+["”]/u.test(text)
+        ? directory.shortCaption(first)
+        : undefined;
+    const id =
+      named ??
+      (caption
+        ? undefined
+        : firstSceneQuote(text)
+          ? (selected ?? single)
+          : participants.length === 1 || nameFormat.plainWhisper || lines.length === 1
+            ? selected
+            : undefined);
+    if (
+      !id ||
+      !line.heardBy.includes(id) ||
+      (npcIdentity?.(id) && !met?.has(id)) ||
+      (nameFormat.plainWhisper && id !== selected)
+    )
+      return;
+    return id;
+  }
   const canonical = coerceSession({
     version: 5,
     participants: cast,
     lines: lines.map((line, index) => {
-      const person = cast.find((person) => person.characterId === (line.contributorId ?? line.speakerId));
+      const portrait = portraitOf(line);
+      const person = cast.find((person) => person.characterId === (line.contributorId ?? portrait ?? line.speakerId));
       memoryRequire(line.kind === "narration" || person, "narration speaker has no captured identity");
       const row = reply.segments[index];
       const paragraphStarts = row.paragraphStarts?.filter((start) => start > 0 && start < line.content.length);
@@ -213,6 +276,7 @@ export function narrationLines(
       }
       return {
         ...line,
+        ...(portrait && person && { respondentId: portrait }),
         ...(agendaDetail ? { agendaDetail } : {}),
         id: ids[index],
         ...(paragraphStarts?.length && row.text === line.content ? { paragraphStarts } : {}),
@@ -225,6 +289,7 @@ export function narrationLines(
           publicNames.get(line.speakerId) ??
           (npc && npc.label === npc.name ? npc.label : undefined) ??
           (line.contributorId && met?.has(line.contributorId) ? npcIdentity?.(line.contributorId)?.name : undefined) ??
+          (portrait ? npcIdentity?.(portrait)?.name : undefined) ??
           person?.name ??
           "Narration",
         at,

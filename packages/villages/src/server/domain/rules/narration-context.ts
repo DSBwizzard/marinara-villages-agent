@@ -56,7 +56,7 @@ import type { RecallPriority } from "./recall-priority.js";
 import { hasWritingEvidence, type VenueWritingBlock } from "./venue-writing.js";
 import { sceneContinuityView } from "./scene-continuity.js";
 import { narrationAccessScopes } from "./narration-access.js";
-import { capturedSceneCalendar } from "./scene-calendar.js";
+import { sceneElapsed, capturedSceneCalendar } from "./scene-calendar.js";
 import {
   circumstanceRoomOrigins,
   episodeContextActors,
@@ -247,20 +247,23 @@ export function narrationContinuityContext(
     zoneId: scene.zoneId,
   };
   const action = scene.contactGeneration?.sceneAction;
+  const publicRequest = !!focusedActorId && action?.kind !== "whisper";
+  const localHistory = passage?.kind === "room" || publicRequest;
   const audience = [
     "player",
-    ...(passage && passage.kind !== "voice"
+    ...(localHistory || passage?.kind === "doorway"
       ? sceneHearingAudience(scene)
           .filter(([, zone]) => zone === scene.zoneId)
           .map(([id]) => id)
       : writerIds),
   ].sort();
-  const historyHolders = passage
-    ? actors.filter(({ id }) => audience.includes(id))
-    : action?.kind === "whisper"
-      ? holders.filter(({ id }) => id === action.actorId)
-      : holders;
-  const sharedRoom = passage?.kind === "room" && writerIds.length > 0 && historyHolders.length === audience.length;
+  const historyHolders =
+    passage || publicRequest
+      ? actors.filter(({ id }) => audience.includes(id))
+      : action?.kind === "whisper"
+        ? holders.filter(({ id }) => id === action.actorId)
+        : holders;
+  const sharedRoom = localHistory && writerIds.length > 0 && historyHolders.length === audience.length;
   const history = selectEpisodeHistory(
     state.episodes,
     state.continuity,
@@ -517,7 +520,7 @@ export function narrationContinuityContext(
       ...(passage && { passageReference: true as const }),
       block: {
         text:
-          (passage?.kind === "room" ? "Guide only the owner's behavior. Keep these feelings private. " : "") +
+          (localHistory ? "Guide only the owner's behavior. Keep these feelings private. " : "") +
           "Private attitudes [resident, toward, feeling]: " +
           JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
@@ -527,6 +530,7 @@ export function narrationContinuityContext(
     });
   const perspective =
     focusedActorId &&
+    privatePair &&
     views
       .filter(
         (view) =>
@@ -562,11 +566,29 @@ export function narrationContinuityContext(
         evidenceId: "focused-perspective",
       },
     });
-  if (passage) {
+  if (passage || focusedActorId) {
     // Administrative corrections can have different Memory IDs for each witness.
     // Compare their current, authorized text and retain each holder's own version.
-    const corrected = views.filter(
-      (view) => view.repaired && view.current && !view.version.closed && view.holder.kind === "actor",
+    const otherListeners = actors.filter((actor) => audience.includes(actor.id) && !holders.includes(actor));
+    const witnesses = otherListeners.length
+      ? views.concat(
+          generationActorViews(
+            state.continuity,
+            state.episodes,
+            otherListeners,
+            at,
+            state.worldPlaces.npcs,
+            withheldVersions,
+          ),
+        )
+      : views;
+    const corrected = witnesses.filter(
+      (view) =>
+        view.repaired &&
+        view.current &&
+        !view.version.closed &&
+        view.holder.kind === "actor" &&
+        audience.includes(view.holder.id),
     );
     for (const [text, versions] of Map.groupBy(corrected, (view) => view.version.text)) {
       if (!audience.every((id) => versions.some((v) => v.holder.kind === "actor" && v.holder.id === id))) continue;
@@ -596,12 +618,25 @@ export function narrationContinuityContext(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
   const speakers = sceneSpeakerDirectory(scene, undefined, npcCandidates);
+  const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
   const historyPart = (
     view: (typeof history.episodes)[number],
     transcript: boolean,
     compactOlderRecall = false,
   ): Part => {
-    if (passage) {
+    const when =
+      transcript &&
+      (sharedRoom || action?.kind === "whisper") &&
+      capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
+    const stamp = when
+      ? {
+          transcriptAt: when.date + " " + when.time,
+          ...(view.sceneId !== scene.id || episodeOrder.get(view.id)! <= (through ?? -1)
+            ? { beforeBreak: true as const, sinceBreak: sceneElapsed(when, calendar) }
+            : {}),
+        }
+      : undefined;
+    if (passage || publicRequest) {
       const episode = state.episodes.records[episodeOrder.get(view.id)!];
       const { exchange, provenance } = sharedSceneExchange(
         state,
@@ -610,7 +645,6 @@ export function narrationContinuityContext(
         audience,
         transcript ? contextScopes : new Map(contextScopes),
       );
-      const when = transcript && sharedRoom && capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
       return {
         ...emptyPart(),
         episodeIds: [episode.id],
@@ -624,14 +658,10 @@ export function narrationContinuityContext(
             transcript: true,
             transcriptOrdinal: history.ordinal?.get(view.id),
             transcriptAudience: audience,
-            ...(when && { transcriptAt: when.date + " " + when.time }),
-            ...(when &&
-              (view.sceneId !== scene.id || episodeOrder.get(view.id)! <= (through ?? -1)) && {
-                beforeBreak: true as const,
-              }),
+            ...stamp,
             // A lone voice may have heard somebody else's line. Keep the witnessed
             // transcript as reference instead of asking that voice to continue it.
-            ...(passage.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),
+            ...(passage?.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),
           }),
         },
       };
@@ -687,6 +717,7 @@ export function narrationContinuityContext(
               transcript: true,
               sharedExchange: compact.sharedExchange,
               transcriptAt: dialogueOnlyHistory ? interaction.at.replace(/:\d{2}\.\d{3}Z$/u, "Z") : interaction.at,
+              ...stamp,
               transcriptAudience: compact.audience,
               transcriptOrdinal: history.ordinal?.get(view.id),
             }
@@ -710,7 +741,6 @@ export function narrationContinuityContext(
           );
   const transcriptAfter = parts.length;
   const sharedRecall = history.sharedRecall ?? [];
-  const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
   const previousExchange = history.episodes.at(-1);
   const elapsedMinutes =
     previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.at)) / 60_000);

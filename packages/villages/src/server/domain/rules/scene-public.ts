@@ -155,9 +155,10 @@ function publicLine(value: unknown, visible?: Set<string>) {
       : undefined;
   }
   // A mixed contribution gets a portrait for playback. Its Episode retains the complete passage.
+  const portrait = line.contributorId ?? line.respondentId;
   const owner =
-    line.kind === "narration" && typeof line.contributorId === "string" && (!visible || visible.has(line.contributorId))
-      ? line.contributorId
+    line.kind === "narration" && typeof portrait === "string" && (!visible || visible.has(portrait))
+      ? portrait
       : undefined;
   const fields = [
     "id",
@@ -179,10 +180,14 @@ function publicLine(value: unknown, visible?: Set<string>) {
   return {
     ...(line.readingBeat && typeof line.id === "string" ? { readingBeat: line.id } : {}),
     ...Object.fromEntries(fields.filter((key) => line[key] !== undefined).map((key) => [key, line[key]])),
+    ...(portrait && !owner ? { name: "Narration" } : {}),
     ...(starts && typeof line.content === "string" ? { content: displayParagraphs(line.content, starts) } : {}),
     ...(owner && typeof line.content === "string"
       ? {
           speakerId: owner,
+          ...(line.respondentId && typeof line.name === "string" && line.content.startsWith(line.name + ": ") && !starts
+            ? { content: line.content.slice(line.name.length + 2) }
+            : {}),
           kind: line.delivery === "whisper" ? "whisper" : "dialogue",
           ...(line.delivery === "whisper" && { presentation: "main", targetId: "player" }),
         }

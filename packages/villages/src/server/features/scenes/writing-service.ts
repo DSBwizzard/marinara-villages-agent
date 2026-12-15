@@ -83,6 +83,7 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
+import { addressedOccupant, unawareAtStart } from "../../domain/rules/scene-trespass.js";
 import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
 import { captureScenePassage, passageSpeakerLabel } from "../../domain/rules/scene-passage.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
@@ -321,8 +322,8 @@ export function createSceneWriting({
     const conversationalAction = availability ?? appointmentDiscussion;
     const ordinary = mode === "chat" && !nativeCommands && !scene.visitorIntroduction;
     const call = sceneAction?.kind === "call";
-    const addressed = sceneAction?.kind === "address" || call;
-    const ordinarySend = ordinary && !focused && (!sceneAction || addressed) && !rememberFor;
+    const isAddressed = sceneAction?.kind === "address" || call;
+    const ordinarySend = ordinary && !focused && (!sceneAction || isAddressed) && !rememberFor;
     const proseOrdinary = ordinarySend && !scene.contactGeneration?.trespassReactionId;
     const decisionBeats = tagged && !spontaneousOpening && !focused;
     const leadSpeakerId = rememberFor ?? scene.contactGeneration?.leadSpeakerId;
@@ -381,7 +382,7 @@ export function createSceneWriting({
         ? captureScenePassage(scene, speakers, submission)
         : undefined;
     if (
-      addressed &&
+      isAddressed &&
       (!passage || !onlySpokenSceneDraft(input, inputComposition) || (!call && passage.kind !== "voice"))
     )
       throw badRequest("Use spoken Say alone to reply across the doorway.");
@@ -448,6 +449,12 @@ export function createSceneWriting({
     const initialContext = rankRecall
       ? await rankRecall(writerInput, buildContext, signal, recallDeadline)
       : buildContext();
+    const target = addressedOccupant(scene);
+    const local = sceneHearingAudience(scene).map(([id]) => id);
+    const unaware = unawareAtStart(scene);
+    const listeners = local.filter((id) => !unaware.has(id));
+    const publicView =
+      "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const residentDirection =
       "Let the person addressed answer in their own voice. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. Improvise feelings, gestures, atmosphere and what people want next. The game handles access and bookings.";
     const settingProfile = JSON.stringify({
@@ -548,23 +555,27 @@ export function createSceneWriting({
     }
 
     async function assembleRequest(selectedContext: typeof initialContext): Promise<Request> {
+      const remoteVoice = passage?.kind === "voice" ? passage.actors[0] : undefined;
+      const addressed = remoteVoice ?? target;
+      const origin = remoteVoice ? contactPosition(scene, remoteVoice) : playerZoneId;
+      const frame = {
+        venue: venue.name,
+        zone: venue.zones?.find((row) => row.id === origin)?.name ?? origin,
+        calendar: sceneWritingCalendar(selectedContext.calendar),
+        ...(addressed && { addressed }),
+        ...(remoteVoice
+          ? { callOnly: remoteVoice }
+          : whisper
+            ? { privateTo: whisper.actorId }
+            : { listening: ["player", ...listeners] }),
+      };
       if (passage && writerSubmission) {
         const remote = passage.kind === "voice";
-        const origin = remote ? contactPosition(scene, passage.actors[0]) : playerZoneId;
-        const zone = venue.zones?.find((row) => row.id === origin);
         const people = cast.filter((person) => passage.actors.includes(person.characterId));
         // The itinerary is shared only when every current local listener made that trip with the player.
         const travelers =
           passage.kind === "room" && scene.navigationReceipts?.length
-            ? sceneLocationContext(
-                scene,
-                venue,
-                sceneHearingAudience(scene)
-                  .filter(([, zoneId]) => zoneId === origin)
-                  .map(([id]) => id),
-                [],
-                authority,
-              ).residents
+            ? sceneLocationContext(scene, venue, local, [], authority).residents
             : [];
         const arrivedWithPlayerFrom =
           travelers.length && travelers.every((r) => r.arrivedWithPlayerFrom)
@@ -601,11 +612,11 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
-              : residentDirection,
-          ...(scene.unawareOccupants?.length
+              : residentDirection + " " + publicView,
+          ...(!remote && unaware.size
             ? [
                 "These occupants have not noticed the intrusion: " +
-                  JSON.stringify(scene.unawareOccupants) +
+                  JSON.stringify([...unaware]) +
                   ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
             : []),
@@ -621,8 +632,8 @@ export function createSceneWriting({
           : solo
             ? "Write in paragraphs. Use private thoughts only to guide this reply."
             : labels.length
-              ? "Write the public scene directly in natural paragraphs. Start each character’s contribution with their name and a colon. Keep their dialogue and gestures together. Start a new line when the speaker changes. Leave scene narration unlabelled. Keep private thoughts private."
-              : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
+              ? "Write the public scene directly in natural paragraphs. Begin each speaker’s paragraph with Name: and keep their dialogue and gestures together. Leave scenery unlabelled and thoughts private."
+              : "Write the public scene directly in natural paragraphs. Begin after the player's words. Keep private thoughts private.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
           "Continue from the attempt. Show its outcome once through what changes or how people react. It can fail. Answer what the player looks for when observable. Keep concealed details private.";
@@ -648,7 +659,7 @@ export function createSceneWriting({
               ].join("\n");
         const recall =
           !remote && !solo
-            ? "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. An offer, an agreement and an action are different. Only a completed handoff changes possession. Follow the latest witnessed change across visits. A report is not firsthand knowledge. Leave gaps open." +
+            ? "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. Only a completed handoff changes possession. Follow the latest witnessed change across visits. Distinguish hearsay. Leave gaps open." +
               (labels.length ? "\nUse these names for the people here.\n" + labels.join("\n") : "")
             : "";
         const reminder = reaction
@@ -689,9 +700,7 @@ export function createSceneWriting({
           frame: [
             {
               text: JSON.stringify({
-                venue: venue.name,
-                zone: zone?.name ?? origin,
-                calendar: sceneWritingCalendar(selectedContext.calendar),
+                ...frame,
                 people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
                 ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
               }),
@@ -744,6 +753,7 @@ export function createSceneWriting({
             ])
           : []),
       ]);
+      const { calendar: capturedCalendar, ...place } = frame;
       const context = {
         ...selectedContext,
         repairs,
@@ -1087,10 +1097,9 @@ export function createSceneWriting({
             ]),
             frame: blocksFor([
               JSON.stringify({
-                calendar: sceneWritingCalendar(calendar),
+                ...frame,
                 village: village.name,
                 player: player.name,
-                venue: scene.placeName,
                 entrance: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
                 setting: village.setting,
                 worldRules: village.worldRules,
@@ -1108,6 +1117,7 @@ export function createSceneWriting({
         : spontaneousOpening
           ? buildVenueSceneBlocks({
               direction: blocksFor([
+                publicView,
                 "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
                 venueWritingDirection(village.narrationStyle, player.name, "compact"),
               ]),
@@ -1119,7 +1129,7 @@ export function createSceneWriting({
                 JSON.stringify({
                   location,
                   description: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
-                  time: calendar.time,
+                  ...frame,
                 }),
               ]),
               circumstances: [],
@@ -1343,7 +1353,8 @@ export function createSceneWriting({
               ? "Optional sprite cue inside a speech entry: cue:{expression,look:{target}}. A named visible action can use cue:{staging:[{characterId,expression,look:{target}}]}. Use supplied sprite choices."
               : "",
             JSON.stringify({
-              calendar: sceneWritingCalendar(calendar),
+              calendar: capturedCalendar,
+              ...place,
               ...(context.minutesSincePreviousSceneExchange !== undefined
                 ? { minutesSincePreviousSceneExchange: context.minutesSincePreviousSceneExchange }
                 : {}),
@@ -1544,35 +1555,28 @@ export function createSceneWriting({
           : accessRequest && accessDestination
             ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : accessRequest.venueId === scene.placeId ? "for this visit" : "for one visit"}`
             : undefined;
+      const portraitContext = {
+        frame: blocksFor([JSON.stringify(frame)]),
+        transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
+        conversation: context.parts.flatMap((part) =>
+          selectedAppointment && conversationalAction && part.targets.some(({ id }) => id === selectedAppointment.id)
+            ? [{ ...part.block, optional: undefined }]
+            : part.block.evidenceId === "relationship-attitudes" ||
+                part.block.evidenceId === "focused-perspective" ||
+                part.block.evidenceId?.startsWith("shared-correction:")
+              ? [part.block]
+              : [],
+        ),
+      };
       const focusedBlocks =
         focused &&
         buildVenueSceneBlocks({
-          direction: blocksFor(compactDirection),
+          direction: blocksFor([...compactDirection, publicView]),
           identity: blocksFor([settingProfile, selectedProfile(focused.actorId)]),
           format: blocksFor([
-            ...(inputComposition !== undefined
-              ? [
-                  "The selected request fixes the exact terms. If the spoken words conflict with them, ask or decline. Never repeat private thoughts.",
-                ]
-              : []),
-            focused.kind === "plan"
-              ? "Answer the selected request on its exact terms. Give your response in character. Prior discussion makes no agreement."
-              : "Your first line must be one of the two decision labels below, by itself. Then respond in character. Prior discussion makes no agreement.",
+            "Answer the selected request on its exact terms. If the words conflict, ask or decline. Keep thoughts private. Prior discussion makes no agreement.",
           ]),
-          frame: blocksFor([
-            JSON.stringify({
-              venue: venue.name,
-              zone: "name" in playerZone ? playerZone.name : playerZone.id,
-              time: calendar.time,
-            }),
-          ]),
-          transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
-          conversation: context.parts
-            .filter(
-              ({ block }) =>
-                block.evidenceId === "relationship-attitudes" || block.evidenceId === "focused-perspective",
-            )
-            .map(({ block }) => block),
+          ...portraitContext,
           authoredInstructions: blocksFor(
             cards
               .filter(({ id }) => id === focused.actorId)
@@ -1616,7 +1620,7 @@ export function createSceneWriting({
       const conversationBlocks =
         conversationalAction &&
         buildVenueSceneBlocks({
-          direction: blocksFor(compactDirection),
+          direction: blocksFor([...compactDirection, publicView]),
           identity: blocksFor([settingProfile, selectedProfile(conversationalAction.actorId)]),
           authoredInstructions: blocksFor(
             cards
@@ -1643,15 +1647,7 @@ export function createSceneWriting({
               : "",
             sharedTerms ? "For a simple yes or no, partial, vague or withheld answers omit choice and terms." : "",
           ]),
-          transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
-          conversation: context.parts.flatMap((part) =>
-            selectedAppointment && part.targets.some(({ id }) => id === selectedAppointment.id)
-              ? [{ ...part.block, optional: undefined }]
-              : part.block.evidenceId === "relationship-attitudes" || part.block.evidenceId === "focused-perspective"
-                ? [part.block]
-                : [],
-          ),
-          frame: blocksFor([JSON.stringify({ venue: venue.name, time: calendar.time })]),
+          ...portraitContext,
           metadata: [],
           circumstances: [
             ...blocksFor([
@@ -1668,7 +1664,7 @@ export function createSceneWriting({
           identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
             "The player whispers only to this person. The whole exchange, including Do, is private. Continue from the player's words and actions. Show the outcome once through the response. Never replay the player’s contribution or change how loudly they spoke.",
-            "Write their reply in natural paragraphs. Keep dialogue and gestures together. Start their contribution with their name and a colon. Leave narration unlabelled.",
+            "Write their reply in natural paragraphs. Keep dialogue and gestures together.",
             proposal
               ? "Private request: " +
                 personalTerms[proposal] +
@@ -1685,14 +1681,7 @@ export function createSceneWriting({
                 ]
               : []),
           ]),
-          transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
-          frame: blocksFor([JSON.stringify({ venue: venue.name, time: calendar.time })]),
-          conversation: context.parts
-            .filter(
-              ({ block }) =>
-                block.evidenceId === "relationship-attitudes" || block.evidenceId === "focused-perspective",
-            )
-            .map(({ block }) => block),
+          ...portraitContext,
           authoredInstructions: blocksFor(
             cards
               .filter(({ id }) => id === whisper.actorId)
@@ -1730,8 +1719,8 @@ export function createSceneWriting({
                   ? `[grant access] = you choose to ${invitationEffect}.\n[keep closed] = refusal, conditions, different terms or uncertainty.`
                   : `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
               plan
-                ? "If offering, on the tag line write only the words you say aloud, without quotes or labels. On a separate line you may continue the public scene with gestures and reactions. Leave booking to the player."
-                : "Write the label first. On the next line show your answer in your own voice, including any gestures. Stop before travel or entry. The player must confirm.",
+                ? "Offer format:\n[offer time] spoken words only\n\nGestures and reactions follow in a new paragraph. The player books."
+                : "First line: one bracketed decision above. Next paragraph: answer in your own voice. Stop before travel or entry. The player confirms.",
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
             ? undefined

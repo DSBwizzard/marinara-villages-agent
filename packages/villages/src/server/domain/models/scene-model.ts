@@ -23,6 +23,8 @@ export type VenueLine = {
   performedBy?: string;
   /** Owner of a mixed passage. Never evidence for specific words or deeds. */
   contributorId?: string;
+  /** Playback portrait only. Never grants speech, action, first contact or knowledge. */
+  respondentId?: string;
   narratorOnly?: true;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };

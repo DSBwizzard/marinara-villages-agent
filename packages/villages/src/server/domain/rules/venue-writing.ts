@@ -43,6 +43,7 @@ export type VenueWritingBlock = {
   transcriptHeading?: true;
   transcriptAt?: string;
   beforeBreak?: true;
+  sinceBreak?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[];
   sharedExchange?: { player: string; reply: string };
@@ -162,7 +163,13 @@ export function assembleVenueWritingMessages(
     if (block === transcriptEnd && breakAfter?.transcriptAt)
       messages.push({
         role: "user",
-        content: `The last break in this conversation followed the exchange at ${breakAfter.transcriptAt}. Nobody could see or hear into another Zone. Only an explicit call could carry words across.`,
+        content:
+          (breakAfter === transcriptEnd ? "Resuming after a break. " : "") +
+          "The last break in this conversation followed the exchange " +
+          (breakAfter.sinceBreak ? breakAfter.sinceBreak + " " : "") +
+          "at " +
+          breakAfter.transcriptAt +
+          ".",
       });
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);

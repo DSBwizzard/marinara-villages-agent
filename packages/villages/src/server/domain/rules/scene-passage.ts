@@ -134,7 +134,7 @@ export function readScenePassage(
   }
   // Quarantine the entire private section even if the label is malformed.
   // Only a complete header authorizes reading a reaction.
-  const notes = /\n[^\S\r\n]*\[[^\S\r\n]*memories\b/iu.exec(raw);
+  const notes = /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
   const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
@@ -182,12 +182,16 @@ export function readScenePassage(
     const incomplete = linked
       ? /^\[([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+(?:warmer|cooler|grows|fades|unwelcome|eases)\]:/u.exec(paragraph)
       : null;
-    if (incomplete && (!scope.actors.includes(incomplete[1]) || !scope.actors.includes(incomplete[2]))) return invalid;
+    if (
+      incomplete &&
+      !incomplete.slice(1).every((id) => scope.actors.includes(id) || scope.actors.includes(resolveSpeaker?.(id) ?? ""))
+    )
+      return invalid;
     const attribution = /^\[action[ \t]+([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\](?::|(?=\s))/u.exec(
       paragraph,
     );
     const actor = action?.[1] ?? (linked ? attribution?.[1] : undefined);
-    const performer =
+    let performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
         : undefined;
@@ -228,8 +232,16 @@ export function readScenePassage(
         seen: segments.length + 1,
         ...(change === "warmer" || change === "cooler" ? { warmth: change } : { romance: change }),
       });
-      if (signal.success) inline.push(signal.data);
-    }
+      if (
+        signal.success &&
+        owner !== performer &&
+        scope.actors.includes(owner) &&
+        !owner.startsWith(NPC_PREFIX) &&
+        !performer.startsWith(NPC_PREFIX)
+      )
+        inline.push(signal.data);
+      else performer = undefined;
+    } else if (attribution) performer = undefined;
     const canSpeak = captions && !impression && remaining === paragraph.trim();
     // Identify the speaker only at original boundaries, never after wrapping.
     const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
@@ -299,7 +311,7 @@ export function readScenePassage(
     }
   }
   const trailer = notes ? raw.slice(notes.index) : "";
-  const header = /^\n[ \t]*\[memories\][ \t]*:/iu.exec(trailer);
+  const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
   if ((header || inline.length) && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
     const content = header ? trailer.slice(header[0].length).trim() : "";
     const wrapper =

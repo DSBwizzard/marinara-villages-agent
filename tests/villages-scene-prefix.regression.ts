@@ -521,6 +521,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert(teaRequest.includes("2026-11-09") && teaRequest.includes("2026-11-10"));
     assert.equal(teaRequest.split("No fixed hour.").length, 2);
     assert(teaRequest.indexOf("last break in this conversation") > teaRequest.indexOf("No fixed hour."));
+    assert.match(teaRequest, /Resuming after a break.*yesterday/);
     assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));
     let latest = await send(

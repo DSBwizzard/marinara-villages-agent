@@ -380,16 +380,17 @@ export function decodeTaggedSceneReply(
       ],
     });
   }
+  // Preserve paragraph and speaker boundaries for playback. Without a resolver these lines cannot grant speech evidence.
+  const publicAnswer = (prose: string) => readScenePassage(prose, { kind: "room", actors: [], publicLines: true });
   if (focus?.reply === "offer") {
     // A single misplaced public invitation marker has no authority. Preserve its surrounding dialogue.
     const marker = "[" + INVITATION_OUTCOMES[focus.kind][0] + "]";
     if (!content.trimStart().startsWith(marker) && content.includes(marker)) {
       const prose = content.replace(" " + marker + " ", " ").replace(marker, "");
-      if (!/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return readScenePassage(prose, { kind: "room", actors: [] });
+      if (!/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return publicAnswer(prose);
     }
   }
-  if (focus?.reply === "offer" && !/[\[\]{}<>`]/u.test(content.normalize("NFKC")))
-    return readScenePassage(content, { kind: "room", actors: [] });
+  if (focus?.reply === "offer" && !/[\[\]{}<>`]/u.test(content.normalize("NFKC"))) return publicAnswer(content);
   if (focus?.reply === "offer" && focus.kind !== "plan") {
     const [yes, no] = INVITATION_OUTCOMES[focus.kind];
     const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
@@ -397,7 +398,7 @@ export function decodeTaggedSceneReply(
     // verbatim utterance, an instruction, or evidence for authority.
     if (!match || (match[1] !== yes && match[1] !== no) || /[\[\]{}<>`]/u.test(match[2].normalize("NFKC")))
       return { value: null, issue: "structured_reply" };
-    const answer = readScenePassage(match[2], { kind: "room", actors: [focus.actorId] });
+    const answer = publicAnswer(match[2]);
     return { ...answer, ...(answer.value && match[1] === yes && { offered: true as const }) };
   }
   if (focus?.kind === "plan" && focus.reply === "offer") {
@@ -421,7 +422,7 @@ export function decodeTaggedSceneReply(
       content = content.replace(first, () => pair[1] + "\n" + pair[2]);
     } else if (!singleSpeakerWords(first)) {
       // Usable public prose, without a safe spoken appointment anchor.
-      return readScenePassage(match[2], { kind: "room", actors: [] });
+      return publicAnswer(match[2]);
     }
   }
   if (readset.scenePassage) {

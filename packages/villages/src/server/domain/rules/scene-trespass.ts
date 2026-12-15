@@ -212,6 +212,16 @@ export function settleTrespassReaction(scene: VenueScene, reactionId?: string) {
   delete scene.trespassReaction;
 }
 
+export function unawareAtStart(scene: VenueScene) {
+  const waiting = new Set([
+    ...(scene.unawareOccupants ?? []),
+    ...(scene.contactGeneration?.trespassReactionId ? (scene.trespassReaction?.witnesses ?? []) : []),
+  ]);
+  const direct = addressedOccupant(scene);
+  if (direct) waiting.delete(direct);
+  return waiting;
+}
+
 export function addressedOccupant(scene: VenueScene) {
   const request = scene.contactGeneration,
     target = request?.sceneAction;
