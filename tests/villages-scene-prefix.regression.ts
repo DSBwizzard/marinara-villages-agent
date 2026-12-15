@@ -764,8 +764,16 @@ await runCase("scene-prefix/short-speaker-captions", async () => {
     const episode = world.episodes.records.find((entry) => entry.submissionId === payload.submissionId)!;
     assert.deepEqual(
       episode.segments.map(({ kind, content }) => [kind, content]),
-      replies.split("\n\n").map((p) => ["narration", p.replace("[impression]: ", "")]),
+      [
+        ["dialogue", "Oh. You mean tomorrow?"],
+        ["narration", "She steadies her mug against the chipped sill."],
+        ["dialogue", "Yes. I would be glad to come."],
+        ["narration", "She draws a wobbly circle in the condensation."],
+        ["dialogue", "Would you bring the blue lantern?"],
+        ["narration", "That last question sounds easier for her."],
+      ],
     );
+    assert(episode.segments.filter((line) => line.kind === "dialogue").every((line) => line.speakerId === actor));
     for (const line of episode.segments.slice(0, -1))
       assert.deepEqual(line.heardBy.toSorted(), [actor, "player"].sort());
     assert(episode.segments.at(-1)!.narratorOnly);

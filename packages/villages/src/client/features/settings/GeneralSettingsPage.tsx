@@ -31,7 +31,10 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
               In Say, put speech in double quotes. Words outside the quotes guide the GM privately. Use Do for visible
               actions. You can combine both before you send.
             </p>
-            <p>Choose a portrait to whisper. Only that person hears your words. Others can see what you do.</p>
+            <p>
+              Choose Whisper on a portrait. Only that person shares your Say and Do. Stop whispering before doing
+              something others should see.
+            </p>
             <p>
               Use portrait actions to arrange a time, move together, ask for access or change a relationship. Write your
               own words in Say. Talk alone won’t change those records. Exclusivity is a promise. Either person can break
