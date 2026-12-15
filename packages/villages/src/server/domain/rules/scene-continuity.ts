@@ -12,6 +12,42 @@ import { venueZones } from "./venue-zones.js";
 import { immutableMemoryValue, memoryHash } from "./memory-integrity.js";
 import { continuityActor } from "./continuity-actors.js";
 
+/** Only the two visible crossings establish a shared absence. The route and events
+ * elsewhere are never part of the account for someone who stayed behind. */
+export function sharedSceneReturn(scene: VenueScene, world: VillageState, listeners: readonly string[]) {
+  if (!listeners.length || scene.trespass || scene.trespassReaction || scene.unawareOccupants?.length) return;
+  const moves = scene.navigationReceipts?.filter((r) => r.originZoneId !== r.destinationZoneId);
+  const arrival = moves?.at(-1);
+  if (!arrival || arrival.trespass || arrival.destinationZoneId !== scene.zoneId) return;
+  const departure = moves?.findLast((r) => r.originZoneId === scene.zoneId);
+  if (!departure?.departureWitnesses) return;
+  const line = scene.lines.findLast((l) => l.id.startsWith("arrival-"));
+  if (
+    line?.at !== arrival.at ||
+    line.zoneId !== scene.zoneId ||
+    line.id !== "arrival-" + memoryHash([scene.id, arrival.id]).slice(0, 32)
+  )
+    return;
+  const shared = listeners.every(
+    (id) =>
+      line.physicalIdsAfter?.includes(id) &&
+      departure.departureWitnesses!.some(
+        (actor) => actor.id === id && actor.incarnation === continuityActor(world, id)?.incarnation,
+      ),
+  );
+  if (!shared) return;
+  const awayMs = Date.parse(arrival.at) - Date.parse(departure.at);
+  if (!Number.isFinite(awayMs) || awayMs < 0) return;
+  const minutes = Math.floor(awayMs / 60000);
+  const together = (move: typeof arrival) => move.companions?.filter((id) => listeners.includes(id));
+  return {
+    playerAwayFromRoom: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "under a minute",
+    leftWith: together(departure),
+    returnedWith: together(arrival),
+    sharedObservation: "Departure and return only",
+  };
+}
+
 /** Current writer context, never evidence or a public attendance/room disclosure. */
 export function sceneLocationContext(
   scene: VenueScene,

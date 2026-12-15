@@ -76,6 +76,7 @@ export function narrationSceneNotices(
   );
   const notices = new Map<string, VenueRecordEvent>();
   for (const receipt of episode.commandReceipts) {
+    if (turn?.plan && receipt.kind === "appointment") continue;
     const repairRoom = receipt.kind === "condition-repair" ? episode.room : undefined;
     const label = repairRoom
       ? {

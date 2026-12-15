@@ -605,7 +605,7 @@ export function narrationContinuityContext(
           text:
             "Corrected account: " +
             text +
-            "\nThis replaces earlier accounts. Only the stated facts are known. Who saw, did or explained something is unknown unless stated, even if the question assumes it. Give the fact in character, then react in the present.",
+            "\nEstablished fact only. No further details about participants, witnesses or how it happened are known.",
           evidenceId: "shared-correction:" + memoryHash(versions.map((v) => v.version.id)),
         },
       });
@@ -632,7 +632,11 @@ export function narrationContinuityContext(
       ? {
           transcriptAt: when.date + " " + when.time,
           ...(view.sceneId !== scene.id || episodeOrder.get(view.id)! <= (through ?? -1)
-            ? { beforeBreak: true as const, sinceBreak: sceneElapsed(when, calendar) }
+            ? {
+                beforeBreak: true as const,
+                sinceBreak: sceneElapsed(when, calendar),
+                ...(view.sceneId !== scene.id && { previousVisit: true as const }),
+              }
             : {}),
         }
       : undefined;

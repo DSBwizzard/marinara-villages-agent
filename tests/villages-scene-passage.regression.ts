@@ -173,7 +173,7 @@ await runCase("scene-passage/reaction", async () => {
     let calls = 0;
     host.model.chatComplete = async (m) => {
       calls++;
-      const reminder = m.find((row) => row.cacheBreakpoint)!.content;
+      const reminder = m.find((row) => row.content.includes("consider lasting fondness"))!.content;
       assert(m.at(-1)!.content.startsWith("[spoken]"));
       assert(!m.at(-1)!.content.includes("lasting trust"));
       assert.match(reminder, /consider lasting fondness and attraction separately.*changed feelings only/u);
@@ -792,8 +792,7 @@ await runCase("scene-passage/shared-date", async () => {
           m.some(
             (row) =>
               row.content.includes("Corrected account:") &&
-              row.content.includes("Give the fact in character") &&
-              row.content.includes("Who saw, did or explained"),
+              row.content.includes("No further details about participants, witnesses or how it happened"),
           ),
         );
         assert(!text.includes(passage));

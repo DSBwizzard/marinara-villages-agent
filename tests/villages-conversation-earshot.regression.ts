@@ -33,9 +33,11 @@ async function move(zoneId: string) {
 async function send(input: string, line: string, spoken = false) {
   const scene = await current();
   let calls = 0;
-  let transcript = "";
+  let transcript = "",
+    frame = "";
   host.model.chatComplete = async (messages) => {
     calls++;
+    frame = messages.find((m) => m.content.includes("## Current Scene reference"))?.content ?? "";
     transcript = messages
       .filter(
         (m) =>
@@ -66,7 +68,7 @@ async function send(input: string, line: string, spoken = false) {
   });
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(calls, 1);
-  return { transcript, submissionId };
+  return { transcript, submissionId, frame };
 }
 try {
   const line = "I can hear the mill wheel from the counter.";
@@ -131,6 +133,9 @@ try {
   await move("hall");
   await move("common");
   const returned = await send('"I am back."', "Welcome back.", true);
+  assert(returned.frame.includes("playerAwayFromRoom"), returned.frame);
+  assert(!returned.frame.includes("Garden"));
+  assert(returned.transcript.includes("Time between exchanges only"));
   assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");
   assert(returned.transcript.includes("What is that noise?"));
   assert.equal(returned.transcript.split(line).length, 2);

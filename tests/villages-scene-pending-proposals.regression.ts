@@ -5,7 +5,13 @@ import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
-import { agendaWeek, repairSceneAppointment } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
+import {
+  sceneAppointmentChoices,
+  confirmAgendaAppointment,
+  agendaWeek,
+  repairSceneAppointment,
+} from "../packages/villages/src/server/domain/rules/agenda-overview.js";
+import { repairSceneLine } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venue as residence } from "./fixtures/villages-resident-world.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -39,6 +45,7 @@ async function fixture() {
   const world = () => repo.readAuthority({ memories: true });
   const post = (path: string, payload: object) =>
     host.app.inject({ method: "POST", url: "/api/villages" + path, payload });
+  let publicPrefix: unknown;
   async function send(
     input: string,
     reply: string | ((prompt: string) => string),
@@ -54,6 +61,16 @@ async function fixture() {
     let prompt = "";
     host.model.chatComplete = async (messages) => {
       calls++;
+      if (input === "Would you like to compare maps?") publicPrefix = messages.slice(0, 2);
+      if (input === "Tomorrow at noon?") {
+        assert.deepEqual(messages.slice(0, 2), publicPrefix);
+        assert.equal(messages.filter((m) => m.cacheBreakpoint).length, 2);
+        assert(
+          messages.findIndex((m) => m.content.includes("The player proposes this appointment")) >
+            messages.findLastIndex((m) => m.cacheBreakpoint),
+        );
+        assert(!JSON.stringify(messages).includes("[memories]"));
+      }
       prompt = messages.map((row) => row.content).join("\n");
       if (during) await during();
       return { content: typeof reply === "string" ? reply : reply(prompt), finishReason: "stop" };
@@ -154,7 +171,8 @@ await runCase("scene-proposals/planning", async () => {
       plan,
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
-    await send("Noon?", "[offer time] You: Tomorrow sounds perfect.", [], [], true, undefined, false, plan);
+    await send("Noon?", "Maybe. [offer time] I must check first.", [], [], true, undefined, false, plan);
+    await send("Noon?", "[leave open] Tomorrow might work.", [], [], true, undefined, false, plan);
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     for (const ambiguous of [
       '"Noon works." You: I agree.',
@@ -163,33 +181,38 @@ await runCase("scene-proposals/planning", async () => {
       '"Noon." Mara points to «Noon».',
       "\"Noon.\" Kit adds 'Good.'.",
     ]) {
-      await send("Is noon any good?", "[offer time] " + ambiguous, [], [], true, undefined, false, plan);
+      await send("Is noon any good?", ambiguous, [], [], true, undefined, false, plan);
       assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     }
     const mixed = '"Jam." Mara laughs. "At noon?"';
-    await send("Would noon work?", "[offer time]\n" + mixed, [], [], true, undefined, false, plan);
+    await send("Would noon work?", "[offer time]\nThe clock chimes.\n\n" + mixed, [], [], true, undefined, false, plan);
     const exchange = (await world()).episodes.records.at(-1)!.segments;
     assert(exchange.some((line) => line.kind === "narration" && line.content === mixed && line.speakerId !== "mara"));
-    assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
-    await send(
-      "How about tomorrow?",
-      '[offer time]\n"I would enjoy that." Mara folds the corner of the page.',
-      ["The player proposes this appointment"],
-      ["agendaDestinations"],
-      true,
-      undefined,
-      false,
-      plan,
-    );
+    const choices = sceneAppointmentChoices(await world(), host.scene(), new Date());
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0].actorId, "mara");
     const [offer] = agendaWeek(await world(), "mara", new Date(), false).pending ?? [];
     assert(offer);
     assert.deepEqual(offer.time, plan.time);
     assert.equal(offer.activity, plan.activity);
     const submitted = host.scene().submissions.at(-1)!;
     assert.deepEqual(submitted.plan, plan);
-    const lines = (await world()).episodes.records.at(-1)!.segments;
-    assert(lines.some((line) => line.content === "I would enjoy that." && line.speakerId === "mara"));
-    assert(lines.some((line) => line.content === "Mara folds the corner of the page." && line.kind === "narration"));
+    assert.equal(choices[0].token, offer.token);
+    const repaired = structuredClone(await world());
+    const accepted = repaired.episodes.records.at(-1)!;
+    assert.equal(accepted.segments.length, 2);
+    repairSceneLine(
+      repaired,
+      accepted.id + ":" + accepted.segments[1].id,
+      "Mara declined the invitation.",
+      "correct-plan",
+      new Date().toISOString(),
+    );
+    assert.equal(sceneAppointmentChoices(repaired, host.scene(), new Date()).length, 0);
+    assert.throws(() => confirmAgendaAppointment(repaired, "mara", offer.token, new Date()), /changed/);
+
+    assert.equal((await post("/agendas/mara/appointments", { token: offer.token + "0" })).statusCode >= 400, true);
+    assert.equal(choices[0].name, "Mara");
     const status = await host.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + submitted.id,

@@ -67,7 +67,7 @@ import {
 } from "../../domain/rules/resident-movement.js";
 import { sceneReplyIssues } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { responseDiagnostics } from "../../domain/rules/response-diagnostics.js";
-import { sceneContinuityView, sceneLocationContext } from "../../domain/rules/scene-continuity.js";
+import { sceneContinuityView, sceneLocationContext, sharedSceneReturn } from "../../domain/rules/scene-continuity.js";
 import { evaluateZoneAccess } from "../../domain/rules/venue-access.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
 import { assertCurrentSceneGeneration, completeSceneObject } from "../../domain/rules/scene-writing-contract.js";
@@ -563,11 +563,65 @@ export function createSceneWriting({
         zone: venue.zones?.find((row) => row.id === origin)?.name ?? origin,
         calendar: sceneWritingCalendar(selectedContext.calendar),
         ...(addressed && { addressed }),
+        ...((passage?.kind === "room" || focused) &&
+          !unaware.size && { lastReturn: sharedSceneReturn(scene, authority, listeners) }),
         ...(remoteVoice
           ? { callOnly: remoteVoice }
           : whisper
             ? { privateTo: whisper.actorId }
             : { listening: ["player", ...listeners] }),
+      };
+      const sharedStart = (people: typeof cast, remote = false) => {
+        const solo = !people.length;
+        const direction = [
+          remote
+            ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
+            : solo
+              ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
+              : residentDirection + " " + publicView,
+          ...(!remote && unaware.size
+            ? [
+                "These occupants have not noticed the intrusion: " +
+                  JSON.stringify([...unaware]) +
+                  ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
+              ]
+            : []),
+          ...(people.length > 1 ? ["Leave room for an intimate answer."] : []),
+          venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
+        ];
+        return {
+          direction: direction.map((text) => ({ text })),
+          identity: [
+            {
+              text: settingProfile,
+            },
+            ...people.map((person) => {
+              const profile = profiles[cast.indexOf(person)];
+              const npc = findNpc(village, person.characterId);
+              return {
+                text:
+                  npc && !selectedContext.metNpcIds.includes(person.characterId)
+                    ? profile +
+                      "\nThe player has not met this person. Refer to them as " +
+                      unfamiliarNpcLabel(npc) +
+                      " in narration until they speak to the player."
+                    : profile,
+              };
+            }),
+          ],
+          authoredInstructions: cards
+            .filter((card) => people.some((person) => person.characterId === card.id) && card.postHistoryInstructions)
+            .map((card) => ({
+              text: card
+                .postHistoryInstructions!.replace(/\{\{char\}\}/gi, card.name)
+                .replace(/\{\{user\}\}/gi, player.name),
+            })),
+          format: [
+            {
+              text: "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. Only a completed handoff changes possession. Follow the latest witnessed change across visits. Distinguish hearsay. Leave gaps open.",
+            },
+          ],
+        };
       };
       if (passage && writerSubmission) {
         const remote = passage.kind === "voice";
@@ -607,22 +661,6 @@ export function createSceneWriting({
             if (label) labels.push(label + ": “…”");
           }
         }
-        const direction = [
-          remote
-            ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
-            : solo
-              ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
-              : residentDirection + " " + publicView,
-          ...(!remote && unaware.size
-            ? [
-                "These occupants have not noticed the intrusion: " +
-                  JSON.stringify([...unaware]) +
-                  ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
-              ]
-            : []),
-          ...(people.length > 1 ? ["Leave room for an intimate answer."] : []),
-          venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
-        ];
         const format = remote
           ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
           : solo
@@ -653,43 +691,12 @@ export function createSceneWriting({
                   : "The player takes no action. The player hands nothing over. Even an accepted offer still awaits their action.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
-        const recall =
-          !remote && !solo
-            ? "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. Only a completed handoff changes possession. Follow the latest witnessed change across visits. Distinguish hearsay. Leave gaps open." +
-              (labels.length ? "\nUse these names for the people here.\n" + labels.join("\n") : "")
-            : "";
-        const reminder = reaction
-          ? recall +
-            '\nOn [spoken] or [action] turns, consider lasting fondness and attraction separately. Mark changed feelings only. Consider how residents feel about one another as well as the player. Taking a risk for someone or betraying them matters even if they laugh it off. Flirting, apology or refusal alone earns nothing. A promised repair is still pending. Let later conduct matter.\nFor a change between residents start the paragraph with [action performerID -> listenerID warmer]: and show the performer’s words or deed and the listener’s reaction together there. The listener feels warmer toward the performer. Use cooler for hurt, grows/fades for attraction, unwelcome/eases for aversion. Use player as performer only for a visible Do result. For a reaction to player speech instead end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. For multiple utterances add spoken (1-based). One change per direction. Leave routine exchanges unmarked. No other labels.'
-          : recall;
+        const changes = reaction
+          ? 'On [spoken] or [action] turns, consider lasting fondness and attraction separately. Mark changed feelings only. Include feelings between residents. Weigh deeds, risks and betrayal. Flirting, apology or refusal alone earns nothing. A promised repair is pending.\nFor a resident change start a paragraph [action performerID -> listenerID warmer]: with the deed and reaction. The listener feels warmer toward the performer. Use cooler for hurt, grows/fades for attraction, unwelcome/eases for aversion. Use player as performer only for visible Do results. For player speech instead end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. For multiple utterances add spoken (1-based). One change per direction. Omit routine reactions and other labels.'
+          : "";
         const blocks = buildVenueSceneBlocks({
-          direction: direction.map((text) => ({ text })),
-          identity: [
-            {
-              text: settingProfile,
-            },
-            ...people.map((person) => {
-              const profile = profiles[cast.indexOf(person)];
-              const npc = findNpc(village, person.characterId);
-              return {
-                text:
-                  npc && !selectedContext.metNpcIds.includes(person.characterId)
-                    ? profile +
-                      "\nThe player has not met this person. Refer to them as " +
-                      unfamiliarNpcLabel(npc) +
-                      " in narration until they speak to the player."
-                    : profile,
-              };
-            }),
-          ],
-          authoredInstructions: cards
-            .filter((card) => passage.actors.includes(card.id) && card.postHistoryInstructions)
-            .map((card) => ({
-              text: card
-                .postHistoryInstructions!.replace(/\{\{char\}\}/gi, card.name)
-                .replace(/\{\{user\}\}/gi, player.name),
-            })),
-          format: [{ text: [format, reminder].filter(Boolean).join("\n") }],
+          ...sharedStart(people, remote),
+          ...((remote || solo) && { format: [{ text: format }] }),
           transcript: history.filter(({ block }) => block.transcript).map(({ block }) => block),
           frameAfterRecall: true,
           conversation: history.filter(({ block }) => !block.transcript).map(({ block }) => block),
@@ -702,7 +709,20 @@ export function createSceneWriting({
               }),
             },
           ],
-          metadata: [],
+          metadata:
+            remote || solo
+              ? []
+              : [
+                  {
+                    text: [
+                      format,
+                      labels.length ? "Use these names for the people here.\n" + labels.join("\n") : "",
+                      changes,
+                    ]
+                      .filter(Boolean)
+                      .join("\n"),
+                  },
+                ],
           circumstances: [
             ...references.map(({ block }) => block),
             ...(passage.meetLocal
@@ -1567,23 +1587,16 @@ export function createSceneWriting({
       const focusedBlocks =
         focused &&
         buildVenueSceneBlocks({
-          direction: blocksFor([...compactDirection, publicView]),
-          identity: blocksFor([settingProfile, selectedProfile(focused.actorId)]),
-          format: blocksFor([
+          ...sharedStart(
+            cast.filter(
+              (person) =>
+                listeners.includes(person.characterId) && contactPosition(scene, person.characterId) === scene.zoneId,
+            ),
+          ),
+          ...portraitContext,
+          metadata: blocksFor([
             "Answer the selected request on its exact terms. If the words conflict, ask or decline. Keep thoughts private. Prior discussion makes no agreement.",
           ]),
-          ...portraitContext,
-          authoredInstructions: blocksFor(
-            cards
-              .filter(({ id }) => id === focused.actorId)
-              .map(
-                (card) =>
-                  card.postHistoryInstructions
-                    ?.replace(/\{\{char\}\}/gi, card.name)
-                    .replace(/\{\{user\}\}/gi, player.name) ?? "",
-              ),
-          ),
-          metadata: [],
           circumstances: plan
             ? blocks.filter(({ evidenceId }) => evidenceId === "appointment-proposal")
             : accessRequest && accessDestination
@@ -1715,7 +1728,7 @@ export function createSceneWriting({
                   ? `[grant access] = you choose to ${invitationEffect}.\n[keep closed] = refusal, conditions, different terms or uncertainty.`
                   : `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
               plan
-                ? "Offer format:\n[offer time] spoken words only\n\nGestures and reactions follow in a new paragraph. The player books."
+                ? "Answer in your own voice. The player confirms before booking."
                 : "First line: one bracketed decision above. Next paragraph: answer in your own voice. Stop before travel or entry. The player confirms.",
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks

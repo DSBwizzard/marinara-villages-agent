@@ -7,6 +7,7 @@ import {
   assertContinuityKnowledge,
   continuitySourceUnit,
   continuityOfferSource,
+  sceneAppointmentOffer,
   assertContinuitySoundIdentity,
   isRelationshipEvent,
   witnessedSubject,
@@ -528,7 +529,15 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
         const original = assertSource(source);
         const party = record.offer!.participants.find((party) => party.id === event.by),
           episode = byEpisode.get(source.episodeId);
-        memoryRequire(source.kind !== "native", "offer decisions need witnessed speech");
+        const terms = versions.get(record.offer!.termsVersionId);
+        memoryRequire(
+          source.kind !== "native" ||
+            (sceneAppointmentOffer(original) &&
+              terms?.agenda?.kind === "offer" &&
+              terms.agenda.actorId === event.by &&
+              terms.sources.some((s) => s.id === source.id)),
+          "invalid native appointment decision",
+        );
         memoryRequire(
           original.act === event.act &&
             source.act === event.act &&

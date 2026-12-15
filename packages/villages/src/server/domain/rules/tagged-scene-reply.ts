@@ -25,7 +25,7 @@ import {
   knownSceneKeepClass,
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
-import { INVITATION_OUTCOMES, sceneWriterParts, singleSpeakerWords, writerObjectText } from "./scene-writer-beats.js";
+import { INVITATION_OUTCOMES, sceneWriterParts, writerObjectText } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { nestedSceneEnvelope, isSceneQualifier, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
@@ -391,7 +391,7 @@ export function decodeTaggedSceneReply(
     }
   }
   if (focus?.reply === "offer" && !/[\[\]{}<>`]/u.test(content.normalize("NFKC"))) return publicAnswer(content);
-  if (focus?.reply === "offer" && focus.kind !== "plan") {
+  if (focus?.reply === "offer") {
     const [yes, no] = INVITATION_OUTCOMES[focus.kind];
     const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
     // The tag can offer one captured action. The rest is public prose, never a
@@ -400,30 +400,6 @@ export function decodeTaggedSceneReply(
       return { value: null, issue: "structured_reply" };
     const answer = publicAnswer(match[2]);
     return { ...answer, ...(answer.value && match[1] === yes && { offered: true as const }) };
-  }
-  if (focus?.kind === "plan" && focus.reply === "offer") {
-    const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
-    if (
-      !match ||
-      !INVITATION_OUTCOMES.plan.some((tag) => tag === match[1]) ||
-      /[\[\]{}<>`]/u.test(match[2].normalize("NFKC"))
-    )
-      return { value: null, issue: "structured_reply" };
-    const first = match[2].split(/\r?\n/u, 1)[0].trim();
-    // Accept one clearly bounded utterance followed by a gesture just as if
-    // they were on separate lines. Only the utterance can anchor the offer.
-    const pair = /^("[^"\n]+[.!?…]"|“[^“”\n]+[.!?…]”)[ \t]+(\p{Lu}[^\n]*[.!?…])$/u.exec(first);
-    if (
-      pair &&
-      singleSpeakerWords(pair[1]) &&
-      !unmarkedQuotation.test(pair[2].normalize("NFKC")) &&
-      !pair[2].normalize("NFKC").includes(":")
-    ) {
-      content = content.replace(first, () => pair[1] + "\n" + pair[2]);
-    } else if (!singleSpeakerWords(first)) {
-      // Usable public prose, without a safe spoken appointment anchor.
-      return publicAnswer(match[2]);
-    }
   }
   if (readset.scenePassage) {
     const directory = sceneSpeakerDirectory(

@@ -13,7 +13,7 @@ import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./ag
 import { generatedAgendaActivityLabel, restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
-import { continuityProtectionUnits, continuityViews } from "./continuity.js";
+import { continuityProtectionUnits, continuityViews, sceneAppointmentOffer } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
@@ -224,8 +224,9 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
           (event.act === "offer" || event.act === "accept") &&
           event.sources.some(
             (source) =>
-              source.kind === "speech" &&
-              source.perceptions.some((reader) => reader.actorId === "player" && reader.channel === "words"),
+              sceneAppointmentOffer(source) ||
+              (source.kind === "speech" &&
+                source.perceptions.some((reader) => reader.actorId === "player" && reader.channel === "words")),
           ),
       )
     )
@@ -305,53 +306,64 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
   if (!lines.length) return [];
   const player = continuityActor(world, "player");
   let heard: ReturnType<typeof actorEpisodeViews> | undefined;
-  return [...new Set(lines.map((line) => line.speakerId))].flatMap((actorId) => {
-    if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
-    const { pending } = knownAgenda(world, actorId, now, true);
-    return pending.flatMap(({ id, token, booked, termsVersionId, assentLines, activity, time, place }) => {
-      if (booked) return [];
-      const terms = world.continuity.versions.find((version) => version.id === termsVersionId);
-      const line = lines.find(
-        (candidate) =>
-          candidate.speakerId === actorId &&
-          (assentLines.includes(candidate.id) ||
-            (heard ??= player ? actorEpisodeViews(world.episodes, world.continuity, player) : []).some(
-              ({ episode, view }) =>
-                episode.arrangementDiscussions?.some(
-                  (row) =>
-                    row.requestId === id && row.termsKey === memoryHash(termsVersionId) && row.lineId === candidate.id,
-                ) &&
-                view?.segments.some(
-                  (s) =>
-                    s.channel === "words" &&
-                    s.speakerId === actorId &&
-                    s.id === candidate.id &&
-                    s.text === candidate.content,
-                ),
-            ) ||
-            (candidate.agendaDetail &&
-              terms?.sources.some(
-                (source) => source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
-              ))),
-      );
-      if (!line) return [];
-      const detail =
-        line.agendaDetail ??
-        [activity, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute), place].join(", ");
-      return [
-        {
-          id,
-          actorId,
-          name: line.name,
-          token,
-          terms: detail,
-          activity,
-          place,
-          time: { date: time.date, startMinute: time.startMinute, endMinute: time.endMinute },
-        },
-      ];
-    });
-  });
+  const plans = scene.submissions.filter((turn) => turn.plan && turn.episodeId);
+  return [...new Set([...lines.map((line) => line.speakerId), ...plans.map((turn) => turn.targetId)])].flatMap(
+    (actorId) => {
+      if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
+      const { pending } = knownAgenda(world, actorId, now, true);
+      return pending.flatMap(({ id, token, booked, termsVersionId, assentLines, activity, time, place }) => {
+        if (booked) return [];
+        const terms = world.continuity.versions.find((version) => version.id === termsVersionId);
+        const decision = terms?.sources.find(sceneAppointmentOffer);
+        const turn = decision && plans.find((row) => row.episodeId === decision.episodeId && row.targetId === actorId);
+        const line = lines.find(
+          (candidate) =>
+            (turn?.replyLineIds?.includes(candidate.id) && candidate.heardBy.includes(actorId)) ||
+            (candidate.speakerId === actorId &&
+              (assentLines.includes(candidate.id) ||
+                (heard ??= player ? actorEpisodeViews(world.episodes, world.continuity, player) : []).some(
+                  ({ episode, view }) =>
+                    episode.arrangementDiscussions?.some(
+                      (row) =>
+                        row.requestId === id &&
+                        row.termsKey === memoryHash(termsVersionId) &&
+                        row.lineId === candidate.id,
+                    ) &&
+                    view?.segments.some(
+                      (s) =>
+                        s.channel === "words" &&
+                        s.speakerId === actorId &&
+                        s.id === candidate.id &&
+                        s.text === candidate.content,
+                    ),
+                ) ||
+                (candidate.agendaDetail &&
+                  terms?.sources.some(
+                    (source) =>
+                      source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
+                  )))),
+        );
+        if (!line) return [];
+        const detail =
+          line.agendaDetail ??
+          [activity, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute), place].join(", ");
+        return [
+          {
+            id,
+            actorId,
+            name: turn
+              ? (scene.participants.find((resident) => resident.characterId === actorId)?.name ?? line.name)
+              : line.name,
+            token,
+            terms: detail,
+            activity,
+            place,
+            time: { date: time.date, startMinute: time.startMinute, endMinute: time.endMinute },
+          },
+        ];
+      });
+    },
+  );
 }
 
 export function sceneBookedDiscussions(world: VillageState, scene: VenueScene, now: Date) {
@@ -750,14 +762,22 @@ export function sceneAgendaEvidence(
         write.offer.participants.includes("player") &&
         current.some(
           (source) =>
-            source.kind === "speech" &&
-            source.actorId === write.offer!.proposer &&
-            source.act === "offer" &&
-            write.offer!.participants.every(
-              (id) =>
-                source.actorId === id ||
-                source.perceptions.some((row) => row.actorId === id && row.channel === "words"),
-            ),
+            (sceneAppointmentOffer(source) &&
+              readset.explicitPlanning &&
+              readset.focusedDecision?.offered &&
+              actorId === source.actorId &&
+              write.offer!.proposer === actorId &&
+              write.offer!.participants.every((id) =>
+                source.perceptions.some((p) => p.actorId === id && p.channel === "private"),
+              )) ||
+            (source.kind === "speech" &&
+              source.actorId === write.offer!.proposer &&
+              source.act === "offer" &&
+              write.offer!.participants.every(
+                (id) =>
+                  source.actorId === id ||
+                  source.perceptions.some((row) => row.actorId === id && row.channel === "words"),
+              )),
         ),
       "An Agenda offer needs spoken terms heard by both parties",
     );

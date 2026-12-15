@@ -261,6 +261,7 @@ export function createSceneProgress({
           const speaker = episode.actors.find(({ id }) => id === entry.targetId);
           if (
             decision?.reply === "offer" &&
+            decision.kind !== "plan" &&
             decision.offered &&
             decision.actorId === entry.targetId &&
             speaker &&

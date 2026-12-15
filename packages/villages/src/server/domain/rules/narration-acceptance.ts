@@ -61,9 +61,11 @@ import {
   meetingHere,
   assertCurrentOfferDecision,
   cloneAppointmentState,
+  availableProposalAppointment,
   sceneAgendaEvidence,
 } from "./agenda-overview.js";
 
+import { workTime } from "../../../shared/helpers/venue-work.js";
 export type NarrationPublication = {
   readset: NarrationReadset;
   raw: Record<string, unknown>;
@@ -1339,8 +1341,78 @@ export function acceptNarrationContinuity(
   const namesRecorded = new Set(
     commandReceipts.filter(({ kind }) => kind === "npc-introduction").map(({ targetId }) => targetId),
   );
-  const nameDependencies: Record<string, string[]> = {};
-  const nameSources: ContinuityEvidence[] = [];
+  const receiptDependencies: Record<string, string[]> = {};
+  const additionalSources: ContinuityEvidence[] = [];
+
+  // The answer commits only to the captured terms. The accompanying prose
+  // remains public, without inventing a quotation or booking the meeting.
+  const plan = readset.proposedTime;
+  if (
+    planProse &&
+    plan &&
+    readset.explicitPlanning &&
+    readset.focusedDecision?.offered &&
+    readset.focusedDecision.actorId === plan.actorId &&
+    availableProposalAppointment(scheduledWorld, plan.actorId, plan.time, acceptedAt)
+  ) {
+    const { actorId, activity, time } = plan;
+    const actor = source.actors.find((a) => a.id === actorId);
+    const player = source.actors.find((a) => a.id === "player");
+    const witnessed = source.lines.flatMap((line, index) =>
+      !line.contactHidden &&
+      !line.narratorOnly &&
+      line.heardBy.includes(actorId) &&
+      line.heardBy.includes("player") &&
+      !line.soundOnly?.player &&
+      !line.soundOnly?.characterIds.includes(actorId)
+        ? [reply.segments[index].id]
+        : [],
+    );
+    if (actor && player && witnessed.length) {
+      const participants = ["player", actorId];
+      const receipt = {
+        id: "scene-appointment-offer-" + memoryHash([source.episodeId, plan]).slice(0, 32),
+        kind: "appointment" as const,
+        targetId: actorId,
+        revision: readset.sceneRevision,
+        text:
+          "Offered " +
+          activity +
+          " on " +
+          time.date +
+          " from " +
+          workTime(time.startMinute) +
+          " to " +
+          workTime(time.endMinute) +
+          ".",
+        witnesses: participants,
+      };
+      const proof = { ...bindNarrationReceipt(receipt, source), actorId, act: "offer" as const };
+      const write: ContinuityWrite = {
+        id: "plan-offer",
+        holders: [player, actor],
+        class: "commitment",
+        current: true,
+        text: receipt.text,
+        about: [{ id: actorId, incarnation: actor.incarnation }],
+        sourceIds: [proof.id],
+        offer: { proposer: actorId, participants },
+        agenda: { actorId, activity, time: structuredClone(time), kind: "offer", confirmable: true },
+      };
+      sceneAgendaEvidence(scheduledWorld, write, readset, [proof], acceptedAt);
+      continuity = applyContinuityWrite(continuity, write, {
+        ...admission,
+        protectedRoots: [],
+        sources: [proof],
+        supplied: [],
+      });
+      commandReceipts.push(receipt);
+      additionalSources.push(proof);
+      receiptDependencies[proof.unitId] = witnessed.map((segment) =>
+        continuitySourceUnit(bindNarrationSource({ segment, perceive: { kind: "seen" } }, source)),
+      );
+    }
+  }
   const nameReceipts: string[] = [];
   for (const [index, name] of nameReveals) {
     const line = source.lines[index];
@@ -1358,8 +1430,8 @@ export function acceptNarrationContinuity(
       text: name,
       witnesses: ["player"],
     };
-    nameSources.push(proof, bindNarrationReceipt(receipt, source));
-    nameDependencies["native:" + id] = [continuitySourceUnit(proof)];
+    additionalSources.push(proof, bindNarrationReceipt(receipt, source));
+    receiptDependencies["native:" + id] = [continuitySourceUnit(proof)];
     nameReceipts.push(id);
     commandReceipts.push(receipt);
   }
@@ -1391,7 +1463,7 @@ export function acceptNarrationContinuity(
     ...readOnlyKnowledge,
     ...acceptedKeeps.flatMap((keep) => keep.sources),
     ...selection.acceptedIds.flatMap((id) => native.sources[id] ?? []),
-    ...nameSources,
+    ...additionalSources,
     ...selection.acceptedIds
       .filter((id) => native.receipts[id])
       .map((id) => bindNarrationSource("native:" + id, source)),
@@ -1612,7 +1684,7 @@ export function acceptNarrationContinuity(
           },
         }
       : {}),
-    dependencies: { ...dependencies, ...nameDependencies, ...acceptedVersionSources(versions) },
+    dependencies: { ...dependencies, ...receiptDependencies, ...acceptedVersionSources(versions) },
     holderDependencies,
     ...(readset.admission.room ? { room: readset.admission.room } : {}),
   };

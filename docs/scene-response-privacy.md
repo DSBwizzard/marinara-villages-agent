@@ -12,6 +12,10 @@ The people present share ordinary public narration from their side of the doorwa
 
 Player-facing narrator impressions stay in playback. Later Scene requests omit them, including the GM-only history projection. A separately recorded desire or perspective belongs to its character. The character’s own private evidence can support that feeling. Observers need their own evidence for anything they remember about the exchange.
 
+For the same public audience, Say, Do, Move with, Plan a time and Ask for access share the cast and the witnessed conversation before the current request. The request supplies only the relevant decision. A resident can offer the exact proposed appointment without a verbatim speech record. The game ties the offer to the reply paragraphs both parties witnessed. Correcting that evidence invalidates the open offer. Only the player can confirm a booking.
+
+A gap between exchanges establishes elapsed time alone. Within a visit the public writer can receive a measured absence when the same listeners were present at both crossings. The departure record and matching arrival establish the interval. This gives bystanders no access to the route or activity in other rooms. Earlier trips without witness records do not establish an absence.
+
 Projection performs no model request and changes no saved authority. Provider-free tests exercise the actual route boundary and native page/query services, including hidden contents, arbitrary private fields, complete moments, interrupted publication and cleanup races. Packaged Engine verification remains separate from these tests.
 
 ## Portrait actions

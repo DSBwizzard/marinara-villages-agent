@@ -129,6 +129,7 @@ export type VenueScene = {
     id: string;
     originZoneId: string;
     destinationZoneId: string;
+    departureWitnesses?: { id: string; incarnation: string }[];
     at: string;
     trespass?: true;
     companions?: string[];

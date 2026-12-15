@@ -300,7 +300,19 @@ export const UNWITNESSED_ROMANTIC_INTERACTION = "romantic interest needs the own
 export function isRelationshipEvent(source: ContinuityEvidence) {
   return ["speech", "written", "observation", "native"].includes(source.kind);
 }
+export function sceneAppointmentOffer(source: ContinuityEvidence) {
+  return (
+    source.kind === "native" &&
+    !!source.actorId &&
+    source.actorId !== "player" &&
+    source.act === "offer" &&
+    !!source.committedReceiptId?.startsWith("scene-appointment-offer-") &&
+    source.unitId === "native:" + source.committedReceiptId
+  );
+}
 function heardWords(source: ContinuityEvidence, actorId: string) {
+  if (sceneAppointmentOffer(source))
+    return source.perceptions.some((row) => row.actorId === actorId && row.channel === "private");
   return (
     (source.kind === "speech" || source.kind === "written" || playerOfferDecision(source)) &&
     (source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId && row.channel === "words"))
@@ -334,7 +346,7 @@ export function continuityOfferSource(
     .flatMap((row) => row.sources);
   if (heardWords(source, holder.id) && known.some((row) => memoryHash(row) === memoryHash(source))) return source;
   if (
-    playerOfferDecision(source) &&
+    (playerOfferDecision(source) || sceneAppointmentOffer(source)) &&
     heardWords(source, holder.id) &&
     known.some((row) => row.id === source.id && row.fingerprint === source.fingerprint && heardWords(row, holder.id))
   )
@@ -484,6 +496,7 @@ function contribution(
     (source) =>
       (source.kind === "speech" ||
         playerOfferDecision(source) ||
+        sceneAppointmentOffer(source) ||
         (source.kind === "written" && source.committedReceiptId?.startsWith("mail-written-"))) &&
       source.actorId === actorId &&
       source.act === act &&

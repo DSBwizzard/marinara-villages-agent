@@ -43,6 +43,7 @@ export type VenueWritingBlock = {
   transcriptHeading?: true;
   transcriptAt?: string;
   beforeBreak?: true;
+  previousVisit?: true;
   sinceBreak?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[];
@@ -165,11 +166,13 @@ export function assembleVenueWritingMessages(
         role: "user",
         content:
           (breakAfter === transcriptEnd ? "Resuming after a break. " : "") +
-          "The last break in this conversation followed the exchange " +
+          (breakAfter.previousVisit
+            ? "Separate visits. The last break in this conversation followed the previous visit’s exchange "
+            : "The last break in this conversation followed the exchange ") +
           (breakAfter.sinceBreak ? breakAfter.sinceBreak + " " : "") +
           "at " +
           breakAfter.transcriptAt +
-          ".",
+          ". Time between exchanges only. Intervening events unknown.",
       });
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);

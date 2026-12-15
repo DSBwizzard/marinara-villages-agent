@@ -3,6 +3,7 @@ import { followingMovementParty } from "../../domain/rules/resident-movement.js"
 import { offeredSceneMove } from "../../domain/rules/scene-offers.js";
 import { playerOuting } from "../../domain/rules/venue-outing.js";
 import { activeOuting, outingPositionAt } from "../../domain/rules/outing-presence.js";
+import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
 import {
@@ -597,11 +598,21 @@ export function createSceneCommands({
       if (state.navigationReceipts?.some((entry) => entry.id === operationId)) return;
       const originZoneId = requireSceneZoneId(state);
       const at = villageNow().toISOString();
+      const witnesses =
+        state.trespass || state.trespassReaction
+          ? []
+          : sceneHearingAudience(state).flatMap(([id]) => {
+              const actor = continuityActor(village, id);
+              return actor && !state.unawareOccupants?.includes(id) && state.activeIds.includes(id)
+                ? [{ id, incarnation: actor.incarnation }]
+                : [];
+            });
       state.navigationReceipts ??= [];
       state.navigationReceipts.push({
         id: operationId,
         originZoneId,
         destinationZoneId: zone.id,
+        ...(witnesses.length && { departureWitnesses: witnesses }),
         at,
         ...(trespass ? { trespass: true as const } : {}),
         ...(sharedPath ? { path: sharedPath } : {}),

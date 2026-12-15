@@ -164,7 +164,7 @@ You can leave the page or refresh and return to your unfinished Scene, draft, an
 
 Select **Continue in Say** to attach the chosen terms. Check the destination, duration or time before sending. A manager can lift a refusal for this visit. Other inviters cannot override it. Standing permission continues on later visits during visitor hours.
 
-After **Move with**, **Ask for access**, **Plan a time**, an availability inquiry or a Room change, check the Scene notices for the saved result. Confirm a trip, permission or appointment separately. **Move with** asks for a trip now. If your companion needs to finish something first, there is no trip to confirm yet. A reply alone never moves you or grants entry.
+After **Move with**, **Ask for access**, **Plan a time**, an availability inquiry or a Room change, check the Scene notices for the saved result. Confirm a trip, permission or appointment separately. A resident can agree to the exact time you selected while speaking and gesturing naturally. Until you confirm, the appointment stays open. **Move with** asks for a trip now. If your companion needs to finish something first, there is no trip to confirm yet. A reply alone never moves you or grants entry.
 
 If the latest ordinary reply got something wrong, open **REPAIR → World → Scenes** before sending again. Choose **Correct reply** and describe what happened across the whole reply. This works when every paragraph has the same public audience and no command to undo. Witnesses use the corrected account going forward. The original stays in playback. Scores and other saved outcomes stay in place. The correction uses no generation.
 

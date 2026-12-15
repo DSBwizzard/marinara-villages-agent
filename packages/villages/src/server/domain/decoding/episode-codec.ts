@@ -10,7 +10,12 @@ import {
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
-import { continuityHolderKey, continuitySourceUnit, continuityVersionUnit } from "../rules/continuity.js";
+import {
+  continuityHolderKey,
+  continuitySourceUnit,
+  continuityVersionUnit,
+  sceneAppointmentOffer,
+} from "../rules/continuity.js";
 import type { ContinuityHolder } from "../models/continuity-model.js";
 import {
   sceneEpisodeId,
@@ -773,7 +778,15 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         !source.actorId || receipt.witnesses.includes(source.actorId),
         "native source has a non-witness author",
       );
-      memoryRequire(!source.act, "native records cannot answer offers");
+      memoryRequire(
+        !source.act ||
+          (sceneAppointmentOffer(source) &&
+            receipt.kind === "appointment" &&
+            receipt.targetId === source.actorId &&
+            receipt.witnesses.length === 2 &&
+            receipt.witnesses.includes("player")),
+        "native records cannot answer offers",
+      );
       continue;
     }
     if (source.kind === "written") {

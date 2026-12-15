@@ -95,6 +95,7 @@ await runCase("scene-prefix/current-native-context", async () => {
             .map((row) => row.content)
             .join("\n");
         prefixes.push(prefix);
+        assert.equal(changing.includes("[memories]"), change !== "protected");
         const frame = messages.find((row) => row.content.includes("## Current Scene reference"));
         assert.equal(frame?.role, "user");
         assert(!frame.cacheBreakpoint);
@@ -167,12 +168,8 @@ await runCase("scene-prefix/current-native-context", async () => {
     for (const prefix of prefixes.slice(2, 4)) assert.deepEqual(prefix.slice(0, 2), prefixes[0].slice(0, 2));
     assert.notEqual(frames[3], frames[0], "the current Zone still changes the Scene reference");
     assert.deepEqual(prefixes[4][0], prefixes[1][0], "Forget keeps authored identity stable");
-    assert(prefixes[1][1].content.includes("[memories]"));
-    assert.equal(
-      prefixes[4][1].content,
-      prefixes[1][1].content.split("\nOn [spoken]")[0],
-      "Withheld evidence disables reactions. Only their instructions leave the cached format.",
-    );
+    assert.deepEqual(prefixes[4][1], prefixes[1][1]);
+    assert(!prefixes[1][1].content.includes("[memories]"));
 
     const group = await packagedSceneServer({
       configure(world, now) {

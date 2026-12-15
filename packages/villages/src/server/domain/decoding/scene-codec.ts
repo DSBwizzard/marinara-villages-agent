@@ -176,6 +176,14 @@ export function coerceSession(value: unknown): VenueScene {
             return {
               id: String(row.id),
               originZoneId: String(row.originZoneId),
+              ...(row.departureWitnesses !== undefined
+                ? {
+                    departureWitnesses: z
+                      .array(z.object({ id: z.string().min(1), incarnation: z.string().min(1) }).strict())
+                      .max(32)
+                      .parse(row.departureWitnesses),
+                  }
+                : {}),
               destinationZoneId: String(row.destinationZoneId),
               at: String(row.at),
               ...(row.trespass === true ? { trespass: true as const } : {}),

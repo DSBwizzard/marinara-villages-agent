@@ -5,6 +5,7 @@ import {
   continuityHolderKey,
   continuityVersionId,
   continuityOfferSource,
+  sceneAppointmentOffer,
   ownedContinuityClass,
   relationshipKey,
   completeObservedMeaning,
@@ -80,6 +81,7 @@ export const continuityEvidenceSchema = z
       (!["native", "written"].includes(value.kind) || Boolean(value.committedReceiptId)) &&
       (value.kind !== "context" || !value.perceptions.length) &&
       (!value.act ||
+        sceneAppointmentOffer(value) ||
         value.kind === "speech" ||
         value.kind === "written" ||
         (value.kind === "native" &&
@@ -547,7 +549,8 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
               (source) =>
                 (source.kind === "speech" ||
                   source.kind === "written" ||
-                  (source.kind === "native" && source.actorId === "player")) &&
+                  (source.kind === "native" && source.actorId === "player") ||
+                  sceneAppointmentOffer(source)) &&
                 source.actorId === event.by &&
                 source.act === event.act &&
                 (!seed || source.seed === seed),

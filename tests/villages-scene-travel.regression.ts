@@ -2073,7 +2073,7 @@ await runCase("scene-travel/move-with", async () => {
       if (accepted) {
         await moveTogether(host, "mara", "hallway");
         host.model.chatComplete = async (messages) => {
-          const frame = messages.find((m) => m.content.startsWith("## Current Scene reference"));
+          const frame = messages.find((m) => m.content.includes("## Current Scene reference"));
           const context = JSON.parse(frame!.content.split("\n").find((line) => line.startsWith('{"venue":'))!);
           assert.equal(context.zone, "Hallway");
           assert(context.people.some((p: { id: string }) => p.id === "mara"));
