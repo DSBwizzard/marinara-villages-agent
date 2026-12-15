@@ -234,17 +234,18 @@ await withBrowser(browser, async () => {
       } else if (path.endsWith("/rooms/turn")) {
         lastTurn = route.request().postDataJSON();
         const message = lastTurn.message;
+        const answer = "answer-" + lastTurn.submissionId;
         session = {
           ...session,
           submissions: [
             ...(session.submissions ?? []),
-            { mode: "chat", id: lastTurn.submissionId, replyLineIds: ["answer"] },
+            { mode: "chat", id: lastTurn.submissionId, replyLineIds: [answer] },
           ],
           lines: [
             ...session.lines,
-            { id: "player", role: "user", speakerId: "", name: "", content: message, at: now },
+            { id: "player-" + answer, role: "user", speakerId: "", name: "", content: message, at: now },
             {
-              id: "answer",
+              id: answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
@@ -253,24 +254,24 @@ await withBrowser(browser, async () => {
               at: now,
             },
             {
-              id: "aside",
+              id: "aside-" + answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
               kind: "side",
               content: "A small aside rides with the final reply.",
-              asideFor: "answer",
+              asideFor: answer,
               at: now,
             },
             {
-              id: "whisper",
+              id: "whisper-" + answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
               kind: "whisper",
               targetId: "player",
               content: "A quiet word stays visible too.",
-              asideFor: "answer",
+              asideFor: answer,
               at: now,
             },
           ],
