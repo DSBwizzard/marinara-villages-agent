@@ -164,7 +164,7 @@ async function main() {
       zoneId: null,
       visitorId: "player",
     }),
-    /Discuss changes/,
+    /cannot change housing or work assignments/,
   );
   await accessCommands.changeVenueAccess("venue", {
     action: "venue-policy",
