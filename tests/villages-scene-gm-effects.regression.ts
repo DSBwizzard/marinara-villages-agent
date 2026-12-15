@@ -217,7 +217,7 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const response = ++calls;
     if (response > 1) {
       assert.equal(prompt.split("[memories]:").length, 2);
-      assert(prompt.includes("lasting fondness and attraction separately"));
+      assert.match(prompt, /lasting changes only, consider fondness and attraction separately/u);
       assert(!prompt.includes('"memories":['));
       assert(!prompt.includes('"owner":"neighbor"'));
       return {

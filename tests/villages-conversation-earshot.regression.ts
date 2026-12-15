@@ -30,6 +30,7 @@ async function move(zoneId: string) {
   });
   assert.equal(res.statusCode, 200, res.body);
 }
+const gap = "Intervening events unknown.";
 async function send(input: string, line: string, spoken = false) {
   const scene = await current();
   let calls = 0;
@@ -42,7 +43,7 @@ async function send(input: string, line: string, spoken = false) {
       .filter(
         (m) =>
           m.content.includes("## Witnessed Scene transcript") ||
-          m.content.includes("last break in this conversation") ||
+          m.content.includes(gap) ||
           m.content.startsWith('{"at":') ||
           m.role === "assistant",
       )
@@ -73,7 +74,6 @@ async function send(input: string, line: string, spoken = false) {
 try {
   const line = "I can hear the mill wheel from the counter.";
   const first = await send('"What is that noise?"', line, true);
-  const gap = "last break in this conversation";
   assert(!first.transcript.includes(gap));
   await move("hall");
   const atDoor = structuredClone(host.scene());
@@ -135,7 +135,7 @@ try {
   const returned = await send('"I am back."', "Welcome back.", true);
   assert(returned.frame.includes("playerAwayFromRoom"), returned.frame);
   assert(!returned.frame.includes("Garden"));
-  assert(returned.transcript.includes("Time between exchanges only"));
+  assert.match(returned.transcript, /Resuming after a break\. Last break after \d{4}-\d{2}-\d{2}/u);
   assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");
   assert(returned.transcript.includes("What is that noise?"));
   assert.equal(returned.transcript.split(line).length, 2);
