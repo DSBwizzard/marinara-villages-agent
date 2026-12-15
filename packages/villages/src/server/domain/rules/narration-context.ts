@@ -225,8 +225,14 @@ export function narrationContinuityContext(
     (passage && !passage.meetLocal) || focusedActorId || (scene.status === "opening" && scene.visitEvent)
       ? []
       : npcArrivals().slice(0, arrivalLimit);
+  // A focused public action still displays the local cast. Their introductions
+  // do not make them participants in the selected character's private recall.
+  const identityIds =
+    focusedActorId && scene.contactGeneration?.sceneAction?.kind !== "whisper"
+      ? actorIds.filter((id) => id !== "player" && contactPosition(scene, id) === scene.zoneId)
+      : writerIds;
   const metNpcs =
-    distinguishNpcMeetings && (shortlist.length || writerIds.some((id) => id.startsWith("npc:")))
+    distinguishNpcMeetings && (shortlist.length || identityIds.some((id) => id.startsWith("npc:")))
       ? npcEncounterIndex(state)
       : undefined;
   if (metNpcs && shortlist.length && shortlist.every(({ id }) => metNpcs.has(id))) {
@@ -1433,7 +1439,7 @@ export function narrationContinuityContext(
       }),
     })),
     npcCandidates,
-    metNpcIds: writerIds.filter((id) => metNpcs?.has(id)),
+    metNpcIds: identityIds.filter((id) => metNpcs?.has(id)),
     circumstance: offerSceneNarrative(
       state,
       scene,

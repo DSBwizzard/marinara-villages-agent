@@ -60,15 +60,16 @@ function episode(h: Host, id: string) {
   };
 }
 
+const scores = async (h: Host) => {
+  const q = await h.app.inject({ method: "GET", url: "/api/villages/relationships" });
+  assert.equal(q.statusCode, 200, q.body);
+  const { score, romanticInterest } = q.json().profiles.find((p: { characterId: string }) => p.characterId === "mara")
+    .scores[0];
+  return [score, romanticInterest];
+};
+
 await runCase("scene-passage/reaction", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
-  const scores = async (h: Host) => {
-    const q = await h.app.inject({ method: "GET", url: "/api/villages/relationships" });
-    assert.equal(q.statusCode, 200, q.body);
-    const { score, romanticInterest } = q.json().profiles.find((p: { characterId: string }) => p.characterId === "mara")
-      .scores[0];
-    return [score, romanticInterest];
-  };
   try {
     const demo = await packagedSceneServer({ rawCompletion: true });
     try {

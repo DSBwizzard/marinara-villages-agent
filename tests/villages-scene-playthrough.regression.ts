@@ -106,7 +106,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
     const adjacent = actorEpisodeView(episode, world.continuity, continuityActor(world, "bryn")!, world.episodes);
     assert.deepEqual(adjacent?.segments ?? [], []);
     assert.equal((await send(input("later"))).statusCode, 200);
-    assert(nextContext.includes(gesture) && nextContext.includes("Mara: There."));
+    assert(nextContext.includes(gesture) && nextContext.includes("Mara: “There.”"));
     assert(!nextContext.includes(thought));
     assert.equal(calls, 2);
     const mixed = await send(input("explicit-channels"));

@@ -495,7 +495,7 @@ export function createSceneWriting({
 
     function passageLabels(selectedContext: ReturnType<typeof buildContext>): Record<string, string> {
       return Object.fromEntries(
-        (passage?.actors ?? []).flatMap((id) => {
+        (passage?.actors ?? (focused ? listeners : [])).flatMap((id) => {
           const npc = findNpc(village, id);
           return npc && !selectedContext.metNpcIds.includes(id) ? [[id, unfamiliarNpcLabel(npc)]] : [];
         }),
@@ -581,7 +581,8 @@ export function createSceneWriting({
             contactPosition(scene, characterId) !== scene.zoneId
           )
             continue;
-          const label = [roles[characterId], npcSpeakerNames[characterId], name].find(
+          const choices = roles[characterId] ? [roles[characterId]] : [npcSpeakerNames[characterId], name];
+          const label = choices.find(
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
           if (label) labels.push(label + ": “…”");
