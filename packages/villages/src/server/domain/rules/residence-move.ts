@@ -28,16 +28,6 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   const old = state.venues.find((venue) =>
     characterId === "player" ? venue.occupancy.playerHome : venueResidentIds(venue).includes(characterId),
   );
-  const known = residence.requestedBy === "player" || residence.agreement?.approvals.player === true;
-  const remember = () => {
-    if (!known) return;
-    const person = state.villagers.find((resident) => resident.characterId === characterId);
-    if (person) person.homeKnowledgeRevision = residence.agreement!.requestId;
-    for (const venue of state.venues)
-      if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
-    destination.knownSleepDestinations ??= {};
-    destination.knownSleepDestinations[characterId] = residence.agreement!.sleepZoneId;
-  };
   if (old === destination) {
     destination.destinations ??= {};
     destination.destinations[characterId] = {
@@ -58,7 +48,6 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
     )
       destination.destinations[characterId].home = residence.agreement!.sleepZoneId;
     destination.access!.revision++;
-    remember();
     residence.proposedVenueId = "";
     residence.status = "current";
     residence.completesAt = "";
@@ -133,7 +122,6 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   }
   destination.occupancy.residentCharacterId = destination.residentIds[0] ?? null;
   residence.venueId = destination.id;
-  remember();
   residence.proposedVenueId = "";
   residence.status = "current";
   residence.completesAt = "";

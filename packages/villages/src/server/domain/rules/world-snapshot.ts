@@ -64,7 +64,6 @@ import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";
 import { villagerPlaceView } from "./village-projections.js";
 import { nextVisitorTransition } from "./visitors.js";
-import { knownBedrooms } from "./bedroom-knowledge.js";
 
 export function projectVillager(
   villager: VillageCardCharacter,
@@ -189,7 +188,6 @@ export function villageSettings(
   now = new Date(),
   liveSceneWorld?: VillageState,
 ): VillageSettingsView {
-  const bedrooms = knownBedrooms(village);
   return {
     foundingLore: [
       ...village.villagers.flatMap((resident) =>
@@ -459,14 +457,17 @@ export function villageSettings(
         form: authoring ? venue.form : venue.zones?.find((zone) => zone.kind === "exterior")?.observed?.form,
         presentation: { ...venue.presentation, image: entrance?.image ?? null },
         access: undefined,
-        knownSleepDestinations: undefined,
         destinations: authoring
           ? structuredClone(venue.destinations ?? {})
           : {
               ...Object.fromEntries(
-                [...bedrooms]
-                  .filter(([, room]) => room.venueId === venue.id)
-                  .map(([id, room]) => [id, { sleep: room.zoneId }]),
+                village.villagers.flatMap(({ characterId: id }) => {
+                  const assignment = venue.destinations?.[id];
+                  const sleep =
+                    (venue.residentIds ?? [venue.occupancy.residentCharacterId]).includes(id) && assignment?.sleep;
+                  const work = venue.workerIds?.includes(id) && assignment?.work;
+                  return sleep || work ? [[id, { ...(sleep && { sleep }), ...(work && { work }) }]] : [];
+                }),
               ),
               ...(venue.destinations?.player ? { player: venue.destinations.player } : {}),
             },

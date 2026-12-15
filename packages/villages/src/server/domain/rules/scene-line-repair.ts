@@ -3,6 +3,7 @@ import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
 import { continuityHolderKey, continuitySourceUnit, protectContinuity } from "./continuity.js";
 import { sceneInputLineId } from "./scene-input.js";
+import { obsoleteWhisperReport } from "./episodes.js";
 import { episodeSpeechEvidence } from "./episode-sources.js";
 import { badRequest, notFound } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
@@ -29,6 +30,7 @@ function playerUtterances(episode: AcceptedEpisode) {
 function witnessedLines(episode: AcceptedEpisode) {
   return [
     ...episode.segments.flatMap((line) => {
+      if (obsoleteWhisperReport(episode, line)) return [];
       const { id, name, content } = line;
       const speech = episodeSpeechEvidence(episode, id);
       const sources = speech
@@ -137,7 +139,14 @@ export function publicSceneReply(state: VillageState, episode: AcceptedEpisode) 
     !first ||
     lines.length !== episode.segments.length ||
     episode.commandReceipts.length ||
-    episode.segments.some((line) => line.kind !== "narration" || line.presentation === "aside") ||
+    episode.segments.some(
+      (line) =>
+        (line.kind !== "narration" && line.kind !== "dialogue") ||
+        line.presentation === "aside" ||
+        line.targetId ||
+        line.viaDoorway ||
+        (line.delivery && line.delivery !== "ordinary"),
+    ) ||
     lines.some(
       (line) =>
         line.witnesses.length !== first.witnesses.length || !first.witnesses.every((id) => line.witnesses.includes(id)),

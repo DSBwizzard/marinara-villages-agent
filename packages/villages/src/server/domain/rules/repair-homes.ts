@@ -147,10 +147,7 @@ export function applyHomeRepair(
         )
       )
         throw conflict("Choose a sleeping Zone with an accessible route from Entrance.");
-      const resident = state.villagers.find((person) => person.characterId === actor);
-      if (resident) resident.homeKnowledgeRevision = request.operationId;
       for (const venue of state.venues) {
-        if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[actor!];
         if (venue.id !== homeId)
           for (const zone of venueZones(venue)) if (zone.ownerId === actor) changeRoomOwner(venue, zone, undefined);
         if (actor === "player") venue.occupancy.playerHome = false;
@@ -205,7 +202,6 @@ export function applyHomeRepair(
           !accessibleVenueRoute(state, destination, actor!, assignment.home, new ZonedDate(at, state.timeZone || "UTC"))
         )
           throw conflict("Choose a home area with an accessible route from Entrance.");
-        if (assignment.sleep) (destination.knownSleepDestinations ??= {})[actor!] = assignment.sleep;
       }
       keepAgendaPlaces(state);
     },

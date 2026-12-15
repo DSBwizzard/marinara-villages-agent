@@ -80,7 +80,6 @@ const segment = z.discriminatedUnion("kind", [
       offerAppointment: z.literal(true).optional(),
       compactAppointment: z.literal(true).optional(),
       shareAgenda: z.literal(true).optional(),
-      shareBedroom: z.literal(true).optional(),
       declinePlan: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
@@ -120,6 +119,7 @@ const segment = z.discriminatedUnion("kind", [
       afterSpeech: label.optional(),
       narratorOnly: z.literal(true).optional(),
       actors: ids.optional(),
+      contributorId: id.optional(),
       id: label.optional(),
       sound: z
         .object({ sourceId: id, text: z.string().min(1).max(300), loud: z.literal(true).optional() })
@@ -159,6 +159,14 @@ export function readNarrationReply(raw: unknown, actors: string[]) {
         "whisper needs its actual target",
       );
     }
+    if (row.kind === "narration" && row.contributorId)
+      memoryRequire(
+        !row.narratorOnly &&
+          !row.actors?.length &&
+          row.contributorId !== "player" &&
+          actors.includes(row.contributorId),
+        "A Scene contribution requires a present character",
+      );
     if (row.kind === "narration" && row.narratorOnly)
       memoryRequire(
         !row.actors &&

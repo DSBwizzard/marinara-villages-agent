@@ -5,7 +5,13 @@ import { actorContinuityEvidence, continuityHolderKey, continuitySourceUnit } fr
 import { continuityActor } from "./continuity-actors.js";
 import { episodeUnit } from "../decoding/episode-codec.js";
 import { episodeContextActors, episodeContextRooms } from "./episode-sources.js";
-import { actorEpisodeView, recallEpisodeSpeech, recallEpisodeMail, type selectEpisodeHistory } from "./episodes.js";
+import {
+  actorEpisodeView,
+  privateListener,
+  recallEpisodeSpeech,
+  recallEpisodeMail,
+  type selectEpisodeHistory,
+} from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
 import { sceneQuotedPassage } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
@@ -283,8 +289,16 @@ export function sharedSceneExchange(
       if (holder.kind === "actor") scopes.set(holder.id, holder.incarnation);
       add(continuityHolderKey(holder), episodeUnit(episode, line.id));
     }
-    if (common && "text" in row) reply.push(channel === "words" && line.name ? line.name + ": " + row.text : row.text);
-    else if (heard) reply.push("Sound only: " + sound);
+    if (common && "text" in row) {
+      const contribution =
+        line.contributorId &&
+        row.text === line.content &&
+        episode.actors.some(
+          (actor) =>
+            actor.id === line.contributorId && actor.incarnation === continuityActor(state, actor.id)?.incarnation,
+        );
+      reply.push((channel === "words" || contribution) && line.name ? line.name + ": " + row.text : row.text);
+    } else if (heard) reply.push("Sound only: " + sound);
   }
   return {
     exchange: {
@@ -398,12 +412,23 @@ export function compactSceneExchange(
       currentIncarnation(performer) !== episode.actors.find((actor) => actor.id === performer)?.incarnation
     )
       former.add(performer);
+    const contributor =
+      line?.contributorId &&
+      !line.contactHidden &&
+      "text" in segment &&
+      segment.text === line.content &&
+      Object.values(perceivedBy).every((p) => p.channel === "sight") &&
+      Object.keys(perceivedBy).length &&
+      currentIncarnation(line.contributorId) === episode.actors.find((a) => a.id === line.contributorId)?.incarnation
+        ? { id: line.contributorId, name: line.name, ...(line.delivery === "whisper" && { delivery: "whisper" }) }
+        : undefined;
     if (shared) visible[first.ref] = { ...first.evidence, perceptions: words.flatMap((row) => row!.perceptions) };
     return {
       segment: {
         ...segment,
         ...(playerTranscriptLabel ? { playerTranscriptLabel } : {}),
         ...(performer ? { performedBy: performer } : {}),
+        ...(contributor && { contributor }),
         ...(sight.some((source) => roomResults.has(continuitySourceUnit(source))) && {
           witnessedRoomResult: true,
         }),
@@ -467,9 +492,11 @@ export function compactSceneExchange(
     if (dialogueOnly) {
       const player = [...inputs.values()].map(([row]) => ["words", "player", row.text]);
       const reply = segmentsWithAudience.map(({ segment }) =>
-        segment.kind === "narration"
-          ? ["action", segment.performedBy ?? null, "text" in segment ? segment.text : ""]
-          : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
+        segment.contributor
+          ? ["contribution", segment.contributor.id, "text" in segment ? segment.text : ""]
+          : segment.kind === "narration"
+            ? ["action", segment.performedBy ?? null, "text" in segment ? segment.text : ""]
+            : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
       );
       return {
         sharedExchange: publicCaptions
@@ -478,6 +505,7 @@ export function compactSceneExchange(
               reply: segmentsWithAudience
                 .map(({ segment, caption }) => {
                   const text = "text" in segment ? segment.text : "";
+                  if (segment.contributor) return segment.contributor.name + ": " + text;
                   if (segment.kind === "narration")
                     return (segment.performedBy ? "[action " + segment.performedBy + "]: " : "[action]: ") + text;
                   return caption + ": " + (/^["“]/u.test(text) ? text : "“" + text + "”");
@@ -497,7 +525,8 @@ export function compactSceneExchange(
         groundedInput: [...inputs.values()].map(([row]) => ({ kind: "speech", who: "player", text: row.text })),
         historyLines: segmentsWithAudience.map(({ segment, shared, caption }) => ({
           ...(caption && { speakerName: caption }),
-          kind: segment.kind === "narration" ? "visible" : "speech",
+          kind: segment.contributor ? "contribution" : segment.kind === "narration" ? "visible" : "speech",
+          ...(segment.contributor && { contributor: segment.contributor }),
           who: segment.kind === "narration" ? segment.performedBy : segment.speakerId,
           text: "text" in segment ? segment.text : "",
           ...(shared && { witnessedWords: { ref: shared.ref } }),
@@ -517,6 +546,9 @@ export function compactSceneExchange(
             ...(transcript ? {} : { who: "player" }),
             text: rows[0].text,
             channel: rows[0].channel,
+            ...(episode.grounding.some((g) => g.id === rows[0].id && privateListener(episode, g)) && {
+              delivery: "whisper",
+            }),
             perceivedBy: rows.map((row) => [row.for, row.source.map(citation)]),
           })),
         }
@@ -536,9 +568,15 @@ export function compactSceneExchange(
       ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections, caption }) => {
         const name = caption && kind !== "narration" ? { speakerName: caption } : {};
         return {
-          ...((!dialogueOnly || kind !== "narration") && { pastSpeaker: speakerId }),
+          ...(!text.contributor && (!dialogueOnly || kind !== "narration") && { pastSpeaker: speakerId }),
           ...name,
-          kind: kind === "dialogue" ? "speech" : kind === "narration" ? "visible" : kind,
+          kind: text.contributor
+            ? "contribution"
+            : kind === "dialogue"
+              ? "speech"
+              : kind === "narration"
+                ? "visible"
+                : kind,
           ...text,
           ...(performedBy ? { who: performedBy } : {}),
           ...(shared

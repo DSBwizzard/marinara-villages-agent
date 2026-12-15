@@ -117,6 +117,16 @@ await withBrowser(browser, async () => {
       }),
     );
     village.settings.venues[0].residentIds = ["mara"];
+    village.settings.venues[0].destinations = { mara: { sleep: "loft" } };
+    village.settings.venues[0].zones = [
+      ...(village.settings.venues[0].zones ?? []),
+      { id: "loft", name: "Loft", kind: "personal", seen: false },
+    ];
+    village.settings.venues[1].destinations = { mara: { work: "counter" } };
+    village.settings.venues[1].zones = [
+      ...(village.settings.venues[1].zones ?? []),
+      { id: "counter", name: "Counter", kind: "common", seen: true },
+    ];
     village.settings.venues[1].workerIds = ["mara"];
     village.settings.venues[2].workerIds = ["mara"];
     village.villagers[0].place = { id: "mill" };
@@ -1004,9 +1014,9 @@ await withBrowser(browser, async () => {
       await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
       await expect(overview.getByRole("button", { name: /Review maps/ })).toBeVisible();
     }
-    await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
-    await expect(overview.getByText("Work · The Harbour", { exact: true })).toBeVisible();
-    await expect(overview.getByText("Work · The Market", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Works in Counter — The Harbour", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Work — The Market", { exact: true })).toBeVisible();
     await expect(overview.getByText(/PRIVATE/)).toHaveCount(0);
     if (width === 1440) {
       village.settings.venues[0].residentIds = [];
@@ -1014,23 +1024,23 @@ await withBrowser(browser, async () => {
       village.settings.venues[1].name = "New Harbour";
       village.settings.venues[2].workerIds = [];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(overview.getByText("Home · New Harbour", { exact: true })).toBeVisible();
-      await expect(overview.getByText("Work · New Harbour", { exact: true })).toBeVisible();
-      await expect(overview.getByText("Home · The Mill", { exact: true })).toHaveCount(0);
-      await expect(overview.getByText("Work · The Market", { exact: true })).toHaveCount(0);
+      await expect(overview.getByText("Home — New Harbour", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Works in Counter — New Harbour", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toHaveCount(0);
+      await expect(overview.getByText("Work — The Market", { exact: true })).toHaveCount(0);
       village.settings.venues[0].residentIds = ["mara"];
       village.settings.venues[1].residentIds = [];
       village.settings.venues[1].name = "The Harbour";
       village.settings.venues[2].workerIds = ["mara"];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     }
     const savedProfiles = structuredClone(relationships.profiles);
     relationships.profiles = [];
     relationships.starting.pending = true;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(overview.getByText("Profile information is still being prepared.")).toBeVisible();
-    await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     await expect(overview.getByText("No relationship shared yet.")).toHaveCount(0);
     relationships.profiles = savedProfiles;
     relationships.starting.pending = false;
@@ -1934,7 +1944,7 @@ await withBrowser(browser, async () => {
       await expect(profile.getByRole("button", { name: "Forget", exact: true })).toBeDisabled();
       await expect(profile.getByText("Forgotten", { exact: true }).first()).toBeVisible();
       await chooseSection("Overview");
-      await expect(profile.getByText("Home · The Mill", { exact: true })).toBeVisible();
+      await expect(profile.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
       await chooseSection("Memories");
       failMemories = true;
       await profile.getByRole("button", { name: "Refresh", exact: true }).click();

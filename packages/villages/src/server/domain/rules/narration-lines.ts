@@ -57,6 +57,7 @@ export function narrationLines(
           kind: "narration",
           speakerId: "__venue_scene__",
           content: row.text,
+          ...(row.contributorId && { contributorId: row.contributorId }),
           heardBy: [],
           staging: row.staging,
           ...(row.narratorOnly ? { narratorOnly: true as const } : {}),
@@ -83,17 +84,16 @@ export function narrationLines(
     !!nameFormat.writerBeats,
     nameFormat.proseSceneReply,
   );
+  for (const { npc, segment } of scene.pendingNpcAdmissions ?? []) {
+    const first = lines[segment];
+    if (first?.kind === "narration" && !first.narratorOnly && !first.performedBy && !first.contributorId)
+      first.contributorId = npc.id;
+  }
   if (nameFormat.plainWhisper) {
     const action = scene.contactGeneration.sceneAction;
     memoryRequire(action?.kind === "whisper", "Whisper needs its captured recipient");
     for (const line of lines) {
-      if (
-        line.kind === "narration" &&
-        line.performedBy === "player" &&
-        !action.proposal &&
-        !/["“”\r\n\u2028\u2029]/u.test(line.content)
-      )
-        continue;
+      // Audience belongs to the submitted turn. A model-authored action label cannot widen it.
       memoryRequire(
         (line.kind === "narration" || line.speakerId === action.actorId) &&
           line.heardBy.includes(action.actorId) &&
@@ -146,7 +146,7 @@ export function narrationLines(
     version: 5,
     participants: cast,
     lines: lines.map((line, index) => {
-      const person = cast.find((person) => person.characterId === line.speakerId);
+      const person = cast.find((person) => person.characterId === (line.contributorId ?? line.speakerId));
       memoryRequire(line.kind === "narration" || person, "narration speaker has no captured identity");
       const row = reply.segments[index];
       const paragraphStarts = row.paragraphStarts?.filter((start) => start > 0 && start < line.content.length);
@@ -224,6 +224,7 @@ export function narrationLines(
           (met && npc ? (met.has(line.speakerId) ? npc.name : unfamiliarNpcLabel(npc)) : undefined) ??
           publicNames.get(line.speakerId) ??
           (npc && npc.label === npc.name ? npc.label : undefined) ??
+          (line.contributorId && met?.has(line.contributorId) ? npcIdentity?.(line.contributorId)?.name : undefined) ??
           person?.name ??
           "Narration",
         at,

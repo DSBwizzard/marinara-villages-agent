@@ -480,7 +480,6 @@ export function* sceneWriterParts(
           (proposal ? readset.pendingProposals?.[Number(proposal[1]) - 1]?.actor : undefined);
         if (choice === "remember") owner = readset.requestedMemory?.recipientId;
         if (choice === "farewell" && readset.visitorIntroductionFarewell === 2) owner = PROFESSOR_MARI_ID;
-        if (choice === "bedroom" && readset.bedroomChoices?.length === 1) owner = readset.bedroomChoices[0]!.actor;
         if (
           choice === "agenda" &&
           name === undefined &&
@@ -1003,7 +1002,7 @@ function writerPart(
       qualifier = choice;
       body = JSON.stringify({ ...terms, line: prose });
     } else if (
-      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|decline plan|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
+      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|decline plan|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
         choice,
       )
     ) {

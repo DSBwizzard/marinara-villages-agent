@@ -235,9 +235,6 @@ export function createResidentRoster({
           venue.occupancy.residentCharacterId = venue.residentIds[0] ?? null;
         }
         if (venue.destinations) delete venue.destinations[characterId];
-        if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
-        if (venue.destinations) delete venue.destinations[characterId];
-        if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
         venue.workerIds = venue.workerIds?.filter((id) => id !== characterId);
         if (venue.access) {
           venue.access.work = venue.access.work?.filter((row) => row.characterId !== characterId);

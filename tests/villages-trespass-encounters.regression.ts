@@ -916,7 +916,7 @@ for (const scenario of [
       assert(!host.scene().lines.at(-1)?.heardBy?.includes("mara"));
       if (scenario === "off") {
         for (const [index, answer] of [
-          "[action player]: You slip past the curtain.",
+          "Mara: She rolls over in her sleep.",
           "Mara: “Wait, who’s there?”",
           "[action player]: You raise an empty hand.",
         ].entries()) {

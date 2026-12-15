@@ -22,6 +22,7 @@ export function sceneTranscriptDependencies(value: unknown): string[] {
   );
   if (line.kind === "narration" && typeof line.performedBy === "string" && line.performedBy !== "player")
     ids.push(line.performedBy);
+  if (line.kind === "narration" && typeof line.contributorId === "string") ids.push(line.contributorId);
   for (const value of Array.isArray(line.staging) ? line.staging : []) {
     const cue = asRecord(value),
       look = asRecord(cue.look);
@@ -129,6 +130,12 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
                     ),
                   ],
                 }
+              : {}),
+            ...(row.kind === "narration" &&
+            !row.narratorOnly &&
+            typeof row.contributorId === "string" &&
+            participantIds.has(row.contributorId)
+              ? { contributorId: row.contributorId }
               : {}),
             ...(row.kind === "narration" &&
             typeof row.performedBy === "string" &&

@@ -1,6 +1,5 @@
 import { personalDecisions } from "./personal-decisions.js";
 import { personalTerms } from "../../../shared/contracts/relationships.js";
-import { bedroomChoices } from "./bedroom-knowledge.js";
 import { allowsProposalAnswer, currentSceneProposal } from "./scene-pending-proposals.js";
 import { encounterBeats, type VenueLine } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
@@ -288,40 +287,6 @@ export function acceptNarrationContinuity(
         usableIds: [],
         episode: undefined,
       };
-  }
-  const disclosures: NonNullable<AcceptedEpisode["bedroomDisclosures"]> = [];
-  for (const [index, part] of reply.segments.entries()) {
-    if (part.kind !== "dialogue" || !part.shareBedroom) continue;
-    const line = source.lines[index];
-    const captured = readset.bedroomChoices?.find((choice) => choice.actor === part.speakerId);
-    const [live] = bedroomChoices(state, [part.speakerId]);
-    if (
-      !live ||
-      !captured ||
-      memoryHash(live) !== memoryHash(captured) ||
-      !source.actors.some((actor) => actor.id === part.speakerId && actor.incarnation === captured.incarnation) ||
-      !line.heardBy.includes("player") ||
-      line.contactHidden ||
-      line.soundOnly?.player ||
-      line.kind === "side" ||
-      part.requires.length ||
-      (line.targetId && line.targetId !== "player")
-    )
-      return {
-        held: true as const,
-        rejected: [
-          { id: "bedroom-disclosure", reason: "The player must hear the resident disclose their current bedroom." },
-        ],
-        acceptedIds: [],
-        usableIds: [],
-        episode: undefined,
-      };
-    disclosures.push({
-      lineId: line.id,
-      venueId: live.venueId,
-      zoneId: live.zoneId,
-      ...(live.homeRevision ? { homeRevision: live.homeRevision } : {}),
-    });
   }
   const discussions: NonNullable<AcceptedEpisode["arrangementDiscussions"]> = [];
   const proposalAnswers = raw.proposalAnswers;
@@ -1622,7 +1587,6 @@ export function acceptNarrationContinuity(
       personal.proposal && {
         personalDecision: { actorId: personal.actorId, choice: personal.proposal, lineId: segments[0].id },
       }),
-    ...(disclosures.length ? { bedroomDisclosures: disclosures } : {}),
     ...(discussions.length ? { arrangementDiscussions: discussions } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((row) => row.id),
@@ -1665,7 +1629,13 @@ export function acceptNarrationContinuity(
     if (
       !visitor.firstMetAt &&
       source.actors.some((actor) => actor.id === visitor.characterId && actor.incarnation === visitor.incarnation) &&
-      episode.segments.some((line) => line.speakerId === visitor.characterId && line.heardBy?.includes("player"))
+      episode.segments.some(
+        (line) =>
+          (line.speakerId === visitor.characterId ||
+            (line.contributorId === visitor.characterId && line.heardBy?.includes(visitor.characterId))) &&
+          !line.contactHidden &&
+          line.heardBy?.includes("player"),
+      )
     )
       visitor.firstMetAt = readset.capturedAt;
   }

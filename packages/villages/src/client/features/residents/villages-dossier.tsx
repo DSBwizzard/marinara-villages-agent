@@ -289,7 +289,7 @@ export function VillagerDossier({
             <VenuePolaroid image={venue.image} name={venue.name} className={`${P}-dossier-polaroid`} />
             <div>
               <h3>{venue.name}</h3>
-              <p>{venue.connections.join(" · ")}</p>
+              <p>{venue.connections.join(", ")}</p>
               <button type="button" onClick={() => onVenue(venue.id)}>
                 View Venue
               </button>
@@ -488,7 +488,7 @@ export function VillagerDossier({
                                   {venues.flatMap((venue) =>
                                     venue.publicConnections.map((role) => (
                                       <li key={`${venue.id}:${role}`}>
-                                        {role} · {venue.name}
+                                        {role} — {venue.name}
                                       </li>
                                     )),
                                   )}

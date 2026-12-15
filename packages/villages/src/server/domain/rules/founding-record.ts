@@ -123,9 +123,6 @@ export function parsePlace(value: unknown): VillageVenue {
     }
   }
   for (const work of result.access?.work ?? []) validateVenueWork(result, work);
-  result.knownSleepDestinations = Object.fromEntries(
-    household.flatMap((id) => (result.destinations?.[id]?.sleep ? [[id, result.destinations[id].sleep!]] : [])),
-  );
   for (const zone of zones) zone.observed = captureZoneObservation(result, zone, zone.description);
   return result;
 }

@@ -251,9 +251,6 @@ function coerceVillager(
   const raw = asRecord(value);
   return {
     ...person,
-    ...(typeof raw.homeKnowledgeRevision === "string" && raw.homeKnowledgeRevision
-      ? { homeKnowledgeRevision: raw.homeKnowledgeRevision }
-      : {}),
     agendaGeneration: asString(raw.agendaGeneration),
     admission: readResidentAdmission(raw.admission) ?? { ...EMPTY_RESIDENT_ADMISSION },
     // Absent reads as null rather than as an empty agenda, and the difference
@@ -612,11 +609,6 @@ function coerceVenue(value: unknown): VillageVenue | null {
     return null;
   }
   const venue: VillageVenue = {
-    knownSleepDestinations: Object.fromEntries(
-      Object.entries(asRecord(raw.knownSleepDestinations)).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string" && !!entry[1],
-      ),
-    ),
     access: readVenueAccess(raw.access),
     venueType: boundText(raw.venueType, 100),
     destinations: Object.fromEntries(

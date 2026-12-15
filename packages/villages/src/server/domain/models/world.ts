@@ -97,7 +97,6 @@ export type VisitorTrip = {
 
 export type VillageVillager = VillageCardCharacter & {
   /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
-  homeKnowledgeRevision?: string;
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
   agendaGeneration?: string;
   /**
@@ -319,7 +318,6 @@ export type VillageVenue = {
   access?: import("../../../shared/helpers/venue-access.js").VenueAccessState;
   accessView?: import("../../../shared/helpers/venue-access.js").VenueAccessView;
   destinations?: Record<string, { home?: string; sleep?: string; work?: string }>;
-  knownSleepDestinations?: Record<string, string>;
   /** Explicit layouts never synthesize absent interiors. */
   layoutVersion?: 1;
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };

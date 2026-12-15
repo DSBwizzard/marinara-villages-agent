@@ -14,6 +14,7 @@ export type ScenePassage = {
   /** Only new requests reserve a complete caption line for public words. */
   publicLines?: true;
   meetLocal?: true;
+  privateReply?: true;
   contributions?: { words: number; attempt: boolean; linked?: true };
 };
 
@@ -157,11 +158,21 @@ export function readScenePassage(
     kind: "dialogue" | "narration";
     text: string;
     speakerId?: string;
+    contributorId?: string;
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
   }[] = [];
   for (const [index, paragraph] of paragraphs.entries()) {
+    // Earlier writers appended a separate player report after the character's answer.
+    // It has no place in a private response. Never infer a recap from the prose itself.
+    if (
+      scope.privateReply &&
+      index === paragraphs.length - 1 &&
+      segments.some((s) => s.speakerId || s.contributorId) &&
+      /^\[action[ \t]+player\]:/u.test(paragraph)
+    )
+      continue;
     const impression = paragraph.startsWith("[impression]:");
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
     // The performer caused the reaction. The listener owns it. Bind the two at
@@ -224,6 +235,7 @@ export function readScenePassage(
     const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
     // Keep wrapped narration together. A newline alone must not use another saved line.
     let local: string[] = [];
+    let contributorId: string | undefined;
     for (const line of lines) {
       const caption =
         canSpeak &&
@@ -239,7 +251,22 @@ export function readScenePassage(
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
         words.replace(/(\*{1,2})[\p{L}\p{M}\p{N}’'-]+\1/gu, "").includes("*")
       ) {
-        local.push(line);
+        // A heading identifies a contribution, never the speaker of every quotation in it.
+        const heading =
+          scope.kind === "room" && canSpeak && scope.publicLines && /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim());
+        const author = heading && passageSpeakerLabel(heading[1]) && resolveSpeaker?.(heading[1]);
+        if (heading && !flushLocal()) return limits;
+        if (author && scope.actors.includes(author)) contributorId = author;
+        else if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
+          contributorId = scope.actors[0];
+        local.push(
+          heading && author && scope.actors.includes(author)
+            ? line
+                .trim()
+                .slice(heading[1].length + 1)
+                .trimStart()
+            : line,
+        );
         continue;
       }
       if (!flushLocal() || segments.length >= MAX_NARRATION_SEGMENTS) return limits;
@@ -261,11 +288,13 @@ export function readScenePassage(
         segments.push({
           kind: "narration",
           text: words,
+          ...(contributorId && { contributorId }),
           ...(performer && !scope.privateGuidance && { actors: [performer] }),
           ...((impression || scope.privateGuidance) && { narratorOnly: true }),
         });
         remaining = remaining.slice(end).trimStart();
       }
+      contributorId = undefined;
       return true;
     }
   }

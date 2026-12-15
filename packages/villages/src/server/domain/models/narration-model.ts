@@ -47,7 +47,6 @@ export type NarrationReadset = {
   sceneResidentMovement?: true;
   sceneArrivals?: string[];
   sceneCrossings?: import("../rules/resident-movement.js").SceneCrossing[];
-  bedroomChoices?: ReturnType<typeof import("../rules/bedroom-knowledge.js").bedroomChoices>;
   sceneFollowing?: true | 2;
   outingVenues?: string[];
   automaticTrespass?: true | 2;

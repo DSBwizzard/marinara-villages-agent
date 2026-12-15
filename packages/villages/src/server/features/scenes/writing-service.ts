@@ -83,7 +83,6 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
-import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
 import { captureScenePassage, passageSpeakerLabel } from "../../domain/rules/scene-passage.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
@@ -585,9 +584,7 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           writerSubmission.some((part) => part.kind === "speech" || part.kind === "attempt") &&
           !passage.privateGuidance;
-        const captions =
-          !passage.privateGuidance &&
-          (!!scene.unawareOccupants?.length || people.some((person) => person.characterId.startsWith(NPC_PREFIX)));
+        const captions = !passage.privateGuidance;
         const labels: string[] = [];
         if (captions && !remote) {
           const roles = passageLabels(selectedContext);
@@ -609,7 +606,7 @@ export function createSceneWriting({
             ? [
                 "These occupants have not noticed the intrusion: " +
                   JSON.stringify(scene.unawareOccupants) +
-                  ". They can remain unaware. Show any discovery in their own words or a visible response marked [action ID]: with the actor ID. No retroactive knowledge.",
+                  ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
             : []),
           ...(people.length > 1
@@ -624,11 +621,11 @@ export function createSceneWriting({
           : solo
             ? "Write in paragraphs. Use private thoughts only to guide this reply."
             : labels.length
-              ? "Write a local scene. Start every public line with the speaker's label and put only their audible words in quotes. Keep gestures outside the labels. Omit private speech and thoughts."
+              ? "Write the public scene directly in natural paragraphs. Start each character’s contribution with their name and a colon. Keep their dialogue and gestures together. Start a new line when the speaker changes. Leave scene narration unlabelled. Keep private thoughts private."
               : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
-          "Open with what an observer sees the player try and what actually happens, including who ends up holding what and where. It can fail. Keep concealed details private.";
+          "Continue from the attempt. Show its outcome once through what changes or how people react. It can fail. Answer what the player looks for when observable. Keep concealed details private.";
         const submissionText = remote
           ? player.name +
             " calls to " +
@@ -652,11 +649,7 @@ export function createSceneWriting({
         const recall =
           !remote && !solo
             ? "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. An offer, an agreement and an action are different. Only a completed handoff changes possession. Follow the latest witnessed change across visits. A report is not firsthand knowledge. Leave gaps open." +
-              (labels.length
-                ? "\nUse these public speech labels. Repeat the label after each gesture.\n" +
-                  labels.join("\n\n") +
-                  "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
-                : "")
+              (labels.length ? "\nUse these names for the people here.\n" + labels.join("\n") : "")
             : "";
         const reminder = reaction
           ? recall +
@@ -710,19 +703,9 @@ export function createSceneWriting({
             ...(passage.meetLocal
               ? [
                   {
-                    text: "Only if Do actually meets a supporting local, begin their first visible paragraph with [meet Name | public role]. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
+                    text: "Only if Do actually meets a supporting local, start their first contribution with [meet Name | public role]. Include their greeting or reaction there. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
                   },
                 ]
-              : []),
-            ...(remote
-              ? bedroomChoices(authority, passage.actors).map((home) => ({
-                  text:
-                    "The resident may choose to tell the player where they sleep: " +
-                    home.zoneName +
-                    " at " +
-                    home.venueName +
-                    ". Permission is a separate decision.",
-                }))
               : []),
             ...people.flatMap((person) =>
               village.visitors?.some((v) => v.characterId === person.characterId)
@@ -1684,16 +1667,8 @@ export function createSceneWriting({
           direction: blocksFor(compactDirection),
           identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
-            ...(inputComposition !== undefined
-              ? [
-                  'Write each private spoken line as Name: "their own words" on its own line. Use the supplied speaker name. Put gestures in separate paragraphs. Never repeat private guidance as spoken words.',
-                  ...(submission?.some((p) => p.kind === "attempt") && !proposal
-                    ? [
-                        "Describe the observable result of the player’s Do in a separate paragraph beginning [action player]:. No thoughts or whispered information in that public action.",
-                      ]
-                    : []),
-                ]
-              : []),
+            "The player whispers only to this person. The whole exchange, including Do, is private. Continue from the player's words and actions. Show the outcome once through the response. Never replay the player’s contribution or change how loudly they spoke.",
+            "Write their reply in natural paragraphs. Keep dialogue and gestures together. Start their contribution with their name and a colon. Leave narration unlabelled.",
             proposal
               ? "Private request: " +
                 personalTerms[proposal] +
@@ -1701,7 +1676,7 @@ export function createSceneWriting({
                 (proposal === "separate" || proposal === "stopSharing"
                   ? "The player ends the arrangement. Respond in your voice."
                   : "Only if you freely agree to the exact request, start with [agree]. Otherwise reply naturally without a tag. Feelings alone never decide consent.")
-              : "Whisper back in your own voice. Keep your words private. Preserve who said what and leave gaps open.",
+              : "Whisper back in your own voice. Preserve who said what and leave gaps open.",
             ...(!proposal && !context.protections.length && findCardCharacter(village, whisper.actorId)
               ? [
                   'Only for changed feelings toward the player, append one private line [memories]: {"owner":' +
@@ -1729,21 +1704,22 @@ export function createSceneWriting({
               ),
           ),
           metadata: [],
-          circumstances: blocksFor(
-            bedroomChoices(authority, [whisper.actorId]).map(
-              (home) =>
-                "Their own sleeping place is " +
-                home.zoneName +
-                " at " +
-                home.venueName +
-                ". They may disclose it in their private words. Permission is separate.",
-            ),
-          ),
+          circumstances: [],
         });
       const fitted = fitSceneWritingMessages(
         model,
         openingBlocks ?? focusedBlocks ?? conversationBlocks ?? whisperBlocks ?? blocks,
-        focused && inputComposition === undefined ? input : submission ? JSON.stringify(submission) : writerInput,
+        focused && inputComposition === undefined
+          ? input
+          : submission
+            ? JSON.stringify(
+                whisper
+                  ? submission.map((part) =>
+                      part.kind === "speech" ? { ...part, kind: "whisper", to: whisper.actorId } : part,
+                    )
+                  : submission,
+              )
+            : writerInput,
         Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, spontaneousOpening ? 1024 : VENUE_REPLY_MAX_TOKENS),
         focused
           ? [

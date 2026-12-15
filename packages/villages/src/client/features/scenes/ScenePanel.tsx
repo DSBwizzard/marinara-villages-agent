@@ -1772,7 +1772,7 @@ export function RoomPanel({
                       (whisperName ?? "recipient")
                     : "Whisper recipient unavailable"}
                 </strong>{" "}
-                {spoken.length ? "Actions can be seen." : "Quote your words in Say."}{" "}
+                {"Say and Do stay private."} {!spoken.length && "Quote your words in Say."}{" "}
                 <button
                   type="button"
                   aria-label="Stop whispering"

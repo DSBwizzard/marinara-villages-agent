@@ -128,6 +128,23 @@ export function actorEpisodeViews(
   const blocked = blockedUnits(continuity, holder, episodeSourceGraph(history.records, holder));
   return history.records.map((episode) => ({ episode, view: projectActorEpisode(episode, holder, blocked) }));
 }
+// Previously an appended player report could be recorded as public even during a
+// Whisper. Keep the original transcript, but never recall that copy as evidence.
+export function obsoleteWhisperReport(episode: AcceptedEpisode, line: AcceptedEpisode["segments"][number]) {
+  return (
+    line.kind === "narration" &&
+    line.performedBy === "player" &&
+    line.delivery !== "whisper" &&
+    ((episode.segments.length > 1 &&
+      episode.segments.every(
+        (other) =>
+          other.id === line.id ||
+          other.delivery === "whisper" ||
+          (other.kind === "whisper" && other.targetId === "player"),
+      )) ||
+      episode.grounding.some((source) => privateListener(episode, source)))
+  );
+}
 function projectActorEpisode(
   episode: AcceptedEpisode,
   holder: Extract<ContinuityHolder, { kind: "actor" }>,
@@ -151,7 +168,7 @@ function projectActorEpisode(
       : [];
   });
   const segments = episode.segments.flatMap((line) => {
-    if (line.narratorOnly) return [];
+    if (line.narratorOnly || obsoleteWhisperReport(episode, line)) return [];
     const withheld = protectedUnit(episode, line.id, blocked);
     if (line.kind === "narration" || withheld) {
       const sources = episode.grounding.filter(
@@ -300,7 +317,7 @@ export function recallEpisodeMail(
 }
 // Early portrait exchanges could consist solely of a visible nod. Protect
 // a reply-only, one-recipient input independently of how the GM answered.
-function privateListener(episode: AcceptedEpisode, source: AcceptedEpisode["grounding"][number]) {
+export function privateListener(episode: AcceptedEpisode, source: AcceptedEpisode["grounding"][number]) {
   if (source.unitId !== "input" || source.kind !== "speech" || source.actorId !== "player") return;
   const id = source.perceptions.length === 1 ? source.perceptions[0].actorId : undefined;
   if (!id || id === "player") return;
@@ -394,7 +411,8 @@ function projectGmEpisode(
     ...(letters.length ? { letters } : {}),
     segments: episode.segments.flatMap((line) => {
       // An impression remains in playback. Only independently sourced character knowledge carries forward.
-      if (line.narratorOnly || (privateLine(line) && !sharedByHolders(line))) return [];
+      if (line.narratorOnly || obsoleteWhisperReport(episode, line) || (privateLine(line) && !sharedByHolders(line)))
+        return [];
       if (protectedUnit(episode, line.id, roomProtection) || protectedUnit(episode, line.id, generationProtection))
         return [];
       const perceived = views.flatMap((row) =>

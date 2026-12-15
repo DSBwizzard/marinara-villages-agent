@@ -33,15 +33,29 @@ export function npcEncounterIndex(
       }
     }
     for (const { line: raw, positions } of positionedEpisodeLines(episode)) {
+      const id = raw.contributorId ?? raw.speakerId;
       if (
-        raw.speakerId.startsWith("npc:") &&
-        !raw.contactHidden &&
-        positions.has(raw.speakerId) &&
-        positions.get(raw.speakerId) === positions.get("player") &&
-        view.segments.some((line) => line.id === raw.id && line.speakerId === raw.speakerId && line.channel === "words")
-      ) {
-        met.add(raw.speakerId);
-        onMeeting?.(raw.speakerId, episode.sceneId, raw.id);
+        !id.startsWith("npc:") ||
+        raw.contactHidden ||
+        !positions.has(id) ||
+        positions.get(id) !== positions.get("player")
+      )
+        continue;
+      const seen = view.segments.some(
+        (line) =>
+          line.id === raw.id &&
+          (raw.contributorId
+            ? line.channel === "sight" &&
+              line.text === raw.content &&
+              raw.heardBy.includes(id) &&
+              episode.actors.some(
+                (actor) => actor.id === id && actor.incarnation === continuityActor(state, id)?.incarnation,
+              )
+            : line.speakerId === id && line.channel === "words"),
+      );
+      if (seen) {
+        met.add(id);
+        onMeeting?.(id, episode.sceneId, raw.id);
       }
     }
     for (const id of met) {

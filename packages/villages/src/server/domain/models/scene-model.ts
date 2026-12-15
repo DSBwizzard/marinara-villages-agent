@@ -21,6 +21,8 @@ export type VenueLine = {
   heardBy: string[];
   /** Sole identified performer of a witnessed narration beat. */
   performedBy?: string;
+  /** Owner of a mixed passage. Never evidence for specific words or deeds. */
+  contributorId?: string;
   narratorOnly?: true;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
@@ -199,6 +201,8 @@ export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) 
 export type VenueReplyLine = {
   readingBeat?: string;
   performedBy?: string;
+  /** Owner of a mixed passage. Never evidence for specific words or deeds. */
+  contributorId?: string;
   narratorOnly?: true;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];
