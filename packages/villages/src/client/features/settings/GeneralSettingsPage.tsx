@@ -25,6 +25,27 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
     <section className={`${ELEMENT_TAG}-panel ${ELEMENT_TAG}-menu-content`} role="main">
       {category === "general" ? (
         <>
+          <details>
+            <summary>How Scenes work</summary>
+            <p>
+              In Say, put speech in double quotes. Words outside the quotes guide the GM privately. Use Do for visible
+              actions. You can combine both before you send.
+            </p>
+            <p>Choose a portrait to whisper. Only that person hears your words. Others can see what you do.</p>
+            <p>
+              Use portrait actions to arrange a time, move together, ask for access or change a relationship. Write your
+              own words in Say. Talk alone won’t change those records. Exclusivity is a promise. Either person can break
+              it.
+            </p>
+            <p>
+              People shows what you’ve learned. REPAIR gives you administrative access to private records and
+              corrections. Check Progress there if a task needs attention.
+            </p>
+            <p>
+              Sending a turn, generating images and requesting new background work can cost money through your
+              connections.
+            </p>
+          </details>
           <AgentConnectionsControls connections={connections} disabled={busy} />
           {snapshot?.isFounded ? <VillageWritingSettings writing={writing} /> : null}
 
@@ -56,7 +77,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                 <span>Spontaneous events</span>
               </label>
               <p id={`${ELEMENT_TAG}-spontaneous-events-cost`} className={`${ELEMENT_TAG}-empty`}>
-                A visit may use one GM call for an event at Entrance or after your first Move.
+                An arrival can use one GM call. Trespassing can prompt a separate response even with arrivals off.
               </p>
             </div>
           ) : null}

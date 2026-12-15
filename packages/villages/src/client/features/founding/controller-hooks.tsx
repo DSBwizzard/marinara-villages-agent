@@ -429,7 +429,8 @@ export function useFoundingSetupBlocker(ports: {
         return "Use at most four starting circumstances of 4000 characters each.";
       if (setupSetting.trim().length === 0) return "Describe the starting location.";
       if (!snapshot?.isFounded && setupMapBusy) return "Wait for the requested map artwork.";
-      if (!snapshot?.isFounded && !setupMapSrc) return "Generate or upload map artwork on Map before founding.";
+      if (!snapshot?.isFounded && !setupMapSrc)
+        return "Choose a free starter map, upload artwork or generate an image before founding.";
       if (
         !snapshot?.isFounded &&
         setupVenues.some((venue) => venue.presentation.x === null || venue.presentation.y === null)

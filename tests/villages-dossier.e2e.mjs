@@ -1347,7 +1347,7 @@ await withBrowser(browser, async () => {
       await expect(
         page
           .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-          .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+          .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
       ).toBeVisible();
       await expect(compare).toBeEnabled();
       const finishedAgenda = page.waitForResponse((response) => response.url().endsWith("/agendas/mara/regenerate"));
@@ -1855,8 +1855,8 @@ await withBrowser(browser, async () => {
     if (
       (await page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: /^(?:Leave )?Inspect$/, exact: true, includeHidden: true })
-        .getAttribute("aria-pressed")) === "false"
+        .getByRole("button", { name: /^(?:Leave )?REPAIR$/, exact: true, includeHidden: true })
+        .getAttribute("aria-pressed")) !== "true"
     )
       await clickCharacterTool(page, "Inspect");
     await chooseSection("Memories");
@@ -1963,7 +1963,7 @@ await withBrowser(browser, async () => {
     await expect(
       page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+        .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
     ).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByText(/PRIVATE/)).toHaveCount(0);
     await expect(page.getByText("No character summary recorded.", { exact: true })).toHaveCount(0);

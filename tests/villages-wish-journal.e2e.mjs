@@ -276,10 +276,8 @@ await withBrowser(browser, async () => {
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       "Profile fits the viewport",
     );
-    await profile.getByRole("button", { name: "Following", exact: true }).click();
-    await expect(profile.getByRole("button", { name: "Follow", exact: true })).toHaveAttribute("aria-pressed", "false");
-    assert.equal(wish.status, "open");
-    assert.equal(follows, 1);
+    await expect(profile.getByRole("button", { name: /^Follow(ing)?$/ })).toHaveCount(0);
+    assert.equal(follows, 0);
     await clickCharacterTool(page, "Inspect");
     await expect(profile.getByText("PRIVATE SOCIAL DESIRE", { exact: true })).toBeVisible();
     assert.equal(privateReads, 1);
@@ -411,11 +409,11 @@ await withBrowser(browser, async () => {
     assert.equal(await reader.evaluate((node) => node.scrollTop), readingScroll);
 
     await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsaved Scene draft");
-    assert.equal(writes, 2, "The only writes are explicit following and Scene entry");
+    assert.equal(writes, 1, "Only Scene entry writes");
     assert.deepEqual(errors, []);
     await page.close();
   }
   console.log(
-    "Wish journal browser: mobile/desktop profiles, timestamped statements, following, deliberate inspection, privacy, and Wish notice navigation passed without generation requests.",
+    "Wish journal browser: mobile/desktop profiles, timestamped statements, deliberate inspection, privacy, and Wish notice navigation passed without generation requests.",
   );
 });

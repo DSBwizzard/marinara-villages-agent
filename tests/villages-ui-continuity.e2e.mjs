@@ -331,13 +331,13 @@ await withBrowser(browser, async () => {
     const followedRead = page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith("/relationships"),
     );
-    await page.getByRole("button", { name: "Follow", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Follow", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveCount(0);
     beforeFollow.gate.resolve();
     await (await followedRead).finished();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     hold = null;
-    await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveCount(0);
     await chooseSection("Overview");
     await chooseSection("Wishes");
     await expect(page.getByRole("button", { name: "← Wishes", exact: true })).toBeVisible();
@@ -425,7 +425,7 @@ await withBrowser(browser, async () => {
     await expect(
       page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+        .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
     ).toBeVisible();
     await expect(page.getByText("Private reason", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Saved memory")).toHaveCount(0);
