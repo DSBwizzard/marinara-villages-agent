@@ -246,7 +246,9 @@ function settleAwareness(scene: VenueScene, before: VenueScene, episode: Accepte
   ]);
   if (unaware.size) {
     const local = trespassEncounter(scene)?.witnesses ?? [];
-    const turn=scene.submissions.find(t=>t.submissionId===episode.submissionId);if(turn?.targetId && (turn.moveWithZoneId||turn.accessRequest||turn.plan||turn.sceneAction))unaware.delete(turn.targetId);
+    const turn = scene.submissions.find((t) => t.id === episode.submissionId);
+    if (turn?.targetId && (turn.moveWithZoneId || turn.accessRequest || turn.plan || turn.sceneAction))
+      unaware.delete(turn.targetId);
     for (const segment of episode.segments) {
       if (segment.performedBy) unaware.delete(segment.performedBy);
       if (segment.kind !== "narration") {

@@ -197,6 +197,8 @@ export function RoomPanel({
   draft,
   draftComposition,
   draftRecipient,
+  attachment,
+  setAttachment,
   onRecipient,
   recoveryDestination,
   contactRecovery,
@@ -253,6 +255,8 @@ export function RoomPanel({
   draft: string;
   draftComposition: SceneComposition;
   draftRecipient?: SceneAction;
+  attachment?: import("./turn-recovery.js").DraftRequest;
+  setAttachment: (value?: import("./turn-recovery.js").DraftRequest) => void;
   onRecipient?: (choice?: SceneAction) => void;
   recoveryDestination: string;
   contactRecovery: import("./useScenesState.js").ContactRecovery | null;
@@ -306,12 +310,6 @@ export function RoomPanel({
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [history, setHistory] = useState<{ limit?: ReturnType<typeof transcriptLimit> }>();
   const historyOpen = !!history;
-  const [attachment, setAttachment] = useState<{
-    scene: string;
-    zone?: string;
-    label: string;
-    terms: { moveWith: SceneMoveWith } | { plan: ScenePlan } | { access: SceneAccessRequest } | { action: SceneAction };
-  }>();
   const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" | "relationship" }>();
   const portraitActionsRef = useRef<HTMLDivElement>(null);
   const portraitTriggerRef = useRef<HTMLButtonElement | null>(null);

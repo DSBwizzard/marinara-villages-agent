@@ -17,6 +17,12 @@ import type { ScenesState } from "./useScenesState.js";
 
 type SceneAction = import("../../../shared/contracts/village.js").SceneAction;
 type ScenePlan = import("../../../shared/contracts/agenda.js").ScenePlan;
+export type DraftRequest = {
+  scene: string;
+  zone?: string;
+  label: string;
+  terms: { moveWith: SceneMoveWith } | { plan: ScenePlan } | { access: SceneAccessRequest } | { action: SceneAction };
+};
 type Pending = {
   sceneId: string;
   submissionId: string;
@@ -103,27 +109,72 @@ function readSession(key: string) {
 function readDraftComposition(text: string, value: unknown): SceneComposition | undefined {
   if (validSceneComposition(text, value) || validSceneSayLength(text, value)) return value;
 }
+export function recoverRequest(
+  scene: string,
+  zone: string | undefined,
+  { plan, accessRequest, moveWith, sceneAction }: Pick<Pending, "plan" | "moveWith" | "accessRequest" | "sceneAction">,
+): DraftRequest | undefined {
+  const clock = (n: number) => String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
+  if (plan)
+    return {
+      scene,
+      zone,
+      label: [
+        plan.actorId,
+        plan.activity,
+        plan.time.date,
+        clock(plan.time.startMinute) + "–" + clock(plan.time.endMinute),
+        plan.time.venueId,
+        plan.time.zoneId,
+      ]
+        .filter(Boolean)
+        .join(" — "),
+      terms: { plan },
+    };
+  if (moveWith)
+    return { scene, zone, label: "Move with " + moveWith.actorId + " to " + moveWith.zoneId, terms: { moveWith } };
+  if (accessRequest)
+    return {
+      scene,
+      zone,
+      label: [accessRequest.actorId, accessRequest.venueId, accessRequest.zoneId, accessRequest.duration].join(" — "),
+      terms: { access: accessRequest },
+    };
+  if (sceneAction?.kind === "availability")
+    return {
+      scene,
+      zone,
+      label: sceneAction.actorId + " — Availability on " + sceneAction.date,
+      terms: { action: sceneAction },
+    };
+}
 export function rememberSceneRecipient(
   world: string,
   sceneId: string,
   text: string,
   editVersion: number,
   recipient?: SceneAction,
+  attachment?: DraftRequest,
 ) {
   if (!world) return;
   const key = `villages:scene:${world}:${sceneId}`;
   const draft = readSceneDraft(key);
-  if (draft?.text === text) writeSession(key, JSON.stringify({ ...draft, editVersion, recipient }));
+  if (draft?.text === text) writeSession(key, JSON.stringify({ ...draft, editVersion, recipient, attachment }));
 }
 
-function readSceneDraft(
-  key: string,
-): { text: string; editVersion: number; composition?: SceneComposition; recipient?: SceneAction } | null {
+function readSceneDraft(key: string): {
+  text: string;
+  editVersion: number;
+  composition?: SceneComposition;
+  recipient?: SceneAction;
+  attachment?: DraftRequest;
+} | null {
   try {
     const saved = JSON.parse(readSession(key) ?? "null");
     if (typeof saved?.text !== "string" || !Number.isSafeInteger(saved.editVersion)) return null;
     return {
       text: saved.text,
+      attachment: saved.attachment?.terms && typeof saved.attachment.label === "string" ? saved.attachment : undefined,
       recipient:
         saved.recipient?.kind === "call" && typeof saved.recipient.zoneId === "string"
           ? { kind: "call", zoneId: saved.recipient.zoneId }
@@ -214,6 +265,9 @@ export function useTurnRecovery(ports: {
               text: draft.text,
               composition: draft.composition,
               recipient: pendingDraft ? pendingDraft.sceneAction : draft.recipient,
+              attachment:
+                draft.attachment ??
+                (pendingDraft ? recoverRequest(sceneId, latest.current.room?.zoneId, pendingDraft) : undefined),
             };
       setRoomDraft(
         !saved?.plan &&
@@ -252,6 +306,7 @@ export function useTurnRecovery(ports: {
           editVersion: editVersion?.current ?? 0,
           composition,
           recipient: composition === undefined ? undefined : parts?.recipient,
+          attachment: composition === undefined ? undefined : parts?.attachment,
         }),
       );
     }
@@ -310,14 +365,15 @@ export function useTurnRecovery(ports: {
       const token = pending;
       const finishDraft = (restore: boolean) => {
         if (
-          (pending.sceneAction?.kind === "whisper" && pending.composition === undefined) ||
-          pending.plan ||
-          pending.moveWith ||
-          pending.accessRequest ||
-          (pending.sceneAction &&
-            pending.sceneAction.kind !== "address" &&
-            pending.sceneAction.kind !== "call" &&
-            pending.sceneAction.kind !== "whisper")
+          (pending.composition === undefined &&
+            (pending.sceneAction?.kind === "whisper" ||
+              pending.plan ||
+              pending.accessRequest ||
+              pending.moveWith ||
+              pending.sceneAction?.kind === "availability")) ||
+          pending.sceneAction?.kind === "room" ||
+          pending.sceneAction?.kind === "approach" ||
+          pending.sceneAction?.kind === "offer"
         )
           return;
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)
@@ -332,6 +388,7 @@ export function useTurnRecovery(ports: {
                       text: pending.text,
                       composition: pending.composition,
                       recipient: pending.sceneAction,
+                      attachment: recoverRequest(pending.sceneId, latest.current.room?.zoneId, pending),
                     };
               return pending.text;
             }

@@ -163,6 +163,7 @@ export function createSceneProgress({
                 request &&
                 turn.mode === "chat" &&
                 turn.id !== "greeting" &&
+                !scene.unawareOccupants?.length &&
                 readset.continuityRevision === state.continuity.revision &&
                 readset.retryEpisodeRevision === state.episodes.revision
                   ? sceneRetryAuthority(state)

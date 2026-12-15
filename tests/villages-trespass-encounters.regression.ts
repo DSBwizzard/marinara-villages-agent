@@ -552,6 +552,7 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
     changed.trespassReaction?.witnesses.includes("c"),
     "The original response cannot cover an arrival after admission",
   );
+  assert.deepEqual(changed.trespassReaction?.witnesses, ["c"], "A new arrival does not reset existing witnesses");
   const later = structuredClone(changed);
   settleTrespassReaction(changed, first.id);
   assert.deepEqual(changed, later, "Replay of a resolved encounter cannot settle a different queue");

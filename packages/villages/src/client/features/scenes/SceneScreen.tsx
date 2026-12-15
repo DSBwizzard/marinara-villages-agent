@@ -98,6 +98,8 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
   };
   const composition = currentDraftComposition();
   const parts = roomDraftParts.current;
+  const [, refreshRequest] = useState(0);
+  const attachment = parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.attachment : undefined;
   const [privateMode, setPrivateMode] = useState<{
     sceneId: string;
     recipient?: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "whisper" }>;
@@ -213,11 +215,30 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           draft={roomDraft}
           draftComposition={composition}
           draftRecipient={recipient}
+          attachment={attachment}
+          setAttachment={(value) => {
+            if (!value && !attachment) return;
+            composerEditVersionRef.current++;
+            roomDraftParts.current = { sceneId: room.id, text: roomDraft, composition, recipient, attachment: value };
+            rememberSceneRecipient(
+              snapshot?.worldScope ?? "",
+              room.id,
+              roomDraft,
+              composerEditVersionRef.current,
+              recipient,
+              value,
+            );
+            refreshRequest((n) => n + 1);
+          }}
           onRecipient={(choice) => {
             composerEditVersionRef.current++;
             const current = roomDraftParts.current;
-            setPrivateMode({ sceneId: room.id, recipient: choice?.kind === "whisper" ? choice : undefined });
+            setPrivateMode({
+              sceneId: room.id,
+              recipient: choice?.kind === "whisper" ? { kind: "whisper", actorId: choice.actorId } : undefined,
+            });
             if (current?.sceneId === room.id && current.text === roomDraft) current.recipient = choice;
+            else roomDraftParts.current = { sceneId: room.id, text: roomDraft, composition, recipient: choice };
             rememberSceneRecipient(
               snapshot?.worldScope ?? "",
               room.id,
@@ -402,14 +423,13 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
               text: value,
               composition: next,
               recipient,
+              attachment,
             };
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
           onSend={async (addressedId) => {
-            const sent = await sendRoom(undefined, currentDraftComposition(), undefined, addressedId);
-            if (sent && addressedId?.kind === "whisper")
-              setPrivateMode({ sceneId: room.id, recipient: { kind: "whisper", actorId: addressedId.actorId } });
+            await sendRoom(undefined, currentDraftComposition(), undefined, addressedId);
           }}
           onSceneAction={(sceneAction, message) =>
             sendRoom(undefined, sceneAction.kind === "availability" ? currentDraftComposition() : undefined, {

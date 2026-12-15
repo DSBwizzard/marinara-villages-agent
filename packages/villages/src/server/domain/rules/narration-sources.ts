@@ -1,3 +1,4 @@
+import { addressedOccupant } from "./scene-trespass.js";
 import { sceneDraftSpeech, sceneInputComposition, type ScenePartEnd } from "../../../shared/helpers/scene-composer.js";
 import type {
   ContinuityClass,
@@ -684,6 +685,7 @@ export function narrationPositions(
 function noticedPlayer(context: NarrationSourceContext, id: string) {
   return (
     !context.scene.unawareOccupants?.includes(id) ||
+    addressedOccupant(context.scene) === id ||
     context.lines.some((line) => line.speakerId === id || line.performedBy === id || line.targetId === id)
   );
 }

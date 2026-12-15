@@ -1,3 +1,4 @@
+import { addressedOccupant } from "./scene-trespass.js";
 import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { NpcIdentity } from "../models/places.js";
 import type { NarrationReadset } from "../models/narration-model.js";
@@ -115,8 +116,8 @@ export function narrationLines(
     ...(scene.contactGeneration?.trespassReactionId ? (scene.trespassReaction?.witnesses ?? []) : []),
   ]);
   if (waiting.size) {
-    const request=scene.contactGeneration;const target=request.sceneAction;
-    const direct=request.accessRequest?.actorId??request.moveWith?.actorId??request.plan?.actorId??(target && "actorId" in target?target.actorId:undefined); if(direct)waiting.delete(direct);
+    const direct = addressedOccupant(scene);
+    if (direct) waiting.delete(direct);
     for (const line of lines) {
       if (line.kind !== "narration") {
         waiting.delete(line.speakerId);

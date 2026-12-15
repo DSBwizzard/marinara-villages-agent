@@ -192,8 +192,12 @@ export function queueTrespassReaction(scene: VenueScene) {
   else if (scene.unawareOccupants)
     scene.unawareOccupants = scene.unawareOccupants.filter((id) => encounter.witnesses.includes(id));
   if (scene.trespassReaction?.key !== encounter?.key) delete scene.trespassReaction;
-  if (!encounter || !encounterPairs(encounter).some((key) => !scene.trespassEncounterKeys?.includes(key))) return;
-  scene.trespassReaction = { ...encounter, id: "trespass-" + encounter.key };
+  if (!encounter) return;
+  const witnesses = encounter.witnesses.filter((witness) =>
+    encounterPairs({ ...encounter, witnesses: [witness] }).some((key) => !scene.trespassEncounterKeys?.includes(key)),
+  );
+  if (!witnesses.length) return;
+  scene.trespassReaction = { ...encounter, witnesses, id: "trespass-" + encounter.key };
 }
 
 /** A normal reply can already address the encounter, so it must not cause another automatic reply. */
@@ -206,6 +210,17 @@ export function settleTrespassReaction(scene: VenueScene, reactionId?: string) {
   ];
   if (seen.length) scene.trespassEncounterKeys = [...new Set([...(scene.trespassEncounterKeys ?? []), ...seen])];
   delete scene.trespassReaction;
+}
+
+export function addressedOccupant(scene: VenueScene) {
+  const request = scene.contactGeneration,
+    target = request?.sceneAction;
+  return (
+    request?.accessRequest?.actorId ??
+    request?.moveWith?.actorId ??
+    request?.plan?.actorId ??
+    (target && "actorId" in target ? target.actorId : undefined)
+  );
 }
 
 function encounterPairs(encounter: Omit<TrespassReaction, "id">) {

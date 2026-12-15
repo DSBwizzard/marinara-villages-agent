@@ -357,7 +357,8 @@ export function compactSceneExchange(
       },
     );
     const caption =
-      (perceivedBy.player?.channel === "words" || (segment.speakerId !== "player" && perceivedBy[segment.speakerId]?.channel==="words")) &&
+      (perceivedBy.player?.channel === "words" ||
+        (segment.speakerId !== "player" && perceivedBy[segment.speakerId]?.channel === "words")) &&
       line?.role === "assistant" &&
       line.kind !== "narration" &&
       !line.contactHidden &&

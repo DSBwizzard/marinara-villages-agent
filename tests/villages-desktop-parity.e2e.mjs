@@ -609,6 +609,7 @@ await withBrowser(browser, async () => {
       assert.equal(lastTurn.message, '"Could we walk by the mill?"');
       assert.equal(lastTurn.plan.activity, "Walk by the mill");
       assert.equal(lastTurn.plan.time.startMinute, 840);
+      await expect(reading).toContainText("First reply.");
       while (
         (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
         (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
