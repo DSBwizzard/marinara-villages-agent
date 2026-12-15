@@ -603,7 +603,10 @@ export const VILLAGES_FORGING_STYLES = `
 .villages-quick-map-panel .villages-quick-map { flex:1; min-height:10rem; height:auto; }
 .villages-quick-footer { display:flex; gap:.4rem; flex-wrap:wrap; padding-top:.5rem; border-top:1px solid var(--founding-line,#43547d); }
 .villages-forging-body[data-step="4"] { overflow:hidden; }
-.villages-founding-map-artwork { display:flex; flex-direction:column; min-height:0; }
+.villages-founding-map-artwork { display:flex; flex-direction:column; min-height:0; padding:.35rem .65rem; }
+.villages-forging-v2 .villages-starter-maps { flex:none; margin:0; border:0; padding:0; }
+.villages-starter-maps summary { color:var(--founding-foreground); font-weight:600; }
+.villages-founding-map-artwork .villages-quick-map-toolbar { gap:.25rem; }
 .villages-founding-map-artwork .villages-quick-map-toolbar { margin-bottom:.5rem; }
 .villages-founding-map-artwork .villages-quick-map-toolbar h2 { flex:0 0 100%; overflow-wrap:anywhere; }
 .villages-founding-places { display:flex; flex-direction:column; gap:.5rem; }

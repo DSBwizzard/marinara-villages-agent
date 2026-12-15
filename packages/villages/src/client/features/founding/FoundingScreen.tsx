@@ -988,7 +988,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           open={startersOpen}
           onToggle={(event) => setStartersOpen(event.currentTarget.open)}
         >
-          <summary>Choose a starter map (free)</summary>
+          <summary>Free starter maps</summary>
           <div
             style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(145px,100%),1fr))", gap: "8px" }}
           >
@@ -1002,6 +1002,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
                     const data = atob(simpleFoundingMap(i).split(",")[1]);
                     const bytes = Uint8Array.from(data, (ch) => ch.charCodeAt(0));
                     await pickSetupTownMap(new File([bytes], "map.png", { type: "image/png" }));
+                    setStartersOpen(false);
                   }}
                 >
                   <img

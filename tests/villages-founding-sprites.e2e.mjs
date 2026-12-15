@@ -248,9 +248,10 @@ await withBrowser(browser, async () => {
       if (!phone) {
         const panel = root.getByRole("region", { name: "Map artwork", exact: true });
         await expect(panel).toBeVisible();
-        await panel.getByText("Choose a starter map (free)").click();
+        await panel.getByText("Free starter maps").click();
         await expect(panel.locator("details img")).toHaveCount(6);
         await panel.getByRole("button", { name: "Coastal village" }).click();
+        await expect(panel.locator("details[open]")).toHaveCount(0);
         await expect(panel.getByRole("region", { name: "Map artwork preview" })).toBeVisible();
         await panel.screenshot({ path: ".build-tmp/founding-sprites/starters.png" });
       }
