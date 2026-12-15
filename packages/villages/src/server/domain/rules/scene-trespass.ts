@@ -128,6 +128,7 @@ const fields = z.object({
     )
     .max(64)
     .optional(),
+  unawareOccupants: ids.optional(),
   trespassEncounterKeys: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   trespassReaction: z
     .object({
@@ -178,13 +179,18 @@ export function trespassEncounter(scene: VenueScene): Omit<TrespassReaction, "id
     .map((row) => row.characterId)
     .sort();
   if (!witnesses.length) return;
-  const key = memoryHash([scene.zoneId, intruders, witnesses]);
+  const arrival = scene.navigationReceipts?.at(-1);
+  const prior = memoryHash([scene.zoneId, intruders, witnesses]);
+  const key = arrival && scene.trespassReaction?.key !== prior ? memoryHash([prior, arrival.id]) : prior;
   return { key, zoneId: scene.zoneId, intruders, witnesses };
 }
 
 /** Queuing is free. Only the deliberate reaction endpoint may purchase a turn. */
-export function queueTrespassReaction(scene: VenueScene, enabled: boolean) {
-  const encounter = enabled ? trespassEncounter(scene) : undefined;
+export function queueTrespassReaction(scene: VenueScene) {
+  const encounter = trespassEncounter(scene);
+  if (!encounter) delete scene.unawareOccupants;
+  else if (scene.unawareOccupants)
+    scene.unawareOccupants = scene.unawareOccupants.filter((id) => encounter.witnesses.includes(id));
   if (scene.trespassReaction?.key !== encounter?.key) delete scene.trespassReaction;
   if (!encounter || !encounterPairs(encounter).some((key) => !scene.trespassEncounterKeys?.includes(key))) return;
   scene.trespassReaction = { ...encounter, id: "trespass-" + encounter.key };

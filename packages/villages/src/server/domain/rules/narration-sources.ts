@@ -681,12 +681,18 @@ export function narrationPositions(
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
 }
 
+function noticedPlayer(context: NarrationSourceContext, id: string) {
+  return (
+    !context.scene.unawareOccupants?.includes(id) ||
+    context.lines.some((line) => line.speakerId === id || line.performedBy === id || line.targetId === id)
+  );
+}
 function spokenListeners(context: NarrationSourceContext, moment: { index: number; side: "before" | "after" }) {
   const origin = position(context, "player", moment);
   const neighbors = contactNeighbors(context.venue, origin, context.scene);
   return context.actors.flatMap(({ id }) => {
     const zone = position(context, id, moment);
-    return hearsPlayerSpeech(context.scene, id, zone, origin, neighbors) ? [id] : [];
+    return noticedPlayer(context, id) && hearsPlayerSpeech(context.scene, id, zone, origin, neighbors) ? [id] : [];
   });
 }
 
@@ -866,6 +872,8 @@ export function bindNarrationSource(
           context.actors.some((actor) => actor.id === actorId) &&
             actorZone &&
             (words.includes(actorZone) || doorway) &&
+            (noticedPlayer(context, actorId) ||
+              (ground.kind === "spoken" && ground.delivery === "whisper" && ground.targetId === actorId)) &&
             !(
               ground.kind === "spoken" &&
               ground.delivery === "whisper" &&

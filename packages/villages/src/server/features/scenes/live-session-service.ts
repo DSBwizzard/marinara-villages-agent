@@ -458,10 +458,11 @@ export function createLiveScenes({
       throw conflict("Five residents occupy this Zone in the Scene. Choose another Zone.");
     const activeIds = people.map((person) => person.characterId);
     const projected = structuredClone(session);
-    queueTrespassReaction(projected, village.spontaneousEvents === true);
+    queueTrespassReaction(projected);
     if (
       session.zoneId === zoneId &&
       JSON.stringify(activeIds) === JSON.stringify(session.activeIds) &&
+      JSON.stringify(projected.unawareOccupants) === JSON.stringify(session.unawareOccupants) &&
       JSON.stringify(projected.trespassReaction) === JSON.stringify(session.trespassReaction) &&
       JSON.stringify(projected.trespassEncounterKeys) === JSON.stringify(session.trespassEncounterKeys)
     )
@@ -475,7 +476,7 @@ export function createLiveScenes({
       }
       if (activeIds.some((id) => !state.activeIds.includes(id))) state.recap = "";
       state.activeIds = activeIds;
-      queueTrespassReaction(state, village.spontaneousEvents === true);
+      queueTrespassReaction(state);
     });
   }
   async function settleEntryInvitation(admission: VenueScene): Promise<VenueScene> {

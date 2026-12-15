@@ -513,7 +513,6 @@ export function createSceneCommands({
     });
     if (!trespass && !decision.allowed) throw conflict(decision.explanation);
     let visitEvent: VenueScene["visitEvent"];
-    let reactionsEnabled = false;
     await mutateVillageState((state) => {
       const current = findLocation(state, venue.id);
       if (!current) throw conflict("That Zone is no longer available.");
@@ -521,7 +520,6 @@ export function createSceneCommands({
       if (JSON.stringify(liveParty) !== JSON.stringify(party))
         throw conflict("Your companions' route changed. Review Move again.");
       party = liveParty;
-      reactionsEnabled = state.spontaneousEvents === true;
       for (const member of party.moves)
         for (const permission of "permissionIds" in member
           ? member.permissionIds
@@ -562,7 +560,11 @@ export function createSceneCommands({
         claimVisitPermission(current, permission, session.id);
       }
       visitEvent =
-        session.visitEvent === "waiting" && state.spontaneousEvents && !session.submissions.length
+        !trespass &&
+        !party.moves.some((member) => member.trespass) &&
+        session.visitEvent === "waiting" &&
+        state.spontaneousEvents &&
+        !session.submissions.length
           ? people.some(
               ({ characterId }) =>
                 !party.moves.some(({ actorId }) => actorId === characterId) &&
@@ -660,7 +662,10 @@ export function createSceneCommands({
       });
       state.visitEvent = visitEvent;
       if (visitEvent === "opening") state.status = "opening";
-      queueTrespassReaction(state, reactionsEnabled);
+      // Only a new deliberate crossing opens a new risk of discovery.
+      delete state.trespassEncounterKeys;
+      delete state.unawareOccupants;
+      queueTrespassReaction(state);
       state.area = zoneArea(zone);
       state.privateOwnerId = zone.ownerId ?? "";
       state.lastActivityAt = at;
@@ -1487,8 +1492,7 @@ export function createSceneCommands({
       throw conflict("Use Retry or Conclude to resolve the saved reaction.");
     }
     if (!reaction || reaction.id !== reactionId) return { session: scene, recordEvents: [] };
-    const village = await readVillageStateWithoutPlaces();
-    if (!village.spontaneousEvents || trespassEncounter(scene)?.key !== reaction.key)
+    if (trespassEncounter(scene)?.key !== reaction.key)
       return {
         session: await changeSession(id, (saved) => {
           if (saved.trespassReaction?.id === reactionId) delete saved.trespassReaction;
@@ -1659,7 +1663,7 @@ export function createSceneCommands({
       admitted.contactGeneration!.instruction +=
         "\nAutomatic trespass encounter: " +
         JSON.stringify({ intruders: reaction.intruders, witnesses: reaction.witnesses }) +
-        '. Choose what this witness actually notices. Put choice:"encounter response" on their words or visible reaction. A witness dismissing or banning the player uses their access decision directly. If nobody reacts, use choice:"encounter quiet" on an ordinary visible setting detail. Warnings, reports and access decisions require their own evidence and authority.';
+        '. Decide whether anyone notices. They may be distracted or asleep. Silence is fine. Put choice:"encounter response" on their words or visible reaction. A witness dismissing or banning the player uses their access decision directly. If nobody notices, use choice:"encounter quiet" on a visible detail alone. Never require speech. Warnings, reports and access decisions require their own evidence and authority.';
     }
     if (input.mode === "contact" && input.contact && admitted.contactGeneration)
       admitted.contactGeneration.instruction =

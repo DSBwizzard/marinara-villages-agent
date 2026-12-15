@@ -541,13 +541,13 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
 {
   const f = nativeFixture();
   f.scene.trespass = { zoneId: "common", reason: "permission-required" };
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   const first = f.scene.trespassReaction!;
   assert.ok(first);
   const changed = structuredClone(f.scene);
   changed.accompanying = [{ characterId: "c", zoneId: "common" }];
   settleTrespassReaction(changed, first.id);
-  queueTrespassReaction(changed, true);
+  queueTrespassReaction(changed);
   assert(
     changed.trespassReaction?.witnesses.includes("c"),
     "The original response cannot cover an arrival after admission",
@@ -556,30 +556,30 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
   settleTrespassReaction(changed, first.id);
   assert.deepEqual(changed, later, "Replay of a resolved encounter cannot settle a different queue");
   assert.deepEqual(first.witnesses, ["a", "b"]);
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   assert.equal(f.scene.trespassReaction!.id, first.id);
   f.scene.accompanying = [{ characterId: "a", zoneId: "exterior" }];
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   assert.deepEqual(
     f.scene.trespassReaction!.witnesses,
     ["b"],
     "A pending encounter survives an unadmitted witness departure",
   );
   f.scene.accompanying = [];
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   f.scene.accompanying = [
     { characterId: "a", zoneId: "exterior" },
     { characterId: "b", zoneId: "exterior" },
   ];
   settleTrespassReaction(f.scene);
   f.scene.accompanying = [];
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   assert.equal(f.scene.trespassReaction, undefined);
   f.scene.accompanying = [{ characterId: "a", zoneId: "exterior" }];
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   assert.equal(f.scene.trespassReaction, undefined, "Departing witnesses do not create a new encounter");
   f.scene.accompanying = [{ characterId: "c", zoneId: "common" }];
-  queueTrespassReaction(f.scene, true);
+  queueTrespassReaction(f.scene);
   assert.notEqual(f.scene.trespassReaction!.id, first.id, "A newly present witness creates a new encounter");
   f.scene.operation = {
     id: f.scene.trespassReaction!.id,
@@ -592,8 +592,12 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
     undefined,
     "A failed purchase cannot automatically retry after refresh",
   );
-  queueTrespassReaction(f.scene, false);
-  assert.equal(f.scene.trespassReaction, undefined);
+  queueTrespassReaction(f.scene);
+  assert.equal(
+    publicSceneAuthority(f.scene).trespassReactionId,
+    undefined,
+    "Refreshing cannot retry an interrupted trespass",
+  );
 }
 
 for (const scenario of [
@@ -735,7 +739,7 @@ for (const scenario of [
         content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "The afternoon went quickly." }] }] }),
         finishReason: "stop",
       };
-    if (scenario === "quiet" || scenario.startsWith("recover-"))
+    if (["quiet", "setting-disabled", "off"].includes(scenario) || scenario.startsWith("recover-"))
       return {
         content: JSON.stringify({
           beats: [{ parts: [{ visible: "The wheel keeps turning behind the screen.", choice: "encounter quiet" }] }],
@@ -812,10 +816,8 @@ for (const scenario of [
     assert.equal(calls, 0, "Committing or reading navigation never purchases a reply");
     for (let i = 0; i < 2; i++) scene = (await request("/rooms/active")).json().session;
     assert.equal(calls, 0);
-    if (scenario === "off") {
-      assert.equal(scene.trespassReactionId, undefined);
-      continue;
-    }
+    if (scenario === "off")
+      assert(scene.trespassReactionId, "A deliberate trespass still checks for discovery with ambient events off");
     const reaction = scene.trespassReactionId;
     assert.ok(reaction);
     const repository = createVillageRepository(() => host.documents as never);
@@ -854,11 +856,7 @@ for (const scenario of [
       reactionId: reaction,
       expectedSceneRevision: scene.sceneRevision,
     });
-    assert.equal(
-      calls,
-      scenario === "setting-disabled" ? 0 : 1,
-      "Live spending preference is checked before provider dispatch",
-    );
+    assert.equal(calls, 1, "Ambient preference never cancels an occupied trespass");
     if (scenario.startsWith("recover-")) {
       assert.equal(faulted, true);
       scene = (await request("/rooms/active")).json().session;
@@ -908,11 +906,36 @@ for (const scenario of [
       const episode = saved.episodes.records.find((row) => row.submissionId === reaction)!;
       assert.equal(episode.sceneDelta?.trespassReactionId, reaction);
       assert(episode.segments.some((beat) => beat.performedBy === "mara" && beat.heardBy.includes("player")));
-    } else if (scenario === "quiet") {
+    } else if (["quiet", "setting-disabled", "off"].includes(scenario)) {
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(response.json().session.trespassReactionId, undefined);
       assert.equal(host.scene().submissions[0].acceptance.status, "applied");
       assert.equal(host.scene().lines.at(-1)!.content, "The wheel keeps turning behind the screen.");
+      assert(host.scene().unawareOccupants?.includes("mara"));
+      assert(!host.scene().lines.at(-1)?.heardBy?.includes("mara"));
+      if (scenario === "off") {
+        for (const [index, answer] of [
+          "[action player]: You slip past the curtain.",
+          "Mara: “Wait, who’s there?”",
+          "[action player]: You raise an empty hand.",
+        ].entries()) {
+          const current = (await request("/rooms/active")).json().session;
+          host.model.chatComplete = async (messages) => {
+            assert.equal(JSON.stringify(messages).includes("not noticed the intrusion"), index < 2);
+            return { content: answer, finishReason: "stop" };
+          };
+          const turn = await request("/rooms/turn", {
+            sessionId: scene.id,
+            expectedSceneRevision: current.sceneRevision,
+            mode: "chat",
+            submissionId: "quiet-do-" + index,
+            ...sceneChatDraft(["I slip past the curtain.", "I tap the table.", "I raise a hand."][index], "do"),
+          });
+          assert.equal(turn.statusCode, 200, turn.body.slice(0, 350));
+          assert.equal(!!host.scene().unawareOccupants?.includes("mara"), index === 0);
+          if (index !== 1) assert.equal(!!host.scene().lines.at(-1)?.heardBy?.includes("mara"), index === 2);
+        }
+      }
       const saved = await repository.readAuthority({ memories: true });
       assert.deepEqual(saved.venues[0].access!.bans, beforeReaction.venues[0].access!.bans);
       assert.deepEqual(
@@ -965,11 +988,7 @@ for (const scenario of [
         reactionId: reaction,
         expectedSceneRevision: scene.sceneRevision,
       });
-      assert.equal(
-        calls,
-        scenario === "setting-disabled" ? 0 : 1,
-        "Uncertainty requires explicit recovery, never automatic re-dispatch",
-      );
+      assert.equal(calls, 1, "Uncertainty requires explicit recovery, never automatic re-dispatch");
       response = await request("/rooms/end", {
         sessionId: scene.id,
         expectedSceneRevision: scene.sceneRevision,
@@ -977,11 +996,7 @@ for (const scenario of [
         retryOfAttemptId: scene.operation.attemptId,
       });
       assert.equal(response.statusCode, 200, response.body);
-      assert.equal(
-        calls,
-        scenario === "setting-disabled" ? 0 : 1,
-        "Conclude after a failed reaction adds no model call",
-      );
+      assert.equal(calls, 1, "Conclude after a failed reaction adds no model call");
     }
   } finally {
     await host.stop();

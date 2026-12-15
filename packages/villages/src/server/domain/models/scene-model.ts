@@ -148,6 +148,7 @@ export type VenueScene = {
   companyRefusals?: { actorId: string; incarnation: string; refusedAt: Record<string, number> }[];
   movementAgreements?: import("../rules/scene-trespass.js").MovementAgreement[];
   trespassEncounterKeys?: string[];
+  unawareOccupants?: string[];
   trespassReaction?: import("../rules/scene-trespass.js").TrespassReaction;
   accessPreviousZones?: Record<string, string>;
   pendingAccessClaim?: string;

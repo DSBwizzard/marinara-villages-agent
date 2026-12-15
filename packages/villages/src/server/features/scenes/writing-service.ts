@@ -522,11 +522,11 @@ export function createSceneWriting({
         scenePassage: passage && {
           ...passage,
           ...(publicLines && { publicLines: true }),
-          ...(reaction && {
+          ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
               words: writerSubmission!.filter((p) => p.kind === "speech").length,
               attempt: writerSubmission!.some((p) => p.kind === "attempt"),
-              linked: true as const,
+              ...(reaction && { linked: true as const }),
             },
           }),
         },
@@ -587,7 +587,9 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           writerSubmission.some((part) => part.kind === "speech" || part.kind === "attempt") &&
           !passage.privateGuidance;
-        const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
+        const captions =
+          !passage.privateGuidance &&
+          (!!scene.unawareOccupants?.length || people.some((person) => person.characterId.startsWith(NPC_PREFIX)));
         const labels: string[] = [];
         if (captions && !remote) {
           const roles = passageLabels(selectedContext);
@@ -605,6 +607,13 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : residentDirection,
+          ...(scene.unawareOccupants?.length
+            ? [
+                "These occupants have not noticed the intrusion: " +
+                  JSON.stringify(scene.unawareOccupants) +
+                  ". They can remain unaware. Show any discovery in their own words or a visible response marked [action ID]: with the actor ID. No retroactive knowledge.",
+              ]
+            : []),
           ...(people.length > 1
             ? [
                 "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
@@ -2378,7 +2387,7 @@ export function createSceneWriting({
                 checkSceneAudience(current, freshScene, request.readset, now);
               if (
                 (visitEvent || request.readset.automaticTrespass) &&
-                (!current.spontaneousEvents ||
+                ((visitEvent && !current.spontaneousEvents) ||
                   current.seed !== request.readset.source.seed ||
                   current.setupAt !== request.readset.setupAt)
               )

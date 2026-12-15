@@ -5,7 +5,7 @@ import { contactNeighbors, contactPosition, retainsCompanyRefusal } from "./venu
 import { movedAttentionContacts } from "./scene-attention.js";
 import { findLocation } from "./places.js";
 import { admitNpcParticipants } from "./npc-participation.js";
-import { settleTrespassReaction } from "./scene-trespass.js";
+import { settleTrespassReaction, trespassEncounter } from "./scene-trespass.js";
 import { positionedEpisodeLines } from "./episode-sources.js";
 import { hearingAudienceAt, lastAppliedEpisode, sceneActorPositions } from "./scene-record.js";
 
@@ -13,6 +13,7 @@ import { hearingAudienceAt, lastAppliedEpisode, sceneActorPositions } from "./sc
 export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpisode) {
   const delta = episode.sceneDelta;
   if (!delta) {
+    settleAwareness(scene, scene, episode);
     recordDoorwayAnswers(scene, episode);
     if (scene.trespassReaction) settleTrespassReaction(scene);
     return;
@@ -148,6 +149,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.endedAt = episode.acceptedAt;
     scene.endReason = "scene";
   }
+  settleAwareness(scene, before, episode);
   settleTrespassReaction(scene, delta.trespassReactionId);
 }
 
@@ -234,4 +236,26 @@ export function sceneCompany(scene: VenueScene, receipts: AcceptedEpisode["comma
     }
   }
   return { movementAgreements: agreements, companyRefusals: refusals.length ? refusals : undefined };
+}
+
+function settleAwareness(scene: VenueScene, before: VenueScene, episode: AcceptedEpisode) {
+  if (scene.id !== episode.sceneId || scene.villageSeed !== episode.seed) return;
+  const unaware = new Set([
+    ...(before.unawareOccupants ?? []),
+    ...(episode.sceneDelta?.trespassReactionId ? (before.trespassReaction?.witnesses ?? []) : []),
+  ]);
+  if (unaware.size) {
+    const local = trespassEncounter(scene)?.witnesses ?? [];
+    const turn=scene.submissions.find(t=>t.submissionId===episode.submissionId);if(turn?.targetId && (turn.moveWithZoneId||turn.accessRequest||turn.plan||turn.sceneAction))unaware.delete(turn.targetId);
+    for (const segment of episode.segments) {
+      if (segment.performedBy) unaware.delete(segment.performedBy);
+      if (segment.kind !== "narration") {
+        unaware.delete(segment.speakerId);
+        if (segment.targetId) unaware.delete(segment.targetId);
+      }
+    }
+    const remaining = local.filter((id) => unaware.has(id));
+    if (remaining.length) scene.unawareOccupants = remaining;
+    else delete scene.unawareOccupants;
+  }
 }

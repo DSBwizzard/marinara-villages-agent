@@ -109,6 +109,23 @@ export function narrationLines(
       delete line.soundOnly;
     }
   }
+  // A quiet entry grants no sight. Only an attributed reaction or direct speech establishes contact going forward.
+  const waiting = new Set([
+    ...(scene.unawareOccupants ?? []),
+    ...(scene.contactGeneration?.trespassReactionId ? (scene.trespassReaction?.witnesses ?? []) : []),
+  ]);
+  if (waiting.size) {
+    const request=scene.contactGeneration;const target=request.sceneAction;
+    const direct=request.accessRequest?.actorId??request.moveWith?.actorId??request.plan?.actorId??(target && "actorId" in target?target.actorId:undefined); if(direct)waiting.delete(direct);
+    for (const line of lines) {
+      if (line.kind !== "narration") {
+        waiting.delete(line.speakerId);
+        if (line.delivery === "whisper" && line.targetId) waiting.delete(line.targetId);
+      }
+      if (line.performedBy) waiting.delete(line.performedBy);
+      line.heardBy = line.heardBy.filter((id) => !waiting.has(id));
+    }
+  }
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
   const cast = [

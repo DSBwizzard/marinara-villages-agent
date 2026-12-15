@@ -173,6 +173,7 @@ function sourceScene(scene: VenueScene) {
     movementAgreements: scene.movementAgreements,
     companyRefusals: scene.companyRefusals,
     trespassEncounterKeys: scene.trespassEncounterKeys,
+    unawareOccupants: scene.unawareOccupants,
     trespassReaction: scene.trespassReaction,
   });
   snapshot.contactGeneration = scene.contactGeneration && structuredClone(scene.contactGeneration);

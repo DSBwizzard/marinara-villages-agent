@@ -330,7 +330,6 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                 ...person,
                 name: room.participants.find((p) => p.characterId === person.id)?.name ?? person.name,
               })),
-              automaticReactions: snapshot.settings.spontaneousEvents,
             }));
           })()}
           movementPositions={liveVenue?.zoneLayout}
