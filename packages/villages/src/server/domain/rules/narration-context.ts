@@ -220,7 +220,7 @@ export function narrationContinuityContext(
     );
   const arrivalLimit = 4;
   const shortlist =
-    passage || focusedActorId || (scene.status === "opening" && scene.visitEvent)
+    (passage && !passage.meetLocal) || focusedActorId || (scene.status === "opening" && scene.visitEvent)
       ? []
       : npcArrivals().slice(0, arrivalLimit);
   const metNpcs =
@@ -798,6 +798,7 @@ export function narrationContinuityContext(
   for (const { npc, met } of npcCandidates)
     parts.push({
       ...emptyPart(),
+      ...(passage?.meetLocal && { passageReference: true }),
       block: {
         text: JSON.stringify({
           localNpc: {

@@ -26,7 +26,7 @@ export function personalDecisions(world: VillageState, id: string) {
       );
       const choice = decision.choice;
       if (choice === "share" || choice === "stopSharing") sharing = !!visible && choice === "share";
-      else dating = visible && choice !== "separate" ? choice : undefined;
+      else dating = visible && choice !== "separate" ? (choice === "endExclusive" ? "date" : choice) : undefined;
       const category = choice === "share" || choice === "stopSharing" ? "agenda" : "relationship";
       if (visible) units.set(category, episodeUnit(episode, decision.lineId));
       else units.delete(category);
@@ -37,6 +37,7 @@ export function personalDecisions(world: VillageState, id: string) {
   if (residentRecord) {
     if (!dating) choices.push("date");
     if (dating === "date") choices.push("exclusive");
+    if (dating === "exclusive") choices.push("endExclusive");
     if (dating) choices.push("separate");
     if (sharing) choices.push("stopSharing");
     else if (residentRecord.agenda) choices.push("share");

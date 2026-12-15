@@ -198,13 +198,7 @@ await withBrowser(browser, async () => {
     await expect(venueActions).toBeFocused();
     assert.equal(lastContact, undefined);
     await venueActions.click();
-    await page.getByRole("menuitem", { name: "Approach someone" }).click();
-    const approach = page.getByRole("dialog", { name: "Approach someone" });
-    await expect(approach.getByRole("textbox", { name: "What do you try?" })).toBeVisible();
-    await approach.getByRole("button", { name: "Cancel" }).click();
-    await expect(venueActions).toBeFocused();
-    assert.equal(lastContact, undefined);
-    await venueActions.click();
+   await expect(page.getByRole("menuitem",{name:"Approach someone"})).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Start a spinoff", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(composer).toHaveText("Keep this draft");

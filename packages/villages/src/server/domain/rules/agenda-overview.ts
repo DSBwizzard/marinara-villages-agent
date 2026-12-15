@@ -775,7 +775,7 @@ export function sceneAgendaEvidence(
     memoryRequire(
       venue &&
         zone &&
-        time.endMinute - time.startMinute <= 180 &&
+        time.endMinute > time.startMinute &&
         readset.agendaVenues.some((venue) => {
           const index = venue.zones.indexOf(time.zoneId ?? "exterior");
           return (

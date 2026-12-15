@@ -7,7 +7,6 @@ export function SceneMoveWithForm({
   zones,
   disabled,
   onClose,
-  onDiscuss,
   onAsk,
 }: {
   name: string;
@@ -15,17 +14,15 @@ export function SceneMoveWithForm({
   zones: { id: string; label: string }[];
   disabled: boolean;
   onClose: () => void;
-  onDiscuss?: (message: string) => void;
   onAsk: (zoneId: string, message: string) => Promise<void>;
 }) {
   const [zoneId, setZoneId] = useState("");
-  const [message, setMessage] = useState("");
   const destination = useRef<HTMLSelectElement>(null);
   useEffect(() => destination.current?.focus({ preventScroll: true }), []);
   const title = access ? "Ask " + name + " for access" : "Move with " + name;
   const destinationName = zones.find(({ id }) => id === zoneId)?.label;
   const request = (access ? "Request entry during visitor hours" : "Move together now") + " — " + destinationName;
-  const ready = !disabled && !!destinationName && !message.trim();
+  const ready = !disabled && !!destinationName;
   return (
     <form
       autoComplete="off"
@@ -57,32 +54,13 @@ export function SceneMoveWithForm({
           ))}
         </select>
       </label>
-      <label>
-        Discuss in Say (optional)
-        <textarea
-          autoComplete="off"
-          value={message}
-          onChange={(event) => setMessage(event.target.value)}
-          maxLength={4000}
-          disabled={disabled}
-        />
-      </label>
       {zoneId && <p>{request}</p>}
-      {message.trim() && <p>Discuss these words in Say. Clear them to ask for the selected terms.</p>}
       <footer>
         <button type="button" onClick={onClose}>
           Cancel
         </button>
-        <button
-          type="button"
-          disabled={disabled || !message.trim() || !onDiscuss}
-          title={onDiscuss ? "Move these words to Say" : "Finish your current draft first"}
-          onClick={() => onDiscuss?.(message)}
-        >
-          Discuss instead
-        </button>
         <button type="submit" disabled={!ready}>
-          Ask {name}
+          Continue in Say
         </button>
       </footer>
     </form>

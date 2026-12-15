@@ -428,8 +428,11 @@ export function createSceneCommands({
     const escort = trespass ? session.accompanying : sceneMoveAccompanying(session, venue, zone, village);
     const plan = (state: VillageState, current: NonNullable<typeof venue>) => {
       if (follow) return followingMovementParty(state, current, session, zoneId, escort);
-      if (companions.length && session.submissions.at(-1)?.invitation && session.submissions.at(-1)?.moveWithZoneId) {
-        const offer = offeredSceneMove(state, session, villageNow().toISOString());
+      const invitation = companions.length
+        ? session.submissions.findLast((row) => !!row.moveWithZoneId)?.invitation
+        : undefined;
+      const offer = invitation && offeredSceneMove(state, session, villageNow().toISOString());
+      if (invitation && offer && companions.includes(offer.move.actorId)) {
         if (
           !offer ||
           trespass ||
@@ -441,7 +444,7 @@ export function createSceneCommands({
         const agreement = {
           ...offer.move,
           from: requireSceneZoneId(session),
-          incarnation: session.submissions.at(-1)!.invitation!.incarnation,
+          incarnation: invitation.incarnation,
         };
         return prepareMovementParty(
           state,

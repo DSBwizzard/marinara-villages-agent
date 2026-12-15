@@ -2,18 +2,20 @@ import type { MemoryListEntry, MemoryPerson } from "./village.js";
 
 export const WARMTH_THRESHOLDS = [25, 60, 85] as const;
 export const ROMANCE_THRESHOLDS = [4, 10, 16] as const;
-export const personalChoices = ["date", "exclusive", "separate", "share", "stopSharing"] as const;
+export const personalChoices = ["date", "exclusive", "endExclusive", "separate", "share", "stopSharing"] as const;
 export type PersonalChoice = (typeof personalChoices)[number];
 export const personalTerms: Record<PersonalChoice, string> = {
   date: "Ask to start dating",
   exclusive: "Ask to date exclusively",
-  separate: "End our dating relationship",
+  endExclusive: "Ask to end exclusivity",
+  separate: "Break up",
   share: "Ask to see their full Agenda",
   stopSharing: "Stop receiving their full Agenda",
 };
 export const personalOutcomes: Record<PersonalChoice, string> = {
   date: "Dating",
   exclusive: "Dating exclusively",
+  endExclusive: "Dating without exclusivity",
   separate: "Stopped dating",
   share: "Agenda shared",
   stopSharing: "Agenda sharing ended",

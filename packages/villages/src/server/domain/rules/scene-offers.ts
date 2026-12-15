@@ -148,10 +148,11 @@ export function sceneOfferReference(
   return { kind, id, person, venue: venue.id };
 }
 
-// An invitation lasts for this reply only. Recheck both the captured actor
-// and present authority. Ordinary Move and Follow never consume this choice.
-function lastInvitation(world: VillageState, scene: VenueScene) {
-  const turn = scene.submissions.at(-1);
+// A later conversation does not cancel an invitation. Movement or other
+// changes to the captured Scene invalidate it even if the party returns.
+function lastInvitation(world: VillageState, scene: VenueScene, kind: "move" | "access") {
+  const i = scene.submissions.findLastIndex((row) => (kind === "move" ? !!row.moveWithZoneId : !!row.accessRequest));
+  const turn = scene.submissions[i];
   if (
     !turn?.invitation ||
     turn.acceptance.status !== "applied" ||
@@ -159,7 +160,10 @@ function lastInvitation(world: VillageState, scene: VenueScene) {
     scene.status !== "active" ||
     scene.villageSeed !== world.seed ||
     scene.continuity?.setupAt !== world.setupAt ||
-    turn.invitation.revision !== scene.sceneRevision ||
+    turn.invitation.revision + scene.submissions.length - i - 1 !== scene.sceneRevision ||
+    scene.submissions
+      .slice(i + 1)
+      .some((row) => row.acceptance.status !== "applied" || row.zoneIdAtTurn !== scene.zoneId) ||
     !scene.activeIds.includes(turn.targetId) ||
     turn.zoneIdAtTurn !== scene.zoneId ||
     contactPosition(scene, turn.targetId) !== scene.zoneId ||
@@ -170,7 +174,7 @@ function lastInvitation(world: VillageState, scene: VenueScene) {
 }
 
 export function offeredSceneMove(world: VillageState, scene: VenueScene, at: string) {
-  const turn = lastInvitation(world, scene);
+  const turn = lastInvitation(world, scene, "move");
   const venue = turn?.moveWithZoneId && findLocation(world, scene.placeId);
   if (!venue || !turn?.moveWithZoneId) return;
   const move = { actorId: turn.targetId, zoneId: turn.moveWithZoneId };
@@ -186,7 +190,7 @@ export function offeredSceneMove(world: VillageState, scene: VenueScene, at: str
 }
 
 function offeredAccess(world: VillageState, scene: VenueScene, at: string) {
-  const turn = lastInvitation(world, scene);
+  const turn = lastInvitation(world, scene, "access");
   const request = turn?.accessRequest;
   if (!turn || !request || request.actorId !== turn.targetId) return;
   const venue = findLocation(world, request.venueId);

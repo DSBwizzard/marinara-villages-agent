@@ -13,6 +13,7 @@ export type ScenePassage = {
   privateGuidance?: true;
   /** Only new requests reserve a complete caption line for public words. */
   publicLines?: true;
+  meetLocal?: true;
   contributions?: { words: number; attempt: boolean; linked?: true };
 };
 
@@ -34,6 +35,7 @@ export function captureScenePassage(
     kind: "room",
     actors,
     ...(privateGuidance && { privateGuidance: true }),
+    ...(!privateGuidance && submission.some((row) => row.kind === "attempt") && { meetLocal: true as const }),
   };
 }
 

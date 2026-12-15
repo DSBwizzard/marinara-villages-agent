@@ -1,3 +1,5 @@
+import { RelationshipActions } from "./RelationshipActions.js";
+import { personalTerms } from "../../../shared/contracts/relationships.js";
 import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import {
@@ -304,7 +306,13 @@ export function RoomPanel({
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [history, setHistory] = useState<{ limit?: ReturnType<typeof transcriptLimit> }>();
   const historyOpen = !!history;
-  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" }>();
+  const [attachment, setAttachment] = useState<{
+    scene: string;
+    zone?: string;
+    label: string;
+    terms: { moveWith: SceneMoveWith } | { plan: ScenePlan } | { access: SceneAccessRequest } | { action: SceneAction };
+  }>();
+  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" | "relationship" }>();
   const portraitActionsRef = useRef<HTMLDivElement>(null);
   const portraitTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -329,7 +337,7 @@ export function RoomPanel({
     portraitTriggerRef.current?.focus({ preventScroll: true });
   }
   const [planActor, setPlanActor] = useState<{ id: string; name: string }>();
-  const [sceneActionDialog, setSceneActionDialog] = useState<"room" | "approach">();
+  const [sceneActionDialog, setSceneActionDialog] = useState<"room">();
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [noticeChips, setNoticeChips] = useState<HTMLDivElement | null>(null);
@@ -717,37 +725,45 @@ export function RoomPanel({
     !directions.some((d) => "zone:" + d.id === recipient);
   const whisper = draftRecipient?.kind === "whisper" ? draftRecipient : undefined;
   const whisperName = whisper && room.participants.find((person) => person.characterId === whisper.actorId)?.name;
-  const blockedRecipient = whisper
-    ? !room.whisperRecipientIds?.includes(whisper.actorId) || !spoken.length
-    : !!recipient && (!addressableDraft || missingRecipient);
+  const blockedRecipient =
+    attachment?.scene === room.id
+      ? attachment.zone !== room.zoneId || !spoken.length
+      : whisper
+        ? !room.whisperRecipientIds?.includes(whisper.actorId) || !spoken.length
+        : !!recipient && (!addressableDraft || missingRecipient);
   const selectRecipient = (id: string) =>
     !id
       ? undefined
       : id.startsWith("zone:")
         ? { kind: "call" as const, zoneId: id.slice(5) }
         : { kind: "address" as const, actorId: id };
-  function discussInstead(message: string) {
-    const words = message
-      .trim()
-      .split(/\r?\n/u)
-      .map((line) =>
-        !line.trim() || /^("[^"]+"|“[^”]+”)$/u.test(line.trim())
-          ? line
-          : !line.includes("”")
-            ? "“" + line + "”"
-            : !line.includes('"')
-              ? '"' + line + '"'
-              : line,
-      )
-      .join("\n");
-    if (draft || recipient || !words) return;
-    onDraft(words, words.length);
+  function attach(
+    label: string,
+    terms: { moveWith: SceneMoveWith } | { plan: ScenePlan } | { access: SceneAccessRequest } | { action: SceneAction },
+  ) {
+    setAttachment({ scene: room.id, zone: room.zoneId, label, terms });
     setPlanActor(undefined);
     closePortraitMenu();
   }
+  const requestDraft = attachment?.scene === room.id ? attachment : undefined;
   const submitComposer = () => {
     if (!canSend || !draft.trim() || blockedRecipient) return;
     setActionsView(null);
+    if (requestDraft) {
+      const t = requestDraft.terms;
+      const result =
+        "plan" in t
+          ? onPlan?.(t.plan, draft)
+          : "moveWith" in t
+            ? onMoveWith?.(t.moveWith, draft)
+            : "access" in t
+              ? onAskAccess?.(t.access, draft)
+              : onSceneAction?.(t.action, draft);
+      void result?.then((sent) => {
+        if (sent) setAttachment(undefined);
+      });
+      return;
+    }
     onSend(whisper ?? selectRecipient(recipient));
   };
 
@@ -1017,23 +1033,19 @@ export function RoomPanel({
               >
                 <SceneActionIcon name="venue" />
               </button>
-              {onSceneAction &&
-                !ended &&
-                !room.visitorIntroduction &&
-                (["room", "approach"] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    role="menuitem"
-                    disabled={!canSend}
-                    onClick={() => {
-                      setActionsView(null);
-                      setSceneActionDialog(kind);
-                    }}
-                  >
-                    {kind === "room" ? "Change this place" : "Approach someone"}
-                  </button>
-                ))}
+              {onSceneAction && !ended && !room.visitorIntroduction && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canSend}
+                  onClick={() => {
+                    setActionsView(null);
+                    setSceneActionDialog("room");
+                  }}
+                >
+                  Change this place
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -1093,7 +1105,6 @@ export function RoomPanel({
       )}
       {planActor && onPlan && (
         <ScenePlanning
-          onDiscuss={draft || recipient ? undefined : discussInstead}
           key={room.id + ":" + planActor.id}
           sceneId={room.id}
           actor={planActor}
@@ -1105,12 +1116,13 @@ export function RoomPanel({
           onAvailability={
             onSceneAction &&
             (async (date, message) => {
-              if (await onSceneAction({ kind: "availability", actorId: planActor.id, date }, message))
-                setPlanActor(undefined);
+              attach(planActor.name + " — " + message, {
+                action: { kind: "availability", actorId: planActor.id, date },
+              });
             })
           }
           onPlan={async (plan, message) => {
-            if (await onPlan(plan, message)) setPlanActor(undefined);
+            attach(planActor.name + " — " + message, { plan });
           }}
         />
       )}
@@ -1304,137 +1316,173 @@ export function RoomPanel({
                     className={`${ELEMENT_TAG}-avatar`}
                   />
                 )}
-                {(canMoveWith || canPlanWith || canAskAccess || canWhisper) && (
-                  <>
-                    <button
-                      type="button"
-                      className="villages-scene-portrait-trigger"
-                      aria-label={villager.name + " actions"}
-                      aria-expanded={!!openPortrait}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape" && openPortrait) closePortraitMenu();
-                      }}
-                      disabled={!canSend}
-                      onClick={(event) => {
-                        portraitTriggerRef.current = event.currentTarget;
-                        setPortraitMenu(openPortrait ? undefined : { actorId: villager.characterId });
-                      }}
-                    />
-                    {openPortrait && (
-                      <div
-                        ref={portraitActionsRef}
-                        className="villages-scene-portrait-actions"
-                        data-form={!!openPortrait.form}
-                        data-left={(mobile ? (mobileSlot?.x ?? 0.5) : (slot?.x ?? 0.5)) > 0.6}
+                {!requestDraft &&
+                  !whisper &&
+                  !recipient &&
+                  (canMoveWith || canPlanWith || canAskAccess || canWhisper) && (
+                    <>
+                      <button
+                        type="button"
+                        className="villages-scene-portrait-trigger"
+                        aria-label={villager.name + " actions"}
+                        aria-expanded={!!openPortrait}
                         onKeyDown={(event) => {
-                          if (event.key === "Escape") {
-                            event.stopPropagation();
-                            closePortraitMenu();
-                          }
+                          if (event.key === "Escape" && openPortrait) closePortraitMenu();
                         }}
-                      >
-                        {openPortrait.form === "access" && onAskAccess ? (
-                          <SceneMoveWithForm
-                            onDiscuss={draft || recipient ? undefined : discussInstead}
-                            name={villager.name}
-                            access={true}
-                            zones={accessDestinations.flatMap(({ venueId, zoneId, label, durations }) =>
-                              durations.map((duration) => ({
-                                id: JSON.stringify([venueId, zoneId, duration]),
-                                label:
-                                  label +
-                                  (duration === "visit"
-                                    ? venueId === room.placeId
-                                      ? " (this visit)"
-                                      : " (one visit)"
-                                    : " (standing permission)"),
-                              })),
-                            )}
-                            disabled={!canSend}
-                            onClose={closePortraitMenu}
-                            onAsk={async (key, message) => {
-                              const [venueId, zoneId, duration] = JSON.parse(key) as [
-                                string,
-                                string,
-                                SceneAccessRequest["duration"],
-                              ];
-                              if (
-                                await onAskAccess({ actorId: villager.characterId, venueId, zoneId, duration }, message)
-                              )
-                                setPortraitMenu(undefined);
-                            }}
-                          />
-                        ) : openPortrait.form === "move" && onMoveWith ? (
-                          <SceneMoveWithForm
-                            onDiscuss={draft || recipient ? undefined : discussInstead}
-                            name={villager.name}
-                            zones={moveWithZones}
-                            disabled={!canSend}
-                            onClose={closePortraitMenu}
-                            onAsk={async (zoneId, message) => {
-                              if (await onMoveWith({ actorId: villager.characterId, zoneId }, message))
-                                setPortraitMenu(undefined);
-                            }}
-                          />
-                        ) : (
-                          <>
-                            {canMoveWith && (
-                              <button
-                                type="button"
-                                className="villages-scene-portrait-move"
-                                aria-label={"Move with " + villager.name}
-                                title={"Move with " + villager.name}
-                                onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "move" })}
-                              >
-                                <SceneActionIcon name="move" />
-                              </button>
-                            )}
-                            {canPlanWith && (
-                              <button
-                                type="button"
-                                className="villages-scene-portrait-move"
-                                aria-label={"Plan a time with " + villager.name}
-                                title={"Plan a time with " + villager.name}
-                                onClick={() => {
-                                  setPortraitMenu(undefined);
-                                  setPlanActor({ id: villager.characterId, name: villager.name });
-                                }}
-                              >
-                                <SceneActionIcon name="proposals" />
-                              </button>
-                            )}
-                            {canWhisper && (
-                              <button
-                                type="button"
-                                className="villages-scene-portrait-move"
-                                aria-label={"Whisper to " + villager.name}
-                                title="Whisper"
-                                onClick={() => {
-                                  setAddress(undefined);
-                                  onRecipient?.({ kind: "whisper", actorId: villager.characterId });
-                                  closePortraitMenu();
-                                }}
-                              >
-                                <SceneActionIcon name="whisper" />
-                              </button>
-                            )}
-                            {canAskAccess && (
-                              <button
-                                type="button"
-                                className="villages-scene-portrait-move"
-                                aria-label={"Ask " + villager.name + " for access"}
-                                title="Ask for access"
-                                onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "access" })}
-                              >
-                                <SceneActionIcon name="access" />
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
+                        disabled={!canSend}
+                        onClick={(event) => {
+                          portraitTriggerRef.current = event.currentTarget;
+                          setPortraitMenu(openPortrait ? undefined : { actorId: villager.characterId });
+                        }}
+                      />
+                      {openPortrait && (
+                        <div
+                          ref={portraitActionsRef}
+                          className="villages-scene-portrait-actions"
+                          data-form={!!openPortrait.form}
+                          data-left={(mobile ? (mobileSlot?.x ?? 0.5) : (slot?.x ?? 0.5)) > 0.6}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.stopPropagation();
+                              closePortraitMenu();
+                            }
+                          }}
+                        >
+                          {openPortrait.form === "relationship" ? (
+                            <RelationshipActions
+                              actorId={villager.characterId}
+                              name={villager.name}
+                              disabled={!canSend}
+                              onClose={closePortraitMenu}
+                              onSend={(proposal) => {
+                                setAddress(undefined);
+                                onRecipient?.({ kind: "whisper", actorId: villager.characterId, proposal });
+                                closePortraitMenu();
+                              }}
+                            />
+                          ) : openPortrait.form === "access" && onAskAccess ? (
+                            <SceneMoveWithForm
+                              name={villager.name}
+                              access={true}
+                              zones={accessDestinations.flatMap(({ venueId, zoneId, label, durations }) =>
+                                durations.map((duration) => ({
+                                  id: JSON.stringify([venueId, zoneId, duration]),
+                                  label:
+                                    label +
+                                    (duration === "visit"
+                                      ? venueId === room.placeId
+                                        ? " (this visit)"
+                                        : " (one visit)"
+                                      : " (standing permission)"),
+                                })),
+                              )}
+                              disabled={!canSend}
+                              onClose={closePortraitMenu}
+                              onAsk={async (key, message) => {
+                                const [venueId, zoneId, duration] = JSON.parse(key) as [
+                                  string,
+                                  string,
+                                  SceneAccessRequest["duration"],
+                                ];
+                                attach(villager.name + " — " + message, {
+                                  access: { actorId: villager.characterId, venueId, zoneId, duration },
+                                });
+                              }}
+                            />
+                          ) : openPortrait.form === "move" && onMoveWith ? (
+                            <SceneMoveWithForm
+                              name={villager.name}
+                              zones={moveWithZones}
+                              disabled={!canSend}
+                              onClose={closePortraitMenu}
+                              onAsk={async (zoneId, message) => {
+                                attach(villager.name + " — " + message, {
+                                  moveWith: { actorId: villager.characterId, zoneId },
+                                });
+                              }}
+                            />
+                          ) : (
+                            <>
+                              {canMoveWith && (
+                                <button
+                                  type="button"
+                                  className="villages-scene-portrait-move"
+                                  aria-label={"Move with " + villager.name}
+                                  title={"Move with " + villager.name}
+                                  onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "move" })}
+                                >
+                                  <SceneActionIcon name="move" />
+                                </button>
+                              )}
+                              {canPlanWith && (
+                                <button
+                                  type="button"
+                                  className="villages-scene-portrait-move"
+                                  aria-label={"Plan a time with " + villager.name}
+                                  title={"Plan a time with " + villager.name}
+                                  onClick={() => {
+                                    setPortraitMenu(undefined);
+                                    setPlanActor({ id: villager.characterId, name: villager.name });
+                                  }}
+                                >
+                                  <SceneActionIcon name="proposals" />
+                                </button>
+                              )}
+                              {canWhisper && !npc && room.planningResidentIds?.includes(villager.characterId) && (
+                                <button
+                                  type="button"
+                                  className="villages-scene-portrait-move"
+                                  aria-label={"Relationship with " + villager.name}
+                                  title="Relationship"
+                                  onClick={() =>
+                                    setPortraitMenu({ actorId: villager.characterId, form: "relationship" })
+                                  }
+                                >
+                                  <svg
+                                    width="20"
+                                    height="20"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    aria-hidden="true"
+                                  >
+                                    <path d="M12 21 3 12C-2 5 7 0 12 6c5-6 14-1 9 6Z" />
+                                  </svg>
+                                </button>
+                              )}
+                              {canWhisper && (
+                                <button
+                                  type="button"
+                                  className="villages-scene-portrait-move"
+                                  aria-label={"Whisper to " + villager.name}
+                                  title="Whisper"
+                                  onClick={() => {
+                                    setAddress(undefined);
+                                    onRecipient?.({ kind: "whisper", actorId: villager.characterId });
+                                    closePortraitMenu();
+                                  }}
+                                >
+                                  <SceneActionIcon name="whisper" />
+                                </button>
+                              )}
+                              {canAskAccess && (
+                                <button
+                                  type="button"
+                                  className="villages-scene-portrait-move"
+                                  aria-label={"Ask " + villager.name + " for access"}
+                                  title="Ask for access"
+                                  onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "access" })}
+                                >
+                                  <SceneActionIcon name="access" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
                 <span aria-hidden="true" style={nameStyle(villager.characterId)}>
                   {villager.name}
                 </span>
@@ -1705,11 +1753,25 @@ export function RoomPanel({
                 </button>
               </div>
             ) : null}
+            {canCompose && requestDraft && (
+              <div role="status" className={ELEMENT_TAG + "-scene-request"}>
+                <strong>{requestDraft.label}</strong>{" "}
+                {attachment?.zone !== room.zoneId
+                  ? "Location changed. Remove request."
+                  : !spoken.length
+                    ? "Quote your words in Say."
+                    : ""}
+                <button type="button" aria-label="Remove request" onClick={() => setAttachment(undefined)}>
+                  ×
+                </button>
+              </div>
+            )}
             {canCompose && whisper && (
-              <div role="status" className={ELEMENT_TAG + "-scene-spoken-preview"}>
+              <div role="status" className={ELEMENT_TAG + "-scene-request"}>
                 <strong>
                   {room.whisperRecipientIds?.includes(whisper.actorId)
-                    ? "Whispering to " + (whisperName ?? "recipient")
+                    ? (whisper.proposal ? personalTerms[whisper.proposal] + " — " : "Whispering to ") +
+                      (whisperName ?? "recipient")
                     : "Whisper recipient unavailable"}
                 </strong>{" "}
                 {spoken.length ? "Actions can be seen." : "Quote your words in Say."}{" "}
@@ -1759,7 +1821,8 @@ export function RoomPanel({
                       </button>
                     ))}
                   </div>
-                  {!whisper &&
+                  {!requestDraft &&
+                  !whisper &&
                   (recipient || ((doorwayVoices.length > 0 || directions.length > 0) && addressableDraft)) ? (
                     <select
                       aria-label="Address your words"

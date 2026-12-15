@@ -468,7 +468,8 @@ export function acceptNarrationContinuity(
   const privateChoice = readset.source.scene.contactGeneration?.sceneAction;
   if (privateChoice?.kind === "whisper" && privateChoice.proposal)
     memoryRequire(
-      readset.source.input === personalTerms[privateChoice.proposal] &&
+      (sceneInputComposition(readset.source) !== undefined ||
+        readset.source.input === personalTerms[privateChoice.proposal]) &&
         personalDecisions(state, privateChoice.actorId).choices.includes(privateChoice.proposal),
       "the relationship choice changed before settlement",
     );

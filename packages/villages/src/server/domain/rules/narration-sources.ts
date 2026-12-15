@@ -715,12 +715,13 @@ function spokenReference(
 function submittedSceneSpeech(context: NarrationSourceContext) {
   const composition = sceneInputComposition(context);
   if (
-    context.scene.contactGeneration?.moveWith ||
-    context.scene.contactGeneration?.accessRequest ||
-    context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
-    context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
-    (context.scene.contactGeneration?.sceneAction?.kind === "whisper" && composition === undefined) ||
-    (context.scene.contactGeneration?.plan && composition === undefined)
+    composition === undefined &&
+    (context.scene.contactGeneration?.moveWith ||
+      context.scene.contactGeneration?.accessRequest ||
+      context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
+      context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
+      (context.scene.contactGeneration?.sceneAction?.kind === "whisper" && composition === undefined) ||
+      context.scene.contactGeneration?.plan)
   )
     return [{ text: context.input, start: 0, end: context.input.length }];
   return composition === undefined ? [] : sceneDraftSpeech(context.input, composition);

@@ -95,7 +95,9 @@ await runCase("scene-passage/reaction", async () => {
             targetId: "mara",
             expectedSceneRevision: demo.scene().sceneRevision,
             submissionId: id,
-            message: proposal ? personalTerms[proposal] : "Can you keep this between us?",
+            ...(proposal === "endExclusive"
+              ? sceneChatDraft('"Can we keep seeing each other without being exclusive?"')
+              : { message: proposal ? personalTerms[proposal] : "Can you keep this between us?" }),
             sceneAction: { kind: "whisper", actorId: "mara", proposal },
           },
         });
@@ -136,6 +138,12 @@ await runCase("scene-passage/reaction", async () => {
       } finally {
         await reopened.stop();
       }
+      assert((await profile(demo)).choices.includes("endExclusive"));
+      assert.equal(await decide("endExclusive", 'Mara: "I need time."', "wait"), undefined);
+      assert.equal((await profile(demo)).dating, "exclusive");
+      assert.equal(await decide("endExclusive", '[agree] Mara: "Yes, we can try that."', "open"), "endExclusive");
+      assert.equal((await profile(demo)).dating, "date");
+      assert(!(await profile(demo)).choices.includes("endExclusive"));
       assert.equal(await decide("separate", "“I understand.”", "ended"), "separate");
       assert((await profile(demo)).choices.includes("date"));
       const visibility = async (h: Host) => {
@@ -722,6 +730,23 @@ await runCase("scene-passage/shared-date", async () => {
   }
 });
 
+await runCase("scene-passage/meet-from-do", async () => {
+  const h = await packagedSceneServer({ rawCompletion: true });
+  try {
+    h.model.chatComplete = async (messages) => {
+      assert(messages.some((m) => m.content.includes("[meet ")));
+      return { content: "[meet Nola | Baker] The baker leans across the counter to greet you.", finishReason: "stop" };
+    };
+    const play = await send(h, "meet", "I introduce myself to the baker.", "do");
+    assert(!JSON.stringify(play.lines).includes("[meet "));
+    assert(
+      episode(h, "meet").e.commandReceipts.some((row) => row.admission),
+      "missing admission",
+    );
+  } finally {
+    await h.stop();
+  }
+});
 await runCase("scene-passage/composed-whisper", async () => {
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
@@ -993,11 +1018,13 @@ await runCase("scene-passage/shared-trip", async () => {
         mode: "chat",
         targetId: "mara",
         moveWithZoneId: destination,
-        message: "Shall we walk over together?",
+        ...sceneChatDraft('"Shall we walk over together?"'),
       },
     });
     assert.equal(changed.statusCode, 200, changed.body);
     assert.equal(changed.json().session.zoneId, s.zoneId);
+    h.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
+    const next = await send(h, "coat", "Just grabbing my coat.");
     const cold = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
     try {
       const offers = await cold.app.inject({ method: "GET", url: "/api/villages/rooms/" + s.id + "/offers" });
@@ -1010,7 +1037,7 @@ await runCase("scene-passage/shared-trip", async () => {
           operationId: "confirm-trip",
           zoneId: destination,
           companions: ["mara"],
-          expectedSceneRevision: changed.json().session.sceneRevision,
+          expectedSceneRevision: next.sceneRevision,
         },
       });
       assert.equal(move.statusCode, 200, move.body);

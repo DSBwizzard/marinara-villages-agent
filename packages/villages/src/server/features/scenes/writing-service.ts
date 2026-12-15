@@ -305,7 +305,10 @@ export function createSceneWriting({
     const whisper = sceneAction?.kind === "whisper" ? sceneAction : undefined;
     const proposal = whisper?.proposal;
     if (whisper && proposal) {
-      if (input !== personalTerms[proposal] || !personalDecisions(village, whisper.actorId).choices.includes(proposal))
+      if (
+        (inputComposition === undefined && input !== personalTerms[proposal]) ||
+        !personalDecisions(village, whisper.actorId).choices.includes(proposal)
+      )
         throw conflict("That relationship choice is unavailable. Reopen the Scene.", "SCENE_STALE");
     }
     if (
@@ -343,7 +346,7 @@ export function createSceneWriting({
     const submission =
       whisper && inputComposition === undefined
         ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
-        : conversationalAction || (focused && (moveWith || accessRequest || inputComposition === undefined))
+        : (conversationalAction || focused) && inputComposition === undefined
           ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
           : roomAction || sceneAction?.kind === "approach"
             ? [{ kind: "attempt" as const, text: input }]
@@ -363,8 +366,8 @@ export function createSceneWriting({
                       return initialListeners.length ? [{ ...piece, kind: "speech", source }] : [];
                     });
                 });
-    if (whisper && !spoken && inputComposition !== undefined)
-      throw badRequest("Quote the words you want to whisper in Say.");
+    if ((whisper || focused || availability) && !spoken && inputComposition !== undefined)
+      throw badRequest("Quote your words in Say for this request.");
     // Keep the original input in the evidence readset. Only the writer's view can select context.
     const passage =
       proseOrdinary && !scene.contactGeneration?.contactKind && submission
@@ -526,6 +529,7 @@ export function createSceneWriting({
         witnessedSceneNarration: true,
         orderedSceneBeats: 2,
         explicitNpcIntroduction: true,
+        ...(passage?.meetLocal && { localNpcBeats: true as const }),
         metNpcIds: selectedContext.metNpcIds,
         npcSpeakerNames,
         npcSpeakerLabels: passageLabels(selectedContext),
@@ -684,6 +688,13 @@ export function createSceneWriting({
           metadata: [],
           circumstances: [
             ...references.map(({ block }) => block),
+            ...(passage.meetLocal
+              ? [
+                  {
+                    text: "Only if Do actually meets a supporting local, begin their first visible paragraph with [meet Name | public role]. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
+                  },
+                ]
+              : []),
             ...(remote
               ? bedroomChoices(authority, passage.actors).map((home) => ({
                   text:
@@ -1621,6 +1632,11 @@ export function createSceneWriting({
           direction: blocksFor(compactDirection),
           identity: blocksFor([settingProfile, selectedProfile(focused.actorId)]),
           format: blocksFor([
+            ...(inputComposition !== undefined
+              ? [
+                  "The selected request fixes the exact terms. If the spoken words conflict with them, ask or decline. Never repeat private thoughts.",
+                ]
+              : []),
             focused.kind === "plan"
               ? "Answer the selected request on its exact terms. Give your response in character. Prior discussion makes no agreement."
               : "Your first line must be one of the two decision labels below, by itself. Then respond in character. Prior discussion makes no agreement.",
@@ -1749,7 +1765,9 @@ export function createSceneWriting({
                 ]
               : []),
             proposal
-              ? "This is a private decision with the player. " +
+              ? "Private request: " +
+                personalTerms[proposal] +
+                (proposal === "endExclusive" ? ". Remain together, without exclusivity. " : ". ") +
                 (proposal === "separate" || proposal === "stopSharing"
                   ? "The player ends the arrangement. Respond in your voice."
                   : "Only if you freely agree to the exact request, start with [agree]. Otherwise reply naturally without a tag. Feelings alone never decide consent.")
@@ -1795,7 +1813,7 @@ export function createSceneWriting({
       const fitted = fitSceneWritingMessages(
         model,
         openingBlocks ?? focusedBlocks ?? conversationBlocks ?? whisperBlocks ?? blocks,
-        focused ? input : submission ? JSON.stringify(submission) : writerInput,
+        focused && inputComposition === undefined ? input : submission ? JSON.stringify(submission) : writerInput,
         Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, spontaneousOpening ? 1024 : VENUE_REPLY_MAX_TOKENS),
         focused
           ? [
@@ -2009,13 +2027,10 @@ export function createSceneWriting({
         completionStage = "writing-completion:" + key;
       const savedRequest = venueSavedCheckpoint?.<Request>("writing-request:" + key);
       const { moveWith, plan, accessRequest: access } = scene.contactGeneration ?? {};
-      // Keep already admitted requests and completions intact. On a new invitation the
-      // selected terms are the one player event for context, evidence and playback.
-      if (!retry && (moveWith || plan || access)) {
+      // Older clients submitted a terms-only request. A composed invitation keeps its own text and speech boundaries.
+      if (!retry && inputComposition === undefined && (moveWith || plan || access)) {
         if (savedRequest) input = savedRequest.readset.source.input;
         else {
-          if (inputComposition !== undefined)
-            throw badRequest("Discuss your draft in Say or ask for the selected terms.");
           const venueId = plan?.time.venueId ?? access?.venueId ?? scene.placeId;
           const zoneId = plan?.time.zoneId ?? access?.zoneId ?? moveWith?.zoneId ?? "exterior";
           const place =

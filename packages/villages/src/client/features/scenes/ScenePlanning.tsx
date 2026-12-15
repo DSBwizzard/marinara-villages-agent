@@ -8,7 +8,6 @@ export function ScenePlanning({
   sceneId,
   actor,
   disabled,
-  onDiscuss,
   onPlan,
   onAvailability,
   onClose,
@@ -16,7 +15,6 @@ export function ScenePlanning({
   sceneId: string;
   actor: { id: string; name: string };
   disabled: boolean;
-  onDiscuss?: (message: string) => void;
   onPlan: (plan: ScenePlan, message: string) => void;
   onAvailability?: (date: string, message: string) => void;
   onClose: () => void;
@@ -25,10 +23,8 @@ export function ScenePlanning({
   const resident = actor.id;
   const [destination, setDestination] = useState("");
   const [date, setDate] = useState("");
-  const [weekDate, setWeekDate] = useState<string>();
   const [showWeek, setShowWeek] = useState(false);
   const [error, setError] = useState("");
-  const [discussion, setDiscussion] = useState("");
   const [inquiry, setInquiry] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -49,7 +45,7 @@ export function ScenePlanning({
     return () => controller.abort();
   }, [sceneId, resident]);
   const locations = options?.places.flatMap((venue) => venue.zones.map((zone) => ({ venue, zone }))) ?? [];
-  const place = locations[Number(destination)];
+  const place = destination ? locations[Number(destination)] : undefined;
   return (
     <ModalDialog
       title={"Plan a time with " + actor.name}
@@ -64,24 +60,18 @@ export function ScenePlanning({
           event.preventDefault();
           if (!options?.residents.some(({ id }) => id === resident) || disabled) return;
           const fields = new FormData(event.currentTarget);
-          const message = String(fields.get("message")).trim();
-          if (inquiry && !message) return;
-          if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "discuss") {
-            onDiscuss?.(message);
-            return;
-          }
           if (inquiry) {
-            onAvailability?.(date, message);
+            onAvailability?.(date, "Availability on " + date);
             return;
           }
-          if (!place || message) return;
+          if (!place) return;
           const start = String(fields.get("start")),
             end = String(fields.get("end"));
           const minute = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
           const startMinute = minute(start),
             endMinute = minute(end);
-          if (endMinute <= startMinute || endMinute - startMinute > 180) {
-            setError("Choose an end time within three hours after the start.");
+          if (endMinute <= startMinute) {
+            setError("Choose an end time after the start.");
             return;
           }
           const activity = String(fields.get("activity")).trim();
@@ -125,7 +115,8 @@ export function ScenePlanning({
                   </label>
                   <label>
                     Place
-                    <select value={destination || "0"} onChange={(e) => setDestination(e.target.value)}>
+                    <select required value={destination} onChange={(e) => setDestination(e.target.value)}>
+                      <option value="">Choose a place</option>
                       {locations.map(({ venue, zone }, i) => (
                         <option key={i} value={i}>
                           {venue.name} — {zone.name}
@@ -163,36 +154,12 @@ export function ScenePlanning({
                   </label>
                 </>
               )}
-              <label>
-                {inquiry ? "What do you say?" : "Discuss in Say (optional)"}
-                <textarea
-                  autoComplete="off"
-                  name="message"
-                  maxLength={4000}
-                  required={inquiry}
-                  value={discussion}
-                  onChange={(e) => setDiscussion(e.target.value)}
-                />
-              </label>
+
               <button type="button" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
                 Known Agenda
               </button>
-              {!inquiry && (
-                <button
-                  type="submit"
-                  value="discuss"
-                  formNoValidate
-                  disabled={disabled || !onDiscuss || !discussion.trim()}
-                  title={onDiscuss ? "Move these words to Say" : "Finish your current draft first"}
-                >
-                  Discuss instead
-                </button>
-              )}
-              {!inquiry && discussion.trim() && (
-                <p>Discuss these words in Say. Clear them to propose the selected terms.</p>
-              )}
-              <button type="submit" disabled={disabled || (!inquiry && !!discussion.trim())}>
-                {inquiry ? "Ask about availability" : "Propose time"}
+              <button type="submit" disabled={disabled}>
+                Continue in Say
               </button>
             </>
           ))}
@@ -204,8 +171,8 @@ export function ScenePlanning({
           inspect={false}
           refresh={sceneId}
           request={request}
-          date={weekDate}
-          onDate={setWeekDate}
+          date={date}
+          onDate={(value) => setDate(value ?? "")}
         />
       )}
     </ModalDialog>

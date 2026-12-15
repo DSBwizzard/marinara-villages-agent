@@ -412,12 +412,44 @@ export function decodeTaggedSceneReply(
       readset.npcCandidates,
       readset.npcSpeakerLabels,
     );
-    return readScenePassage(
-      content,
+    const meet =
+      readset.scenePassage.meetLocal &&
+      /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\][ \t]+([^\r\n]+)/u.exec(content);
+    const text = meet
+      ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
+      : content;
+    const answer = readScenePassage(
+      text,
       readset.scenePassage,
       (name) => directory.resolveAlias(name)?.id ?? directory.shortCaption(name),
       readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
     );
+    if (!meet || !answer.value || !readset.localNpcBeats) return answer;
+    const name = meet[1].trim(),
+      label = meet[2].trim();
+    const matches = readset.npcCandidates.filter(({ npc }) => npcNameKey(npc.name) === npcNameKey(name));
+    const visible = answer.value.segments.filter(
+      (line) => line.kind === "narration" && !line.narratorOnly && line.text === meet[3].trim(),
+    );
+    if (
+      !name ||
+      !label ||
+      visible.length !== 1 ||
+      matches.length > 1 ||
+      readset.source.scene.participants.some((person) => npcNameKey(person.name) === npcNameKey(name))
+    )
+      return answer;
+    const existing = matches[0];
+    const at = "segment-" + answer.value.segments.indexOf(visible[0]);
+    const arrival = {
+      id: "arrival-" + at,
+      type: "npc.admit",
+      at,
+      localKey: "new:local",
+      ...(existing ? { existingId: existing.npc.id, ...(existing.met && { returning: true }) } : { name, label }),
+      source: [{ segment: at, perceive: { kind: "seen", by: ["player"] } }],
+    };
+    return { ...answer, value: { ...answer.value, commands: [arrival] } };
   }
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;

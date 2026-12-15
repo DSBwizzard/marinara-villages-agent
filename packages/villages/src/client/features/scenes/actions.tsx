@@ -696,7 +696,10 @@ export function useSendRoom(ports: {
         at: new Date().toISOString(),
       };
       setRoomError("");
-      if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
+      if (
+        (!authored || composition !== undefined) &&
+        (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+      )
         setRoomDraft((current) => (current === roomDraft ? "" : current));
       setRoom({ ...room, lines: [...room.lines, mine] });
       roomCompletionRef.current = { roomId: room.id, submissionId };
@@ -814,7 +817,10 @@ export function useSendRoom(ports: {
               JSON.stringify(sceneSubmissionAction(operation, submissionId)) !== JSON.stringify(sceneAction) ||
               !sameSceneComposition(sceneSubmissionComposition(operation, submissionId), composition));
           if (differentInput) {
-            if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
+            if (
+              (!authored || composition !== undefined) &&
+              (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+            )
               setRoomDraft((current) => current || text);
             setRoomError(sceneFailure(cause, "An earlier version of this message went through.", "send"));
           } else setRoomError("");
@@ -877,7 +883,10 @@ export function useSendRoom(ports: {
           setRoomError("");
         } else {
           finish();
-          if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
+          if (
+            (!authored || composition !== undefined) &&
+            (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+          )
             setRoomDraft((current) => current || text);
           setRoomError(
             sceneFailure(

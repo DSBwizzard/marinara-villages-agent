@@ -407,11 +407,22 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
-          onSend={(addressedId) => void sendRoom(undefined, currentDraftComposition(), undefined, addressedId)}
-          onSceneAction={(sceneAction, message) => sendRoom(undefined, undefined, { sceneAction, message })}
-          onPlan={(plan, message) => sendRoom(undefined, undefined, { plan, message })}
-          onMoveWith={(moveWith, message) => sendRoom(undefined, undefined, { moveWith, message })}
-          onAskAccess={(accessRequest, message) => sendRoom(undefined, undefined, { accessRequest, message })}
+          onSend={async (addressedId) => {
+            const sent = await sendRoom(undefined, currentDraftComposition(), undefined, addressedId);
+            if (sent && addressedId?.kind === "whisper")
+              setPrivateMode({ sceneId: room.id, recipient: { kind: "whisper", actorId: addressedId.actorId } });
+          }}
+          onSceneAction={(sceneAction, message) =>
+            sendRoom(undefined, sceneAction.kind === "availability" ? currentDraftComposition() : undefined, {
+              sceneAction,
+              message,
+            })
+          }
+          onPlan={(plan, message) => sendRoom(undefined, currentDraftComposition(), { plan, message })}
+          onMoveWith={(moveWith, message) => sendRoom(undefined, currentDraftComposition(), { moveWith, message })}
+          onAskAccess={(accessRequest, message) =>
+            sendRoom(undefined, currentDraftComposition(), { accessRequest, message })
+          }
           onViewVenue={() => {
             const place =
               snapshot?.settings.venues.find((place) => place.id === room.placeId) ??

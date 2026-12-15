@@ -71,6 +71,8 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .${tag}-scene-mode-switch > button[aria-pressed="true"] { background:var(--secondary); font-weight:600; }
 .${tag}-room-screen[data-mobile="true"] .${tag}-scene-mode-switch > button { min-width:44px; min-height:38px; }
 .${tag}-room-screen[data-mobile="true"] .${tag}-scene-editor { font-size:1rem; }
+.${tag}-scene-request { display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin:0 0 .35rem;padding:.35rem .6rem;font-size:.86rem;overflow-wrap:anywhere;white-space:normal;max-height:6rem;overflow:auto; }
+.${tag}-scene-request button {flex:none;min-width:2.3rem; min-height:2.3rem;}
 .${tag}-scene-spoken-preview { margin: 0 0 .25rem; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .${tag}-room-screen .${tag}-chat-input > .${tag}-textarea {
   height: auto; min-height: 0; max-height: 12.5rem; padding: 0; font-size: .875rem; line-height: 1.5;

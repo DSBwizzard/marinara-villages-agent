@@ -430,14 +430,8 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       const sayLength = request.body?.sayLength;
       const composition = request.body?.composition;
       const plan = request.body?.plan === undefined ? undefined : scenePlan.safeParse(request.body.plan);
-      if (
-        plan &&
-        (!plan.success ||
-          mode !== "chat" ||
-          plan.data.actorId !== request.body.targetId ||
-          plan.data.time.endMinute - plan.data.time.startMinute > 180)
-      )
-        throw badRequest("Choose a resident, activity, place and an interval of up to three hours.");
+      if (plan && (!plan.success || mode !== "chat" || plan.data.actorId !== request.body.targetId))
+        throw badRequest("Choose a resident, activity, place and a valid time interval.");
       const access =
         request.body?.accessRequest === undefined
           ? undefined
@@ -448,9 +442,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
           mode !== "chat" ||
           access.data.actorId !== request.body.targetId ||
           !!plan ||
-          request.body.moveWithZoneId !== undefined ||
-          composition !== undefined ||
-          sayLength !== undefined)
+          request.body.moveWithZoneId !== undefined)
       )
         throw badRequest("Choose one resident, known destination and permission.");
       const action =
@@ -464,7 +456,9 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
           request.body.moveWithZoneId !== undefined ||
           (action.data.kind === "address" || action.data.kind === "call"
             ? composition === undefined && sayLength === undefined
-            : action.data.kind !== "whisper" && (composition !== undefined || sayLength !== undefined)) ||
+            : action.data.kind !== "whisper" &&
+              action.data.kind !== "availability" &&
+              (composition !== undefined || sayLength !== undefined)) ||
           ("actorId" in action.data ? action.data.actorId : "") !== request.body.targetId)
       )
         throw badRequest("Choose one Scene action.");
@@ -472,12 +466,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         request.body?.moveWithZoneId === undefined ? undefined : readPlaceId(request.body.moveWithZoneId);
       if (
         moveWithZoneId &&
-        (mode !== "chat" ||
-          plan ||
-          composition !== undefined ||
-          sayLength !== undefined ||
-          !request.body?.targetId ||
-          typeof request.body.targetId !== "string")
+        (mode !== "chat" || plan || !request.body?.targetId || typeof request.body.targetId !== "string")
       )
         throw badRequest("Choose one character and a destination for your invitation.");
       if (

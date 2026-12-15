@@ -265,18 +265,16 @@ await withBrowser(browser, async () => {
           assert(ratio >= 4.5, theme + " portrait form contrast " + ratio);
         }
         await form.getByRole("combobox", { name: "Destination" }).selectOption(inviteZone.id);
-        await form.getByRole("textbox", { name: /Discuss in Say/ }).fill("Care to walk with me?");
-        await expect(form.getByRole("button", { name: "Ask Mara" })).toBeDisabled();
-        await form.getByRole("button", { name: "Discuss instead" }).click();
-        await expect(composer).toHaveText("“Care to walk with me?”");
+        await form.getByRole("button", { name: "Continue in Say" }).click();
         await expect(form).toHaveCount(0);
-        await expect(portrait).toBeFocused();
+        await expect(page.getByText(/Move together now/)).toBeVisible();
+        await composer.fill('"Care to walk with me?"');
+        await expect(send).toBeEnabled();
+        await page.getByRole("button", { name: "Remove request" }).click();
         await portrait.click();
         await page.getByRole("button", { name: "Ask Mara for access" }).click();
         const access = page.getByRole("dialog", { name: "Ask Mara for access" });
         await expect(access.getByRole("option", { name: "The Mill / Workshop" })).toBeAttached();
-        await access.getByRole("textbox", { name: /Discuss in Say/ }).fill("Another question");
-        await expect(access.getByRole("button", { name: "Discuss instead" })).toBeDisabled();
         await access.getByRole("button", { name: "Cancel" }).click();
         await composer.fill("An unsent ordinary draft");
         await portrait.click();
@@ -293,7 +291,7 @@ await withBrowser(browser, async () => {
         await expect(page.getByRole("button", { name: "Whisper to " + second })).toHaveCount(0);
         await page.getByRole("button", { name: "Plan a time with " + second }).click();
         const plan = page.getByRole("dialog", { name: "Plan a time with " + second });
-        await expect(plan.getByRole("textbox", { name: /Discuss in Say/ })).toBeVisible();
+        await expect(plan.getByRole("textbox", { name: "Activity" })).toBeVisible();
         await expect(plan.getByRole("combobox", { name: "Resident" })).toHaveCount(0);
         await plan.getByRole("button", { name: /Close/ }).click();
         assert.equal(turns, 0);
@@ -401,7 +399,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
       await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
-      await expect(page.getByRole("menuitem")).toHaveCount(7);
+      await expect(page.getByRole("menuitem")).toHaveCount(6);
       await expect(page.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: "Settings", exact: true }).click();

@@ -513,16 +513,12 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Plan a time with Mara" }).click();
     const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
     await expect(planning.getByLabel("Resident")).toHaveCount(0);
-    const discussion = planning.getByLabel("Discuss in Say (optional)");
-    await discussion.fill("Could we compare maps?");
-    await expect(planning.getByRole("button", { name: "Propose time" })).toBeDisabled();
-    await expect(planning.getByRole("button", { name: "Discuss instead" })).toBeDisabled();
     await expect(composer).toHaveText("My response.");
-    await discussion.clear();
+ await planning.getByLabel("Place",{exact:true}).selectOption({index:1});
     await planning.getByLabel("Activity").fill("Compare maps");
     await planning.getByLabel("From", { exact: true }).fill("11:00");
     await planning.getByLabel("Until", { exact: true }).fill("10:30");
-    await planning.getByRole("button", { name: "Propose time" }).click();
+    await planning.getByRole("button", { name: "Continue in Say" }).click();
     await expect(planning.getByRole("alert")).toContainText("end time");
     await planning.getByRole("button", { name: "Close Plan a time with Mara", exact: true }).click();
     await expect(menu).toHaveCount(0);
