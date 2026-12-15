@@ -230,6 +230,7 @@ export function applyNarrationResidence(
         !residenceApprovers(venue, liveRoom).includes("player") &&
         (bedroom.kind !== "personal" || bedroom.managerIds?.includes(command.by)) &&
         command.by !== "player" &&
+        person !== "player" &&
         (person === command.by ||
           home.householdIds.includes(command.by) ||
           home.managerIds.includes(command.by) ||

@@ -489,6 +489,23 @@ await runCase("resident-narration/native-residence", () => {
       capture.residence.homes.some((row) => row.id === home.id),
       !playerApproval,
     );
+    if (!playerApproval) {
+      const invite = {
+        ...reply,
+        encounter: {
+          ...reply.encounter,
+          lines: [
+            { id: "request", speakerId: "mara", text: "Leo, I want the player to move into my room at Home." },
+            { id: "answer", speakerId: "leo", text: "Have you asked them?" },
+          ],
+        },
+        commands: [{ ...reply.commands[0], by: "mara", person: "player" }],
+        requires: ["request"],
+      };
+      const result = acceptResidentNarration(f.state, capture, invite, memoryHash(invite), later);
+      assert(result.held, "a resident cannot start a move for the absent player");
+      assert(!f.state.residences.some((row) => row.characterId === "player"));
+    }
     const result = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
     if (playerApproval) {
       assert(result.held);
