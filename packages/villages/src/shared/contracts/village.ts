@@ -743,6 +743,7 @@ export type SceneView = {
   trespassReactionId?: string;
   whisperRecipientIds?: string[];
   moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
+  relationshipResidentIds?: string[];
   planningResidentIds?: string[];
   accessDestinations?: { actorId: string; destinations: SceneAccessDestination[] }[];
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];

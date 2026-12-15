@@ -21,10 +21,7 @@ const nativeNotices: Partial<
 
 const wishNoticeId = (versionId: string) => "notice:" + memoryHash(["wish", versionId]);
 
-function eligibleWish(
-  state: VillageState,
-  { id, owner, repaired, version }: ReturnType<typeof continuityViews>[number],
-) {
+function eligibleWish(state: VillageState, { owner, repaired, version }: ReturnType<typeof continuityViews>[number]) {
   return (
     !repaired &&
     !version.parentId &&
@@ -32,8 +29,7 @@ function eligibleWish(
     owner &&
     owner.id !== "player" &&
     !Object.hasOwn(state.worldPlaces.npcs, owner.id) &&
-    continuityActor(state, owner.id)?.incarnation === owner.incarnation &&
-    state.wishFollowing?.[owner.id + ":" + id] !== false
+    continuityActor(state, owner.id)?.incarnation === owner.incarnation
   );
 }
 
@@ -79,7 +75,6 @@ export function narrationSceneNotices(
     episodeSourceGraph(state.episodes.records, player),
   );
   const notices = new Map<string, VenueRecordEvent>();
-  const notifiedReceipts = new Set<string>();
   for (const receipt of episode.commandReceipts) {
     const repairRoom = receipt.kind === "condition-repair" ? episode.room : undefined;
     const label = repairRoom
@@ -125,7 +120,6 @@ export function narrationSceneNotices(
           }
         : {}),
     });
-    notifiedReceipts.add(receipt.id);
   }
   const accepted = new Set(episode.continuityVersionIds);
   const views = accepted.size ? continuityViews(state.continuity, player, episode.acceptedAt, blocked) : [];
@@ -144,14 +138,14 @@ export function narrationSceneNotices(
   if (action?.kind === "whisper" && action.proposal) {
     result("memory", episode.personalDecision ? personalOutcomes[episode.personalDecision.choice] : "No new agreement");
   } else if (action?.kind === "availability") {
-    result("memory", schedule ? "Schedule saved in People" : "No new schedule details saved");
+    if (schedule) result("memory", "Shared availability");
   } else if (turn?.plan) {
     result("request", schedule ? "Confirm the appointment to book it" : "No appointment offered");
   } else if (action?.kind === "room") {
     const updated = state.continuity.versions.some(
       (version) => accepted.has(version.id) && version.room?.visibility === "observable",
     );
-    result("venue", updated ? (action.target ? "Room entry updated" : "Room entry added") : "No Room change saved");
+    if (!updated) result("venue", "No Room change saved");
   } else if (turn?.narration?.readset.focusedDecision?.offered) {
     result(
       "venue",
@@ -189,14 +183,6 @@ export function narrationSceneNotices(
         text: status === "fulfilled" ? "Wish fulfilled" : status === "revealed" ? "Wish shared" : "Wish updated",
         wishUpdate: { actorId: view.owner.id, wishId: view.id, state: status },
       });
-    } else if (
-      version.agenda?.kind !== "told" &&
-      version.id !== schedule?.version.id &&
-      !version.parentId &&
-      !version.sources.some((source) => source.committedReceiptId && notifiedReceipts.has(source.committedReceiptId))
-    ) {
-      const id = "notice:" + memoryHash([episode.id, "memory", version.id]);
-      notices.set(id, { id, kind: "memory", text: "Memory saved" });
     }
   }
   return [...notices.values()].slice(0, MAX_SCENE_EFFECTS);

@@ -24,11 +24,11 @@ export type AgendaAppointmentOffer = {
 };
 
 export type AgendaWeek = {
-  disclosures?: { id: string; date: string; startMinute: number; endMinute: number; current?: [number, number][] }[];
+  disclosures?: { id: string; date: string; startMinute: number; endMinute: number }[];
   pending?: AgendaAppointmentOffer[];
   confirmed?: (Omit<AgendaAppointmentOffer, "time" | "place"> &
     Partial<Pick<AgendaAppointmentOffer, "time" | "place">>)[];
-  visibility: "known" | "shared" | "inspect";
+  visibility: "known" | "inspect";
   days: {
     date: string;
     weekday: string;

@@ -90,9 +90,7 @@ export function ResidentsScreen({
         publicConnections,
       };
     });
-    const wishInspection = (
-      <VillagerWishJournal request={request} characterId={personProfile.actorId} prefix={ELEMENT_TAG} inspect />
-    );
+    const wishInspection = <VillagerWishJournal request={request} characterId={personProfile.actorId} inspect />;
     const agendaStatus = selectedAgendas[0]?.agenda;
     const agendaJob = snapshot?.backgroundWork?.find(
       ({ kind, subjectId }) => kind === "agenda" && subjectId === personProfile.actorId,

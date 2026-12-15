@@ -16,6 +16,7 @@ import { villageNow } from "../../adapters/time/clock-gate.js";
 import {
   onlySpokenSceneDraft,
   sceneApproachRanges,
+  speechAfterApproach,
   sceneDraftParts,
   sceneSayPieces,
   sceneCompositionFields,
@@ -342,6 +343,12 @@ export function createSceneWriting({
     const initialListeners = speakers.filter((id) =>
       hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
     );
+    const approach =
+      proseOrdinary && Array.isArray(inputComposition)
+        ? sceneApproachRanges(input, inputComposition).at(-1)
+        : undefined;
+    const heardAfter =
+      approach && Array.isArray(inputComposition) ? speechAfterApproach(input, inputComposition, approach) : [];
     let spoken = 0;
     const submission =
       whisper && inputComposition === undefined
@@ -363,7 +370,9 @@ export function createSceneWriting({
                     .flatMap((piece): { kind: "private" | "speech"; text: string; source?: { spoken: number } }[] => {
                       if (piece.kind === "private") return [{ ...piece, kind: "private" }];
                       const source = { spoken: ++spoken };
-                      return initialListeners.length ? [{ ...piece, kind: "speech", source }] : [];
+                      return initialListeners.length || heardAfter.includes(spoken)
+                        ? [{ ...piece, kind: "speech", source }]
+                        : [];
                     });
                 });
     if ((whisper || focused || availability) && !spoken && inputComposition !== undefined)
@@ -529,7 +538,10 @@ export function createSceneWriting({
         witnessedSceneNarration: true,
         orderedSceneBeats: 2,
         explicitNpcIntroduction: true,
-        ...(passage?.meetLocal && { localNpcBeats: true as const }),
+        ...(passage?.meetLocal && {
+          localNpcBeats: true as const,
+          ...(heardAfter.length && { npcFirstContact: "approach" as const }),
+        }),
         metNpcIds: selectedContext.metNpcIds,
         npcSpeakerNames,
         npcSpeakerLabels: passageLabels(selectedContext),
@@ -591,7 +603,7 @@ export function createSceneWriting({
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
-              ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
+              ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : residentDirection,
           ...(people.length > 1
             ? [
@@ -1105,7 +1117,7 @@ export function createSceneWriting({
                 proposal.kind === "housing" ||
                 availableProposalAnswers(proposal).includes("present")),
         );
-      if (offerInquiry?.token && !pendingProposals.length)
+      if (offerInquiry && !pendingProposals.length)
         throw conflict("That offer changed. Open the offers again.", "OFFER_CHANGED");
       if (offerInquiry && !offerInquiry.token) {
         for (const proposal of pendingProposals)

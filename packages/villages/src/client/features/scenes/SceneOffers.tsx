@@ -78,7 +78,7 @@ export function SceneOffers({
         }
       })
       .catch((cause) => {
-        if (!controller.signal.aborted) setError(messageFrom(cause, "Couldn’t load offers."));
+        if (!controller.signal.aborted) setError(messageFrom(cause, "Couldn’t load invitations."));
       });
     return () => {
       mounted.current = false;
@@ -190,7 +190,7 @@ export function SceneOffers({
                           setDiscussion({ token: offer.token, actorIds: [offer.actorId] });
                         }}
                       >
-                        Discuss offer
+                        Discuss appointment
                       </button>
                     )}
                   </section>
@@ -201,11 +201,6 @@ export function SceneOffers({
           </>,
           noticeChips,
         )}
-      {onSceneAction && residents.length > 0 && (
-        <button type="button" disabled={disabled || busy} onClick={() => setDiscussion({})}>
-          Ask about an offer
-        </button>
-      )}
       {discussion && onSceneAction && (
         <SceneActionDialog
           sceneId={sceneId}
@@ -217,7 +212,7 @@ export function SceneOffers({
           onSend={onSceneAction}
         />
       )}
-      {choices.map(({ token, terms, canWithdraw, canDecide, actorIds, move, permission }) =>
+      {choices.map(({ token, terms, move, permission }) =>
         move || permission ? (
           <section className="villages-scene-invitation" aria-label="Invitation" key={token}>
             <button
@@ -235,36 +230,13 @@ export function SceneOffers({
               Dismiss
             </button>
           </section>
-        ) : (
-          <section aria-label="Offer" key={token}>
-            <strong>Offer</strong> <span>{terms}</span>
-            {onSceneAction && residents.some(({ id }) => actorIds?.includes(id)) && (
-              <button type="button" disabled={disabled || busy} onClick={() => setDiscussion({ token, actorIds })}>
-                Discuss offer
-              </button>
-            )}
-            {canDecide !== false && (
-              <>
-                <button type="button" disabled={disabled || busy} onClick={() => void choose(token, "accept")}>
-                  {canWithdraw ? "Confirm terms" : "Accept"}
-                </button>
-                <button
-                  type="button"
-                  disabled={disabled || busy}
-                  onClick={() => void choose(token, canWithdraw ? "withdraw" : "refuse")}
-                >
-                  {canWithdraw ? "Withdraw" : "Decline"}
-                </button>
-              </>
-            )}
-          </section>
-        ),
+        ) : null,
       )}
       {error && (
         <p role="alert">
           {error}{" "}
           <button type="button" onClick={() => setRefresh((n) => n + 1)}>
-            Refresh offers
+            Refresh invitations
           </button>
         </p>
       )}

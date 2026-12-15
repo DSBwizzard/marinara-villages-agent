@@ -8,7 +8,7 @@ export const personalTerms: Record<PersonalChoice, string> = {
   date: "Ask to start dating",
   exclusive: "Ask to date exclusively",
   endExclusive: "Ask to end exclusivity",
-  separate: "Break up",
+  separate: "End our dating relationship",
   share: "Ask to see their full Agenda",
   stopSharing: "Stop receiving their full Agenda",
 };

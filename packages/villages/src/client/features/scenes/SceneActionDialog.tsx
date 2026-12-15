@@ -28,14 +28,7 @@ export function SceneActionDialog({
   const [target, setTarget] = useState("");
   const [operation, setOperation] = useState<"change" | "repair">("change");
   const [actorId, setActorId] = useState(residents[0]?.id ?? "");
-  const title =
-    kind === "offer"
-      ? token
-        ? "Discuss offer"
-        : "Ask about an offer"
-      : kind === "room"
-        ? "Change this place"
-        : "Approach someone";
+  const title = kind === "offer" ? "Discuss appointment" : kind === "room" ? "Change this place" : "Approach someone";
   useEffect(() => {
     if (kind !== "room") return;
     const abort = new AbortController();

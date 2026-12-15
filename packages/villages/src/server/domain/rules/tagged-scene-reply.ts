@@ -7,7 +7,12 @@ import {
 import { readScenePassage } from "./scene-passage.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
-import { sceneInputComposition, sceneDraftSpeech, sceneDraftParts } from "../../../shared/helpers/scene-composer.js";
+import {
+  sceneInputComposition,
+  sceneDraftSpeech,
+  sceneDraftParts,
+  sceneApproachRanges,
+} from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
 import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
 import { mapNpcReferences } from "./npc-participation.js";
@@ -297,7 +302,10 @@ export function decodeTaggedSceneReply(
       );
       const accepted = !!action.proposal && /^\[agree\]\s+/u.test(content.trim());
       const result = readScenePassage(
-        accepted ? content.trim().replace(/^\[agree\]\s+/u, "") : content,
+        (accepted ? content.trim().replace(/^\[agree\]\s+/u, "") : content).replace(
+          /^(\[action[ \t]+player\][^\r\n]*)\r?\n(?!\s*\n)/gmu,
+          "$1\n\n",
+        ),
         {
           kind: "room",
           actors: [action.actorId],
@@ -441,11 +449,20 @@ export function decodeTaggedSceneReply(
       return answer;
     const existing = matches[0];
     const at = "segment-" + answer.value.segments.indexOf(visible[0]);
+    const draft = sceneInputComposition(readset.source);
+    const approach =
+      readset.npcFirstContact === "approach" && !existing && Array.isArray(draft)
+        ? sceneApproachRanges(readset.source.input, draft).at(-1)
+        : undefined;
+    const input = approach && readset.source.input.slice(approach.start, approach.end);
     const arrival = {
       id: "arrival-" + at,
       type: "npc.admit",
       at,
       localKey: "new:local",
+      ...(input &&
+        input.length <= 4000 &&
+        readset.source.input.indexOf(input) === readset.source.input.lastIndexOf(input) && { firstContact: { input } }),
       ...(existing ? { existingId: existing.npc.id, ...(existing.met && { returning: true }) } : { name, label }),
       source: [{ segment: at, perceive: { kind: "seen", by: ["player"] } }],
     };

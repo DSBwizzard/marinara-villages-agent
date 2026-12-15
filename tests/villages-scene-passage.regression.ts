@@ -1,4 +1,5 @@
 // Test cases: scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply
+import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import {
   personalOutcomes,
   personalTerms,
@@ -152,15 +153,7 @@ await runCase("scene-passage/reaction", async () => {
         return res.json().visibility;
       };
       assert.equal(await visibility(demo), "known");
-      assert.equal(await decide("share", "[agree] “You can see my calendar.”", "open-agenda"), "share");
-      const shared = await packagedSceneServer({ records: structuredClone(demo.records), rawCompletion: true });
-      try {
-        assert.equal(await visibility(shared), "shared");
-      } finally {
-        await shared.stop();
-      }
-      assert.equal(await decide("stopSharing", "“Understood.”", "close-agenda"), "stopSharing");
-      assert.equal(await visibility(demo), "known");
+      assert.deepEqual((await profile(demo)).choices, ["date"]);
       demo.model.chatComplete = async () => ({
         content: '“You promised.”\n[memories]: {"owner":"mara","warmth":"cooler"}',
         finishReason: "stop",
@@ -329,7 +322,7 @@ await runCase("scene-passage/repair-reply", async () => {
         message: "I put the pot on the stove.",
         sceneAction: { kind: "room", operation: "change" },
       });
-      assert(room.recordEvents.some((event: { text: string }) => event.text === "Room entry added"));
+      assert(!room.recordEvents.some((event: { text: string }) => event.text === "Room entry added"));
       await post("end");
       const closed = await cold.app.inject({
         method: "GET",
@@ -731,6 +724,49 @@ await runCase("scene-passage/shared-date", async () => {
 });
 
 await runCase("scene-passage/meet-from-do", async () => {
+  const empty = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      world.villagers = [];
+    },
+    configureScene(scene) {
+      scene.activeIds = [];
+      scene.participants = [];
+      scene.sceneAttendance!.occupants = [];
+      scene.accompanying = [];
+    },
+  });
+  try {
+    const action = "I approach the baker.",
+      say = '"Has the oat bread cooled?"';
+    const active = (await empty.app.inject("/api/villages/rooms/active")).json().session;
+    empty.model.chatComplete = async (messages) => {
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert.match(prompt, /oat bread/);
+      assert.doesNotMatch(prompt, /Leave them alone/);
+      return { content: "[meet Nola | Baker] The baker waves you over.", finishReason: "stop" };
+    };
+    const result = await empty.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        mode: "chat",
+        sessionId: active.id,
+        expectedSceneRevision: active.sceneRevision,
+        submissionId: "meet-baker",
+        message: action + "\n\n" + say,
+        composition: [
+          { kind: "do", end: action.length },
+          { kind: "say", end: action.length + 2 + say.length },
+        ],
+      },
+    });
+    assert.equal(result.statusCode, 200, result.body.slice(0, 480));
+    const admission = episode(empty, "meet-baker").e.commandReceipts.find((row) => row.admission)?.admission;
+    assert.deepEqual(admission?.firstContact?.spoken, [1]);
+  } finally {
+    await empty.stop();
+  }
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
     h.model.chatComplete = async (messages) => {
@@ -748,51 +784,79 @@ await runCase("scene-passage/meet-from-do", async () => {
   }
 });
 await runCase("scene-passage/composed-whisper", async () => {
-  const h = await packagedSceneServer({ rawCompletion: true });
-  try {
-    const active = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
-    const say = 'My private worry. "Who took the moonstone?"';
-    let calls = 0;
-    h.model.chatComplete = async (messages) => {
-      calls++;
-      assert(messages.at(-1)!.content.includes("moonstone"));
-      return {
-        content: '[action player]: You lean on the stall.\n\nMara: "It was *my* moonstone."',
-        finishReason: "stop",
-      };
-    };
-    const response = await h.app.inject({
-      method: "POST",
-      url: "/api/villages/rooms/turn",
-      payload: {
-        sessionId: active.id,
-        expectedSceneRevision: active.sceneRevision,
-        submissionId: "private-act",
-        message: say + "\n\nI lean on the stall.",
-        composition: [
-          { kind: "say", end: say.length },
-          { kind: "do", end: say.length + 2 + "I lean on the stall.".length },
-        ],
-        mode: "chat",
-        targetId: "mara",
-        sceneAction: { kind: "whisper", actorId: "mara" },
+  for (const gap of ["\n", "\n\n"]) {
+    const h = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world) {
+        const resident = world.villagers[0];
+        world.villagers.push({
+          ...structuredClone(resident),
+          characterId: "kit",
+          incarnation: "kit:first",
+          cardSnapshot: { ...resident.cardSnapshot!, id: "kit", name: "Kit" },
+        });
       },
     });
-    assert.equal(response.statusCode, 200, response.body.slice(0, 500));
-    assert.equal(calls, 1);
-    const { e } = episode(h, "private-act");
-    assert.equal(e.segments[1].speakerId, "mara");
-    assert.equal(e.segments[1].kind, "whisper");
-    assert.deepEqual(e.segments[1].heardBy.toSorted(), ["mara", "player"]);
-    assert(
-      e.grounding.some(
-        (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === "Who took the moonstone?",
-      ),
-    );
-    assert(!e.grounding.some((row) => row.excerpt?.includes("private worry")));
-    assert(e.segments[0].heardBy.includes("mara"));
-  } finally {
-    await h.stop();
+    try {
+      const active = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+      const say = 'My private worry. "Who took the moonstone?"';
+      let calls = 0;
+      h.model.chatComplete = async (messages) => {
+        calls++;
+        assert(messages.at(-1)!.content.includes("moonstone"));
+        return {
+          content: "[action player]: You lean on the stall." + gap + 'Mara: "It was *my* moonstone."',
+          finishReason: "stop",
+        };
+      };
+      const response = await h.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: active.id,
+          expectedSceneRevision: active.sceneRevision,
+          submissionId: "private-act",
+          message: say + "\n\nI lean on the stall.",
+          composition: [
+            { kind: "say", end: say.length },
+            { kind: "do", end: say.length + 2 + "I lean on the stall.".length },
+          ],
+          mode: "chat",
+          targetId: "mara",
+          sceneAction: { kind: "whisper", actorId: "mara" },
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body.slice(0, 500));
+      assert.equal(calls, 1);
+      const { e } = episode(h, "private-act");
+      assert.equal(e.segments[1].speakerId, "mara");
+      assert.equal(e.segments[1].kind, "whisper");
+      const spoken = sceneReadingSteps(response.json().session.lines, "first").find(
+        (step) => step.text.includes("my") && step.text.includes("moonstone") && step.speakerId === "mara",
+      );
+      assert(spoken);
+      assert(!spoken.asides.length);
+      assert.deepEqual(e.segments[1].heardBy.toSorted(), ["mara", "player"]);
+      assert(
+        e.grounding.some(
+          (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === "Who took the moonstone?",
+        ),
+      );
+      assert(!e.grounding.some((row) => row.excerpt?.includes("private worry")));
+      assert(e.segments[0].heardBy.includes("kit"));
+      assert(
+        !episode(h, "private-act")
+          .view("kit")
+          .some((row) => row.text.includes("moonstone")),
+      );
+      h.model.chatComplete = async (messages) => {
+        assert(!messages.some((row) => row.content.includes("moonstone")));
+        return { content: "Mara looks up.", finishReason: "stop" };
+      };
+      await send(h, "group", "Hello there!");
+    } finally {
+      await h.stop();
+    }
   }
 });
 await runCase("scene-passage/private-history", async () => {

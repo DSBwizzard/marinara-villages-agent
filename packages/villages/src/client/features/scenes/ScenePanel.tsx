@@ -1428,7 +1428,7 @@ export function RoomPanel({
                                   <SceneActionIcon name="proposals" />
                                 </button>
                               )}
-                              {canWhisper && !npc && room.planningResidentIds?.includes(villager.characterId) && (
+                              {canWhisper && !npc && room.relationshipResidentIds?.includes(villager.characterId) && (
                                 <button
                                   type="button"
                                   className="villages-scene-portrait-move"

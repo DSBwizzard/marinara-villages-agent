@@ -312,6 +312,11 @@ function authority(
     ...(accessDestinations.length ? { accessDestinations } : {}),
     ...(scene.status === "active" && facts
       ? {
+          relationshipResidentIds: facts.villagers
+            .filter(
+              ({ characterId }) => visible.has(characterId) && contactPosition(scene, characterId) === scene.zoneId,
+            )
+            .map(({ characterId }) => characterId),
           planningResidentIds: facts.villagers
             .filter(
               ({ characterId, agenda }) =>

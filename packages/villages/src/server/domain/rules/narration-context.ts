@@ -436,20 +436,14 @@ export function narrationContinuityContext(
         ([id, zone]) => zone !== scene.zoneId || id === writerIds[0] || id === "player",
       ));
   if (privatePair) {
-    const { dating, sharing, units } = personalDecisions(state, writerIds[0]);
+    const { dating, units } = personalDecisions(state, writerIds[0]);
     if (units.size) {
       for (const holder of actors.filter((a) => a.id === "player" || a.id === writerIds[0]))
         provenance[continuityHolderKey(holder)] = [...units.values()];
       attitudes.push([
         writerIds[0],
         "player",
-        "Private agreements: " +
-          [
-            units.has("relationship") ? (dating ? personalOutcomes[dating] : "stopped dating") : "",
-            units.has("agenda") ? (sharing ? "Agenda shared" : "Agenda sharing ended") : "",
-          ]
-            .filter(Boolean)
-            .join(", "),
+        "Private agreement: " + (dating ? personalOutcomes[dating] : "stopped dating"),
       ]);
     }
   }

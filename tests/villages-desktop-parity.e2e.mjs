@@ -514,7 +514,7 @@ await withBrowser(browser, async () => {
     const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
     await expect(planning.getByLabel("Resident")).toHaveCount(0);
     await expect(composer).toHaveText("My response.");
- await planning.getByLabel("Place",{exact:true}).selectOption({index:1});
+    await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
     await planning.getByLabel("Activity").fill("Compare maps");
     await planning.getByLabel("From", { exact: true }).fill("11:00");
     await planning.getByLabel("Until", { exact: true }).fill("10:30");
@@ -551,6 +551,9 @@ await withBrowser(browser, async () => {
     else assert.deepEqual(replyPositions, castPositions, "a new speaker does not rearrange the four cast slots");
     await expect(page.getByRole("button", { name: "Compose" })).toHaveCount(0);
     const noticeTrigger = page.getByRole("button", { name: "1 World change" });
+    await expect(noticeTrigger).toHaveCount(0);
+    for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Next paragraph" }).click();
+    await expect(reading).toContainText("Sixth reply.");
     if ((await noticeTrigger.getAttribute("aria-expanded")) === "false") await noticeTrigger.click();
     const memoryTrigger = page.getByRole("button", { name: "View memory: The village remembered this exchange." });
     await memoryTrigger.click();
@@ -559,8 +562,6 @@ await withBrowser(browser, async () => {
     );
     await page.getByRole("button", { name: "Close memory" }).click();
     await expect(memoryTrigger).toBeFocused();
-    for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Next paragraph" }).click();
-    await expect(reading).toContainText("Sixth reply.");
     await expect(composer).toBeVisible();
     await expect(page.getByRole("button", { name: /^Mode: /u })).toHaveCount(0);
     const asideBand = page.locator(".marinara-capability-villages-scene-asides");
@@ -596,13 +597,16 @@ await withBrowser(browser, async () => {
     if (width === 390 || width === 1440) {
       await maraPortrait.click();
       await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+      await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
       await planning.getByLabel("Activity").fill("Walk by the mill");
       await planning.getByLabel("From", { exact: true }).fill("14:00");
       await planning.getByLabel("Until", { exact: true }).fill("14:30");
-      await planning.getByRole("button", { name: "Propose time" }).click();
+      await planning.getByRole("button", { name: "Continue in Say" }).click();
       await expect(planning).toHaveCount(0);
-      assert.equal(lastTurn.plan.actorId, "mara");
-      assert.equal(lastTurn.message, "Walk by the mill — Mill — Common — 2026-12-08 — 14:00–14:30");
+      await composer.fill('"Could we walk by the mill?"');
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect.poll(() => lastTurn?.plan?.actorId).toBe("mara");
+      assert.equal(lastTurn.message, '"Could we walk by the mill?"');
       assert.equal(lastTurn.plan.activity, "Walk by the mill");
       assert.equal(lastTurn.plan.time.startMinute, 840);
       while (

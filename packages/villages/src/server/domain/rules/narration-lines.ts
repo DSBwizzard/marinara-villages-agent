@@ -86,7 +86,13 @@ export function narrationLines(
     const action = scene.contactGeneration.sceneAction;
     memoryRequire(action?.kind === "whisper", "Whisper needs its captured recipient");
     for (const line of lines) {
-      if (line.kind === "narration" && line.performedBy === "player" && !action.proposal) continue;
+      if (
+        line.kind === "narration" &&
+        line.performedBy === "player" &&
+        !action.proposal &&
+        !/["“”\r\n\u2028\u2029]/u.test(line.content)
+      )
+        continue;
       memoryRequire(
         (line.kind === "narration" || line.speakerId === action.actorId) &&
           line.heardBy.includes(action.actorId) &&
@@ -95,7 +101,10 @@ export function narrationLines(
       );
       line.heardBy = [action.actorId, "player"];
       line.delivery = "whisper";
-      if (line.kind !== "narration") line.kind = "whisper";
+      if (line.kind !== "narration") {
+        line.kind = "whisper";
+        line.presentation = "main";
+      }
       line.targetId = line.kind === "narration" ? action.actorId : "player";
       delete line.soundOnly;
     }

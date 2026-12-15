@@ -75,19 +75,12 @@ export function WeeklyAgenda({
   return (
     <>
       <AgendaPlanner days={week.days} date={date} onDate={onDate} />
-      {week.disclosures?.map(({ id, date, startMinute, endMinute, current }) => (
+      {week.disclosures?.map(({ id, date, startMinute, endMinute }) => (
         <div key={id}>
           <strong>{date}</strong>
           <p>
-            Shared availability {timeLabel(startMinute)}–{timeLabel(endMinute)}
+            Last shared as free {timeLabel(startMinute)}–{timeLabel(endMinute)}
           </p>
-          {current && (
-            <p>
-              {current.length
-                ? "Currently free " + current.map(([from, to]) => timeLabel(from) + "–" + timeLabel(to)).join(", ")
-                : "Currently unavailable"}
-            </p>
-          )}
         </div>
       ))}
       {[

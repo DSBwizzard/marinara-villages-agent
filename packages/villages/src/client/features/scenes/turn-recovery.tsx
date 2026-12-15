@@ -310,6 +310,7 @@ export function useTurnRecovery(ports: {
       const token = pending;
       const finishDraft = (restore: boolean) => {
         if (
+          (pending.sceneAction?.kind === "whisper" && pending.composition === undefined) ||
           pending.plan ||
           pending.moveWith ||
           pending.accessRequest ||

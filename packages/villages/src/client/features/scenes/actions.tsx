@@ -697,7 +697,7 @@ export function useSendRoom(ports: {
       };
       setRoomError("");
       if (
-        (!authored || composition !== undefined) &&
+        (!authored || (composition !== undefined && sceneAction?.kind === "whisper")) &&
         (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
       )
         setRoomDraft((current) => (current === roomDraft ? "" : current));
@@ -721,6 +721,12 @@ export function useSendRoom(ports: {
         if (!owns()) return;
         finish();
         recordTurnTiming(room.id, submissionId, "responseReceived");
+        if (
+          authored &&
+          composition !== undefined &&
+          (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+        )
+          setRoomDraft((current) => (current === roomDraft ? "" : current));
         setRoom(currentRoom(answer.session));
         setRoomEnded(answer.session.status === "closed");
         if (answer.session.status !== "closed") {

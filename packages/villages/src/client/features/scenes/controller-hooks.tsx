@@ -402,6 +402,7 @@ export function useSceneInterruptedSubmission(ports: {
         // A restored portrait action must never become a public Say draft.
         const { plan, moveWithZoneId, accessRequest, sceneAction } = operation.input;
         if (
+          (sceneAction?.kind === "whisper" && sceneInputComposition(operation.input) === undefined) ||
           plan ||
           moveWithZoneId ||
           accessRequest ||

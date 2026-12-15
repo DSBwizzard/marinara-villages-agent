@@ -234,7 +234,12 @@ export function VisitorProfileControls({
           type="button"
           disabled={busy}
           onClick={async () => {
-            if (await confirm(`Move ${person.name} into the Village?`, { cancel: "Cancel", confirm: "Move in" }))
+            if (
+              await confirm(
+                `Make ${person.name} a resident? This changes their role immediately without asking them.`,
+                { cancel: "Cancel", confirm: "Move in" },
+              )
+            )
               await change();
           }}
         >

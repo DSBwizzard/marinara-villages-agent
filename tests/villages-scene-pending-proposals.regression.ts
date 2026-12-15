@@ -835,7 +835,9 @@ await runCase("scene-proposals/planning", async () => {
         ...mixed,
         expectedSceneRevision: host.scene().sceneRevision,
       });
-      assert.equal(response.statusCode, 400, response.body);
+      const quoted = mixed.message.includes("Tea");
+      assert.equal(response.statusCode, quoted ? 409 : 400, response.body);
+      assert.match(response.body, quoted ? /appointment is unavailable/ : /Quote your words/);
     }
     const stale = await post("/rooms/turn", {
       sessionId: "browser",

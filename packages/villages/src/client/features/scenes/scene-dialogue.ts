@@ -109,11 +109,12 @@ function orderedReadingStep(
 ): ReadingStep {
   const speech = parts.filter(isAttributedSceneDialogue);
   const speaker = speech[0];
+  const directWhisper = speech.every((row) => row.presentation === "main" && speechDelivery(row) === "whisper");
   const labelEach = speech.some(
     (part) =>
       part.speakerId !== speaker?.speakerId ||
       part.viaDoorway !== speaker?.viaDoorway ||
-      speechDelivery(part) !== "ordinary" ||
+      (!directWhisper && speechDelivery(part) !== "ordinary") ||
       part.presentation === "aside" ||
       part.kind === "side",
   );

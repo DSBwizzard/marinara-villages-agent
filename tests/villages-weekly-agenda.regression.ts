@@ -1211,7 +1211,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert.equal(returned.days[1].blocks.length, 0);
       assert.deepEqual(
         returned.disclosures?.map(({ id: _id, ...window }) => window),
-        [{ date: tomorrow, startMinute: 720, endMinute: 780, current: [[720, 780]] }],
+        [{ date: tomorrow, startMinute: 720, endMinute: 780 }],
       );
       const repaired = structuredClone(state);
       const source = repaired.episodes.records.find((episode) =>
@@ -1245,10 +1245,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         payload: { token: returned.pending![0].token },
       });
       assert.equal(confirmation.statusCode, 200, confirmation.body);
-      assert.deepEqual(
-        confirmation.json().disclosures,
-        returned.disclosures?.map((window) => ({ ...window, current: [] })),
-      );
+      assert.deepEqual(confirmation.json().disclosures, returned.disclosures);
       const [today, next] = confirmation.json().days;
       assert.deepEqual(
         today.blocks.map(({ activity, source }: { activity: string; source: string }) => [activity, source]),

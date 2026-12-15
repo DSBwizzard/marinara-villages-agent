@@ -316,8 +316,9 @@ await withBrowser(browser, async () => {
       }
       if (count === 1) {
         const offer = page.getByRole("region", { name: "Offer", exact: true });
-        await expect(offer).toContainText("Borrow the brass key until morning.");
-        await offer.getByRole("button", { name: "Accept", exact: true }).click();
+        await expect(page.getByRole("button", { name: "Ask about an offer" })).toHaveCount(0);
+        await expect(page.getByText("Borrow the brass key until morning.")).toHaveCount(0);
+        assert(offerPending, "hidden legacy terms cannot be accepted by accident");
         await expect(offer).toHaveCount(0);
         assert.equal(turns, 0);
       }

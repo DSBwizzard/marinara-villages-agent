@@ -198,7 +198,7 @@ await withBrowser(browser, async () => {
     await expect(venueActions).toBeFocused();
     assert.equal(lastContact, undefined);
     await venueActions.click();
-   await expect(page.getByRole("menuitem",{name:"Approach someone"})).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Approach someone" })).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Start a spinoff", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(composer).toHaveText("Keep this draft");
@@ -319,7 +319,7 @@ await withBrowser(browser, async () => {
     if (width === 390) await together.tap();
     else await together.click();
     await expect(together).toHaveCount(0);
-    assert.deepEqual(selectedParty, ["mara"]);
+    await expect.poll(() => selectedParty).toEqual(["mara"]);
     assert.equal(moves, 6);
     const finalMessage = width === 1366 ? "Goodbye." : "";
     await composer.fill(finalMessage);

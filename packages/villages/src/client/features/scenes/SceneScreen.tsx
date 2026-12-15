@@ -100,7 +100,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
   const parts = roomDraftParts.current;
   const [privateMode, setPrivateMode] = useState<{
     sceneId: string;
-    recipient: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "whisper" }>;
+    recipient?: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "whisper" }>;
   }>();
   const recipient =
     (parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.recipient : undefined) ??
@@ -216,7 +216,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onRecipient={(choice) => {
             composerEditVersionRef.current++;
             const current = roomDraftParts.current;
-            setPrivateMode(choice?.kind === "whisper" ? { sceneId: room.id, recipient: choice } : undefined);
+            setPrivateMode({ sceneId: room.id, recipient: choice?.kind === "whisper" ? choice : undefined });
             if (current?.sceneId === room.id && current.text === roomDraft) current.recipient = choice;
             rememberSceneRecipient(
               snapshot?.worldScope ?? "",
