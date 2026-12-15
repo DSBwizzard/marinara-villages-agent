@@ -682,13 +682,15 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     async ({ episode, versions, session, storedScene, world, api }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       assert.ok(versions.every((v) => v.agenda?.kind === "offer"));
-      const detail = session.lines.find((l) => l.content === "I saved you a chair.")?.agendaDetail;
-      assert.ok(detail?.includes(date));
+      const reply = session.lines.find((l) => l.content === "I saved you a chair.");
+      assert.ok(reply && !reply.agendaDetail, "the prose stays separate from the appointment terms");
       const visible = (await api("GET", "/rooms/browser/offers")).json();
       assert.deepEqual(visible.offers, []);
       assert.equal(visible.appointments.length, 1);
       const [choice] = visible.appointments;
-      assert.equal(choice.terms, detail);
+      assert.equal(choice.activity, "Drink tea");
+      assert.deepEqual(choice.time, time);
+      assert.ok(choice.terms.includes(date) && choice.terms.includes(choice.activity));
       assert.equal(choice.actorId, "mara");
       const held = structuredClone(storedScene);
       held.submissions.at(-1).acceptance.status = "held";
