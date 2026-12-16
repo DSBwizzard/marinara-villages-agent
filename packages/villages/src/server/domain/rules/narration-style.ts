@@ -43,7 +43,7 @@ export function venueWritingDirection(
       "## Venue writing",
       `Use ${style.tense} tense for narration. ${person}` +
         (mode === "solo" ? "" : " Dialogue keeps its authored grammar."),
-      "The player supplies their speech, actions, thoughts, feelings and consent. Describe only their submitted actions or verified results. Leave their next choice open." +
+      "The player supplies their speech, actions, thoughts, feelings and consent. Write only the other characters and the world. The player's part is already written. Leave their next choice open." +
         (mode === "solo" ? "" : " Residents can initiate within evidence and permissions."),
       rating,
     ].join("\n");

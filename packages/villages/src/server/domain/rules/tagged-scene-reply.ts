@@ -408,7 +408,7 @@ export function decodeTaggedSceneReply(
     );
     const meet =
       readset.scenePassage.meetLocal &&
-      /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\][ \t]+([^\r\n]+)/u.exec(content);
+      /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\]:?[ \t]+([^\r\n]+)/u.exec(content);
     const text = meet
       ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
       : content;

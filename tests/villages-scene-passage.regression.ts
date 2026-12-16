@@ -935,10 +935,15 @@ await runCase("scene-passage/meet-from-do", async () => {
   try {
     h.model.chatComplete = async (messages) => {
       assert(messages.some((m) => m.content.includes("[meet ")));
-      return { content: "[meet Nola | Baker] The baker leans across the counter to greet you.", finishReason: "stop" };
+      return {
+        content:
+          "Mara: “Good morning.”\n\n[meet Nola | Baker]: “Hello.” The baker leans across the counter to greet you.",
+        finishReason: "stop",
+      };
     };
     const play = await send(h, "meet", "I introduce myself to the baker.", "do");
     assert(!JSON.stringify(play.lines).includes("[meet "));
+    assert(play.lines.some((line: { content: string }) => line.content.includes("The baker leans across")));
     assert(
       episode(h, "meet").e.commandReceipts.some((row) => row.admission),
       "missing admission",
@@ -1197,11 +1202,18 @@ await runCase("scene-passage/private-guidance", async () => {
   const h = await packagedSceneServer({ rawCompletion: true });
   const thought = "The last letter was a forgery.";
   const reply = "Mara looks up from the letter and waves.";
+  let calls = 0;
   try {
     const active = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     h.model.chatComplete = async (messages) => {
-      assert(!messages.some(({ content }) => content.includes(thought)));
-      assert(messages.at(-1)!.content.includes("Hello, Mara."));
+      calls++;
+      const notes = messages.filter(({ content }) => content.includes(thought));
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0], messages.at(-3));
+      assert(!notes[0].cacheBreakpoint);
+      assert.match(notes[0].content, /Private subtext for the writer only/);
+      assert(notes[0].content.includes(JSON.stringify([thought + " "])));
+      assert(messages.at(-1)!.content.endsWith('"Hello, Mara."'));
       return { content: reply, finishReason: "stop" };
     };
     const r = await h.app.inject({
@@ -1217,7 +1229,9 @@ await runCase("scene-passage/private-guidance", async () => {
     });
     assert.equal(r.statusCode, 200, r.body);
     assert(r.json().session.lines.some((line: { content: string }) => line.content === reply));
+    assert.equal(calls, 1);
     assert(episode(h, "guided").e.privateInput.includes(thought));
+    assert(!JSON.stringify(episode(h, "guided").e.grounding).includes(thought));
     assert(
       episode(h, "guided")
         .view("mara")
@@ -1271,10 +1285,14 @@ await runCase("scene-passage/offer", async () => {
       const message = attempt + "\n\n" + words;
       cold.model.chatComplete = async (messages) => {
         calls++;
-        const [boundary, parts] = messages.at(-1)!.content.split("\n");
-        assert.match(boundary, /only the listed attempts/);
-        assert.match(boundary, /Continue from the attempt.*Show its outcome once/);
-        assert.deepEqual(JSON.parse(parts), [{ attempt }, { speech: words }]);
+        const [boundary, deed, wordsLine, , next] = messages.at(-1)!.content.split("\n");
+        assert.match(boundary, /Player’s turn/);
+        assert.equal(deed, "Player attempts: " + JSON.stringify(attempt));
+        assert.equal(wordsLine, "Player: " + words);
+        assert.match(
+          next,
+          /Continue with the residents and the world only.*It can fail.*Keep concealed details private/,
+        );
         assert(messages.some((m) => m.content.includes(offer)));
         const history = messages.findIndex((m) => m.role === "assistant" && m.content === answer);
         assert(history > 1 && messages[history].cacheBreakpoint);

@@ -1375,7 +1375,18 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     const prompt = messages.map(({ content }) => content).join("\n");
     calls++;
     if (calls === 1) {
-      assert(!prompt.includes(secret), "the shared GM receives only speech and attempts");
+      assert.match(prompt, /The player's part is already written/);
+      const guidance = messages.at(-3)!.content;
+      const action = messages.at(-1)!.content;
+      assert(guidance.includes(JSON.stringify([" " + secret + " "])));
+      assert(!action.includes(secret));
+      assert.deepEqual(action.split("\n").slice(1, 6), [
+        "Player: " + JSON.stringify(quote),
+        "Player: " + JSON.stringify(inline),
+        "Player attempts: " + JSON.stringify(attempt + ' The label reads "' + inaccessible + '".'),
+        "Player: " + JSON.stringify(question),
+        "Player attempts: " + JSON.stringify("I sit down."),
+      ]);
       assert(prompt.includes(attempt));
       assert(prompt.includes(inaccessible));
       assert(!prompt.includes("relationshipAnswersDue"));

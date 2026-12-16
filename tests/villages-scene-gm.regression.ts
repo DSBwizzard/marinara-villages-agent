@@ -76,8 +76,10 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const last = messages[header + 1].content;
       const submission = invited ? last : last.slice(last.indexOf("\n") + 1);
       if (calls === 1 && !invited) {
+        const notes = JSON.stringify(["  *I privately think about the silver key.* I ask, ", "\n  🪑  "]);
+        assert(messages[header - 1].content.includes(notes));
         assert.equal(submission, "“Tea?”");
-        assert(messages.every((row) => !/silver key|🪑/.test(row.content)));
+        assert(messages.filter((row) => /silver key|🪑/.test(row.content)).length === 1);
       } else if (calls === 1) {
         assert.equal(submission, "Request entry during visitor hours — The Mill / Workshop (this visit)");
         assert(!messages.some((row) => row.content.includes(message)));

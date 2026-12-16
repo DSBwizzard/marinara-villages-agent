@@ -386,8 +386,10 @@ export function createSceneWriting({
       (!passage || !onlySpokenSceneDraft(input, inputComposition) || (!call && passage.kind !== "voice"))
     )
       throw badRequest("Use spoken Say alone to reply across the doorway.");
-    const writerSubmission =
-      passage && !passage.privateGuidance ? submission?.filter((part) => part.kind !== "private") : submission;
+    // Separate private direction from what happened. Only the latter can drive shared recall and evidence.
+    const asides =
+      passage && !passage.privateGuidance ? submission?.filter((part) => part.kind === "private") : undefined;
+    const writerSubmission = asides?.length ? submission?.filter((part) => part.kind !== "private") : submission;
     const writerInput = writerSubmission?.map((part) => part.text).join("\n") ?? input;
     if (
       conversationalAction &&
@@ -646,13 +648,13 @@ export function createSceneWriting({
               ? [
                   {
                     text:
-                      "Write the public scene directly in natural paragraphs. Keep thoughts private. " +
+                      "Write the public scene directly in natural paragraphs. " +
                       (labels.length
                         ? (people.length > 1
                             ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
                             : "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n") +
                           labels.join("\n")
-                        : "Begin after the player’s words."),
+                        : "Keep private reflections internal."),
                   },
                 ]
               : []),
@@ -693,7 +695,7 @@ export function createSceneWriting({
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
-          "Continue from the attempt. Show its outcome once through what changes or how people react. It can fail. Answer what the player looks for when observable. Keep concealed details private.";
+          "Show its outcome once through reactions or observable changes. It can fail. Keep concealed details private.";
         const submissionText = remote
           ? player.name +
             " calls to " +
@@ -708,12 +710,20 @@ export function createSceneWriting({
                 : " attempts only this action. " + outcome) +
               "\n" +
               writerInput
-            : [
-                writerSubmission.some((part) => part.kind === "attempt")
-                  ? "Resolve only the listed attempts. " + outcome
-                  : "No player action or handoff.",
-                JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
-              ].join("\n");
+            : passage.privateGuidance || solo
+              ? [
+                  attempt ? "Resolve only the listed attempts. " + outcome : "No player action or handoff.",
+                  JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
+                ].join("\n")
+              : [
+                  player.name + "’s turn",
+                  ...writerSubmission.map(({ kind, text }) =>
+                    kind === "speech" ? player.name + ": " + text : player.name + " attempts: " + JSON.stringify(text),
+                  ),
+                  "",
+                  "Continue with the residents and the world only." +
+                    (attempt ? " " + outcome : " No player action or handoff."),
+                ].join("\n");
         const changes = reaction
           ? [
               peers
@@ -742,7 +752,15 @@ export function createSceneWriting({
               }),
             },
           ],
-          metadata: changes ? [{ text: changes }] : [],
+          metadata: [
+            {
+              text: asides?.length
+                ? "Private subtext for the writer only. These are silent thoughts, neither actions nor dialogue.\n" +
+                  JSON.stringify(asides.map((part) => part.text))
+                : "",
+            },
+            { text: changes },
+          ],
           circumstances: [
             ...references.map(({ block }) => block),
             ...(passage.meetLocal

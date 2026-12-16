@@ -30,7 +30,7 @@ export function captureScenePassage(
   if (spoken && voice && cast.includes(voice) && scene.contactGeneration?.doorwayVoiceIds?.includes(voice))
     return { kind: "voice", actors: [voice] };
   const actors = cast.filter((id) => contactPosition(scene, id) === scene.zoneId);
-  // Only a private reflection or a solo turn can use thoughts to guide the reply.
+  // This flag restricts the whole reply to playback. A private aside in a public turn does not.
   const privateGuidance = actors.length
     ? submission.length > 0 && submission.every((part) => part.kind === "private")
     : submission.some((part) => part.kind === "private");
