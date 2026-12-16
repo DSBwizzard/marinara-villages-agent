@@ -941,13 +941,67 @@ await runCase("scene-passage/meet-from-do", async () => {
         finishReason: "stop",
       };
     };
-    const play = await send(h, "meet", "I introduce myself to the baker.", "do");
+    const active = (await h.app.inject("/api/villages/rooms/active")).json().session;
+    const privateAside = "I think of the spring festival.";
+    const early = "Can we discuss the chapel another day?";
+    const now = "For now I just want to stay here.";
+    const first = privateAside + ' "' + early + '"',
+      second = "I look up at the clouds.",
+      last = JSON.stringify(now);
+    const res = await h.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        mode: "chat",
+        sessionId: active.id,
+        expectedSceneRevision: active.sceneRevision,
+        submissionId: "meet",
+        message: [first, second, last].join("\n\n"),
+        composition: [
+          { kind: "say", end: first.length },
+          { kind: "do", end: first.length + 2 + second.length },
+          { kind: "say", end: first.length + 4 + second.length + last.length },
+        ],
+      },
+    });
+    assert.equal(res.statusCode, 200, res.body.slice(0, 300));
+    const play = res.json().session;
     assert(!JSON.stringify(play.lines).includes("[meet "));
     assert(play.lines.some((line: { content: string }) => line.content.includes("The baker leans across")));
-    assert(
-      episode(h, "meet").e.commandReceipts.some((row) => row.admission),
-      "missing admission",
-    );
+    const cold = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+    try {
+      const state = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
+      const earlier = episode(cold, "meet").e;
+      const guest = earlier.commandReceipts.find((row) => row.admission)!.targetId;
+      const heard = (who: string) =>
+        actorEpisodeView(earlier, state.continuity, continuityActor(state, who)!, state.episodes)!.input.map(
+          (row) => row.text,
+        );
+      assert.deepEqual(heard("mara"), [early, now]);
+      assert.deepEqual(heard(guest), [now]);
+      assert(!JSON.stringify(episode(cold, "meet").view(guest)).includes("Good morning."));
+      let calls = 0;
+      cold.model.chatComplete = async (m) => {
+        calls++;
+        const prompt = m.map((row) => row.content).join("\n");
+        assert(!prompt.includes(privateAside));
+        assert(!prompt.includes(second));
+        assert(prompt.includes('"audience":"everyone here unless marked"'));
+        const scope = "[Heard by player and Mara before Baker joined] ";
+        assert(prompt.includes(scope + "Player: " + JSON.stringify(early)));
+        assert(prompt.includes(scope + "Mara: “Good morning.”"));
+        assert(prompt.includes(last));
+        assert.equal(prompt.split(early).length, 2);
+        assert.equal(m.filter((row) => row.cacheBreakpoint).length, 2);
+        return { content: "Mara: “We can save it for another day.”", finishReason: "stop" };
+      };
+      await send(cold, "after-meeting", "What did I ask you about earlier?");
+      assert.equal(calls, 1);
+      assert(!JSON.stringify(episode(cold, "after-meeting").view(guest)).includes("chapel"));
+      assert.deepEqual(heard(guest), [now]);
+    } finally {
+      await cold.stop();
+    }
   } finally {
     await h.stop();
   }
@@ -1473,6 +1527,22 @@ await runCase("scene-passage/late-arrival", async () => {
     },
   });
   try {
+    const active = (await host.app.inject("/api/villages/rooms/active")).json().session;
+    host.model.chatComplete = async () => ({ content: "I will keep the garden key safe.", finishReason: "stop" });
+    const secret = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: active.id,
+        expectedSceneRevision: active.sceneRevision,
+        submissionId: "secret-before-arrival",
+        mode: "chat",
+        targetId: "mara",
+        sceneAction: { kind: "whisper", actorId: "mara" },
+        message: "The garden key is missing.",
+      },
+    });
+    assert.equal(secret.statusCode, 200, secret.body.slice(0, 240));
     const before = "Mara sets the thimble beneath the amber cup.";
     host.model.chatComplete = async () => ({ content: before, finishReason: "stop" });
     const first = await send(host, "before-arrival", "I saved it for you.");
@@ -1486,7 +1556,8 @@ await runCase("scene-passage/late-arrival", async () => {
       cold.model.chatComplete = async (m) => {
         const text = m.map((row) => row.content).join("\n");
         assert(!text.includes(before));
-        assert(!text.includes("I saved it for you"));
+        assert(!text.includes("garden key"));
+        assert(text.includes('[Heard by player and Mara before Tess joined] Player: "I saved it for you."'));
         return { content: "Tess looks from the bench to Mara.", finishReason: "stop" };
       };
       await send(cold, "after-arrival", "What did you see before you got here?");

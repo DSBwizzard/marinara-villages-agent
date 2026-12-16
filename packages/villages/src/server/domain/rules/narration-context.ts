@@ -632,6 +632,14 @@ export function narrationContinuityContext(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
   const speakers = sceneSpeakerDirectory(scene, undefined, npcCandidates);
+  const names =
+    passage?.kind === "room" && !passage.privateGuidance && sharedRoom && audience.length > 2
+      ? new Map(
+          scene.participants
+            .filter((p) => speakers.resolveAlias(p.name)?.id === p.characterId)
+            .map((p) => [p.characterId, p.name]),
+        )
+      : undefined;
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
   const historyPart = (
     view: (typeof history.episodes)[number],
@@ -660,12 +668,15 @@ export function narrationContinuityContext(
       : undefined;
     if (passage || publicRequest) {
       const episode = state.episodes.records[episodeOrder.get(view.id)!];
-      const { exchange, provenance } = sharedSceneExchange(
+      const { exchange, provenance, splitAudience } = sharedSceneExchange(
         state,
         episode,
         view,
         audience,
         transcript ? contextScopes : new Map(contextScopes),
+        stamp && !stamp.beforeBreak && episode.room?.placeId === scene.placeId && episode.room.zoneId === scene.zoneId
+          ? names
+          : undefined,
       );
       return {
         ...emptyPart(),
@@ -679,7 +690,7 @@ export function narrationContinuityContext(
           ...(transcript && {
             transcript: true,
             transcriptOrdinal: history.ordinal?.get(view.id),
-            transcriptAudience: audience,
+            transcriptAudience: splitAudience ? "everyone here unless marked" : audience,
             ...stamp,
             // A lone voice may have heard somebody else's line. Keep the witnessed
             // transcript as reference instead of asking that voice to continue it.

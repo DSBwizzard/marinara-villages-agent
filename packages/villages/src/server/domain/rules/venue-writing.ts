@@ -47,7 +47,7 @@ export type VenueWritingBlock = {
   sinceBreak?: string;
   sharedElapsed?: string;
   transcriptOrdinal?: number;
-  transcriptAudience?: string[];
+  transcriptAudience?: string[] | "everyone here unless marked";
   sharedExchange?: { player: string; reply: string };
   evidenceId?: string;
   /** Each group needs at least one retained source. */
