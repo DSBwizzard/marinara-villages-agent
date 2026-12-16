@@ -150,6 +150,24 @@ export function readScenePassage(
     : /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
   let prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   let trailer = notes ? raw.slice(notes.index) : "";
+  // The shape of a final assessment can identify private data even when
+  // its label is wrong. Only the exact requested label can authorize a score.
+  if (!notes && scope.boundedNotes && allowReaction && scope.contributions?.exchange) {
+    const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(raw);
+    const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
+    const rows = data && Object.keys(data).length === 1 && z.array(reaction).min(1).max(8).safeParse(data.rows).data;
+    if (
+      footer &&
+      rows &&
+      rows.every(
+        (row) =>
+          (row.warmth || row.romance) &&
+          scope.actors.includes(row.owner) &&
+          (!row.about || row.about === "player" || scope.actors.includes(row.about)),
+      )
+    )
+      prose = raw.slice(0, footer.index).trimEnd();
+  }
   // Old requests reserved the entire tail. A new single-line assessment can
   // end before the story does. Resume only at unambiguous public boundaries.
   if (scope.boundedNotes && trailer) {
@@ -161,8 +179,14 @@ export function readScenePassage(
       const wrapper = entry && parseSceneObject('{"entry":' + entry[1] + "}");
       return wrapper && Object.keys(wrapper).length === 1;
     });
-    if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1)))
-      return invalid;
+    if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1))) {
+      // A complete flat list of private fields can have invalid JSON syntax.
+      // Isolate that line without repairing it. Any prose outside it still fails.
+      const shape = lines[0].replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/[ \t]/gu, "");
+      if (!scope.contributions?.exchange || !/^\[memories\]:\[\{(?:""|[:,])+\}(?:,\{(?:""|[:,])+\})*\]$/u.test(shape))
+        return invalid;
+      trailer = "";
+    }
     if (lines.length > 1 && !onlyRecords) {
       const record = /^\[memories\]:[ \t]*(\[.*\])[ \t]*$/u.exec(lines[0]);
       const data = record && parseSceneObject('{"rows":' + record[1] + "}");

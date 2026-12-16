@@ -1659,6 +1659,28 @@ await runCase("scene-passage/trailer", async () => {
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
   const neutral = readScenePassage(invite + "\n[memories]: []", group, names, true);
   assert(neutral.value && !neutral.value.keep && !neutral.issue);
+  const wrongLabel = deed.replace("[memories]", "[assessment]");
+  const isolated = readScenePassage(invite + wrongLabel, group, names, true);
+  assert.deepEqual(
+    isolated.value?.segments.map((s) => s.text),
+    ["Join me?"],
+  );
+  assert(!isolated.value?.keep);
+  assert.equal(isolated.issue, "invalid_private_record");
+  for (const row of [wrongLabel + "\n" + yes, wrongLabel + " “Wait!”", '\n[other]: [{"owner":"mara","text":"Hey."}]'])
+    assert.equal(readScenePassage(invite + row, group, names, true).value, null);
+  assert.equal(readScenePassage(invite + wrongLabel, current, names, true).value, null);
+  const malformed = '\n[memories]: [{"owner":"mara","warmth":"warmer","romance grows"}]';
+  const preserved = readScenePassage(invite + malformed, group, names, true);
+  assert.deepEqual(
+    preserved.value?.segments.map((s) => s.text),
+    ["Join me?"],
+  );
+  assert.equal(preserved.issue, "invalid_private_record");
+  assert(!preserved.value?.keep);
+  for (const suffix of [" " + yes, "\n" + yes, " “One more thing.”", " “Wait.” [{“owner”:“kit”}]"])
+    assert.equal(readScenePassage(invite + malformed + suffix, group, names, true).value, null);
+  assert.equal(readScenePassage(invite + malformed, current, names, true).value, null);
   const styled = invite + "\n\n*" + note + "*";
   const aside = "\n\n[Scene: Kit hasn't looked away.]";
   const cast = (name: string) => (names(name) === "scene" ? undefined : names(name));
