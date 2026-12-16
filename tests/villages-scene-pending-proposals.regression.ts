@@ -7,10 +7,15 @@ import { createVillageRepository } from "../packages/villages/src/server/adapter
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import {
   sceneAppointmentChoices,
+  suggestedPlanning,
+  scenePlanningContext,
+  suggestedMeetingTimes,
   confirmAgendaAppointment,
   agendaWeek,
   repairSceneAppointment,
 } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { repairSceneLine } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venue as residence } from "./fixtures/villages-resident-world.fixture.js";
@@ -152,11 +157,75 @@ await runCase("scene-proposals/planning", async () => {
     assert(options.json().residents.some((r: { id: string }) => r.id === "mara"));
     await send(
       "Would you like to compare maps?",
-      "Mara says, “That sounds interesting.”",
-      [],
+      "Mara: [plan] “Shall we meet tomorrow and spread them out?”",
+      ["Mara: [plan]"],
       ["agendaDestinations", "Work proposers", "Native housing requests"],
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    const read = async (suffix: string) =>
+      (await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/" + suffix })).json();
+    assert(host.scene().lines.every((line) => !line.content.includes("[plan]")));
+    assert.equal((await read("offers")).residents.find((x: { id: string }) => x.id === "mara").suggestsPlan, true);
+    assert((await read("planning?actorId=mara")).suggestions.length > 0);
+    assert.equal((await read("offers")).appointments.length, 0);
+    const sample = await world();
+    const invitation = suggestedPlanning(sample, host.scene(), "mara")!;
+    const ep = sample.episodes.records.at(-1)!;
+    assert(!JSON.stringify(ep).includes("[plan]"));
+    assert.equal(invitation.content, "Shall we meet tomorrow and spread them out?");
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(ep, sample.continuity, continuityActor(sample, id)!, sample.episodes);
+      assert(
+        view?.segments.some(
+          (segment) => segment.id === invitation.id && "text" in segment && segment.text === invitation.content,
+        ),
+      );
+    }
+    const places = (await read("planning?actorId=mara")).places;
+    const agenda = sample.villagers[0].agenda!;
+    const room = sample.venues[0].zones!.find((z) => z.id === "common")!;
+    room.access!.visitorHours = [{ days: ["Wednesday"], start: "07:00", end: "16:00" }];
+    agenda.reservations = [
+      {
+        source: "work",
+        id: "mill-shift",
+        dateKey: plan.time.date,
+        startMinute: 420,
+        endMinute: 960,
+        venueId: "mill",
+        zoneId: room.id,
+        activity: "Secret work description",
+        replaces: "routine",
+      },
+    ];
+    const hours = scenePlanningContext(sample, host.scene(), ["mara"], new Date())[0].text;
+    assert.match(hours, /Wed work 07:00–16:00/);
+    assert.match(hours, /Public hours here: Wed 07:00–16:00/);
+    assert(!hours.includes("Secret work description"));
+    assert.equal(
+      suggestedMeetingTimes(sample, host.scene(), "mara", new Date(), places).find((t) => t.date === plan.time.date)
+        ?.zoneId,
+      "exterior",
+    );
+    Object.assign(agenda, { calendarVersion: 1, personalizationPending: true });
+    assert.deepEqual(suggestedMeetingTimes(sample, host.scene(), "mara", new Date(), places), []);
+    assert(!scenePlanningContext(sample, host.scene(), ["mara"], new Date())[0].text.includes(" free "));
+    repairSceneLine(
+      sample,
+      ep.id + ":" + invitation.id,
+      "Mara was reading aloud.",
+      "correct-invitation",
+      new Date().toISOString(),
+    );
+    assert.equal(suggestedPlanning(sample, host.scene(), "mara"), undefined);
+    await send(
+      "Sounds good.",
+      "Mara: “Bring your compass.”",
+      ["Suggested, not booked.", "Shall we meet tomorrow and spread them out?"],
+      ["[plan] “Shall"],
+    );
+    assert.equal((await read("offers")).residents[0].suggestsPlan, true);
+    assert.equal((await read("offers")).appointments.length, 0);
     await send(
       "Tomorrow at noon?",
       "[decline] I'd prefer to leave that open.",
@@ -174,6 +243,7 @@ await runCase("scene-proposals/planning", async () => {
       plan,
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    assert.equal((await read("offers")).residents[0].suggestsPlan, undefined);
     await send("Noon?", "Maybe. [accept] I must check first.", [], [], true, undefined, false, plan);
     const mismatch = await send("Noon?", "[decline] I will be there.", [], [], true, undefined, false, plan);
     assert(
@@ -202,6 +272,10 @@ await runCase("scene-proposals/planning", async () => {
     const choices = sceneAppointmentChoices(await world(), host.scene(), new Date());
     assert.equal(choices.length, 1);
     assert.equal(choices[0].actorId, "mara");
+    assert.match(
+      scenePlanningContext(await world(), host.scene(), ["mara"], new Date())[0].text,
+      /Awaiting player confirmation/,
+    );
     const [offer] = agendaWeek(await world(), "mara", new Date(), false).pending ?? [];
     assert(offer);
     assert.deepEqual(offer.time, plan.time);

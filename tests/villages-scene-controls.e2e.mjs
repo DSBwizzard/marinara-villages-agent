@@ -127,8 +127,20 @@ await withBrowser(browser, async () => {
           assert.equal(actorId, residents[1].characterId);
           value = {
             today: "2027-04-02",
+            suggestions: [
+              { date: "2027-04-03", startMinute: 360, endMinute: 390, venueId: "mill", zoneId: "workshop" },
+            ],
             residents: [{ id: actorId, name: residents[1].name }],
-            places: [{ id: "mill", name: "The Mill", zones: [{ id: inviteZone.id, name: "Workshop" }] }],
+            places: [
+              {
+                id: "mill",
+                name: "The Mill",
+                zones: [
+                  { id: "exterior", name: "Entrance" },
+                  { id: "workshop", name: "Workshop" },
+                ],
+              },
+            ],
           };
         } else if (path.endsWith("/rooms/" + session.id + "/offers")) {
           if (route.request().method() === "POST") {
@@ -136,6 +148,8 @@ await withBrowser(browser, async () => {
             offerPending = false;
           }
           value = {
+            residents:
+              count === 2 ? [{ id: residents[1].characterId, name: residents[1].name, suggestsPlan: true }] : [],
             appointments: appointmentPending
               ? [
                   {
@@ -298,6 +312,20 @@ await withBrowser(browser, async () => {
       }
       if (count === 2) {
         await composer.fill("A draft I want to keep.");
+        const invitation = page.getByRole("button", { name: "Plan with " + residents[1].name });
+        await expect(invitation).toBeInViewport();
+        await invitation.click();
+        const planner = page.getByRole("dialog", { name: "Plan a time with " + residents[1].name });
+        await planner.getByRole("button", { name: /06:00–06:30/ }).click();
+        await expect(planner.getByLabel("From", { exact: true })).toHaveValue("06:00");
+        await expect(planner.getByLabel("Until")).toHaveValue("06:30");
+        await expect(planner.getByLabel("Village date")).toHaveValue("2027-04-03");
+        await expect(planner.getByRole("combobox", { name: "Place" })).toHaveValue("1");
+        await planner.getByRole("textbox", { name: "Activity" }).fill("Compare maps");
+        await planner.getByRole("button", { name: "Continue in Say" }).click();
+        await expect(page.getByText(/Compare maps.*Workshop.*06:00/)).toBeVisible();
+        await page.getByRole("button", { name: "Remove request" }).click();
+        await expect(composer).toContainText("A draft I want to keep.");
         const dockWithDraft = await dock.boundingBox();
         await appointmentChip.click();
         await expect(appointment).toContainText("Tea with Mara");

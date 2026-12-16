@@ -83,6 +83,7 @@ const segment = z.discriminatedUnion("kind", [
       compactAppointment: z.literal(true).optional(),
       shareAgenda: z.literal(true).optional(),
       declinePlan: z.literal(true).optional(),
+      suggestsPlan: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
       paragraphStarts,
@@ -122,6 +123,7 @@ const segment = z.discriminatedUnion("kind", [
       narratorOnly: z.literal(true).optional(),
       actors: ids.optional(),
       contributorId: id.optional(),
+      suggestsPlan: z.literal(true).optional(),
       id: label.optional(),
       sound: z
         .object({ sourceId: id, text: z.string().min(1).max(300), loud: z.literal(true).optional() })

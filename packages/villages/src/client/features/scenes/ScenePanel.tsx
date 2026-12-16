@@ -1670,6 +1670,7 @@ export function RoomPanel({
             sceneId={room.id}
             disabled={!canSend}
             noticeChips={noticeChips}
+            onPlan={onPlan && !requestDraft && !whisper && !recipient ? setPlanActor : undefined}
             onMove={onMovementTarget}
             onAccess={onAccess}
             onSceneAction={onSceneAction}

@@ -23,7 +23,7 @@ import {
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
-import { sceneAgendaContext, scenePlanDestination } from "../../domain/rules/agenda-overview.js";
+import { sceneAgendaContext, scenePlanDestination, scenePlanningContext } from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
@@ -508,6 +508,7 @@ export function createSceneWriting({
       selectedContext: ReturnType<typeof buildContext>,
       evidenceIds: string[],
       publicLines = false,
+      planners: string[] = [],
       reaction = false,
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
@@ -528,6 +529,7 @@ export function createSceneWriting({
         scenePassage: passage && {
           ...passage,
           boundedNotes: true,
+          ...(planners.length && { planners }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -577,6 +579,7 @@ export function createSceneWriting({
               : { listening: ["player", ...listeners] }),
       };
       const labels: string[] = [];
+      const named: string[] = [];
       if ((!passage?.privateGuidance && passage?.kind === "room") || focused) {
         const roles = passageLabels(selectedContext);
         const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, selectedContext.npcCandidates, roles);
@@ -590,7 +593,10 @@ export function createSceneWriting({
           const label = choices.find(
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
-          if (label) labels.push(label + ": “…”");
+          if (label) {
+            labels.push(label + ": “…”");
+            named.push(characterId);
+          }
         }
       }
       const sharedStart = (people: typeof cast, remote = false) => {
@@ -663,6 +669,10 @@ export function createSceneWriting({
       };
       if (passage && writerSubmission) {
         const remote = passage.kind === "voice";
+        const planning =
+          !remote && !passage.privateGuidance && !unaware.size && named.length
+            ? scenePlanningContext(authority, scene, named, new Date(capturedAt))
+            : [];
         const people = cast.filter((person) => passage.actors.includes(person.characterId));
         // The itinerary is shared only when every current local listener made that trip with the player.
         const travelers =
@@ -760,6 +770,15 @@ export function createSceneWriting({
                 : "",
             },
             { text: changes },
+            {
+              text: planning.length
+                ? "Current hours replace earlier claims. Each resident knows their own.\n" +
+                  planning.map((p) => p.text).join("\n") +
+                  "\nFor an invitation or discussion of when to meet, write " +
+                  (planning.length === 1 ? planning[0].name : "Name") +
+                  ": [plan] “…” to open planning for a new meeting. Only confirmed appointments are booked."
+                : "",
+            },
           ],
           circumstances: [
             ...references.map(({ block }) => block),
@@ -788,7 +807,13 @@ export function createSceneWriting({
         return {
           fitted,
           model: { model: model.model, connectionId: model.connectionId },
-          readset: passageReadset(selectedContext, fitted.evidenceIds, labels.length > 0, reaction),
+          readset: passageReadset(
+            selectedContext,
+            fitted.evidenceIds,
+            labels.length > 0,
+            planning.map((p) => p.id),
+            reaction,
+          ),
         };
       }
       const repairs = ordinary

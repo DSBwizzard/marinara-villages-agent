@@ -43,7 +43,12 @@ import { sceneAccessRequest } from "../../domain/decoding/narration-submission.j
 import { contactPosition } from "../../domain/rules/venue-contact.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { sceneAgendaPlaces, sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
+import {
+  sceneAgendaPlaces,
+  sceneAppointmentChoices,
+  suggestedPlanning,
+  suggestedMeetingTimes,
+} from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
@@ -89,6 +94,8 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
         return {
           residents,
           places,
+          ...(actorId &&
+            residents.length && { suggestions: suggestedMeetingTimes(world, scene, actorId, now, places) }),
           today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
         };
       } catch (error) {
@@ -122,7 +129,11 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
             (row) =>
               scene.activeIds.includes(row.characterId) && contactPosition(scene, row.characterId) === scene.zoneId,
           )
-          .map((row) => ({ id: row.characterId, name: row.cardSnapshot.name })),
+          .map((row) => ({
+            id: row.characterId,
+            name: row.cardSnapshot.name,
+            ...(suggestedPlanning(world, scene, row.characterId) && { suggestsPlan: true }),
+          })),
         appointments: sceneAppointmentChoices(world, scene, now),
       };
     } catch (error) {

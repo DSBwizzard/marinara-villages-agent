@@ -40,6 +40,7 @@ const scenePassage = z
     actors: z.array(id).max(32),
     privateGuidance: z.literal(true).optional(),
     publicLines: z.literal(true).optional(),
+    planners: z.array(id).max(32).optional(),
     boundedNotes: z.literal(true).optional(),
     meetLocal: z.literal(true).optional(),
     contributions: z

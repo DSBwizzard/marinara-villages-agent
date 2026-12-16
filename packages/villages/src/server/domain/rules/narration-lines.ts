@@ -278,6 +278,10 @@ export function narrationLines(
         ...line,
         ...(portrait && person && { respondentId: portrait }),
         ...(agendaDetail ? { agendaDetail } : {}),
+        ...(row.suggestsPlan &&
+          person &&
+          passage?.planners?.includes(person.characterId) &&
+          (line.contributorId ?? line.speakerId) === person.characterId && { suggestsPlan: true as const }),
         id: ids[index],
         ...(paragraphStarts?.length && row.text === line.content ? { paragraphStarts } : {}),
         ...(readingBeat && nameFormat.orderedSceneBeats

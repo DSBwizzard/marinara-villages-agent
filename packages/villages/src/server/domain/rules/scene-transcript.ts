@@ -120,6 +120,7 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
             ...(typeof row.agendaDetail === "string" && row.agendaDetail.length <= 700
               ? { agendaDetail: row.agendaDetail }
               : {}),
+            ...(row.suggestsPlan === true && { suggestsPlan: true as const }),
             ...(row.viaDoorway === true ? { viaDoorway: true } : {}),
             ...(Array.isArray(row.physicalIdsAfter)
               ? {

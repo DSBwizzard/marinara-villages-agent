@@ -1653,6 +1653,23 @@ await runCase("scene-passage/voice", async () => {
     assert.deepEqual(readScenePassage(raw, scope, identify).value, { segments: [{ kind: "narration", text: raw }] });
   }
   const current = { ...scope, publicLines: true as const };
+  const invited = { ...current, kind: "room" as const, planners: ["mara"] };
+  const ask = "Mara: [plan] “Tomorrow?”";
+  assert.deepEqual(readScenePassage(ask, invited, identify).value, {
+    segments: [{ kind: "dialogue", speakerId: "mara", text: "Tomorrow?", suggestsPlan: true }],
+  });
+  assert.deepEqual(readScenePassage(ask + " She waves.", invited, identify).value, {
+    segments: [{ kind: "narration", contributorId: "mara", text: "“Tomorrow?” She waves.", suggestsPlan: true }],
+  });
+  assert.deepEqual(readScenePassage(ask, invited, () => undefined).value, {
+    segments: [{ kind: "narration", text: "Mara: “Tomorrow?”" }],
+  });
+  assert.deepEqual(readScenePassage(ask, { ...invited, planners: [] }, identify).value, {
+    segments: [{ kind: "dialogue", speakerId: "mara", text: "Tomorrow?" }],
+  });
+  assert.deepEqual(readScenePassage("Mara: “The sign says [plan] here.”", invited, identify).value, {
+    segments: [{ kind: "narration", contributorId: "mara", text: "“The sign says [plan] here.”" }],
+  });
   for (const raw of [
     'Mara: "Under the mat," she whispers.',
     'Mara: "Blue" is written on the label.',

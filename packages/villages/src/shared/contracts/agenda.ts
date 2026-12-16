@@ -10,6 +10,7 @@ export type AgendaTime = {
 
 export type ScenePlan = { actorId: string; activity: string; time: AgendaTime };
 export type ScenePlanningOptions = {
+  suggestions?: AgendaTime[];
   residents: { id: string; name: string }[];
   places: { id: string; name: string; zones: { id: string; name: string }[] }[];
   today: string;

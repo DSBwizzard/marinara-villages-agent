@@ -13,6 +13,8 @@ export type ScenePassage = {
   privateGuidance?: true;
   /** Only new requests reserve a complete caption line for public words. */
   publicLines?: true;
+  /** A named resident may invite planning. This never establishes terms or consent. */
+  planners?: string[];
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
@@ -265,6 +267,7 @@ export function readScenePassage(
     text: string;
     speakerId?: string;
     contributorId?: string;
+    suggestsPlan?: true;
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
@@ -349,7 +352,13 @@ export function readScenePassage(
     // Keep wrapped narration together. A newline alone must not use another saved line.
     let local: string[] = [];
     let contributorId: string | undefined;
-    for (const line of lines) {
+    let localPlan = false;
+    for (const rawLine of lines) {
+      // Strip the UI cue only at a real caption. The invitation can accompany a gesture.
+      const invitation = canSpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
+      const inviter = invitation && passageSpeakerLabel(invitation[1]) && resolveSpeaker?.(invitation[1]);
+      const line = invitation ? invitation[1] + ": " + invitation[2] : rawLine;
+      const suggestsPlan = !!inviter && scope.planners?.includes(inviter);
       const caption =
         canSpeak &&
         /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
@@ -369,8 +378,10 @@ export function readScenePassage(
           scope.kind === "room" && canSpeak && scope.publicLines && /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim());
         const author = heading && passageSpeakerLabel(heading[1]) && resolveSpeaker?.(heading[1]);
         if (heading && !flushLocal()) return limits;
-        if (author && scope.actors.includes(author)) contributorId = author;
-        else if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
+        if (author && scope.actors.includes(author)) {
+          contributorId = author;
+          localPlan = suggestsPlan;
+        } else if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
           contributorId = scope.actors[0];
         local.push(
           heading && author && scope.actors.includes(author)
@@ -383,7 +394,7 @@ export function readScenePassage(
         continue;
       }
       if (!flushLocal() || segments.length >= MAX_PASSAGE_SEGMENTS) return limits;
-      segments.push({ kind: "dialogue", speakerId, text: words });
+      segments.push({ kind: "dialogue", speakerId, text: words, ...(suggestsPlan && { suggestsPlan: true as const }) });
     }
     if (!flushLocal()) return limits;
 
@@ -402,12 +413,14 @@ export function readScenePassage(
           kind: "narration",
           text: words,
           ...(contributorId && { contributorId }),
+          ...(localPlan && { suggestsPlan: true as const }),
           ...(performer && !scope.privateGuidance && { actors: [performer] }),
           ...((impression || scope.privateGuidance) && { narratorOnly: true }),
         });
         remaining = remaining.slice(end).trimStart();
       }
       contributorId = undefined;
+      localPlan = false;
       return true;
     }
   }

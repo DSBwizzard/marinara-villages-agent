@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ScenePlan, ScenePlanningOptions } from "../../../shared/contracts/agenda.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ModalDialog } from "../../shared/ModalDialog.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { WeeklyAgenda } from "../../shared/WeeklyAgenda.js";
 
 export function ScenePlanning({
@@ -22,6 +23,8 @@ export function ScenePlanning({
   const [options, setOptions] = useState<ScenePlanningOptions>();
   const resident = actor.id;
   const [destination, setDestination] = useState("");
+  const [from, setFrom] = useState("");
+  const [until, setUntil] = useState("");
   const [date, setDate] = useState("");
   const [showWeek, setShowWeek] = useState(false);
   const [error, setError] = useState("");
@@ -109,6 +112,42 @@ export function ScenePlanning({
             <>
               {!inquiry && (
                 <>
+                  {!!options.suggestions?.length && (
+                    <fieldset>
+                      <legend>Possible times</legend>
+                      <p>Pick one or enter your own. You’ll confirm after you both agree.</p>
+                      {options.suggestions.map((time) => {
+                        const index = locations.findIndex(
+                          ({ venue, zone }) => venue.id === time.venueId && zone.id === time.zoneId,
+                        );
+                        const location = locations[index];
+                        if (!location) return null;
+                        const start = workTime(time.startMinute),
+                          end = workTime(time.endMinute);
+                        return (
+                          <button
+                            key={time.date}
+                            type="button"
+                            onClick={() => {
+                              setDate(time.date);
+                              setDestination(String(index));
+                              setFrom(start);
+                              setUntil(end);
+                              setError("");
+                            }}
+                          >
+                            {new Date(time.date + "T00:00:00Z").toLocaleDateString(undefined, {
+                              weekday: "short",
+                              month: "short",
+                              day: "numeric",
+                              timeZone: "UTC",
+                            })}{" "}
+                            {start}–{end} — {location.venue.name}, {location.zone.name}
+                          </button>
+                        );
+                      })}
+                    </fieldset>
+                  )}
                   <label>
                     Activity
                     <input autoComplete="off" name="activity" maxLength={240} required />
@@ -146,11 +185,25 @@ export function ScenePlanning({
                 <>
                   <label>
                     From
-                    <input autoComplete="off" type="time" name="start" required />
+                    <input
+                      autoComplete="off"
+                      type="time"
+                      name="start"
+                      value={from}
+                      onChange={(e) => setFrom(e.target.value)}
+                      required
+                    />
                   </label>
                   <label>
                     Until
-                    <input autoComplete="off" type="time" name="end" required />
+                    <input
+                      autoComplete="off"
+                      type="time"
+                      name="end"
+                      value={until}
+                      onChange={(e) => setUntil(e.target.value)}
+                      required
+                    />
                   </label>
                 </>
               )}

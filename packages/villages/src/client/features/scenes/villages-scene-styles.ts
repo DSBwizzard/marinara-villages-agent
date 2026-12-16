@@ -153,6 +153,9 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
   box-shadow:0 .75rem 2rem #0006;
 }
 .villages-scene-appointment::backdrop { background:#11131c70; }
+.villages-scene-planning fieldset { display:grid; gap:.45rem; margin:.5rem 0; min-width:0; padding:.5rem; border:1px solid var(--border); border-radius:.55rem; }
+.villages-scene-planning fieldset p { margin:0; }
+.villages-scene-planning fieldset button { min-height:44px; padding:.4rem; border-radius:.45rem; cursor:pointer; background:var(--primary); color:var(--primary-foreground); white-space:normal; overflow-wrap:anywhere; }
 .villages-scene-planning textarea { color:var(--foreground); background:var(--popover); border:1px solid var(--foreground); border-radius:.45rem; padding:.4rem .6rem; min-height:4.5rem; font:inherit; }
 .villages-founding-dialog.villages-scene-appointment > header { margin:0 0 .75rem; padding:0; background:transparent; }
 .villages-scene-appointment > header h3 { font-size:1.35rem; }

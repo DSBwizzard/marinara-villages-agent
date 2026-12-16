@@ -25,7 +25,7 @@ type Offers = {
     move?: { actorId: string; zoneId: string };
   }[];
   appointments?: Appointment[];
-  residents?: { id: string; name: string }[];
+  residents?: { id: string; name: string; suggestsPlan?: true }[];
 };
 
 const appointmentDate = new Intl.DateTimeFormat(undefined, {
@@ -39,6 +39,7 @@ export function SceneOffers({
   sceneId,
   disabled,
   noticeChips,
+  onPlan,
   onMove,
   onAccess,
   onSceneAction,
@@ -46,6 +47,7 @@ export function SceneOffers({
   sceneId: string;
   disabled: boolean;
   noticeChips: HTMLDivElement | null;
+  onPlan?: (actor: { id: string; name: string }) => void;
   onMove: (zoneId: string, trespass: boolean, companions: string[]) => void;
   onAccess?: () => Promise<void>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
@@ -132,6 +134,23 @@ export function SceneOffers({
       {noticeChips &&
         createPortal(
           <>
+            {!disabled &&
+              onPlan &&
+              residents.map(
+                ({ id, name, suggestsPlan }) =>
+                  suggestsPlan &&
+                  !appointments.some((offer) => offer.actorId === id) && (
+                    <button
+                      key={id}
+                      type="button"
+                      className="villages-scene-appointment-chip"
+                      aria-haspopup="dialog"
+                      onClick={() => onPlan({ id, name })}
+                    >
+                      Plan with {name}
+                    </button>
+                  ),
+              )}
             {!disabled && appointments.length > 0 && (
               <button
                 type="button"
@@ -157,6 +176,7 @@ export function SceneOffers({
                 className="villages-scene-appointment"
                 onClose={() => setAppointmentsOpen(false)}
               >
+                <p>Waiting for your confirmation.</p>
                 {appointments.map((offer) => (
                   <section key={offer.token}>
                     <strong>{offer.activity ? `${offer.activity} with ${offer.name}` : offer.name}</strong>
