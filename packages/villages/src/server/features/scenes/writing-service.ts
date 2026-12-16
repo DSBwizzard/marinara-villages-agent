@@ -706,6 +706,13 @@ export function createSceneWriting({
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
           "Show its outcome once through reactions or observable changes. It can fail. Keep concealed details private.";
+        const cue = planning.length
+          ? "If " +
+            (planning.length === 1 ? planning[0].name : "a listed resident") +
+            " invites the player to meet later or proposes a time, begin that paragraph with " +
+            (planning.length === 1 ? planning[0].name : "Name") +
+            ": [plan] “…” so the player can arrange it. Only confirmed appointments are booked."
+          : "";
         const submissionText = remote
           ? player.name +
             " calls to " +
@@ -718,6 +725,7 @@ export function createSceneWriting({
               (writerSubmission[0].kind === "speech"
                 ? " speaks only (no action or handoff)."
                 : " attempts only this action. " + outcome) +
+              (cue ? " " + cue : "") +
               "\n" +
               writerInput
             : passage.privateGuidance || solo
@@ -732,7 +740,8 @@ export function createSceneWriting({
                   ),
                   "",
                   "Continue with the residents and the world only." +
-                    (attempt ? " " + outcome : " No player action or handoff."),
+                    (attempt ? " " + outcome : " No player action or handoff.") +
+                    (cue ? "\n\n" + cue : ""),
                 ].join("\n");
         const changes = reaction
           ? [
@@ -793,19 +802,12 @@ export function createSceneWriting({
             ),
           ],
         });
-        const cue = planning.length
-          ? "\n\nIf " +
-            (planning.length === 1 ? planning[0].name : "a listed resident") +
-            " invites the player to meet later or proposes a time, begin that paragraph with " +
-            (planning.length === 1 ? planning[0].name : "Name") +
-            ": [plan] “…” so the player can arrange it. Only confirmed appointments are booked."
-          : "";
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          (reaction
+          reaction
             ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
-            : submissionText) + cue,
+            : submissionText,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {

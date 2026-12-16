@@ -1267,9 +1267,9 @@ await runCase("scene-passage/private-guidance", async () => {
       assert(!notes[0].cacheBreakpoint);
       assert.match(notes[0].content, /Private subtext for the writer only/);
       assert(notes[0].content.includes(JSON.stringify([thought + " "])));
-      const [playerOnly, invitation] = messages.at(-1)!.content.split("\n\n");
-      assert(playerOnly.endsWith('"Hello, Mara."'));
-      assert(invitation.startsWith("If Mara invites"));
+      const [direction, ...playerOnly] = messages.at(-1)!.content.split("\n");
+      assert(direction.includes("If Mara invites"));
+      assert.deepEqual(playerOnly, ['"Hello, Mara."']);
       return { content: reply, finishReason: "stop" };
     };
     const r = await h.app.inject({
