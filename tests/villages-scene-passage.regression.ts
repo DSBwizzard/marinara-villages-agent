@@ -600,7 +600,7 @@ await runCase("scene-passage/full-room", async () => {
         assert(!messages.some((row) => row.content.includes(" -> listenerID")));
         return {
           content:
-            "Kit waits.\n[action mara]: " +
+            "Kit waits.\n\nMara: “Good morning.”\n\n[action mara]: " +
             denial +
             '\n\n[action nell]: Nell offers a seat.\n[memories]: [{"owner":"kit","about":"mara","warmth":"cooler"},{"owner":"guest","about":"nell","warmth":"warmer"}]',
           finishReason: "stop",
@@ -643,7 +643,9 @@ await runCase("scene-passage/full-room", async () => {
       try {
         reopened.model.chatComplete = async (messages) => {
           const context = messages.find((m) => m.content.includes("Private attitudes"))?.content;
-          assert(context?.includes("Past tension.") && context.includes("opened my mail"), context);
+          assert(!context?.includes("Past tension."), "Do not blame the greeting for the whole exchange.");
+          assert(messages.some((m) => m.content.includes("opened my mail")));
+          assert(messages.some((m) => m.content.includes("Good morning.")));
           assert(!messages.some((m) => m.content.includes("[action mara -> kit cooler]")));
           return { content: "Kit takes the parcel.", finishReason: "stop" };
         };

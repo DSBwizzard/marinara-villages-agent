@@ -483,13 +483,17 @@ export function narrationContinuityContext(
     const losses = reactions.length && relationshipLosses(state.continuity);
     const incident = losses ? reactions.findLast((entry) => losses.has(entry.version.id)) : undefined;
     const subject = incident?.version.about[0].id;
-    const fact = incident?.version.sources.find(
-      (source) =>
-        (source.kind === "speech" || source.kind === "observation") &&
-        source.actorId === subject &&
-        source.excerpt &&
-        source.excerpt.length <= 480,
-    );
+    // A change can belong to an exchange. Never single out one of its
+    // lines as the cause or infer that everyone witnessed the rest.
+    const source = incident?.version.sources.length === 1 ? incident.version.sources[0] : undefined;
+    const fact =
+      source &&
+      (source.kind === "speech" || source.kind === "observation") &&
+      source.actorId === subject &&
+      source.excerpt &&
+      source.excerpt.length <= 480
+        ? source
+        : undefined;
     const prior = fact && state.episodes.records.find((e) => e.id === fact.episodeId);
     const safe = prior && gmEpisodeView(prior, state.continuity, listeners, state.episodes);
     if (
