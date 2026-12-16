@@ -394,7 +394,8 @@ async function turn(id: string, raw: object | string, message?: string, contacte
   else {
     if (id === "mixed") {
       assert.equal(lastInput.split("\n").at(-1), "“We can discuss the harbour tomorrow.”");
-      assert.doesNotMatch(lastPrompt, /hidden brass key|🪑/);
+      assert(lastPrompt.includes(JSON.stringify(["  I privately think of the hidden brass key.\nI say, ", "  🪑"])));
+      assert.doesNotMatch(lastInput, /hidden brass key|🪑/);
     } else assert(lastInput.includes(payload.message));
   }
   assert.equal(completions, before + 1);
@@ -1059,8 +1060,9 @@ try {
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;
   assert.equal(composedEpisode.continuityVersionIds.length, 0);
-  assert(!lastPrompt.includes(thought));
-  assert(lastPrompt.includes(attempt));
+  assert(lastPrompt.includes(JSON.stringify([thought])));
+  assert(!lastInput.includes(thought));
+  assert(lastInput.includes(attempt));
   assert(composedEpisode.segments.every((line) => !line.narratorOnly && line.heardBy.includes("aqua")));
   assert.equal(composedEpisode.segments[0].content, observation);
   assert(!composedEpisode.grounding.some(({ excerpt }) => excerpt === thought || excerpt === attempt));
