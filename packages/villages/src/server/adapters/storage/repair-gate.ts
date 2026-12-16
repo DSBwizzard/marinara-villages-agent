@@ -488,7 +488,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       if (mode === "scene-retry")
         throw new VillagesRequestError(
           409,
-          "Other Village work is saving. Try Retry again shortly.",
+          "Other Village work is saving. Choose Recover saved retry in the Scene menu to finish without a new GM request.",
           "SCENE_RETRY_BUSY",
         );
       if (mode === "departure-recovery") throw conflict("Earlier Village work is still settling.", "STORAGE_SETTLING");

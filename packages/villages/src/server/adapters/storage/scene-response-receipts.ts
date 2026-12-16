@@ -1,3 +1,4 @@
+import type { VenueOperation } from "../../domain/models/operation-model.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { createDocumentMutator } from "./document-store.js";
@@ -112,6 +113,23 @@ export function readSceneResponseReceipt(raw: unknown, scope?: OperationEvidence
 }
 
 /** Dispatch claims precede model work; immutable response bodies precede Scene adoption. */
+// A crash can leave the selected response durable while the Scene still says dispatching.
+export async function retainedRetry(
+  documents: CapabilityDocumentStore,
+  owner: OperationEvidenceScope,
+  operation: VenueOperation,
+) {
+  if (operation.kind !== "retry") return false;
+  if (Object.keys(operation.checkpoints).some((k) => k.startsWith("writing-completion:"))) return true;
+  for (const [key, attempt] of Object.entries(operation.attempts)) {
+    if (attempt.status === "rejected") continue;
+    if (attempt.status === "complete") return true;
+    const signature = JSON.stringify([owner.id, operation.id, operation.sceneRevision, operation.input, key]);
+    if (await createSceneResponseReceipts(documents).read(owner, signature)) return true;
+  }
+  return false;
+}
+
 export function createSceneResponseReceipts(documents: CapabilityDocumentStore) {
   const mutate = createDocumentMutator(() => documents),
     evidence = operationEvidenceStore(documents);

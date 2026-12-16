@@ -8,6 +8,7 @@ import {
   readMemoryHead,
 } from "../../adapters/storage/memory-payload-store.js";
 import { operationEvidenceStore } from "../../adapters/storage/operation-evidence.js";
+import { retainedRetry } from "../../adapters/storage/scene-response-receipts.js";
 import { readSceneRetryRecord } from "../../adapters/storage/scene-retry-record.js";
 import { readVillageRoot, type createVillageRepository } from "../../adapters/storage/village-repository.js";
 import { validateBackgroundJobRecord } from "../../adapters/storage/background-responses.js";
@@ -21,6 +22,8 @@ import { VillagesRequestError } from "../../domain/rules/errors.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { acceptNarration } from "../../domain/rules/narration-native.js";
 import { narrationSceneNotices } from "../../domain/rules/narration-notices.js";
+import { readPersonalMailInput } from "../../domain/decoding/mailbox-codec.js";
+import { readResidentPlanningInput } from "../../domain/rules/resident-planning.js";
 import { retryableEpisode, sceneRetryAuthority } from "../../domain/rules/scene-retry.js";
 import { mutableSceneSubmission } from "../../domain/rules/scene-submissions.js";
 import type { SceneWritingRequest, SceneReply } from "./writing-service.js";
@@ -53,12 +56,32 @@ export function createSceneRetry(ports: RetryPorts) {
   async function check(scene: VenueScene, operationId?: string) {
     if (scene.status !== "active" || (await ports.readActive()).sessionId !== scene.id)
       unavailable("Retry is available only in the active Scene.");
-    if (scene.operation && scene.operation.id !== operationId && scene.operation.status !== "complete")
+    if (
+      scene.operation &&
+      scene.operation.id !== operationId &&
+      (scene.operation.status !== "complete" || scene.operation.stage === "draft" || !!scene.operation.error)
+    )
       unavailable("Finish the pending Scene request before retrying a reply.");
     const turn = scene.submissions.at(-1),
       reply = turn?.replyLineIds;
     if (turn?.mode !== "chat" || turn.id === "greeting" || turn.acceptance.status !== "applied" || !reply?.length)
       unavailable("The latest turn is not an accepted ordinary reply.");
+    if (
+      scene.visitorIntroduction ||
+      turn.plan ||
+      turn.accessRequest ||
+      turn.invitation ||
+      turn.moveWithZoneId ||
+      turn.rememberFor ||
+      (turn.sceneAction &&
+        !(
+          turn.sceneAction.kind === "address" ||
+          turn.sceneAction.kind === "call" ||
+          (turn.sceneAction.kind === "whisper" && !turn.sceneAction.proposal)
+        )) ||
+      scene.unawareOccupants?.length
+    )
+      unavailable("Only ordinary conversations can be retried.");
     if (!reply.every((id, index) => scene.lines[scene.lines.length - reply.length + index]?.id === id))
       unavailable("The Scene moved on after that reply.");
 
@@ -85,6 +108,7 @@ export function createSceneRetry(ports: RetryPorts) {
           manifest.records,
           manifest.versions,
           manifest.receipts,
+          manifest.relationshipBaselines ?? null,
           manifest.episodeRevision,
           manifest.episodes,
         ]);
@@ -93,10 +117,27 @@ export function createSceneRetry(ports: RetryPorts) {
     return { turn, retry, world, payloads };
   }
 
+  async function savedRetry(scene: VenueScene, operation = scene.operation) {
+    const sessionId = scene.id;
+    if (operation?.kind !== "retry") return;
+    const { requestId, token } = operation.input;
+    if (
+      typeof requestId !== "string" ||
+      typeof token !== "string" ||
+      operationIdFor(sessionId, requestId, token) !== operation.id
+    )
+      return;
+    if (await retainedRetry(ports.documents(), scene, operation)) return { token, resumeRequestId: requestId };
+  }
+
   async function target(scene: VenueScene) {
     try {
       const recovery =
         scene.operation?.kind === "retry" && scene.operation.status === "interrupted" ? scene.operation : undefined;
+      if (recovery) {
+        const saved = await savedRetry(scene);
+        if (saved) return saved;
+      }
       const { retry } = await check(scene, recovery?.id);
       return { token: retryToken(scene, retry.episodeId) };
     } catch (error) {
@@ -118,31 +159,43 @@ export function createSceneRetry(ports: RetryPorts) {
       state.continuity.versions.filter((row) => ownedVersions.has(row.id)).map((row) => row.rootId),
     );
     const units = [episodeId, ...episode.continuityVersionIds, ...introduced];
+    const owners = new Set(
+      state.continuity.records.flatMap((row) => (introduced.has(row.id) && row.owner ? [row.owner.id] : [])),
+    );
     if (introduced.size) {
       for (const row of state.continuity.versions) if (!ownedVersions.has(row.id)) introduced.delete(row.rootId);
       if (state.residentPlans.plans.some((plan) => plan.wishId && introduced.has(plan.wishId)))
         unavailable("A Wish from that reply already has a follow-up.");
     }
+    // A pending letter or plan can carry a derived attitude without the source episode ID.
     const jobs = await ports.documents().list(VILLAGES_PACKAGE_ID, "background-work");
     for (const row of jobs) {
       validateBackgroundJobRecord(row);
       const job = row.data as Job;
-      const current = job.seed === state.seed && !["completed", "obsolete"].includes(job.status) ? job.input : null;
-      const replacement = job.replacement?.seed === state.seed ? job.replacement.input : null;
-      const owned = JSON.stringify([current, replacement]);
-      if (units.some((id) => owned.includes(id))) unavailable("Pending Village work already uses that reply.");
+      for (const task of [["completed", "obsolete"].includes(job.status) ? undefined : job, job.replacement]) {
+        if (!task || task.seed !== state.seed) continue;
+        if (
+          (task.kind === "personal-mail" && owners.has(readPersonalMailInput(task.input).residentId)) ||
+          (task.kind === "resident-planning" &&
+            readResidentPlanningInput(task.input).context.residents.some((row) => owners.has(row.characterId)))
+        )
+          unavailable("A resident is already using that reply in a message or plan.");
+        const owned = JSON.stringify(task.input);
+        if (units.some((id) => owned.includes(id))) unavailable("Pending Village work already uses that reply.");
+      }
     }
   }
 
   const operationIdFor = (sessionId: string, requestId: string, token: string) =>
     "retry-" + memoryHash([sessionId, token, requestId]);
 
-  async function retryReply(sessionId: string, requestId: string, token: string) {
+  async function retryReply(sessionId: string, requestId: string, token: string, recoveryOnly = false) {
     const id = operationIdFor(sessionId, requestId, token);
     let original!: SceneWritingRequest;
     let publication!: SceneReply;
     const scene = await ports.readSession(sessionId);
     const prior = scene.operation?.id === id && scene.operation.kind === "retry" ? scene.operation : undefined;
+    if (recoveryOnly && prior?.status !== "interrupted") unavailable("This retry has already settled.");
     if (prior && prior.input.token !== token) unavailable("That Retry belongs to a different reply.");
     if (prior?.status === "complete")
       return {
@@ -163,6 +216,8 @@ export function createSceneRetry(ports: RetryPorts) {
           !prior && live.operation?.kind === "retry" && live.operation.status === "interrupted"
             ? live.operation
             : undefined;
+        if (interrupted && (await savedRetry(live)))
+          unavailable("Finish saving the purchased reply before starting a new Retry.");
         const admitted = await check(live, prior?.id ?? interrupted?.id);
         if (!prior && retryToken(live, admitted.retry.episodeId) !== token)
           unavailable("That Retry belongs to an earlier reply.");
@@ -196,7 +251,15 @@ export function createSceneRetry(ports: RetryPorts) {
         }
         return admitted;
       }),
-    );
+    ).catch(async (error: unknown) => {
+      if (
+        prior?.status === "interrupted" &&
+        error instanceof VillagesRequestError &&
+        error.code === "SCENE_RETRY_UNAVAILABLE"
+      )
+        await ports.cancelVenueOperation(sessionId, prior);
+      throw error;
+    });
     const pending = ports.coordinateVenue(
       sessionId,
       id,
@@ -261,7 +324,11 @@ export function createSceneRetry(ports: RetryPorts) {
                     unavailable("The alternate reply failed validation. Your reply is kept.");
                   }
                   const episode = accepted.episode;
-                  if (!episode || accepted.held || !retryableEpisode(state, episode, authority))
+                  if (
+                    !episode ||
+                    accepted.held ||
+                    !retryableEpisode(state, episode, authority, original.readset.source.scene)
+                  )
                     unavailable(
                       "The alternate reply needs effects that Retry cannot safely apply. Your reply is kept.",
                     );
@@ -344,7 +411,10 @@ export function createSceneRetry(ports: RetryPorts) {
           if (
             current.operation?.id === id &&
             current.operation.kind === "retry" &&
-            current.operation.status === "interrupted"
+            current.operation.status === "interrupted" &&
+            // Preserve a completed purchase across a transient failure to save. A stale or rejected result is final.
+            (!(await savedRetry(current)) ||
+              (error instanceof VillagesRequestError && error.code === "SCENE_RETRY_UNAVAILABLE"))
           )
             await ports.cancelVenueOperation(sessionId, current.operation);
         } catch {
@@ -354,5 +424,5 @@ export function createSceneRetry(ports: RetryPorts) {
       }),
     );
   }
-  return { retryReply, target };
+  return { retryReply, target, savedRetry };
 }

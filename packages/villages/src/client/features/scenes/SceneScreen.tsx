@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import { useMenuDaylight } from "../../shared/useVillageLighting.js";
 import type { RoomOperation, SceneView } from "../../../shared/contracts/village.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
 import { request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { playerDisplayName, venuePictureOf } from "../../shared/presentation.js";
@@ -31,6 +32,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
   }, [controller.room?.id, displayedSubmissionId]);
   const sceneId = controller.room?.id;
   const sceneLifetime = useRef<string | undefined>(sceneId);
+  const { roomCompletionRef } = controller;
   const [contactReviewBusy, setContactReviewBusy] = useState(false);
   const contactReviewPending = useRef(false);
   const contactReviewGeneration = useRef(0);
@@ -114,6 +116,42 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
       room.operation.status === "interrupted" ||
       (room.operation.status === "complete" && !!room.operation.error));
   const liveVenue = snapshot?.settings.venues.find((venue) => venue.id === room?.placeId);
+  async function retryLatest(original: SceneView) {
+    if (!original.retryReply || roomCompletionRef.current || roomBusy || sceneLifetime.current !== original.id) return;
+    const requestId = original.retryReply.resumeRequestId ?? createVillagesClientId();
+    const claim = { roomId: original.id, submissionId: requestId };
+    const current = () => sceneLifetime.current === original.id && roomCompletionRef.current === claim;
+    roomCompletionRef.current = claim;
+    setRoomBusy(true);
+    setRoomError("");
+    try {
+      const result = await request<{ saved: boolean; replacedNoticeIds: string[] }>("/rooms/retry", {
+        method: "POST",
+        body: JSON.stringify({ sessionId: original.id, requestId, token: original.retryReply.token }),
+      });
+      if (current() && !result.saved) setRoomError("The original reply is still in place.");
+      if (current() && result.saved) {
+        controller.setRoomNotices((events) => events.filter((event) => !result.replacedNoticeIds.includes(event.id)));
+        sceneReading.enterAtEnd.current = false;
+        void loadSnapshot();
+      }
+    } catch (cause) {
+      if (current()) setRoomError(sceneFailure(cause, "Could not retry the reply.", "retry"));
+    }
+    try {
+      const { session } = await request<{ session: SceneView | null }>("/rooms/active", {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (current() && session?.id === original.id) setRoom(session);
+    } catch (cause) {
+      if (current()) setRoomError(sceneFailure(cause, "Could not refresh the reply.", "read"));
+    } finally {
+      if (roomCompletionRef.current === claim) {
+        roomCompletionRef.current = null;
+        setRoomBusy(false);
+      }
+    }
+  }
   const cardCharacters = [...(snapshot?.villagers ?? []), ...(snapshot?.visitors ?? [])];
 
   return (
@@ -428,6 +466,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
+          onRetryReply={() => void retryLatest(room)}
           onSend={async (addressedId) => {
             await sendRoom(undefined, currentDraftComposition(), undefined, addressedId);
           }}

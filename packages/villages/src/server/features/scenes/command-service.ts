@@ -1892,7 +1892,20 @@ export function createSceneCommands({
             ),
           { recovery: true },
         );
-      if (operation.kind === "retry") return cancelVenueOperation(id, operation);
+      if (operation.kind === "retry") {
+        // The coordinator marks this request interrupted before recovery. Its saved response can finish without another call.
+        const saved = retry && (await retry.savedRetry(await readSession(id)));
+        if (retry && saved) {
+          try {
+            await retry.retryReply(id, saved.resumeRequestId, saved.token, true);
+            return;
+          } catch (error) {
+            if (!(error instanceof VillagesRequestError) || error.code !== "SCENE_RETRY_UNAVAILABLE") throw error;
+            return;
+          }
+        }
+        return cancelVenueOperation(id, operation);
+      }
       if (operation.kind === "turn") {
         assertSceneTurnMode(operation.input.mode);
         assertCurrentSceneGeneration(await readSession(id));

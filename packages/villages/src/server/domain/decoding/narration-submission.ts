@@ -1,3 +1,4 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
 import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { z } from "zod";
 import {
@@ -260,7 +261,7 @@ const saved = z
       .strict()
       .optional(),
     lore: z.array(z.unknown()).optional(),
-    replyLineIds: z.array(id).max(24).optional(),
+    replyLineIds: z.array(id).max(MAX_PASSAGE_SEGMENTS).optional(),
     zoneIdAtTurn: id.optional(),
     activeIdsAtTurn: z.array(id).max(32).optional(),
     activeIdsAfterTurn: z.array(id).max(32).optional(),

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
-import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
+import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
 import { NPC_PREFIX } from "./places.js";
 import { personalMemories, singleSpeakerWords } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
@@ -152,10 +152,10 @@ export function readScenePassage(
   let trailer = notes ? raw.slice(notes.index) : "";
   // The shape of a final assessment can identify private data even when
   // its label is wrong. Only the exact requested label can authorize a score.
-  if (!notes && scope.boundedNotes && allowReaction && scope.contributions?.exchange) {
-    const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(raw);
+  function splitAssessment(value: string) {
+    const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
-    const rows = data && Object.keys(data).length === 1 && z.array(reaction).min(1).max(8).safeParse(data.rows).data;
+    const rows = data && Object.keys(data).length === 1 && z.array(reaction).max(8).safeParse(data.rows).data;
     if (
       footer &&
       rows &&
@@ -166,8 +166,10 @@ export function readScenePassage(
           (!row.about || row.about === "player" || scope.actors.includes(row.about)),
       )
     )
-      prose = raw.slice(0, footer.index).trimEnd();
+      return value.slice(0, footer.index).trimEnd();
   }
+  if (!notes && scope.boundedNotes && allowReaction && scope.contributions?.exchange)
+    prose = splitAssessment(raw) ?? raw;
   // Old requests reserved the entire tail. A new single-line assessment can
   // end before the story does. Resume only at unambiguous public boundaries.
   if (scope.boundedNotes && trailer) {
@@ -179,6 +181,24 @@ export function readScenePassage(
       const wrapper = entry && parseSceneObject('{"entry":' + entry[1] + "}");
       return wrapper && Object.keys(wrapper).length === 1;
     });
+    if (onlyRecords && allowReaction && scope.contributions?.exchange) {
+      // Two adjacent assessments have no scoring authority. A private object must be keyed by this cast.
+      const withoutAssessment = splitAssessment(prose);
+      const extra = /\n[ \t]*\[[a-z]+\]:[ \t]*(\{[^\r\n]+\})$/iu.exec(prose);
+      const record = extra && parseSceneObject(extra[1]);
+      if (withoutAssessment !== undefined) {
+        prose = withoutAssessment;
+        trailer = "";
+      } else if (
+        extra &&
+        record &&
+        Object.keys(record).length &&
+        Object.entries(record).every(([id, value]) => scope.actors.includes(id) && typeof value === "string")
+      ) {
+        prose = prose.slice(0, extra.index).trimEnd();
+        trailer = "";
+      }
+    }
     if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1))) {
       // A complete flat list of private fields can have invalid JSON syntax.
       // Isolate that line without repairing it. Any prose outside it still fails.
@@ -362,7 +382,7 @@ export function readScenePassage(
         );
         continue;
       }
-      if (!flushLocal() || segments.length >= MAX_NARRATION_SEGMENTS) return limits;
+      if (!flushLocal() || segments.length >= MAX_PASSAGE_SEGMENTS) return limits;
       segments.push({ kind: "dialogue", speakerId, text: words });
     }
     if (!flushLocal()) return limits;
@@ -376,7 +396,7 @@ export function readScenePassage(
           remaining.length <= NARRATION_SEGMENT_CHARACTERS
             ? remaining.length
             : remaining.slice(0, NARRATION_SEGMENT_CHARACTERS + 1).search(/\s\S*$/u);
-        if (end <= 0 || segments.length >= MAX_NARRATION_SEGMENTS) return false;
+        if (end <= 0 || segments.length >= MAX_PASSAGE_SEGMENTS) return false;
         const words = remaining.slice(0, end);
         segments.push({
           kind: "narration",

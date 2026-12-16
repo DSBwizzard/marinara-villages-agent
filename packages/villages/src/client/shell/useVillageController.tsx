@@ -1346,6 +1346,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setRoomNotices: scenes.setRoomNotices,
     sceneReading: scenes.sceneReading,
     roomOpen: scenes.roomOpen,
+    roomCompletionRef: scenes.roomCompletionRef,
     roomSubmissionIdRef: scenes.roomSubmissionIdRef,
     roomTargetId: scenes.roomTargetId,
     roomUnresolvedChanges: scenes.roomUnresolvedChanges,

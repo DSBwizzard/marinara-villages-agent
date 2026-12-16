@@ -53,6 +53,7 @@ import { withRepairWork } from "../../adapters/storage/repair-gate.js";
 import { readVillageRoot } from "../../adapters/storage/village-repository.js";
 import { readSceneMomentFrames, readSceneMomentRange } from "../../adapters/storage/scene-presentation-pages.js";
 export interface SceneQueryPorts {
+  retryTarget?: ReturnType<typeof import("./retry-service.js").createSceneRetry>["target"];
   readSession: typeof import("../../adapters/storage/scene-store.js").readSession;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
   villagesDocuments(): Pick<CapabilityDocumentStore, "list" | "getById" | "create" | "update">;
@@ -86,7 +87,12 @@ const playbackCursor = z
   })
   .strict();
 /** Inert Scene history and backlog queries with explicit originating connections. */
-export function createSceneQueryService({ readSession, readVillageState, villagesDocuments }: SceneQueryPorts) {
+export function createSceneQueryService({
+  retryTarget,
+  readSession,
+  readVillageState,
+  villagesDocuments,
+}: SceneQueryPorts) {
   // Polling an unchanged active Scene reuses only its public NPC captions.
   let lastNames:
     | {
@@ -389,6 +395,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
       playback,
       participants: people.map((p) => ({ ...p, name: publicName(p.characterId, p.name) })),
       operation: operationSummary(scene.operation),
+      ...(active && { retryReply: await retryTarget?.(scene) }),
       ...(retryStart ? { retryStart } : {}),
     };
   }

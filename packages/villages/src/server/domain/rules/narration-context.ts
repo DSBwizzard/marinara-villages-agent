@@ -601,7 +601,10 @@ export function narrationContinuityContext(
         view.holder.kind === "actor" &&
         audience.includes(view.holder.id),
     );
-    for (const [text, versions] of Map.groupBy(corrected, (view) => view.version.text)) {
+    for (const [text, versions] of Map.groupBy(
+      corrected.sort((a, b) => b.version.createdRevision - a.version.createdRevision),
+      (view) => view.version.text,
+    )) {
       if (!audience.every((id) => versions.some((v) => v.holder.kind === "actor" && v.holder.id === id))) continue;
       parts.push({
         ...emptyPart(),
@@ -1276,6 +1279,9 @@ export function narrationContinuityContext(
       }
       return fallback ? retain(fallback, fallback.episodeIds[0]) : false;
     };
+    // A repaired source is withheld. Give its authorized replacement space before incidental recall.
+    const corrections = optional.filter((part) => part.block.evidenceId?.startsWith("shared-correction:"));
+    for (const part of corrections) takeRecall(part);
     const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 2);
     if (!opening || !scene.visitEvent) {
       const encounterLimit = Math.min(recallBudget, recallTokens + Math.floor(recallBudget / 2));
@@ -1285,7 +1291,7 @@ export function narrationContinuityContext(
       }
     }
     const earlyRecall = bookedAdded || (opening && tryOlder());
-    for (const part of optional.filter((part) => !actorFact(part))) takeRecall(part);
+    for (const part of optional.filter((part) => !actorFact(part) && !corrections.includes(part))) takeRecall(part);
     let factsAdded = 0;
     for (const part of facts) {
       if (!takeRecall(part) || opening) continue;

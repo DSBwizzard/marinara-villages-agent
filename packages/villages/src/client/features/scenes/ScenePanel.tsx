@@ -217,6 +217,7 @@ export function RoomPanel({
   portraits,
   sprites,
   onDraft,
+  onRetryReply,
   onSend,
   onPlan,
   onSceneAction,
@@ -275,6 +276,7 @@ export function RoomPanel({
   portraits: PortraitMap;
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
+  onRetryReply?: () => void;
   onSend: (
     recipient?: Extract<
       import("../../../shared/contracts/village.js").SceneAction,
@@ -1018,6 +1020,25 @@ export function RoomPanel({
               >
                 <SceneActionIcon name="settings" />
               </button>
+              {room.retryReply && onRetryReply && !ended && !contactRecovery && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={room.retryReply.resumeRequestId ? "Recover saved retry" : "Retry Turn"}
+                  title={
+                    room.retryReply.resumeRequestId
+                      ? "Finish saving the retry without a new GM request"
+                      : "Retry Turn (uses one GM request)"
+                  }
+                  disabled={busy || agendaWaiting}
+                  onClick={() => {
+                    setActionsView(null);
+                    onRetryReply();
+                  }}
+                >
+                  <SceneActionIcon name="retry" />
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"

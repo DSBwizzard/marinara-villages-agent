@@ -1,3 +1,4 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
 import { z } from "zod";
 import { savedAgendaEvidence } from "./agenda-codec.js";
 import type { ContinuityCollection, ContinuityVersion } from "../models/continuity-model.js";
@@ -50,7 +51,7 @@ export const continuityEvidenceSchema = z
       .refine((value) => value.end > value.start)
       .optional(),
     moment: z
-      .object({ index: z.number().int().nonnegative().max(24), side: z.enum(["before", "after"]) })
+      .object({ index: z.number().int().nonnegative().max(MAX_PASSAGE_SEGMENTS), side: z.enum(["before", "after"]) })
       .strict()
       .optional(),
     positions: z.record(z.string(), z.string()).optional(),

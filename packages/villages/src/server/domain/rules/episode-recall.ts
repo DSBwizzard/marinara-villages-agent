@@ -239,6 +239,8 @@ export function sharedSceneExchange(
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
   const reply: string[] = [];
+  const heardSpeech = new Set<number>();
+  let heardSound = false;
   for (const row of view.segments) {
     const line = episode.segments.find((part) => part.id === row.id);
     if (
@@ -300,9 +302,15 @@ export function sharedSceneExchange(
       // Preserve witnessed wording as speech. A caption on a mixed
       // contribution is not testimony that every sentence is a fact.
       const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : row.text;
+      if (channel === "words") heardSpeech.add(reply.length);
       reply.push((channel === "words" || contribution) && line.name ? line.name + ": " + content : content);
-    } else if (heard) reply.push("Sound only: " + sound);
+    } else if (heard) {
+      heardSound = true;
+      reply.push("Sound only: " + sound);
+    }
   }
+  // Distinguish a spoken cue from a sound actually heard, using only the shared projection.
+  if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
   return {
     exchange: {
       player: [...inputs.values()].map((text) => JSON.stringify(text)).join("\n"),

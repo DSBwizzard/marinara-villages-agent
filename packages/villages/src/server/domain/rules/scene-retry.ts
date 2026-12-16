@@ -1,3 +1,4 @@
+import type { VenueScene } from "../models/scene-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VillageState } from "../models/world.js";
 import { memoryHash } from "./memory-integrity.js";
@@ -8,11 +9,25 @@ export function sceneRetryAuthority(state: VillageState) {
   return memoryHash(authority);
 }
 
-export function retryableEpisode(state: VillageState, episode: AcceptedEpisode, authority: string) {
+export function retryableEpisode(
+  state: VillageState,
+  episode: AcceptedEpisode,
+  authority: string,
+  before: Pick<VenueScene, "doorwayContacts" | "zoneId">,
+) {
   if (
+    episode.personalDecision ||
     episode.commandReceipts.length ||
     episode.sceneDelta ||
-    episode.segments.some(isDoorwayAnswer) ||
+    // Only an established voice can answer again without creating a new contact.
+    episode.segments.some(
+      (line) =>
+        isDoorwayAnswer(line) &&
+        !before.doorwayContacts?.some(
+          (c) =>
+            c.characterId === line.speakerId && c.playerZoneId === before.zoneId && c.characterZoneId === line.zoneId,
+        ),
+    ) ||
     sceneRetryAuthority(state) !== authority
   )
     return false;

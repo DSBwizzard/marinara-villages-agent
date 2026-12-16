@@ -672,6 +672,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       }),
     withSceneNavigation: (operation) => sceneWork().serializeNavigation(operation),
     ...createSceneQueryService({
+      retryTarget: sceneRetry.target,
       readSession,
       readVillageState,
       villagesDocuments,

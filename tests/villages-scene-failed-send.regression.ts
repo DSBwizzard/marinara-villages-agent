@@ -108,7 +108,7 @@ for (const phase of ["attendance", "dispatch"] as const) {
       assert.equal(
         (await host.app.inject({ method: "POST", url: "/api/villages/rooms/retry", payload: { sessionId: before.id } }))
           .statusCode,
-        404,
+        400,
       );
     } finally {
       await host.stop();

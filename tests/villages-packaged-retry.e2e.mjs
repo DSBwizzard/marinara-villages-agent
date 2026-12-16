@@ -123,7 +123,11 @@ await withBrowser({ close: server.stop }, async () => {
       .toContain("Hello there.");
     assert.equal(server.calls(), 1, "reload restores saved output without dispatch");
     await page.getByRole("button", { name: "Venue actions" }).click();
-    await expect(desktopRetry).toHaveCount(0);
+    await expect(desktopRetry).toBeEnabled();
+    server.model.chatComplete = async () => ({ content: "Mara checks the window.", finishReason: "stop" });
+    await desktopRetry.click();
+    await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("checks the window");
+    assert(!server.scene().lines.some((line) => line.content.includes("Hello there.")));
 
     let attempts = 0;
     server.model.chatComplete = async () => {
@@ -176,7 +180,11 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(retried.message, failed.message);
     assert.equal(server.scene().lines.filter((line) => line.content === failed.message).length, 1);
     const active = await server.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    assert.equal(active.json().session.retryReply, undefined);
+    assert(active.json().session.retryReply?.token);
+    await phone.getByRole("button", { name: "Venue actions" }).click();
+    server.model.chatComplete = async () => ({ content: "Mara takes her coat.", finishReason: "stop" });
+    await phone.getByRole("menuitem", { name: "Retry Turn" }).click();
+    await expect(phone.getByRole("region", { name: "Current paragraph" })).toContainText("takes her coat");
   });
 });
 console.log("Packaged browser send, duplicate acknowledgment, reload and failed-draft Send passed.");

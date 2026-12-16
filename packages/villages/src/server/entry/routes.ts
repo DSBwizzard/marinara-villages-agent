@@ -130,7 +130,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
       "post /memories/:id/forget",
       "post /memories/:id/correct",
     ],
-    ["post /setup/reset"],
+    ["post /setup/reset", "post /rooms/retry"],
   );
   registerRelationshipRoutes(surface);
   registerSpriteManagerRoutes(surface);

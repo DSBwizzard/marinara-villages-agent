@@ -2017,7 +2017,6 @@ export function createSceneWriting({
         await recordLoreUse(request.fitted.lore, `Scene · ${scene.placeName || "Exchange"}`);
         trace?.("model request", 0, `${prepared.resolvedModel.model} (${prepared.resolvedModel.connectionId})`);
         const complete = async () => {
-          if (retry) await retry.beforeDispatch();
           return requestCompletion(
             prepared.resolvedModel,
             request,
@@ -2026,6 +2025,7 @@ export function createSceneWriting({
             request.readset.villagerOpening || (mode === "chat" && !retry && !scene.visitorIntroduction)
               ? scene
               : undefined,
+            retry?.beforeDispatch,
           );
         };
         completion = await venueCheckpoint(completionStage, complete);
@@ -2212,6 +2212,7 @@ export function createSceneWriting({
     signal?: AbortSignal,
     visitEvent = false,
     freshScene?: VenueScene,
+    beforeRetry?: () => Promise<void>,
   ) {
     const messages = request.fitted.messages.map((message, index, all) => {
       // Retry can reuse the exact prompt captured before protection markers stopped
@@ -2244,65 +2245,67 @@ export function createSceneWriting({
       reasoningEffort: null,
       verbosity: null,
       debugMode: false,
-      ...(freshScene || visitEvent || request.readset.automaticTrespass
-        ? {
-            beforeSceneDispatch: async () => {
-              const plan = freshScene && request.readset.proposedTime;
-              const access = freshScene && request.readset.source.scene.contactGeneration?.accessRequest;
-              const action = freshScene && request.readset.source.scene.contactGeneration?.sceneAction;
-              const needsCurrentTerms =
-                action &&
-                ((action.kind === "whisper" && !!action.proposal) ||
-                  action.kind === "offer" ||
-                  (action.kind === "room" && !!action.target));
-              const current = await readVillageState(plan || needsCurrentTerms ? { memories: true } : undefined);
-              const now = villageNow(current.clock?.advanceMs ?? 0);
-              if (
-                action?.kind === "whisper" &&
-                action.proposal &&
-                !personalDecisions(current, action.actorId).choices.includes(action.proposal)
-              )
-                throw conflict("That relationship choice changed. Reopen the Scene.", "SCENE_STALE");
-              if (
-                freshScene &&
-                access &&
-                !sceneAccessDestinations(current, freshScene, access.actorId, now).some(
-                  (row) =>
-                    row.venueId === access.venueId &&
-                    row.zoneId === access.zoneId &&
-                    row.durations.includes(access.duration),
-                )
-              )
-                throw conflict("That permission is unavailable. Open Ask for access again.");
-              if (
-                freshScene &&
-                action?.kind === "offer" &&
-                !sceneAppointmentReference(current, freshScene, now.toISOString(), action.token, action.actorId)
-              )
-                throw conflict("That appointment changed. Check the current time.", "OFFER_CHANGED");
-              if (freshScene && action?.kind === "room" && action.target) {
-                const options = sceneRoomActionOptions(current, freshScene, now.toISOString());
+      ...(beforeRetry
+        ? { beforeSceneDispatch: beforeRetry }
+        : freshScene || visitEvent || request.readset.automaticTrespass
+          ? {
+              beforeSceneDispatch: async () => {
+                const plan = freshScene && request.readset.proposedTime;
+                const access = freshScene && request.readset.source.scene.contactGeneration?.accessRequest;
+                const action = freshScene && request.readset.source.scene.contactGeneration?.sceneAction;
+                const needsCurrentTerms =
+                  action &&
+                  ((action.kind === "whisper" && !!action.proposal) ||
+                    action.kind === "offer" ||
+                    (action.kind === "room" && !!action.target));
+                const current = await readVillageState(plan || needsCurrentTerms ? { memories: true } : undefined);
+                const now = villageNow(current.clock?.advanceMs ?? 0);
                 if (
-                  !(action.operation === "repair" ? options.repairs : options.details).some(
-                    ({ token }) => token === action.target,
+                  action?.kind === "whisper" &&
+                  action.proposal &&
+                  !personalDecisions(current, action.actorId).choices.includes(action.proposal)
+                )
+                  throw conflict("That relationship choice changed. Reopen the Scene.", "SCENE_STALE");
+                if (
+                  freshScene &&
+                  access &&
+                  !sceneAccessDestinations(current, freshScene, access.actorId, now).some(
+                    (row) =>
+                      row.venueId === access.venueId &&
+                      row.zoneId === access.zoneId &&
+                      row.durations.includes(access.duration),
                   )
                 )
-                  throw conflict("That Room detail changed. Open Change this place again.");
-              }
-              if (freshScene && plan && !scenePlanDestination(current, freshScene, plan, now))
-                throw conflict("That appointment is unavailable. Choose another time or place.");
-              if (freshScene && !request.readset.automaticTrespass)
-                checkSceneAudience(current, freshScene, request.readset, now);
-              if (
-                (visitEvent || request.readset.automaticTrespass) &&
-                ((visitEvent && !current.spontaneousEvents) ||
-                  current.seed !== request.readset.source.seed ||
-                  current.setupAt !== request.readset.setupAt)
-              )
-                throw conflict("Spontaneous events are off. Continue this Scene to move or speak.");
-            },
-          }
-        : {}),
+                  throw conflict("That permission is unavailable. Open Ask for access again.");
+                if (
+                  freshScene &&
+                  action?.kind === "offer" &&
+                  !sceneAppointmentReference(current, freshScene, now.toISOString(), action.token, action.actorId)
+                )
+                  throw conflict("That appointment changed. Check the current time.", "OFFER_CHANGED");
+                if (freshScene && action?.kind === "room" && action.target) {
+                  const options = sceneRoomActionOptions(current, freshScene, now.toISOString());
+                  if (
+                    !(action.operation === "repair" ? options.repairs : options.details).some(
+                      ({ token }) => token === action.target,
+                    )
+                  )
+                    throw conflict("That Room detail changed. Open Change this place again.");
+                }
+                if (freshScene && plan && !scenePlanDestination(current, freshScene, plan, now))
+                  throw conflict("That appointment is unavailable. Choose another time or place.");
+                if (freshScene && !request.readset.automaticTrespass)
+                  checkSceneAudience(current, freshScene, request.readset, now);
+                if (
+                  (visitEvent || request.readset.automaticTrespass) &&
+                  ((visitEvent && !current.spontaneousEvents) ||
+                    current.seed !== request.readset.source.seed ||
+                    current.setupAt !== request.readset.setupAt)
+                )
+                  throw conflict("Spontaneous events are off. Continue this Scene to move or speak.");
+              },
+            }
+          : {}),
       signal,
     });
   }

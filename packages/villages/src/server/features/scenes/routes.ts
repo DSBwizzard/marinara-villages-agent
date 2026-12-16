@@ -29,6 +29,7 @@ import {
   leaveVenueSession,
   moveVenueZone,
   reactToTrespass,
+  retryReply,
   sendVenueTurn,
   travelVenue,
 } from "./venue-session.js";
@@ -300,6 +301,20 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       }
     },
   );
+  app.post<{ Body: { sessionId?: unknown; requestId?: unknown; token?: unknown } }>(
+    "/rooms/retry",
+    async (request, reply) => {
+      try {
+        await assertFoundedVillageReady();
+        const token = request.body?.token;
+        if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw badRequest("Invalid Retry target.");
+        return await retryReply(readChatId(request.body?.sessionId), readSubmissionId(request.body?.requestId), token);
+      } catch (error) {
+        return fail(reply, error, "retrying a Scene reply");
+      }
+    },
+  );
+
   app.post<{ Body: { sessionId?: unknown } }>("/rooms/continue", async (request, reply) => {
     try {
       await assertFoundedVillageReady();

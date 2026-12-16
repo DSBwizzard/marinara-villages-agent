@@ -106,6 +106,8 @@ await runCase("scene-passage/reaction", async () => {
         assert.equal(q.statusCode, 200, q.body);
         assert(!q.body.includes("[agree]"));
         if (proposal)
+          assert.equal(q.json().session.retryReply, undefined, "A relationship proposal cannot be rerolled");
+        if (proposal)
           assert(
             q
               .json()
@@ -1657,10 +1659,27 @@ await runCase("scene-passage/trailer", async () => {
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
+  const long = Array.from({ length: 48 }, (_, i) => "Kit: “Line " + i + ".”");
+  assert.equal(readScenePassage(long.join("\n\n"), group, names, true).value?.segments.length, 48);
+  assert.equal(readScenePassage([...long, ...long].join("\n\n"), group, names, true).issue, "reply_limits");
+  const hidden = '\n[motivations]: {"mara":"A private plan.","kit":"A private doubt."}\n';
+  const doubled = readScenePassage(invite + hidden + deed, group, names, true);
+  assert.deepEqual(
+    doubled.value?.segments.map((s) => s.text),
+    ["Join me?"],
+  );
+  assert.equal(doubled.issue, "invalid_private_record");
+  assert(!doubled.value?.keep);
+  for (const bad of [hidden + yes, hidden.replace("mara", "absent"), hidden + "More text."])
+    assert.equal(readScenePassage(invite + bad + deed, group, names, true).value, null);
   const neutral = readScenePassage(invite + "\n[memories]: []", group, names, true);
   assert(neutral.value && !neutral.value.keep && !neutral.issue);
   const wrongLabel = deed.replace("[memories]", "[assessment]");
   const isolated = readScenePassage(invite + wrongLabel, group, names, true);
+  const emptyFooter = readScenePassage(invite + "\n\n[assessment]: []", group, names, true);
+  assert.deepEqual(emptyFooter, isolated);
+  assert.deepEqual(readScenePassage(invite + "\n[assessment]: []" + deed, group, names, true), isolated);
+  assert.equal(readScenePassage(invite + "\n[assessment]: []\n" + yes, group, names, true).value, null);
   assert.deepEqual(
     isolated.value?.segments.map((s) => s.text),
     ["Join me?"],

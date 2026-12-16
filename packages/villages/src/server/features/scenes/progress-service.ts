@@ -177,7 +177,7 @@ export function createSceneProgress({
               if (!prior && result.episode) {
                 const episode = result.episode;
                 capture =
-                  authority && request && retryableEpisode(state, episode, authority)
+                  authority && request && retryableEpisode(state, episode, authority, readset.source.scene)
                     ? {
                         sceneId: scene.id,
                         submissionId: turn.id,

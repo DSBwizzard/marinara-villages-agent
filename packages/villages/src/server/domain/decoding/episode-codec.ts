@@ -1,3 +1,4 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
 import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
@@ -64,7 +65,7 @@ const episode = z
     privateInput: z.string().max(4000),
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
-    segments: z.array(z.unknown()).max(25),
+    segments: z.array(z.unknown()).max(MAX_PASSAGE_SEGMENTS + 1),
     attended: z.object({ actorId: id, booking: id }).strict().optional(),
     personalDecision: z
       .object({ actorId: id, choice: z.enum(personalChoices), lineId: id })
@@ -136,7 +137,11 @@ const episode = z
                 zoneId: id,
                 agrees: z.boolean(),
                 refusedAtAccessRevision: z.number().int().nonnegative().safe().optional(),
-                segment: z.number().int().min(0).max(23),
+                segment: z
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(MAX_PASSAGE_SEGMENTS - 1),
                 trespass: z.literal(true).optional(),
                 following: z.literal(true).optional(),
                 outingVenue: id.optional(),
@@ -148,7 +153,7 @@ const episode = z
                 actorId: id,
                 from: id,
                 zoneId: id,
-                segment: z.number().int().min(0).max(24),
+                segment: z.number().int().min(0).max(MAX_PASSAGE_SEGMENTS),
                 path: ids.min(2).max(64),
                 area: z.enum(["outside", "public", "shared", "private"]),
                 privateOwnerId: z.string().max(160),
@@ -157,7 +162,16 @@ const episode = z
               .strict()
               .optional(),
             departure: z
-              .object({ actorId: id, from: id, segment: z.number().int().min(0).max(23), path: ids.min(1).max(64) })
+              .object({
+                actorId: id,
+                from: id,
+                segment: z
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(MAX_PASSAGE_SEGMENTS - 1),
+                path: ids.min(1).max(64),
+              })
               .strict()
               .optional(),
             admission: z
@@ -170,7 +184,11 @@ const episode = z
                   }
                 }),
                 zoneId: id,
-                segment: z.number().int().min(0).max(23),
+                segment: z
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(MAX_PASSAGE_SEGMENTS - 1),
                 firstContact: z
                   .object({
                     operationId: id,

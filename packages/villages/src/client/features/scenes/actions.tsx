@@ -812,6 +812,10 @@ export function useSendRoom(ports: {
           if (replacement) setContactRecovery(null);
           setRoom(currentRoom(recovered));
           setRoomEnded(recovered.status === "closed");
+          if (recovered.status !== "closed") {
+            roomCompletionRef.current = null;
+            claim.completion = null;
+          }
           const differentInput =
             sharedIdentity &&
             (rejectedInput ||

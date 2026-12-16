@@ -21,7 +21,7 @@ import {
   operationResponseBodyId,
   operationCheckpointPrefix,
 } from "../adapters/storage/operation-evidence.js";
-import { createSceneResponseReceipts } from "../adapters/storage/scene-response-receipts.js";
+import { createSceneResponseReceipts, retainedRetry } from "../adapters/storage/scene-response-receipts.js";
 import { retainPrivateDiagnostic } from "../adapters/observability/private-diagnostics.js";
 import {
   rejectedSyntaxError,
@@ -695,6 +695,11 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             expected !== undefined &&
             expected === sceneRevision(data)
           ) {
+            if (await retainedRetry(documents, { id: sessionId, villageSeed }, prior))
+              throw venueRefusal(
+                "OPERATION_INTERRUPTED",
+                "A retry is ready to save. Recover it in the Scene menu before sending.",
+              );
             retainAbandonedOperation(data);
             acknowledgeUnknownAttempts(data, prior);
             abandoned = true;

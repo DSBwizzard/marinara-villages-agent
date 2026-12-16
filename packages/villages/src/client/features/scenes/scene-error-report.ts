@@ -60,6 +60,7 @@ const codes = new Set([
   "TIMEOUT",
   "ABORTED",
   "SCENE_RETRY_UNAVAILABLE",
+  "SCENE_RETRY_BUSY",
 ]);
 const causes = new Set([
   "empty_output",

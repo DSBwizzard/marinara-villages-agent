@@ -194,7 +194,9 @@ export function useSceneSelectionReset(ports: {
         .then(async ({ session }) => {
           if (disposed || isLocalRoomCompletion(room.id, roomCompletionRef.current)) return;
           if (session?.id === room.id) {
-            setRoom(currentRoom(session));
+            setRoom((old) =>
+              old?.id === session.id && old.sceneRevision > session.sceneRevision ? old : currentRoom(session),
+            );
             return;
           }
           const archived = await request<{ visit: SceneView }>(`/rooms/${encodeURIComponent(room.id)}/recovery`).catch(
