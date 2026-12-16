@@ -535,8 +535,8 @@ await runCase("scene-passage/full-room", async () => {
       assert(attitudes?.includes('["kit","mara","close, seeks time together"]'));
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
-      assert(messages.some((m) => m.content.includes("Give each speaker’s own words a separate paragraph")));
-      assert(messages.some((m) => m.content.includes('"about":"other resident ID"')));
+      assert(messages.some((m) => m.content.includes("Put speech on its own line as below")));
+      assert(messages.some((m) => m.content.includes('"about":"speaker ID"') && m.content.includes("[memories]: []")));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
@@ -1656,6 +1656,30 @@ await runCase("scene-passage/trailer", async () => {
   const deed = '\n[memories]: [{"owner":"kit","about":"mara","warmth":"warmer"}]';
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
+  const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
+  const neutral = readScenePassage(invite + "\n[memories]: []", group, names, true);
+  assert(neutral.value && !neutral.value.keep && !neutral.issue);
+  const styled = invite + "\n\n*" + note + "*";
+  const aside = "\n\n[Scene: Kit hasn't looked away.]";
+  const cast = (name: string) => (names(name) === "scene" ? undefined : names(name));
+  for (const suffix of ["", aside, "\n\n" + yes]) {
+    const result = readScenePassage(styled + suffix, current, cast, true);
+    assert.deepEqual(
+      result.value?.segments.map((s) => s.text),
+      suffix.includes(yes) ? ["Join me?", yes.slice(5)] : ["Join me?"],
+    );
+    assert(!result.value?.keep);
+  }
+  for (const suffix of [
+    "[Scene: “Yes!”]",
+    "[Scene: «Yes!»]",
+    "[Scene: 「Yes!」]",
+    "[Kit: Yes!]",
+    "[Scene: Kit: Yes!]",
+    "An unlabeled continuation.",
+  ])
+    assert.equal(readScenePassage(styled + "\n\n" + suffix, current, cast, true).value, null);
+  assert.equal(readScenePassage(styled + aside, current, () => "mara", true).value, null);
   const misplaced = invite + "\n" + note + "\n\n" + yes;
   const restored = readScenePassage(misplaced, current, names, true).value;
   assert.deepEqual(

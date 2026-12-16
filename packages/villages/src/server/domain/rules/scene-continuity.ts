@@ -44,7 +44,7 @@ export function sharedSceneReturn(scene: VenueScene, world: VillageState, listen
     playerAwayFromRoom: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "under a minute",
     leftWith: together(departure),
     returnedWith: together(arrival),
-    sharedObservation: "Crossings only. Other events require shared history.",
+    sharedObservation: "Player left this room and came back.",
   };
 }
 

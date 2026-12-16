@@ -640,7 +640,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise forward. Current facts outrank dialogue. For the past, use the latest witnessed change or corrected account, keeping roles and terms as given. A question supplies no evidence. Leave gaps open. Only a completed handoff transfers possession.",
+              text: "Stay here through the last line. Improvise the present. Recall only established details from the latest witnessed change or corrected facts. Keep roles and terms exact. Let people be unsure of the rest. Questions supply no facts. Only a completed handoff transfers possession.",
             },
             ...(!remote && !solo
               ? [
@@ -649,7 +649,7 @@ export function createSceneWriting({
                       "Write the public scene directly in natural paragraphs. Keep thoughts private. " +
                       (labels.length
                         ? (people.length > 1
-                            ? "Give each speaker’s own words a separate paragraph. Weave gestures and scenery between speeches.\n"
+                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
                             : "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n") +
                           labels.join("\n")
                         : "Begin after the player’s words."),
@@ -716,12 +716,12 @@ export function createSceneWriting({
               ].join("\n");
         const changes = reaction
           ? [
-              "For lasting changes only, consider fondness and attraction separately.",
               peers
-                ? 'Whose feelings changed toward whom? Optional private final line [memories]: [{"owner":"listener ID","about":"other resident ID","warmth":"warmer"}]. Use that resident’s words or [action ID]: deed.'
-                : singleSpeech
-                  ? 'Optional private final line [memories]: [{"owner":"listener ID","warmth":"warmer"}] for player speech.'
-                  : 'Optional private final line [memories]: [{"owner":"listener ID","about":"player","warmth":"warmer"}].',
+                ? 'End with one private line for lasting changes in how people feel about one another. Routine talk rarely changes a relationship. [memories]: [] if none, otherwise [memories]: [{"owner":"listener ID","about":"speaker ID","warmth":"warmer"}]. Base it on their words or [action ID]: deed.'
+                : "For lasting changes only, consider fondness and attraction separately. " +
+                  (singleSpeech
+                    ? 'Optional private final line [memories]: [{"owner":"listener ID","warmth":"warmer"}] for player speech.'
+                    : 'Optional private final line [memories]: [{"owner":"listener ID","about":"player","warmth":"warmer"}].'),
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
               "Use warmth warmer/cooler or romance grows/fades/unwelcome/eases. Once per direction.",

@@ -135,14 +135,14 @@ try {
   await move("common");
   const returned = await send('"I am back."', "Welcome back.", true);
   assert(returned.frame.includes("playerAwayFromRoom"), returned.frame);
-  assert(returned.frame.includes("Crossings only. Other events require shared history."));
+  assert(returned.frame.includes("Player left this room and came back."));
   const together = structuredClone(host.scene());
   const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
   for (const receipt of together.navigationReceipts!) receipt.companions = ["mara"];
   const trip = sharedSceneReturn(together, world, ["mara"]);
   assert.deepEqual(trip?.leftWith, ["mara"]);
   assert.deepEqual(trip?.returnedWith, ["mara"]);
-  assert.equal(trip?.sharedObservation, "Crossings only. Other events require shared history.");
+  assert.equal(trip?.sharedObservation, "Player left this room and came back.");
   assert(!returned.frame.includes("Garden"));
   assert.match(returned.transcript, /Resuming after a break\. Last break after \d{4}-\d{2}-\d{2}/u);
   assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");

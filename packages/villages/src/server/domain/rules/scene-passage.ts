@@ -143,13 +143,19 @@ export function readScenePassage(
     }
     return { value: { segments } };
   }
-  const notes = /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
+  // Markdown can wrap a complete private line. Keep it private, and give
+  // displaced or decorated records no more authority than malformed records.
+  const notes = scope.boundedNotes
+    ? /\n[^\S\r\n]*\*{0,2}\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw)
+    : /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
   let prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   let trailer = notes ? raw.slice(notes.index) : "";
   // Old requests reserved the entire tail. A new single-line assessment can
   // end before the story does. Resume only at unambiguous public boundaries.
   if (scope.boundedNotes && trailer) {
     const lines = trailer.trim().split(/\r?\n/u);
+    const decorated = /^(\*{1,2})(\[memories\]:[ \t]*\[.*\])\1$/u.exec(lines[0]);
+    if (decorated) lines[0] = decorated[2];
     const onlyRecords = lines.every((line) => {
       const entry = /^\[memories\]:[ \t]*(\{.*\}|\[.*\])$/u.exec(line.trim());
       const wrapper = entry && parseSceneObject('{"entry":' + entry[1] + "}");
@@ -171,13 +177,24 @@ export function readScenePassage(
         !z.array(reaction).max(8).safeParse(data.rows).success
       )
         return invalid;
-      for (const line of lines.slice(1)) {
-        if (!line.trim()) continue;
-        const name = /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim())?.[1];
-        const id = name && passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
-        if (!id || !scope.actors.includes(id) || /[\[\]{}<>\x60]/u.test(line.normalize("NFKC"))) return invalid;
+      // A bracketed stage direction after private data stays private.
+      // Never hide a possible speaker or quoted continuation.
+      const tail = lines.slice(1).join("\n").trim();
+      const aside =
+        /^\[Scene: (?:[^\[\]{}:\r\n\u2028\u2029<>\p{Quotation_Mark}\x60]|(?<=\p{L})['’](?=\p{L}))+\]$/u.test(
+          tail.normalize("NFKC"),
+        ) &&
+        resolveSpeaker &&
+        !resolveSpeaker("Scene");
+      if (!aside) {
+        for (const line of lines.slice(1)) {
+          if (!line.trim()) continue;
+          const name = /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim())?.[1];
+          const id = name && passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
+          if (!id || !scope.actors.includes(id) || /[\[\]{}<>\x60]/u.test(line.normalize("NFKC"))) return invalid;
+        }
+        prose += "\n\n" + tail;
       }
-      prose += "\n\n" + lines.slice(1).join("\n").trim();
       trailer = "";
     }
   }
@@ -358,6 +375,14 @@ export function readScenePassage(
     const notes =
       wrapper && Object.keys(wrapper).length === 1 ? wrapper.rows : content ? [parseSceneObject(content)] : [];
     const batch = Array.isArray(notes) ? [...inline, ...notes] : inline;
+    if (
+      scope.contributions?.exchange &&
+      Array.isArray(wrapper?.rows) &&
+      wrapper.rows.length === 0 &&
+      Object.keys(wrapper).length === 1 &&
+      !inline.length
+    )
+      return { value: { segments } };
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
       const pairs = new Set<string>();
       const keep = batch.flatMap((raw) => {
