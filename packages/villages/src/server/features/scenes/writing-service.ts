@@ -773,10 +773,7 @@ export function createSceneWriting({
             {
               text: planning.length
                 ? "Current hours replace earlier claims. Each resident knows their own.\n" +
-                  planning.map((p) => p.text).join("\n") +
-                  "\nFor an invitation or discussion of when to meet, write " +
-                  (planning.length === 1 ? planning[0].name : "Name") +
-                  ": [plan] “…” to open planning for a new meeting. Only confirmed appointments are booked."
+                  planning.map((p) => p.text).join("\n")
                 : "",
             },
           ],
@@ -796,12 +793,19 @@ export function createSceneWriting({
             ),
           ],
         });
+        const cue = planning.length
+          ? "\n\nIf " +
+            (planning.length === 1 ? planning[0].name : "a listed resident") +
+            " invites the player to meet later or proposes a time, begin that paragraph with " +
+            (planning.length === 1 ? planning[0].name : "Name") +
+            ": [plan] “…” so the player can arrange it. Only confirmed appointments are booked."
+          : "";
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          reaction
+          (reaction
             ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
-            : submissionText,
+            : submissionText) + cue,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {
