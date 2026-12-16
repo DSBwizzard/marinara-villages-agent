@@ -42,7 +42,12 @@ const scenePassage = z
     boundedNotes: z.literal(true).optional(),
     meetLocal: z.literal(true).optional(),
     contributions: z
-      .object({ words: z.number().int().nonnegative(), attempt: z.boolean(), linked: z.literal(true).optional() })
+      .object({
+        words: z.number().int().nonnegative(),
+        attempt: z.boolean(),
+        linked: z.literal(true).optional(),
+        exchange: z.literal(true).optional(),
+      })
       .strict()
       .optional(),
   })

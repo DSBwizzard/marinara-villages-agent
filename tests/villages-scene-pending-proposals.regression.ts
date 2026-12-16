@@ -159,12 +159,13 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send(
       "Tomorrow at noon?",
-      "[leave open] I'd prefer to leave that open.",
+      "[decline] I'd prefer to leave that open.",
       [
         "The player proposes this appointment",
-        "[leave open] = refusal",
+        "[decline] = no",
         "First line: one bracketed decision",
-        "[offer time] = you choose to offer the player the selected appointment on 2026-11-11 from 12:00 to 12:30 at The Mill / Common",
+        "[accept] = yes to those exact terms",
+        '"date":"2026-11-11","from":"12:00","to":"12:30","place":"The Mill","zone":"Common"',
       ],
       [],
       true,
@@ -173,8 +174,16 @@ await runCase("scene-proposals/planning", async () => {
       plan,
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
-    await send("Noon?", "Maybe. [offer time] I must check first.", [], [], true, undefined, false, plan);
-    await send("Noon?", "[leave open] Tomorrow might work.", [], [], true, undefined, false, plan);
+    await send("Noon?", "Maybe. [accept] I must check first.", [], [], true, undefined, false, plan);
+    const mismatch = await send("Noon?", "[decline] I will be there.", [], [], true, undefined, false, plan);
+    assert(
+      mismatch
+        .json()
+        .recordEvents.some((row: { text: string }) => row.text === "No appointment to confirm. Nothing booked."),
+    );
+    assert(host.scene().lines.some((row) => row.content === "I will be there."));
+    assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    await send("Noon?", "[decline] Tomorrow might work.", [], [], true, undefined, false, plan);
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     for (const ambiguous of [
       '"Noon works." You: I agree.',
@@ -187,7 +196,7 @@ await runCase("scene-proposals/planning", async () => {
       assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     }
     const mixed = '"Jam." Mara laughs. "At noon?"';
-    await send("Would noon work?", "[offer time]\nThe clock chimes.\n\n" + mixed, [], [], true, undefined, false, plan);
+    await send("Would noon work?", "[accept]\nThe clock chimes.\n\n" + mixed, [], [], true, undefined, false, plan);
     const exchange = (await world()).episodes.records.at(-1)!.segments;
     assert(exchange.some((line) => line.kind === "narration" && line.content === mixed && line.speakerId !== "mara"));
     const choices = sceneAppointmentChoices(await world(), host.scene(), new Date());
@@ -289,7 +298,7 @@ await runCase("scene-proposals/counter", async () => {
   try {
     const schedule = { date: "2026-11-11", startMinute: 750, endMinute: 780, venueId: "mill", zoneId: "exterior" };
     const propose = (activity: string, startMinute: number) =>
-      send("Could we meet tomorrow?", "[offer time] I'd like that.", [], [], true, undefined, false, {
+      send("Could we meet tomorrow?", "[accept] I'd like that.", [], [], true, undefined, false, {
         actorId: "mara",
         activity,
         time: { ...schedule, startMinute, endMinute: startMinute + 30 },

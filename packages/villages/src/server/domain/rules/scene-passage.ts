@@ -17,7 +17,7 @@ export type ScenePassage = {
   boundedNotes?: true;
   meetLocal?: true;
   privateReply?: true;
-  contributions?: { words: number; attempt: boolean; linked?: true };
+  contributions?: { words: number; attempt: boolean; linked?: true; exchange?: true };
 };
 
 export function captureScenePassage(
@@ -374,27 +374,34 @@ export function readScenePassage(
         )
           return [];
         const words = scope.contributions?.words ?? 1;
-        let line = seen ? segments[seen - 1] : undefined;
+        const line = seen ? segments[seen - 1] : undefined;
+        let evidence = line ? [line] : [];
         if (scope.boundedNotes) {
           if (seen || spoken || !scope.contributions) return [];
           if (data.about !== undefined) {
             // A mixed caption identifies the storyteller's focus, not the
             // performer of every gesture or the speaker of every quotation.
-            const evidence = segments.filter(
+            evidence = segments.filter(
               (s) => !s.narratorOnly && (s.kind === "dialogue" ? s.speakerId === about : s.actors?.[0] === about),
             );
-            if (evidence.length !== 1) return [];
-            line = evidence[0];
-            line.id = "reaction-" + (segments.indexOf(line) + 1);
+            // One private judgment can be about a whole exchange. Bind all of
+            // the subject's explicit contributions, never a guessed best one.
+            const limit = scope.contributions.exchange && about !== "player" ? 8 : 1;
+            if (!evidence.length || evidence.length > limit) return [];
           } else if (words !== 1) return [];
         } else if (seen) {
           if (spoken || !line || line.narratorOnly || (about === "player" && !scope.contributions?.attempt)) return [];
           if (line.kind === "dialogue" ? line.speakerId !== about : line.actors?.[0] !== about) return [];
-          line.id = "reaction-" + seen;
         } else if (about !== "player" || (spoken ? spoken > words : words !== 1)) return [];
         pairs.add(key);
-        const source = line
-          ? [{ segment: line.id, ...(line.kind === "narration" && { perceive: { kind: "seen", by: [owner] } }) }]
+        const source = evidence.length
+          ? evidence.map((part) => {
+              part.id = "reaction-" + (segments.indexOf(part) + 1);
+              return {
+                segment: part.id,
+                ...(part.kind === "narration" && { perceive: { kind: "seen", by: [owner] } }),
+              };
+            })
           : [{ spoken: spoken ?? 1 }];
         return personalMemories({ owner, about, warmth, romance, source }, undefined, []) ?? [];
       });

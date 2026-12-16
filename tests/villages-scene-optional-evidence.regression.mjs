@@ -665,7 +665,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   await exchange(
-    "[offer time] Meet me here and we can look for the baker together.",
+    "[accept] Meet me here and we can look for the baker together.",
     ({ versions, episode }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       const terms = versions.find((version) => version.agenda?.kind === "offer");
@@ -676,7 +676,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
     { actorId: "mara", activity: "Look for the baker", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  const meeting = "[offer time] I saved you a chair.";
+  const meeting = "[accept] I saved you a chair.";
   await exchange(
     meeting,
     async ({ episode, versions, session, storedScene, world, api }) => {

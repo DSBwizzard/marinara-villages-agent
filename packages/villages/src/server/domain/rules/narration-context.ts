@@ -612,7 +612,7 @@ export function narrationContinuityContext(
           text:
             "Corrected account: " +
             text +
-            "\nEstablished fact only. No further details about participants, witnesses or how it happened are known.",
+            "\nSource: correction, not a personal recollection. Only the stated details are established.",
           evidenceId: "shared-correction:" + memoryHash(versions.map((v) => v.version.id)),
         },
       });
@@ -637,7 +637,7 @@ export function narrationContinuityContext(
       capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
     const stamp = when
       ? {
-          transcriptAt: when.date + " " + when.time,
+          transcriptAt: when.date + " " + when.time + " " + when.weekday,
           ...(localHistory &&
             Date.parse(calendar.instant) - Date.parse(when.instant) >= 300_000 && {
               sharedElapsed: sceneElapsed(when, calendar),
@@ -1243,6 +1243,10 @@ export function narrationContinuityContext(
         if (!excerpt) continue;
         let part = historyPart(excerpt, false, compactOlderRecall && priority === 0);
         if (!part.block.text) continue;
+        if (sharedRoom && (passage || publicRequest)) {
+          const then = capturedSceneCalendar({ startedAt: excerpt.at }, state.timeZone);
+          part.block.text = `Earlier exchange (${then.weekday} ${then.date} ${then.time})\n${part.block.text}`;
+        }
         if (
           ordinaryExcerpt &&
           excerpt.segments.length &&

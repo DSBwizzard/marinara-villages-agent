@@ -383,16 +383,14 @@ export function decodeTaggedSceneReply(
   // Preserve paragraph and speaker boundaries for playback. Without a resolver these lines cannot grant speech evidence.
   const publicAnswer = (prose: string) => readScenePassage(prose, { kind: "room", actors: [], publicLines: true });
   if (focus?.reply === "offer") {
+    const [yes, no] = INVITATION_OUTCOMES[focus.kind === "plan" && focus.planAnswer ? "planAnswer" : focus.kind];
     // A single misplaced public invitation marker has no authority. Preserve its surrounding dialogue.
-    const marker = "[" + INVITATION_OUTCOMES[focus.kind][0] + "]";
+    const marker = "[" + yes + "]";
     if (!content.trimStart().startsWith(marker) && content.includes(marker)) {
       const prose = content.replace(" " + marker + " ", " ").replace(marker, "");
       if (!/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return publicAnswer(prose);
     }
-  }
-  if (focus?.reply === "offer" && !/[\[\]{}<>`]/u.test(content.normalize("NFKC"))) return publicAnswer(content);
-  if (focus?.reply === "offer") {
-    const [yes, no] = INVITATION_OUTCOMES[focus.kind];
+    if (!/[\[\]{}<>`]/u.test(content.normalize("NFKC"))) return publicAnswer(content);
     const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
     // The tag can offer one captured action. The rest is public prose, never a
     // verbatim utterance, an instruction, or evidence for authority.

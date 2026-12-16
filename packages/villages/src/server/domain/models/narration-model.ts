@@ -80,6 +80,8 @@ export type NarrationReadset = {
     kind: "move" | "plan" | "access";
     actorId: string;
     reply?: "outcome" | "offer";
+    /** The resident answers an invitation. Older pending requests asked them to make an offer. */
+    planAnswer?: true;
     accessRevision?: number;
     offered?: true;
   };

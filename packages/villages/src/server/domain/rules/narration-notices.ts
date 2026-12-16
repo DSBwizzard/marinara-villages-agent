@@ -141,7 +141,7 @@ export function narrationSceneNotices(
   } else if (action?.kind === "availability") {
     if (schedule) result("memory", "Shared availability");
   } else if (turn?.plan) {
-    result("request", schedule ? "Confirm the appointment to book it" : "No appointment offered");
+    result("request", schedule ? "Confirm the appointment to book it" : "No appointment to confirm. Nothing booked.");
   } else if (action?.kind === "room") {
     const updated = state.continuity.versions.some(
       (version) => accepted.has(version.id) && version.room?.visibility === "observable",

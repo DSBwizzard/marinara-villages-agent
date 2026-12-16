@@ -534,13 +534,15 @@ await runCase("scene-passage/full-room", async () => {
       const attitudes = messages.find((row) => row.content.includes("Private attitudes"))?.content;
       assert(attitudes?.includes('["kit","mara","close, seeks time together"]'));
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
-      assert(messages.some((m) => m.content.includes("Everyone stays in this room through the last line")));
+      assert(messages.some((m) => m.content.includes("Stay here through the last line")));
+      assert(messages.some((m) => m.content.includes("Give each speaker’s own words a separate paragraph")));
+      assert(messages.some((m) => m.content.includes('"about":"other resident ID"')));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
-          "[ action mara]: " +
+          "Mara: “Wait.”\n\n[action mara]: " +
           gesture +
-          "\n\nMara: She nods. “" +
+          "\n\nMara: “" +
           promise +
           '”\n[memories]: [{"owner":"kit","about":"mara","warmth":"warmer"},{"owner":"nell","warmth":"warmer"},{"owner":"guest","warmth":"warmer"}]',
         finishReason: "stop",
@@ -560,7 +562,9 @@ await runCase("scene-passage/full-room", async () => {
       assert.equal(score("kit", "mara"), 63);
       assert.equal(score("nell", "player"), 3);
       assert(!score("guest", "player"));
-      const { view } = episode(h, "cup-promise");
+      const { view, e } = episode(h, "cup-promise");
+      assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
+      assert(!JSON.stringify(e.segments).includes("[memories]"));
       for (const id of [...first.activeIds, "guest"]) {
         assert.equal(
           view(id).some((row) => row.text.includes(promise)),
@@ -794,7 +798,7 @@ await runCase("scene-passage/shared-date", async () => {
           m.some(
             (row) =>
               row.content.includes("Corrected account:") &&
-              row.content.includes("No further details about participants, witnesses or how it happened"),
+              row.content.includes("Source: correction, not a personal recollection"),
           ),
         );
         assert(!text.includes(passage));
@@ -1245,7 +1249,8 @@ await runCase("scene-passage/offer", async () => {
       calls++;
       const [boundary, parts] = messages.at(-1)!.content.split("\n");
       assert.match(boundary, /no action/);
-      assert.match(boundary, /hands nothing over.*accept an offer.*wait for the player to act/);
+      assert.match(boundary, /no action or handoff/);
+      assert(messages.some((m) => m.content.includes('"presentHereNow":["player","mara"]')));
       assert.equal(parts, JSON.stringify(offer));
       assert(!messages[0].content.includes("someone else"));
       assert(messages[1].cacheBreakpoint);
@@ -1326,7 +1331,7 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.at(-1)!.content.includes("Show its outcome once"));
       assert(messages.at(-1)!.content.includes("It can fail"));
       assert(messages.at(-1)!.content.includes("hidden coin"));
-      assert(messages.some((m) => m.content.includes("Stop before any exit")));
+      assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       assert(!messages.at(-1)!.content.startsWith("[spoken]"));
       prefix = JSON.stringify(messages.slice(0, messages.findIndex((row) => row.cacheBreakpoint) + 1));
       return { content: "[action]: " + failed, finishReason: "stop" };

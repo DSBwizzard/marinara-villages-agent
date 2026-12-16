@@ -529,6 +529,7 @@ export function createSceneWriting({
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
+              ...(reaction && passage.actors.length > 1 && { exchange: true as const }),
               words: writerSubmission!.filter((p) => p.kind === "speech").length,
               attempt: writerSubmission!.some((p) => p.kind === "attempt"),
             },
@@ -569,7 +570,9 @@ export function createSceneWriting({
           ? { callOnly: remoteVoice }
           : whisper
             ? { privateTo: whisper.actorId }
-            : { listening: ["player", ...listeners] }),
+            : passage?.kind === "room" && !unaware.size
+              ? { presentHereNow: ["player", ...listeners] }
+              : { listening: ["player", ...listeners] }),
       };
       const labels: string[] = [];
       if ((!passage?.privateGuidance && passage?.kind === "room") || focused) {
@@ -603,7 +606,9 @@ export function createSceneWriting({
                   ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
             : []),
-          ...(people.length > 1 ? ["Leave room for an intimate answer."] : []),
+          ...(people.length > 1
+            ? ["Let people respond to each other when it matters. Leave room for an intimate answer."]
+            : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
         return {
@@ -635,7 +640,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. Only a completed handoff changes possession. Follow the latest witnessed change across visits. Leave unseen events unknown. Dialogue records what was said. Current facts govern.",
+              text: "Stay here through the last line. Improvise forward. Current facts outrank dialogue. For the past, use the latest witnessed change or corrected account, keeping roles and terms as given. A question supplies no evidence. Leave gaps open. Only a completed handoff transfers possession.",
             },
             ...(!remote && !solo
               ? [
@@ -643,7 +648,9 @@ export function createSceneWriting({
                     text:
                       "Write the public scene directly in natural paragraphs. Keep thoughts private. " +
                       (labels.length
-                        ? "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n" +
+                        ? (people.length > 1
+                            ? "Give each speaker’s own words a separate paragraph. Weave gestures and scenery between speeches.\n"
+                            : "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n") +
                           labels.join("\n")
                         : "Begin after the player’s words."),
                   },
@@ -671,12 +678,15 @@ export function createSceneWriting({
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
         const solo = !passage.actors.length;
-        const relationshipCast =
-          passage.kind === "room" && !solo && passage.actors.some((id) => findCardCharacter(village, id));
+        const residents = people.filter((p) => findCardCharacter(village, p.characterId)).length;
+        const peers = residents > 1;
+        const singleSpeech = writerSubmission.filter((part) => part.kind === "speech").length === 1;
+        const attempt = writerSubmission.some((part) => part.kind === "attempt");
         const reaction =
-          relationshipCast &&
+          passage.kind === "room" &&
+          residents > 0 &&
           !selectedContext.protections.length &&
-          writerSubmission.some((part) => part.kind === "speech" || part.kind === "attempt") &&
+          (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
         const format = remote
           ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
@@ -694,18 +704,28 @@ export function createSceneWriting({
           : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
             ? player.name +
               (writerSubmission[0].kind === "speech"
-                ? " speaks and takes no action. The player hands nothing over. Residents can accept an offer, then wait for the player to act."
+                ? " speaks only (no action or handoff)."
                 : " attempts only this action. " + outcome) +
               "\n" +
               writerInput
             : [
                 writerSubmission.some((part) => part.kind === "attempt")
                   ? "Resolve only the listed attempts. " + outcome
-                  : "The player takes no action. The player hands nothing over. Even an accepted offer still awaits their action.",
+                  : "No player action or handoff.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
         const changes = reaction
-          ? 'For lasting changes only, consider fondness and attraction separately. Optional final private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. Use warmth warmer/cooler or romance grows/fades/unwelcome/eases. Default: one player utterance. For resident speech or a deed add "about":"performer ID" (player for Do). Mark the deed [action ID]:. One per direction.'
+          ? [
+              "For lasting changes only, consider fondness and attraction separately.",
+              peers
+                ? 'Whose feelings changed toward whom? Optional private final line [memories]: [{"owner":"listener ID","about":"other resident ID","warmth":"warmer"}]. Use that resident’s words or [action ID]: deed.'
+                : singleSpeech
+                  ? 'Optional private final line [memories]: [{"owner":"listener ID","warmth":"warmer"}] for player speech.'
+                  : 'Optional private final line [memories]: [{"owner":"listener ID","about":"player","warmth":"warmer"}].',
+              ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
+              ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
+              "Use warmth warmer/cooler or romance grows/fades/unwelcome/eases. Once per direction.",
+            ].join(" ")
           : "";
         const blocks = buildVenueSceneBlocks({
           ...sharedStart(people, remote),
@@ -1444,12 +1464,11 @@ export function createSceneWriting({
                       resident: plan.actorId,
                       activity: plan.activity,
                       date: plan.time.date,
-                      startMinute: plan.time.startMinute,
-                      endMinute: plan.time.endMinute,
+                      from: workTime(plan.time.startMinute),
+                      to: workTime(plan.time.endMinute),
                       place: destination.venue.name,
                       zone: destination.zone.name,
-                    }) +
-                    ". If they agree, the player can confirm the offer.",
+                    }),
                 },
               ]
             : []),
@@ -1564,13 +1583,10 @@ export function createSceneWriting({
             ? " State the exact terms aloud when presenting an offer."
             : "")
         : "";
-      const invitationEffect = moveWith
-        ? `offer to go with the player to ${companyZoneName(moveWith.zoneId)}`
-        : plan && destination
-          ? `offer the player the selected appointment on ${plan.time.date} from ${workTime(plan.time.startMinute)} to ${workTime(plan.time.endMinute)} at ${destination.venue.name} / ${destination.zone.name}`
-          : accessRequest && accessDestination
-            ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : accessRequest.venueId === scene.placeId ? "for this visit" : "for one visit"}`
-            : undefined;
+      const invitationEffect =
+        accessRequest && accessDestination
+          ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : accessRequest.venueId === scene.placeId ? "for this visit" : "for one visit"}`
+          : undefined;
       const portraitContext = {
         frame: blocksFor([JSON.stringify(frame)]),
         transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
@@ -1595,9 +1611,11 @@ export function createSceneWriting({
             ),
           ),
           ...portraitContext,
-          metadata: blocksFor([
-            "Answer the selected request on its exact terms. If the words conflict, ask or decline. Keep thoughts private. Prior discussion makes no agreement.",
-          ]),
+          metadata: plan
+            ? []
+            : blocksFor([
+                "Answer the selected request on its exact terms. If the words conflict, ask or decline. Keep thoughts private. Prior discussion makes no agreement.",
+              ]),
           circumstances: plan
             ? blocks.filter(({ evidenceId }) => evidenceId === "appointment-proposal")
             : accessRequest && accessDestination
@@ -1725,15 +1743,19 @@ export function createSceneWriting({
               "## Scene reply reminder",
               focused.kind === "move"
                 ? "Would you go there with the player right now?\n[move together] = yes, ready now. A joke or teasing is fine.\n[stay here] = no, unsure, or need something first."
-                : "[" +
-                  INVITATION_OUTCOMES[focused.kind][0] +
-                  "] = you choose to " +
-                  invitationEffect +
-                  ".\n[" +
-                  INVITATION_OUTCOMES[focused.kind][1] +
-                  "] = refusal, conditions, different terms or uncertainty.",
+                : focused.kind === "plan"
+                  ? `Will you meet the player as invited?\n[${INVITATION_OUTCOMES.planAnswer[0]}] = yes to those exact terms.\n[${INVITATION_OUTCOMES.planAnswer[1]}] = no, uncertain, conditional or conflicting terms.`
+                  : "[" +
+                    INVITATION_OUTCOMES[focused.kind][0] +
+                    "] = you choose to " +
+                    invitationEffect +
+                    ".\n[" +
+                    INVITATION_OUTCOMES[focused.kind][1] +
+                    "] = refusal, conditions, different terms or uncertainty.",
               "First line: one bracketed decision above. Next paragraph: answer in your own voice. " +
-                (plan ? "The player confirms before booking." : "Stop before travel or entry. The player confirms."),
+                (plan
+                  ? "Play that decision. The player confirms before booking."
+                  : "Stop before travel or entry. The player confirms."),
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
             ? undefined
@@ -1815,6 +1837,7 @@ export function createSceneWriting({
                 focusedDecision: {
                   ...focused,
                   reply: "offer" as const,
+                  ...(plan && { planAnswer: true as const }),
                   ...(accessRequest && {
                     accessRevision: findLocation(authority, accessRequest.venueId)?.access?.revision,
                   }),

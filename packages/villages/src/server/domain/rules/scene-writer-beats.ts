@@ -13,6 +13,7 @@ export const INVITATION_OUTCOMES = {
   move: ["move together", "stay here"],
   access: ["grant access", "keep closed"],
   plan: ["offer time", "leave open"],
+  planAnswer: ["accept", "decline"],
 } as const;
 
 export function singleSpeakerWords(raw: string, allowParagraphs = false) {

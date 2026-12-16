@@ -916,6 +916,22 @@ await runCase("narration-writing/departed-speaker", async () => {
       ({ content }) => content.includes("withPlayer") || content.includes("Present speakers:"),
     ),
   );
+  // A saved invitation retains its own vocabulary, even after the writer changes.
+  for (const planAnswer of [false, true]) {
+    const captured = {
+      ...request.readset,
+      focusedDecision: {
+        kind: "plan" as const,
+        actorId: present.id,
+        reply: "offer" as const,
+        ...(planAnswer && { planAnswer: true as const }),
+      },
+    };
+    const decode = (tag: string) => decodeTaggedSceneReply(tag + " I can be there.", captured);
+    assert(decode(planAnswer ? "[accept]" : "[offer time]").offered);
+    assert(!decode(planAnswer ? "[offer time]" : "[accept]").offered);
+    assert(!decode(planAnswer ? "[decline]" : "[leave open]").offered);
+  }
   const ordinaryReply = (segment: number) =>
     JSON.stringify({
       scene: [

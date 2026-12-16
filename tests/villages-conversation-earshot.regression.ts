@@ -4,6 +4,7 @@ import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { sharedSceneReturn } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
 import type { AcceptedEpisode } from "../packages/villages/src/server/domain/models/episode-model.js";
 
@@ -134,6 +135,14 @@ try {
   await move("common");
   const returned = await send('"I am back."', "Welcome back.", true);
   assert(returned.frame.includes("playerAwayFromRoom"), returned.frame);
+  assert(returned.frame.includes("Crossings only. Other events require shared history."));
+  const together = structuredClone(host.scene());
+  const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+  for (const receipt of together.navigationReceipts!) receipt.companions = ["mara"];
+  const trip = sharedSceneReturn(together, world, ["mara"]);
+  assert.deepEqual(trip?.leftWith, ["mara"]);
+  assert.deepEqual(trip?.returnedWith, ["mara"]);
+  assert.equal(trip?.sharedObservation, "Crossings only. Other events require shared history.");
   assert(!returned.frame.includes("Garden"));
   assert.match(returned.transcript, /Resuming after a break\. Last break after \d{4}-\d{2}-\d{2}/u);
   assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");

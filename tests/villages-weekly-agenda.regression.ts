@@ -1132,10 +1132,10 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       const prompt = messages.map((row) => row.content).join("\n");
       if (calls === 3) {
         assert(prompt.includes("The player proposes this appointment"));
-        assert(prompt.includes("[offer time]"));
-        assert(prompt.includes("[leave open]") && prompt.includes("First line: one bracketed decision"));
+        assert(prompt.includes("[accept]"));
+        assert(prompt.includes("[decline]") && prompt.includes("First line: one bracketed decision"));
         return {
-          content: "[offer time] " + offer,
+          content: "[accept] " + offer,
           finishReason: "stop",
         };
       }
