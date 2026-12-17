@@ -12,7 +12,7 @@ import {
   readNarrativeDevelopment,
   mergeNarrativeAfter,
 } from "../../domain/rules/narrative-development.js";
-import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
+import { activityDate, eventAttemptAvailable, planningView, stepPace } from "../../domain/rules/event-attempts.js";
 import { arrangementActivityAt, preferredActivityLane } from "../../domain/rules/activity-arbitration.js";
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import { cloneVillageContext } from "../../domain/rules/world-context-copy.js";
@@ -149,7 +149,9 @@ export function createNarrative(ports: Ports) {
     } catch {
       /* Unrelated social failure cannot disable the world lane. */
     }
-    const arrangement = social ? arrangementActivityAt(social, now) : null;
+    const arrangement = social
+      ? arrangementActivityAt(planningView(social, stepPace(state, simulationStep)), now)
+      : null;
     if (arrangement && arrangement > now.getTime()) return;
     if (arrangement) {
       try {

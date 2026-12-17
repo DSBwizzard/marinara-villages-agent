@@ -1021,9 +1021,34 @@ await runCase("resident-planning/background-recovery", async () => {
 });
 
 await runCase("resident-planning/initiative", async () => {
+  await verifyInitiative(false);
+  await verifyInitiative(true);
+});
+async function verifyInitiative(simulation: boolean) {
+  const step = simulation ? "step" : undefined;
   const source = new Date("2026-10-15T12:00:00Z");
   const f = fixture(source);
-  f.state.villageLife = { mode: "continuous", requestLimit: 4, returnLimit: 2 };
+  if (simulation) {
+    f.state.backgroundPace = "off";
+    f.state.residentPlans.selectedDate = "2026-10-15";
+    f.state.eventAttempts = {
+      attempts: [],
+      lastAttemptAt: "",
+      highWaterDate: "",
+      simulation: {
+        id: "step",
+        actionId: "step",
+        steps: 336,
+        step: 1,
+        limit: 64,
+        used: 0,
+        pace: "balanced",
+        advancedAt: Date.now(),
+      },
+    };
+    await f.service.reconcile(source);
+    assert.equal(f.queued.length, 0, "Normal Off cannot borrow the DEBUG Pace");
+  } else f.state.villageLife = { mode: "continuous", requestLimit: 4, returnLimit: 2 };
   const other = f.state.venues.find(
     (venue) => venue.id !== "square" && venue.zones?.some((z) => z.kind !== "exterior"),
   )!;
@@ -1040,7 +1065,8 @@ await runCase("resident-planning/initiative", async () => {
   let now = source;
   const release = configureVillageClock({ now: () => now, observe: async () => null });
   try {
-    await f.service.reconcile(now);
+    await f.service.reconcile(now, false, step);
+    assert.equal(f.queued[0]?.simulationStep, step);
     const input = readResidentPlanningInput(f.queued[0].input);
     const { opportunity } = input.context.narration;
     assert.match(opportunity.id, /^initiative-/);
@@ -1058,7 +1084,7 @@ await runCase("resident-planning/initiative", async () => {
     assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
     f.payload({ invitation });
     const result = await f.service.handler.generate(input);
-    f.service.handler.apply(f.state, input, result, { retrying: false });
+    f.service.handler.apply(f.state, input, result, { retrying: false, simulation });
     const plan = f.state.residentPlans.plans.at(-1)!;
     assert.equal(plan.status, "planned");
     assert.equal(plan.followThrough, true);
@@ -1070,9 +1096,14 @@ await runCase("resident-planning/initiative", async () => {
     now.setUTCHours(0, plan.startMinute + 1);
     await f.service.settleAttendance(now);
     assert.equal(f.state.residentPlans.plans.at(-1)!.status, "completed");
-    await f.service.reconcile(now, true);
+    await f.service.reconcile(now, true, step);
+    if (simulation) {
+      assert.equal(f.state.backgroundPace, "off");
+      assert.equal(f.state.villageLife, undefined);
+      assert.equal(f.state.eventAttempts?.decisions?.at(-1)?.result, "Accepted the invitation");
+    }
     assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + "-encounter");
   } finally {
     release();
   }
-});
+}

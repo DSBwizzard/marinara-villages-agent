@@ -351,7 +351,7 @@ export function createReturnCatchup(ports: Ports) {
         if ((record.status === "queued" || record.status === "held") && job) {
           if (
             (!lifeRequestAvailable(state, batch.id) ||
-              (state.villageLife &&
+              ((state.villageLife || simulationAbsence(state, batch.id)) &&
                 job.automaticRetryUsed &&
                 canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }))) &&
             !ports.decidingAutomaticRetry?.(job) &&

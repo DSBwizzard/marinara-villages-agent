@@ -30,8 +30,8 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       const snapshot = structuredClone(fixture);
-      snapshot.settings.backgroundPace = "balanced";
-      snapshot.settings.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+      snapshot.settings.backgroundPace = "off";
+      delete snapshot.settings.villageLife;
       snapshot.clock = structuredClone(clock);
       snapshot.village.instant = clock.instant;
       let value = snapshot;
@@ -139,7 +139,15 @@ await withBrowser(browser, async () => {
       3_960_000,
       "Decimal hours round to milliseconds instead of failing on binary floating-point residue.",
     );
-    for (const control of [advance, panel.getByRole("spinbutton"), panel.getByRole("combobox")]) {
+    const pace = panel.getByRole("combobox", { name: "Simulation Pace" });
+    await expect(pace).toHaveValue("balanced");
+    await expect(panel).toContainText("Normal Village Life stays Off.");
+    for (const control of [
+      advance,
+      panel.getByRole("spinbutton"),
+      panel.getByRole("combobox", { name: "Time unit" }),
+      pace,
+    ]) {
       const box = await control.boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= width, "Time controls fit the viewport.");
     }
@@ -166,6 +174,15 @@ await withBrowser(browser, async () => {
     await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
     const allowance = panel.getByRole("spinbutton", { name: "Requests for this run" });
     await expect(allowance).toHaveValue("64");
+    await pace.selectOption("lively");
+    await expect(allowance).toHaveValue("128");
+    await pace.selectOption("off");
+    await expect(allowance).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Start routine only" })).toBeEnabled();
+    await pace.selectOption("quiet");
+    await expect(allowance).toHaveValue("32");
+    await pace.selectOption("balanced");
+    await expect(allowance).toHaveValue("64");
     await allowance.fill("321");
     await expect(panel.getByRole("button", { name: /^Start / })).toBeDisabled();
     await panel.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -176,10 +193,13 @@ await withBrowser(browser, async () => {
     await expect(panel.getByRole("status")).toContainText("Request limit reached");
     assert.equal(actions.length, mark + 1);
     assert.equal(actions.at(-1).simulation.steps, 336);
+    assert.equal(actions.at(-1).simulation.pace, "balanced");
+    await pace.selectOption("quiet");
     await panel.getByRole("button", { name: "Simulate absence (7 days)", exact: true }).click();
-    await panel.getByRole("button", { name: "Start with up to 8 requests" }).click();
+    await panel.getByRole("button", { name: "Start with up to 4 requests" }).click();
     await expect(panel.getByRole("status")).toContainText("Simulated 7 days away");
     assert.equal(actions.at(-1).simulation.steps, 1);
+    assert.equal(actions.at(-1).simulation.pace, "quiet");
     assert.equal(actions.at(-1).milliseconds, 604800000);
     await page.close();
   }

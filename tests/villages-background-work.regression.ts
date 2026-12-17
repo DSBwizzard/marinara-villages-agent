@@ -1294,16 +1294,26 @@ async function main() {
       for (const limit of [1, 2]) {
         await reset();
         await mutateVillageState((state) => {
-          state.backgroundPace = "balanced";
-          state.villageLife = { mode: "continuous", requestLimit: 1, returnLimit: 0 };
+          state.backgroundPace = "off";
+          delete state.villageLife;
           state.eventAttempts = {
             highWaterDate: "",
             lastAttemptAt: "",
             attempts: [],
             requests: [{ id: "live", wallTime: Date.now() }],
-            simulation: { id: "sim", actionId: "sim", steps: 336, step: 1, limit, used: 0, advancedAt: Date.now() },
+            simulation: {
+              pace: "balanced",
+              id: "sim",
+              actionId: "sim",
+              steps: 336,
+              step: 1,
+              limit,
+              used: 0,
+              advancedAt: Date.now(),
+            },
           };
         });
+        await villageBackgroundPresence("debug-only", true);
         const subject = "simulation-" + kind;
         responsePlans.set(kind === "world-development" ? "world-gm" : subject, [
           { content: "", finishReason: "stop" },
@@ -1328,6 +1338,8 @@ async function main() {
         const saved = await readVillageState();
         assert.equal(calls.length, limit, kind);
         assert.equal(saved.eventAttempts?.simulation?.used, limit, kind);
+        assert.equal(saved.backgroundPace, "off");
+        assert.equal(saved.villageLife, undefined);
         assert.equal(saved.eventAttempts?.requests?.length, 1);
         assert.equal(saved.eventAttempts?.attempts.length, 1);
         assert.equal((await summary(subject)).status, limit === 1 ? "obsolete" : "completed", kind);

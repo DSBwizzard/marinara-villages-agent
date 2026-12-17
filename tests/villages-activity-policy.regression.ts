@@ -420,8 +420,8 @@ try {
 
 {
   const state = socialWorldFixture();
-  state.backgroundPace = "balanced";
-  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 0 };
+  state.backgroundPace = "off";
+  state.villageLife = { mode: "visible", requestLimit: 12, returnLimit: 0 };
   const wall = Date.now();
   for (let n = 0; n < 12; n++) reserveLifeRequest(state, "normal-" + n, undefined, wall);
   const ordinary = structuredClone(state.eventAttempts!.requests);
@@ -431,12 +431,15 @@ try {
     revision: step,
     actionId: "test-" + step,
     milliseconds: 1_800_000,
-    simulation: { id: "test-1", steps: 336, step, limit },
+    simulation: { pace: "balanced" as const, id: "test-1", steps: 336, step, limit },
   });
   for (const invalid of [-1, 321, 1.5, NaN]) assert.throws(() => advanceSimulation(state, action(1, invalid), wall));
   for (let step = 1; step <= 336; step++) {
     const request = action(step);
     if (step === 2) {
+      assert.throws(() =>
+        advanceSimulation(state, { ...action(2), simulation: { ...action(2).simulation, pace: "lively" } }, wall),
+      );
       assert.throws(() => advanceSimulation(state, action(2, 120), wall));
       assert.throws(() => advanceSimulation(state, action(3), wall));
     }
@@ -466,12 +469,14 @@ try {
       ...action(1),
       actionId: "away",
       milliseconds: 604800000,
-      simulation: { id: "away", step: 1, steps: 1, limit: 2 },
+      simulation: { pace: "balanced", id: "away", step: 1, steps: 1, limit: 2 },
     },
     wall,
   );
   discoverReturnBatch(state, until, "away");
   assert.equal(state.returnCatchup.batch?.opportunityLimit, 2);
+  assert.equal(state.returnCatchup.batch?.dailyReviewLimit, 4);
+  assert.equal(state.backgroundPace, "off");
   assert.equal(lifeRequestAvailable(state, "real-batch", wall), false);
   assert.equal(lifeRequestAvailable(state, undefined, wall, "test-336"), false);
   reserveLifeRequest(state, "return", "away", wall);

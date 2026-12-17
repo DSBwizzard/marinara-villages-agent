@@ -187,7 +187,7 @@ async function fixture() {
       const clock = await f.clock.observe();
       await f.world.reconcileVillage({
         advanceTime: {
-          simulation: { id: "simulate-1", step, steps: 2, limit: 0 },
+          simulation: { pace: "balanced", id: "simulate-1", step, steps: 2, limit: 0 },
           worldId: clock.worldId!,
           revision: clock.revision,
           actionId: "simulate-" + step,
@@ -203,7 +203,7 @@ async function fixture() {
           revision: clock.revision,
           actionId: "simulate-" + step,
           milliseconds: 1_800_000,
-          simulation: { id: "simulate-1", step, steps: 2, limit: 64 },
+          simulation: { pace: "balanced", id: "simulate-1", step, steps: 2, limit: 64 },
         },
       });
       assert.equal(f.liveReviews.length, step, "Clock wakes and replayed actions cannot start another review");

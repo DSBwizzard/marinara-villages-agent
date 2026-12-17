@@ -11,7 +11,7 @@ import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { continuityHolderKey, continuityVersionUnit } from "../../domain/rules/continuity.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import { dueRelationshipAnswers, perceptionPrompt } from "../../domain/rules/continuity-library.js";
-import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
+import { activityDate, eventAttemptAvailable, planningView, stepPace } from "../../domain/rules/event-attempts.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
@@ -308,7 +308,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     }
   }
   async function reconcile(now: Date, dueOnly = false, simulationStep?: string): Promise<boolean | void> {
-    const state = await ports.readVillageState({ memories: true }),
+    const live = await ports.readVillageState({ memories: true }),
+      state = planningView(live, stepPace(live, simulationStep)),
       dateKey = activityDate(state, now),
       allowance = planningAllowance(state.backgroundPace, state.seed, dateKey, state);
     if (
@@ -708,7 +709,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ) <= input.dateKey
       );
     },
-    apply(state, raw, saved) {
+    apply(state, raw, saved, job) {
       const input = readResidentPlanningInput(raw),
         proposal = readResidentPlanningProposal(saved.proposal, input.context),
         capture = input.context.narration,
@@ -867,7 +868,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ? invite.offer
             : undefined
         : proposal.planId;
-      acceptSocialPlan(next, input.context.plans, selectedId, now, proposal.planWishId);
+      acceptSocialPlan(next, input.context.plans, selectedId, now, proposal.planWishId, job?.simulation);
       if (invite) {
         const ids = [invite.by, invite.to],
           plan = input.context.plans.find((p) => p.id === (selectedId ?? invite.offer))!;
@@ -975,7 +976,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         record.status = "settled";
         advanceReturnEvidence(tracking.capture, next, matchingReturnEvidence(tracking.capture, state));
       }
-      if (next.villageLife && next.eventAttempts) {
+      if ((next.villageLife || job?.simulation) && next.eventAttempts) {
         const history = next.eventAttempts.decisions ?? [];
         const decision = invite
           ? invite.answer === "decline"

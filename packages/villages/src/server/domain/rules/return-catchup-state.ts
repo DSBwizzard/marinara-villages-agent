@@ -1,4 +1,4 @@
-import { recentLifeRequests, simulationAbsence } from "./event-attempts.js";
+import { planningView, recentLifeRequests, simulationAbsence } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT, type ReturnCatchupBatch, type VillageState } from "../models/world.js";
@@ -112,10 +112,11 @@ export function discoverReturnBatch(
   const localNow = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const date = localDateKey(localNow);
   const used = state.eventAttempts?.attempts.filter((row) => row.date === date).length ?? 0;
-  const dailyReviewLimit = planningAllowance(state.backgroundPace, state.seed, date, state);
+  const absence = simulationAbsence(state, id);
+  const planning = planningView(state, absence?.pace);
+  const dailyReviewLimit = planningAllowance(planning.backgroundPace, state.seed, date, planning);
   const remaining = Math.max(0, dailyReviewLimit - used);
   const life = state.villageLife;
-  const absence = simulationAbsence(state, id);
   const opportunityLimit = absence
     ? Math.min(remaining, absence.limit)
     : life
@@ -154,7 +155,7 @@ export function discoverReturnBatch(
     const historical = {
       ...defaultVillageState(),
       ...capture.world,
-      villageLife: state.villageLife,
+      villageLife: planning.villageLife,
       processedActionIds: state.processedActionIds,
       villagers: capture.world.villagers.filter((person) => !pending.has(person.incarnation)),
       ...(residentEligible ? { continuity: state.continuity, episodes: state.episodes } : {}),
@@ -229,6 +230,7 @@ export function discoverReturnBatch(
     budgetDate: date,
     opportunityLimit,
     dailyReviewLimit,
+    ...(absence?.pace ? { simulationPace: absence.pace } : {}),
     status: opportunities.length || reservedBlurb ? "queued" : "completed",
     from: capture.at,
     until: now.toISOString(),

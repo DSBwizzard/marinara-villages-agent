@@ -1082,7 +1082,9 @@ export function decodeReturnCatchup(
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new Error("The saved Village catch-up batch could not be read.");
     const batch = value as Record<string, unknown>;
+    const scaled = !!owner?.villageLife || batch.simulationPace !== undefined;
     if (
+      (batch.simulationPace !== undefined && !isVillageBackgroundPace(batch.simulationPace)) ||
       typeof batch.id !== "string" ||
       !/^[a-zA-Z0-9-]{1,100}$/.test(batch.id) ||
       !["queued", "running", "failed", "completed", "cancelled"].includes(String(batch.status))
@@ -1097,11 +1099,11 @@ export function decodeReturnCatchup(
       !/^\d{4}-\d{2}-\d{2}$/.test(batch.budgetDate) ||
       !Number.isSafeInteger(batch.opportunityLimit) ||
       Number(batch.opportunityLimit) < 0 ||
-      Number(batch.opportunityLimit) > (owner?.villageLife ? 20 : 6) ||
+      Number(batch.opportunityLimit) > (scaled ? 20 : 6) ||
       (batch.dailyReviewLimit !== undefined &&
         (!Number.isSafeInteger(batch.dailyReviewLimit) ||
           Number(batch.dailyReviewLimit) < Number(batch.opportunityLimit) ||
-          Number(batch.dailyReviewLimit) > (owner?.villageLife ? 20 : 12)))
+          Number(batch.dailyReviewLimit) > (scaled ? 20 : 12)))
     )
       throw new Error("The saved Village catch-up allowance could not be read.");
     if (batch.labels !== undefined) {
@@ -1130,7 +1132,7 @@ export function decodeReturnCatchup(
     if (batch.opportunities !== undefined) {
       if (
         !Array.isArray(batch.opportunities) ||
-        batch.opportunities.length > (owner?.villageLife ? 20 : 6) ||
+        batch.opportunities.length > (scaled ? 20 : 6) ||
         batch.opportunities.length > Number(batch.opportunityLimit) ||
         typeof batch.from !== "string" ||
         typeof batch.until !== "string"

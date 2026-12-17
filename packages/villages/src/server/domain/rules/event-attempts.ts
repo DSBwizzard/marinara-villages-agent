@@ -1,20 +1,31 @@
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { SimulationStep, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import { badRequest, conflict } from "./errors.js";
-import { MAX_SIMULATION_REQUESTS, VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
+import {
+  DEFAULT_VILLAGE_LIFE,
+  isVillageBackgroundPace,
+  MAX_SIMULATION_REQUESTS,
+  VILLAGE_ACTIVITY_POLICY,
+} from "../../../shared/helpers/activity-policy.js";
 import type { VillageState } from "../models/world.js";
 import { localDateKey, planningAllowance } from "./resident-planning.js";
 
 export type EventAttemptLedger = {
   highWaterDate: string;
-  simulation?: SimulationStep & { actionId: string; used: number; advancedAt: number };
+  // Older previews stored a request allowance without a separate Pace.
+  simulation?: Omit<SimulationStep, "pace"> & {
+    pace?: SimulationStep["pace"];
+    actionId: string;
+    used: number;
+    advancedAt: number;
+  };
   decisions?: { at: string; kind: string; people: string[]; result: string; updates: number; historical: boolean }[];
   requests?: { wallTime: number; id: string; batchId?: string }[];
   lastAttemptAt: string;
   attempts: { id: string; date: string; at: string; batchId?: string; origin?: "resident" | "world" | "scene" }[];
 };
 export const emptyEventAttempts = (): EventAttemptLedger => ({ highWaterDate: "", lastAttemptAt: "", attempts: [] });
-function validStep(step: SimulationStep) {
+function validStep(step: Omit<SimulationStep, "pace"> & { pace?: SimulationStep["pace"] }) {
   return (
     !!step &&
     typeof step.id === "string" &&
@@ -25,7 +36,8 @@ function validStep(step: SimulationStep) {
     step.step <= step.steps &&
     Number.isSafeInteger(step.limit) &&
     step.limit >= 0 &&
-    step.limit <= MAX_SIMULATION_REQUESTS
+    step.limit <= MAX_SIMULATION_REQUESTS &&
+    (step.pace === undefined || (isVillageBackgroundPace(step.pace) && (step.pace !== "off" || step.limit === 0)))
   );
 }
 export function validSavedSimulation(raw: unknown) {
@@ -45,10 +57,13 @@ export function validSavedSimulation(raw: unknown) {
 /** Called only in the clock transaction for a fresh action. The first action owns the run. */
 export function advanceSimulation(state: VillageState, request: VillageTimeAdvance, advancedAt: number) {
   const step = request.simulation;
-  if (!step || !validStep(step) || request.milliseconds !== (step.steps === 1 ? 604_800_000 : 1_800_000))
-    throw badRequest("Choose a simulation length and request allowance.");
-  if (step.limit && (!state.villageLife || state.backgroundPace === "off"))
-    throw conflict("Apply Village Life with a Pace before allowing simulation requests.");
+  if (
+    !step ||
+    !validStep(step) ||
+    !isVillageBackgroundPace(step.pace) ||
+    request.milliseconds !== (step.steps === 1 ? 604_800_000 : 1_800_000)
+  )
+    throw badRequest("Choose a simulation length, Pace and request allowance.");
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   const prior = ledger.simulation;
   if (step.step === 1) {
@@ -57,6 +72,7 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     !prior ||
     step.id !== prior.id ||
     step.limit !== prior.limit ||
+    step.pace !== prior.pace ||
     step.steps !== prior.steps ||
     step.step !== prior.step + 1 ||
     prior.id === request.actionId ||
@@ -66,6 +82,7 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
   }
   ledger.simulation = {
     id: step.id,
+    pace: step.pace,
     steps: step.steps,
     step: step.step,
     limit: step.limit,
@@ -78,6 +95,24 @@ export function simulationAbsence(state: VillageState, batchId?: string) {
   const run = state.eventAttempts?.simulation;
   return run?.steps === 1 && run.id === batchId ? run : undefined;
 }
+/** Only the job created by this exact clock action can use its Pace. */
+export function stepPace(state: VillageState, actionId?: string) {
+  const run = state.eventAttempts?.simulation;
+  return run && run.steps !== 1 && run.actionId === actionId ? run.pace : undefined;
+}
+export function reviewPace(state: VillageState, actionId?: string) {
+  return stepPace(state, actionId) ?? state.backgroundPace;
+}
+/** Read-only input for planning. Never publish this projection as Village settings. */
+export function planningView(state: VillageState, pace?: SimulationStep["pace"]): VillageState {
+  return pace === undefined
+    ? state
+    : {
+        ...state,
+        backgroundPace: pace,
+        villageLife: state.villageLife ?? { ...DEFAULT_VILLAGE_LIFE, mode: "visible" },
+      };
+}
 export function recentLifeRequests(state: VillageState, wallTime = Date.now()) {
   return (state.eventAttempts?.requests ?? []).filter((row) => row.wallTime > wallTime - 86_400_000);
 }
@@ -88,9 +123,17 @@ export function lifeRequestAvailable(
   simulationStep?: string,
 ): boolean {
   const run = state.eventAttempts?.simulation;
+  if (
+    batchId &&
+    state.returnCatchup?.batch?.id === batchId &&
+    state.returnCatchup.batch.simulationPace !== undefined &&
+    simulationAbsence(state, batchId)?.pace !== state.returnCatchup.batch.simulationPace
+  )
+    return false;
   if (simulationStep !== undefined || simulationAbsence(state, batchId))
     return (
       !!run &&
+      run.pace !== "off" &&
       (batchId ? run.steps === 1 && run.id === batchId : run.steps !== 1) &&
       (simulationStep === undefined || simulationStep === run.actionId) &&
       run.used < run.limit
@@ -172,16 +215,17 @@ export function eventAttemptAvailable(
       batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length
     );
   if (active || !lifeRequestAvailable(state, undefined, Date.now(), simulationStep)) return false;
+  const planning = planningView(state, stepPace(state, simulationStep));
   return (
     date ===
       localDateKey(
         new ZonedDate(new Date(now).toISOString(), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       ) &&
     date >= ledger.highWaterDate &&
-    planningAllowance(state.backgroundPace, state.seed, date, state) >
+    planningAllowance(planning.backgroundPace, state.seed, date, planning) >
       ledger.attempts.filter((row) => row.date === date).length &&
     (!ledger.lastAttemptAt ||
-      now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[state.backgroundPace].intervalMs)
+      now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[planning.backgroundPace].intervalMs)
   );
 }
 /** Durable pre-dispatch reservation; failure, no action and unknown outcomes never refund it. */

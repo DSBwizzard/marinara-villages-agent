@@ -284,6 +284,7 @@ export function acceptSocialPlan(
   id: unknown,
   now: Date,
   wishId?: string,
+  simulation = false,
 ) {
   if (id === undefined) return;
   const plan = candidates.find((candidate) => candidate.id === id);
@@ -305,7 +306,8 @@ export function acceptSocialPlan(
     "the Villagers' willingness to plan a casual meetup changed",
   );
   memoryRequire(
-    (!!village.villageLife || village.residentPlans.selectedDate < plan.dateKey) && socialPlanValid(village, plan, now),
+    (simulation || !!village.villageLife || village.residentPlans.selectedDate < plan.dateKey) &&
+      socialPlanValid(village, plan, now),
     "free-time plan authority changed",
   );
   village.residentPlans.plans = [

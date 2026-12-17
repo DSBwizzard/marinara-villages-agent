@@ -114,7 +114,12 @@ export type Handler = {
   generate(input: any, retry?: GenerationRetry): Promise<unknown>;
   beforeRetry?(input: any, retry: GenerationRetry): Promise<void>;
   valid(state: VillageState, input: any, admission?: { activityAttemptId: string; activityDate?: string }): boolean;
-  apply(state: VillageState, input: any, result: any, context: { retrying: boolean }): void | WorkFailure;
+  apply(
+    state: VillageState,
+    input: any,
+    result: any,
+    context: { retrying: boolean; simulation?: boolean },
+  ): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
   recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;
   /** A new revision may accept a paid reply only when its captured generation evidence still matches. */

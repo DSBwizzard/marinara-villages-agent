@@ -43,7 +43,13 @@ import { readVillageRoot } from "../adapters/storage/village-repository.js";
 import { connectionFailureKind } from "../domain/rules/connection-failure.js";
 import { badRequest, conflict } from "../domain/rules/errors.js";
 import { continuousLife } from "../../shared/helpers/activity-policy.js";
-import { reserveEventAttempt, lifeRequestAvailable, reserveLifeRequest } from "../domain/rules/event-attempts.js";
+import {
+  reserveEventAttempt,
+  lifeRequestAvailable,
+  reserveLifeRequest,
+  reviewPace,
+  simulationAbsence,
+} from "../domain/rules/event-attempts.js";
 import { agendaRequestCount, remainingRequests } from "../domain/rules/generation-budgets.js";
 import { localDateKey } from "../domain/rules/resident-planning.js";
 import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
@@ -949,7 +955,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       ["resident-planning", "world-development"].includes(job.kind) &&
       !job.hasResult &&
       !job.steps.some((step) => step.response || step.responseRef) &&
-      (await readForJob(job)).backgroundPace === "off"
+      reviewPace(await readForJob(job), job.simulationStep) === "off"
     )
       return;
     if (job.status === "paused" || job.owner !== runOwner) {
@@ -1065,7 +1071,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               throw new Paused("Background generation stopped.");
             if (superseded.has(runInstanceId)) throw new Obsolete("This job was replaced.");
             if (state.seed !== job!.seed) throw new Obsolete("Village identity changed.");
-            if (!catchupBatchId(job!) && state.backgroundPace === "off")
+            if (!catchupBatchId(job!) && reviewPace(state, job!.simulationStep) === "off")
               throw new Paused("Pace is Off. Turn it on to resume automatic reviews.");
             const actual = new ZonedDate(
               villageNow().toISOString(),
@@ -1315,7 +1321,10 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         if (state.backgroundReceipts[id] === job!.id) return;
         checkCurrent(job!, state);
         partialFailure =
-          handlers.get(job!.kind)!.apply(state, job!.input, job!.result, { retrying: job!.retrying }) || undefined;
+          handlers.get(job!.kind)!.apply(state, job!.input, job!.result, {
+            retrying: job!.retrying,
+            simulation: !!job!.simulationStep || !!simulationAbsence(state, catchupBatchId(job!)),
+          }) || undefined;
         if (!partialFailure) state.backgroundReceipts[id] = job!.id;
       });
       if (partialFailure) {

@@ -166,7 +166,7 @@ export function createWorldCoordination({
             else settleMissedInvitedVisit(state, captured.at, until);
           }
           if (until.getTime() - from.getTime() < 60 * 60_000) {
-            if (state.villageLife) settleElapsedMeetups(state, captured, until, scene);
+            if (state.villageLife || request.simulation) settleElapsedMeetups(state, captured, until, scene);
             recordReturnVisibility(state, until);
           }
         });

@@ -1,8 +1,14 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
-import { MAX_SIMULATION_REQUESTS, villageLifeReviews } from "../../../shared/helpers/activity-policy.js";
-import type { VillageSnapshot } from "../../../shared/contracts/village.js";
+import {
+  MAX_SIMULATION_REQUESTS,
+  VILLAGE_ACTIVITY_POLICY,
+  VILLAGE_BACKGROUND_PACES,
+  isVillageBackgroundPace,
+  villageLifeReviews,
+} from "../../../shared/helpers/activity-policy.js";
+import type { VillageBackgroundPace, VillageSnapshot } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
@@ -44,13 +50,13 @@ export function VillageTimeControl({
   const [startId, saveId] = useState("");
   const [review, setReview] = useState<{ id: string; token: string } | null>(null);
   const [proposal, propose] = useState<{ hours: number; absence: boolean; limit: string } | null>(null);
-  const pace = snapshot?.settings.backgroundPace ?? "off";
-  const paid = pace !== "off" && !!snapshot?.settings.villageLife;
+  const [pace, setPace] = useState<VillageBackgroundPace>("balanced");
+  const paid = pace !== "off";
   const limit = Number(proposal?.limit);
   const valid =
     !!proposal?.limit && Number.isSafeInteger(limit) && limit >= 0 && limit <= (paid ? MAX_SIMULATION_REQUESTS : 0);
-  function chooseRun(hours: number, absence = false) {
-    const daily = paid ? villageLifeReviews(pace, snapshot?.villagers.length ?? 0) : 0;
+  function chooseRun(hours: number, absence = false, selected = pace) {
+    const daily = villageLifeReviews(selected, snapshot?.villagers.length ?? 0);
     const reviews = absence ? daily : hours === 1 ? Math.min(daily * 2, 2) : daily * (1 + hours / 24);
     propose({ hours, absence, limit: String(2 * reviews) });
     setError("");
@@ -164,7 +170,7 @@ export function VillageTimeControl({
           revision: current.revision,
           milliseconds: absence ? units.weeks : units.minutes * 30,
           actionId: half ? createVillagesClientId() : id,
-          simulation: { id, steps, step: half + 1, limit },
+          simulation: { id, steps, step: half + 1, limit, pace },
         };
         pending.current = action;
         const next = await request<VillageSnapshot>("/clock/advance?simulate=1", {
@@ -267,9 +273,33 @@ export function VillageTimeControl({
     <section className={`${ELEMENT_TAG}-panel`} aria-label="Development time">
       <h3>Simulation</h3>
       <p>
-        Keep this panel open for 30-minute steps. Absence jumps seven days and reviews the return once. Choose a
-        separate paid request limit for each run. Normal Village Life limits stay unchanged.
+        Keep this panel open for 30-minute steps. Absence jumps seven days and reviews the return once. Each run has its
+        own Pace and paid request limit.{" "}
+        {snapshot?.settings.backgroundPace === "off"
+          ? "Normal Village Life stays Off."
+          : "Normal Village Life settings stay unchanged."}
       </p>
+      <label className={ELEMENT_TAG + "-label"} htmlFor={ELEMENT_TAG + "-simulation-pace"}>
+        Simulation Pace
+      </label>
+      <select
+        id={ELEMENT_TAG + "-simulation-pace"}
+        autoComplete="off"
+        value={pace}
+        disabled={!!busy || !!review}
+        onChange={(event) => {
+          const selected = event.currentTarget.value;
+          if (!isVillageBackgroundPace(selected)) return;
+          setPace(selected);
+          if (proposal) chooseRun(proposal.hours, proposal.absence, selected);
+        }}
+      >
+        {VILLAGE_BACKGROUND_PACES.map((key) => (
+          <option key={key} value={key}>
+            {VILLAGE_ACTIVITY_POLICY[key].label}
+          </option>
+        ))}
+      </select>
       <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
         <button
           className={ELEMENT_TAG + "-button"}
@@ -340,6 +370,8 @@ export function VillageTimeControl({
                 : proposal.hours === 24
                   ? "One day"
                   : "One hour"}
+            {" — "}
+            {VILLAGE_ACTIVITY_POLICY[pace].label}
           </strong>
           {proposal.absence && <p>Once you start, the whole catch-up can finish even if you close this panel.</p>}
           {paid ? (
@@ -357,16 +389,14 @@ export function VillageTimeControl({
                 />
               </label>
               <p>
-                Count paid resident and world requests, including retries. Daily Pace still applies. Set 0 to skip these
-                requests. Weekly Agendas use their own settings.
+                Allow up to {villageLifeReviews(pace, snapshot?.villagers.length ?? 0)} reviews per Village day. Paid
+                resident and world requests include retries. Set 0 for routines only. Weekly Agendas use their own
+                settings.
               </p>
               {!valid && <p>Enter a whole number from 0 to {MAX_SIMULATION_REQUESTS}.</p>}
             </>
           ) : (
-            <p>
-              Routine only. To allow paid reviews, apply Village Life with a Pace in General. Weekly Agendas use their
-              own settings.
-            </p>
+            <p>Routines only. Weekly Agendas use their own settings.</p>
           )}
           <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
             <button
