@@ -280,6 +280,24 @@ await withBrowser(browser, async () => {
         await expect(pace).toBeVisible();
         assert.deepEqual(await pace.locator("option").allTextContents(), ["Off", "Quiet", "Average", "Busy"]);
         await expect(pace).toHaveValue("balanced");
+        const life = main.getByRole("combobox", { name: "Village Life", exact: true });
+        const saves = [];
+        const track = (request) => {
+          if (new URL(request.url()).pathname.endsWith("/settings") && request.method() === "PATCH")
+            saves.push(request.postDataJSON());
+        };
+        page.on("request", track);
+        await life.selectOption("continuous");
+        await main.getByRole("spinbutton", { name: "Requests per 24 real hours" }).fill("3");
+        await pace.selectOption("lively");
+        assert.deepEqual(saves, []);
+        await main.getByRole("button", { name: "Apply Village Life" }).click();
+        await expect.poll(() => saves.length).toBe(1);
+        assert.deepEqual(saves[0], {
+          backgroundPace: "lively",
+          villageLife: { mode: "continuous", requestLimit: 3, returnLimit: 8 },
+        });
+        page.off("request", track);
         const consequenceControl = main.getByRole("combobox", { name: "Consequence", exact: true });
         assert.deepEqual(await consequenceControl.locator("option").allTextContents(), [
           "Gentle",

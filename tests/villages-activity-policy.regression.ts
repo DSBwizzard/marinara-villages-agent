@@ -121,7 +121,7 @@ for (const field of ["budgetDate", "opportunityLimit"]) {
   assert.throws(() => coerceVillageState(partial), /catch-up allowance/);
 }
 
-for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
+for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit"] as const) {
   const state = defaultVillageState();
   state.seed = "return";
   state.setupAt = "2026-10-29T00:00:00Z";
@@ -168,6 +168,24 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
           attemptHistory: evidence === "retry" ? [{ requests: 1 }] : [],
           error: "Saved work needs recovery.",
         };
+  if (evidence === "limit") {
+    state.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
+    reserveLifeRequest(state, job.id, "return");
+    Object.assign(job, {
+      seed: state.seed,
+      subjectId: opportunity.id,
+      instanceId: "4ea77543-a1bb-4b3f-a104-7b0956154f02",
+      hasResult: false,
+      kind: "resident-planning",
+      requests: 1,
+      usageComplete: true,
+      failedStep: 0,
+      failure: { cause: "invalid_json" },
+      steps: [
+        { fingerprint: "test", status: "completed", timing: { outcome: "complete" }, response: { content: "?" } },
+      ],
+    });
+  }
   const service = createReturnCatchup({
     readSnapshot: async () => structuredClone(state),
     mutate: async (change: any) => {
@@ -179,11 +197,15 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
     },
     job: async () => job,
     retryJob: async () => {},
-    hasPresence: () => true,
+    hasPresence: () => evidence !== "limit",
     now: () => afterMidnight,
   });
   await service.advance();
-  if (evidence === "unstarted") {
+  if (evidence === "limit") {
+    assert.equal(queued, 0);
+    assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
+    assert.equal(state.returnCatchup.batch!.status, "completed");
+  } else if (evidence === "unstarted") {
     assert.equal(queued, 1, "a due review is still admitted after midnight");
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "queued");
     assert.equal(state.returnCatchup.batch!.status, "running");
@@ -284,7 +306,8 @@ const service = createBackgroundWork({
 });
 const stop = service.startBackgroundWork({ now: () => 0 });
 try {
-  await service.villageBackgroundPresence("month-session", true);
+  world.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 2 };
+  assert.equal(service.hasVillagePresence(), false);
   await service.queueBackgroundJob({
     kind: "resident-planning",
     subjectId: "village",
@@ -299,6 +322,7 @@ try {
   const outcome = (await service.backgroundWorkSummaries())[0]!;
   assert.equal(outcome.status, "failed");
   assert.match(outcome.error, /principal request allowance/);
+  assert.equal(world.eventAttempts?.requests?.length, 1, "Continuous can dispatch without browser presence.");
   assert.equal(calls, 1, "A month rollover cannot grant a second principal request.");
   assert.deepEqual(
     world.eventAttempts!.attempts.map((row) => row.id),

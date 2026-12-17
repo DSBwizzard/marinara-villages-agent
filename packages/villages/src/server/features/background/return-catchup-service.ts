@@ -7,7 +7,11 @@ import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
 import { captureReturnContext, departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
-import { catchupGenerationRetry, savedCatchupApplication } from "../../domain/rules/work-recovery.js";
+import {
+  canAutomaticallyRetryBackgroundJob,
+  catchupGenerationRetry,
+  savedCatchupApplication,
+} from "../../domain/rules/work-recovery.js";
 import {
   appendReturnRelationshipRefresh,
   discoverReturnBatch,
@@ -346,7 +350,7 @@ export function createReturnCatchup(ports: Ports) {
             !ports.decidingAutomaticRetry?.(job) &&
             !savedCatchupApplication(job) &&
             ((job.status === "paused" && job.error === "Village Life reached its request limit.") ||
-              (job.status === "failed" && !!catchupGenerationRetry(job)))
+              (job.status === "failed" && (canAutomaticallyRetryBackgroundJob(job) || !!catchupGenerationRetry(job))))
           ) {
             await update(batch.id, (world) => {
               const pending = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === opportunity.id)!;

@@ -235,7 +235,7 @@ export function VillageTimeControl({
       <h3>Simulation</h3>
       <p>
         Simulate in 30-minute steps while this panel stays open. Absence uses one time jump and your catch-up rules.
-        Model requests can cost money.
+        Automatic reviews can use paid requests.
       </p>
       <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
         <button
