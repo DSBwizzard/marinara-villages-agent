@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T02:41:56.417Z",
+  "generatedAt": "2026-12-17T02:07:28.113Z",
   "packages": [
     {
       "manifest": {
@@ -15,7 +15,7 @@
         },
         "id": "villages",
         "name": "Villages",
-        "version": "0.8.19",
+        "version": "0.8.50",
         "description": "A text-first shared-life sim in any setting that reconstructs elapsed life when you return. Install the package, restart Marinara Engine when prompted, then open Villages from Home. Add characters from your library, then talk to them in the village tab.",
         "engine": {
           "min": "2.5.2",
@@ -91,18 +91,18 @@
         "files": [
           {
             "path": "agents.json",
-            "sha256": "c1f83e4a32a12151216624789f1f5f6bd0dfa905606c15ea693f7de00a90611a",
-            "bytes": 510
+            "sha256": "f4d9fe6514975cc7a17692455cf2d3f07b3f513c8e439255ec4fc6c40f948913",
+            "bytes": 402
           },
           {
             "path": "server.mjs",
-            "sha256": "d91ceec085fe2df32a9d946c2be6c3ddfb1df9174aa69b1a0469792b72c1a75b",
-            "bytes": 2258323
+            "sha256": "87b8989905904519853403113fabb0b91a034eae1f7333c5d4805bea06a00470",
+            "bytes": 2414954
           },
           {
             "path": "client.js",
-            "sha256": "0b408b9ec018c2aa5d06eb927617d6a54a69e19bb777bb5f29c663e09bf5a492",
-            "bytes": 2444510
+            "sha256": "4cfe71f55227978bd1aaf2b49e20274995cd9ccd2fd44148a0d6a63c84e1a881",
+            "bytes": 2481238
           },
           {
             "path": "letter-fonts/PROVENANCE.txt",
@@ -405,14 +405,14 @@
       },
       "category": "misc",
       "artifact": {
-        "url": "https://github.com/DSBwizzard/marinara-villages-agent/releases/download/agent-catalog-artifacts-a919d67e58095076/villages-0.8.19-a919d67e58095076.zip",
-        "bytes": 29673418,
-        "sha256": "a919d67e580950761a469cb774f53457798da8ae4f6c00cee9c0b958702c3667"
+        "url": "https://github.com/DSBwizzard/marinara-villages-agent/releases/download/agent-catalog-artifacts-9ec2de0b2f37b912/villages-0.8.50-9ec2de0b2f37b912.zip",
+        "bytes": 29737125,
+        "sha256": "9ec2de0b2f37b912da3bc59f535d0b483dbb6af8e861ca2fb8053b423af22cf8"
       }
     }
   ],
   "provenance": {
     "kind": "custom",
-    "url": "https://github.com/DSBwizzard/marinara-villages-agent/actions/runs/47597373338"
+    "url": "https://github.com/DSBwizzard/marinara-villages-agent/actions/runs/49954347326"
   }
 }
