@@ -247,6 +247,7 @@ function LifeControls({ snapshot, busy, saveBackgroundPace }: GeneralSettingsPag
           <label className={ELEMENT_TAG + "-label"}>
             Requests per 24 real hours
             <input
+              autoComplete="off"
               type="number"
               min={1}
               max={100}
@@ -259,6 +260,7 @@ function LifeControls({ snapshot, busy, saveBackgroundPace }: GeneralSettingsPag
             <label className={ELEMENT_TAG + "-label"}>
               Requests per catch-up
               <input
+                autoComplete="off"
                 type="number"
                 min={0}
                 max={20}
