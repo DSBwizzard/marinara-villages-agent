@@ -1,3 +1,4 @@
+import { recoverRequest } from "./turn-recovery.js";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { RoomOperation, RoomRecordEvent, SceneChangeIssue, SceneView } from "../../../shared/contracts/village.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -193,7 +194,9 @@ export function useSceneSelectionReset(ports: {
         .then(async ({ session }) => {
           if (disposed || isLocalRoomCompletion(room.id, roomCompletionRef.current)) return;
           if (session?.id === room.id) {
-            setRoom(currentRoom(session));
+            setRoom((old) =>
+              old?.id === session.id && old.sceneRevision > session.sceneRevision ? old : currentRoom(session),
+            );
             return;
           }
           const archived = await request<{ visit: SceneView }>(`/rooms/${encodeURIComponent(room.id)}/recovery`).catch(
@@ -399,15 +402,40 @@ export function useSceneInterruptedSubmission(ports: {
           setContactRecovery((current) => (current?.sceneId === room.id ? current : { sceneId: room.id, operation }));
         }
         if (!operation.input.message) return;
+        // A restored portrait action must never become a public Say draft.
+        const { plan, moveWithZoneId, accessRequest, sceneAction } = operation.input;
+        if (
+          (sceneInputComposition(operation.input) === undefined &&
+            (sceneAction?.kind === "whisper" ||
+              plan ||
+              moveWithZoneId ||
+              accessRequest ||
+              sceneAction?.kind === "availability")) ||
+          sceneAction?.kind === "room" ||
+          sceneAction?.kind === "offer" ||
+          sceneAction?.kind === "approach"
+        )
+          return;
         restoredSceneDraftRef.current = restoreKey;
         // The live request owns restoration once the player has edited this composer.
         if ((operation.input.mode !== "contact" && editVersion !== 0) || composerEditVersionRef.current !== editVersion)
           return;
         const text = operation.input.message;
+        const recipient = operation.input.sceneAction;
         const composition = sceneInputComposition(operation.input);
+        const attachment = recoverRequest(room.id, room.zoneId, {
+          plan,
+          accessRequest,
+          sceneAction,
+          moveWith:
+            moveWithZoneId && operation.input.targetId
+              ? { zoneId: moveWithZoneId, actorId: operation.input.targetId }
+              : undefined,
+        });
         setRoomDraft((current) => {
           if (current) return current;
-          roomDraftParts.current = composition === undefined ? null : { sceneId: room.id, text, composition };
+          roomDraftParts.current =
+            composition === undefined ? null : { sceneId: room.id, text, composition, recipient, attachment };
           return text;
         });
       })

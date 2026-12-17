@@ -117,6 +117,16 @@ await withBrowser(browser, async () => {
       }),
     );
     village.settings.venues[0].residentIds = ["mara"];
+    village.settings.venues[0].destinations = { mara: { sleep: "loft" } };
+    village.settings.venues[0].zones = [
+      ...(village.settings.venues[0].zones ?? []),
+      { id: "loft", name: "Loft", kind: "personal", seen: false },
+    ];
+    village.settings.venues[1].destinations = { mara: { work: "counter" } };
+    village.settings.venues[1].zones = [
+      ...(village.settings.venues[1].zones ?? []),
+      { id: "counter", name: "Counter", kind: "common", seen: true },
+    ];
     village.settings.venues[1].workerIds = ["mara"];
     village.settings.venues[2].workerIds = ["mara"];
     village.villagers[0].place = { id: "mill" };
@@ -226,9 +236,7 @@ await withBrowser(browser, async () => {
             : []),
         ],
         knownWishes:
-          characterId === "mara"
-            ? [{ wishId: "swim", text: "Learn to swim", at: now, status: "open", followed: true, facts: [] }]
-            : [],
+          characterId === "mara" ? [{ wishId: "swim", text: "Learn to swim", at: now, status: "open", facts: [] }] : [],
         access: [{ venueId: "harbour", zoneId: "public", active: true, name: "Harbour" }],
       })),
       starting: { pending: false },
@@ -317,7 +325,6 @@ await withBrowser(browser, async () => {
         wishId: `shared-${index}`,
         text: `Shared wish ${index + 1}`,
         at: now,
-        followed: true,
         status: "open",
         facts: [],
       })),
@@ -603,12 +610,7 @@ await withBrowser(browser, async () => {
           wishes:
             relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"))?.knownWishes ?? [],
         };
-      else if (/\/wishes\/[^/]+\/follow$/.test(path)) {
-        const profile = relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"));
-        profile.knownWishes.find((wish) => path.includes("/" + wish.wishId + "/")).followed =
-          request.postDataJSON().followed;
-        value = { wishes: profile.knownWishes };
-      } else if (path.endsWith("/agendas/mara/regenerate")) {
+      else if (path.endsWith("/agendas/mara/regenerate")) {
         if (heldAgenda) {
           const pending = heldAgenda;
           pending.started++;
@@ -1012,9 +1014,9 @@ await withBrowser(browser, async () => {
       await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
       await expect(overview.getByRole("button", { name: /Review maps/ })).toBeVisible();
     }
-    await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
-    await expect(overview.getByText("Work · The Harbour", { exact: true })).toBeVisible();
-    await expect(overview.getByText("Work · The Market", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Works in Counter — The Harbour", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Work — The Market", { exact: true })).toBeVisible();
     await expect(overview.getByText(/PRIVATE/)).toHaveCount(0);
     if (width === 1440) {
       village.settings.venues[0].residentIds = [];
@@ -1022,23 +1024,23 @@ await withBrowser(browser, async () => {
       village.settings.venues[1].name = "New Harbour";
       village.settings.venues[2].workerIds = [];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(overview.getByText("Home · New Harbour", { exact: true })).toBeVisible();
-      await expect(overview.getByText("Work · New Harbour", { exact: true })).toBeVisible();
-      await expect(overview.getByText("Home · The Mill", { exact: true })).toHaveCount(0);
-      await expect(overview.getByText("Work · The Market", { exact: true })).toHaveCount(0);
+      await expect(overview.getByText("Home — New Harbour", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Works in Counter — New Harbour", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toHaveCount(0);
+      await expect(overview.getByText("Work — The Market", { exact: true })).toHaveCount(0);
       village.settings.venues[0].residentIds = ["mara"];
       village.settings.venues[1].residentIds = [];
       village.settings.venues[1].name = "The Harbour";
       village.settings.venues[2].workerIds = ["mara"];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     }
     const savedProfiles = structuredClone(relationships.profiles);
     relationships.profiles = [];
     relationships.starting.pending = true;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(overview.getByText("Profile information is still being prepared.")).toBeVisible();
-    await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     await expect(overview.getByText("No relationship shared yet.")).toHaveCount(0);
     relationships.profiles = savedProfiles;
     relationships.starting.pending = false;
@@ -1260,12 +1262,12 @@ await withBrowser(browser, async () => {
     await expect(relationshipCards).toHaveCount(2);
     await expect(relationshipCards.nth(0).getByText("Rowan", { exact: true })).toHaveCount(0);
     await expect(relationshipCards.nth(0).getByText("I enjoy when you visit.", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(0).getByText("Warmth", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(0).getByText("Romantic interest", { exact: true })).toBeVisible();
+    await expect(relationshipCards.nth(0).getByText("Warmth — Open", { exact: true })).toBeVisible();
+    await expect(relationshipCards.nth(0).getByText("Romantic interest — Attracted", { exact: true })).toBeVisible();
     await expect(relationshipCards.nth(1).getByRole("heading", { name: secondName, exact: true })).toBeVisible();
     await expect(relationshipCards.nth(1).getByRole("heading", { name: "Mina", exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByText("Warmth", { exact: true })).toHaveCount(0);
-    await expect(relationshipCards.nth(1).getByText("Romantic interest", { exact: true })).toHaveCount(0);
+    await expect(relationshipCards.nth(1).getByText(/^Warmth\b/u)).toHaveCount(0);
+    await expect(relationshipCards.nth(1).getByText(/^Romantic interest\b/u)).toHaveCount(0);
     assert(
       await relationshipCards
         .nth(0)
@@ -1347,7 +1349,7 @@ await withBrowser(browser, async () => {
       await expect(
         page
           .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-          .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+          .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
       ).toBeVisible();
       await expect(compare).toBeEnabled();
       const finishedAgenda = page.waitForResponse((response) => response.url().endsWith("/agendas/mara/regenerate"));
@@ -1855,8 +1857,8 @@ await withBrowser(browser, async () => {
     if (
       (await page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: /^(?:Leave )?Inspect$/, exact: true, includeHidden: true })
-        .getAttribute("aria-pressed")) === "false"
+        .getByRole("button", { name: /^(?:Leave )?REPAIR$/, exact: true, includeHidden: true })
+        .getAttribute("aria-pressed")) !== "true"
     )
       await clickCharacterTool(page, "Inspect");
     await chooseSection("Memories");
@@ -1942,7 +1944,7 @@ await withBrowser(browser, async () => {
       await expect(profile.getByRole("button", { name: "Forget", exact: true })).toBeDisabled();
       await expect(profile.getByText("Forgotten", { exact: true }).first()).toBeVisible();
       await chooseSection("Overview");
-      await expect(profile.getByText("Home · The Mill", { exact: true })).toBeVisible();
+      await expect(profile.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
       await chooseSection("Memories");
       failMemories = true;
       await profile.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -1963,7 +1965,7 @@ await withBrowser(browser, async () => {
     await expect(
       page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+        .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
     ).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByText(/PRIVATE/)).toHaveCount(0);
     await expect(page.getByText("No character summary recorded.", { exact: true })).toHaveCount(0);

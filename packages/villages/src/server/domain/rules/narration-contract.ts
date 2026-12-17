@@ -63,6 +63,8 @@ const sources = z.array(narrationSourceSchema).min(1).max(8);
 export type NarrationSource = z.infer<typeof narrationSourceSchema>;
 export const NARRATION_SEGMENT_CHARACTERS = 2000;
 export const MAX_NARRATION_SEGMENTS = 24;
+// Public prose can use many short paragraphs without expanding the menu of structured decisions.
+export const MAX_PASSAGE_SEGMENTS = 64;
 const segmentText = z.string().min(1).max(NARRATION_SEGMENT_CHARACTERS);
 const paragraphStarts = z
   .array(z.number().int().nonnegative().max(NARRATION_SEGMENT_CHARACTERS))
@@ -80,8 +82,8 @@ const segment = z.discriminatedUnion("kind", [
       offerAppointment: z.literal(true).optional(),
       compactAppointment: z.literal(true).optional(),
       shareAgenda: z.literal(true).optional(),
-      shareBedroom: z.literal(true).optional(),
-      offerWork: z.literal(true).optional(),
+      declinePlan: z.literal(true).optional(),
+      suggestsPlan: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
       paragraphStarts,
@@ -120,6 +122,8 @@ const segment = z.discriminatedUnion("kind", [
       afterSpeech: label.optional(),
       narratorOnly: z.literal(true).optional(),
       actors: ids.optional(),
+      contributorId: id.optional(),
+      suggestsPlan: z.literal(true).optional(),
       id: label.optional(),
       sound: z
         .object({ sourceId: id, text: z.string().min(1).max(300), loud: z.literal(true).optional() })
@@ -132,7 +136,7 @@ const segment = z.discriminatedUnion("kind", [
 ]);
 const reply = z
   .object({
-    segments: z.array(segment).min(1).max(MAX_NARRATION_SEGMENTS),
+    segments: z.array(segment).min(1).max(MAX_PASSAGE_SEGMENTS),
     keep: z.array(z.unknown()).max(32).optional(),
     commands: z.array(z.unknown()).max(16).optional(),
   })
@@ -159,6 +163,14 @@ export function readNarrationReply(raw: unknown, actors: string[]) {
         "whisper needs its actual target",
       );
     }
+    if (row.kind === "narration" && row.contributorId)
+      memoryRequire(
+        !row.narratorOnly &&
+          !row.actors?.length &&
+          row.contributorId !== "player" &&
+          actors.includes(row.contributorId),
+        "A Scene contribution requires a present character",
+      );
     if (row.kind === "narration" && row.narratorOnly)
       memoryRequire(
         !row.actors &&
@@ -419,8 +431,7 @@ export const RELATIONSHIP_KEEP =
   "For each exchange, compare each involved Villager’s attitude before and after the event. Record an actual shift as one private current perspective per direction. Cite the newly witnessed words or action. Small Warmth changes reflect a change in attention or willingness. Meaningful changes reflect a concrete gain or loss of trust. A positive turning point needs evidence from a distinct earlier Village day; a negative turning point needs a serious breach. Code sets points and daily limits. Repeated gifts, compliments and flirtation alone earn no score. " +
   ROMANCE_CHANGE_DIRECTION;
 export const SCENE_RELATIONSHIP_KEEP =
-  'For a lasting relationship shift add one entry to memories: {class:"perspective",owner,about:["player"],source:[{spoken:N}],text:"<what changed>",relationship:{impact?,romance?}}. Cite the subject’s heard words or witnessed action. ' +
-  'Impact is (small|meaningful|turning)-(positive|negative). A positive turning point needs earlier-day evidence. Romance grows, fades, drops, eases or becomes unwelcome or strong-aversion. Use perception:true for a newly expressed romantic answer, boundary or lasting impression. Use "self" only for the owner’s private feeling or backstory without a score, or for an offered private answer alone.';
+  'For a witnessed change, at most one signal in memories per resident and subject: {owner,about:"subject ID",warmth:"warmer|cooler",romance:"grows|fades|unwelcome|eases",source:[{spoken:N} or {segment:N}]}. Cite the subject’s witnessed words or action. Fading stops at neutral. Record a resident’s lasting boundary about the player as a cited private perspective with relationship.perception:true.';
 export const OBSERVED_MEMORY_DIRECTION =
   "For facts, shared statements, offers and Room outcomes, give for and source and omit text. The game saves what they heard, read or saw. Speech records a claim. An attempt needs a witnessed result. Use self and text for the owner’s private feelings or backstory. About another person, cite their witnessed contribution.";
 export const RELATIONSHIP_ANSWER_STYLE = `Each line answers “What do you think of me?” directly in that Villager’s voice. Give each line one thought about the player in one sentence. Aim for 6–12 words, with a hard maximum of ${RELATIONSHIP_ANSWER_WORD_LIMIT}. Check each line on its own. This is for the Relationships view. Leave out unrelated private facts.`;

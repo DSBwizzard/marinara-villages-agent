@@ -60,6 +60,7 @@ const codes = new Set([
   "TIMEOUT",
   "ABORTED",
   "SCENE_RETRY_UNAVAILABLE",
+  "SCENE_RETRY_BUSY",
 ]);
 const causes = new Set([
   "empty_output",
@@ -183,10 +184,16 @@ export type SceneErrorReportItem = {
   held?: boolean;
   diagnostic?: SceneFailureDiagnostic;
   publishedWarning?: "expression" | "detail";
+  reportedTurn?: { reference: string; outcome: "published" | "partial"; lines: number };
 };
 
 export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
   const lines = supportReportHeader("Villages Scene error report");
+  if (items.some((item) => item.reportedTurn)) {
+    const build = lines.findIndex((line) => line.startsWith("Server build:"));
+    if (build >= 0) lines[build] = "Current " + lines[build].replace("Server", "server");
+    lines.push("Generating build: unavailable in saved turn");
+  }
   for (const [index, item] of items.slice(0, 8).entries()) {
     const { trace, operation } = item;
     const support = readSupportDiagnostic(trace?.supportDiagnostic);
@@ -195,8 +202,9 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
     const action =
       trace?.action ??
       (operation && Object.hasOwn(operationLabels, operation.kind) ? operationLabels[operation.kind] : undefined);
-    const label =
-      action && Object.hasOwn(actions, action)
+    const label = item.reportedTurn
+      ? "Publish Scene reply"
+      : action && Object.hasOwn(actions, action)
         ? actions[action]
         : published
           ? "Publish Scene reply"
@@ -210,6 +218,12 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
                   ? "Open Scene"
                   : "Scene request";
     lines.push("", `${index + 1}. ${label}`);
+    if (item.reportedTurn) {
+      const { reference, outcome, lines: count } = item.reportedTurn;
+      lines.push(outcome === "partial" ? "Outcome: Published with omissions or repairs." : "Outcome: Published.");
+      if (/^[a-f0-9]{24}$/u.test(reference)) lines.push(`Turn reference: ${reference}`);
+      if (Number.isSafeInteger(count) && count >= 0) lines.push(`Visible reply lines: ${count}`);
+    }
     if (published)
       lines.push(
         item.publishedWarning === "expression"
@@ -245,6 +259,11 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
       else if ((diagnostic && item.held) || (published && item.publishedWarning === "detail"))
         lines.push("Phase: reply validation");
       if (diagnostic) {
+        const routes = diagnostic.residentCrossings;
+        if (routes)
+          lines.push(
+            `Resident routes: ${routes.offered} offered, ${routes.selected} selected, ${routes.committed ?? "unknown"} committed`,
+          );
         if (diagnostic.replyIssue)
           lines.push("Reply parser: " + sceneReplyIssues[diagnostic.replyIssue] + " (" + diagnostic.replyIssue + ")");
         if (diagnostic.jsonIssue)

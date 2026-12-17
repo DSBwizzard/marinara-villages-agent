@@ -1,3 +1,5 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
+import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
 import {
@@ -9,7 +11,12 @@ import {
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
-import { continuityHolderKey, continuitySourceUnit, continuityVersionUnit } from "../rules/continuity.js";
+import {
+  continuityHolderKey,
+  continuitySourceUnit,
+  continuityVersionUnit,
+  sceneAppointmentOffer,
+} from "../rules/continuity.js";
 import type { ContinuityHolder } from "../models/continuity-model.js";
 import {
   sceneEpisodeId,
@@ -58,7 +65,12 @@ const episode = z
     privateInput: z.string().max(4000),
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
-    segments: z.array(z.unknown()).max(24),
+    segments: z.array(z.unknown()).max(MAX_PASSAGE_SEGMENTS + 1),
+    attended: z.object({ actorId: id, booking: id }).strict().optional(),
+    personalDecision: z
+      .object({ actorId: id, choice: z.enum(personalChoices), lineId: id })
+      .strict()
+      .optional(),
     bedroomDisclosures: z
       .array(z.object({ lineId: id, venueId: id, zoneId: id, homeRevision: id.optional() }).strict())
       .min(1)
@@ -103,7 +115,6 @@ const episode = z
               "contact",
               "scene",
               "appointment",
-              "offer-decision",
               "meeting",
               "mail",
             ]),
@@ -126,7 +137,11 @@ const episode = z
                 zoneId: id,
                 agrees: z.boolean(),
                 refusedAtAccessRevision: z.number().int().nonnegative().safe().optional(),
-                segment: z.number().int().min(0).max(23),
+                segment: z
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(MAX_PASSAGE_SEGMENTS - 1),
                 trespass: z.literal(true).optional(),
                 following: z.literal(true).optional(),
                 outingVenue: id.optional(),
@@ -138,7 +153,7 @@ const episode = z
                 actorId: id,
                 from: id,
                 zoneId: id,
-                segment: z.number().int().min(0).max(23),
+                segment: z.number().int().min(0).max(MAX_PASSAGE_SEGMENTS),
                 path: ids.min(2).max(64),
                 area: z.enum(["outside", "public", "shared", "private"]),
                 privateOwnerId: z.string().max(160),
@@ -147,7 +162,16 @@ const episode = z
               .strict()
               .optional(),
             departure: z
-              .object({ actorId: id, from: id, segment: z.number().int().min(0).max(23), path: ids.min(1).max(64) })
+              .object({
+                actorId: id,
+                from: id,
+                segment: z
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(MAX_PASSAGE_SEGMENTS - 1),
+                path: ids.min(1).max(64),
+              })
               .strict()
               .optional(),
             admission: z
@@ -160,7 +184,11 @@ const episode = z
                   }
                 }),
                 zoneId: id,
-                segment: z.number().int().min(0).max(23),
+                segment: z
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(MAX_PASSAGE_SEGMENTS - 1),
                 firstContact: z
                   .object({
                     operationId: id,
@@ -323,6 +351,38 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       receipt.witnesses.every((id) => cast.has(id)) &&
         (receipt.observedBy ?? []).every((id) => receipt.witnesses.includes(id)),
       "native observer was not an admitted witness",
+    );
+  }
+  if (value.attended) {
+    const { actorId } = value.attended;
+    memoryRequire(
+      value.sceneId &&
+        actorId !== "player" &&
+        cast.has(actorId) &&
+        value.grounding.some(
+          (proof) =>
+            proof.kind === "speech" &&
+            proof.actorId === "player" &&
+            proof.perceptions.some((p) => p.actorId === actorId && p.channel === "words"),
+        ),
+      "A meeting needs the participant to hear the player",
+    );
+  }
+  if (value.personalDecision) {
+    const { actorId, lineId } = value.personalDecision;
+    const line = value.segments.find((row) => row.id === lineId);
+    memoryRequire(
+      value.sceneId &&
+        line &&
+        line.delivery === "whisper" &&
+        (line.targetId === actorId ||
+          (line.kind === "whisper" && line.speakerId === actorId && line.targetId === "player")) &&
+        actorId !== "player" &&
+        cast.has(actorId) &&
+        line.heardBy.length === 2 &&
+        line.heardBy.includes(actorId) &&
+        line.heardBy.includes("player"),
+      "A private agreement needs both participants",
     );
   }
   for (const fact of value.bedroomDisclosures ?? []) {
@@ -738,13 +798,12 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       );
       memoryRequire(
         !source.act ||
-          (receipt.kind === "offer-decision" &&
-            !value.sceneId &&
-            !value.opportunity &&
-            source.actorId === "player" &&
-            receipt.id.startsWith("player-offer-" + source.act + "-") &&
-            source.act !== "offer"),
-        "invalid native offer decision",
+          (sceneAppointmentOffer(source) &&
+            receipt.kind === "appointment" &&
+            receipt.targetId === source.actorId &&
+            receipt.witnesses.length === 2 &&
+            receipt.witnesses.includes("player")),
+        "native records cannot answer offers",
       );
       continue;
     }

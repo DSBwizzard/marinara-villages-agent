@@ -1,7 +1,7 @@
 import { readWorldName } from "../../../shared/helpers/resident-admission.js";
 import { readSceneryStyleProfileId } from "../../domain/rules/image-style-profiles.js";
 import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
-import { isVillageBackgroundPace } from "../../../shared/helpers/activity-policy.js";
+import { VILLAGE_ACTIVITY_POLICY, isVillageBackgroundPace } from "../../../shared/helpers/activity-policy.js";
 import { badRequest, conflict } from "../../domain/rules/errors.js";
 import { readLoreTokenBudget, readSelectedLorebookIds } from "../../domain/rules/lore-policy.js";
 import { readSceneryStyle } from "../../domain/rules/scenery-context.js";
@@ -9,7 +9,7 @@ import { readBool } from "../../domain/rules/village-projections.js";
 import { readVillageName } from "../../domain/rules/world-input.js";
 
 export function readVillageBackgroundPace(value: unknown) {
-  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Quiet, Average or Busy for Pace.");
+  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Off, Quiet, Average or Busy for Pace.");
   return value;
 }
 
@@ -44,6 +44,12 @@ export function createVillageSettings({
       const catchup = state.returnCatchup?.batch?.status;
       if (catchup === "queued" || catchup === "running")
         throw conflict("Wait for Village catch-up before changing Pace.");
+      const batch = state.returnCatchup?.batch;
+      if (batch?.status === "failed" && batch.dailyReviewLimit === undefined)
+        batch.dailyReviewLimit = Math.max(
+          batch.opportunityLimit,
+          VILLAGE_ACTIVITY_POLICY[state.backgroundPace === "off" ? "lively" : state.backgroundPace].reviews,
+        );
       state.backgroundPace = pace;
     });
     if (state.returnCatchup?.batch?.status !== "failed") activityChanged?.();

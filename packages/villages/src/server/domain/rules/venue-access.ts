@@ -512,7 +512,7 @@ export function reconcileVenueAccess(venue: VillageVenue, knownActors?: string[]
       grant.revoked = true;
   }
 }
-function workRequirements(
+export function workRequirements(
   venue: VillageVenue,
   characterId: string,
   terms: import("../../../shared/helpers/venue-work.js").VenueWork | null,
@@ -708,18 +708,29 @@ export function applyAccessCommand(
       assertIds([command.visitorId]);
       if (command.outsideHours && !controlsHours(venue, zone, actor)) forbidden();
       if (command.visitTiming === "this" && !command.sceneId) throw conflict("Open a Scene at this Venue first.");
-      if (command.sceneId && command.visitTiming !== "next")
+      if (command.sceneId && command.visitTiming !== "next") {
+        if (
+          !manager &&
+          ledger.visitDenials.some(
+            (denial) =>
+              denial.zoneId === zone!.id &&
+              denial.visitorId === command.visitorId &&
+              denial.sceneId === command.sceneId,
+          )
+        )
+          forbidden();
         ledger.visitDenials = ledger.visitDenials.filter(
           (denial) =>
             denial.zoneId !== zone!.id || denial.visitorId !== command.visitorId || denial.sceneId !== command.sceneId,
         );
+      }
       ledger.permissions.push({
         id: command.operationId,
         zoneId: zone!.id,
         visitorId: command.visitorId,
         issuerId: actor,
         duration: command.duration,
-        sceneId: command.visitTiming === "next" ? null : (command.sceneId ?? null),
+        sceneId: command.duration === "standing" || command.visitTiming === "next" ? null : (command.sceneId ?? null),
         ...(command.visitTiming === "next" && command.sceneId ? { excludedSceneId: command.sceneId } : {}),
         accompaniedBy: command.accompanied ? actor : null,
         outsideHours: command.outsideHours,

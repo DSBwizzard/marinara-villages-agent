@@ -22,6 +22,8 @@ export function sceneTranscriptDependencies(value: unknown): string[] {
   );
   if (line.kind === "narration" && typeof line.performedBy === "string" && line.performedBy !== "player")
     ids.push(line.performedBy);
+  if (line.kind === "narration" && typeof line.contributorId === "string") ids.push(line.contributorId);
+  if (line.kind === "narration" && typeof line.respondentId === "string") ids.push(line.respondentId);
   for (const value of Array.isArray(line.staging) ? line.staging : []) {
     const cue = asRecord(value),
       look = asRecord(cue.look);
@@ -118,6 +120,7 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
             ...(typeof row.agendaDetail === "string" && row.agendaDetail.length <= 700
               ? { agendaDetail: row.agendaDetail }
               : {}),
+            ...(row.suggestsPlan === true && { suggestsPlan: true as const }),
             ...(row.viaDoorway === true ? { viaDoorway: true } : {}),
             ...(Array.isArray(row.physicalIdsAfter)
               ? {
@@ -129,6 +132,21 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
                     ),
                   ],
                 }
+              : {}),
+            ...(row.kind === "narration" &&
+            !row.narratorOnly &&
+            typeof row.contributorId === "string" &&
+            participantIds.has(row.contributorId)
+              ? { contributorId: row.contributorId }
+              : {}),
+            ...(row.kind === "narration" &&
+            !row.narratorOnly &&
+            row.role === "assistant" &&
+            typeof row.respondentId === "string" &&
+            participantIds.has(row.respondentId) &&
+            Array.isArray(row.heardBy) &&
+            row.heardBy.includes(row.respondentId)
+              ? { respondentId: row.respondentId }
               : {}),
             ...(row.kind === "narration" &&
             typeof row.performedBy === "string" &&

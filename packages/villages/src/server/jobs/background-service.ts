@@ -871,6 +871,26 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (await promoteReplacement(id, job, documents, runOwner)) relaunch.add(id);
       return;
     }
+    if (
+      job.owner !== runOwner &&
+      job.hasResult &&
+      asRecord(job.input).foundingContract === 1 &&
+      recorded.foundingPreparation?.status === "ready"
+    ) {
+      const prior = job;
+      await updateJob((current) => {
+        if (
+          !current ||
+          current.instanceId !== prior.instanceId ||
+          current.attempt !== prior.attempt ||
+          current.owner !== prior.owner ||
+          !current.hasResult
+        )
+          throw new Obsolete("Agenda ownership changed.");
+        return { ...current, owner: runOwner, status: "interrupted", error: "Saved preparation is ready to retry." };
+      });
+      return;
+    }
     if (job.owner !== runOwner && job.steps.some((step) => step.status === "running")) {
       const prior = job;
       await updateJob((current) => {
@@ -919,6 +939,17 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       });
       return;
     }
+    if (
+      job.status === "paused" &&
+      job.automaticDate &&
+      !job.retrying &&
+      !catchupBatchId(job) &&
+      ["resident-planning", "world-development"].includes(job.kind) &&
+      !job.hasResult &&
+      !job.steps.some((step) => step.response || step.responseRef) &&
+      (await readForJob(job)).backgroundPace === "off"
+    )
+      return;
     if (job.status === "paused" || job.owner !== runOwner) {
       const prior = job;
       try {
@@ -1028,6 +1059,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               throw new Paused("Background generation stopped.");
             if (superseded.has(runInstanceId)) throw new Obsolete("This job was replaced.");
             if (state.seed !== job!.seed) throw new Obsolete("Village identity changed.");
+            if (!catchupBatchId(job!) && state.backgroundPace === "off")
+              throw new Paused("Pace is Off. Turn it on to resume automatic reviews.");
             const actual = new ZonedDate(
               villageNow().toISOString(),
               state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1395,7 +1428,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (!automaticallyRetried)
         await handlers
           .get(job.kind)
-          ?.afterFailure?.(failedInput)
+          ?.afterFailure?.(failedInput, job.status === "failed" && !job.replacement ? job.failure : undefined)
           .catch((followup) =>
             villagesLogger().warn("[villages] could not save failed work status: %s", String(followup)),
           );
@@ -1482,6 +1515,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (foundPrior?.retryActions.includes(action)) return;
     if (!foundPrior || foundPrior.instanceId !== expectedInstanceId || foundPrior.attempt !== expectedAttempt)
       throw conflict("That job changed. Refresh its status before retrying.");
+    if (foundPrior.kind === "starting-ties") {
+      const { startingHistory } = await readForJob(foundPrior);
+      if (startingHistory.conflicts.length || startingHistory.loreReview)
+        throw conflict("Finish the open history review before retrying.");
+    }
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
@@ -1641,7 +1679,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (running.has(record.id)) continue;
       validateBackgroundJobRecord(record);
       const original = await responses.decode(record.data);
-      const job = await adoptLateResponses(record.id, original, documents);
+      let job = await adoptLateResponses(record.id, original, documents);
       if (stopped || owner !== recoveryOwner) return;
       if (job.connectionPaused) pausedConnections.add(job.connectionId);
       const unknownRequest =
@@ -1661,7 +1699,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const message = unknownRequest
           ? "Generation was interrupted. This request may already have incurred costs."
           : "Preparation interrupted. Retry deliberately.";
-        await changeJob(
+        job = await changeJob(
           record.id,
           (current) => {
             if (
@@ -1685,16 +1723,32 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           documents,
         );
       } else if (["queued", "paused", "running"].includes(job.status) || job.replacement) launch(record.id, documents);
+      if (
+        job.kind === "starting-ties" &&
+        job.status === "failed" &&
+        !job.replacement &&
+        !job.hasResult &&
+        job.steps.at(-1)?.status === "completed"
+      )
+        await handlers.get("starting-ties")?.afterFailure?.(job.input, job.failure, true);
+      // A crash may have persisted the failed job before releasing the arrival's basic schedule.
+      if (job.kind === "agenda" && !job.replacement && ["failed", "interrupted"].includes(job.status))
+        await handlers.get("agenda")?.afterFailure?.(job.input);
     }
   }
-  async function pendingStartingHistoryInputs(seed: string): Promise<unknown[]> {
+  async function pendingStartingHistoryInputs(seed: string) {
     const rows = await villagesDocuments().list(VILLAGES_PACKAGE_ID, KIND);
     return rows.flatMap((row) => {
       const job = row.data as Job;
       if (job?.kind !== "starting-ties" || job.seed !== seed || ["completed", "obsolete"].includes(job.status))
         return [];
       validateBackgroundJobRecord(row);
-      return [job.input];
+      return [
+        {
+          input: job.input,
+          failed: job.status === "failed" && !job.hasResult && !job.replacement && !uncertainAttempt(job),
+        },
+      ];
     });
   }
   async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {
@@ -1791,6 +1845,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           job.completedCount ||
           job.steps.filter((step, index) => step.status === "completed" && index !== job.failedStep).length,
         requests: job.requests,
+        ...(asRecord(job.input).foundingContract === 1 ? { foundingTask: true as const } : {}),
         ...(savedHistoryDigest ? { savedHistoryDigest } : {}),
         tokens: job.usageComplete ? job.tokens : null,
         error: job.error,

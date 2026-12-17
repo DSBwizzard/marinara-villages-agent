@@ -59,6 +59,7 @@ export type SceneScreenController = {
   readonly roomMoveOperationIdRef: ScenesState["roomMoveOperationIdRef"];
   readonly roomNotices: ScenesState["roomNotices"];
   readonly roomOpen: ScenesState["roomOpen"];
+  readonly roomCompletionRef: ScenesState["roomCompletionRef"];
   readonly roomSubmissionIdRef: ScenesState["roomSubmissionIdRef"];
   readonly roomTargetId: ScenesState["roomTargetId"];
   readonly roomUnresolvedChanges: ScenesState["roomUnresolvedChanges"];

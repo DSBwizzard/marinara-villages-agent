@@ -1,3 +1,4 @@
+import { personalDecisions } from "./personal-decisions.js";
 import { authoredClaims } from "./authored-relationships.js";
 import { readPlayerIdentity } from "./player-identity.js";
 import type {
@@ -159,7 +160,6 @@ export function continuityWishes(state: VillageState, actorId: string, inspectio
         text: version.text,
         at: version.at,
         status: version.closed?.reason ?? "open",
-        followed: state.wishFollowing?.[actorId + ":" + record.id] !== false,
         details: rows
           .filter((row) => row.version.parentId === record.id && row.head.current)
           .map((row) => ({ id: row.record.id, kind: row.version.facet ?? row.version.class, text: row.version.text })),
@@ -561,9 +561,13 @@ export function continuityRelationships(state: VillageState, at: string): Relati
   ].filter((place, index, all) => all.findIndex((other) => other.id === place.id) === index);
   return knownCardCharacters(state).map((resident) => {
     const actor = continuityActor(state, resident.characterId)!;
+    const { choices, history, dating } = personalDecisions(state, actor.id);
     return {
       characterId: actor.id,
       name: resident.cardSnapshot.name,
+      choices,
+      ...((dating === "date" || dating === "exclusive") && { dating }),
+      milestones: history.slice(-5),
       scores: actors
         .filter((other) => other.id !== actor.id)
         .map((other) => {

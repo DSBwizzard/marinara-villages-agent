@@ -12,7 +12,7 @@ import { VillagerSignature } from "./villages-signature.js";
 import { VillagerWishJournal } from "./villages-wish-journal.js";
 import type { ResidentSprite } from "../../../shared/contracts/village.js";
 import { ResidentArtwork } from "./ResidentArtwork.js";
-import { WeeklyAgenda } from "./WeeklyAgenda.js";
+import { WeeklyAgenda } from "../../shared/WeeklyAgenda.js";
 
 export type DossierSection = "overview" | "relationships" | "wishes" | "memories" | "arrangements" | "venues";
 type ProfileSection = DossierSection | "tools";
@@ -171,6 +171,7 @@ export function VillagerDossier({
     navigation.section ?? (navigation.wishId ? "wishes" : "overview"),
   );
   const [inspect, setInspect] = useState(false);
+  const [administration, setAdministration] = useState(false);
   const [agendaDate, setAgendaDate] = useState<string>();
   const [visited, setVisited] = useState<ProfileSection[]>([section]);
   const toolsOrigin = useRef<DossierSection>("overview");
@@ -258,6 +259,7 @@ export function VillagerDossier({
     const reading = readingArea(content.current);
     if (reading) positions.current[section] = reading.scrollTop;
     setSection(next);
+    setAdministration(false);
     setInspect(inspection);
   };
   const followNavigation = useEffectEvent(() => {
@@ -287,7 +289,7 @@ export function VillagerDossier({
             <VenuePolaroid image={venue.image} name={venue.name} className={`${P}-dossier-polaroid`} />
             <div>
               <h3>{venue.name}</h3>
-              <p>{venue.connections.join(" · ")}</p>
+              <p>{venue.connections.join(", ")}</p>
               <button type="button" onClick={() => onVenue(venue.id)}>
                 View Venue
               </button>
@@ -322,6 +324,11 @@ export function VillagerDossier({
               <article className={`${P}-dossier-journal`} aria-label={`${name} journal`}>
                 <div className={`${P}-dossier-journal-content`}>
                   <h1>{name}</h1>
+                  {inspect && (
+                    <button type="button" onClick={() => setInspect(false)}>
+                      Exit REPAIR
+                    </button>
+                  )}
                   <div className={`${P}-dossier-biography`}>
                     {visitorStatus ? <p>{visitorStatus}</p> : villager?.summary ? <p>{villager.summary}</p> : null}
                     {villager?.missing ? (
@@ -395,18 +402,30 @@ export function VillagerDossier({
                       <div className={`${P}-dossier-controls`}>
                         {canReadProfile ? (
                           <div role="group" aria-label="Profile actions">
-                            <button
-                              type="button"
-                              className={`${P}-dossier-inspect`}
-                              aria-pressed={inspect}
-                              onClick={() => choose(toolsOrigin.current, !inspect)}
-                            >
-                              <DossierIcon name="inspect" />
-                              {inspect ? "Leave Inspect" : "Inspect"}
-                            </button>
+                            {!administration && !inspect ? (
+                              <button type="button" aria-pressed={false} onClick={() => setAdministration(true)}>
+                                REPAIR
+                              </button>
+                            ) : (
+                              <>
+                                <p>
+                                  Administrative view. Private records may reveal things your character hasn’t learned.
+                                  Use Menu → REPAIR to correct saved facts.
+                                </p>
+                                <button
+                                  type="button"
+                                  className={`${P}-dossier-inspect`}
+                                  aria-pressed={inspect}
+                                  onClick={() => choose(toolsOrigin.current, !inspect)}
+                                >
+                                  <DossierIcon name="inspect" />
+                                  {inspect ? "Leave REPAIR" : "View private records"}
+                                </button>
+                              </>
+                            )}
                           </div>
                         ) : null}
-                        {!visitor ? (
+                        {(administration || inspect) && !visitor ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -414,7 +433,7 @@ export function VillagerDossier({
                               choose("overview", true);
                             }}
                           >
-                            Inspect Agenda
+                            View private Agenda
                           </button>
                         ) : null}
                         {canReadProfile ? (
@@ -469,7 +488,7 @@ export function VillagerDossier({
                                   {venues.flatMap((venue) =>
                                     venue.publicConnections.map((role) => (
                                       <li key={`${venue.id}:${role}`}>
-                                        {role} · {venue.name}
+                                        {role} — {venue.name}
                                       </li>
                                     )),
                                   )}
@@ -505,24 +524,7 @@ export function VillagerDossier({
                             inspect={false}
                             request={request}
                             characterId={navigation.actorId}
-                            prefix={P}
                             focusWishId={navigation.wishId}
-                            onWishes={(knownWishes) => {
-                              relationshipEpoch.current++;
-                              setRelationships((current) =>
-                                current
-                                  ? {
-                                      ...current,
-                                      profiles: current.profiles.map((entry) =>
-                                        entry.characterId === navigation.actorId ? { ...entry, knownWishes } : entry,
-                                      ),
-                                    }
-                                  : current,
-                              );
-                            }}
-                            onFollowing={() => {
-                              relationshipEpoch.current++;
-                            }}
                           />
                         </RetainedView>
                       </RetainedView>
@@ -537,9 +539,7 @@ export function VillagerDossier({
                         {inspectedSection("memories") ? inspectors.memories : null}
                         {!inspect ? (
                           <Sheet title="Memories" icon="memories">
-                            <button type="button" onClick={() => setInspect(true)}>
-                              Inspect memories
-                            </button>
+                            <p>Use REPAIR in Character Tools to review private memories and correct the record.</p>
                           </Sheet>
                         ) : null}
                       </RetainedView>

@@ -8,7 +8,7 @@ import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
 
 const catchupButtons =
-  /^(?:Village unavailable|Catch-up needs attention|Catch-up blocked|Catching up…|Preparing Agendas)$/;
+  /^(?:Village unavailable|Agendas need attention|Catch-up blocked|Catching up…|Preparing Agendas)$/;
 const noRecovery = /retry|repair|recover departure|end scene/i;
 const scene = {
   id: "catchup-scene",
@@ -259,7 +259,7 @@ await withBrowser(browser, async () => {
     failPresence = false;
     failCatchup = false;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(chip).toHaveAccessibleName("Catch-up needs attention");
+    await expect(chip).toHaveAccessibleName("Agendas need attention");
     await showDetails();
     await expect(details.getByRole("button", { name: "Prepare today’s Agendas" })).toBeEnabled();
     await page.screenshot({ path: resolve(".build-tmp/catchup-chip-action-" + width + ".png") });
@@ -268,13 +268,22 @@ await withBrowser(browser, async () => {
     assert.equal(agendaStarts, 1);
     if (failStart) {
       await expect(chip).toHaveAccessibleName("Village unavailable");
-      await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
+      await expect(chip).toHaveAccessibleName("Agendas need attention", { timeout: 8000 });
       await expect(details.getByRole("button", { name: "Prepare today’s Agendas" })).toHaveCount(0);
     } else {
-      await expect(chip).toHaveAccessibleName("Catching up…");
+      await expect(chip).toHaveAccessibleName("Preparing Agendas");
       await expect(details).toContainText("1 of 2 ready");
     }
 
+    if (!failStart) {
+      activeScene = true;
+      await load();
+      const live = page.getByRole("complementary", { name: "Outside The Mill" });
+      await expect(chip).toHaveAccessibleName("Preparing Agendas");
+      await live.getByRole("textbox").first().fill("Hello again.");
+      await expect(live.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+      await showDetails();
+    }
     agenda = null;
     batch = { id: "batch", status: "running", completed: 0, total: 1, issue: "authority" };
     await expect(details).toContainText("Looking for a matching checkpoint…", { timeout: 8000 });

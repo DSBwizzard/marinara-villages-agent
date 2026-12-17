@@ -1653,9 +1653,6 @@ await runCase("native-repair/metadata-identity", async () => {
     )!.about,
     subjects,
   );
-  await f.repository.mutateAuthority((state) => {
-    (state.wishFollowing ??= {})["mara:" + root.id] = false;
-  });
   const fulfilled = await f.prepare(record.id, "subject-fulfilled", undefined, ["mara"], "fulfill");
   await f.api.apply(fulfilled.id, fulfilled.token);
   const fix = async (id: string, op: string, values: Record<string, string | boolean>) => {
@@ -1678,7 +1675,6 @@ await runCase("native-repair/metadata-identity", async () => {
     wish.text.startsWith("Visit the fair only"),
   )!;
   assert.equal(wish.status, "fulfilled");
-  assert.equal(wish.followed, false);
   await fix(repairId("memory", wish.wishId), "closed-to-information", { class: "information" });
   state = await f.read();
   let version = state.continuity.versions.findLast((version) => version.text.startsWith("Visit the fair only"))!;

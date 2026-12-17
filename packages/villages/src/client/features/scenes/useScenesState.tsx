@@ -18,6 +18,8 @@ export function useScenesState(isFounded?: boolean) {
   const roomDraftParts = useRef<{
     sceneId: string;
     text: string;
+    recipient?: import("../../../shared/contracts/village.js").SceneAction;
+    attachment?: import("./turn-recovery.js").DraftRequest;
     composition: import("../../../shared/helpers/scene-composer.js").SceneComposition;
   } | null>(null);
 

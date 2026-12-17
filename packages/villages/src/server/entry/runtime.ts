@@ -586,7 +586,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
         prepareIntroductionVisitor(state, at, mutateVillageMemoryState, (id) => spriteSetup().automaticManager(id)),
       queueStartingTies: startingTies.queue,
       selectActiveScene: sceneRepository.selectActiveScene,
-      readTerminal: sceneTerminals.read,
       withSceneWork: backendWork.sceneFence.run,
       generate,
       loadPrivateSpaceImages: () => import("../features/media/location-image.js"),
@@ -673,6 +672,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       }),
     withSceneNavigation: (operation) => sceneWork().serializeNavigation(operation),
     ...createSceneQueryService({
+      retryTarget: sceneRetry.target,
       readSession,
       readVillageState,
       villagesDocuments,

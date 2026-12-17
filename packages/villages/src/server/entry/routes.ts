@@ -19,6 +19,8 @@ import {
   registerVenueImageRoutes,
 } from "../features/media/routes.js";
 import { registerPlaceRoutes } from "../features/places/routes.js";
+import { repairs } from "../features/repair/repair.js";
+import { requestResetCleanup } from "../features/repair/retained-storage-cleanup.js";
 import { registerRepairRoutes } from "../features/repair/routes.js";
 import {
   registerAgendaRoutes,
@@ -53,10 +55,11 @@ export async function villagesRoutes(engine: FastifyInstance) {
       method === "get" ||
       settingsFields?.length === 0 ||
       (settingsFields?.length === 1 &&
-        settingsFields[0] === "spontaneousEvents" &&
-        asRecord(body).spontaneousEvents === false) ||
+        ((settingsFields[0] === "spontaneousEvents" && asRecord(body).spontaneousEvents === false) ||
+          (settingsFields[0] === "backgroundPace" && asRecord(body).backgroundPace === "off"))) ||
       path === "/background/presence" ||
       path === "/background/catchup/retry" ||
+      path === "/setup/reset" ||
       path === "/clock/realtime" ||
       path === "/connections" ||
       path === "/background/catchup/agendas" ||
@@ -115,6 +118,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
     guard,
     [
       "post /setup",
+      "post /setup/reset",
       "get /memories",
       "get /rooms/:id/history",
       "get /rooms/:id/playback",
@@ -126,7 +130,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
       "post /memories/:id/forget",
       "post /memories/:id/correct",
     ],
-    [],
+    ["post /setup/reset", "post /rooms/retry"],
   );
   registerRelationshipRoutes(surface);
   registerSpriteManagerRoutes(surface);
@@ -142,7 +146,11 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerRuntimeDiagnosticsRoutes(surface);
   registerVillageSettingsRoutes(surface);
   registerConnectionRoutes(surface);
-  registerFoundingRoutes(surface);
+  registerFoundingRoutes(surface, async (scope, replace) => {
+    const next = await repairs().startOver(scope, replace);
+    await requestResetCleanup();
+    return next;
+  });
   registerVenueImageRoutes(surface);
   registerPlaceRoutes(surface);
   registerVenueManagementRoutes(surface);

@@ -1189,10 +1189,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
           ...(closed ? { closed } : {}),
         },
       );
-      const following = state.wishFollowing?.[person + ":" + id];
       if (replacement) moveRepairMemoryFacets(state, previous, replacement, person, request.operationId, at, newOwner);
-      if (following !== undefined && replacement)
-        (state.wishFollowing ??= {})[newOwner + ":" + replacement] = following;
       return;
     }
     if (request.action === "correct") {

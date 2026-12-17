@@ -1,3 +1,4 @@
+import { optionalRoutines } from "../../domain/rules/founding-tasks.js";
 import { findLocation } from "../../domain/rules/places.js";
 import { hasUnreadMail } from "../../domain/rules/mailbox-view.js";
 import { createHash } from "node:crypto";
@@ -8,7 +9,6 @@ import { canEnterFoundedVillage, foundingCompletedIds } from "../../domain/rules
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { openingView } from "../../domain/rules/opening-gathering.js";
 import { PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { sceneContinuityView } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
@@ -224,6 +224,7 @@ export function createVillageSnapshot({
         ? {
             arrivalHistory: {
               people: arrivals,
+              ...(village.startingHistory.conflicts.length ? { conflict: true as const } : {}),
               ...(village.startingHistory.loreReview ? { loreReview: village.startingHistory.loreReview } : {}),
             },
           }
@@ -236,6 +237,18 @@ export function createVillageSnapshot({
       foundingPreparation: village.foundingPreparation
         ? {
             ...village.foundingPreparation,
+            ...(village.foundingPreparation.status === "ready" && optionalRoutines(village).length
+              ? {
+                  basicAgendas: optionalRoutines(village).map((key) => {
+                    const characterId = key.slice("routine:".length);
+                    return {
+                      characterId,
+                      name: village.villagers.find((p) => p.characterId === characterId)!.cardSnapshot.name,
+                      expectedAttempt: village.foundingPreparation!.tasks![characterId]!.routine!.attempt,
+                    };
+                  }),
+                }
+              : {}),
             canPlay: canEnterFoundedVillage(village) && (!!residenceAccess || foundersReady),
             startingHistoryReady: foundersReady,
             ...(!foundersReady && village.startingHistory.conflicts.length ? { historyConflict: true as const } : {}),
@@ -250,7 +263,6 @@ export function createVillageSnapshot({
           }
         : null,
       village: villageMomentView(village, now, exactSnapshotTransition(village, now)),
-      opening: openingView(village),
 
       villagers,
       ...(visitors?.length ? { visitors } : {}),

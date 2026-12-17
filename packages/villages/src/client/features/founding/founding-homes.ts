@@ -156,7 +156,6 @@ export function selectFoundingHomes(
   venues: SetupVenueDraft[],
   unusedHomes: SetupVenueDraft[],
   actors: { id: string; name: string }[],
-  _openingVenueId: string,
   removedIds: string[] = [],
 ) {
   const chosen = new Set(actors.map((actor) => actor.id));

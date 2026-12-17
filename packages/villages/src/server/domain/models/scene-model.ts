@@ -9,6 +9,7 @@ export const encounterBeats = { quiet: "encounter-quiet", response: "encounter-r
 
 export type VenueLine = {
   agendaDetail?: string;
+  suggestsPlan?: true;
   readingBeat?: string;
   paragraphStarts?: number[];
   id: string;
@@ -21,6 +22,10 @@ export type VenueLine = {
   heardBy: string[];
   /** Sole identified performer of a witnessed narration beat. */
   performedBy?: string;
+  /** Owner of a mixed passage. Never evidence for specific words or deeds. */
+  contributorId?: string;
+  /** Playback portrait only. Never grants speech, action, first contact or knowledge. */
+  respondentId?: string;
   narratorOnly?: true;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
@@ -52,6 +57,12 @@ export type VenueSubmission = {
   mode: "chat" | "contact" | "leave";
   targetId: string;
   rememberFor?: string;
+  plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+  moveWithZoneId?: string;
+  /** Only the last published invitation can be taken up, in the same Scene revision. */
+  invitation?: { revision: number; incarnation: string; accessRevision?: number };
+  accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+  sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
   sayLength?: number;
   composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
@@ -119,6 +130,7 @@ export type VenueScene = {
     id: string;
     originZoneId: string;
     destinationZoneId: string;
+    departureWitnesses?: { id: string; incarnation: string }[];
     at: string;
     trespass?: true;
     companions?: string[];
@@ -142,6 +154,7 @@ export type VenueScene = {
   companyRefusals?: { actorId: string; incarnation: string; refusedAt: Record<string, number> }[];
   movementAgreements?: import("../rules/scene-trespass.js").MovementAgreement[];
   trespassEncounterKeys?: string[];
+  unawareOccupants?: string[];
   trespassReaction?: import("../rules/scene-trespass.js").TrespassReaction;
   accessPreviousZones?: Record<string, string>;
   pendingAccessClaim?: string;
@@ -152,10 +165,14 @@ export type VenueScene = {
   contactGeneration?: {
     zoneEvents?: boolean;
     /** Captured on new requests so retained older replies keep their original routing. */
-    hearing?: "direct" | "connected";
+    hearing?: "local" | "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
     instruction: string;
     trespassReactionId?: string;
+    plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+    moveWith?: { actorId: string; zoneId: string };
+    accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+    sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];
@@ -188,6 +205,8 @@ export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) 
 export type VenueReplyLine = {
   readingBeat?: string;
   performedBy?: string;
+  /** Owner of a mixed passage. Never evidence for specific words or deeds. */
+  contributorId?: string;
   narratorOnly?: true;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];

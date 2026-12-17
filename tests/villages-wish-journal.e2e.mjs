@@ -41,7 +41,6 @@ await withBrowser(browser, async () => {
       text: "Go swimming with Roxie.",
       at: now,
       status: "open",
-      followed: true,
       facts: [
         { id: "concern", text: "Deep water makes me nervous.", at: now },
         { id: "lead", text: "I like the idea of lessons.", at: now },
@@ -55,8 +54,7 @@ await withBrowser(browser, async () => {
       entries: [],
       access: [],
     }));
-    let follows = 0,
-      privateReads = 0,
+    let privateReads = 0,
       writes = 0,
       session = null;
     const notice = {
@@ -81,13 +79,7 @@ await withBrowser(browser, async () => {
       else if (path.endsWith("/agendas") && url.searchParams.has("characterId"))
         value = emptyAgendaWeek(url.searchParams.get("inspect") === "true");
       else if (path.endsWith("/wishes")) value = { wishes: path.includes("/feddy/") ? [wish] : [] };
-      else if (path.endsWith("/wishes/swim/follow")) {
-        follows++;
-        writes++;
-        assert.equal(route.request().method(), "PATCH");
-        wish.followed = JSON.parse(route.request().postData()).followed;
-        value = { wishes: [wish] };
-      } else if (path.endsWith("/wishes/inspect")) {
+      else if (path.endsWith("/wishes/inspect")) {
         privateReads++;
         value = {
           wishes: [
@@ -96,7 +88,6 @@ await withBrowser(browser, async () => {
               text: "PRIVATE SOCIAL DESIRE",
               at: now,
               status: "open",
-              followed: false,
               details: [
                 {
                   id: "reason",
@@ -130,7 +121,6 @@ await withBrowser(browser, async () => {
               text: "PRIVATE FOREGROUND DESIRE",
               at: now,
               status: "open",
-              followed: false,
               facts: [],
               details: [{ id: "attention", kind: "attention", text: "A recent conversation brought this to mind." }],
             },
@@ -276,10 +266,7 @@ await withBrowser(browser, async () => {
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       "Profile fits the viewport",
     );
-    await profile.getByRole("button", { name: "Following", exact: true }).click();
-    await expect(profile.getByRole("button", { name: "Follow", exact: true })).toHaveAttribute("aria-pressed", "false");
-    assert.equal(wish.status, "open");
-    assert.equal(follows, 1);
+    await expect(profile.getByRole("button", { name: /^Follow(ing)?$/ })).toHaveCount(0);
     await clickCharacterTool(page, "Inspect");
     await expect(profile.getByText("PRIVATE SOCIAL DESIRE", { exact: true })).toBeVisible();
     assert.equal(privateReads, 1);
@@ -411,11 +398,11 @@ await withBrowser(browser, async () => {
     assert.equal(await reader.evaluate((node) => node.scrollTop), readingScroll);
 
     await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsaved Scene draft");
-    assert.equal(writes, 2, "The only writes are explicit following and Scene entry");
+    assert.equal(writes, 1, "Only Scene entry writes");
     assert.deepEqual(errors, []);
     await page.close();
   }
   console.log(
-    "Wish journal browser: mobile/desktop profiles, timestamped statements, following, deliberate inspection, privacy, and Wish notice navigation passed without generation requests.",
+    "Wish journal browser: mobile/desktop profiles, timestamped statements, deliberate inspection, privacy, and Wish notice navigation passed without generation requests.",
   );
 });

@@ -245,7 +245,16 @@ await withBrowser(browser, async () => {
       await advance();
       await expect(phase).toHaveAttribute("aria-label", "Maps");
       await expect(root.getByText(/^A new Village starts/)).toHaveCount(0);
-      if (!phone) await expect(root.getByRole("region", { name: "Map artwork", exact: true })).toBeVisible();
+      if (!phone) {
+        const panel = root.getByRole("region", { name: "Map artwork", exact: true });
+        await expect(panel).toBeVisible();
+        await panel.getByText("Free starter maps").click();
+        await expect(panel.locator("details img")).toHaveCount(6);
+        await panel.getByRole("button", { name: "Coastal village" }).click();
+        await expect(panel.locator("details[open]")).toHaveCount(0);
+        await expect(panel.getByRole("region", { name: "Map artwork preview" })).toBeVisible();
+        await panel.screenshot({ path: ".build-tmp/founding-sprites/starters.png" });
+      }
       assert.deepEqual([...opened].sort(), ["aqua", "rosa"]);
       assert.equal(writes.length, 0, "Counts never save or require an appearance editor");
       await root.getByRole("button", { name: "Back", exact: true }).click();

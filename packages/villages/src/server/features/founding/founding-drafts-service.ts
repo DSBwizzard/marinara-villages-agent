@@ -199,7 +199,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
     const context = readFoundingDraftContext(input.context);
     if (!setting || setting.length > MAX_SETTING_LENGTH) throw badRequest("Describe the place first.");
     const rows = rowsOf(input.venues);
-    const openingVenueId = asTrimmedString(input.openingVenueId);
     const residents = input.foundingCharacterIds ?? Object.keys(record(input.foundingResidentAdmissions));
     if (
       !Array.isArray(residents) ||
@@ -314,7 +313,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
         venueBrief,
         worldName: asTrimmedString(input.worldName),
         villageName,
-        openingVenueId,
         worldRules,
         currentCircumstances,
         foundingCharacterIds: residents,

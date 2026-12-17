@@ -7,6 +7,8 @@ import { continuityWishes } from "../packages/villages/src/server/domain/rules/c
 import {
   canEnterFoundedVillage,
   foundingReadyForPlay,
+  optionalRoutines,
+  retainWorkingAgendas,
   foundingSlot,
   foundingTaskRevision,
 } from "../packages/villages/src/server/domain/rules/founding-tasks.js";
@@ -326,7 +328,7 @@ const release = configureVillagesRuntime({
         assert.doesNotMatch(messages[1].content, /UNSCOPED-OLD-ROOM-PROSE/);
         const packet = JSON.parse(messages[1].content);
         const firstWeek = typeof packet.residents?.[0]?.characterCard === "object";
-        assert(!Object.hasOwn(options, "reasoningEffort"));
+        assert.equal(options.reasoningEffort, packet.setup ? "none" : undefined);
         assert.equal(options.responseFormat.type, "json_object");
         if (messages[0].content.includes("{wish:null}")) {
           calls.push("wish");
@@ -376,8 +378,31 @@ const release = configureVillagesRuntime({
           return {
             content: JSON.stringify({
               ...planned,
-              plans: firstWeek ? Object.values(planned.plans) : planned.plans,
-              setup: packet.setup ? planned.setup : keyedFoundingSetup(packet, planned.setup),
+              plans:
+                mode === "daily-sleep"
+                  ? Object.values(planned.plans).map((day, i) => [
+                      { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
+                      "Read chapter " + (i + 1),
+                      ...Object.values(planned.plans)[0]!.slice(1),
+                    ])
+                  : firstWeek
+                    ? Object.values(planned.plans)
+                    : planned.plans,
+              setup:
+                mode === "daily-sleep"
+                  ? {}
+                  : mode === "optional-profile"
+                    ? {
+                        identityDescription: "A keen observer with an eye for detail.",
+                        ...(actorId === "aqua"
+                          ? { rest: [{ kind: "sleep", startMinute: 1320, endMinute: 360 }] }
+                          : actorId === "sneak"
+                            ? {}
+                            : { rest: [{ kind: "sleep", startMinute: 30, endMinute: 30 }] }),
+                      }
+                    : packet.setup
+                      ? planned.setup
+                      : keyedFoundingSetup(packet, planned.setup),
             }),
             finishReason: mode === "routine-recovery-truncated" && actorId === "aqua" ? "length" : "stop",
           };
@@ -460,29 +485,53 @@ async function main() {
     });
     const reopened = await readVillageState();
     const savedPreparation = structuredClone(reopened.foundingPreparation);
+    const basic = structuredClone(reopened);
+    assert.ok(basic.founderIncarnations?.length);
+    const aqua = basic.villagers.find((p) => p.characterId === "aqua")!;
+    aqua.agenda = unwrittenVillageAgenda();
+    basic.foundingPreparation!.status = "failed";
+    retainWorkingAgendas(basic);
+    assert.equal(basic.foundingPreparation!.status as string, "ready");
+    assert.equal(aqua.agenda.personalizationPending, false);
+    assert.ok(optionalRoutines(basic).includes("routine:aqua"));
+    const original = aqua.incarnation;
+    aqua.incarnation = "replacement";
+    assert.ok(!optionalRoutines(basic).includes("routine:aqua"), "A replacement does not inherit a retry");
+    basic.villagers = basic.villagers.filter((p) => p.incarnation !== "replacement");
+    privatePreparationRooms(basic)[0]!.zone.preparation = { status: "pending" };
+    assert.ok(foundingReadyForPlay(basic), "Later rooms and departures do not reopen Founding");
+    assert.ok(basic.founderIncarnations?.includes(original));
+
     await assertFoundedVillageReady();
     const resumedSnapshot = await foundingPreparationSnapshot();
     assert.equal(resumedSnapshot.isFounded, true);
     assert.equal(resumedSnapshot.foundingPreparation?.canPlay, true);
-    assert.equal(resumedSnapshot.foundingPreparation?.status, "failed");
+    assert.equal(resumedSnapshot.foundingPreparation?.status, "ready");
     assert.deepEqual((await readVillageState()).foundingPreparation, savedPreparation);
     assert.equal(calls.length, 0, "Reopening leaves failed routines available for explicit retry");
-    assert.equal(foundingReadyForPlay(reopened), false, "Automatic catch-up keeps its existing preparation gate");
+    assert.equal(foundingReadyForPlay(reopened), true, "A failed optional routine no longer stops simulation");
     const unfinished = structuredClone(reopened);
+    unfinished.foundingPreparation!.status = "failed";
+    delete unfinished.founderIncarnations;
     unfinished.opening!.stage = "gathering";
+    retainWorkingAgendas(unfinished);
     assert.equal(canEnterFoundedVillage(unfinished), false);
     unfinished.opening!.stage = "complete";
     unfinished.foundingPreparation!.tasks!.aqua.wish!.status = "failed";
+    retainWorkingAgendas(unfinished);
     assert.equal(canEnterFoundedVillage(unfinished), false);
     unfinished.foundingPreparation!.tasks!.aqua.wish!.status = "completed";
     const tasks = unfinished.foundingPreparation!.tasks!;
     delete tasks.aqua;
+    retainWorkingAgendas(unfinished);
     assert.equal(canEnterFoundedVillage(unfinished), false, "A founder needs both saved task records");
     tasks.aqua = structuredClone(reopened.foundingPreparation!.tasks!.aqua);
     delete unfinished.startingHistory.reviewed.aqua;
+    retainWorkingAgendas(unfinished);
     assert.equal(canEnterFoundedVillage(unfinished), false, "A founder needs reviewed starting history");
     unfinished.startingHistory.reviewed.aqua = reopened.startingHistory.reviewed.aqua!;
     privatePreparationRooms(unfinished)[0]!.zone.preparation = { status: "failed" };
+    retainWorkingAgendas(unfinished);
     assert.equal(canEnterFoundedVillage(unfinished), false);
 
     install();
@@ -731,6 +780,58 @@ async function main() {
       JSON.stringify((await readVillageState({ memories: true })).foundingPreparation),
     );
 
+    install();
+    mode = "optional-profile";
+    await prepareFoundedVillage();
+    const partial = await readVillageState();
+    for (const person of partial.villagers) {
+      const id = person.characterId;
+      assert.equal(partial.foundingPreparation?.tasks?.[id].routine?.status, id === "feddy" ? "failed" : "completed");
+      if (id === "feddy") continue;
+      assert.ok(person.agenda?.starterWeekThrough);
+      assert.ok(person.agenda.routineSummary);
+      assert.equal(
+        person.agenda.week!.Monday.some((b) => b.restKind === "sleep"),
+        id === "aqua",
+      );
+    }
+    install();
+    mode = "daily-sleep";
+    await prepareFoundedVillage();
+    const daily = await readVillageState();
+    assert.equal(daily.foundingPreparation?.status, "ready");
+    assert.equal(daily.villagers[0].agenda!.week!.Monday.find((b) => b.restKind === "sleep")?.endMinute, 420);
+    assert.ok(
+      !daily.villagers[1].agenda!.week!.Monday.some((b) => b.restKind === "sleep"),
+      "Inconsistent hours cannot establish recurring sleep",
+    );
+    // A saved result and its dispatch receipt survive a restart before application.
+    install();
+    await mutateVillageState((live) => {
+      live.founderIncarnations = live.villagers.map((p) => p.incarnation);
+    });
+    holdRoutinePublication = true;
+    mode = "routine-recovery-current";
+    await prepareFoundedVillage();
+    const held = [...rows.values()].find(
+      (row) => row.kind === "background-work" && row.data.kind === "agenda" && row.data.subjectId === "aqua",
+    )!;
+    assert.ok(held.data.hasResult);
+    assert.equal((await readVillageState()).foundingPreparation?.status, "ready");
+    const paid = structuredClone(held.data.steps[0].responseRef);
+    Object.assign(held.data, { owner: "previous-process", status: "running" });
+    calls.length = 0;
+    await recoverBackgroundWork();
+    await settleBackgroundWork();
+    assert.equal(rows.get(held.id).data.status, "interrupted");
+    assert.deepEqual(rows.get(held.id).data.steps[0].responseRef, paid);
+    const target = (await foundingPreparationSnapshot()).foundingPreparation!.basicAgendas![0]!;
+    assert.equal(target.characterId, "aqua");
+    await assert.rejects(retryFoundedVillagePreparation({ actionId: "no-target" }), /Choose a resident/);
+    await retryFoundedVillagePreparation({ ...target, task: "routine", actionId: "resume-paid" });
+    await prepareFoundedVillage();
+    assert.equal((await readVillageState()).foundingPreparation?.tasks?.aqua.routine?.status, "completed");
+    assert.equal(calls.length, 0, "Recovery applies the saved result once without spending");
     // Recover current purchased replies locally before discarding a failed checkpoint.
     for (const recovery of ["current", "delayed", "new-wish", "edited-card", "malformed", "truncated", "stale"]) {
       install();
@@ -748,13 +849,17 @@ async function main() {
         recovery !== "new-wish",
       );
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "first-week-agenda-v2");
+      assert.equal(checkpoint.data.steps[0].key, "agenda-days-v1");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
         assert.ok(JSON.parse(saved.content!).plans);
       } else assert.equal(checkpoint.data.hasResult, false);
-      if (recovery === "new-wish") checkpoint.data.status = "interrupted";
+      if (recovery === "new-wish") {
+        checkpoint.data.status = "interrupted";
+        // The previous release did not store a plan format. Reuse its paid result across a Wish revision.
+        delete checkpoint.data.input.weekPlan.dailyPlan;
+      }
       mode = "valid";
       calls.length = 0;
       if (recovery === "edited-card")
@@ -853,6 +958,42 @@ async function main() {
     assert.equal(rows.get(retainedWish.id).data.status, "completed");
     retainedWishProof = undefined;
 
+    // Recover the write gap between a terminal arrival job and releasing its basic schedule.
+    for (const stopped of ["failed", "interrupted"]) {
+      install();
+      mode = "routine-one-fail";
+      const { queueVillagerAgenda } =
+        await import("../packages/villages/src/server/features/residents/resident-agendas.js");
+      await mutateVillageState((state) => {
+        state.foundingPreparation = null;
+        state.villagers[0].agendaGeneration = "arrival-" + state.villagers[0].addedAt;
+      });
+      await queueVillagerAgenda("aqua", true);
+      await settleBackgroundWork();
+      const job = [...rows.values()].find(
+        (row) => row.kind === "background-work" && row.data.kind === "agenda" && row.data.subjectId === "aqua",
+      )!.data;
+      assert.equal(job.status, "failed");
+      assert.equal((await readVillageState()).villagers[0].agenda?.personalizationPending, false);
+      rows.get("villages-village").data.villagers[0].agenda.personalizationPending = true;
+      job.status = stopped;
+      calls.length = 0;
+      await recoverBackgroundWork();
+      await settleBackgroundWork();
+      assert.equal((await readVillageState()).villagers[0].agenda?.personalizationPending, false);
+      assert.equal(calls.length, 0);
+      const replacementDate = new Date().toISOString();
+      await mutateVillageState((state) => {
+        const schedule = state.villagers[0].agenda!;
+        schedule.generatedAt = replacementDate;
+        schedule.manualWeek = { actionId: "later-rebuild", from: "2026-11-26", through: "2026-12-02" };
+      });
+      const before = structuredClone((await readVillageState()).villagers[0].agenda);
+      await retryBackgroundJob(foundingSlot("routine", "aqua"), job.attempt, "retry-outdated-arrival", job.instanceId);
+      await settleBackgroundWork();
+      assert.equal(calls.length, 0);
+      assert.deepEqual((await readVillageState()).villagers[0].agenda, before, "A newer schedule wins");
+    }
     for (const kind of ["agenda", "wish"])
       for (const interruptedStatus of ["queued", "paused"]) {
         install();

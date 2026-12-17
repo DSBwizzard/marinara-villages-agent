@@ -67,12 +67,26 @@ legacyQuiet.returnCatchup!.batch!.opportunityLimit = 2;
 legacyQuiet.returnCatchup!.batch!.dailyReviewLimit = 2;
 legacyQuiet.eventAttempts!.attempts = [scheduled.eventAttempts.attempts[0]!, bounded.eventAttempts!.attempts[0]!];
 const migrated = coerceVillageState({ ...legacyQuiet, backgroundPace: "off" });
-assert.equal(migrated.backgroundPace, "balanced");
+assert.equal(migrated.backgroundPace, "off");
+const paused = coerceVillageState({ ...scheduled, backgroundPace: "off" });
+assert.equal(eventAttemptAvailable(paused, "2026-10-29", later), false);
+assert.throws(() => reserveEventAttempt(paused, "paused", "2026-10-29", later));
+assert.deepEqual(paused.eventAttempts, scheduled.eventAttempts);
+assert.equal(coerceVillageState({ ...scheduled, backgroundPace: undefined }).backgroundPace, "balanced");
 assert.deepEqual(migrated.returnCatchup?.batch, legacyQuiet.returnCatchup?.batch);
 assert.equal(
   eventAttemptAvailable(migrated, "2026-10-29", later, "six"),
   false,
   "The captured Quiet budget stays exhausted even with an unused batch slot",
+);
+const oldOff = structuredClone(resumed);
+oldOff.backgroundPace = "off";
+delete oldOff.returnCatchup!.batch!.dailyReviewLimit;
+oldOff.returnCatchup!.batch!.opportunityLimit = 2;
+for (const row of oldOff.eventAttempts!.attempts.slice(0, 4)) delete row.batchId;
+assert(
+  eventAttemptAvailable(oldOff, "2026-10-29", later, "six"),
+  "An admitted legacy batch keeps its remaining captured allowance.",
 );
 reserveEventAttempt(resumed, "six-5", "2026-10-29", later, "six");
 assert.equal(

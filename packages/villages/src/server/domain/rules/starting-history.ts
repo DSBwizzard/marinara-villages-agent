@@ -23,7 +23,18 @@ export function startingHistoryReady(
   return state.villagers.every(ready) && (state.visitors ?? []).every(ready);
 }
 
+// A finished, unusable reply can release the Village, never the unreviewed person.
+export function founderCanWait(state: VillageState, person: VillageVillager) {
+  return (
+    historyReviewed(state.startingHistory, person) ||
+    state.startingHistory.deferredFounders?.includes(person.incarnation) === true
+  );
+}
 export function foundingHistoryReady(state: VillageState) {
+  if (state.founderIncarnations)
+    return state.villagers.every(
+      (person) => !state.founderIncarnations!.includes(person.incarnation) || founderCanWait(state, person),
+    );
   if (state.opening && state.opening.stage !== "gathering") return true;
   const marker = state.foundingPreparation;
   // Established older worlds may have relationship history but no saved Founding roster.
@@ -31,6 +42,6 @@ export function foundingHistoryReady(state: VillageState) {
   const ids = state.opening?.residentIds ?? [...Object.keys(marker?.tasks ?? {}), ...(marker?.completedIds ?? [])];
   const founders = ids.length ? new Set(ids) : undefined;
   return state.villagers.every(
-    (person) => (founders && !founders.has(person.characterId)) || historyReviewed(state.startingHistory, person),
+    (person) => (founders && !founders.has(person.characterId)) || founderCanWait(state, person),
   );
 }

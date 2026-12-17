@@ -71,6 +71,8 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .${tag}-scene-mode-switch > button[aria-pressed="true"] { background:var(--secondary); font-weight:600; }
 .${tag}-room-screen[data-mobile="true"] .${tag}-scene-mode-switch > button { min-width:44px; min-height:38px; }
 .${tag}-room-screen[data-mobile="true"] .${tag}-scene-editor { font-size:1rem; }
+.${tag}-scene-request { display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin:0 0 .35rem;padding:.35rem .6rem;font-size:.86rem;overflow-wrap:anywhere;white-space:normal;max-height:6rem;overflow:auto; }
+.${tag}-scene-request button {flex:none;min-width:2.3rem; min-height:2.3rem;}
 .${tag}-scene-spoken-preview { margin: 0 0 .25rem; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .${tag}-room-screen .${tag}-chat-input > .${tag}-textarea {
   height: auto; min-height: 0; max-height: 12.5rem; padding: 0; font-size: .875rem; line-height: 1.5;
@@ -151,6 +153,10 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
   box-shadow:0 .75rem 2rem #0006;
 }
 .villages-scene-appointment::backdrop { background:#11131c70; }
+.villages-scene-planning fieldset { display:grid; gap:.45rem; margin:.5rem 0; min-width:0; padding:.5rem; border:1px solid var(--border); border-radius:.55rem; }
+.villages-scene-planning fieldset p { margin:0; }
+.villages-scene-planning fieldset button { min-height:44px; padding:.4rem; border-radius:.45rem; cursor:pointer; background:var(--primary); color:var(--primary-foreground); white-space:normal; overflow-wrap:anywhere; }
+.villages-scene-planning textarea { color:var(--foreground); background:var(--popover); border:1px solid var(--foreground); border-radius:.45rem; padding:.4rem .6rem; min-height:4.5rem; font:inherit; }
 .villages-founding-dialog.villages-scene-appointment > header { margin:0 0 .75rem; padding:0; background:transparent; }
 .villages-scene-appointment > header h3 { font-size:1.35rem; }
 .villages-scene-appointment > header button { width:44px; min-height:44px; margin-left:auto; }
@@ -269,6 +275,8 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
   background:var(--popover); border:1px solid var(--border); border-radius:.75rem;
   box-shadow:0 .15rem .4rem #0002; animation:villages-scene-action-in .16s both;
 }
+.${tag}-room-screen .${tag}-room-actions-menu:has(.villages-plan-time) { grid-template-columns:max-content; justify-items:end; }
+.${tag}-room-screen .${tag}-room-actions-menu button.villages-plan-time { grid-column:1 / -1; justify-self:end; width:auto; display:flex; gap:.4rem; align-items:center; }
 .${tag}-room-screen .${tag}-room-actions-menu button:disabled { opacity:1; color:var(--muted-foreground); }
 .${tag}-room-actions-menu button:nth-child(2) { animation-delay:20ms; }
 .${tag}-room-actions-menu button:nth-child(3) { animation-delay:40ms; }
@@ -278,6 +286,32 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
 .${tag}-room-actions-menu button:nth-child(7) { animation-delay:120ms; }
 .${tag}-room-actions-menu button:nth-child(8) { animation-delay:140ms; }
 @keyframes villages-scene-action-in { from { opacity:0; transform:translateX(-12px); } to { opacity:1; transform:translateX(0); } }
+.${tag}-room-screen .${tag}-chat-cast { pointer-events:none; }
+.villages-scene-portrait-trigger { position:absolute; inset:0; z-index:2; border:0; padding:0; background:transparent; cursor:pointer; pointer-events:auto; }
+.${tag}-room-screen[data-mobile="true"] .villages-scene-portrait-trigger { left:50%; right:auto; width:min(100%,max(44px,var(--portrait-action-width))); translate:-50% 0; }
+/* Keep the center of the tap target above a growing dialogue dock. */
+.${tag}-room-screen[data-mobile="true"] [data-sprite="true"] > .villages-scene-portrait-trigger { bottom: 28%; }
+.villages-scene-portrait-trigger:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; border-radius:.75rem; }
+.villages-scene-portrait-actions { position:absolute; top:38%; left:82%; z-index:4; pointer-events:auto; display:grid; gap:.25rem; color:var(--foreground); text-shadow:none; font-size:1rem; }
+.villages-scene-portrait-actions[data-left="true"] { left:auto; right:82%; }
+.${tag}-room-screen .${tag}-chat-stage:has(.villages-scene-portrait-actions) { z-index:15; pointer-events:none; }
+.${tag}-room-screen .${tag}-chat-stage .${tag}-chat-cast > .${tag}-chat-cast-person:has(.villages-scene-portrait-actions) { z-index:4; }
+.villages-scene-portrait-move { display:grid; place-items:center; width:44px; height:44px; padding:.6rem; color:var(--foreground); background:var(--popover); border:1px solid var(--menu-control-border,var(--foreground)); border-radius:.75rem; box-shadow:0 .15rem .4rem #0002; }
+.villages-scene-portrait-move svg, .villages-scene-move-with h3 svg { width:20px; height:20px; }
+.villages-scene-portrait-actions[data-form="true"] { top:24%; }
+.villages-scene-move-with { width:min(25rem,40vw); display:grid; gap:.75rem; padding:1rem; max-height:calc(var(--villages-scene-visible-height,100cqh) - 7rem); overflow:auto; border:1px solid var(--border); border-radius:.85rem; background:var(--popover); box-shadow:0 .4rem 1.2rem #0005; }
+.villages-scene-move-with h3 { margin:0; display:flex; align-items:center; gap:.5rem; }
+.villages-scene-move-with label { display:grid; gap:.3rem; text-align:left; }
+.villages-scene-move-with :is(select, textarea, button) { color:var(--foreground); background:var(--popover); border:1px solid var(--foreground); border-radius:.45rem; font:inherit; padding:.4rem .6rem; }
+.villages-scene-move-with option { color:var(--foreground); background:var(--popover); }
+.villages-scene-portrait-move:focus-visible,
+.villages-scene-move-with :is(select, textarea, button):focus-visible { outline:2px solid var(--foreground); outline-offset:2px; }
+.villages-scene-move-with button[type=submit]:enabled { color:var(--primary-foreground); background:var(--primary); }
+.villages-scene-move-with button:disabled { color:var(--muted-foreground); opacity:.65; }
+.villages-scene-move-with textarea { min-height:4.5rem; resize:vertical; }
+.villages-scene-move-with footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; }
+.${tag}-room-screen[data-mobile="true"] .villages-scene-portrait-actions[data-form="true"] { position:fixed; z-index:15; inset:auto .75rem calc(12rem + env(safe-area-inset-bottom)) .75rem; }
+.${tag}-room-screen[data-mobile="true"] .villages-scene-move-with { width:100%; box-sizing:border-box; }
 @media(prefers-reduced-motion:reduce) {
   .${tag}-room-screen .${tag}-room-actions-menu button { animation:none; }
   .${tag}-room-screen .${tag}-chat-cast-person { transition:none!important; }
@@ -299,6 +333,8 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
 .${tag}-scene-dock-tools { display:flex; align-items:center; gap:.375rem; }
 .${tag}-room-screen .${tag}-composer-row[hidden] { display:none; }
 .${tag}-scene-dock-tools button { display:inline-flex; align-items:center; justify-content:center; gap:.375rem; min-height:36px; min-width:36px; padding:.375rem .65rem; border:1px solid var(--border); border-radius:.6rem; color:var(--foreground); background:var(--popover); font:inherit; font-size:.8125rem; cursor:pointer; }
+.villages-scene-invitation button { min-height:44px; max-width:100%; padding:.5rem .75rem; border:1px solid var(--border); border-radius:.6rem; background:var(--primary); color:var(--primary-foreground); font:inherit; font-weight:600; overflow-wrap:anywhere; cursor:pointer; }
+.villages-scene-invitation button:disabled { opacity:.6; cursor:default; }
 .${tag}-scene-dock-tools .${tag}-scene-move-trigger { margin-right:auto; }
 .${tag}-scene-dock-tools .${tag}-chat-vn-button { background:var(--primary); color:var(--primary-foreground); font-weight:600; }
 .${tag}-scene-dock-tools button:disabled { opacity:.45; cursor:default; }

@@ -88,15 +88,18 @@ try {
     });
     assert.equal(calls, 1, result.body);
     const saved = (await world()).venues[0]!.access!;
-    if (who === "guest") {
-      assert(result.statusCode >= 400, result.body);
-      assert.deepEqual(saved, old);
-      assert(!host.scene().lines.some((row) => row.content.includes("leave the mill")));
-    } else {
-      assert.equal(result.statusCode, 200, result.body);
-      assert.deepEqual(saved.managerIds, ["player"]);
-    }
+    assert.equal(result.statusCode, 502, result.body);
+    assert.deepEqual(saved, old);
+    assert(!host.scene().lines.some((row) => row.content.includes("leave the mill")));
   }
+  const handover = await send("/venues/mill/access", {
+    action: "venue-policy",
+    zoneId: null,
+    managerIds: ["player"],
+    expectedRevision: old.revision,
+    operationId: "manager-handover",
+  });
+  assert.equal(handover.statusCode, 200, handover.body);
   const state = await world();
   const invitation = await send("/venues/mill/access", {
     action: "invite",

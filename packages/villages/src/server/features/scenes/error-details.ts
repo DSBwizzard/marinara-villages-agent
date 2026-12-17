@@ -30,6 +30,14 @@ import { UNSUPPLIED_ACCESS_ZONE } from "../../domain/rules/narration-access.js";
 import { UNRESTRICTED_ENTRANCE } from "../../domain/rules/venue-access.js";
 
 const ruleChecks = new Map([
+  [
+    "Mari's introduction needs a greeting and a final spoken farewell.",
+    { code: "invalid_visitor_introduction", path: ["segments"] },
+  ],
+  [
+    "Mari's introduction can only contain her opening greeting; no commands or lasting changes.",
+    { code: "invalid_visitor_introduction", path: ["commands"] },
+  ],
   [UNSUPPLIED_ACCESS_ZONE, { code: "access_zone_not_offered", path: ["zone"] }],
   [UNRESTRICTED_ENTRANCE, { code: "entrance_must_stay_open", path: ["zone"] }],
   ["separate Room entries need distinct witnessed outcomes", { code: "room_outcome_unverified", path: ["source"] }],
@@ -145,9 +153,12 @@ function describeReplyFailure(turn: VenueSubmission, checks: unknown[], rejected
     checks,
     rejected,
     parseStatus: turn.responseDiagnostics?.parseStatus,
+    replyIssue: turn.responseDiagnostics?.replyIssue,
+    jsonIssue: turn.responseDiagnostics?.jsonIssue,
     finishReason: turn.responseDiagnostics?.finishReason,
     requestedOutputTokens: turn.responseDiagnostics?.requestedOutputTokens,
     modelAttempts: turn.requestMetrics?.length,
+    residentCrossings: turn.responseDiagnostics?.residentCrossings,
   });
 }
 

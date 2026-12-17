@@ -23,30 +23,62 @@ const scene = (...items) => {
 };
 const spoken = says("mara", "The kettle is blue.");
 const action = seen("You set the kettle on the bench.", "player");
+const observedKettle = { segment: 1, perceive: { kind: "seen" } };
 const secret = "I hid the silver token.";
 const reported = "Mara believes the player hid the silver token.";
 const note = (keep) => ({ keep });
 const fact = { class: "experience", for: ["mara"] };
 const perspective = { owner: "mara", for: ["mara"], class: "perspective", current: true, about: ["player"] };
 
-async function exchange(lines, check, follow, options = {}) {
+async function exchange(lines, check, follow, options = {}, plan, askAvailability = false) {
   const h = await packagedSceneServer({ ...options, rawCompletion: true });
   try {
     const api = (method, path, payload) => h.app.inject({ method, url: "/api/villages" + path, payload });
     assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
     const world = () => fixtureVillageState(h.records.get("villages-village").data, h.records);
     const before = new Set(world().continuity.versions.map((v) => v.id));
+    const date = askAvailability ? (await api("GET", "/rooms/browser/planning?actorId=mara")).json().today : undefined;
     let calls = 0,
       prompt = "";
     h.model.chatComplete = async (messages) => {
       calls++;
       prompt = messages.map((m) => m.content).join("\n");
-      return { content: calls === 1 ? scene(...lines) : scene(says("mara", "Good afternoon.")), finishReason: "stop" };
+      return {
+        content:
+          calls === 1
+            ? typeof lines === "string"
+              ? lines
+              : scene(...(typeof lines === "function" ? lines(prompt) : lines))
+            : "Good afternoon.",
+        finishReason: "stop",
+      };
     };
     const turn = (id, text) =>
       api("POST", "/rooms/turn", {
-        ...sceneDraftMessage([{ kind: "say", text }]),
+        ...(id === "first" && askAvailability
+          ? {
+              message: "When are you free?",
+              targetId: "mara",
+              sceneAction: { kind: "availability", actorId: "mara", date },
+            }
+          : id === "first" && plan
+            ? { message: plan.activity, targetId: plan.actorId, plan }
+            : id === "first"
+              ? {
+                  message: "I try to set the blue kettle on the bench.",
+                  targetId: "",
+                  sceneAction: { kind: "room", operation: "change" },
+                }
+              : sceneDraftMessage([{ kind: "say", text }])),
         mode: "chat",
+        ...(options.across &&
+          id === "first" && {
+            mode: "contact",
+            targetId: "mara",
+            message: "I call through the door.",
+            contact: { kind: "call", boundaryZoneId: "common" },
+            sceneAction: undefined,
+          }),
         sessionId: "browser",
         submissionId: id,
         expectedSceneRevision: h.scene().sceneRevision,
@@ -54,7 +86,8 @@ async function exchange(lines, check, follow, options = {}) {
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
-    assert.ok(prompt.includes(secret));
+    assert.ok(!prompt.includes(secret));
+    if (plan) assert.ok(prompt.includes(plan.activity));
     const current = world();
     const episode = current.episodes.records.find((e) => e.submissionId === "first");
     assert.ok(episode);
@@ -108,6 +141,7 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
       undefined,
       adjacent
         ? {
+            across: true,
             configureScene(scene) {
               scene.zoneId = "exterior";
               scene.area = "outside";
@@ -200,13 +234,14 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
   ]) {
     await exchange(
       [
+        action,
         spoken,
         note({
           ...perspective,
           ...fields,
           text: reported,
           relationship: { impact: "small-positive" },
-          source: [{ spoken: 2 }],
+          source: [observedKettle],
         }),
       ],
       ({ versions, episode, continuity }) => {
@@ -214,7 +249,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         assert.equal(versions.length, 1);
         const [change] = versions;
         assert.ok(change.relationshipScore > 0);
-        assert.equal(change.text, "The blue kettle is mine.");
+        assert.equal(change.text, "You set the kettle on the bench.");
         const record = continuity.records.find((row) => row.id === change.rootId);
         assert.deepEqual(
           Object.values(record.heads).map((head) => head.holder.id),
@@ -222,20 +257,21 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         );
       },
       (prompt) => {
-        assert.ok(prompt.includes("The blue kettle is mine."));
+        assert.ok(prompt.includes("You set the kettle on the bench."));
         assert.ok(!prompt.includes(reported));
       },
     );
   }
   await exchange(
     [
+      action,
       spoken,
       ...[["player"], ["mara", "player", "stranger"], ["mara", "mara"]].map((recipients) =>
-        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
+        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [observedKettle] }),
       ),
       note({ ...perspective, for: ["mara", "player"], relationship: { impact: "small-positive" }, source: ["self"] }),
       note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: { impact: "small-positive" } }),
-      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
+      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [observedKettle] }),
     ],
     ({ versions, episode }) => {
       assert.equal(episode.rejectedEffects.length, 6);
@@ -244,19 +280,20 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
   );
   await exchange(
     [
+      action,
       spoken,
       note({ ...perspective, text: reported, source: ["self"] }),
       note({ ...perspective, text: reported, for: ["mara", "player"] }),
       note({ ...perspective, text: reported, relationship: { impact: "small-positive" } }),
       note({ ...perspective, text: reported, relationship: { romance: "grows" } }),
-      note({ ...perspective, text: reported, source: [{ spoken: 1 }, "self"] }),
+      note({ ...perspective, text: reported, source: [observedKettle, "self"] }),
     ],
     ({ versions, episode, session }) => {
       assert.equal(episode.rejectedEffects.length, 3);
       assert.ok(session.replyWarningDiagnostic.checks.length);
       assert.deepEqual(
         versions.map((v) => v.text),
-        ["The kettle is blue.", "The kettle is blue.", "Hello."],
+        ["The kettle is blue.", "The kettle is blue.", "You set the kettle on the bench."],
       );
       assert.ok(versions.every((v) => v.relationshipScore === undefined && v.romanticInterest === undefined));
     },
@@ -301,10 +338,11 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
             : scene(says("mara", "I can help you now.")),
         finishReason: "stop",
       });
-      const draft = sceneDraftMessage([
-        { kind: "say", text: '"Could you teach me?" I hope she has time.' },
-        { kind: "do", text: "I set down the kettle." },
-      ]);
+      const draft = {
+        message: "I set down the kettle.",
+        targetId: "",
+        sceneAction: { kind: "room", operation: "change" },
+      };
       const payload = {
         ...draft,
         mode: "chat",
@@ -321,7 +359,7 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
       const held = (await api("GET", "/rooms/browser/operations/unknown")).json().operation;
       assert.equal(held.stage, "draft");
       assert.equal(held.input.message, draft.message);
-      assert.deepEqual(held.input.composition, draft.composition);
+      assert.deepEqual(held.input.sceneAction, draft.sceneAction);
       assert.ok(JSON.stringify(held).includes(issue), JSON.stringify(held));
       assert.equal(calls, 1);
       const retry = {
@@ -370,13 +408,93 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       scene.accompanying.push({ characterId: baker, zoneId: "common" });
     },
   };
+  // An eligible resident can react to someone else's gesture; a private whisper is different evidence.
+  for (const variant of ["saw", "whispered", "unsupported", "malformed"]) {
+    const h = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world, at) {
+        mixedCast.configure(world, at);
+        const leo = structuredClone(world.villagers[0]);
+        leo.characterId = leo.cardSnapshot.id = "leo";
+        leo.cardSnapshot.name = "Leo";
+        leo.incarnation = "leo:test";
+        world.villagers.push(leo);
+      },
+      configureScene(scene) {
+        mixedCast.configureScene(scene);
+        scene.activeIds.push("leo");
+        scene.participants.push({ characterId: "leo", name: "Leo", doing: "Listening" });
+        scene.sceneAttendance.occupants.push({ characterId: "leo", name: "Leo", doing: "Listening", zoneId: "common" });
+        scene.accompanying.push({ characterId: "leo", zoneId: "common" });
+      },
+    });
+    try {
+      let calls = 0;
+      const text = variant === "whispered" ? "Keep this between us." : "Leo holds out his hand.";
+      h.model.chatComplete = async () => {
+        calls++;
+        return {
+          content: JSON.stringify({
+            scene: [
+              variant === "whispered"
+                ? { kind: "speech", who: "leo", whisper: "player", text }
+                : { kind: "visible", who: "leo", text },
+              { kind: "speech", who: "mara", text: "Shall we sit?" },
+            ],
+            memories: [
+              {
+                owner: variant === "unsupported" ? baker : "mara",
+                about: "leo",
+                warmth: variant === "malformed" ? "huge" : "warmer",
+                romance: "grows",
+                source: [{ segment: 1 }],
+              },
+            ],
+          }),
+          finishReason: "stop",
+        };
+      };
+      const get = await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      const payload = {
+        message: "I set the kettle on the bench.",
+        targetId: "",
+        sceneAction: { kind: "room", operation: "change" },
+        sessionId: "browser",
+        submissionId: "hello",
+        mode: "chat",
+        expectedSceneRevision: get.json().session.sceneRevision,
+      };
+      const send = () => h.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
+      const result = await send();
+      assert.equal(result.statusCode, 200, result.body);
+      assert.equal((await send()).statusCode, 200);
+      assert.equal(calls, 1);
+      const state = fixtureVillageState(h.records.get("villages-village").data, h.records);
+      const changed = state.continuity.versions.filter((v) => v.relationshipScore !== undefined);
+      assert.equal(changed.length, variant === "saw" ? 1 : 0, variant);
+      if (changed.length) {
+        assert.equal(changed[0].relationshipScore, 3);
+        assert.equal(changed[0].romanticInterest, 1);
+        assert.deepEqual(
+          changed[0].about.map((a) => a.id),
+          ["leo"],
+        );
+        assert.deepEqual(
+          Object.values(state.continuity.records.find((r) => r.id === changed[0].rootId).heads).map((h) => h.holder.id),
+          ["mara"],
+        );
+      }
+    } finally {
+      await h.stop();
+    }
+  }
   const npcPerspective = {
     owner: baker,
     for: [baker],
     class: "perspective",
     about: ["player"],
     text: "The baker privately decided the player would be a perfect apprentice.",
-    source: [{ spoken: 2 }],
+    source: [observedKettle],
     relationship: { impact: "small-positive" },
   };
   for (const extra of [
@@ -385,12 +503,12 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     { relationship: { romance: "grows", answer: "I feel respected." } },
   ])
     await exchange(
-      [says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
+      [action, says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
       ({ episode, continuity, versions }) => {
         assert.deepEqual(episode.rejectedEffects ?? [], []);
         assert.equal(versions.length, 1);
         const [memory] = versions;
-        assert.equal(memory.text, "The blue kettle is mine.");
+        assert.equal(memory.text, "You set the kettle on the bench.");
         assert.equal(memory.relationshipScore, undefined);
         assert.equal(memory.romanticInterest, undefined);
         assert.equal(memory.perceptionChanged, undefined);
@@ -407,10 +525,8 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
           .split("\n")
           .filter((line) => line.startsWith('{"privateContinuity":'))
           .flatMap((line) => JSON.parse(line).privateContinuity);
-        assert.ok(
-          recall.some((row) => row.for === baker && row.text === "The blue kettle is mine."),
-          JSON.stringify(recall),
-        );
+        assert.deepEqual(recall, [], "the ordinary follow-up cannot expose the private update");
+        assert(prompt.includes("You set the kettle on the bench."));
         assert.ok(!prompt.includes(npcPerspective.text));
       },
       mixedCast,
@@ -429,14 +545,14 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   for (const [invalid, diagnostic] of [
-    [decision(baker, "agenda", { available: time, line: "I have that time free." }), "speaker_has_no_agenda"],
+    [decision(baker, "agenda", { free: true, line: "I have that time free." }), undefined],
     [
       decision(baker, "appointment", {
         activity: "Bake",
         time: { ...time, destination: 1 },
         line: "I'll meet you then.",
       }),
-      "speaker_has_no_agenda",
+      undefined,
     ],
     [says(baker, "I'll meet you then.", { choice: "unknown-booking", terms: { minute: 600 } }), undefined],
     [
@@ -485,7 +601,9 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         method: "POST",
         url: "/api/villages/rooms/turn",
         payload: {
-          ...sceneDraftMessage([{ kind: "say", text: '"Could we bake together tomorrow?"' }]),
+          message: "I try to clear a spot by the oven.",
+          targetId: "",
+          sceneAction: { kind: "room", operation: "change" },
           mode: "chat",
           sessionId: "browser",
           submissionId: "npc-plan",
@@ -533,26 +651,21 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   );
   await exchange(
     [
+      action,
       says(baker, "Show me how you hold the kettle. We can start right here."),
-      note({ class: "experience", for: [baker], source: [{ spoken: 2 }] }),
+      note({ class: "experience", for: [baker], source: [observedKettle] }),
     ],
     ({ episode, versions }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       assert.deepEqual(episode.commandReceipts, []);
-      assert.ok(versions.some((version) => version.text.includes("The blue kettle is mine.")));
+      assert.ok(versions.some((version) => version.text.includes("You set the kettle on the bench.")));
       assert.ok(versions.every((version) => !version.agenda));
     },
     undefined,
     mixedCast,
   );
   await exchange(
-    [
-      decision("mara", "appointment", {
-        activity: "Look for the baker",
-        time: { ...time, destination: 1 },
-        line: "Meet me here and we can look for the baker together.",
-      }),
-    ],
+    "[accept] Meet me here and we can look for the baker together.",
     ({ versions, episode }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       const terms = versions.find((version) => version.agenda?.kind === "offer");
@@ -561,37 +674,23 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     },
     undefined,
     mixedCast,
+    { actorId: "mara", activity: "Look for the baker", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  const meeting = decision("mara", "appointment", {
-    activity: "Drink tea",
-    time: { ...time, destination: 1 },
-    line: "I saved you a chair.",
-  });
+  const meeting = "[accept] I saved you a chair.";
   await exchange(
-    [
-      spoken,
-      meeting,
-      note({
-        class: "perspective",
-        owner: "mara",
-        for: ["mara"],
-        current: true,
-        text: "Mara misses the sea.",
-        source: ["self"],
-      }),
-      note({ ...fact, source: [{ segment: 1 }] }),
-    ],
+    meeting,
     async ({ episode, versions, session, storedScene, world, api }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
-      assert.ok(versions.some((v) => v.text === "Mara misses the sea."));
-      assert.ok(versions.some((v) => v.text === "The kettle is blue."));
-      const detail = session.lines.find((l) => l.content === "I saved you a chair.")?.agendaDetail;
-      assert.ok(detail?.includes(date));
+      assert.ok(versions.every((v) => v.agenda?.kind === "offer"));
+      const reply = session.lines.find((l) => l.content === "I saved you a chair.");
+      assert.ok(reply && !reply.agendaDetail, "the prose stays separate from the appointment terms");
       const visible = (await api("GET", "/rooms/browser/offers")).json();
       assert.deepEqual(visible.offers, []);
       assert.equal(visible.appointments.length, 1);
       const [choice] = visible.appointments;
-      assert.equal(choice.terms, detail);
+      assert.equal(choice.activity, "Drink tea");
+      assert.deepEqual(choice.time, time);
+      assert.ok(choice.terms.includes(date) && choice.terms.includes(choice.activity));
       assert.equal(choice.actorId, "mara");
       const held = structuredClone(storedScene);
       held.submissions.at(-1).acceptance.status = "held";
@@ -609,7 +708,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
     },
     (prompt) => {
-      assert.ok(prompt.includes("Mara misses the sea."));
+      assert.ok(!prompt.includes("Mara misses the sea."));
       const calendar = JSON.parse(prompt.split("\n").find((line) => line.startsWith('{"confirmedAppointments"')));
       assert.equal(calendar.confirmedAppointments.length, 1);
       const [current] = calendar.confirmedAppointments;
@@ -622,48 +721,24 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         .filter((line) => line.startsWith('{"privateContinuity"'))
         .flatMap((line) => JSON.parse(line).privateContinuity)
         .filter((row) => row.appointment);
-      assert.deepEqual(
-        new Set(rows.flatMap((row) => row.holders?.map((holder) => holder.for) ?? [row.for])),
-        new Set(["mara", "player"]),
-      );
-      for (const row of rows) {
-        assert.equal(row.appointment.status, "confirmed");
-        assert.equal(row.appointment.activity, "Drink tea");
-        assert.equal(row.appointment.time.date, date);
-        assert.equal(row.offer, undefined);
-      }
+      assert.deepEqual(rows, [], "the shared appointment needs no duplicate private record");
     },
+    {},
+    { actorId: "mara", activity: "Drink tea", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  await exchange(
-    [
-      meeting,
-      decision("mara", "appointment", {
-        activity: "Play cards",
-        time: { ...time, destination: 1 },
-        line: "Or bring your cards along.",
-      }),
-    ],
-    async ({ api }) => {
-      const before = (await api("GET", "/rooms/browser/offers")).json().appointments;
-      assert.equal(before.length, 2);
-      const book = (token) => api("POST", "/agendas/mara/appointments", { token });
-      assert.equal((await book(before[0].token)).statusCode, 200);
-      assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
-      assert.deepEqual((await api("GET", "/agendas?characterId=mara")).json().pending ?? [], []);
-      assert.equal((await book(before[1].token)).statusCode, 409);
-    },
-  );
-  for (const selected of [{ available: time }, { slot: 1 }]) {
+  for (const selected of [{ available: true }, { slot: 1 }]) {
     await exchange(
-      [
-        decision("mara", "agenda", { ...selected, line: "The kettle is blue." }),
-        ...(selected.slot
-          ? [
-              says("mara", "Bring the blue mug."),
-              note({ class: "experience", for: ["player"], source: [{ segment: 2 }] }),
-            ]
-          : []),
-      ],
+      (prompt) => {
+        const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
+        const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+        assert(share.free.length);
+        return [
+          decision("mara", "agenda", {
+            ...(selected.slot ? selected : { free: true }),
+            line: "The kettle is blue.",
+          }),
+        ];
+      },
       async ({ versions, episode, session, api, readWorld }) => {
         const version = versions.find((entry) => entry.agenda?.kind === "told");
         assert.ok(version);
@@ -680,11 +755,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         const notices = changes.find((change) => change.submissionId === "first").notices;
         assert.deepEqual(
           notices.map((notice) => notice.text),
-          selected.slot ? ["Memory saved"] : [],
-        );
-        assert.equal(
-          notebook.entries.some((entry) => entry.text.includes("Bring the blue mug.")),
-          !!selected.slot,
+          ["Shared availability"],
         );
         const slot = version.agenda.time;
         if (version.agenda.available) {
@@ -727,7 +798,6 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
           assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
           const notebook = (await api("GET", "/memories")).json();
           assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
-          assert.ok(notebook.entries.some((entry) => entry.text.includes("Bring the blue mug.")));
           assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
           const revised = (await api("GET", "/agendas?characterId=mara")).json();
           assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
@@ -741,13 +811,15 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
           const speech = recalled.segments
             .filter((segment) => segment.channel === "words")
             .map((segment) => segment.text);
-          assert.ok(speech.includes("The kettle is blue.") && speech.includes("Bring the blue mug."));
+          assert.ok(speech.includes("The kettle is blue."));
         }
       },
       (prompt) => {
-        if (selected.slot) assert.ok(prompt.includes("Bring the blue mug."));
-        else assert.ok(prompt.includes('"kind":"told"'));
+        assert(!prompt.includes('"privateContinuity"'));
       },
+      {},
+      undefined,
+      true,
     );
   }
 });

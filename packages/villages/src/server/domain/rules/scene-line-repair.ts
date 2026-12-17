@@ -3,6 +3,7 @@ import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
 import { continuityHolderKey, continuitySourceUnit, protectContinuity } from "./continuity.js";
 import { sceneInputLineId } from "./scene-input.js";
+import { obsoleteWhisperReport } from "./episodes.js";
 import { episodeSpeechEvidence } from "./episode-sources.js";
 import { badRequest, notFound } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
@@ -29,6 +30,7 @@ function playerUtterances(episode: AcceptedEpisode) {
 function witnessedLines(episode: AcceptedEpisode) {
   return [
     ...episode.segments.flatMap((line) => {
+      if (obsoleteWhisperReport(episode, line)) return [];
       const { id, name, content } = line;
       const speech = episodeSpeechEvidence(episode, id);
       const sources = speech
@@ -40,7 +42,13 @@ function witnessedLines(episode: AcceptedEpisode) {
           : [];
       const witnesses = sources.flatMap((row) =>
         row.perceptions
-          .filter((p) => p.channel === (speech ? "words" : "sight") && p.text === content)
+          .filter(
+            (p) =>
+              (speech
+                ? p.channel === "words"
+                : p.channel === "sight" || (p.channel === "sound-only" && line.soundOnly?.text === content)) &&
+              p.text === content,
+          )
           .map((p) => p.actorId),
       );
       return witnesses.includes("player") ? [{ id, name, content, source: sources[0], witnesses }] : [];
@@ -56,7 +64,8 @@ function witnessedLines(episode: AcceptedEpisode) {
 }
 
 function repairIdentity(episode: AcceptedEpisode, lineId: string, actor: { id: string; incarnation: string }) {
-  return "scene-correction-" + memoryHash([episode.id, lineId, actor.id, actor.incarnation]).slice(0, 32);
+  const prefix = lineId === "reply" ? "scene-reply-correction-" : "scene-correction-";
+  return prefix + memoryHash([episode.id, lineId, actor.id, actor.incarnation]).slice(0, 32);
 }
 
 export function sceneLineCorrections(state: VillageState, sceneId: string, episodes = state.episodes.records) {
@@ -70,8 +79,12 @@ export function sceneLineCorrections(state: VillageState, sceneId: string, episo
       !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
     )
       continue;
+    const reply = repairIdentity(episode, "reply", player);
     for (const line of witnessedLines(episode)) {
-      const identity = repairIdentity(episode, line.id, player);
+      const identity =
+        line.id === episode.segments.at(-1)?.id && state.continuity.receipts[reply]
+          ? reply
+          : repairIdentity(episode, line.id, player);
       const rootId = state.continuity.receipts[identity]?.roots[0];
       if (!rootId) continue;
       const versionId = state.continuity.records.find((row) => row.id === rootId)?.protection[holderKey]?.repair
@@ -94,24 +107,63 @@ export function repairableSceneLines(state: VillageState, sceneId: string, episo
   const player = continuityActor(state, "player");
   if (!player) return [];
   const corrections = sceneLineCorrections(state, sceneId, episodes);
-  return episodes.flatMap((episode) =>
-    episode.sceneId === sceneId &&
-    episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
-      ? witnessedLines(episode).map(({ id, name, content }) => ({
-          episode,
-          line: { id, name, content },
-          correction: corrections.get(id) ?? "",
-        }))
-      : [],
-  );
+  return episodes.flatMap((episode) => {
+    if (
+      episode.sceneId !== sceneId ||
+      !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
+    )
+      return [];
+    const grouped = !!state.continuity.receipts[repairIdentity(episode, "reply", player)];
+    const lines = witnessedLines(episode);
+    return lines
+      .filter((line) => !grouped || line.id === episode.segments.at(-1)?.id || line.source.unitId === "input")
+      .map(({ id, name, content, source }) => ({
+        episode,
+        line:
+          grouped && source.unitId !== "input"
+            ? { id: "reply", name, content: episode.segments.map((s) => s.content).join("\n\n") }
+            : { id, name, content },
+        correction: corrections.get(id) ?? "",
+      }));
+  });
+}
+
+// A reply-wide correction is safe only when each paragraph had the same audience.
+export function publicSceneReply(state: VillageState, episode: AcceptedEpisode) {
+  const player = continuityActor(state, "player");
+  if (!player || !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation))
+    return;
+  const lines = witnessedLines(episode).filter((line) => line.source.unitId !== "input");
+  const first = lines[0];
+  if (
+    !first ||
+    lines.length !== episode.segments.length ||
+    episode.commandReceipts.length ||
+    episode.segments.some(
+      (line) =>
+        (line.kind !== "narration" && line.kind !== "dialogue") ||
+        line.presentation === "aside" ||
+        line.targetId ||
+        line.viaDoorway ||
+        (line.delivery && line.delivery !== "ordinary"),
+    ) ||
+    lines.some(
+      (line) =>
+        line.witnesses.length !== first.witnesses.length || !first.witnesses.every((id) => line.witnesses.includes(id)),
+    )
+  )
+    return;
+  return lines;
 }
 
 export function repairSceneLine(state: VillageState, target: string, text: string, operationId: string, at: string) {
   const [episodeId, ...lineParts] = target.split(":");
-  const lineId = lineParts.join(":");
+  const selected = lineParts.join(":");
   const episode = state.episodes.records.find((row) => row.id === episodeId && row.sceneId);
   const player = continuityActor(state, "player");
-  const line = episode && witnessedLines(episode).find((row) => row.id === lineId);
+  const reply = episode && selected === "reply" ? publicSceneReply(state, episode) : undefined;
+  const line =
+    selected === "reply" ? reply?.at(-1) : episode && witnessedLines(episode).find((row) => row.id === selected);
   if (
     !episode ||
     !line ||
@@ -146,12 +198,14 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
   for (const actor of episode.actors) {
     const holder = continuityActor(state, actor.id);
     if (holder?.incarnation !== actor.incarnation || !line.witnesses.includes(actor.id)) continue;
-    const identity = repairIdentity(episode, lineId, actor);
+    const identity = repairIdentity(episode, selected, actor);
     const key = continuityHolderKey(holder);
     const rootId = state.continuity.receipts[identity]?.roots[0];
     if (!rootId) {
       const created = addRepairMemory(state, identity, actor.id, correction, at);
-      state.continuity.records.find((row) => row.id === created)!.protection[key].sourceUnits.push(evidence);
+      state.continuity.records
+        .find((row) => row.id === created)!
+        .protection[key].sourceUnits.push(...(reply ?? [line]).map((part) => continuitySourceUnit(part.source)));
       continue;
     }
     const record = state.continuity.records.find((row) => row.id === rootId)!;
@@ -159,7 +213,8 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
       state.continuity,
       { id: rootId, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
       [holder],
-      "scene-correction-revision-" + memoryHash([operationId, identity]).slice(0, 32),
+      (reply ? "scene-reply-correction-" : "scene-correction-revision-") +
+        memoryHash([operationId, identity]).slice(0, 32),
       at,
       { text: correction },
     );

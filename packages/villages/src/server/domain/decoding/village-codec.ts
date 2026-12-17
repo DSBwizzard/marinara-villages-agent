@@ -35,6 +35,7 @@ import type {
   VillageVisitor,
 } from "../models/world.js";
 import { bookedAgendaDays, completeAgendaWeek, workingAgendaWeek } from "../rules/agenda-week.js";
+import { retainWorkingAgendas } from "../rules/founding-tasks.js";
 import { refreshAgendaReservations } from "../rules/agenda-reservations.js";
 import { decodeVillageClock } from "../rules/clock-state.js";
 import { asFraction, asIsoString, asRecord, asString, asStringArray, asTrimmedString } from "../rules/coerce.js";
@@ -250,9 +251,6 @@ function coerceVillager(
   const raw = asRecord(value);
   return {
     ...person,
-    ...(typeof raw.homeKnowledgeRevision === "string" && raw.homeKnowledgeRevision
-      ? { homeKnowledgeRevision: raw.homeKnowledgeRevision }
-      : {}),
     agendaGeneration: asString(raw.agendaGeneration),
     admission: readResidentAdmission(raw.admission) ?? { ...EMPTY_RESIDENT_ADMISSION },
     // Absent reads as null rather than as an empty agenda, and the difference
@@ -611,11 +609,6 @@ function coerceVenue(value: unknown): VillageVenue | null {
     return null;
   }
   const venue: VillageVenue = {
-    knownSleepDestinations: Object.fromEntries(
-      Object.entries(asRecord(raw.knownSleepDestinations)).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string" && !!entry[1],
-      ),
-    ),
     access: readVenueAccess(raw.access),
     venueType: boundText(raw.venueType, 100),
     destinations: Object.fromEntries(
@@ -1399,6 +1392,9 @@ export function coerceVillageState(
     residences: coerceResidences(raw.residences),
     // Left empty rather than stamped with "now": a record that predates the
     // setup flow should open the wizard, not claim it has been set up.
+    ...(Array.isArray(raw.founderIncarnations) && {
+      founderIncarnations: asStringArray(raw.founderIncarnations).slice(0, 12),
+    }),
     opening: readOpening(raw.opening),
     setupAt: asIsoString(raw.setupAt) ?? "",
     foundingPreparation: (() => {
@@ -1413,6 +1409,9 @@ export function coerceVillageState(
               tasks: coerceFoundingTasks(preparation.tasks),
               retryActions: asStringArray(preparation.retryActions).slice(-32),
               selectedTasks: asStringArray(preparation.selectedTasks),
+              ...(preparation.retryingOptionalRoutines === true && preparation.status === "pending"
+                ? { retryingOptionalRoutines: true as const }
+                : {}),
               ...(preparation.currentTask === "routine" || preparation.currentTask === "wish"
                 ? { currentTask: preparation.currentTask }
                 : {}),
@@ -1471,9 +1470,6 @@ export function coerceVillageState(
       .map((id) => id.trim())
       .filter(Boolean)
       .slice(-MAX_SIMULATION_RECORDS),
-    wishFollowing: Object.fromEntries(
-      Object.entries(asRecord(raw.wishFollowing)).filter(([, v]) => typeof v === "boolean"),
-    ) as Record<string, boolean>,
     ...(raw.formerLetterFonts
       ? {
           formerLetterFonts: Object.fromEntries(
@@ -1591,8 +1587,16 @@ export function coerceVillageState(
     }
   }
 
+  // Bind unfinished legacy rosters before the first edit can replace a resident.
+  // Keep the original record intact for captured requests and Repair.
+  const legacy = state.opening;
+  if (!state.founderIncarnations && legacy?.stage === "gathering")
+    state.founderIncarnations = state.villagers
+      .filter((person) => legacy.residentIds.includes(person.characterId))
+      .map((person) => person.incarnation);
   refreshAgendaReservations(state);
   if (!preserveCapturedAgenda) {
+    retainWorkingAgendas(state);
     const instant = Date.parse(state.simulatedThrough || state.setupAt || state.foundedAt);
     for (const { agenda } of state.villagers) {
       if (!agenda || agenda.calendarVersion) continue;

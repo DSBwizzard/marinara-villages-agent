@@ -201,16 +201,13 @@ assert.equal(
 );
 const unmarked = decodeTaggedSceneReply([greeting, lastFarewell].join("\n"), markedFarewellReadset).value;
 assert(unmarked);
-assert.throws(
-  () =>
-    acceptNarration(
-      structuredClone(state),
-      { readset: markedFarewellReadset, raw: unmarked, responseDigest: memoryHash(unmarked) },
-      "greeting",
-      due.toISOString(),
-    ),
-  /final spoken farewell/,
+const savedWelcome = acceptNarration(
+  structuredClone(state),
+  { readset: markedFarewellReadset, raw: unmarked, responseDigest: memoryHash(unmarked) },
+  "greeting",
+  due.toISOString(),
 );
+assert.equal(savedWelcome.episode?.segments.length, 2, "Never split an unmarked greeting by guessing at the last line");
 for (const change of [
   `[command]: {"type":"depart","who":"${PROFESSOR_MARI_ID}"}`,
   `[keep]: {"for":["${PROFESSOR_MARI_ID}"],"class":"information","text":"A new fact."}`,
@@ -296,6 +293,16 @@ assert.deepEqual(
   bookends.lines.map((line) => line.id),
   "The live reply includes the generated greeting, complete fixed explanation and generated farewell",
 );
+const echoed = structuredClone(scene);
+echoed.lines = structuredClone(accepted.episode!.segments);
+echoed.lines[0].content += "\nAnyway, wondering why I’m here?";
+const farewellId = echoed.lines.at(-1)!.id;
+appendVisitorIntroductionTutorial(echoed, farewellId);
+assert.equal(echoed.lines[1].content, "Me too!");
+assert.equal(echoed.lines.at(-2)!.content, bookendRaw.segments[1].text);
+const savedEcho = memoryHash(echoed.lines);
+appendVisitorIntroductionTutorial(echoed, farewellId);
+assert.equal(memoryHash(echoed.lines), savedEcho, "Reopening must not reinsert the question");
 const hiddenIntro = structuredClone(bookends);
 hiddenIntro.lines.push({ ...bookends.lines[0], id: "private-intro", heardBy: [PROFESSOR_MARI_ID] });
 hiddenIntro.lines.push({ ...bookends.lines[0], id: "held-intro" });

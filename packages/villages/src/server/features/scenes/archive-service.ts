@@ -51,7 +51,7 @@ export function createSceneArchive({ villagesDocuments, readActive }: SceneArchi
   }
 
   /** A village reset also removes the previous village's private Scene archive. */
-  async function resetVenueSessions(): Promise<void> {
+  async function resetVenueSessions(seed?: string): Promise<void> {
     if ((await readActive()).sessionId) throw conflict("Finish the active Scene before starting the village over.");
     const documents = villagesDocuments();
     const visits = [
@@ -59,7 +59,9 @@ export function createSceneArchive({ villagesDocuments, readActive }: SceneArchi
       ...(await documents.list(VILLAGES_PACKAGE_ID, "scene-terminal")),
       ...(await documents.list(VILLAGES_PACKAGE_ID, "keepsake-art")),
     ];
-    for (const visit of visits)
+    for (const visit of visits.filter(
+      (row) => !seed || row.kind === "keepsake-art" || (row.data as { villageSeed?: string }).villageSeed === seed,
+    ))
       if (!(await documents.remove(VILLAGES_PACKAGE_ID, visit.id, visit.revision)))
         throw conflict("A venue archive changed while the village was being reset. Try again.");
     const pointer = await documents.getById(VILLAGES_PACKAGE_ID, ACTIVE_ID);

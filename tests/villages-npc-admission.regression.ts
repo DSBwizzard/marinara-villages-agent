@@ -107,10 +107,11 @@ function fixture() {
     operation = "native-npc",
     capturedAt = at,
     distinguishNpcMeetings = false,
+    contact?: Parameters<typeof zoneEventScene>[2],
   ) => {
     const context = narrationContinuityContext(
       state,
-      zoneEventScene(scene, venue),
+      zoneEventScene(scene, venue, contact),
       venue,
       operation,
       input,
@@ -373,7 +374,7 @@ await runCase("npc-admission/tagged-turn", () => {
       '[command]: {"id":"second","type":"move","who":"other-id","to":"somewhere"}',
       '[keep]: {"id":"cites-crossing","source":["beat-1"]}',
       '[keep]: {"id":"cites-position","source":[{"input":"I watch.","ground":{"at":{"after":"beat-1"}}}]}',
-      "[other-id] [work]: {}",
+      "[other-id] [agenda]: {}",
     ].join("\n"),
     { ...withPeople(people), authoritativeSceneBeats: true, explicitSceneEvidence: true },
   ).value!;
@@ -415,7 +416,7 @@ await runCase("npc-admission/desire-memory", () => {
   assert.deepEqual(continuityWishes(f.state, npc, false, at), []);
   assert(continuityMemoryLibrary(f.state, {}, at).entries.some((row) => row.text === spoken));
   const notices = narrationSceneNotices(f.state, episode);
-  assert(notices.some((row) => row.kind === "memory"));
+  assert(!notices.some((row) => row.kind === "memory"), "Routine recall stays in the library");
   assert(notices.every((row) => !row.wishUpdate));
   const saved = shared.find(({ version }) => version.text === spoken)!;
   const oldNotice = {
@@ -1562,7 +1563,14 @@ await runCase("npc-admission/overview-eligibility", () => {
       });
     }
     const readset = {
-      ...f.publication({}).readset,
+      ...f.publication(
+        {},
+        undefined,
+        undefined,
+        at,
+        false,
+        crossing ? { contactKind: "knock", zoneId: "parlor" } : undefined,
+      ).readset,
       metNpcIds: [],
       decisionBeats: true as const,
       authoritativeSceneBeats: true as const,

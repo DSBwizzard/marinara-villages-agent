@@ -30,6 +30,12 @@ export type AcceptedEpisode = {
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
   /** Exact bedroom the speaker chose to disclose on a witnessed line. */
+  attended?: { actorId: string; booking: string };
+  personalDecision?: {
+    actorId: string;
+    choice: import("../../../shared/contracts/relationships.js").PersonalChoice;
+    lineId: string;
+  };
   bedroomDisclosures?: { lineId: string; venueId: string; zoneId: string; homeRevision?: string }[];
   arrangementDiscussions?: { requestId: string; termsKey: string; lineId: string }[];
   grounding: ContinuityEvidence[];
@@ -58,7 +64,6 @@ export type AcceptedEpisode = {
       | "contact"
       | "scene"
       | "appointment"
-      | "offer-decision"
       | "meeting"
       | "mail";
     targetId: string;

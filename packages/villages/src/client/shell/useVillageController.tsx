@@ -492,10 +492,11 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
     setBusy(false);
+    setResetArmed(false);
     const denied = () => setBusy(false);
     window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
     return () => window.removeEventListener(VILLAGE_ACCESS_DENIED, denied);
-  }, [snapshot?.worldScope]);
+  }, [snapshot?.worldScope, setResetArmed]);
 
   /** Accept each server receipt once, regardless of which visit-ending path returned it. */
   const receiveRoomRecordEvents = useReceiveRoomRecordEvents(scenes);
@@ -1048,6 +1049,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   /** The destructive half of the pair the General settings panel offers. */
   const startOver = useFoundingStartOver({
+    worldScope: snapshot?.worldScope,
     ...founding,
     openSetup,
     setBusy,
@@ -1344,6 +1346,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setRoomNotices: scenes.setRoomNotices,
     sceneReading: scenes.sceneReading,
     roomOpen: scenes.roomOpen,
+    roomCompletionRef: scenes.roomCompletionRef,
     roomSubmissionIdRef: scenes.roomSubmissionIdRef,
     roomTargetId: scenes.roomTargetId,
     roomUnresolvedChanges: scenes.roomUnresolvedChanges,

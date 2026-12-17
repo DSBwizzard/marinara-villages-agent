@@ -2,7 +2,6 @@ import { villageSettings } from "../packages/villages/src/server/domain/rules/wo
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
-import { knownBedrooms } from "../packages/villages/src/server/domain/rules/bedroom-knowledge.js";
 import assert from "node:assert/strict";
 import {
   defaultVillageState,
@@ -65,7 +64,6 @@ function fixture() {
     ],
   });
   home.access!.managerIds = ["a"];
-  home.knownSleepDestinations = { a: "bed", b: "other" };
   const inn = venueFixture({
     id: "inn",
     name: "Inn",
@@ -94,7 +92,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
   assert.deepEqual(zone, physical, "Changing bedrooms preserves physical room and access policy");
   assert.equal(evaluateZoneAccess(home, zone, "b", { at }).allowed, true);
   assert.equal(managesAccess(home, zone.id, "b"), true, "Roommates control their shared bedroom");
-  assert.equal(home.knownSleepDestinations!.b, "bed");
+  assert.equal(home.destinations!.b.sleep, "bed");
   home.access!.bans.push({
     id: "ban",
     zoneId: "bed",
@@ -176,14 +174,20 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
   requestResidenceMove(state, "b", inn.id, "villager", "room", "hidden", at);
   approve(state, "b");
   assert.equal(completeResidenceMove(state, "b", true, at), true);
-  assert.equal(home.knownSleepDestinations!.b, "other", "Unknown moves preserve prior player knowledge");
+  const assignments = villageSettings(
+    state,
+    { name: "Player", description: "", personaId: "", missing: false },
+    null,
+  ).venues;
+  assert.equal(assignments.find((v) => v.id === inn.id)?.destinations?.b?.sleep, "room");
+  assert.equal(assignments.find((v) => v.id === home.id)?.destinations?.b?.sleep, undefined);
   requestResidenceMove(state, "b", home.id, "player", "bed", "known", at);
   approve(state, "b");
   assert.equal(completeResidenceMove(state, "b", true, at), true);
-  assert.equal(inn.knownSleepDestinations?.b, undefined);
-  assert.equal(home.knownSleepDestinations!.b, "bed");
+  assert.equal(inn.destinations?.b?.sleep, undefined);
+  assert.equal(home.destinations!.b.sleep, "bed");
   const saved = coerceVillageState(JSON.parse(JSON.stringify(state)));
-  assert.equal(saved.venues.find((row) => row.id === home.id)!.knownSleepDestinations!.b, "bed");
+  assert.equal(saved.venues.find((row) => row.id === home.id)!.destinations!.b.sleep, "bed");
 }
 {
   const { home } = fixture();
@@ -249,12 +253,13 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
 {
   const { state, home } = fixture();
   home.destinations!.b.sleep = "bed";
+  home.workerIds = ["b"];
   const view = villageSettings(state, { name: "Player", description: "", personaId: "", missing: false }, null);
   const projected = view.venues.find((row) => row.id === "home")!;
   assert.deepEqual(
     projected.destinations!.b,
-    { sleep: "other" },
-    "Profiles use learned arrangements, not unseen canonical changes",
+    { sleep: "bed", work: "floor" },
+    "People shows current assignments even after an unseen change",
   );
   assert.equal((projected as any).knownSleepDestinations, undefined);
 }
@@ -313,7 +318,6 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
       home.occupancy.residentCharacterId = "mara";
       home.residentIds = ["mara"];
       home.destinations = { mara: { sleep: "common" } };
-      home.knownSleepDestinations = {};
     },
   });
   const words = "The bench in the Common is my bed. Has been for years.";
@@ -333,11 +337,12 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
   try {
     host.model.chatComplete = async (messages) => {
       calls++;
-      assert(messages.some(({ content }) => content.includes('choice:"bedroom"') && content.includes("Common")));
+      assert(
+        messages.every(({ content }) => !/choice:"bedroom"|their own sleeping place|where they sleep/i.test(content)),
+      );
+      if (calls === 2) assert(messages.some(({ content }) => content.includes(words)));
       return {
-        content: JSON.stringify({
-          beats: [{ who: "mara", parts: [{ words, choice: calls === 1 ? undefined : "bedroom" }] }],
-        }),
+        content: words,
         finishReason: "stop",
       };
     };
@@ -347,26 +352,17 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
         submissionId,
         mode: "chat",
         expectedSceneRevision: (await request("/rooms/active")).session.sceneRevision,
-        ...sceneChatDraft('"Where do you sleep?"'),
+        ...(submissionId === "shared"
+          ? { message: "Where do you sleep?", targetId: "mara", sceneAction: { kind: "whisper", actorId: "mara" } }
+          : sceneChatDraft('"Where do you sleep?"')),
       });
     await send("unmarked");
-    assert.equal(await shown(), undefined);
+    assert.equal(await shown(), "common");
     const spoken = await send("shared");
     const before = await world();
     const episode = before.episodes.records.at(-1)!;
-    assert.deepEqual(episode.bedroomDisclosures, [
-      { lineId: episode.segments[0].id, venueId: "mill", zoneId: "common" },
-    ]);
+    assert.equal(episode.bedroomDisclosures, undefined);
     assert.equal(await shown(), "common");
-    const privateMove = structuredClone(before);
-    privateMove.venues[0].destinations!.mara.sleep = "other";
-    assert.equal(knownBedrooms(privateMove).get("mara")?.zoneId, "common");
-    privateMove.villagers[0].incarnation += "-replacement";
-    assert.equal(knownBedrooms(privateMove).get("mara"), undefined);
-    const formal = structuredClone(before);
-    formal.villagers[0].homeKnowledgeRevision = "later-approved-move";
-    formal.venues[0].knownSleepDestinations = { mara: "other" };
-    assert.equal(knownBedrooms(formal).get("mara")?.zoneId, "other");
     await request("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
     const records = host.records;
     await host.stop();
@@ -387,7 +383,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
       expectedRecord: record.token,
     });
     await request("/repair/apply", { id: review.id, token: review.token });
-    assert.equal(await shown(), undefined);
+    assert.equal(await shown(), "common");
     const history = await request(
       "/rooms/browser/history?" + new URLSearchParams({ scope: spoken.session.playback.scope }),
     );

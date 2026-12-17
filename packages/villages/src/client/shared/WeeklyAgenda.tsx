@@ -1,9 +1,9 @@
-import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { ErrorNotice } from "./ErrorNotice.js";
 import { useEffect, useState } from "react";
-import type { AgendaAppointmentOffer, AgendaWeek } from "../../../shared/contracts/agenda.js";
-import { invalidatesRead, messageFrom } from "../../shared/api.js";
-import { useVillageActivity } from "../../shared/activity.js";
-import { AgendaPlanner } from "../../shared/AgendaPlanner.js";
+import type { AgendaAppointmentOffer, AgendaWeek } from "../../shared/contracts/agenda.js";
+import { invalidatesRead, messageFrom } from "./api.js";
+import { useVillageActivity } from "./activity.js";
+import { AgendaPlanner } from "./AgendaPlanner.js";
 
 const timeLabel = (minute: number) =>
   `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -75,19 +75,12 @@ export function WeeklyAgenda({
   return (
     <>
       <AgendaPlanner days={week.days} date={date} onDate={onDate} />
-      {week.disclosures?.map(({ id, date, startMinute, endMinute, current }) => (
+      {week.disclosures?.map(({ id, date, startMinute, endMinute }) => (
         <div key={id}>
           <strong>{date}</strong>
           <p>
-            Shared availability {timeLabel(startMinute)}–{timeLabel(endMinute)}
+            Last shared as free {timeLabel(startMinute)}–{timeLabel(endMinute)}
           </p>
-          {current && (
-            <p>
-              {current.length
-                ? "Currently free " + current.map(([from, to]) => timeLabel(from) + "–" + timeLabel(to)).join(", ")
-                : "Currently unavailable"}
-            </p>
-          )}
         </div>
       ))}
       {[

@@ -422,6 +422,33 @@ await runCase("resident-narration/native-calendar", () => {
 
 await runCase("resident-narration/native-residence", () => {
   for (const playerApproval of [false, true]) {
+    const office = accessFixture();
+    if (playerApproval) office.venue.access!.managerIds.push("player");
+    office.reply.encounter.lines[0].text = "Leo, I propose we end your shift here.";
+    office.reply.commands = [
+      {
+        id: "permission",
+        type: "access.decide",
+        by: "mara",
+        venue: office.venue.id,
+        zone: null,
+        at: "grant",
+        source: ["grant"],
+        decision: {
+          outcome: "access-management",
+          management: { action: "work-propose", characterId: "leo", terms: null },
+        },
+      },
+    ];
+    const answer = acceptResidentNarration(
+      office.state,
+      office.capture(),
+      office.reply,
+      memoryHash(office.reply),
+      later,
+    );
+    assert.equal(answer.held, playerApproval);
+    assert.equal(office.state.venues[0].access!.workOffers?.length ?? 0, playerApproval ? 0 : 1);
     const f = fixture(),
       home = homeFixture("home", "residence");
     home.residentIds = ["mara"];
@@ -457,10 +484,37 @@ await runCase("resident-narration/native-residence", () => {
       ],
       requires: ["approval"],
     };
-    const result = acceptResidentNarration(f.state, f.capture(), reply, memoryHash(reply), later);
+    const capture = f.capture();
+    assert.equal(
+      capture.residence.homes.some((row) => row.id === home.id),
+      !playerApproval,
+    );
+    if (!playerApproval) {
+      const invite = {
+        ...reply,
+        encounter: {
+          ...reply.encounter,
+          lines: [
+            { id: "request", speakerId: "mara", text: "Leo, I want the player to move into my room at Home." },
+            { id: "answer", speakerId: "leo", text: "Have you asked them?" },
+          ],
+        },
+        commands: [{ ...reply.commands[0], by: "mara", person: "player" }],
+        requires: ["request"],
+      };
+      const result = acceptResidentNarration(f.state, capture, invite, memoryHash(invite), later);
+      assert(result.held, "a resident cannot start a move for the absent player");
+      assert(!f.state.residences.some((row) => row.characterId === "player"));
+    }
+    const result = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
+    if (playerApproval) {
+      assert(result.held);
+      assert(!f.state.residences.some((row) => row.characterId === "leo"));
+      continue;
+    }
     assert(!result.held && result.episode);
     const move = f.state.residences.find((row) => row.characterId === "leo")!;
-    assert.equal(move.status, playerApproval ? "pending" : "moving");
+    assert.equal(move.status, "moving");
     assert.equal(move.agreement!.approvals.mara, true);
     assert(
       !move.agreement!.approvals.player,

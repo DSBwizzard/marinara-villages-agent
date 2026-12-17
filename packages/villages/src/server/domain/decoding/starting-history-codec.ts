@@ -27,6 +27,7 @@ const passages = z.record(
 );
 const current = z
   .object({
+    deferredFounders: z.array(id).max(12).optional(),
     reviewed: z.record(z.string(), id.nullable()),
     playSources: z
       .record(

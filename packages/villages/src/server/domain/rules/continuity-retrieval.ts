@@ -28,7 +28,7 @@ import type { RecallPriority } from "./recall-priority.js";
 import { recallTerms } from "./text-recall.js";
 import { protectedGenerationSources, recentSharedEpisodes } from "./episodes.js";
 
-function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
+export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => string) {
   const terms = new Set(recallTerms(query)),
     frequencies = new Map<string, number>();
   const documents = rows.map((row, index) => {
@@ -36,10 +36,13 @@ function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
       counts = new Map<string, number>();
     for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
     for (const term of counts.keys()) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
-    return { row, index, counts, length: tokens.length, score: 0 };
+    return { row, index, counts, length: tokens.length, score: 0, specificity: 0 };
   });
   const average = documents.reduce((sum, row) => sum + row.length, 0) / Math.max(1, rows.length);
-  for (const row of documents)
+  for (const row of documents) {
+    // Rare words help allocate a cold search slot. They are not evidence of a match.
+    for (const term of row.counts.keys()) row.specificity += 1 / frequencies.get(term)!;
+    row.specificity /= Math.max(1, row.counts.size);
     for (const term of terms) {
       const frequency = row.counts.get(term) ?? 0,
         count = frequencies.get(term) ?? 0;
@@ -48,6 +51,7 @@ function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
           (Math.log(1 + (rows.length - count + 0.5) / (count + 0.5)) * frequency * 2.2) /
           (frequency + 1.2 * (0.25 + (0.75 * row.length) / Math.max(1, average)));
     }
+  }
   return documents.sort((a, b) => b.score - a.score || b.index - a.index);
 }
 
@@ -658,7 +662,7 @@ export function selectActorContinuity(
     (row) => row.id,
   );
   let includedRelationship = false;
-  for (const { row } of rank(recentRelationships, request.query, (row) => row.version.text)) {
+  for (const { row } of rankRecallText(recentRelationships, request.query, (row) => row.version.text)) {
     const group = shared.get(row.id);
     if (!group) continue;
     shared.delete(row.id);

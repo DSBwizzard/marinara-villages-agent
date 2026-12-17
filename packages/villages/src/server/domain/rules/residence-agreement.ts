@@ -145,6 +145,15 @@ export function restoreResidenceRequests(state: VillageState) {
   });
 }
 
+export function residenceApprovers(venue: VillageVenue, sleep: VillageVenueZone) {
+  return [
+    ...householdIds(venue),
+    ...venueManagers(venue),
+    ...zoneManagers(venue, sleep),
+    ...(sleep.ownerId ? [sleep.ownerId] : []),
+  ];
+}
+
 export function captureResidenceAgreement(
   state: VillageState,
   venue: VillageVenue,
@@ -170,15 +179,7 @@ export function captureResidenceAgreement(
     requestId,
     scope,
     householdIds: members,
-    requiredIds: [
-      ...new Set([
-        actor,
-        ...members,
-        ...venueManagers(venue),
-        ...zoneManagers(venue, sleep),
-        ...(sleep.ownerId ? [sleep.ownerId] : []),
-      ]),
-    ].sort(),
+    requiredIds: [...new Set([actor, ...residenceApprovers(venue, sleep)])].sort(),
     sleepZoneId: sleep.id,
     approvals: {},
   };

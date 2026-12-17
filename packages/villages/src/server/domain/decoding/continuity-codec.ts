@@ -1,3 +1,4 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
 import { z } from "zod";
 import { savedAgendaEvidence } from "./agenda-codec.js";
 import type { ContinuityCollection, ContinuityVersion } from "../models/continuity-model.js";
@@ -5,6 +6,7 @@ import {
   continuityHolderKey,
   continuityVersionId,
   continuityOfferSource,
+  sceneAppointmentOffer,
   ownedContinuityClass,
   relationshipKey,
   completeObservedMeaning,
@@ -49,7 +51,7 @@ export const continuityEvidenceSchema = z
       .refine((value) => value.end > value.start)
       .optional(),
     moment: z
-      .object({ index: z.number().int().nonnegative().max(24), side: z.enum(["before", "after"]) })
+      .object({ index: z.number().int().nonnegative().max(MAX_PASSAGE_SEGMENTS), side: z.enum(["before", "after"]) })
       .strict()
       .optional(),
     positions: z.record(z.string(), z.string()).optional(),
@@ -80,6 +82,7 @@ export const continuityEvidenceSchema = z
       (!["native", "written"].includes(value.kind) || Boolean(value.committedReceiptId)) &&
       (value.kind !== "context" || !value.perceptions.length) &&
       (!value.act ||
+        sceneAppointmentOffer(value) ||
         value.kind === "speech" ||
         value.kind === "written" ||
         (value.kind === "native" &&
@@ -547,7 +550,8 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
               (source) =>
                 (source.kind === "speech" ||
                   source.kind === "written" ||
-                  (source.kind === "native" && source.actorId === "player")) &&
+                  (source.kind === "native" && source.actorId === "player") ||
+                  sceneAppointmentOffer(source)) &&
                 source.actorId === event.by &&
                 source.act === event.act &&
                 (!seed || source.seed === seed),

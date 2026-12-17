@@ -22,10 +22,6 @@
       "path": "/villagers/:characterId/wishes/inspect"
     },
     {
-      "method": "patch",
-      "path": "/villagers/:characterId/wishes/:wishId/follow"
-    },
-    {
       "method": "get",
       "path": "/mailbox"
     },
@@ -201,6 +197,14 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/planning"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/room-actions"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/offers"
     },
     {
@@ -214,6 +218,10 @@
     {
       "method": "get",
       "path": "/rooms/:id/history"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/turn-report"
     },
     {
       "method": "get",
@@ -258,6 +266,10 @@
     {
       "method": "post",
       "path": "/rooms/greet"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/retry"
     },
     {
       "method": "post",

@@ -434,6 +434,13 @@ await runCase("scene-text/header-format", () => {
     assert(saved.value);
     for (const speaker of ["Emil", "name=" + opaque, "id=" + id, "name=Emil"]) assert.deepEqual(decode(speaker), saved);
     assert.equal(decode("name=" + opaque.slice(1)).issue, "unknown_speaker");
+    const roleLabels = { ...options, npcSpeakerLabels: { [id]: "Stallholder" } };
+    assert.deepEqual(decode("Stallholder", roleLabels), saved);
+    assert.equal(decode("Stallholder").issue, "unknown_speaker");
+    assert.equal(decode("Unlisted role", roleLabels).issue, "unknown_speaker");
+    const sharedRole = { ...roleLabels, npcSpeakerLabels: { ...roleLabels.npcSpeakerLabels, offstage: "Stallholder" } };
+    assert.equal(decode("Stallholder", sharedRole).issue, "unknown_speaker");
+    assert.deepEqual(decode(id, sharedRole), saved);
     for (const display of ["Emil", "Emil Rye"]) {
       const actions = {
         ...options,

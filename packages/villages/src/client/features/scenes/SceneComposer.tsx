@@ -240,7 +240,7 @@ export const SceneComposer = forwardRef<
       data-villages-scene-composer
       data-typing-mode={mode === "say" ? "Say" : "Do"}
       data-placeholder={
-        mode === "say" ? "Double quotes for speech, single quotes within thoughts" : "Describe what you try"
+        mode === "say" ? "Double quotes for audible speech, single quotes within thoughts" : "Describe what you try"
       }
       className={`${ELEMENT_TAG}-scene-editor`}
       onClick={followCaret}

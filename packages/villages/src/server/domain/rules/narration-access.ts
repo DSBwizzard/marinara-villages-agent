@@ -14,6 +14,7 @@ import { findCardCharacter } from "./visitors.js";
 import {
   applyAccessCommand,
   currentWorkOffer,
+  workRequirements,
   assertAccessManagerChoice,
   managesAccess,
   mayInvite,
@@ -169,7 +170,7 @@ export function narrationAccessPrompt(
   return scopes.length
     ? (compact
         ? "Scoped native access authority (GM only): "
-        : 'Scoped native access authority (GM only). Each Zone has explicit visitorHours: "always" or a schedule array. Set hours through zone-policy for that Zone; venue-policy changes only who runs the Venue. Work offers are exact pending terms, not current work. The player decides in the Scene. Only the actual required resident may agree or decline through access.decide outcome:"access-management", zone:null, management:{action:"work-decide",offerId:the exact pending id,accept:true|false}. Require that speaker’s complete current communication explicitly accepting those terms; another person reporting agreement is insufficient. Changes to terms require a fresh proposal and fresh approvals. To propose new terms use management:{action:"work-propose",characterId,terms:{characterId,activity,zoneId,accessZoneIds,days,startMinute,endMinute}}; terms:null proposes ending work. Never invent an agreement or infer one from ordinary work attendance. ') +
+        : 'Scoped native access authority (GM only). Each Zone has explicit visitorHours: "always" or a schedule array. Set hours through zone-policy for that Zone; venue-policy changes only who runs the Venue. Work offers are exact pending terms, not current work. Propose work only when residents can decide it without player approval. Only the actual required resident may agree or decline through access.decide outcome:"access-management", zone:null, management:{action:"work-decide",offerId:the exact pending id,accept:true|false}. Require that speaker’s complete current communication explicitly accepting those terms; another person reporting agreement is insufficient. Changes to terms require a fresh proposal and fresh approvals. To propose new terms use management:{action:"work-propose",characterId,terms:{characterId,activity,zoneId,accessZoneIds,days,startMinute,endMinute}}; terms:null proposes ending work. Never invent an agreement or infer one from ordinary work attendance. ') +
         JSON.stringify(
           scopes.map(({ venueId, name, authorities }) => ({
             venueId,
@@ -387,7 +388,12 @@ export function applyNarrationAccess(
       decision.by === "player" &&
       (command.action === "work-decide" || command.action === "work-propose")
     )
-      memoryRequire(false, "confirm the player's work decision in the Scene");
+      memoryRequire(false, "resident speech cannot approve work for the player");
+    if (command.action === "work-propose")
+      memoryRequire(
+        !workRequirements(venue, command.characterId, command.terms).includes("player"),
+        "residents cannot propose work that requires player approval",
+      );
     if (command.action === "work-propose" && command.terms)
       memoryRequire(
         visible(command.terms.zoneId ?? null) && command.terms.accessZoneIds.every(visible),

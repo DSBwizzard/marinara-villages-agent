@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { SceneView } from "../../../shared/contracts/village.js";
+import type { SceneAccessRequest, SceneMoveWith, SceneView } from "../../../shared/contracts/village.js";
 import { recordTurnTiming } from "../../shared/turn-timing.js";
 import { refreshSceneAfterFailure } from "./ScenePanel.js";
 import { hasPublishedRoomSubmission } from "./villages-room-reading.js";
@@ -15,11 +15,23 @@ import {
 } from "../../../shared/helpers/scene-composer.js";
 import type { ScenesState } from "./useScenesState.js";
 
+type SceneAction = import("../../../shared/contracts/village.js").SceneAction;
+type ScenePlan = import("../../../shared/contracts/agenda.js").ScenePlan;
+export type DraftRequest = {
+  scene: string;
+  zone?: string;
+  label: string;
+  terms: { moveWith: SceneMoveWith } | { plan: ScenePlan } | { access: SceneAccessRequest } | { action: SceneAction };
+};
 type Pending = {
   sceneId: string;
   submissionId: string;
   text: string;
   rememberFor?: string;
+  plan?: ScenePlan;
+  moveWith?: SceneMoveWith;
+  accessRequest?: SceneAccessRequest;
+  sceneAction?: SceneAction;
   composition?: SceneComposition;
   started: number;
   editVersion: number;
@@ -33,6 +45,43 @@ export function sceneSubmissionText(operation: RoomOperation | null, submissionI
 }
 export function sceneSubmissionReminder(operation: RoomOperation | null, submissionId: string): string | undefined {
   if (operation?.id === submissionId) return operation.submittedRememberFor ?? operation.input?.rememberFor;
+}
+export function sceneSubmissionPlan(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id === submissionId) return operation.submittedPlan ?? operation.input?.plan;
+}
+export function sceneSubmissionMoveWith(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id !== submissionId) return;
+  const input = operation.input;
+  return (
+    operation.submittedMoveWith ??
+    (input?.targetId && input.moveWithZoneId ? { actorId: input.targetId, zoneId: input.moveWithZoneId } : undefined)
+  );
+}
+export function sceneSubmissionAccessRequest(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id === submissionId) return operation.submittedAccessRequest ?? operation.input?.accessRequest;
+}
+export function sceneSubmissionAction(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id === submissionId) return operation.submittedSceneAction ?? operation.input?.sceneAction;
+}
+export function sameSceneAccessRequest(a?: SceneAccessRequest, b?: SceneAccessRequest) {
+  return (
+    a?.actorId === b?.actorId && a?.venueId === b?.venueId && a?.zoneId === b?.zoneId && a?.duration === b?.duration
+  );
+}
+export function sameSceneMoveWith(a?: SceneMoveWith, b?: SceneMoveWith) {
+  return a?.actorId === b?.actorId && a?.zoneId === b?.zoneId;
+}
+export function sameScenePlan(a?: ScenePlan, b?: ScenePlan) {
+  if (!a || !b) return a === b;
+  return (
+    a.actorId === b.actorId &&
+    a.activity === b.activity &&
+    a.time.date === b.time.date &&
+    a.time.startMinute === b.time.startMinute &&
+    a.time.endMinute === b.time.endMinute &&
+    a.time.venueId === b.time.venueId &&
+    (a.time.zoneId ?? "exterior") === (b.time.zoneId ?? "exterior")
+  );
 }
 export function sceneSubmissionComposition(
   operation: RoomOperation | null,
@@ -60,12 +109,80 @@ function readSession(key: string) {
 function readDraftComposition(text: string, value: unknown): SceneComposition | undefined {
   if (validSceneComposition(text, value) || validSceneSayLength(text, value)) return value;
 }
-function readSceneDraft(key: string): { text: string; editVersion: number; composition?: SceneComposition } | null {
+export function recoverRequest(
+  scene: string,
+  zone: string | undefined,
+  { plan, accessRequest, moveWith, sceneAction }: Pick<Pending, "plan" | "moveWith" | "accessRequest" | "sceneAction">,
+): DraftRequest | undefined {
+  const clock = (n: number) => String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
+  if (plan)
+    return {
+      scene,
+      zone,
+      label: [
+        plan.actorId,
+        plan.activity,
+        plan.time.date,
+        clock(plan.time.startMinute) + "–" + clock(plan.time.endMinute),
+        plan.time.venueId,
+        plan.time.zoneId,
+      ]
+        .filter(Boolean)
+        .join(" — "),
+      terms: { plan },
+    };
+  if (moveWith)
+    return { scene, zone, label: "Move with " + moveWith.actorId + " to " + moveWith.zoneId, terms: { moveWith } };
+  if (accessRequest)
+    return {
+      scene,
+      zone,
+      label: [accessRequest.actorId, accessRequest.venueId, accessRequest.zoneId, accessRequest.duration].join(" — "),
+      terms: { access: accessRequest },
+    };
+  if (sceneAction?.kind === "availability")
+    return {
+      scene,
+      zone,
+      label: sceneAction.actorId + " — Availability on " + sceneAction.date,
+      terms: { action: sceneAction },
+    };
+}
+export function rememberSceneRecipient(
+  world: string,
+  sceneId: string,
+  text: string,
+  editVersion: number,
+  recipient?: SceneAction,
+  attachment?: DraftRequest,
+) {
+  if (!world) return;
+  const key = `villages:scene:${world}:${sceneId}`;
+  const draft = readSceneDraft(key);
+  if (draft?.text === text) writeSession(key, JSON.stringify({ ...draft, editVersion, recipient, attachment }));
+}
+
+function readSceneDraft(key: string): {
+  text: string;
+  editVersion: number;
+  composition?: SceneComposition;
+  recipient?: SceneAction;
+  attachment?: DraftRequest;
+} | null {
   try {
     const saved = JSON.parse(readSession(key) ?? "null");
     if (typeof saved?.text !== "string" || !Number.isSafeInteger(saved.editVersion)) return null;
     return {
       text: saved.text,
+      attachment: saved.attachment?.terms && typeof saved.attachment.label === "string" ? saved.attachment : undefined,
+      recipient:
+        saved.recipient?.kind === "call" && typeof saved.recipient.zoneId === "string"
+          ? { kind: "call", zoneId: saved.recipient.zoneId }
+          : saved.recipient?.kind === "address" && typeof saved.recipient.actorId === "string"
+            ? { kind: "address", actorId: saved.recipient.actorId }
+            : saved.recipient?.kind === "whisper" && typeof saved.recipient.actorId === "string"
+              ? saved.recipient
+              : undefined,
       editVersion: saved.editVersion,
       composition: readDraftComposition(saved.text, saved.composition ?? saved.sayLength),
     };
@@ -134,12 +251,33 @@ export function useTurnRecovery(ports: {
     if (saved) saved.composition = readDraftComposition(saved.text, saved.composition ?? saved.sayLength);
     if (editVersion) editVersion.current = draft?.editVersion ?? saved?.editVersion ?? 0;
     if (draft && sceneId) {
-      draftParts.current =
-        draft.composition === undefined ? null : { sceneId, text: draft.text, composition: draft.composition };
-      setRoomDraft(
+      const pendingDraft =
         saved?.editVersion === draft.editVersion &&
-          saved.text === draft.text &&
-          sameSceneComposition(saved.composition, draft.composition)
+        saved.text === draft.text &&
+        sameSceneComposition(saved.composition, draft.composition)
+          ? saved
+          : null;
+      draftParts.current =
+        draft.composition === undefined
+          ? null
+          : {
+              sceneId,
+              text: draft.text,
+              composition: draft.composition,
+              recipient: pendingDraft ? pendingDraft.sceneAction : draft.recipient,
+              attachment:
+                draft.attachment ??
+                (pendingDraft ? recoverRequest(sceneId, latest.current.room?.zoneId, pendingDraft) : undefined),
+            };
+      setRoomDraft(
+        !saved?.plan &&
+          !saved?.moveWith &&
+          !saved?.accessRequest &&
+          (!saved?.sceneAction ||
+            saved.sceneAction.kind === "address" ||
+            saved.sceneAction.kind === "call" ||
+            saved.sceneAction.kind === "whisper") &&
+          pendingDraft
           ? ""
           : draft.text,
       );
@@ -161,7 +299,16 @@ export function useTurnRecovery(ports: {
     if (ports.draft !== undefined) {
       const parts = draftParts.current;
       const composition = parts?.sceneId === sceneId && parts?.text === ports.draft ? parts.composition : undefined;
-      writeSession(key, JSON.stringify({ text: ports.draft, editVersion: editVersion?.current ?? 0, composition }));
+      writeSession(
+        key,
+        JSON.stringify({
+          text: ports.draft,
+          editVersion: editVersion?.current ?? 0,
+          composition,
+          recipient: composition === undefined ? undefined : parts?.recipient,
+          attachment: composition === undefined ? undefined : parts?.attachment,
+        }),
+      );
     }
   }, [key, ports.draft, editVersion, draftParts, sceneId]);
   const finish = useCallback(() => {
@@ -182,6 +329,10 @@ export function useTurnRecovery(ports: {
       trace?: SceneFailure["trace"],
       rememberFor?: string,
       composition?: SceneComposition,
+      plan?: ScenePlan,
+      moveWith?: SceneMoveWith,
+      accessRequest?: SceneAccessRequest,
+      sceneAction?: SceneAction,
     ) => {
       recordTurnTiming(latest.current.room.id, submissionId, "recoveryStarted");
       const attempt = {
@@ -195,6 +346,10 @@ export function useTurnRecovery(ports: {
         trace,
         rememberFor,
         composition,
+        plan,
+        moveWith,
+        accessRequest,
+        sceneAction,
       };
       track({ ...attempt, failure: undefined });
       owner.current = attempt;
@@ -209,6 +364,18 @@ export function useTurnRecovery(ports: {
       if (!pending || owner.current !== pending || latest.current.room?.id !== pending.sceneId) return;
       const token = pending;
       const finishDraft = (restore: boolean) => {
+        if (
+          (pending.composition === undefined &&
+            (pending.sceneAction?.kind === "whisper" ||
+              pending.plan ||
+              pending.accessRequest ||
+              pending.moveWith ||
+              pending.sceneAction?.kind === "availability")) ||
+          pending.sceneAction?.kind === "room" ||
+          pending.sceneAction?.kind === "approach" ||
+          pending.sceneAction?.kind === "offer"
+        )
+          return;
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)
           latest.current.setRoomDraft((current) => {
             if (restore) {
@@ -216,7 +383,13 @@ export function useTurnRecovery(ports: {
               latest.current.draftParts.current =
                 pending.composition === undefined
                   ? null
-                  : { sceneId: pending.sceneId, text: pending.text, composition: pending.composition };
+                  : {
+                      sceneId: pending.sceneId,
+                      text: pending.text,
+                      composition: pending.composition,
+                      recipient: pending.sceneAction,
+                      attachment: recoverRequest(pending.sceneId, latest.current.room?.zoneId, pending),
+                    };
               return pending.text;
             }
             const parts = latest.current.draftParts.current;
@@ -297,6 +470,14 @@ export function useTurnRecovery(ports: {
           pending.changed &&
           (acceptedText !== pending.text ||
             sceneSubmissionReminder(operation, pending.submissionId) !== pending.rememberFor ||
+            !sameScenePlan(sceneSubmissionPlan(operation, pending.submissionId), pending.plan) ||
+            !sameSceneMoveWith(sceneSubmissionMoveWith(operation, pending.submissionId), pending.moveWith) ||
+            !sameSceneAccessRequest(
+              sceneSubmissionAccessRequest(operation, pending.submissionId),
+              pending.accessRequest,
+            ) ||
+            JSON.stringify(sceneSubmissionAction(operation, pending.submissionId)) !==
+              JSON.stringify(pending.sceneAction) ||
             !sameSceneComposition(sceneSubmissionComposition(operation, pending.submissionId), pending.composition))
         ) {
           finishDraft(true);

@@ -85,6 +85,13 @@ await withBrowser(browser, async () => {
       const path = new URL(route.request().url()).pathname;
       let value = snapshot;
       if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity")) value = { session };
+      else if (path.endsWith("/history"))
+        value = {
+          sceneId: session.id,
+          scope: new URL(route.request().url()).searchParams.get("scope"),
+          version: "fixed",
+          lines: session.lines,
+        };
       else if (path.endsWith("/changes") && session.status === "closed") {
         const cursor = new URL(route.request().url()).searchParams.get("cursor");
         closedCursors.push(cursor);
@@ -163,6 +170,15 @@ await withBrowser(browser, async () => {
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(text).toHaveText("“Tea?” She sets it down.");
+    const transcript = page.getByRole("region", { name: "Transcript messages" });
+    const openLog = () => page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const closeLog = () => page.getByRole("button", { name: "Close Transcript" }).click();
+    await openLog();
+    await expect(transcript).toContainText("A quiet afternoon.");
+    await expect(transcript).toContainText("Tea?");
+    await expect(transcript).toContainText("She sets it down.");
+    await expect(transcript).not.toContainText("She waits.");
+    await closeLog();
     await expect(draft).toBeHidden();
     await next.click();
     await expect(text).toHaveText("She waits.");
@@ -209,6 +225,17 @@ await withBrowser(browser, async () => {
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(text).toContainText(atomic ? "Unbroken" : "Sentence 1");
+    const onScreen = await text.textContent();
+    await openLog();
+    const currentText = transcript.locator('[data-line-id="long"] .' + tag + "-chat-vn-text");
+    await expect(currentText).toBeVisible();
+    assert.equal(
+      await currentText.textContent(),
+      onScreen,
+      "A long live line in Transcript stops at the visible page, even inside formatted text",
+    );
+    await closeLog();
+    assert.equal(await text.textContent(), onScreen);
     await expect(draft).toBeHidden();
     await expect(page.getByRole("button", { name: "Previous paragraph" })).toHaveCount(0);
     await expect(page.locator(`.${tag}-chat-vn-counter`)).toHaveCount(0);
@@ -231,7 +258,7 @@ await withBrowser(browser, async () => {
       chips.y >= location.y + location.height && Math.abs(chips.x - location.x) < 1,
       "chips stay below the location on the left",
     );
-    if ((await tray.getAttribute("aria-expanded")) === "true") await tray.click();
+    await expect(tray).toHaveCount(0);
     const dockAfterClose = await dock.boundingBox();
     let combined = "",
       pageCount = 0;
@@ -257,13 +284,19 @@ await withBrowser(browser, async () => {
     const last = await text.textContent();
     await page.getByRole("button", { name: "Venue actions" }).click();
     const menu = page.getByRole("menu", { name: "Venue actions" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(5);
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
+    await expect(menu.getByRole("menuitem", { name: "Change this place" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Approach someone" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
     await expect(menu.getByRole("menuitem", { name: "Transcript" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toHaveCount(0);
-    const items = await menu
-      .getByRole("menuitem")
-      .evaluateAll((nodes) => nodes.map((n) => ({ x: n.offsetLeft, delay: getComputedStyle(n).animationDelay })));
+    const items = await menu.getByRole("menuitem").evaluateAll((nodes) =>
+      nodes.map((n) => ({
+        label: n.getAttribute("aria-label"),
+        x: n.offsetLeft,
+        delay: getComputedStyle(n).animationDelay,
+      })),
+    );
     assert.equal(new Set(items.map((i) => i.x)).size, mobile ? 3 : 1);
     assert.equal(items[4].delay, "0.08s");
     await page.keyboard.press("ArrowDown");

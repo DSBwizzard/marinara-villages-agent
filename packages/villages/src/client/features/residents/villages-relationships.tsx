@@ -1,3 +1,9 @@
+import {
+  personalOutcomes,
+  relationshipBehaviorBand,
+  WARMTH_THRESHOLDS,
+  ROMANCE_THRESHOLDS,
+} from "../../../shared/contracts/relationships.js";
 import { StartingLoreChoice } from "../../shared/StartingLoreChoice.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { WarmthMeter, RomanticInterest, RELATIONSHIP_METER_STYLES } from "../../shared/RelationshipMeters.js";
@@ -86,9 +92,39 @@ function RelationshipMeters({
   const target = labeled ? "you" : person.name;
   return (
     <div className="villages-relationship-meters" data-labeled={labeled}>
-      {labeled ? <span>Warmth</span> : null}
+      {labeled ? (
+        <span>
+          Warmth —{" "}
+          {
+            [
+              "Hostile",
+              "Avoidant",
+              "Distant",
+              score < 0 ? "Guarded" : score > 0 ? "Open" : "Neutral",
+              "Friendly",
+              "Close",
+              "Devoted",
+            ][3 + relationshipBehaviorBand(score, WARMTH_THRESHOLDS)]
+          }
+        </span>
+      ) : null}
       <WarmthMeter score={score} target={target} />
-      {labeled ? <span>Romantic interest</span> : null}
+      {labeled ? (
+        <span>
+          Romantic interest —{" "}
+          {
+            [
+              "Strong aversion",
+              "Averse",
+              "Reluctant",
+              romanticInterest < 0 ? "Hesitant" : romanticInterest > 0 ? "Curious" : "Neutral",
+              "Attracted",
+              "Interested",
+              "Strong interest",
+            ][3 + relationshipBehaviorBand(romanticInterest ?? 0, ROMANCE_THRESHOLDS)]
+          }
+        </span>
+      ) : null}
       <RomanticInterest score={romanticInterest ?? 0} target={target} />
     </div>
   );
@@ -219,6 +255,21 @@ export function VillagesRelationships({
             <section key={person.characterId}>
               {!characterId ? <h3>{person.name}</h3> : null}
               {person.scores?.length ? <RelationshipScores scores={person.scores} /> : null}
+              {!!person.milestones?.length && (
+                <section>
+                  <h4>Recent agreements and changes</h4>
+                  <ul>
+                    {person.milestones
+                      .slice()
+                      .reverse()
+                      .map((entry, i) => (
+                        <li key={i}>
+                          {personalOutcomes[entry.choice]} — {date(entry.at)}
+                        </li>
+                      ))}
+                  </ul>
+                </section>
+              )}
               {person.entries.length ? <RelationshipEntries entries={person.entries} /> : null}
               {person.access.map((access) => (
                 <button

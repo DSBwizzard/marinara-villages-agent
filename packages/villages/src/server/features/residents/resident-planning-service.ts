@@ -1,3 +1,5 @@
+import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
+import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -85,6 +87,19 @@ export type ResidentPlanningPorts = {
 
 /** One captured GM choice and its native/continuity consequences share the job's Village CAS. */
 export function createResidentPlanning(ports: ResidentPlanningPorts) {
+  function pendingResidents(state: VillageState) {
+    return new Set(
+      foundingHistoryReady(state)
+        ? state.villagers
+            .filter((person) => !historyReviewed(state.startingHistory, person))
+            .map((person) => person.characterId)
+        : [],
+    );
+  }
+  function assertHistory(state: VillageState, context: ResidentPlanningContext) {
+    const pending = pendingResidents(state);
+    memoryRequire(!context.narration.opportunity.actorIds.some((id) => pending.has(id)), "Resident history is pending");
+  }
   function absentPlayerConflicts(
     state: VillageState,
     scene: Awaited<ReturnType<ResidentPlanningPorts["activeVenueSession"]>>,
@@ -173,6 +188,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     };
   }
   function assertCurrent(state: VillageState, input: ResidentPlanningInput) {
+    assertHistory(state, input.context);
     const { context, catchup } = input,
       opportunity = context.narration.opportunity,
       relationship = opportunity.kind === "relationship";
@@ -285,8 +301,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const state = await ports.readVillageState({ memories: true }),
       dateKey = activityDate(state, now),
       allowance = planningAllowance(state.backgroundPace, state.seed, dateKey);
-    if (state.opening?.stage === "gathering" || !allowance || !eventAttemptAvailable(state, dateKey, now.getTime()))
-      return;
+    if (!foundingActivityReady(state) || !allowance || !eventAttemptAvailable(state, dateKey, now.getTime())) return;
     const moment = deriveVillageMoment({
         foundedAt: state.foundedAt,
         environment: state.narrative,
@@ -294,7 +309,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         timeZone: state.timeZone || undefined,
         now,
       }),
-      conflicts = absentPlayerConflicts(state, await ports.activeVenueSession(), now),
+      pending = pendingResidents(state),
+      conflicts = new Set([...pending, ...absentPlayerConflicts(state, await ports.activeVenueSession(), now)]),
       due = state.residentPlans.plans.find(
         (plan) =>
           !plan.followThrough &&
@@ -312,7 +328,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       !due && !dueOnly && (!catchupStatus || ["completed", "cancelled"].includes(catchupStatus))
         ? perceptionPrompt(
             state,
-            state.villagers.map(({ characterId }) => characterId),
+            state.villagers.filter((p) => !pending.has(p.characterId)).map(({ characterId }) => characterId),
           ).slice(0, 4)
         : [];
     const priorPerception = pendingPerception.length
@@ -553,6 +569,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         state = await ports.readVillageState({ memories: true }),
         relationship = input.context.narration.opportunity.kind === "relationship";
       if (!input.context.perception || input.catchup) assertCurrent(state, input);
+      else assertHistory(state, input.context);
       if (relationship && (!input.context.perception || input.catchup))
         memoryRequire(relationshipContextCurrent(state, input.context), "relationship refresh context changed");
       const active = await ports.activeVenueSession(),
@@ -570,6 +587,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });
             if (!input.context.perception || input.catchup) assertCurrent(latest, input);
+            else assertHistory(latest, input.context);
             if (relationship && (!input.context.perception || input.catchup))
               memoryRequire(relationshipContextCurrent(latest, input.context), "relationship refresh context changed");
             const conflicts = absentPlayerConflicts(

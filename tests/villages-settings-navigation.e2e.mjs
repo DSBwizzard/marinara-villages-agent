@@ -616,7 +616,7 @@ async function checkPackage(width) {
   await systemConnection.press("Enter");
   await expect(systemPicker).toHaveCount(0);
   await section("advanced", "Advanced");
-  await expect(page.getByRole("button", { name: "Erase Village", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Start over", exact: true })).toBeDisabled();
   const readsBeforeReopen = connectionReads;
   await section("general", "General Preferences");
   assert.equal(connectionReads, readsBeforeReopen, "reopening waits for a connection save before refreshing");
@@ -640,16 +640,16 @@ async function checkPackage(width) {
   await connectionError.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(systemConnection).toBeEnabled();
   await section("advanced", "Advanced");
-  await expect(page.getByText("Permanently erase this Village and its progress. This cannot be undone.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Erase Village", exact: true })).toBeDisabled();
+  await expect(page.getByText(/Remove this Village, visits, checkpoints/u)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start over", exact: true })).toBeDisabled();
   await fulfill(writingSaves[0], { status: 200, json: narration });
-  await expect(page.getByRole("button", { name: "Erase Village", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Erase Village", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Erase Village permanently", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start over", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Confirm start over", exact: true })).toBeVisible();
   await section("general", "General Preferences");
   await section("advanced", "Advanced");
-  await expect(page.getByRole("button", { name: "Erase Village permanently", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Erase Village", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Confirm start over", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
   await page.getByRole("button", { name: "People", exact: true }).click();
   await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
   await page
@@ -659,12 +659,12 @@ async function checkPackage(width) {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await section("advanced", "Advanced");
-  await expect(page.getByRole("button", { name: "Erase Village permanently", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm start over", exact: true })).toHaveCount(0);
   await expect(models).toHaveCount(0);
-  await page.getByRole("button", { name: "Erase Village", exact: true }).click();
-  await page.getByRole("button", { name: "Erase Village permanently", exact: true }).click();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm start over", exact: true }).click();
   await expect.poll(() => heldReset !== null).toBe(true);
-  await expect(page.getByRole("button", { name: "Erase Village permanently", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Confirm start over", exact: true })).toBeDisabled();
   if (process.env.VILLAGES_FEEDBACK_SCREENSHOTS)
     await page.screenshot({
       path: resolve(process.env.VILLAGES_FEEDBACK_SCREENSHOTS, `zone-picture-settings-${width}.png`),

@@ -199,9 +199,12 @@ for (const context of [
     ...context,
     contactGeneration: scene.contactGeneration,
   });
+  const location = sceneLocationContext(context, venue, ["mari"], currentActivity);
   assert.deepEqual(
     scenePromptPacket(prompt, "location").location,
-    sceneLocationContext(context, venue, ["mari"], currentActivity),
+    context === moved
+      ? { venue: location.venue, zone: location.player.zone, withPlayer: [{ who: "mari", doing: "Talking" }] }
+      : location,
     "the actual writer refreshes positions on arrival and movement, in the current GM context",
   );
 }
@@ -220,11 +223,16 @@ for (const mode of ["greet", "chat", "leave"] as const) {
   assert.deepEqual(scenePromptPacket(prompt, "location").location.residents, []);
   assert(!prompt.includes(card.description), "an absent resident's profile cannot supply an invented response");
   assert.doesNotMatch(prompt, /HIDDEN ROOM NAME|HIDDEN OCCUPANT|HIDDEN ACTIVITY/);
+  if (mode === "chat") {
+    assert.match(prompt, /Write plain paragraphs/);
+    assert.doesNotMatch(prompt, /Present speakers:|Audible one Zone away:/);
+    continue;
+  }
   const example = prompt.split("\n").find((line) => line.startsWith('{"scene":'));
   assert(example);
   assert.deepEqual(
     JSON.parse(example).scene.map(({ kind, who, view }: Record<string, unknown>) => ({ kind, who, view })),
-    [{ kind: "visible", who: undefined, view: "scene" }],
+    [{ kind: "visible", who: undefined, view: undefined }],
     "With nobody present, the format example opens from the player's side without a speaker",
   );
 }

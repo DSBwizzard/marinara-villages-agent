@@ -5,7 +5,7 @@ import { FoundingArrangements } from "./FoundingArrangements.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { newSetupVenue } from "./FoundingPanels.js";
 import { FOUNDING_VENUE_LIMIT, foundingVenueShapeProblem } from "../../../shared/helpers/founding-venues.js";
-import { simpleFoundingMap } from "./simple-map.js";
+import { simpleFoundingMap, starterMaps } from "./simple-map.js";
 import { selectFoundingHomes } from "./founding-homes.js";
 import { useConfirmation } from "../../shared/confirmation.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
@@ -175,7 +175,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
     setupPlayerBackground,
     setupProblem: currentSetupProblem,
     setupSetting,
-    setupContext,
     setSetupContext,
     setupStep,
     setupSuggestionsBusy,
@@ -211,6 +210,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
   useEffect(() => {
     if (screen === "setup") setConnectionSetupProblem(connections.setupProblem);
   }, [screen, connections.setupProblem, setConnectionSetupProblem]);
+  const [startersOpen, setStartersOpen] = useState(false);
   const [connectionPickerOpen, setConnectionPickerOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [phone, setPhone] = useState(() => window.matchMedia(PHONE_LAYOUT).matches);
@@ -661,7 +661,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           setupVenues,
           setupWorkspace.unusedHomes ?? [],
           actors,
-          setupContext.openingVenueId,
           setupFoundingVillagerIds.filter((id) => !ids.includes(id)),
         );
         const retained = new Set(homes.venues.map((venue) => venue.id));
@@ -913,7 +912,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
       : setupMapProblem;
     const mapNotice =
       (mapPromptValid && mapProblem === FOUNDING_MAP_DETAILS_REQUIRED ? "" : mapProblem) ||
-      (validatedFields.includes("map") && !setupMapSrc ? "Upload or generate a map image before continuing." : "");
+      (validatedFields.includes("map") && !setupMapSrc ? "Choose a starter map, upload an image or generate one." : "");
     const mapArtworkPanel = (
       <section
         className="villages-forging-card villages-quick-map-panel villages-founding-map-artwork"
@@ -984,12 +983,45 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
         {mapNotice ? (
           <ErrorNotice action="founding" message={mapNotice} className="villages-forging-map-warning" tabIndex={-1} />
         ) : null}
+        <details
+          className="villages-starter-maps"
+          open={startersOpen}
+          onToggle={(event) => setStartersOpen(event.currentTarget.open)}
+        >
+          <summary>Free starter maps</summary>
+          <div
+            style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(145px,100%),1fr))", gap: "8px" }}
+          >
+            {startersOpen &&
+              starterMaps.map((title, i) => (
+                <button
+                  type="button"
+                  key={title}
+                  disabled={busy || setupMapBusy || !!setupMapRequest || setupVenueBusy || setupSuggestionsBusy}
+                  onClick={async () => {
+                    const data = atob(simpleFoundingMap(i).split(",")[1]);
+                    const bytes = Uint8Array.from(data, (ch) => ch.charCodeAt(0));
+                    await pickSetupTownMap(new File([bytes], "map.png", { type: "image/png" }));
+                    setStartersOpen(false);
+                  }}
+                >
+                  <img
+                    alt=""
+                    width="120"
+                    style={{ maxWidth: "100%", display: "block", margin: "auto" }}
+                    src={simpleFoundingMap(i)}
+                  />
+                  {title}
+                </button>
+              ))}
+          </div>
+        </details>
         {setupMapSrc ? (
           <section className="villages-quick-map" aria-label="Map artwork preview">
             {map(false)}
           </section>
         ) : !mapNotice ? (
-          <p>Upload or generate your first Map.</p>
+          <p>Choose a free starter map, upload artwork or generate an image.</p>
         ) : null}
       </section>
     );
@@ -1092,7 +1124,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
                 setSetupMapReviewed(false);
                 setSetupContext((state) => ({
                   ...state,
-                  openingVenueId: venues[0]?.id ?? "",
                   circumstances: state.circumstances.filter((row) => row.scope !== "zone"),
                 }));
                 setSetupWorkspace((state) => ({
@@ -1137,10 +1168,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
                   setSetupWorkspace((state) => ({ ...state, venueReview: undefined }));
                   setSetupContext((state) => ({
                     ...state,
-                    openingVenueId:
-                      state.openingVenueId === venue.id
-                        ? (setupVenues.find((row) => row.id !== venue.id)?.id ?? "")
-                        : state.openingVenueId,
                     circumstances: state.circumstances.filter(
                       (row) => row.scope !== "zone" || row.venueId !== venue.id,
                     ),

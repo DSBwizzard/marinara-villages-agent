@@ -49,7 +49,6 @@ export const sceneCostCases = [
 export type SceneCostCase = (typeof sceneCostCases)[number];
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const dialogue = (speakerId: string, text: string, id = "said") => ({ id, kind: "dialogue", speakerId, text });
-const narration = (text: string, id = "seen") => ({ id, kind: "narration", text });
 const actorFor = (id: SceneCostCase) => (id === "rich-resident" ? "aqua" : "mara");
 
 export function configureSceneCostWorld(world: VillageState, now: string, id: SceneCostCase) {
@@ -295,56 +294,11 @@ function response(id: SceneCostCase, messages: any[]) {
     }
     case "invitation":
     case "refusal":
-      return {
-        segments: [
-          dialogue(
-            actor,
-            id === "invitation"
-              ? "You're welcome to visit my Workshop with me now."
-              : "No, I don't want visitors in my Workshop now.",
-          ),
-        ],
-        ...(id === "invitation"
-          ? {
-              commands: [
-                {
-                  id: "entry",
-                  type: "access.decide",
-                  by: actor,
-                  venue: "mill",
-                  zone: "workshop",
-                  decision: {
-                    outcome: id === "invitation" ? "invite-now" : "refuse",
-                    visitor: "player",
-                    ...(id === "invitation" ? { accompanies: true } : {}),
-                  },
-                  at: "said",
-                  source: ["said"],
-                },
-              ],
-            }
-          : {}),
-      };
+      return id === "invitation" ? "[grant access] You can use my Workshop now." : "[keep closed] I'd rather be alone.";
     case "physical":
       return { beats: [{ who: actor, parts: [cup] }] };
     case "movement-privacy":
-      return {
-        segments: [
-          dialogue("bryn", "I can hear you from here.", "before"),
-          { ...narration("Bryn crosses from the Workshop into the Common room.", "cross"), requires: ["move"] },
-          dialogue("bryn", "Now we can talk here.", "after"),
-        ],
-        commands: [
-          {
-            id: "move",
-            type: "move",
-            who: "bryn",
-            to: "common",
-            at: "cross",
-            source: [{ segment: "cross", perceive: { kind: "seen", by: ["player"] } }],
-          },
-        ],
-      };
+      return "I can hear you from here.";
     case "combined":
       return {
         beats: [
@@ -385,22 +339,28 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
   for (const id of selected)
     await runCase("scene-cost/" + id, async () => {
       const actor = actorFor(id),
-        message =
-          id === "greeting"
+        access = id === "invitation" || id === "refusal",
+        // Structured evidence belongs to a Room attempt. Keep these separate from ordinary Say/Do costs.
+        room = ["physical", "combined", "disclosure", "relationship", "wish-progress", "wish-fulfilled"].includes(id),
+        message = access
+          ? "Request entry during visitor hours — The Mill / Workshop (this visit)"
+          : id === "greeting"
             ? ""
             : id === "mixed-input"
               ? '  I privately think ‘hidden key’, then say "Good morning." *waves*\n  '
               : id === "movement-privacy"
-                ? "Bryn, could you come into the Common room?"
-                : id === "physical"
-                  ? "*I wait.*"
+                ? '"Bryn, could you come into the Common room?"'
+                : room
+                  ? id.startsWith("wish-")
+                    ? "I lay out the soup ingredients for us to cook together."
+                    : id === "relationship"
+                      ? "I make room for Mara beside me on the bench."
+                      : "I clear a spot for Mara’s teacup on the bench."
                   : id === "long-history"
                     ? "Which tea did you prefer?"
                     : id === "rich-resident"
                       ? "How is the greenhouse repair going?"
-                      : id.startsWith("wish-")
-                        ? "Would you share your recipe?"
-                        : "How are you today?";
+                      : "How are you today?";
       const calls: {
         inputCharacters: number;
         inputBytes: number;
@@ -422,12 +382,22 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
             characterId,
             zoneId,
           }));
+          if (id === "movement-privacy") {
+            scene.doorwayContacts = [{ characterId: "bryn", playerZoneId: "common", characterZoneId: "workshop" }];
+            scene.activeIds.push("bryn");
+          }
           if (id === "greeting") scene.status = "opening";
           if (id === "long-history") seedConversation(world, scene);
         },
       });
       host.model.chatComplete = async (messages: any[]) => {
-        const content = JSON.stringify(response(id, messages)),
+        const answer = response(id, messages);
+        const content =
+            typeof answer === "string"
+              ? answer
+              : "segments" in answer && answer.segments && id !== "greeting" && !("keep" in answer)
+                ? answer.segments.map((line) => line.text).join("\n\n")
+                : JSON.stringify(answer),
           bytes = Buffer.byteLength(JSON.stringify(messages), "utf8");
         calls.push({
           inputCharacters: messages.reduce((sum, row) => sum + row.content.length, 0),
@@ -437,12 +407,14 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           outputCharacters: content.length,
         });
         assert(
-          messages.some((row) => row.content.includes("AUTHORED DESCRIPTION END " + actor)),
+          messages.some((row) =>
+            row.content.includes("AUTHORED DESCRIPTION END " + (id === "movement-privacy" ? "bryn" : actor)),
+          ),
           "Complete authored identity reaches the packaged writer",
         );
         if (id === "long-history")
           assert(
-            JSON.stringify(messages).includes("Mara prefers hot ginger tea."),
+            JSON.stringify(messages).includes("ginger tea"),
             "the useful retained answer survives a long conversation without resending every utterance",
           );
         if (id === "rich-resident") {
@@ -451,7 +423,8 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
             .filter((line: string) => line.startsWith('{"privateContinuity":'))
             .flatMap((line: string) => JSON.parse(line).privateContinuity);
           const desires = entries.filter((row: any) => row.current && row.class === "desire");
-          assert.equal(desires.length, 1, "a richly authored resident gets one standing initiative in an active Scene");
+          assert.equal(desires.length, 0, "private initiatives stay out of the shared ordinary transcript");
+          assert(!JSON.stringify(messages).includes("I want to share an afternoon discussing craft"));
           assert(bytes < 200000, "rich continuity is selected rather than serializing its entire history");
         }
         return { content, finishReason: "stop" };
@@ -467,9 +440,19 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
               : {
                   sessionId: "browser",
                   submissionId: randomUUID(),
-                  ...sceneChatDraft(message),
+                  ...(access
+                    ? {
+                        message,
+                        accessRequest: { actorId: actor, venueId: "mill", zoneId: "workshop", duration: "visit" },
+                      }
+                    : room
+                      ? { message, sceneAction: { kind: "room", operation: "change" } }
+                      : sceneChatDraft(
+                          id === "mixed-input" || id === "movement-privacy" ? message : '"' + message + '"',
+                        )),
                   mode: "chat",
-                  targetId: id === "movement-privacy" ? "bryn" : "",
+                  ...(id === "movement-privacy" && { sceneAction: { kind: "address", actorId: "bryn" } }),
+                  targetId: access ? actor : id === "movement-privacy" ? "bryn" : "",
                   expectedSceneRevision: host.scene().sceneRevision,
                 },
           accepted = await host.app.inject({ method: "POST", url, payload });
@@ -478,6 +461,14 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           200,
           id + ": " + accepted.body + " " + JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
         );
+        if (id === "invitation") {
+          const url = "/api/villages/rooms/" + host.scene().id + "/offers";
+          const { token } = (await host.app.inject({ method: "GET", url }))
+            .json()
+            .offers.find((o: { permission?: true }) => o.permission);
+          const confirmed = await host.app.inject({ method: "POST", url, payload: { token, act: "accept" } });
+          assert.equal(confirmed.statusCode, 200, confirmed.body);
+        }
         const world = fixtureVillageState(host.records.get("villages-village").data, host.records),
           scene = host.scene(),
           turn = scene.submissions.at(-1)!,
@@ -491,7 +482,11 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           );
         assert.equal(turn.acceptance.status, "applied", id + ": " + JSON.stringify(turn.acceptance.rejected));
         assert(episode);
-        assert.equal(turn.message, message, "the exact original is retained without classification");
+        assert.equal(
+          turn.message,
+          "message" in payload ? payload.message : message,
+          "the exact original is retained without classification",
+        );
         if (id === "mixed-input") {
           const input = scene.lines.find((line) => line.inputOf === turn.id)!;
           assert.equal(input.kind, "input");
@@ -549,7 +544,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           if (id === "invitation")
             assert(
               world.venues[0].access!.permissions.some(
-                (row) => row.sceneId === scene.id && row.visitorId === "player" && row.accompaniedBy === actor,
+                (row) => row.sceneId === scene.id && row.visitorId === "player" && !row.accompaniedBy,
               ),
             );
           else assert(!world.venues[0].access!.permissions.some((row) => row.visitorId === "player"));
@@ -558,8 +553,12 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           const across = scene.lines.find((line) => line.content === "I can hear you from here.")!;
           assert(across.heardBy.includes("player") && across.viaDoorway);
           assert(accepted.body.includes(across.content));
-          assert.equal(scene.accompanying!.find((row) => row.characterId === "bryn")!.zoneId, "common");
-          assert(scene.lines.find((line) => line.content === "Now we can talk here.")!.heardBy.includes("player"));
+          assert.equal(
+            scene.accompanying!.find((row) => row.characterId === "bryn")!.zoneId,
+            "workshop",
+            "A spoken request cannot move Bryn.",
+          );
+          assert.equal(episode.commandReceipts.length, 0);
         }
         if (id === "long-history") {
           assert.equal(scene.submissions.length, 202, "the long history consists of accepted native turns");

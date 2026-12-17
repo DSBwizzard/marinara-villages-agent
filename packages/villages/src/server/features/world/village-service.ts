@@ -1,6 +1,4 @@
-import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
-import { assertTodayAgendas, todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { foundingHistoryReady } from "../../domain/rules/starting-history.js";
+import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type {
   MemoryCorrectRequest,
@@ -137,19 +135,16 @@ export function createWorldCoordination({
     }
     if (options.advanceTime) {
       const request = options.advanceTime;
-      const departure = await readVillageAuthority({ memories: true });
-      const queued = await existingReturnActivities?.(
-        departure,
-        new Date(villageNow().getTime() + request.milliseconds),
-      );
-      const advance = (scene: import("../../domain/models/scene-model.js").VenueScene | null) =>
-        advanceVillageClock(request, (state, from, until) => {
-          if (
-            !foundingReadyForPlay(state) ||
-            (state.opening?.stage === "gathering" && !state.opening.gatheringSceneId && !foundingHistoryReady(state))
-          )
-            throw conflict("Finish Founding preparation before advancing time.");
-          assertTodayAgendas(state, from);
+      const initial = await readVillageAuthority({ memories: true });
+      const advance = async (scene: import("../../domain/models/scene-model.js").VenueScene | null) => {
+        // Settling the active Scene may record newly observed rooms. Capture departure after those writes.
+        const departure = scene ? await readVillageAuthority({ memories: true }) : initial;
+        const queued = await existingReturnActivities?.(
+          departure,
+          new Date(villageNow().getTime() + request.milliseconds),
+        );
+        return advanceVillageClock(request, (state, from, until) => {
+          if (!foundingActivityReady(state)) throw conflict("Finish Founding preparation before advancing time.");
           const captured = captureReturnContext(state, from);
           if (returnCaptureRevision(captured) !== returnCaptureRevision(captureReturnContext(departure, from)))
             throw conflict("The Village changed. Refresh before advancing time.");
@@ -165,9 +160,10 @@ export function createWorldCoordination({
           }
           if (until.getTime() - from.getTime() < 60 * 60_000) recordReturnVisibility(state, until);
         });
+      };
       const receipt =
-        departure.clock?.advanceReceipts?.find((entry) => entry.actionId === request.actionId) ??
-        (departure.clock?.lastAdvance?.actionId === request.actionId ? departure.clock.lastAdvance : undefined);
+        initial.clock?.advanceReceipts?.find((entry) => entry.actionId === request.actionId) ??
+        (initial.clock?.lastAdvance?.actionId === request.actionId ? initial.clock.lastAdvance : undefined);
       await (withClockReturn && !receipt ? withClockReturn(advance) : advance(null));
     }
     let recorded = await readVillageState();
@@ -205,11 +201,9 @@ export function createWorldCoordination({
 
     const current = await readVillageState();
     if (calendarReplay(current, now)) return buildVillageSnapshot(now);
-    const plansPending = todayAgendasPending(current, now);
-    if (!plansPending) await settleResidentAttendance?.(now);
+    await settleResidentAttendance?.(now);
     // Founding owns its optional requests; ordinary pulses must not retry them.
-    if (recorded.foundingPreparation && recorded.foundingPreparation.status !== "ready")
-      return buildVillageSnapshot(now);
+    if (!foundingReadyForPlay(current)) return buildVillageSnapshot(now);
     // Discover optional paid work only after deterministic advancement has committed.
     // Initial space preparation retains the founding generation path; begin it only after local advancement.
     outsideVenueOperation(() => {
@@ -219,10 +213,8 @@ export function createWorldCoordination({
     await reconcileWeeklyAgenda?.(ready, now, options.returning).catch((error) => {
       villagesLogger().warn("[villages] could not queue weekly Agendas: %s", String(error));
     });
-    if (!plansPending) {
-      if (!options.advanceTime) await reconcileNarrative?.(now);
-      await reconcileResidentPlanning?.(now);
-    }
+    if (!options.advanceTime) await reconcileNarrative?.(now);
+    await reconcileResidentPlanning?.(now);
     return buildVillageSnapshot(now);
   }
 

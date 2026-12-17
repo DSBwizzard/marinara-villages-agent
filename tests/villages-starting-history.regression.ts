@@ -35,7 +35,11 @@ import {
   continuityViews,
   protectContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity.js";
-import { startingHistoryReady } from "../packages/villages/src/server/domain/rules/starting-history.js";
+import {
+  startingHistoryReady,
+  historyReviewed,
+  foundingHistoryReady,
+} from "../packages/villages/src/server/domain/rules/starting-history.js";
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
@@ -124,7 +128,7 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
     maxOutputTokens: 8192,
     fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
     chatComplete: async (messages: { content: string }[], options: { reasoningEffort?: string }) => {
-      assert(!Object.hasOwn(options, "reasoningEffort"));
+      assert.equal(options.reasoningEffort, "none");
       calls++;
       await beforeModel?.();
       const packet: HistoryPacket = JSON.parse(messages[1].content);
@@ -549,6 +553,160 @@ await runCase("starting-history/later-arrivals", async () => {
   }
 });
 await runCase("starting-history/concurrent-arrivals", async () => {
+  const independent = await fixture();
+  try {
+    await independent.feature.prepare();
+    const old = await independent.cold();
+    const scope = villageWorldScope(old);
+    const roster = createResidentRoster({
+      readVillageState: independent.cold,
+      mutateVillageState: async (mutate) => {
+        await independent.repository.mutateAuthority(mutate, { memories: true });
+        return independent.cold();
+      },
+      queueStartingTies: independent.feature.queue,
+      queueVillagerAgenda: async () => {},
+      retireBackgroundResident: () => {},
+      findVillagerCard: async (id) =>
+        readVillagerCard({
+          id,
+          comment: "",
+          data: {
+            name: id,
+            description: id === "later" ? "My sibling is visitor." : "I like tea",
+            ...(id === "visitor" ? { scenario: "I often meet Mara.", backstory: "I have never met Mara." } : {}),
+          },
+        }),
+    });
+    const attempted: string[][] = [];
+    independent.model.chatComplete = async (messages: { content: string }[], options: { reasoningEffort?: string }) => {
+      const packet = JSON.parse(messages[1].content);
+      assert.equal(options.reasoningEffort, "none");
+      attempted.push(packet.pending);
+      if (attempted.length === 1) await roster.addVillager("resident");
+      if (attempted.length === 1 || attempted.length === 2)
+        return { content: "", finishReason: attempted.length === 1 ? "stop" : "length", usage: { totalTokens: 100 } };
+      if (attempted.length === 5 && packet.pending.includes("visitor"))
+        return {
+          content: JSON.stringify({
+            notes: [],
+            conflicts: [
+              {
+                actorIds: ["visitor", "mara"],
+                question: "Have they met?",
+                citations: packet.sources.slice(0, 2).map((s: { id: string }) => s.id),
+              },
+            ],
+          }),
+          finishReason: "stop",
+          usage: { totalTokens: 50 },
+        };
+      if (packet.pending.includes("later")) {
+        assert.ok(packet.actors.some((a: { id: string }) => a.id === "visitor"));
+        const id = packet.sources.find((s: { content: string }) => s.content === "My sibling is visitor.").id;
+        if (attempted.length === 3)
+          return {
+            content: JSON.stringify({
+              notes: [],
+              conflicts: [
+                {
+                  actorIds: ["later", "visitor"],
+                  question: "Are they siblings?",
+                  citations: [id, packet.sources.find((s: { content: string }) => s.content === "I like tea").id],
+                },
+              ],
+            }),
+            finishReason: "stop",
+            usage: { totalTokens: 45 },
+          };
+        return {
+          content: JSON.stringify({
+            notes: [
+              {
+                for: ["later", "visitor"],
+                about: ["later", "visitor"],
+                text: "They are siblings.",
+                class: "information",
+                citations: [id],
+              },
+            ],
+            conflicts: [],
+          }),
+          finishReason: "stop",
+          usage: { totalTokens: 50 },
+        };
+      }
+      return {
+        content: JSON.stringify({ notes: [], conflicts: [] }),
+        finishReason: "stop",
+        usage: { totalTokens: 50 },
+      };
+    };
+    await roster.setVisitor("visitor", scope, true);
+    await independent.service.settleBackgroundWork();
+    assert.equal(attempted.length, 2, "Failure wakes the next independently admitted arrival");
+    await roster.setVisitor("later", scope, true);
+    await independent.service.settleBackgroundWork();
+    await independent.feature.prepare();
+    assert.deepEqual(attempted, [["visitor"], ["resident"], ["later"]]);
+    const first = (await independent.cold()).startingHistory;
+    assert.equal(first.conflicts.length, 1);
+    const pendingJob = [...independent.storage.rows.values()].find(
+      (r) => r.kind === "background-work" && r.data.status === "failed",
+    )!;
+    await assert.rejects(
+      independent.service.retryBackgroundJob(
+        pendingJob.id,
+        pendingJob.data.attempt,
+        "retry-held",
+        pendingJob.data.instanceId,
+      ),
+      /review/,
+    );
+    assert.deepEqual((await independent.cold()).startingHistory.conflicts, first.conflicts);
+    await independent.feature.clarify({
+      sourceHash: first.sourceHash,
+      actorIds: first.conflicts[0].actorIds,
+      text: "They are siblings.",
+    });
+    await independent.service.settleBackgroundWork();
+    assert.deepEqual(attempted[3], ["later"], "Clarification cannot buy a previously failed arrival");
+    const partial = await independent.cold();
+    assert.equal(partial.continuity.records.length, old.continuity.records.length + 1);
+    assert.equal(startingHistoryReady(partial, new Set(["later", "mara"])), true);
+    assert.equal(startingHistoryReady(partial, new Set(["visitor"])), false);
+    assert.equal(startingHistoryReady(partial, new Set(["resident"])), false);
+    assert.deepEqual(partial.continuity.relationshipBaselines, old.continuity.relationshipBaselines);
+    const failed = [...independent.storage.rows.values()].filter(
+      (r) => r.kind === "background-work" && r.data.status === "failed",
+    );
+    assert.deepEqual(failed.map((r) => r.data.failure.cause).sort(), ["empty_output", "output_limit"]);
+    const retry = async (who: string) => {
+      const row = failed.find((r) => r.data.input.source.pending.includes(who))!;
+      await independent.service.retryBackgroundJob(row.id, row.data.attempt, "retry-" + who, row.data.instanceId);
+      await independent.service.settleBackgroundWork();
+    };
+    await retry("visitor");
+    const earlier = (await independent.cold()).startingHistory;
+    assert.equal(earlier.conflicts.length, 1);
+    await independent.feature.clarify({
+      sourceHash: earlier.sourceHash,
+      actorIds: earlier.conflicts[0].actorIds,
+      text: "They have never met.",
+    });
+    await independent.service.settleBackgroundWork();
+    assert.deepEqual(
+      attempted.slice(4),
+      [["visitor"], ["visitor"]],
+      "An earlier person's answer must not buy a later failed arrival.",
+    );
+    await retry("resident");
+    assert.deepEqual(attempted[6], ["resident"]);
+    assert.ok(startingHistoryReady(await independent.cold()));
+    assert.equal(attempted.length, 7);
+  } finally {
+    independent.close();
+  }
   const batches: string[][] = [];
   const f = await fixture((packet) => {
     batches.push(packet.pending);
@@ -882,11 +1040,15 @@ await runCase("starting-history/use-cited-history", async () => {
       }
       await f.feature.prepare();
       const job = f.job();
-      if (variant === "founding") {
+      if (["founding", "wrong-quote", "duplicate-card"].includes(variant)) {
         const state = await f.cold();
         assert.equal(job.data.status, "completed", job.data.error);
         assert(startingHistoryReady(state));
         assert.equal(state.continuity.records.length, 1);
+        if (variant !== "founding") {
+          assert.equal(state.startingHistory.cardPassages, undefined);
+          assert.equal(state.startingHistory.lorePassages, undefined);
+        }
         assert.equal(continuityViews(state.continuity, continuityActor(state, "leo")!, at, new Set()).length, 0);
         assert.equal(f.calls(), 1, "Founding keeps only cited knowledge on the first request");
         continue;
@@ -1093,6 +1255,7 @@ await runCase("starting-history/source-validation", async () => {
     await capped.repository.mutateAuthority(
       (state) => {
         state.foundingPreparation = { status: "pending", currentId: "", completedIds: [], error: "" };
+        state.founderIncarnations = state.villagers.map((person) => person.incarnation);
         state.opening = {
           version: 3,
           id: "opening",
@@ -1107,13 +1270,28 @@ await runCase("starting-history/source-validation", async () => {
     let charges = 0;
     capped.model.chatComplete = async (_messages: unknown, options: { reasoningEffort?: string }) => {
       charges++;
-      assert(!Object.hasOwn(options, "reasoningEffort"));
+      assert.equal(options.reasoningEffort, "none");
       return { content: "", finishReason: "max_tokens", usage: { totalTokens: 8192 } };
     };
     await capped.feature.prepare();
     const job = capped.job().data;
     assert.equal(job.status, "failed");
     assert.match(job.error, /before returning any starting history/);
+    assert.equal(job.failure.cause, "output_limit");
+    const partial = await capped.cold();
+    assert.ok(foundingHistoryReady(partial), "A failed history alone cannot hold the entire Village");
+    assert.ok(!startingHistoryReady(partial));
+    await capped.repository.mutateAuthority(
+      (state) => {
+        delete state.startingHistory.deferredFounders;
+      },
+      { memories: true },
+    );
+    await capped.service.recoverBackgroundWork();
+    assert.ok(foundingHistoryReady(await capped.cold()), "Restart completes the failed job handoff without dispatch");
+    assert.equal(charges, 1);
+    assert.ok(!historyReviewed(partial.startingHistory, partial.villagers[0]!));
+    assert.equal(partial.continuity.records.length, 0);
     await capped.feature.prepare();
     assert.equal(charges, 1);
     const response = {
@@ -1132,6 +1310,24 @@ await runCase("starting-history/source-validation", async () => {
         { ...step, key: "starting-ties:" + job.input.sourceHash },
       ]),
     );
+    capped.model.chatComplete = async (messages: { content: string }[], options: { reasoningEffort?: string }) => {
+      charges++;
+      assert.equal(options.reasoningEffort, "none");
+      assert.equal(JSON.parse(messages[1].content).readCards, undefined);
+      return {
+        content: JSON.stringify({ notes: [result().notes[1]], conflicts: [] }),
+        finishReason: "stop",
+        usage: { totalTokens: 42 },
+      };
+    };
+    await capped.service.retryBackgroundJob(capped.job().id, job.attempt, "retry-history", job.instanceId);
+    await capped.service.settleBackgroundWork();
+    const complete = await capped.cold();
+    assert.equal(charges, 2);
+    assert.ok(startingHistoryReady(complete), capped.job().data.error);
+    assert.equal(complete.startingHistory.deferredFounders, undefined);
+    assert.equal(complete.startingHistory.cardPassages, undefined);
+    assert.equal(complete.continuity.records.length, 1);
   } finally {
     capped.close();
   }
@@ -1176,9 +1372,16 @@ await runCase("starting-history/source-validation", async () => {
     try {
       await f.feature.prepare();
       const state = await f.cold();
+      assert.equal(f.calls(), 1);
+      if (["missing-index", "wrong-card", "invented-excerpt"].includes(invalid)) {
+        assert.equal(f.job().data.status, "completed");
+        assert.ok(startingHistoryReady(state));
+        assert.equal(state.startingHistory.cardPassages, undefined);
+        assert.equal(state.continuity.records.length, 2);
+        continue;
+      }
       assert(!startingHistoryReady(state));
       assert.equal(state.continuity.records.length, 0);
-      assert.equal(f.calls(), 1);
       assert.equal(f.job().data.status, "failed");
     } finally {
       f.close();
@@ -1417,7 +1620,10 @@ await runCase("starting-history/lore-admission", async () => {
   const incomplete = await fixture(() => ({ notes: [], conflicts: [], retainLore: [null] }), ["first", "second"]);
   try {
     await incomplete.feature.prepare();
-    assert(!startingHistoryReady(await incomplete.cold()));
+    assert(
+      startingHistoryReady(await incomplete.cold()),
+      "An optional index can be discarded without losing the history",
+    );
     assert.equal((await incomplete.cold()).startingHistory.lorePassages, undefined);
   } finally {
     incomplete.close();

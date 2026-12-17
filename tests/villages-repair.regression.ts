@@ -620,6 +620,8 @@ await runCase("repair/checkpoints", async () => {
   const f = await fixture();
   await f.repo.mutateAuthority((state) => {
     state.foundedAt = state.setupAt;
+    state.spontaneousEvents = true;
+    state.automaticZonePictures = true;
   });
   const cp = await f.api.createCheckpoint("Before change", "manual-save");
   assert.deepEqual(
@@ -631,6 +633,9 @@ await runCase("repair/checkpoints", async () => {
   await f.repo.mutateAuthority(
     (s) => {
       s.setting = "Later setting";
+      s.automaticZonePictures = false;
+      delete s.spontaneousEvents;
+      s.backgroundPace = "off";
       s.zonePictureBudget = { startedAt: "2026-10-29T12:00:00.000Z", used: 6 };
       s.zonePictureEpoch = 11;
       retainAuthoredNote(s, "later", "The player returned with a notebook.", ["player"], memoryTime(10));
@@ -674,6 +679,9 @@ await runCase("repair/checkpoints", async () => {
   assert.equal((await f.read()).setting, "Later setting");
   await f.api.apply(review.id, review.token);
   assert.equal((await f.read()).setting, "Original setting");
+  assert.equal((await f.read()).automaticZonePictures, false);
+  assert(!(await f.read()).spontaneousEvents);
+  assert.equal((await f.read()).backgroundPace, "off");
   assert.equal((await f.read()).zonePictureBudget?.used, 6, "Restore cannot rewind automatic image spending");
   assert.ok((await f.read()).zonePictureEpoch! > 11, "Restore fences in-flight artwork");
   assert.deepEqual((await f.read()).eventAttempts, spent);

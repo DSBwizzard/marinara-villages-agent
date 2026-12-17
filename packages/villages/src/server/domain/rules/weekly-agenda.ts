@@ -1,3 +1,4 @@
+import { foundingReadyForPlay } from "./founding-tasks.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
@@ -10,7 +11,6 @@ import { accessibleVenueRoute } from "./venue-path.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString } from "./village-clock.js";
-import { conflict } from "./errors.js";
 import { asRecord } from "./coerce.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
@@ -31,14 +31,12 @@ export function preparedAgendaThrough(agenda: VillageAgenda | null | undefined):
     .at(-1)!;
 }
 
-export function weeklyAgendaResidents(state: Pick<VillageState, "villagers" | "foundingPreparation">) {
-  if (state.foundingPreparation && state.foundingPreparation.status !== "ready") return [];
-  const started = state.villagers.some(({ agenda }) => agendaTracksDatedPlans(agenda));
-  if (!started) return [];
-  return state.villagers.filter(({ agenda }) => agenda?.calendarVersion === 1);
+export function weeklyAgendaResidents(state: VillageState) {
+  if (!foundingReadyForPlay(state)) return [];
+  return state.villagers.filter(({ agenda }) => agendaTracksDatedPlans(agenda));
 }
 
-export function agendaCoverage(state: Pick<VillageState, "villagers" | "foundingPreparation" | "timeZone">, now: Date) {
+export function agendaCoverage(state: VillageState, now: Date) {
   const today = agendaCalendar(state, now);
   const residents = weeklyAgendaResidents(state);
   const readyOn = (day: Date) => residents.filter(({ agenda }) => agendaReadyOn(agenda, agendaDateKey(day)));
@@ -50,10 +48,6 @@ export function agendaCoverage(state: Pick<VillageState, "villagers" | "founding
 export function todayAgendasPending(state: VillageState, now: Date): boolean {
   const { residents, ready } = agendaCoverage(state, now);
   return ready.length !== residents.length;
-}
-
-export function assertTodayAgendas(state: VillageState, now: Date) {
-  if (todayAgendasPending(state, now)) throw conflict("Wait for today’s Agendas to finish preparing.");
 }
 
 export function shiftAgendaDate(date: Date, days: number): Date {

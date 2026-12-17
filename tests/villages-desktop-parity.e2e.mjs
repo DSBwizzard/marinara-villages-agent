@@ -162,6 +162,7 @@ await withBrowser(browser, async () => {
       endedAt: "",
       status: "active",
       activeIds: residents.map((resident) => resident.characterId),
+      planningResidentIds: ["mara"],
       participants: residents.map(({ characterId, name }) => ({ characterId, name, doing: "spending time here" })),
       lines: [
         {
@@ -178,6 +179,14 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = fixtureSnapshot;
+      if (path.endsWith("/planning"))
+        return fulfill(route, {
+          json: {
+            today: "2026-12-08",
+            residents: [{ id: "mara", name: "Mara" }],
+            places: [{ id: "mill", name: "Mill", zones: [{ id: "common", name: "Common" }] }],
+          },
+        });
       if (path.endsWith("/places"))
         return fulfill(route, {
           json: placesPage(fixtureSnapshot, new URL(route.request().url()).searchParams.get("query") ?? ""),
@@ -225,17 +234,18 @@ await withBrowser(browser, async () => {
       } else if (path.endsWith("/rooms/turn")) {
         lastTurn = route.request().postDataJSON();
         const message = lastTurn.message;
+        const answer = "answer-" + lastTurn.submissionId;
         session = {
           ...session,
           submissions: [
             ...(session.submissions ?? []),
-            { mode: "chat", id: lastTurn.submissionId, replyLineIds: ["answer"] },
+            { mode: "chat", id: lastTurn.submissionId, replyLineIds: [answer] },
           ],
           lines: [
             ...session.lines,
-            { id: "player", role: "user", speakerId: "", name: "", content: message, at: now },
+            { id: "player-" + answer, role: "user", speakerId: "", name: "", content: message, at: now },
             {
-              id: "answer",
+              id: answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
@@ -244,24 +254,24 @@ await withBrowser(browser, async () => {
               at: now,
             },
             {
-              id: "aside",
+              id: "aside-" + answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
               kind: "side",
               content: "A small aside rides with the final reply.",
-              asideFor: "answer",
+              asideFor: answer,
               at: now,
             },
             {
-              id: "whisper",
+              id: "whisper-" + answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
               kind: "whisper",
               targetId: "player",
               content: "A quiet word stays visible too.",
-              asideFor: "answer",
+              asideFor: answer,
               at: now,
             },
           ],
@@ -497,7 +507,21 @@ await withBrowser(browser, async () => {
     await expect(menu.getByRole("menuitem", { name: "Conclude", exact: true })).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Retry Turn", exact: true })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Contact", exact: true })).toHaveCount(0);
-    await reading.focus();
+    await expect(menu.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
+    await actions.click();
+    const maraPortrait = page.getByRole("button", { name: "Mara actions" });
+    await maraPortrait.click();
+    await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+    const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
+    await expect(planning.getByLabel("Resident")).toHaveCount(0);
+    await expect(composer).toHaveText("My response.");
+    await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
+    await planning.getByLabel("Activity").fill("Compare maps");
+    await planning.getByLabel("From", { exact: true }).fill("11:00");
+    await planning.getByLabel("Until", { exact: true }).fill("10:30");
+    await planning.getByRole("button", { name: "Continue in Say" }).click();
+    await expect(planning.getByRole("alert")).toContainText("end time");
+    await planning.getByRole("button", { name: "Close Plan a time with Mara", exact: true }).click();
     await expect(menu).toHaveCount(0);
     await actions.click();
     await page.keyboard.press("Escape");
@@ -528,6 +552,9 @@ await withBrowser(browser, async () => {
     else assert.deepEqual(replyPositions, castPositions, "a new speaker does not rearrange the four cast slots");
     await expect(page.getByRole("button", { name: "Compose" })).toHaveCount(0);
     const noticeTrigger = page.getByRole("button", { name: "1 World change" });
+    await expect(noticeTrigger).toHaveCount(0);
+    for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Next paragraph" }).click();
+    await expect(reading).toContainText("Sixth reply.");
     if ((await noticeTrigger.getAttribute("aria-expanded")) === "false") await noticeTrigger.click();
     const memoryTrigger = page.getByRole("button", { name: "View memory: The village remembered this exchange." });
     await memoryTrigger.click();
@@ -536,8 +563,6 @@ await withBrowser(browser, async () => {
     );
     await page.getByRole("button", { name: "Close memory" }).click();
     await expect(memoryTrigger).toBeFocused();
-    for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Next paragraph" }).click();
-    await expect(reading).toContainText("Sixth reply.");
     await expect(composer).toBeVisible();
     await expect(page.getByRole("button", { name: /^Mode: /u })).toHaveCount(0);
     const asideBand = page.locator(".marinara-capability-villages-scene-asides");
@@ -569,6 +594,28 @@ await withBrowser(browser, async () => {
       await page.screenshot({
         path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, `villages-room-${width}x${height}.png`),
       });
+    }
+    if (width === 390 || width === 1440) {
+      await maraPortrait.click();
+      await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+      await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
+      await planning.getByLabel("Activity").fill("Walk by the mill");
+      await planning.getByLabel("From", { exact: true }).fill("14:00");
+      await planning.getByLabel("Until", { exact: true }).fill("14:30");
+      await planning.getByRole("button", { name: "Continue in Say" }).click();
+      await expect(planning).toHaveCount(0);
+      await composer.fill('"Could we walk by the mill?"');
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect.poll(() => lastTurn?.plan?.actorId).toBe("mara");
+      assert.equal(lastTurn.message, '"Could we walk by the mill?"');
+      assert.equal(lastTurn.plan.activity, "Walk by the mill");
+      assert.equal(lastTurn.plan.time.startMinute, 840);
+      await expect(reading).toContainText("First reply.");
+      while (
+        (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+      )
+        await page.getByRole("button", { name: "Next paragraph" }).click();
     }
     const finalLine = width === 390 ? "" : "Goodbye.";
     await composer.fill(finalLine);

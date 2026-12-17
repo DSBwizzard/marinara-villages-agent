@@ -75,7 +75,14 @@ export function ResidentsScreen({
       const connections: string[] = [];
       const home = (venue.residentIds ?? [venue.occupancy.residentCharacterId]).includes(personProfile.actorId);
       const work = venue.workerIds?.includes(personProfile.actorId) ?? false;
-      const publicConnections = [...(home ? ["Home"] : []), ...(work ? ["Work"] : [])];
+      const assignment = venue.destinations?.[personProfile.actorId];
+      const room = (id?: string) => venue.zones?.find((zone) => zone.id === id)?.name;
+      const sleepAt = room(assignment?.sleep);
+      const workAt = room(assignment?.work);
+      const publicConnections = [
+        ...(home ? [sleepAt ? "Sleeps in " + sleepAt : "Home"] : []),
+        ...(work ? [workAt ? "Works in " + workAt : "Work"] : []),
+      ];
       connections.push(...publicConnections);
       const controlled = venue.zones?.some(
         (zone) => zone.ownerId === personProfile.actorId || zone.controllerIds?.includes(personProfile.actorId),
@@ -90,9 +97,7 @@ export function ResidentsScreen({
         publicConnections,
       };
     });
-    const wishInspection = (
-      <VillagerWishJournal request={request} characterId={personProfile.actorId} prefix={ELEMENT_TAG} inspect />
-    );
+    const wishInspection = <VillagerWishJournal request={request} characterId={personProfile.actorId} inspect />;
     const agendaStatus = selectedAgendas[0]?.agenda;
     const agendaJob = snapshot?.backgroundWork?.find(
       ({ kind, subjectId }) => kind === "agenda" && subjectId === personProfile.actorId,

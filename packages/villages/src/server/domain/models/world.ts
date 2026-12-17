@@ -97,7 +97,6 @@ export type VisitorTrip = {
 
 export type VillageVillager = VillageCardCharacter & {
   /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
-  homeKnowledgeRevision?: string;
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
   agendaGeneration?: string;
   /**
@@ -319,7 +318,6 @@ export type VillageVenue = {
   access?: import("../../../shared/helpers/venue-access.js").VenueAccessState;
   accessView?: import("../../../shared/helpers/venue-access.js").VenueAccessView;
   destinations?: Record<string, { home?: string; sleep?: string; work?: string }>;
-  knownSleepDestinations?: Record<string, string>;
   /** Explicit layouts never synthesize absent interiors. */
   layoutVersion?: 1;
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
@@ -503,6 +501,8 @@ export type VillageState = {
     batch?: ReturnCatchupBatch;
     history?: ReturnCatchupBatch[];
   };
+  /** A returning card is a new arrival, even when it used to be a founder. */
+  founderIncarnations?: string[];
   opening?: import("../rules/opening-gathering.js").OpeningRecord;
   dismissedNoticeIds: string[];
   backgroundReceipts: Record<string, string>;
@@ -566,6 +566,7 @@ export type VillageState = {
     tasks?: import("../../../shared/contracts/founding-tasks.js").FoundingResidentTasks;
     retryActions?: string[];
     selectedTasks?: string[];
+    retryingOptionalRoutines?: true;
     currentTask?: "routine" | "wish";
     currentId: string;
     error: string;
@@ -601,7 +602,6 @@ export type VillageState = {
   planningUsage: { dateKey: string; count: number };
   processedActionIds: string[];
   /** Versioned evidence-backed task records; empty for villages that have not adopted the Progress Engine. */
-  wishFollowing?: Record<string, boolean>;
   villagers: VillageVillager[];
   /** Writing styles retained when residents leave, keyed by character ID. */
   formerLetterFonts?: Record<string, string>;
@@ -902,6 +902,7 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   foundingPreparation:
     | (NonNullable<VillageState["foundingPreparation"]> & {
         canPlay: boolean;
+        basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
         startingHistoryReady: boolean;
         historyConflict?: true;
         startingLoreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;

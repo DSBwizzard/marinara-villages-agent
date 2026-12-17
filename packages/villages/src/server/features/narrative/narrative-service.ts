@@ -1,4 +1,4 @@
-import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
+import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import type { VillageState, ResidentPlanningOpportunity, ReturnCatchupCapture } from "../../domain/models/world.js";
 import type { Handler } from "../../domain/models/background-model.js";
 import type { NarrativeAdmission } from "../../domain/models/narrative-model.js";
@@ -133,15 +133,14 @@ export function createNarrative(ports: Ports) {
   }
   async function reconcileAt(now: Date): Promise<void> {
     let state = await ports.read();
-    if (!state.setupAt || !foundingReadyForPlay(state)) return;
+    if (!state.setupAt || !foundingActivityReady(state)) return;
     if (!state.narrative) {
       await ports.mutate((world) => {
         ensureNarrative(world, now.toISOString());
       });
       state = await ports.read();
     }
-    if (state.opening?.stage === "gathering" || !eventAttemptAvailable(state, activityDate(state, now), now.getTime()))
-      return;
+    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime())) return;
     let social: VillageState | null = null;
     try {
       social = await ports.socialSnapshot();

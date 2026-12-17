@@ -390,10 +390,11 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         const marker = (await readVillageSnapshot()).foundingPreparation;
         const kind = job.kind === "wish" ? "wish" : "routine";
         if (
-          marker?.status !== "ready" &&
-          Object.values(marker?.tasks ?? {}).some(
-            (tasks) => tasks[kind]?.jobId === job.id && tasks[kind]?.status !== "completed",
-          )
+          job.foundingTask ||
+          (marker?.status !== "ready" &&
+            Object.values(marker?.tasks ?? {}).some(
+              (tasks) => tasks[kind]?.jobId === job.id && tasks[kind]?.status !== "completed",
+            ))
         )
           throw badRequest(`Retry the ${kind === "wish" ? "Initial Wish" : "Agenda"} in Founding preparation.`);
       }

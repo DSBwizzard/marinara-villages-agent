@@ -28,8 +28,6 @@ export function returnCatchupOpportunities(
     end = until.getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < HOUR)
     return { opportunities: [], reason: "The absence was shorter than one hour." };
-  if (captured.opening?.stage === "gathering")
-    return { opportunities: [], reason: "Automatic activity begins after the opening gathering." };
   const cap = Math.max(0, Math.min(6, Math.floor(limit)));
   if (!cap) return { opportunities: [], reason: "No resident activity allowance remains." };
   const zone = captured.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -43,7 +41,7 @@ export function returnCatchupOpportunities(
     const joined = Date.parse(resident.addedAt),
       card = Date.parse(resident.cardSnapshot.capturedAt);
     const eligible = Number.isFinite(joined) && joined <= start && Number.isFinite(card) && card <= start;
-    if (!eligible) omissions.add("Some residents lacked departure-time identity or were held by the opening.");
+    if (!eligible) omissions.add("Some residents lacked departure-time identity.");
     return eligible;
   });
   const day = new ZonedDate(windowStart, zone);

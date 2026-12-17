@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { SceneHistoryPage } from "../../../shared/contracts/scene-history.js";
+import type { VillagesMarkdownNode } from "../../shared/villages-inline-markdown.js";
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { isSceneAside, speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { request } from "../../shared/api.js";
@@ -11,7 +12,7 @@ import { SceneActionIcon } from "./SceneActionIcon.js";
 import { SceneFace } from "./SceneFace.js";
 import { ReaderBook } from "../../shared/DialogueReader.js";
 import type { Portrait, PortraitMap } from "../../shared/types.js";
-import { sceneLineParser, sceneNarrationNodes } from "./scene-dialogue.js";
+import { sceneLineParser, sceneNarrationNodes, withoutMariEcho } from "./scene-dialogue.js";
 
 type MessageStyle = {
   playerName: string;
@@ -28,7 +29,8 @@ export function SceneMessage({
   playerPortrait,
   nameStyle,
   speechStyle,
-}: MessageStyle & { line: RoomLine }) {
+  shown,
+}: MessageStyle & { line: RoomLine; shown?: VillagesMarkdownNode[] }) {
   const narration = line.role !== "user" && (line.kind === "narration" || line.speakerId === "__venue_scene__");
   const name = line.role === "user" ? playerName : narration ? "Narration" : line.name || "Resident";
   const key = `message-${line.id ?? "line"}-`;
@@ -65,7 +67,7 @@ export function SceneMessage({
               Nearby
             </span>
           ) : speechDelivery(line) === "whisper" ? (
-            " · whisper"
+            " 🔒"
           ) : speechDelivery(line) === "shout" ? (
             " · shout"
           ) : (
@@ -76,8 +78,8 @@ export function SceneMessage({
           className={`${ELEMENT_TAG}-chat-vn-text`}
           style={narration || line.role === "user" ? undefined : speechStyle(line.speakerId)}
         >
-          {drawVillagesNodes(sceneLineParser(line)(line.content), key)}
-          {line.correction && (
+          {drawVillagesNodes(shown ?? sceneLineParser(line)(line.content), key)}
+          {!shown && line.correction && (
             <p>
               <strong>Correction</strong> {line.correction}
             </p>
@@ -98,7 +100,11 @@ export function SceneHistory({
   speechStyle,
   onClose,
   currentVisitId,
+  historyVersion,
+  limit,
 }: {
+  historyVersion?: string;
+  limit?: ReadonlyMap<string, VillagesMarkdownNode[]>;
   sceneId: string;
   scope: string;
   playerName: string;
@@ -152,12 +158,13 @@ export function SceneHistory({
   useEffect(() => {
     const currentLane = lane.current;
     setPage(null);
-    void load();
+    // A concurrent Send can finish before the first history page reaches this reader.
+    void load(undefined, historyVersion);
     return () => {
       currentLane.generation++;
       currentLane.pending?.abort();
     };
-  }, [load]);
+  }, [load, historyVersion]);
   const current = page?.scope === scope && page.sceneId === sceneId ? page : null;
   useLayoutEffect(() => {
     if (!current || !scrollRef.current) return;
@@ -166,7 +173,7 @@ export function SceneHistory({
   const visits = current?.visits?.length
     ? current.visits
     : [{ id: sceneId, name: "Scene", at: "", lineIds: current?.lines.map((line) => line.id ?? "") ?? [] }];
-  const lines = new Map(current?.lines.map((line) => [line.id, line]));
+  const lines = new Map(withoutMariEcho(current?.lines ?? []).map((line) => [line.id, line]));
   return (
     <div className={ELEMENT_TAG + "-scene-history"} aria-busy={busy}>
       <nav className={ELEMENT_TAG + "-scene-history-pages"} aria-label="Scene history pages">
@@ -247,15 +254,17 @@ export function SceneHistory({
             </header>
             {visit.lineIds.map((id) => {
               const line = lines.get(id);
-              return line ? (
+              const shown = limit?.get(id);
+              return line && shown?.length !== 0 ? (
                 line.presenceChange || line.id?.startsWith("arrival-") ? (
                   <p key={id} className={`${ELEMENT_TAG}-scene-history-event`}>
-                    {drawVillagesNodes(sceneNarrationNodes(line.content), `event-${id}-`)}
+                    {drawVillagesNodes(shown ?? sceneNarrationNodes(line.content), `event-${id}-`)}
                   </p>
                 ) : (
                   <SceneMessage
                     key={id}
                     line={line}
+                    shown={shown}
                     playerName={playerName}
                     playerPortrait={playerPortrait}
                     portraits={portraits}

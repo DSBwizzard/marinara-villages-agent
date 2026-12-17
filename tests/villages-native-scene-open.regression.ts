@@ -29,9 +29,7 @@ for (const scenario of [
       state.timeZone = "UTC";
       for (const resident of state.villagers) resident.agenda!.personalizationPending = false;
       const opensAtEntrance = scenario.startsWith("entrance-");
-      const event =
-        scenario === "entrance-place" ? "place" : opensAtEntrance || scenario.endsWith("-event") ? "local" : "quiet";
-      const spontaneousVisit = event !== "quiet" || scenario === "quiet-roll";
+      const spontaneousVisit = opensAtEntrance || scenario.endsWith("-event") || scenario === "quiet-roll";
       if (spontaneousVisit) state.spontaneousEvents = true;
       if (scenario !== "unprepared")
         state.startingHistory.reviewed = Object.fromEntries(
@@ -113,13 +111,8 @@ for (const scenario of [
       }
       let selected = "",
         moveId = "stay-at-entrance",
-        rolls = 0,
         modelCalls = 0;
       const service = createSceneCommands({
-        rollVisitEvent: () => {
-          rolls++;
-          return event;
-        },
         activationScope: () => undefined,
         sceneWork: () => ({
           serializeNavigation: (work: () => unknown) => work(),
@@ -162,7 +155,7 @@ for (const scenario of [
         const scene = await service.enterVenue("cafe", fromEntrance ? "exterior" : "common");
         assert.equal(scene.version, 5);
         assert.equal(scene.id, selected);
-        assert.equal(scene.status, scenario === "returning-npc" || opensAtEntrance ? "opening" : "active");
+        assert.equal(scene.status, scenario === "entrance-resident" ? "opening" : "active");
         const cold = await storage.repository.readSession(scene.id);
         assert.equal(cold.villageSeed, state.seed);
         assert.equal(cold.zoneId, fromEntrance ? "exterior" : "common");
@@ -174,35 +167,28 @@ for (const scenario of [
         }
         if (scenario === "returning-npc") {
           assert.deepEqual(cold.activeIds, []);
-          assert.deepEqual(cold.participants, [], "association permits an opening but supplies no attendance");
+          assert.deepEqual(cold.participants, [], "an association supplies neither attendance nor an opening");
         } else if (!fromEntrance) {
           assert(cold.participants.some((row) => row.characterId === "a"));
         }
-        if (opensAtEntrance) {
+        if (scenario === "entrance-resident") {
           assert.deepEqual(cold.activeIds, scenario === "entrance-resident" ? ["a"] : []);
           assert.equal(cold.visitEvent, "place");
           assert.equal(publicSceneAuthority(cold).visitEventOpening, true);
         } else if (spontaneousVisit) {
           assert.deepEqual(cold.activeIds, []);
-          assert.equal(cold.visitEvent, event === "local" ? "waiting" : undefined);
+          assert.equal(cold.visitEvent, "waiting");
           assert.equal(publicSceneAuthority(cold).visitEventOpening, undefined);
           const stayed = await service.moveVenueZone(scene.id, "exterior", cold.sceneRevision);
           assert.equal(stayed.status, "active");
           assert.equal(stayed.visitEvent, cold.visitEvent, "A same-Zone request does not consume the event");
           moveId = "move-to-common";
           const moved = await service.moveVenueZone(scene.id, "common", stayed.sceneRevision);
-          assert.equal(moved.status, event === "local" ? "opening" : "active");
-          assert.equal(publicSceneAuthority(moved).visitEventOpening, event === "local" ? true : undefined);
+          assert.equal(moved.status, scenario === "empty-event" ? "active" : "opening");
+          assert.equal(publicSceneAuthority(moved).visitEventOpening, scenario === "empty-event" ? undefined : true);
           assert.equal(moved.activeIds.includes("a"), scenario !== "empty-event");
           if (scenario === "empty-event") assert.deepEqual(moved.activeIds, []);
         }
-        if (spontaneousVisit) {
-          assert.equal(rolls, 1);
-          const second = await service.enterVenue("cafe", "common");
-          assert.equal(second.status, "active");
-          assert.equal(second.visitEvent, undefined);
-          assert.equal(rolls, 1, "returning during the cooldown must not roll again, even after a miss");
-        } else assert.equal(rolls, 0);
       }
       assert.equal(modelCalls, 0);
     } finally {

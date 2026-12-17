@@ -86,6 +86,30 @@ function latestRelationshipVersions(collection: ContinuityCollection, field: "re
   return latest;
 }
 
+// A correction can change warmth without spending any of the day's loss allowance.
+// Include hidden versions in the arithmetic, never as sources for a memory.
+export function relationshipLosses(collection: ContinuityCollection) {
+  const owners = new Map(collection.records.map((record) => [record.id, record.owner]));
+  const losses = new Set<string>();
+  const totals = new Map<string, number>();
+  const entries = collection.versions.flatMap((v) => {
+    const owner = owners.get(v.rootId);
+    return owner && v.about[0] && v.relationshipDay && v.relationshipScore !== undefined
+      ? [{ id: v.id, revision: v.createdRevision, day: v.relationshipDay, pair: relationshipKey(owner, v.about[0]) }]
+      : [];
+  });
+  for (const [pair, baseline] of Object.entries(collection.relationshipBaselines ?? {}))
+    if (baseline.relationshipDay)
+      entries.push({ id: "", revision: baseline.createdRevision, day: baseline.relationshipDay, pair });
+  for (const { id, day, pair } of entries.sort((a, b) => a.revision - b.revision)) {
+    const key = pair + day.date;
+    const total = day.lost + day.breach;
+    if (id && total > (totals.get(key) ?? 0)) losses.add(id);
+    totals.set(key, total);
+  }
+  return losses;
+}
+
 export const latestRelationshipScores = (collection: ContinuityCollection) =>
   latestRelationshipVersions(collection, "relationshipScore");
 export const latestRomanticInterests = (collection: ContinuityCollection) =>
@@ -143,11 +167,25 @@ export function continuityProtectionFingerprint(
     ),
   );
 }
-export function continuityConstraints(collection: ContinuityCollection, holders: ContinuityHolder[]) {
+export function continuityConstraints(collection: ContinuityCollection, holders: ContinuityHolder[], scene = false) {
   return collection.records.flatMap((record) =>
     holders.flatMap((holder) => {
       const protection = record.protection[continuityHolderKey(holder)];
       if (!protection) return [];
+      // Reply substitutions have exact blocked source units. They stay in the protection
+      // fingerprint and provenance checks, but require no GM screening of unrelated Scene writes.
+      if (
+        scene &&
+        holder.kind === "actor" &&
+        protection.repair &&
+        protection.sourceUnits[0]?.startsWith('["episode-') &&
+        /^scene-reply-correction-[0-9a-f]{32}$/u.test(protection.operationId)
+      ) {
+        const [episode] = JSON.parse(protection.sourceUnits[0]);
+        const original =
+          "scene-reply-correction-" + memoryHash([episode, "reply", holder.id, holder.incarnation]).slice(0, 32);
+        if (collection.receipts[original]?.roots[0] === record.id) return [];
+      }
       return [
         {
           id: record.id,
@@ -262,7 +300,19 @@ export const UNWITNESSED_ROMANTIC_INTERACTION = "romantic interest needs the own
 export function isRelationshipEvent(source: ContinuityEvidence) {
   return ["speech", "written", "observation", "native"].includes(source.kind);
 }
+export function sceneAppointmentOffer(source: ContinuityEvidence) {
+  return (
+    source.kind === "native" &&
+    !!source.actorId &&
+    source.actorId !== "player" &&
+    source.act === "offer" &&
+    !!source.committedReceiptId?.startsWith("scene-appointment-offer-") &&
+    source.unitId === "native:" + source.committedReceiptId
+  );
+}
 function heardWords(source: ContinuityEvidence, actorId: string) {
+  if (sceneAppointmentOffer(source))
+    return source.perceptions.some((row) => row.actorId === actorId && row.channel === "private");
   return (
     (source.kind === "speech" || source.kind === "written" || playerOfferDecision(source)) &&
     (source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId && row.channel === "words"))
@@ -296,7 +346,7 @@ export function continuityOfferSource(
     .flatMap((row) => row.sources);
   if (heardWords(source, holder.id) && known.some((row) => memoryHash(row) === memoryHash(source))) return source;
   if (
-    playerOfferDecision(source) &&
+    (playerOfferDecision(source) || sceneAppointmentOffer(source)) &&
     heardWords(source, holder.id) &&
     known.some((row) => row.id === source.id && row.fingerprint === source.fingerprint && heardWords(row, holder.id))
   )
@@ -446,6 +496,7 @@ function contribution(
     (source) =>
       (source.kind === "speech" ||
         playerOfferDecision(source) ||
+        sceneAppointmentOffer(source) ||
         (source.kind === "written" && source.committedReceiptId?.startsWith("mail-written-"))) &&
       source.actorId === actorId &&
       source.act === act &&

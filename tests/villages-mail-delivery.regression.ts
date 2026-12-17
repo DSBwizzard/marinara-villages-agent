@@ -158,6 +158,73 @@ await runCase("mail-delivery/recovery-time", () => {
 });
 
 await runCase("mail-delivery/frozen-reading", () => {
+  for (const order of ["before", "independent", "dependent"]) {
+    const other = fixture();
+    const independent = captureContinuityContext(other.state, ["player", "mara"], "notebook", at);
+    const deliver = (id: string) =>
+      acceptResidentLetter(
+        other.state,
+        order === "independent" && id === "notebook"
+          ? independent
+          : captureContinuityContext(other.state, ["player", "mara"], id, at),
+        { id, at, from: other.mara, to: other.player },
+        id,
+        id,
+        {
+          keep:
+            id === "source"
+              ? [
+                  {
+                    id: "wish",
+                    for: ["mara"],
+                    class: "desire",
+                    owner: "mara",
+                    text: "Visit the fair.",
+                    source: ["letter"],
+                  },
+                ]
+              : [],
+          requires: [],
+        },
+        memoryHash(id),
+        at,
+      );
+    if (order === "before") deliver("notebook");
+    deliver("source");
+    if (order !== "before") deliver("notebook");
+    const root = other.state.continuity.records[0],
+      holder = continuityHolderKey(other.mara);
+    other.state.continuity = protectContinuity(
+      other.state.continuity,
+      { id: root.id, recordRevision: root.revision, heads: { [holder]: root.heads[holder].revision } },
+      [other.mara],
+      "correct",
+      at,
+      { forget: true },
+    );
+    other.cold();
+    readDeliveredLetter(other.state, "notebook", later);
+    const source = other.state.mailbox.messages.source;
+    assert.throws(
+      () =>
+        acceptMailContinuity(
+          other.state,
+          {
+            ...source.reading!,
+            mail: { id: source.id, at, from: source.from, to: source.to },
+            text: source.text,
+            requestId: source.requestId,
+            phase: "read",
+          },
+          later,
+        ),
+      /protection changed/,
+    );
+    readDeliveredLetter(other.state, "source", later);
+    other.cold();
+    assert.equal(other.state.mailbox.messages.notebook.readAt, order === "dependent" ? undefined : later, order);
+    assert.equal(other.state.mailbox.messages.source.withheld, "protection-changed");
+  }
   const f = fixture();
   acceptMailExchange(f.state, f.exchange, at);
   const reply = f.state.mailbox.messages[f.exchange.incoming.id + ":reply"];
