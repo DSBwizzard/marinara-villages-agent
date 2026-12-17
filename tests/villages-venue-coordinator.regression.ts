@@ -1,48 +1,53 @@
-import { readPrivateDiagnostics } from "../packages/villages/src/server/adapters/observability/private-diagnostics.js";
+import assert from "node:assert/strict";
+import { readNarrationSubmission } from "../packages/villages/src/server/domain/decoding/narration-submission.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
+import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import {
-  villageFixtureDocuments,
-  fixtureSceneState,
-  authorSceneFixture,
-  editFixtureScene,
-} from "./helpers/village-storage.fixture.js";
-import { createSemanticService } from "../packages/villages/src/server/features/generation/semantic-service.js";
-import {
-  venueSavedCheckpoint,
-  venueDebugContext,
-  venueExplicitRetry,
-} from "../packages/villages/src/server/adapters/operations/operation-context.js";
-import { createModelCompletions } from "../packages/villages/src/server/features/generation/completion-service.js";
-import { bindWishProposals } from "../packages/villages/src/server/domain/rules/wish-progress-rules.js";
-import { createSceneCommands } from "../packages/villages/src/server/features/scenes/command-service.js";
-import { createSceneWork } from "../packages/villages/src/server/features/scenes/scene-work-service.js";
-import { readSession, changeSession } from "../packages/villages/src/server/adapters/storage/scene-store.js";
-import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
-import { readScenePublicHistoryHead } from "../packages/villages/src/server/adapters/storage/scene-public-history.js";
-import { validateSceneHistory } from "../packages/villages/src/server/adapters/storage/scene-history.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { quietContactReply } from "../packages/villages/src/server/domain/rules/scene-reply.js";
-import {
-  venueOperationSignal,
-  venueOperationInput,
-  venueRequestMetrics,
-} from "../packages/villages/src/server/adapters/operations/operation-context.js";
+  narrationContinuityContext,
+  fittedNarrationReadset,
+} from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { mock } from "node:test";
 import { withProviderDeadline } from "../packages/villages/src/server/adapters/models/provider-deadline.js";
-import assert from "node:assert/strict";
+import { readPrivateDiagnostics } from "../packages/villages/src/server/adapters/observability/private-diagnostics.js";
+import {
+  venueOperationSignal,
+  venueRequestMetrics,
+} from "../packages/villages/src/server/adapters/operations/operation-context.js";
+import { validateSceneHistory } from "../packages/villages/src/server/adapters/storage/scene-history.js";
+import { createOperationEvidence } from "../packages/villages/src/server/adapters/storage/operation-evidence.js";
+import { readScenePublicHistoryHead } from "../packages/villages/src/server/adapters/storage/scene-public-history.js";
+import { changeSession, readSession } from "../packages/villages/src/server/adapters/storage/scene-store.js";
+import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
+import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { safeFailureMessage } from "../packages/villages/src/server/domain/rules/errors.js";
+import { createModelCompletions } from "../packages/villages/src/server/features/generation/completion-service.js";
+import type { LocationImageService } from "../packages/villages/src/server/features/media/location-image-service.js";
+import { configureLocationImages } from "../packages/villages/src/server/features/media/location-image.js";
+import { createSceneCommands } from "../packages/villages/src/server/features/scenes/command-service.js";
+import { createSceneProgress } from "../packages/villages/src/server/features/scenes/progress-service.js";
+import { createSceneWork } from "../packages/villages/src/server/features/scenes/scene-work-service.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
+import {
+  authorSceneFixture,
+  editFixtureScene,
+  fixtureSceneState,
+  villageFixtureDocuments,
+} from "./helpers/village-storage.fixture.js";
 
+import { assertVenueOwnership } from "../packages/villages/src/server/adapters/operations/operation-context.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import {
+  cancelVenueOperation,
   coordinateVenue,
   coordinatedCompletion,
-  venueCheckpoint,
-  rejectVenueCompletion,
-  cancelVenueOperation,
-  recoverVenueOperations,
   readVenueOperation,
+  recoverVenueOperations,
+  returnSceneDraft,
+  rejectVenueCompletion,
   stopVenueCoordinator,
+  venueCheckpoint,
 } from "../packages/villages/src/server/jobs/venue-coordinator.js";
-import { assertVenueOwnership } from "../packages/villages/src/server/adapters/operations/operation-context.js";
 
 const records = new Map<string, any>();
 const documents = {
@@ -80,7 +85,8 @@ function seed(id: string) {
     description: "",
     revision: 1,
     data: {
-      version: 3,
+      version: 5,
+      villageSeed: "coordinator-world",
       id,
       status: "active",
       sceneRevision: 0,
@@ -88,6 +94,53 @@ function seed(id: string) {
       lines: [],
       submissions: [],
     },
+  });
+}
+function appliedTurn(id: string, message = "") {
+  const at = new Date().toISOString();
+  return readNarrationSubmission({
+    id,
+    message,
+    mode: "chat",
+    targetId: "",
+    requestFingerprint: memoryHash(["chat", "", null, message]),
+    at,
+    acceptance: { status: "applied", rejected: [] },
+    episodeId: "fixture-episode-" + id,
+    progressProcessedAt: at,
+  });
+}
+function heldTurn(id: string, scene: ReturnType<typeof coerceSession>) {
+  const at = scene.startedAt || new Date().toISOString(),
+    message = "Captured input",
+    world = Object.assign(defaultVillageState(), { seed: scene.villageSeed, setupAt: at, foundedAt: at }),
+    venue = venueFixture({ id: scene.placeId || "fixture-place", name: "Hall", description: "A quiet hall." });
+  world.venues = [venue];
+  const framed = zoneEventScene(
+      {
+        ...scene,
+        placeId: venue.id,
+        zoneId: "exterior",
+        sceneAttendance: { capturedAt: at, layout: captureSceneLayout(venue), occupants: [] },
+      },
+      venue,
+    ),
+    context = narrationContinuityContext(world, framed, venue, id, message, at),
+    readset = fittedNarrationReadset(
+      world,
+      context,
+      context.parts.map((part) => part.block.evidenceId!),
+    ),
+    raw = { segments: [{ id: "reply", kind: "narration", text: "The hall is quiet." }] };
+  return readNarrationSubmission({
+    id,
+    message,
+    mode: "chat",
+    targetId: "",
+    requestFingerprint: memoryHash(["chat", "", null, message]),
+    at,
+    acceptance: { status: "held", rejected: [{ id: "review", reason: "Preserved hold" }] },
+    narration: { raw, readset, responseDigest: memoryHash(raw) },
   });
 }
 function deferred<T>() {
@@ -103,6 +156,27 @@ const paid = (answer = "answer") =>
 
 async function main() {
   try {
+    seed("orphaned-status");
+    await assert.rejects(
+      coordinateVenue("orphaned-status", "first", "turn", {}, 0, undefined, async () => {
+        const original = documents.update;
+        const outage = mock.method(documents, "update", async (input) => {
+          if (input.id === row("orphaned-status").id) throw new Error("Storage unavailable");
+          return original(input);
+        });
+        setImmediate(() => outage.mock.restore());
+        throw new Error("Provider failed");
+      }),
+      /Provider failed/,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(row("orphaned-status").data.operation.status, "running");
+    const orphan = await readVenueOperation("orphaned-status", "first");
+    assert.equal(orphan?.status, "interrupted");
+    assert.equal(calls, 0, "reconciling an orphaned status buys no work");
+    await coordinateVenue("orphaned-status", "first", "turn", {}, 0, orphan?.attemptId, async () => {});
+    assert.equal((await readVenueOperation("orphaned-status"))?.status, "complete");
+
     seed("mismatched-owner");
     row("mismatched-owner").data.id = "another-scene";
     await assert.rejects(readVenueOperation("mismatched-owner"), /identity/);
@@ -138,7 +212,7 @@ async function main() {
       "history-policy",
       "private-policy",
       "turn",
-      { interactionScopeVersion: 6 },
+      { message: "Exact input", mode: "chat", targetId: "" },
       0,
       undefined,
       async () => {
@@ -149,8 +223,7 @@ async function main() {
           native.transcript,
           native.submissionHistory,
         );
-        assert.equal(head.privateHearing, true, "Scope6 privacy publishes before operation work");
-        assert.notEqual(head.publicVersion, publicBefore.publicVersion);
+        assert.equal(head.publicVersion, publicBefore.publicVersion);
         assert.deepEqual(
           native.operation.snapshot.publicHistory,
           publicBefore,
@@ -172,13 +245,7 @@ async function main() {
           "Ordinary status/checkpoint writes never load transcript bodies",
         );
         await changeSession("history-policy", (scene) => {
-          scene.submissions.push({
-            id: "private-policy",
-            mode: "chat",
-            targetId: "",
-            message: "Exact input",
-            at: new Date().toISOString(),
-          });
+          scene.submissions.push(appliedTurn("private-policy", "Exact input"));
         });
         beforeTiming = structuredClone(row("history-policy").data);
       },
@@ -193,40 +260,33 @@ async function main() {
       "history-policy",
       "public-policy",
       "turn",
-      { interactionScopeVersion: 5 },
+      {},
       afterTiming.sceneRevision,
       undefined,
       async () => {
-        assert.equal(row("history-policy").data.publicHistory.privateHearing, false);
+        assert.deepEqual(row("history-policy").data.publicHistory.positions, publicBefore.positions);
         assert.equal(row("history-policy").data.publicHistory.publicVersion, publicBefore.publicVersion);
       },
     );
     await changeSession("history-policy", (scene) => {
-      scene.submissions.push({
-        id: "published-zone",
-        mode: "chat",
-        targetId: "",
-        message: "Zone evidence",
-        at: new Date().toISOString(),
-        zoneEventsVersion: 1,
-      });
+      scene.submissions.push(appliedTurn("published-zone", "Zone evidence"));
     });
     await coordinateVenue(
       "history-policy",
       "still-private",
       "turn",
-      { interactionScopeVersion: 5 },
+      {},
       row("history-policy").data.sceneRevision,
       undefined,
       async () => {
         assert.equal(
-          row("history-policy").data.publicHistory.privateHearing,
-          true,
-          "Published Zone policy outlives the current operation",
+          row("history-policy").data.publicHistory.publicVersion,
+          publicBefore.publicVersion,
+          "Later operations preserve the public content version",
         );
       },
     );
-    // Real completion fingerprints and persisted raw responses survive a reasoning-policy upgrade.
+    // Exact completion fingerprints replay persisted raw responses without purchasing again.
     let policyCalls = 0;
     const efforts: unknown[] = [];
     let truncated = false;
@@ -249,7 +309,7 @@ async function main() {
       villagesLogger: () => ({ debug() {}, warn() {} }),
       bindCallback: (callback: any) => callback,
     } as any);
-    const policyInput = { semanticPipelineVersion: 3, message: "Hello" };
+    const policyInput = { message: "Hello", mode: "chat", targetId: "" };
     const policyWork =
       (effort: "low" | "none", crash = false) =>
       () =>
@@ -262,7 +322,6 @@ async function main() {
               temperature: 0.1,
               responseFormat: { type: "json_object" },
               reasoningEffort: effort,
-              ...(effort === "none" ? { replayReasoningEffort: "low" as const } : {}),
             },
           );
           if (raw.finishReason === "length") {
@@ -278,6 +337,17 @@ async function main() {
       /Validation interrupted/,
     );
     assert.equal(row("policy-raw").data.operation.checkpoints.system, undefined);
+    await assert.rejects(
+      coordinateVenue("policy-raw", "turn", "turn", policyInput, undefined, undefined, policyWork("none"), {
+        recovery: true,
+      }),
+      refused("OPERATION_INTERRUPTED"),
+    );
+    assert.equal(
+      policyCalls,
+      1,
+      "A changed fingerprint neither adopts a purchased response nor dispatches in recovery",
+    );
     const reusedRaw = await coordinateVenue(
       "policy-raw",
       "turn",
@@ -285,7 +355,7 @@ async function main() {
       policyInput,
       undefined,
       undefined,
-      policyWork("none"),
+      policyWork("low"),
       { recovery: true },
     );
     assert.equal(reusedRaw.content, '{"valid":true}');
@@ -306,13 +376,20 @@ async function main() {
     for (const evidence of ["submission", "navigation", "turn-reply", "greeting-reply"]) {
       const id = "expired-" + evidence;
       seed(id);
-      const cloned = fixtureSceneState(structuredClone(expired.data), records);
-      cloned.id = id;
-      cloned.operation!.snapshot = { ...fixtureSceneState(cloned.operation!.snapshot, records), id };
-      row(id).data = authorSceneFixture(records, cloned);
+      await assert.rejects(
+        coordinateVenue(id, "turn", "turn", policyInput, 0, undefined, () =>
+          venueCheckpoint("system", async () => {
+            await coordinatedCompletion("archived-raw", async () => ({ content: "Saved response" }));
+            throw Error("Validation interrupted");
+          }),
+        ),
+        /Validation interrupted/,
+      );
+      row(id).data.status = "closed";
+      row(id).data.endReason = "inactivity";
       if (evidence === "submission")
         editFixtureScene(row(id), records, (scene) => {
-          scene.submissions = [{ id: "turn" } as any];
+          scene.submissions = [appliedTurn("turn")];
         });
       else if (evidence === "navigation") row(id).data.navigationReceipts = [{ id: "turn" }];
       else
@@ -342,7 +419,7 @@ async function main() {
       /Truncated/,
     );
     await assert.rejects(
-      coordinateVenue("policy-rejected", "turn", "turn", policyInput, undefined, undefined, policyWork("none"), {
+      coordinateVenue("policy-rejected", "turn", "turn", policyInput, undefined, undefined, policyWork("low"), {
         recovery: true,
       }),
       refused("OPERATION_INTERRUPTED"),
@@ -393,7 +470,7 @@ async function main() {
         delayed.resolve({ content: finishReason === "stop" ? '{"valid":true}' : "", finishReason });
         await new Promise((resolve) => setImmediate(resolve));
         const replay = () =>
-          coordinateVenue(id, "turn", "turn", policyInput, undefined, undefined, policyWork("none"), {
+          coordinateVenue(id, "turn", "turn", policyInput, undefined, undefined, policyWork("low"), {
             recovery: true,
           });
         if (finishReason === "stop") {
@@ -404,9 +481,9 @@ async function main() {
           const receipt = [...records.values()].find(
             (r) => typeof r.data?.signature === "string" && JSON.parse(r.data.signature)[0] === id,
           );
-          assert.equal(receipt.data.status, "rejected", "Rejection targets the adopted low-effort late receipt");
+          assert.equal(receipt.data.status, "rejected", "Rejection targets the exact late receipt");
           await assert.rejects(replay(), refused("OPERATION_INTERRUPTED"));
-          assert.equal(lateCalls, 1, "Rejected late alias cannot loop or silently spend");
+          assert.equal(lateCalls, 1, "Rejected late response cannot loop or silently spend");
           const attempt = (await readVenueOperation(id))!.attemptId;
           await coordinateVenue(id, "turn", "turn", policyInput, undefined, attempt, policyWork("none"));
         }
@@ -417,16 +494,50 @@ async function main() {
     }
 
     seed("slow-greeting");
-    row("slow-greeting").data = coerceSession({ version: 3, ...row("slow-greeting").data, status: "opening" });
+    row("slow-greeting").data = coerceSession({
+      version: 5,
+      ...row("slow-greeting").data,
+      status: "opening",
+    });
     const world = defaultVillageState();
+    world.seed = "coordinator-world";
+    const greetingVenue = venueFixture({ id: "greeting-place", name: "Hall", description: "A hall" });
+    world.venues = [greetingVenue];
+    Object.assign(row("slow-greeting").data, {
+      placeId: greetingVenue.id,
+      zoneId: "exterior",
+      startedAt: new Date().toISOString(),
+      sceneAttendance: {
+        capturedAt: new Date().toISOString(),
+        layout: captureSceneLayout(greetingVenue),
+        occupants: [],
+      },
+    });
+    const progress = createSceneProgress({
+      readSession,
+      changeSession,
+      withCommittedVillageAuthority: (work) => work(world),
+      mutateVillageState: async (change) => {
+        const next = structuredClone(world);
+        change(next);
+        Object.assign(world, next);
+        return world;
+      },
+      assertVenueOwnership,
+      measurePipeline: async (_label, _identity, work) => work(),
+      sceneQueries: () => ({ progressBacklog: async () => [] }),
+      villagesLogger: () => ({ warn() {} }),
+    } as any);
+    let earlyPictures = 0;
+    const delayedPresence = deferred<void>();
     const greetingWork = createSceneWork();
-    let stage = deferred<void>();
+    const stage = deferred<void>();
     let dispatches = 0;
     const commands = createSceneCommands({
-      bindWishProposals,
       activationScope: () => undefined,
       sceneWork: () => greetingWork,
       readSession,
+      readActive: async () => ({ sessionId: "slow-greeting", placeId: greetingVenue.id }),
       changeSession,
       readVillageState: async () => world,
       mutateVillageState: async (change: any) => {
@@ -437,63 +548,76 @@ async function main() {
       coordinateVenue,
       venueCheckpoint,
       venueOperationSignal,
-      venueOperationInput,
       venueRequestMetrics,
       cancelVenueOperation,
       hasVenueOperation: () => true,
       isInactive: () => false,
       villagesLogger: () => ({ info() {}, warn() {} }),
       refreshZoneParticipants: async (scene) => scene,
-      markZoneSeen: async () => {},
-      processSavedExchange: async () => {},
-      generate: async (_scene, _message, _mode, _target, _settled, signal) => {
-        for (const duration of [7942, 24163]) {
-          await coordinatedCompletion("stage-" + duration, () =>
+      outsideVenueOperation: (run: () => unknown) => run(),
+      loadPrivateSpaceImages: async () => ({
+        requestZonePicture: async () => {
+          earlyPictures++;
+          await delayedPresence.promise;
+        },
+      }),
+      processSavedExchange: progress.processSavedExchange,
+      assertVenueOwnership,
+      generate: async (scene, message, _mode, signal) => {
+        const at = new Date().toISOString(),
+          framed = zoneEventScene(scene, greetingVenue),
+          context = narrationContinuityContext(world, framed, greetingVenue, "greeting", message, at),
+          readset = fittedNarrationReadset(
+            world,
+            context,
+            context.parts.flatMap((part) => (part.block.evidenceId ? [part.block.evidenceId] : [])),
+          ),
+          raw = await coordinatedCompletion("greeting-narration", () =>
             withProviderDeadline(async () => {
               dispatches++;
               stage.resolve();
-              await new Promise((resolve) => setTimeout(resolve, duration));
-              return "saved stage";
+              await new Promise((resolve) => setTimeout(resolve, 32105));
+              return { segments: [{ id: "greeting", kind: "narration", text: "Saved slow greeting." }] };
             }, signal),
           );
-        }
-        return quietContactReply("Saved slow greeting.", []);
+        return { raw, readset, responseDigest: memoryHash(raw) };
       },
     } as any);
     mock.timers.enable({ apis: ["setTimeout"] });
     try {
       const greeting = commands.greetVenue("slow-greeting");
       await stage.promise;
-      stage = deferred<void>();
-      mock.timers.tick(7942);
-      await stage.promise;
-      mock.timers.tick(24163);
+      mock.timers.tick(32105);
       const completed = await greeting;
       assert.equal(completed.status, "active");
-      assert.equal(completed.lines.length, 1);
-      assert.equal(dispatches, 2);
-      assert.equal((await commands.greetVenue("slow-greeting", undefined, true)).lines.length, 1);
-      assert.equal(dispatches, 2, "Saved-only duplicate recovery does not dispatch or append twice");
+      assert.equal(completed.lines.filter((line) => line.kind !== "input").length, 1);
+      assert.equal(world.episodes.records.length, 1);
+      assert.equal(dispatches, 1);
+      assert.equal(
+        (await commands.greetVenue("slow-greeting", undefined, true)).lines.filter((line) => line.kind !== "input")
+          .length,
+        1,
+      );
+      assert.equal(world.episodes.records.length, 1);
+      assert.equal(dispatches, 1, "Saved-only duplicate recovery does not dispatch or append twice");
+      assert.equal(
+        earlyPictures,
+        0,
+        "coordinated work cannot launch a slow early presence check that absorbs its settled image request",
+      );
     } finally {
+      delayedPresence.resolve();
       mock.timers.reset();
     }
-    seed("v3-opening-retry");
-    const frozenOpening = {
-      writingContractVersion: 3,
-      semanticBudget: { version: 1, requests: 2, inputTokens: 100000, outputTokens: 20000 },
-      semanticPipelineVersion: 3,
-      residentActionsVersion: 2,
-      writingCapabilities: { wishes: true },
-    };
-    row("v3-opening-retry").data.operation = {
-      evidenceFormat: 1,
-      checkpoints: {},
-      attempts: {},
-      id: "greeting",
-      input: frozenOpening,
-      status: "interrupted",
-      attemptId: "saved-opening-attempt",
-    };
+    seed("opening-retry");
+    const frozenOpening = {};
+    await assert.rejects(
+      coordinateVenue("opening-retry", "greeting", "greet", frozenOpening, 0, undefined, async () => {
+        throw Error("Opening interrupted");
+      }),
+      /Opening interrupted/,
+    );
+    const savedOpening = (await readVenueOperation("opening-retry"))!;
     const retryCommands = createSceneCommands({
       activationScope: () => undefined,
       sceneWork: () => createSceneWork(),
@@ -512,13 +636,13 @@ async function main() {
           JSON.stringify(frozenOpening),
           "Opening retry preserves frozen admission bytes",
         );
-        assert.equal(attempt, "saved-opening-attempt");
-        return readSession("v3-opening-retry");
+        assert.equal(attempt, savedOpening.attemptId);
+        return readSession("opening-retry");
       },
     } as any);
-    await retryCommands.greetVenue("v3-opening-retry", "saved-opening-attempt");
-    seed("v3-replay");
-    row("v3-replay").data = coerceSession({ version: 3, ...row("v3-replay").data, semanticVersion: 2 });
+    await retryCommands.greetVenue("opening-retry", savedOpening.attemptId);
+    seed("native-replay");
+    row("native-replay").data = coerceSession({ version: 5, ...row("native-replay").data });
     const replayCommands = createSceneCommands({
       runtimeDebug() {},
       readSession,
@@ -528,28 +652,22 @@ async function main() {
         coordinateVenue(args[0], args[1], args[2], args[3], args[4], args[5], () => readSession(args[0]), args[7]),
     } as any);
     const turn = {
-      sessionId: "v3-replay",
+      sessionId: "native-replay",
       submissionId: "new-turn",
       message: "Hello",
       mode: "chat" as const,
       targetId: "",
     };
     await replayCommands.sendVenueTurn(turn);
-    const originalInput = structuredClone(row("v3-replay").data.operation.input);
-    editFixtureScene(row("v3-replay"), records, (scene) =>
-      scene.submissions.push({
-        id: "new-turn",
-        message: "Hello",
-        mode: "chat",
-        targetId: "",
-        semanticProvenance: { version: 2, pipelineVersion: 3 },
-      } as any),
+    const originalInput = structuredClone(row("native-replay").data.operation.input);
+    editFixtureScene(row("native-replay"), records, (scene) =>
+      scene.submissions.push(appliedTurn("new-turn", "Hello")),
     );
     await replayCommands.sendVenueTurn(turn);
     assert.deepEqual(
-      row("v3-replay").data.operation.input,
+      row("native-replay").data.operation.input,
       originalInput,
-      "Committed v3 duplicate keeps its original admission fingerprint",
+      "Committed native duplicate keeps its original admission fingerprint",
     );
     seed("provider-timeout");
     let providerCalls = 0;
@@ -612,7 +730,7 @@ async function main() {
         "late-after-edit",
         "original",
         "turn",
-        { message: "Original", mode: "chat" },
+        { message: "Original", mode: "contact" },
         0,
         undefined,
         () =>
@@ -638,7 +756,7 @@ async function main() {
         "late-after-edit",
         "edited",
         "turn",
-        { message: "Edited", mode: "chat" },
+        { message: "Edited", mode: "contact" },
         0,
         saved.attemptId,
         () =>
@@ -867,15 +985,15 @@ async function main() {
       1,
       "explicit retry retains the unknown original billing outcome",
     );
-    // A failed ordinary chat may be revised only with the current attempt token.
-    const oldInput = { message: "Original draft", mode: "chat", targetId: "" };
+    // A failed Contact action may be revised only with the current attempt token.
+    const oldInput = { message: "Original draft", mode: "contact", targetId: "" };
     const editedInput = { ...oldInput, message: "Edited draft" };
-    const failChat = async (id: string) => {
+    const failContact = async (id: string) => {
       seed(id);
       await assert.rejects(
         () =>
           coordinateVenue(id, "original", "turn", oldInput, 0, undefined, () =>
-            coordinatedCompletion("failed-chat", async () => {
+            coordinatedCompletion("failed-contact", async () => {
               calls++;
               throw new Error("Upstream rejected the request");
             }),
@@ -884,9 +1002,9 @@ async function main() {
       );
       return (await readVenueOperation(id))!;
     };
-    const failedChat = await failChat("editable");
+    const failedContact = await failContact("editable");
     assert.equal(
-      failedChat.error,
+      failedContact.error,
       "Upstream rejected the request",
       "the actual failure survives without verbose logging",
     );
@@ -908,7 +1026,7 @@ async function main() {
     row("editable").data.sceneRevision = 1;
     await assert.rejects(
       () =>
-        coordinateVenue("editable", "edited", "turn", editedInput, 1, failedChat.attemptId, () => paid(), {
+        coordinateVenue("editable", "edited", "turn", editedInput, 1, failedContact.attemptId, () => paid(), {
           replaceOfOperationId: "original",
         }),
       refused("OPERATION_INTERRUPTED"),
@@ -929,7 +1047,7 @@ async function main() {
       "turn",
       editedInput,
       0,
-      failedChat.attemptId,
+      failedContact.attemptId,
       editedWork,
       {
         replaceOfOperationId: "original",
@@ -942,7 +1060,7 @@ async function main() {
       "turn",
       editedInput,
       0,
-      failedChat.attemptId,
+      failedContact.attemptId,
       editedWork,
       {
         replaceOfOperationId: "original",
@@ -958,17 +1076,17 @@ async function main() {
     );
     assert.equal(row("editable").data.operation.input.message, "Edited draft");
 
-    for (const blockedCase of ["committed", "navigation", "semantic"]) {
-      const blocked = await failChat("edit-" + blockedCase);
+    for (const blockedCase of ["committed", "navigation", "held"]) {
+      const blocked = await failContact("edit-" + blockedCase);
       const data = row("edit-" + blockedCase).data;
       if (blockedCase === "committed")
         editFixtureScene(row("edit-" + blockedCase), records, (scene) =>
-          scene.submissions.push({ id: "original" } as any),
+          scene.submissions.push(appliedTurn("original")),
         );
       if (blockedCase === "navigation") data.navigationReceipts = [{ id: "original" }];
-      if (blockedCase === "semantic")
+      if (blockedCase === "held")
         editFixtureScene(row("edit-" + blockedCase), records, (scene) =>
-          scene.submissions.push({ id: "other", semanticProvenance: { version: 2 }, semanticReady: false } as any),
+          scene.submissions.push(heldTurn("other", scene)),
         );
       const beforeBlockedEdit = calls;
       await assert.rejects(
@@ -993,7 +1111,7 @@ async function main() {
       "Provider timeout",
       "Storage failed",
     ])
-      for (const mode of ["chat", "contact", "act", "fulfill", "leave"]) {
+      for (const mode of ["chat", "contact", "leave"]) {
         const sceneId = "editable-results-" + failure + mode;
         seed(sceneId);
         await assert.rejects(
@@ -1007,17 +1125,25 @@ async function main() {
         );
         const failed = (await readVenueOperation(sceneId))!;
         assert.equal(failed.status, "interrupted");
-        const result = await coordinateVenue(
-          sceneId,
-          "edited",
-          "turn",
-          editedInput,
-          0,
-          failed.attemptId,
-          () => venueCheckpoint("writing-completion", () => paid("new generated content")),
-          { replaceOfOperationId: "original" },
-        );
-        assert.equal(result, "new generated content", "edited sends never reuse the original message's output");
+        const edited = () =>
+          coordinateVenue(
+            sceneId,
+            "edited",
+            "turn",
+            { ...editedInput, mode },
+            0,
+            failed.attemptId,
+            () => venueCheckpoint("writing-completion", () => paid("new generated content")),
+            { replaceOfOperationId: "original" },
+          );
+        if (mode === "chat") {
+          const before = calls;
+          await assert.rejects(edited, refused("OPERATION_INTERRUPTED"));
+          assert.equal(calls, before);
+          assert.equal(row(sceneId).data.operation.id, "original");
+          continue;
+        }
+        assert.equal(await edited(), "new generated content", "edited sends never reuse the original message's output");
         assert.equal(row(sceneId).data.operation.input.message, "Edited draft");
         assert.deepEqual(
           fixtureSceneState(row(sceneId).data, records).submissions,
@@ -1193,20 +1319,11 @@ async function main() {
     row("validation").data.lastActivityAt = new Date(Date.now() - 31 * 60_000).toISOString();
     await coordinateVenue("validation", "after-absence", "turn", {}, 0, undefined, () => paid());
     assert.equal(row("validation").data.operation.id, "after-absence", "age does not refuse a valid new turn");
-    seed("retired-feature");
-    row("retired-feature").data.spinoff = { status: "running" };
-    await assert.rejects(
-      () =>
-        coordinateVenue("retired-feature", "blocked", "turn", {}, 0, undefined, async () =>
-          assert.fail("a retired Scene must reject before running a Village turn"),
-        ),
-      /retired feature/,
-    );
     seed("timed");
     await coordinateVenue("timed", "timed-turn", "turn", {}, 0, undefined, async () => {
       await venueCheckpoint("reply", async () => "saved");
       await venueCheckpoint("reply", async () => assert.fail("completed checkpoint must be reused"));
-      editFixtureScene(row("timed"), records, (scene) => scene.submissions.push({ id: "timed-turn" } as any));
+      editFixtureScene(row("timed"), records, (scene) => scene.submissions.push(appliedTurn("timed-turn")));
     });
     const timing = fixtureSceneState(row("timed").data, records).submissions[0].timing;
     assert(timing.elapsedMs >= 0);
@@ -1216,82 +1333,6 @@ async function main() {
       [false, true],
     );
     assert(timing.stages.every((stage: any) => stage.elapsedMs >= 0));
-    seed("semantic-budget");
-    const budgetInput = { semanticBudget: { version: 1, requests: 1, inputTokens: 20, outputTokens: 10 } };
-    let budgetDispatches = 0;
-    const budgetWork = async () => {
-      await coordinatedCompletion(
-        "first-budgeted",
-        async () => {
-          budgetDispatches++;
-          return "saved";
-        },
-        undefined,
-        { inputTokens: 10, outputTokens: 5 },
-      );
-      return coordinatedCompletion(
-        "second-budgeted",
-        async () => {
-          budgetDispatches++;
-          return "second";
-        },
-        undefined,
-        { inputTokens: 10, outputTokens: 5 },
-      );
-    };
-    await assert.rejects(
-      coordinateVenue("semantic-budget", "budgeted", "turn", budgetInput, 0, undefined, budgetWork),
-      refused("SEMANTIC_BUDGET"),
-    );
-    assert.equal(budgetDispatches, 1, "The whole-attempt reservation stops additional dispatch before spending");
-    const budgetOperation = await readVenueOperation("semantic-budget");
-    await coordinateVenue(
-      "semantic-budget",
-      "budgeted",
-      "turn",
-      budgetInput,
-      0,
-      budgetOperation!.attemptId,
-      budgetWork,
-    );
-    assert.equal(
-      budgetDispatches,
-      2,
-      "An explicit attempt reuses the first saved result and reserves only its new request",
-    );
-    for (const [index, budget] of [
-      null,
-      { version: 2, requests: 1, inputTokens: 20, outputTokens: 10 },
-      { version: 1, requests: 1, inputTokens: "unknown", outputTokens: 10 },
-      { version: 1, requests: 1, outputTokens: 10 },
-    ].entries()) {
-      const id = "invalid-semantic-budget-" + index;
-      seed(id);
-      await assert.rejects(
-        coordinateVenue(id, "invalid", "turn", { semanticBudget: budget }, 0, undefined, () =>
-          coordinatedCompletion(
-            "invalid-budget",
-            async () => assert.fail("Invalid budget must not dispatch"),
-            undefined,
-            { inputTokens: 1, outputTokens: 1 },
-          ),
-        ),
-        refused("SEMANTIC_BUDGET"),
-      );
-    }
-    seed("missing-v2-budget");
-    row("missing-v2-budget").data.semanticVersion = 2;
-    await assert.rejects(
-      coordinateVenue("missing-v2-budget", "invalid", "turn", {}, 0, undefined, () =>
-        coordinatedCompletion(
-          "missing-budget",
-          async () => assert.fail("New semantic Scenes require an allowance"),
-          undefined,
-          { inputTokens: 1, outputTokens: 1 },
-        ),
-      ),
-      refused("SEMANTIC_BUDGET"),
-    );
     seed("abandon");
     await assert.rejects(
       coordinateVenue("abandon", "failed", "turn", {}, 0, undefined, async () => {
@@ -1300,7 +1341,7 @@ async function main() {
       }),
       /truncated/,
     );
-    const failed = JSON.parse(JSON.stringify(fixtureSceneState(row("abandon").data, records).operation!));
+    const failed = structuredClone(fixtureSceneState(row("abandon").data, records).operation!);
     const closeInput = { abandonOperationId: "failed" };
     const closeOptions = { abandonOfOperationId: "failed" };
     for (const [revision, attempt] of [
@@ -1320,9 +1361,7 @@ async function main() {
         ),
       );
     }
-    editFixtureScene(row("abandon"), records, (scene) =>
-      scene.submissions.push({ id: "earlier", semanticProvenance: { version: 2 }, semanticReady: false } as any),
-    );
+    editFixtureScene(row("abandon"), records, (scene) => scene.submissions.push(heldTurn("earlier", scene)));
     await assert.rejects(
       coordinateVenue(
         "abandon",
@@ -1356,9 +1395,13 @@ async function main() {
       /close storage failure/,
     );
     const interruptedClose = structuredClone(fixtureSceneState(row("abandon").data, records).operation!);
+    const abandonedHead = structuredClone((await readSession("abandon")).abandonedOperations![0]);
     assert.deepEqual(
-      interruptedClose.checkpoints["abandoned-request"],
-      { ...failed, snapshot: null },
+      await createOperationEvidence(villageFixtureDocuments(documents)).decode(abandonedHead, {
+        id: "abandon",
+        villageSeed: "coordinator-world",
+      }),
+      { ...failed, snapshot: null, status: "complete" },
       "Abandoned request retains exact input/response/accounting evidence without an inactive Scene snapshot",
     );
     let closeWrites = 0;
@@ -1377,183 +1420,18 @@ async function main() {
     );
     assert.equal(closeWrites, 1, "Admitted close can recover after a storage failure without paid work");
     assert.equal(row("abandon").data.status, "closed");
-    assert.deepEqual(fixtureSceneState(row("abandon").data, records).operation!.checkpoints["abandoned-request"], {
-      ...failed,
-      snapshot: null,
-    });
-    seed("typed-review");
-    row("typed-review").data = coerceSession({
-      version: 3,
-      ...row("typed-review").data,
-      semanticVersion: 2,
-      processingVersion: 1,
-      villageSeed: world.seed,
-    });
-    const typedInput = {
-      semanticPipelineVersion: 3,
-      residentActionsVersion: 1,
-      message: "Hello",
-      semanticBudget: { version: 1, requests: 2, inputTokens: 100000, outputTokens: 20000 },
-    };
-    let narrationDispatches = 0,
-      systemDispatches = 0,
-      acceptReview = false;
-    const typedModel = {
-      ...policyModel,
-      name: "System",
-      fitContext: (messages: unknown, options: any) => ({
-        messages,
-        ...options,
-        estimatedTokensBefore: 1000,
-        trimmed: false,
-      }),
-      chatComplete: async (messages: any[]) => {
-        systemDispatches++;
-        const packet = JSON.parse(messages[1].content);
-        return {
-          finishReason: "stop",
-          content: JSON.stringify({
-            sourceHash: packet.sourceHash,
-            consistent: true,
-            intent: {
-              status: "resolved",
-              instructions: "",
-              action: null,
-              movement: null,
-              timeline: [{ kind: "speech", text: "Hello" }],
-            },
-            authority: { physical: false, access: false, projects: false, standing: false, social: false },
-            action: null,
-            memoryChanges: [],
-            relationshipChanges: { changes: [], permissions: [], disclosures: [] },
-            wishChanges: [],
-            projectSpeech: [],
-            access: [],
-            events: { moves: [], departures: [], contactEnd: [] },
-            residentActionReview: {
-              version: 1,
-              additionalActions: [],
-              decisions: [],
-              coverage: [
-                {
-                  segment: 0,
-                  status: acceptReview ? "none" : "unresolved",
-                  actionIds: [],
-                  reason: acceptReview ? "No access act" : "Scope unclear",
-                },
-              ],
-            },
-          }),
-        };
-      },
-    };
-    const typedWork = async () => {
-      if (fixtureSceneState(row("typed-review").data, records).submissions.some((s: any) => s.id === "typed"))
-        return readSession("typed-review");
-      const story = await venueCheckpoint("writing-completion:typed", () =>
-        coordinatedCompletion(
-          "typed-narration",
-          async () => {
-            narrationDispatches++;
-            return {
-              residentActions: [],
-              lines: [{ kind: "narration", speakerId: "__venue_scene__", content: "The room is quiet.", heardBy: [] }],
-            };
-          },
-          undefined,
-          { inputTokens: 1000, outputTokens: 1000 },
-        ),
-      );
-      const restoredService = createSemanticService({
-        readVillageState: async () => world,
-        villagesConnectionIdFor: async () => "system",
-        villagesLanguageModels: () => ({ resolveForRequest: async () => typedModel }),
-        completeWithRoom: modelCalls.completeWithRoom,
-        venueCheckpoint,
-        venueSavedCheckpoint,
-        venueDebugContext,
-        venueExplicitRetry,
-        venueOperationSignal,
-        rejectVenueCompletion,
-      } as any);
-      const scene = {
-        ...fixtureSceneState(row("typed-review").data, records),
-        operation: { input: typedInput },
-      } as any;
-      const result = await restoredService.exchange(scene, "Hello", story.lines as any, null, story.residentActions);
-      await changeSession("typed-review", (current) => {
-        current.lines.push({
-          id: "typed-line",
-          role: "assistant",
-          speakerId: "__venue_scene__",
-          name: "Narration",
-          content: "The room is quiet.",
-          at: current.startedAt,
-          heardBy: [],
-        });
-        current.submissions.push({
-          id: "typed",
-          message: "Hello",
-          mode: "chat",
-          targetId: "",
-          residentActionReceipt: result.effects.residentActionReceipt,
-        } as any);
-      });
-      return readSession("typed-review");
-    };
-    await assert.rejects(
-      coordinateVenue("typed-review", "typed", "turn", typedInput, 0, undefined, typedWork),
-      /clarification/,
-    );
-    assert.equal(
-      fixtureSceneState(row("typed-review").data, records).lines.length,
-      0,
-      "An unresolved action cannot publish a partial turn",
-    );
-    assert.equal(narrationDispatches, 1);
-    assert.equal(systemDispatches, 1);
-    assert(
-      readPrivateDiagnostics(records.get("villages-private-diagnostics").data).entries.some(
-        (e: any) => e.sceneId === "typed-review" && e.content.includes("residentActionReview"),
-      ),
-      "Rejected System dispositions retained in existing private journal",
-    );
-    await assert.rejects(
-      coordinateVenue("typed-review", "typed", "turn", typedInput, undefined, undefined, typedWork, { recovery: true }),
-      refused("OPERATION_INTERRUPTED"),
-    );
-    assert.equal(systemDispatches, 1, "Local recovery cannot purchase a replacement");
-    acceptReview = true;
-    const typedAttempt = (await readVenueOperation("typed-review"))!.attemptId;
-    const typedCommitted = await coordinateVenue(
-      "typed-review",
-      "typed",
-      "turn",
-      typedInput,
-      undefined,
-      typedAttempt,
-      typedWork,
-    );
-    assert.equal(narrationDispatches, 1, "Explicit System retry reuses the paid Narration");
-    assert.equal(systemDispatches, 2);
-    assert(typedCommitted.submissions[0].residentActionReceipt?.systemResponse?.includes("residentActionReview"));
-    await coordinateVenue("typed-review", "typed", "turn", typedInput, undefined, undefined, typedWork, {
-      recovery: true,
-    });
-    assert.equal(fixtureSceneState(row("typed-review").data, records).lines.length, 1);
-    assert.equal(fixtureSceneState(row("typed-review").data, records).submissions.length, 1);
-    assert.equal(systemDispatches, 2);
+    assert.deepEqual((await readSession("abandon")).abandonedOperations, [abandonedHead]);
     seed("typed-invalid-narration");
     const invalidNarration = () =>
       venueCheckpoint("turn-reply", async () => {
         await venueCheckpoint("writing-completion:invalid", () =>
           coordinatedCompletion("invalid-proposal", async () => ({
-            content: '{"residentActions":"invalid"}',
+            content: '{"segments":"invalid"}',
             finishReason: "stop",
           })),
         );
         await rejectVenueCompletion(
-          { model: "synthetic", connectionId: "narration", reason: "resident-actions" },
+          { model: "synthetic", connectionId: "narration", reason: "invalid-segments" },
           { preserveWriting: true, stages: ["writing-completion:invalid"] },
         );
         throw Error("Invalid proposal");
@@ -1564,13 +1442,115 @@ async function main() {
     );
     assert(
       readPrivateDiagnostics(records.get("villages-private-diagnostics").data).entries.some(
-        (e: any) => e.sceneId === "typed-invalid-narration" && e.content.includes("residentActions"),
+        (e: any) => e.sceneId === "typed-invalid-narration" && e.content.includes("segments"),
       ),
-      "Targeted Narration rejection retains raw proposal diagnostics",
+      "Targeted GM rejection retains raw response diagnostics",
     );
+    {
+      seed("artwork-settled");
+      Object.assign(row("artwork-settled").data, { placeId: "artwork-place", zoneId: "studio" });
+      let pictures = 0;
+      const releasePictures = configureLocationImages({
+        requestZonePicture: async () => {
+          pictures++;
+        },
+      } as unknown as LocationImageService);
+      try {
+        await coordinateVenue("artwork-settled", "visit", "turn", {}, 0, undefined, async () => "settled");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(pictures, 0, "An ordinary Scene turn leaves artwork generation idle");
+        seed("artwork-held");
+        await assert.rejects(
+          coordinateVenue("artwork-held", "visit", "turn", {}, 0, undefined, async () => {
+            throw Error("held");
+          }),
+          /held/,
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(pictures, 0, "failed Scene work cannot initiate artwork");
+        seed("artwork-closed");
+        await coordinateVenue("artwork-closed", "visit", "turn", {}, 0, undefined, async () => {
+          await changeSession("artwork-closed", (scene) => {
+            scene.status = "closed";
+          });
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(pictures, 0, "closed Scenes cannot initiate artwork");
+      } finally {
+        releasePictures();
+      }
+    }
+    seed("fresh-reply");
+    const receiptIds = () => [...records.keys()].filter((id) => id.startsWith("villages-generation-response-"));
+    const receipts = receiptIds();
+    const paidBefore = calls;
+    const input = { message: "Hello.", mode: "chat", targetId: "" };
+    const fresh = () =>
+      coordinatedCompletion(
+        "fresh",
+        async () => {
+          calls++;
+          return "A fresh response.";
+        },
+        undefined,
+        true,
+      );
+    await assert.rejects(
+      coordinateVenue(
+        "fresh-reply",
+        "failed",
+        "turn",
+        input,
+        0,
+        undefined,
+        async () => {
+          await fresh();
+          await rejectVenueCompletion({ model: "fixture", connectionId: "fixture", reason: "invalid-gm-response" });
+          throw Error("Invalid response");
+        },
+        { freshReply: true },
+      ),
+      /Invalid response/,
+    );
+    const failure = row("fresh-reply").data.operation;
+    assert.equal(failure.status, "complete");
+    assert.equal(failure.snapshot?.id, "fresh-reply");
+    assert.deepEqual(failure.checkpoints, {});
+    assert.deepEqual(
+      Object.values(failure.attempts).map(({ status }) => status),
+      ["rejected"],
+    );
+    await assert.rejects(
+      coordinateVenue("fresh-reply", "failed", "turn", input, 0, undefined, fresh, { freshReply: true }),
+      refused("OPERATION_INTERRUPTED"),
+    );
+    assert.equal(calls, paidBefore + 1, "duplicate failed request does not purchase a response");
+    await assert.rejects(
+      coordinateVenue("fresh-reply", "retry", "turn", input, 0, failure.attemptId, fresh, {
+        freshReply: true,
+        replaceOfOperationId: "failed",
+      }),
+      refused("OPERATION_INTERRUPTED"),
+    );
+    assert.equal(calls, paidBefore + 1);
+    await returnSceneDraft((await readSession("fresh-reply"))!);
+    assert.equal(row("fresh-reply").data.operation.stage, "draft");
+    assert.equal(
+      await coordinateVenue("fresh-reply", "new-send", "turn", input, 0, undefined, fresh, { freshReply: true }),
+      "A fresh response.",
+    );
+    assert.equal(calls, paidBefore + 2);
+    await assert.rejects(
+      coordinateVenue("fresh-reply", "failed", "turn", input, 0, undefined, fresh, { freshReply: true }),
+      refused("OPERATION_INTERRUPTED"),
+    );
+    assert.equal(calls, paidBefore + 2, "a late duplicate cannot buy another response after a new Send");
+    assert(receiptIds().length > receipts.length, "the operation keeps its provider receipt history");
     console.log("villages-venue-coordinator: ok");
   } finally {
+    await stopVenueCoordinator();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     release();
   }
 }
-void main();
+await main();

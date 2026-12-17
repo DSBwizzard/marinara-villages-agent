@@ -2,9 +2,9 @@ import type { VenueOperation } from "../../domain/models/operation-model.js";
 import { VillagesRequestError } from "../../domain/rules/errors.js";
 import type { CapabilityRuntimeLogger } from "@marinara-engine/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { sceneFailureMetadata } from "../../domain/rules/work-failure.js";
 export type { VenueOperation } from "../../domain/models/operation-model.js";
 export type Context = {
-  decisionRemainingMs?: number;
   sessionId: string;
   villageSeed?: string;
   operation: VenueOperation;
@@ -16,21 +16,18 @@ export type Context = {
   usedAttemptKeys: Map<string, string>;
   blocked: Set<string>;
 };
-export function operationSummary(
-  operation?: VenueOperation,
-  rejected?: import("../../domain/models/scene-model.js").VenueScene["rejectedSubmissions"],
-) {
-  const turnOutcome = rejected?.find((receipt) => receipt.id === operation?.id)?.turnOutcome ?? operation?.turnOutcome;
-  if (!operation || (operation.status === "complete" && !operation.error && !turnOutcome)) return null;
+export function operationSummary(operation?: VenueOperation) {
+  if (!operation || (operation.status === "complete" && !operation.error && operation.stage !== "draft")) return null;
   return {
     id: operation.id,
     kind: operation.kind,
+    ...(operation.freshReply ? { freshReply: true as const } : {}),
     recoverable: operation.kind === "greet" && Object.hasOwn(operation.checkpoints, "greeting-reply"),
     attemptId: operation.attemptId,
-    status: turnOutcome ? ("complete" as const) : operation.status,
+    status: operation.status,
     stage: operation.stage,
-    error: turnOutcome ? "" : operation.error,
-    ...(turnOutcome ? { turnOutcome, input: { message: operation.input.message } } : {}),
+    ...sceneFailureMetadata(operation.failure),
+    error: operation.error,
   };
 }
 /** Scene authority belongs to its application, including nested asynchronous work. */
@@ -72,9 +69,6 @@ export function createVenueOperationContext(villagesLogger: () => CapabilityRunt
   function venueOperationSnapshot<T>(): T | undefined {
     return context.getStore()?.operation.snapshot as T | undefined;
   }
-  function venueOperationInput(): Record<string, unknown> | undefined {
-    return context.getStore()?.operation.input;
-  }
   function venueDebugContext(): Record<string, unknown> {
     const current = context.getStore();
     return current
@@ -92,7 +86,6 @@ export function createVenueOperationContext(villagesLogger: () => CapabilityRunt
     venueRequestMetrics,
     assertVenueOwnership,
     venueOperationSnapshot,
-    venueOperationInput,
     venueDebugContext,
   };
 }

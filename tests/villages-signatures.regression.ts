@@ -1,12 +1,8 @@
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { PNG } from "pngjs";
 import sharp from "sharp";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import {
-  legacySignaturePrompt,
-  previousSignaturePrompt,
-} from "../packages/villages/src/server/domain/rules/resident-signature-prompt.js";
 import { residentSignature } from "../packages/villages/src/shared/helpers/resident-signature.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
@@ -31,13 +27,14 @@ const now = "2026-10-04T12:00:00.000Z";
 const village = coerceVillageState({
   ...defaultVillageState(),
 
-  wishSystemVersion: 3,
   seed: "signature-fixture",
   name: "Signature Village",
   foundedAt: now,
   villagers: [
     {
+      letterFontId: "caveat",
       characterId: "mara",
+      incarnation: "mara:original",
       addedAt: now,
       cardSnapshot: {
         id: "mara",
@@ -165,6 +162,44 @@ assert.ok(
   shadedPNG.data.some((v, i) => i % 4 === 2 && v > 100 && shadedPNG.data[i - 2]! < 50 && shadedPNG.data[i + 1]! > 0),
   "Colored strokes survive paper normalization",
 );
+// JPEG paper shading must stay transparent as it crosses the light-paper cutoff.
+for (const shadow of [70, 110]) {
+  const image = new PNG({ width: 512, height: 320 });
+  for (let y = 0; y < image.height; y++)
+    for (let x = 0; x < image.width; x++) {
+      const shade = Math.round(245 - shadow * (x / (image.width - 1)) * (y / (image.height - 1)));
+      image.data.set([shade + 4, shade + 1, shade - 4, 255], (y * image.width + x) * 4);
+    }
+  for (let y = 100; y < 180; y++)
+    for (let x = 160; x < 166; x++) image.data.set([20, 60, 190, 255], (y * image.width + x) * 4);
+  for (let y = 110; y < 114; y++)
+    for (let x = 200; x < 204; x++) image.data.set([20, 20, 20, 255], (y * image.width + x) * 4);
+  for (let y = 100; y < 160; y++)
+    for (let x = 240; x < 300; x++) image.data.set([120, 120, 120, 255], (y * image.width + x) * 4);
+  const jpeg = await sharp(PNG.sync.write(image)).jpeg({ quality: 85 }).toBuffer();
+  const decoded = await sharp(jpeg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const crop = await trimSignatureImage({ ...decoded.info, data: decoded.data });
+  assert.ok(crop.width < 180 && crop.height < 120, "Shadowed JPEG corners cannot extend the ink bounds");
+  assert.ok(crop.width >= 140, "The broad gray mark remains part of the signature");
+  const ink = PNG.sync.read(crop.bytes);
+  assert.ok(
+    ink.data.some(
+      (value, index) =>
+        index % 4 === 3 &&
+        value > 180 &&
+        ink.data[index - 1]! < 15 &&
+        ink.data[index - 2]! < 15 &&
+        ink.data[index - 3]! < 15,
+    ),
+    "The detached dark dot survives background removal",
+  );
+  assert.ok(
+    ink.data.some(
+      (value, index) => index % 4 === 2 && value > 100 && ink.data[index - 2]! < 50 && ink.data[index + 1]! > 0,
+    ),
+    "Colored ink survives shadow removal",
+  );
+}
 // Invisible RGB is not paper and must not affect real ink extraction.
 const nativeGray = (hidden: number) => {
   const image = new PNG({ width: 256, height: 256 });
@@ -181,15 +216,58 @@ const richResident = structuredClone(village.villagers[0]!);
 richResident.cardSnapshot.backstory = "Signs fishing logs with a tiny hook.";
 richResident.cardSnapshot.exampleDialogue = "Aye, leave it to me.";
 richResident.cardSnapshot.description = "A fast, practical harbor worker.";
+richResident.cardSnapshot.summary = "Thumbnail-only description.";
+richResident.cardSnapshot.appearance = "Visual-only description.";
+richResident.cardSnapshot.comment = "Private-library-only note.";
 const richPrompt = signaturePrompt(richResident);
 assert.match(richPrompt, /tiny hook/);
 assert.match(richPrompt, /Aye, leave it to me/);
+for (const omitted of ["Thumbnail-only description", "Visual-only description", "Private-library-only note"])
+  assert.ok(
+    !richPrompt.includes(omitted),
+    "Narrative evidence excludes duplicate summary, appearance and private metadata",
+  );
+const narrativeResident = structuredClone(richResident);
+narrativeResident.cardSnapshot.scenario = 'Known to the neighborhood as "Harborbird".';
+narrativeResident.cardSnapshot.systemPrompt = "Protects her private identity when introducing herself.";
+narrativeResident.cardSnapshot.postHistoryInstructions = "Usually leaves a quick penciled acknowledgment.";
+const narrativePrompt = signaturePrompt(narrativeResident);
+for (const authored of [
+  narrativeResident.cardSnapshot.scenario,
+  narrativeResident.cardSnapshot.exampleDialogue,
+  narrativeResident.cardSnapshot.systemPrompt,
+  narrativeResident.cardSnapshot.postHistoryInstructions,
+])
+  assert.ok(
+    narrativePrompt.includes(JSON.stringify(authored)),
+    "Other authored narrative evidence is retained verbatim",
+  );
+const minimalResident = structuredClone(richResident);
+minimalResident.cardSnapshot.description = " \n ";
+minimalResident.cardSnapshot.summary = 'A performer known publicly as "Lantern".';
+minimalResident.cardSnapshot.scenario = "\n ";
+minimalResident.cardSnapshot.exampleDialogue = "";
+minimalResident.cardSnapshot.systemPrompt = "";
+minimalResident.cardSnapshot.postHistoryInstructions = "";
+const minimalPrompt = signaturePrompt(minimalResident);
+assert.ok(
+  minimalPrompt.includes(JSON.stringify(minimalResident.cardSnapshot.summary)),
+  "A summary can supply missing identity description",
+);
+for (const emptyField of ["Description", "Scenario", "Voice examples", "Character notes", "Post-history notes"])
+  assert.ok(!minimalPrompt.includes(`\n${emptyField}:`), "Empty narrative fields are omitted");
+const completeResident = structuredClone(richResident);
+completeResident.cardSnapshot.backstory =
+  "Keeps a pencil tally at the harbor. ".repeat(60) + "Returns it to his sleeve.";
+assert.ok(
+  signaturePrompt(completeResident).includes(JSON.stringify(completeResident.cardSnapshot.backstory)),
+  "A complete backstory survives when the selected evidence fits the image contract",
+);
 
 richResident.cardSnapshot.personality = '"\n'.repeat(3000) + "Secretly playful.";
-assert.ok(signaturePrompt(richResident).length <= 4000, "Serialized character evidence fits the Engine contract");
+assert.ok(signaturePrompt(richResident).length <= 8000, "Serialized character evidence fits the Engine contract");
 assert.match(signaturePrompt(richResident), /Secretly playful/);
-for (const evidence of ["Backstory:", "Voice examples:", "Summary:"]) {
-  richResident.cardSnapshot.summary = "Practical but mischievous.";
+for (const evidence of ["Description:", "Personality:", "Backstory:"]) {
   assert.ok(signaturePrompt(richResident).includes(evidence), "Escaped personality cannot remove supporting evidence");
 }
 richResident.cardSnapshot.name = "A".repeat(129) + "𠮷" + "B".repeat(100);
@@ -197,13 +275,36 @@ assert.ok(
   signaturePrompt(richResident).includes(JSON.stringify(richResident.cardSnapshot.name)),
   "Full supplementary-script name survives unchanged",
 );
+const performer = structuredClone(richResident);
+performer.cardSnapshot.name = "Rowan";
+performer.cardSnapshot.description = 'A fox anthro who performs professionally as "Nightjar".';
+performer.cardSnapshot.summary = performer.cardSnapshot.description;
+performer.cardSnapshot.backstory = "Signs records and fan letters after every show.";
+performer.cardSnapshot.appearance = "𝄞".repeat(6000);
+const performerPrompt = signaturePrompt(performer);
+assert.ok(performerPrompt.length <= 8000, "Long excluded appearance and escaped personality fit the image contract");
+assert.ok(
+  !performerPrompt.includes("\nSummary:"),
+  "Identity description is supplied once without its duplicate summary",
+);
+for (const source of [performer.cardSnapshot.description, performer.cardSnapshot.backstory])
+  assert.ok(
+    performerPrompt.includes(JSON.stringify(source)),
+    "Signing identity and practice survive competing card prose",
+  );
 const generatedImage = `data:image/png;base64,${PNG.sync.write(pixels).toString("base64")}`;
 
 const records = new Map<string, any>();
-records.set("villages-village", { id: "villages-village", data: village, revision: 1 });
+records.set("villages-village", {
+  id: "villages-village",
+  packageId: "villages",
+  kind: "village",
+  data: village,
+  revision: 1,
+});
 records.set("villages-connections", {
   id: "villages-connections",
-  data: { imageConnectionId: "fixture-image" },
+  data: { imageConnectionId: "fixture-image", systemConnectionId: "__villages_system_disabled__" },
   revision: 1,
 });
 let failVillage = false,
@@ -212,9 +313,16 @@ let failVillage = false,
   blankImage = false,
   requests = 0,
   uploads = 0;
+let textRequests = 0;
 let imageGate: Promise<void> | undefined;
 let entered: (() => void) | undefined;
 const host = {
+  languageModels: {
+    resolveForRequest: async () => {
+      textRequests++;
+      throw Error("Signatures must not require a System connection");
+    },
+  },
   resources: { listCharacters: async () => [] },
   isDebugAgentsEnabled: () => false,
   logger: { warn() {}, error() {}, info() {}, debug() {}, debugOverride() {} },
@@ -239,7 +347,9 @@ const host = {
     }),
   },
 };
-const release = configureVillagesRuntime(host as any);
+const owner = createActivationScope(),
+  replacementOwner = createActivationScope();
+const release = owner.run(() => configureVillagesRuntime(host as any));
 let releaseReplacement: (() => void) | undefined;
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
@@ -252,7 +362,12 @@ globalThis.fetch = async (url, init) => {
     const body = JSON.parse(String(init?.body));
     assert.deepEqual([body.width, body.height], [1536, 1024]);
     assert.match(body.appearance, /Mara/);
-    assert.ok(body.appearance.length <= 4000);
+    assert.ok(body.appearance.length <= 8000);
+    const claim = [...records.values()].find(
+      (row) => row.kind === "resident-signature" && row.data.status === "running",
+    );
+    assert.equal(claim.data.prompt, body.appearance, "The prompt is saved before the only paid call");
+    assert.equal(claim.data.selection, undefined, "No separate signing-habit request is created");
     await imageGate;
     if (failProvider) return Response.json({ error: "Provider unavailable" }, { status: 503 });
     return Response.json({
@@ -275,6 +390,7 @@ async function main() {
   try {
     assert.equal((await readResidentSignature("mara")).status, "local");
     assert.equal(requests, 0, "Profile reads never generate");
+    assert.equal(textRequests, 0, "Profile reads never select a habit");
     records.get("villages-connections").data.imageConnectionId = "__villages_image_disabled__";
     const unavailable = await readResidentSignature("mara");
     assert.equal(unavailable.available, false);
@@ -316,6 +432,7 @@ async function main() {
     const first = await generateResidentSignature("mara", action(1, 0));
     assert.equal(first.status, "saved");
     assert.equal(requests, 1);
+    assert.equal(textRequests, 0, "A new signature uses one image call with System disabled");
     assert.equal(uploads, 2);
     assert.ok(first.saved?.image.ref.startsWith("global-gallery:"));
     assert.deepEqual(coerceVillageState(await readVillageAuthority()).villagers[0]?.signature, first.saved);
@@ -330,23 +447,14 @@ async function main() {
     assert.equal(failedUpload.recoverable, true);
     assert.deepEqual(failedUpload.saved, first.saved);
     failUpload = false;
-    const legacy = [...records.values()].find((row) => row.kind === "resident-signature");
-    legacy.data.revision = createHash("sha256")
-      .update(JSON.stringify(["Mara", village.villagers[0]!.cardSnapshot.personality]))
-      .digest("hex");
-    legacy.data.prompt = legacySignaturePrompt(village.villagers[0]!);
-    assert.equal(
-      (await readResidentSignature("mara")).recoverable,
-      true,
-      "Old paid responses remain recoverable after upgrade",
-    );
-    legacy.data.prompt = previousSignaturePrompt(village.villagers[0]!);
-    legacy.data.revision = createHash("sha256").update(JSON.stringify(legacy.data.prompt)).digest("hex");
-    assert.equal(
-      (await readResidentSignature("mara")).recoverable,
-      true,
-      "Previous character-mark responses remain recoverable",
-    );
+    const held = [...records.values()].find((row) => row.kind === "resident-signature");
+    const currentAttempt = structuredClone(held.data);
+    held.data.revision = "unrecognized-evidence";
+    const unsupported = structuredClone(held.data);
+    assert.equal((await readResidentSignature("mara")).recoverable, false);
+    assert.equal(requests, 2, "Reading an unrecognized source never buys a replacement");
+    assert.deepEqual(held.data, unsupported, "Reading cannot discard purchased evidence");
+    held.data = currentAttempt;
     records.get("villages-connections").data.imageConnectionId = "__villages_image_disabled__";
     const recovered = await generateResidentSignature("mara", action(3, 2));
     assert.equal(recovered.status, "saved");
@@ -458,93 +566,104 @@ async function main() {
     });
     const stopped = generateResidentSignature("mara", action(12, 0));
     await runtimeGate;
-    releaseReplacement = configureVillagesRuntime(host as any);
+    release();
+    owner.dispose();
+    releaseReplacement = replacementOwner.run(() => configureVillagesRuntime(host as any));
     unblock();
-    await assert.rejects(stopped, /runtime is not configured/);
-    assert.equal((await readResidentSignature("mara")).status, "interrupted");
-    assert.equal(uploads, beforeUploads, "Package replacement fences late gallery and Village writes");
-    // Supporting character evidence now fences late effects as personality does.
-    let releaseEvidence!: () => void;
-    imageGate = new Promise<void>((resolve) => {
-      releaseEvidence = resolve;
-    });
-    const evidenceEntered = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const priorAttempt = (await readResidentSignature("mara")).attempt;
-    const evidencePending = generateResidentSignature("mara", action(55, priorAttempt));
-    await evidenceEntered;
-    await mutateVillageState((state) => {
-      state.villagers[0]!.cardSnapshot.backstory = "Now signs harbor logs.";
-    });
-    const evidenceUploads = uploads;
-    releaseEvidence();
-    assert.equal((await evidencePending).status, "failed");
-    assert.equal(uploads, evidenceUploads, "Changed backstory fences the image before upload");
-    imageGate = undefined;
-    entered = undefined;
-
-    for (const field of ["appearance", "scenario", "systemPrompt", "postHistoryInstructions"] as const) {
-      let unblockField!: () => void;
+    await assert.rejects(stopped, /state service is not configured/);
+    await replacementOwner.run(async () => {
+      assert.equal((await readResidentSignature("mara")).status, "interrupted");
+      assert.equal(uploads, beforeUploads, "Package replacement fences late gallery and Village writes");
+      // Supporting character evidence now fences late effects as personality does.
+      let releaseEvidence!: () => void;
       imageGate = new Promise<void>((resolve) => {
-        unblockField = resolve;
+        releaseEvidence = resolve;
       });
-      const fieldEntered = new Promise<void>((resolve) => {
+      const evidenceEntered = new Promise<void>((resolve) => {
         entered = resolve;
       });
-      const attempt = (await readResidentSignature("mara")).attempt;
-      const pendingField = generateResidentSignature("mara", action(100 + attempt, attempt));
-      await fieldEntered;
+      const priorAttempt = (await readResidentSignature("mara")).attempt;
+      const evidencePending = generateResidentSignature("mara", action(55, priorAttempt));
+      await evidenceEntered;
       await mutateVillageState((state) => {
-        state.villagers[0]!.cardSnapshot[field] = `Changed ${field}`;
+        state.villagers[0]!.cardSnapshot.backstory = "Now signs harbor logs.";
       });
-      const beforeFieldUploads = uploads;
-      unblockField();
-      const result = await pendingField;
-      assert.equal(result.status, "failed", `${field} fences late results`);
-      assert.equal(result.recoverable, false);
-      assert.equal(uploads, beforeFieldUploads);
+      const evidenceUploads = uploads;
+      releaseEvidence();
+      assert.equal((await evidencePending).status, "failed");
+      assert.equal(uploads, evidenceUploads, "Changed backstory fences the image before upload");
       imageGate = undefined;
       entered = undefined;
-    }
-    // Full evidence, including text omitted from the provider prompt, fences recovery.
-    await mutateVillageState((state) => {
-      state.villagers[0]!.cardSnapshot.personality = "a".repeat(9000);
-    });
-    failUpload = true;
-    const evidenceAttempt = (await readResidentSignature("mara")).attempt;
-    assert.equal((await generateResidentSignature("mara", action(200, evidenceAttempt))).recoverable, true);
-    failUpload = false;
-    const unchangedPrompt = signaturePrompt((await readVillageAuthority()).villagers[0]!);
-    await mutateVillageState((state) => {
-      state.villagers[0]!.cardSnapshot.personality = "a".repeat(4500) + "b" + "a".repeat(4499);
-    });
-    assert.equal(signaturePrompt((await readVillageAuthority()).villagers[0]!), unchangedPrompt);
-    assert.equal(
-      (await readResidentSignature("mara")).recoverable,
-      false,
-      "Elided evidence changes fence paid recovery",
-    );
 
-    const requestsBeforeLongName = requests;
-    await mutateVillageState((state) => {
-      state.villagers[0]!.cardSnapshot.name = "a".repeat(5000);
+      for (const field of ["appearance", "scenario", "systemPrompt", "postHistoryInstructions"] as const) {
+        let unblockField!: () => void;
+        imageGate = new Promise<void>((resolve) => {
+          unblockField = resolve;
+        });
+        const fieldEntered = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const attempt = (await readResidentSignature("mara")).attempt;
+        const pendingField = generateResidentSignature("mara", action(100 + attempt, attempt));
+        await fieldEntered;
+        await mutateVillageState((state) => {
+          state.villagers[0]!.cardSnapshot[field] = `Changed ${field}`;
+        });
+        const beforeFieldUploads = uploads;
+        unblockField();
+        const result = await pendingField;
+        assert.equal(result.status, "failed", `${field} fences late results`);
+        assert.equal(result.recoverable, false);
+        assert.equal(uploads, beforeFieldUploads);
+        imageGate = undefined;
+        entered = undefined;
+      }
+      // Full evidence, including text omitted from the provider prompt, fences recovery.
+      await mutateVillageState((state) => {
+        state.villagers[0]!.cardSnapshot.personality = "a".repeat(9000);
+      });
+      failUpload = true;
+      const evidenceAttempt = (await readResidentSignature("mara")).attempt;
+      assert.equal((await generateResidentSignature("mara", action(200, evidenceAttempt))).recoverable, true);
+      failUpload = false;
+      const unchangedPrompt = signaturePrompt((await readVillageAuthority()).villagers[0]!);
+      await mutateVillageState((state) => {
+        state.villagers[0]!.cardSnapshot.personality = "a".repeat(4500) + "b" + "a".repeat(4499);
+      });
+      assert.equal(signaturePrompt((await readVillageAuthority()).villagers[0]!), unchangedPrompt);
+      assert.equal(
+        (await readResidentSignature("mara")).recoverable,
+        false,
+        "Elided evidence changes fence paid recovery",
+      );
+
+      const requestsBeforeLongName = requests,
+        textBeforeLongName = textRequests;
+      for (const name of ["a".repeat(9000), '"'.repeat(2500)]) {
+        await mutateVillageState((state) => {
+          state.villagers[0]!.cardSnapshot.name = name;
+        });
+        await assert.rejects(
+          generateResidentSignature("mara", action(56, (await readResidentSignature("mara")).attempt)),
+          /name is too long/,
+        );
+      }
+      assert.equal(requests, requestsBeforeLongName, "Oversized names fail before image dispatch");
+      assert.equal(textRequests, textBeforeLongName, "Oversized serialized names fail before System spending");
+      assert.equal(textRequests, 0, "Generation, recovery, retries and reads never resolve System");
+      console.log(
+        "Villager signatures: stable handwriting, transparent crop, persistence, free recovery, explicit retries and late-effect fences passed",
+      );
     });
-    await assert.rejects(
-      generateResidentSignature("mara", action(56, (await readResidentSignature("mara")).attempt)),
-      /name is too long/,
-    );
-    assert.equal(requests, requestsBeforeLongName, "Oversized names fail before image dispatch");
-    console.log(
-      "Villager signatures: stable handwriting, transparent crop, persistence, free recovery, explicit retries and late-effect fences passed",
-    );
   } finally {
     globalThis.fetch = originalFetch;
     release();
     releaseReplacement?.();
+    owner.dispose();
+    replacementOwner.dispose();
   }
 }
-void main().catch((error) => {
+await owner.run(main).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

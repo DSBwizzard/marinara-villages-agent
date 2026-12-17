@@ -11,8 +11,6 @@ import {
   signaturePrompt,
   signatureNegativePrompt,
   signatureEvidence,
-  previousSignaturePrompt,
-  legacySignaturePrompt,
 } from "../../domain/rules/resident-signature-prompt.js";
 import type { ResidentSignatureTasks } from "./resident-signature-tasks.js";
 import { createHash } from "node:crypto";
@@ -33,6 +31,7 @@ export interface ResidentSignaturePorts {
     width: number;
     height: number;
     maxBase64Length: number;
+    beforeDispatch?: () => Promise<void>;
   }): Promise<DecodedVillageImage>;
   prepareSignatureImage(
     decoded: DecodedVillageImage,
@@ -81,19 +80,10 @@ export function createResidentSignatures({
       incarnation,
       runtimeEpoch: villagesRuntimeEpoch(),
       revision: digest(signatureEvidence(resident)),
-      previousRevision: digest(previousSignaturePrompt(resident)),
-      legacyRevision: digest([resident.cardSnapshot.name, resident.cardSnapshot.personality]),
-      legacyPrompt: legacySignaturePrompt(resident),
     };
   }
   function matchesRevision(attempt: Attempt | undefined, current: Awaited<ReturnType<typeof subject>>) {
-    return Boolean(
-      attempt &&
-      (attempt.revision === current.revision ||
-        (attempt.revision === current.previousRevision &&
-          attempt.prompt === previousSignaturePrompt(current.resident)) ||
-        (attempt.revision === current.legacyRevision && attempt.prompt === current.legacyPrompt)),
-    );
+    return Boolean(attempt && attempt.revision === current.revision);
   }
   async function readAttempt(id: string) {
     const record = await villagesDocuments().getById(VILLAGES_PACKAGE_ID, id);
@@ -188,6 +178,10 @@ export function createResidentSignatures({
       matchesRevision(previous?.data, initial) &&
       Boolean(previous.data.response || (previous.data.original && previous.data.image));
     const connectionId = recover ? "" : await resolveVillageImageConnectionId();
+    if (!recover && JSON.stringify(initial.resident.cardSnapshot.name).length > 4000)
+      throw badRequest(
+        "This Villager's name is too long for signature artwork. Shorten the character name before generating a signature.",
+      );
     const data: Attempt = {
       ...(recover ? previous!.data : {}),
       attempt: expectedAttempt + 1,
@@ -200,10 +194,6 @@ export function createResidentSignatures({
       name: initial.resident.cardSnapshot.name,
       error: "",
     };
-    if (!recover && data.prompt.length > 4000)
-      throw badRequest(
-        "This Villager\u0027s name is too long for the image connection. Shorten the character name before generating a signature.",
-      );
     await saveAttempt(initial.documentId, data, previous?.record.revision);
     const checkpoint = async () => {
       if (villagesRuntimeEpoch() !== initial.runtimeEpoch) throw conflict("The Villages package runtime changed.");
@@ -230,6 +220,7 @@ export function createResidentSignatures({
           width: 1536,
           height: 1024,
           maxBase64Length: LIMIT,
+          beforeDispatch: stillCurrent,
         });
         data.response = image.dataUrl;
         await checkpoint();

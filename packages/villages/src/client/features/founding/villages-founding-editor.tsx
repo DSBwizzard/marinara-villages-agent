@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { SceneryStylePicker } from "../../shared/SceneryStylePicker.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 
@@ -6,25 +7,35 @@ export function SceneryStyleFields({
   profileId,
   onChange,
   onProfileChange,
+  onCommit,
+  disabled,
+  hint,
 }: {
+  disabled?: boolean;
+  hint?: string;
   value: string;
   profileId: string | null;
   onChange(value: string): void;
   onProfileChange(value: string | null): void;
+  onCommit?(next: { value: string; profileId: string | null }, debounce: boolean): void;
 }) {
+  const hintId = useId();
   return (
-    <fieldset className="villages-scenery-fields">
+    <fieldset className="villages-scenery-fields" disabled={disabled} aria-describedby={hint ? hintId : undefined}>
       <legend>Scenery art style</legend>
-      <label>
-        Style preset
-        <SceneryStylePicker
-          profileId={profileId}
-          onChange={(id) => {
-            onProfileChange(id);
-            if (id !== null) onChange("");
-          }}
-        />
-      </label>
+      {hint ? (
+        <small id={hintId} className="villages-style-hint">
+          {hint}
+        </small>
+      ) : null}
+      <SceneryStylePicker
+        profileId={profileId}
+        onChange={(id) => {
+          onProfileChange(id);
+          if (id !== null) onChange("");
+          onCommit?.({ value: id === null ? value : "", profileId: id }, false);
+        }}
+      />
       {profileId === null ? (
         <label>
           Style description
@@ -34,7 +45,10 @@ export function SceneryStyleFields({
             rows={3}
             maxLength={600}
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              onChange(event.target.value);
+              onCommit?.({ value: event.target.value, profileId: null }, true);
+            }}
           />
         </label>
       ) : null}
@@ -60,9 +74,7 @@ export function personalSpaceDraft(): PrivateDraft {
     ownerId: "player",
     name: "Your personal space",
     purpose: "Personal space",
-    venueClass: "residence",
     description: "",
     image: null,
-    state: { revision: 0, updatedAt: "", recent: null },
   };
 }

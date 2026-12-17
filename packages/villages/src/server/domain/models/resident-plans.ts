@@ -1,0 +1,23 @@
+export type SocialPlan = {
+  id: string;
+  dateKey: string;
+  actors: { id: string; incarnation: string }[];
+  venueId: string;
+  zoneId: string;
+  startMinute: number;
+  endMinute: number;
+  revisions: Record<string, string>;
+  kind: "meeting" | "avoidance";
+  status: "planned" | "completed" | "cancelled" | "missed";
+  followThrough?: true;
+  wishId?: string;
+};
+export type SceneFollowup = import("../decoding/resident-plans-codec.js").SceneFollowup;
+export type ResidentPlans = {
+  selectedDate: string;
+  outings?: Record<string, import("zod").infer<typeof import("../decoding/resident-plans-codec.js").outingPosition>>;
+  plans: SocialPlan[];
+  appointments?: import("zod").infer<typeof import("../decoding/agenda-codec.js").playerAppointments>;
+  appointmentRepairs?: Record<string, { operationId: string; at: string }>;
+  activities?: Record<string, SceneFollowup>;
+};

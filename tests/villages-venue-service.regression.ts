@@ -18,7 +18,7 @@ import { venueZones } from "../packages/villages/src/server/domain/rules/venue-z
 // Synthetic independent stores; no Engine runtime, host bindings or providers.
 function fixture(name: string) {
   const state = defaultVillageState();
-  const venue = venueDraft({ name, description: "A quiet meeting place.", classes: ["community"] }, null);
+  const venue = venueDraft({ name, description: "A quiet meeting place." }, null);
   venue.id = "venue";
   initializeVenueAccess(venue);
   state.venues = [venue];
@@ -57,34 +57,58 @@ async function main() {
     const f = fixture("Layout Scene lock");
     const navigation = createSceneNavigation();
     f.ports.withSceneNavigation = navigation.serializeNavigation;
-    let scene: Pick<VenueScene, "id" | "placeId" | "zoneId" | "zoneGrants"> | null = null;
+    let scene: Pick<VenueScene, "id" | "placeId" | "zoneId"> | null = null;
     f.ports.sceneQueries = () => ({ activeVenueSession: async () => scene });
     const venue = f.state.venues[0];
+    venue.access!.managerIds = ["player"];
+    const common = venue.zones!.find((zone) => zone.id !== "exterior")!;
+    venue.zones!.push({ ...structuredClone(common), id: "annex", name: "Annex", connectedTo: ["exterior"] });
+    venue.zones!.find((zone) => zone.id === "exterior")!.connectedTo!.push("annex");
     const zones = materializeConnections(venueZones(venue));
-    const change = {
+    const cosmetic = {
       base: zoneLayoutKey(zones, venue.zoneLayout),
       positions: resolveZoneLayout(zones.map((z) => z.id)),
       connections: zones.map((z) => ({ id: z.id, connectedTo: z.connectedTo! })),
     };
     const commands = createVenueCommands(f.ports);
-    scene = { id: "scene", placeId: "another-venue", zoneId: "exterior", zoneGrants: [] };
-    const before = structuredClone(venue);
+    scene = { id: "scene", placeId: "another-venue", zoneId: "exterior" };
+    cosmetic.positions.exterior.x = 2;
+    const beforeArrangement = JSON.stringify(venue);
+    await assert.rejects(commands.updateVenueZoneLayout(venue.id, cosmetic), /End the active Scene/);
+    assert.equal(JSON.stringify(venue), beforeArrangement, "An active Scene blocks even cosmetic layout changes");
+    scene = null;
+    await commands.updateVenueZoneLayout(venue.id, cosmetic);
+    assert.equal(venue.zoneLayout!.exterior.x, 2, "Box arrangement resumes after the Scene ends");
+    scene = { id: "scene", placeId: "another-venue", zoneId: "exterior" };
+    assert.deepEqual(
+      venue.zones!.map((zone) => zone.connectedTo),
+      zones.map((zone) => zone.connectedTo),
+      "Arranging boxes never changes passages",
+    );
+    const change = {
+      ...cosmetic,
+      base: zoneLayoutKey(venue.zones!, venue.zoneLayout),
+      connections: cosmetic.connections.map((zone) => ({ ...zone, connectedTo: [...zone.connectedTo] })),
+    };
+    change.connections.find((zone) => zone.id === common.id)!.connectedTo.push("annex");
+    change.connections.find((zone) => zone.id === "annex")!.connectedTo.push(common.id);
+    const before = JSON.stringify(venue);
     await assert.rejects(commands.updateVenueZoneLayout(venue.id, change), /End the active Scene/);
-    assert.deepEqual(venue, before, "Scene anywhere blocks layout writes");
+    assert.equal(JSON.stringify(venue), before, "Scene anywhere blocks passage changes");
     scene = null;
     let release!: () => void;
     const entry = navigation.serializeNavigation(async () => {
       await new Promise<void>((resolve) => {
         release = resolve;
       });
-      scene = { id: "new-scene", placeId: venue.id, zoneId: "exterior", zoneGrants: [] };
+      scene = { id: "new-scene", placeId: venue.id, zoneId: "exterior" };
     });
     await Promise.resolve();
     const save = commands.updateVenueZoneLayout(venue.id, change);
     release();
     await entry;
     await assert.rejects(save, /End the active Scene/);
-    assert.deepEqual(venue, before, "Scene entry admitted first blocks an already queued layout save");
+    assert.equal(JSON.stringify(venue), before, "Scene entry admitted first blocks an already queued layout save");
     scene = null;
     await commands.updateVenueZoneLayout(venue.id, change);
     assert.deepEqual(venue.zoneLayout, change.positions, "editing resumes after the Scene ends");
@@ -108,30 +132,8 @@ async function main() {
   const firstCommands = createVenueCommands(first.ports);
   const secondCommands = createVenueCommands(second.ports);
   assert.deepEqual(first.events, [], "Constructing Venue commands does not resolve image targets.");
-  assert.equal(await firstCommands.imageTarget(undefined), undefined);
-  assert.equal(await firstCommands.imageTarget({ venueId: "missing" }), undefined);
-  await assert.rejects(firstCommands.imageTarget({ zoneId: 7 }), /text IDs/);
-  assert.deepEqual(first.events, [], "No-target and invalid-ID paths never read storage.");
-  const imageZone = {
-    ...defaultVenueSpace("community"),
-    id: "common",
-    kind: "public" as const,
-    name: "Common Space",
-    seen: true,
-  };
-  first.state.venues[0].zones = [imageZone];
-  assert.equal(await firstCommands.imageTarget({ venueId: "venue", zoneId: imageZone.id }), imageZone.id);
-  assert.deepEqual(first.events, ["read"], "A target query performs one owned read and no Scene reconciliation.");
-  await assert.rejects(secondCommands.imageTarget({ venueId: "missing", zoneId: imageZone.id }), /no longer exists/);
-  await assert.rejects(
-    firstCommands.imageTarget({ venueId: "venue", zoneId: imageZone.id, privateSpaceId: "other" }),
-    /Conflicting private/,
-  );
-  await assert.rejects(
-    firstCommands.imageTarget({ venueId: "venue", zoneId: imageZone.id, privateOwnerId: "other" }),
-    /Conflicting personal/,
-  );
-  await assert.rejects(firstCommands.imageTarget({ venueId: "venue", zoneId: "missing" }), /no longer here/);
+  await assert.rejects(firstCommands.assertVenueImageAccess("missing", "common"), /no longer here/);
+  await assert.rejects(firstCommands.assertVenueImageAccess("venue", "missing"), /no longer exists/);
   first.events.length = 0;
   second.events.length = 0;
   const pending = firstCommands.updateVillageVenue("venue", { name: "First revised" });
@@ -145,19 +147,31 @@ async function main() {
 
   const releaseFirst = configureVenueCommands(firstCommands);
   const releaseSecond = configureVenueCommands(secondCommands);
+  const boundSecond = venueCommands();
   releaseFirst();
-  assert.equal(venueCommands(), secondCommands, "an older binding cannot clear its replacement");
+  assert.equal(venueCommands(), boundSecond, "an older binding cannot clear its replacement");
   releaseSecond();
   assert.throws(venueCommands, /not configured/);
 
   const access = fixture("Access");
+  access.state.venues[0].access!.managerIds = ["player"];
   const accessCommands = createVenueCommands(access.ports);
+  await assert.rejects(
+    accessCommands.changeVenueAccess("venue", {
+      action: "destinations",
+      operationId: "blocked",
+      expectedRevision: 0,
+      zoneId: null,
+      visitorId: "player",
+    }),
+    /cannot change housing or work assignments/,
+  );
   await accessCommands.changeVenueAccess("venue", {
-    action: "destinations",
-    operationId: "destinations",
+    action: "venue-policy",
+    operationId: "policy",
     expectedRevision: 0,
     zoneId: null,
-    visitorId: "player",
+    managerIds: [],
   });
   assert.deepEqual(
     access.events,
@@ -165,6 +179,16 @@ async function main() {
     "effectful Scene reconciliation stays before and after the write",
   );
   assert.equal(access.state.venues[0].access!.revision, 1);
+  await assert.rejects(
+    accessCommands.changeVenueAccess("venue", {
+      action: "venue-policy",
+      operationId: "claim-vacant-venue",
+      expectedRevision: 1,
+      zoneId: null,
+      managerIds: ["player"],
+    }),
+    /You do not manage access/,
+  );
 
   const deletion = fixture("Deletion");
   deletion.ports.sceneQueries = () => ({
@@ -189,16 +213,7 @@ async function main() {
   retry.state.venues[0].presentation.image = newImage;
 
   await assert.rejects(
-    () =>
-      createVenueCommands(retry.ports).setVillageVenueImage(
-        "venue",
-        null,
-        undefined,
-        "",
-        false,
-        undefined,
-        "stale-context",
-      ),
+    () => createVenueCommands(retry.ports).setVillageVenueImage("venue", "exterior", null, false, "stale-context"),
     /scenery changed/,
   );
   assert.deepEqual(retry.state.venues[0].presentation.image, newImage);
@@ -210,8 +225,8 @@ async function main() {
   editVenue.zones = [
     {
       ...defaultVenueSpace("community", "Original workspace."),
-      id: "staff",
-      kind: "staff",
+      id: "restricted",
+      kind: "restricted",
       name: "Workroom",
       controllerIds: ["resident"],
       seen: true,
@@ -221,27 +236,31 @@ async function main() {
   const commands = createVenueCommands(edits.ports);
   const beforeRename = structuredClone(editVenue.zones[0]);
   editVenue.zones[0].seen = false;
-  await commands.renameVillageZone("venue", "staff", { name: " Studio " });
+  await commands.renameVillageZone("venue", "restricted", { name: " Studio " });
   assert.equal(editVenue.zones[0].name, "Studio");
   assert.equal(editVenue.zones[0].seen, false, "renaming does not discover an interior");
   assert.deepEqual(editVenue.zones[0].state, beforeRename.state);
   assert.deepEqual(editVenue.zones[0].image, beforeRename.image);
   assert.equal(editVenue.zones[0].description, beforeRename.description);
-  await assert.rejects(() => commands.renameVillageZone("venue", "staff", { name: "", description: "replacement" }));
   await assert.rejects(() =>
-    commands.renameVillageZone("venue", "staff", { name: "Studio", description: "replacement" }),
+    commands.renameVillageZone("venue", "restricted", { name: "", description: "replacement" }),
   );
-  await assert.rejects(() => commands.updateVillageVenue("venue", { description: "replacement" }), /Project/);
+  await assert.rejects(() =>
+    commands.renameVillageZone("venue", "restricted", { name: "Studio", description: "replacement" }),
+  );
+  await assert.rejects(() => commands.updateVillageVenue("venue", { description: "replacement" }), /REPAIR/);
   editVenue.zones.push({ ...structuredClone(beforeRename), id: "exterior", kind: "exterior", name: "Exterior" });
-  await assert.rejects(
-    () => commands.renameVillageZone("venue", "exterior", { name: "Front door" }),
-    /always named Exterior/,
+  await commands.renameVillageZone("venue", "exterior", { name: "Front door" });
+  assert.equal(
+    editVenue.zones.find((zone) => zone.id === "exterior")!.name,
+    "Front door",
+    "Entrance uses the same editable Zone heading",
   );
   console.log(
     "Venue service ports, overlapping independent stores, binding ownership, Scene timing and retry fences passed.",
   );
 }
-main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

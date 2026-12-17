@@ -3,15 +3,12 @@ import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/vi
 import { destinationPlaces } from "../../shared/presentation.js";
 
 export interface SettingsDraftValues {
-  knowledgeDraft: string;
   personaDraft: string;
-  settingDraft: string;
   lorebookDraft: string[];
   loreTokenBudgetDraft: number;
   sceneryStyle: string;
   sceneryStyleProfileId: string | null;
   personalizeHomes: boolean;
-  visualLoreDefault: boolean;
   venuesDraft: VillageVenue[];
 }
 type Setters = {
@@ -19,21 +16,15 @@ type Setters = {
     React.SetStateAction<SettingsDraftValues[K]>
   >;
 };
-export type SavedSettingsDraft = Pick<
-  SettingsDraftValues,
-  "knowledgeDraft" | "personaDraft" | "settingDraft" | "lorebookDraft" | "loreTokenBudgetDraft" | "visualLoreDefault"
->;
+export type SavedSettingsDraft = Pick<SettingsDraftValues, "personaDraft" | "lorebookDraft" | "loreTokenBudgetDraft">;
 function savedValues(snapshot: NonNullable<VillageSnapshot>): SettingsDraftValues {
   return {
-    knowledgeDraft: snapshot.settings.promptKnowledge,
     personaDraft: snapshot.settings.playerPersonaId,
-    settingDraft: snapshot.settings.setting,
     lorebookDraft: [...snapshot.settings.selectedLorebookIds],
     loreTokenBudgetDraft: snapshot.settings.loreTokenBudget,
     sceneryStyle: snapshot.settings.sceneryArtStyle ?? "",
     sceneryStyleProfileId: snapshot.settings.sceneryStyleProfileId ?? null,
     personalizeHomes: snapshot.settings.personalizeVenueImagesByDefault !== false,
-    visualLoreDefault: snapshot.settings.useVisualLoreByDefault !== false,
     venuesDraft: destinationPlaces(snapshot.settings.venues).map((venue) => ({ ...venue })),
   };
 }
@@ -55,15 +46,12 @@ export function useSettingsDraftSession(ports: Setters & { snapshot: VillageSnap
     ) => {
       setter((current) => (!prior || equal(current, prior[key]) || equal(current, next[key]) ? next[key] : current));
     };
-    seed("knowledgeDraft", ports.setKnowledgeDraft);
     seed("personaDraft", ports.setPersonaDraft);
-    seed("settingDraft", ports.setSettingDraft);
     seed("lorebookDraft", ports.setLorebookDraft);
     seed("loreTokenBudgetDraft", ports.setLoreTokenBudgetDraft);
     seed("sceneryStyle", ports.setSceneryStyle);
     seed("sceneryStyleProfileId", ports.setSceneryStyleProfileId);
     seed("personalizeHomes", ports.setPersonalizeHomes);
-    seed("visualLoreDefault", ports.setVisualLoreDefault);
     seed("venuesDraft", ports.setVenuesDraft);
     baseline.current = next;
   }, [ports]);
@@ -76,22 +64,16 @@ export function useSettingsDraftSession(ports: Setters & { snapshot: VillageSnap
       ) => {
         setter((current) => (equal(current, submitted[key]) ? next[key] : current));
       };
-      accept("knowledgeDraft", ports.setKnowledgeDraft);
       accept("personaDraft", ports.setPersonaDraft);
-      accept("settingDraft", ports.setSettingDraft);
       accept("lorebookDraft", ports.setLorebookDraft);
       accept("loreTokenBudgetDraft", ports.setLoreTokenBudgetDraft);
-      accept("visualLoreDefault", ports.setVisualLoreDefault);
       // Other editable sections keep their own drafts and saving commands.
       baseline.current = baseline.current
         ? {
             ...baseline.current,
-            knowledgeDraft: next.knowledgeDraft,
             personaDraft: next.personaDraft,
-            settingDraft: next.settingDraft,
             lorebookDraft: next.lorebookDraft,
             loreTokenBudgetDraft: next.loreTokenBudgetDraft,
-            visualLoreDefault: next.visualLoreDefault,
           }
         : next;
     },

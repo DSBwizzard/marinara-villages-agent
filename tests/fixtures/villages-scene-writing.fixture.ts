@@ -8,23 +8,30 @@ import {
 import type { VillagerCard } from "../../packages/villages/src/server/domain/models/catalog-model.js";
 import type { VenueScene } from "../../packages/villages/src/server/domain/models/scene-model.js";
 import type { VillageState } from "../../packages/villages/src/server/domain/models/world.js";
+import { findLocation } from "../../packages/villages/src/server/domain/rules/places.js";
+import { captureSceneContinuity } from "../../packages/villages/src/server/domain/rules/scene-continuity.js";
+import { captureSceneLayout } from "../../packages/villages/src/server/domain/rules/scene-layout.js";
 import { snapshotFromCard } from "../../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
-import { wishFingerprint } from "../../packages/villages/src/server/domain/rules/social-wishes.js";
-import { sceneWritingCapabilities } from "../../packages/villages/src/server/domain/rules/scene-compact-contract.js";
+import { venueFixture } from "../helpers/venues.fixture.js";
 import {
   createSceneWriting,
   type SceneWritingPorts,
 } from "../../packages/villages/src/server/features/scenes/writing-service.js";
 
+type Model = Awaited<ReturnType<ReturnType<SceneWritingPorts["villagesLanguageModels"]>["resolveForRequest"]>>;
+
 /** Exercise the current Scene prompt path with a fitting model that cannot generate. */
-export async function currentScenePrompt(
+export async function prepareScenePrompt(
   state: VillageState,
   card: VillagerCard,
   mode: "greet" | "chat" | "leave" = "chat",
   message = "What do you think?",
   overrides: Partial<VenueScene> = {},
-  operationInput: ReturnType<SceneWritingPorts["venueOperationInput"]> = {},
+  fitContext?: Model["fitContext"],
+  rankRecall?: SceneWritingPorts["rankRecall"],
+  gameplay?: { reply: (prompt: string) => string; lore?: SceneWritingPorts["readVillageLore"] },
 ) {
+  const at = overrides.startedAt ?? "2026-10-07T12:00:00.000Z";
   const snapshot = {
     ...snapshotFromCard(
       {
@@ -37,53 +44,71 @@ export async function currentScenePrompt(
       },
       1,
     ),
-    capturedAt: "2026-10-07T12:00:00.000Z",
+    capturedAt: at,
   };
   const world = coerceVillageState({
     ...defaultVillageState(),
 
     ...state,
+    seed: state.seed || "prompt-fixture",
+    setupAt: state.setupAt || at,
     villagers: state.villagers.some((resident) => resident.characterId === card.id)
       ? state.villagers.map((resident) =>
           resident.characterId === card.id ? { ...resident, cardSnapshot: snapshot } : resident,
         )
-      : [...state.villagers, { characterId: card.id, cardSnapshot: snapshot, addedAt: "2026-10-07T12:00:00.000Z" }],
+      : [
+          ...state.villagers,
+          {
+            letterFontId: "caveat",
+            characterId: card.id,
+            incarnation: "prompt-" + card.id,
+            cardSnapshot: snapshot,
+            addedAt: at,
+          },
+        ],
   });
   assert.deepEqual(
     world.villagers.map((resident) => resident.characterId).sort(),
     [...new Set([...state.villagers.map((resident) => resident.characterId), card.id])].sort(),
     "all supplied residents, including hidden actors, survive current save decoding",
   );
+  const placeId = overrides.placeId ?? "common-room";
+  let venue = findLocation(world, placeId);
+  if (!venue && !overrides.placeId) {
+    venue = venueFixture({
+      spaces: [{ id: "community", description: "A familiar gathering place.", image: null }],
+      id: placeId,
+      name: "Common room",
+      description: "A familiar gathering place.",
+    });
+    world.venues.push(venue);
+  }
+  assert(venue, "The prompt fixture needs its current Place");
+  const zoneId = overrides.zoneId ?? "exterior";
+  const participants = overrides.participants ?? [{ characterId: card.id, name: card.name, doing: "keeping bees" }];
   const session = coerceSession({
-    version: 3,
-    semanticVersion: 2,
     id: "prompt-fixture",
-    placeId: "common-room",
-    placeName: "Common room",
-    area: "public",
+    placeId,
+    placeName: venue.name,
     status: "active",
-    startedAt: "2026-10-07T12:00:00.000Z",
-    zoneId: "exterior",
+    startedAt: at,
+    zoneId,
     villageSeed: world.seed,
-    participants: [{ characterId: card.id, name: card.name, doing: "keeping bees" }],
-    activeIds: [card.id],
+    participants,
+    activeIds: participants.map(({ characterId }) => characterId),
+    sceneAttendance: {
+      capturedAt: at,
+      layout: captureSceneLayout(venue),
+      occupants: participants.map((participant) => ({ ...participant, zoneId })),
+    },
     lines: [],
     submissions: [],
     ...overrides,
+    version: 5,
   });
-  // Contact generation is request-local and intentionally absent from saved decoding.
   session.contactGeneration = overrides.contactGeneration;
-  const admission = {
-    writingContractVersion: 3,
-    semanticPipelineVersion: 3,
-    residentActionsVersion: 2,
-    interactionScopeVersion: 6,
-    playerAgencyVersion: 1,
-    writingCapabilities: sceneWritingCapabilities(world, session),
-    ...operationInput,
-  };
-  const forbidden = () => assert.fail("Prompt preparation must not generate, interpret, or mutate a Scene.");
-  type Model = Awaited<ReturnType<ReturnType<SceneWritingPorts["villagesLanguageModels"]>["resolveForRequest"]>>;
+  session.continuity ??= captureSceneContinuity(world, session, Date.parse(at));
+  const forbidden = () => assert.fail("Prompt preparation called generation.");
   const model: Model = {
     name: "Prompt fixture",
     model: "prompt-fixture",
@@ -91,17 +116,18 @@ export async function currentScenePrompt(
     maxContext: 100000,
     maxOutputTokens: 4096,
     chatComplete: forbidden,
-    fitContext(messages, options) {
-      return {
+    fitContext:
+      fitContext ??
+      ((messages, options) => ({
         messages,
         maxTokens: options?.maxTokens,
         estimatedTokensBefore: 10,
         estimatedTokensAfter: 10,
         trimmed: false,
-      };
-    },
+      })),
   };
   const ports: SceneWritingPorts = {
+    rankRecall,
     readVillageState: async () => world,
     villagesConnectionIdFor: async (purpose) => {
       assert.equal(purpose, "narration");
@@ -113,19 +139,29 @@ export async function currentScenePrompt(
         return model;
       },
     }),
-    readVillageLore: async () => [],
+    readVillageLore: gameplay?.lore ?? (async () => []),
     readEffectiveVillagerCard,
-    wishFingerprint,
-    villagesLogger: () => ({ warn: forbidden }),
-    measurePipeline: forbidden,
+    measurePipeline: gameplay ? async (_name, _context, work) => work() : forbidden,
     runtimeDebug() {},
-    venueOperationId: () => "",
-    venueOperationInput: () => admission,
+    venueOperationId: () => "prompt-fixture-operation",
     rejectVenueCompletion: forbidden,
-    completeWithRoom: forbidden,
-    refreshZoneParticipants: forbidden,
+    completeWithRoom: gameplay
+      ? async (_model, messages) => ({
+          content: gameplay.reply(messages.map((row) => row.content).join("\n")),
+          finishReason: "stop",
+        })
+      : forbidden,
   };
-  const result = await createSceneWriting(ports).prepareVenueTurnMessages(session, message, mode, "", null);
+  const writing = createSceneWriting(ports);
+  const result = await writing.prepareVenueTurnMessages(
+    "fixture-request",
+    session,
+    message,
+    mode,
+    undefined,
+    undefined,
+    !!gameplay,
+  );
   const prompt = result.fitted.messages.map((entry) => entry.content).join("\n");
   assert.doesNotMatch(prompt, /no longer resident/u);
   for (const field of [
@@ -137,14 +173,36 @@ export async function currentScenePrompt(
     "appearance",
     "postHistoryInstructions",
   ] as const) {
-    if (result.audience.includes(card.id) && card[field]?.trim())
+    if (
+      result.readset.source.scene.contactGeneration?.actorIds?.includes(card.id) &&
+      card[field]?.trim() &&
+      !card[field].includes("{{") &&
+      !gameplay
+    )
       assert.ok(prompt.includes(card[field].trim()), `the actual Scene writer includes authored ${field}`);
   }
   if (mode === "chat")
     assert.deepEqual(
-      result.fitted.messages.at(-1),
+      result.fitted.messages.at(-2),
       { role: "user", content: message },
-      "the actual submitted player line remains a separate final user message",
+      "the exact submitted player line remains separate from the game’s reply reminder",
     );
-  return prompt;
+  return {
+    ...result,
+    prompt,
+    generate: () => writing.generate(session, message, mode, undefined, undefined, undefined, true),
+  };
+}
+
+export async function currentScenePrompt(...args: Parameters<typeof prepareScenePrompt>) {
+  return (await prepareScenePrompt(...args)).prompt;
+}
+
+export function scenePromptPacket(
+  prompt: string,
+  root: "calendar" | "player" | "location" | "interaction" | "venue",
+): any {
+  const packet = prompt.split("\n").find((line) => line.startsWith(`{"${root}":`));
+  assert(packet, "The GM receives the requested structured Scene packet");
+  return JSON.parse(packet);
 }

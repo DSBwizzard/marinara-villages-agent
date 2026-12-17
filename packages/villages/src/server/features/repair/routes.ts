@@ -20,6 +20,8 @@ export function registerRepairRoutes(app: FastifyInstance) {
       offset?: string;
       personId?: string;
       section?: string;
+      browse?: string;
+      memoryState?: string;
     };
   }>("/repair/records", async (request, reply) => {
     try {
@@ -29,6 +31,8 @@ export function registerRepairRoutes(app: FastifyInstance) {
         Math.max(0, Number(request.query.offset) || 0),
         request.query.personId,
         request.query.section,
+        request.query.browse === "places",
+        request.query.memoryState,
       );
     } catch (e) {
       return fail(reply, e, "reading repair records");

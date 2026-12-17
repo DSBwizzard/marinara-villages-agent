@@ -5,8 +5,7 @@ import { notFound, conflict } from "../../domain/rules/errors.js";
 import { applySceneMutation } from "../../domain/rules/scene-mutation.js";
 import { VILLAGES_PACKAGE_ID } from "../engine/runtime-host.js";
 import { ACTIVE_ID, SESSION_PREFIX, activeSlot, sessionSlot } from "./scene-slots.js";
-import { createSceneHistory, readActiveSceneOwner, sceneWishOwners } from "./scene-history.js";
-import { wishHistoryStore } from "./wish-history.js";
+import { createSceneHistory, readActiveSceneOwner } from "./scene-history.js";
 import { withRepairWork } from "./repair-gate.js";
 import { memoryRequire } from "../../domain/rules/memory-integrity.js";
 export interface SceneRepositoryPorts {
@@ -20,14 +19,11 @@ export function createSceneRepository({ villagesDocuments, mutateDocument, onPla
     return withRepairWork(async () => {
       const documents = villagesDocuments();
       const active = await readActiveSceneOwner(documents);
-      const scene = active.scene?.data as VenueScene | undefined;
-      wishHistoryStore(documents).retainScene(
-        scene ? sceneWishOwners(scene) : [],
-        scene?.continuity
-          ? { sceneId: scene.id, seed: scene.continuity.seed, setupAt: scene.continuity.setupAt }
-          : undefined,
-      );
-      return coerceActive(active.pointer?.data);
+      const arrival = (active.scene?.data as Pick<VenueScene, "arrival"> | undefined)?.arrival;
+      return {
+        ...coerceActive(active.pointer?.data),
+        ...(arrival?.sourceId && !arrival.settled ? { settlingSourceId: arrival.sourceId } : {}),
+      };
     });
   }
 
@@ -56,10 +52,11 @@ export function createSceneRepository({ villagesDocuments, mutateDocument, onPla
     return result!;
   }
 
-  async function selectActiveScene(id: string, placeId: string): Promise<void> {
+  async function selectActiveScene(id: string, placeId: string, fromId?: string): Promise<void> {
     let released = "";
     await mutateDocument(ACTIVE_ID, activeSlot, (state) => {
-      if (state.sessionId && state.sessionId !== id) throw conflict("Finish the active Scene first.");
+      if (state.sessionId !== id && (fromId ? state.sessionId !== fromId : state.sessionId))
+        throw conflict("The active Scene changed. Refresh before entering.");
       released = state.playbackSceneId ?? "";
       state.sessionId = id;
       state.placeId = placeId;

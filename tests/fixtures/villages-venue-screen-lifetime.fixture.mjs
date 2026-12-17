@@ -13,42 +13,41 @@ export async function createVenueScreenHarness(browser) {
 import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import {StrictMode,useState,useCallback} from 'react';
 import {useVenueScreenCommands} from './packages/villages/src/client/features/venues/screen-commands.js';
 import {VenueScreen} from './packages/villages/src/client/features/venues/VenueScreen.js';
-import {VenueAccessPanel} from './packages/villages/src/client/features/venues/villages-venue-access.js';
 import {useSaveBackgroundPace} from './packages/villages/src/client/features/settings/actions.js';
 import {ConfirmationProvider} from './packages/villages/src/client/shared/confirmation.js';
 function Harness(){
 const [snapshot,rawSnapshot]=useState(window.seed),[screen,setScreen]=useState('venue'),[venueId,setVenueId]=useState('A / venue'),[venuePage,setVenuePage]=useState(window.page),[venueZoneKey,setVenueZoneKey]=useState(window.initialZone);
+const [room,setRoom]=useState(null); const [venueSection,setVenueSection]=useState('about');
 const [busy,rawBusy]=useState(false),[settingsError,rawSettingsError]=useState(''),[venueEditBusy,rawEditBusy]=useState(false),[venueEditError,rawEditError]=useState(''),[venueEditNotice,rawNotice]=useState(''),
-[venueEditDraft,rawDraft]=useState(window.draft),[venueProposalDraft,rawProposal]=useState(window.proposal),[placeProblem,rawProblem]=useState(null);
+[venueEditDraft,rawDraft]=useState(window.draft),[placeProblem,rawProblem]=useState(null);
 const setSnapshot=useCallback(v=>{window.calls.snapshot++;rawSnapshot(v)},[]),setBusy=useCallback(v=>{window.calls.busy++;rawBusy(v)},[]),setSettingsError=useCallback(v=>{window.calls.settingsError++;rawSettingsError(v)},[]),
 setVenueEditBusy=useCallback(v=>{window.calls.editBusy++;rawEditBusy(v)},[]),setVenueEditError=useCallback(v=>{window.calls.editError++;rawEditError(v)},[]),setVenueEditNotice=useCallback(v=>{window.calls.notice++;rawNotice(v)},[]),
-setVenueEditDraft=useCallback(v=>{window.calls.draft++;rawDraft(v)},[]),setVenueProposalDraft=useCallback(v=>{window.calls.proposal++;rawProposal(v)},[]),setPlaceProblem=useCallback(v=>{window.calls.problem++;rawProblem(v)},[]);
-const ports={snapshot,screen,venueId,venuePage,venueZoneKey,venueEditDraft,venueProposalDraft,setSnapshot,setBusy,setSettingsError,setVenueEditBusy,setVenueEditError,setVenueEditNotice,setVenueEditDraft,setVenueProposalDraft,setPlaceProblem};
+setVenueEditDraft=useCallback(v=>{window.calls.draft++;rawDraft(v)},[]),setPlaceProblem=useCallback(v=>{window.calls.problem++;rawProblem(v)},[]);
+const ports={snapshot,screen,venueId,venuePage,venueZoneKey,venueEditDraft,setSnapshot,setBusy,setSettingsError,setVenueEditBusy,setVenueEditError,setVenueEditNotice,setVenueEditDraft,setPlaceProblem};
 const commands=useVenueScreenCommands(ports),pace=useSaveBackgroundPace(ports),place=snapshot.settings.venues.find(v=>v.id===venueId);
-const actions={name:()=>commands.saveVenueName(place,venueEditDraft.name),image:()=>commands.saveVenueImageContext(place,{useAssignedVillagerContext:false,useVisualLore:true}),player:()=>commands.requestPlayerMove(place.id,' private / target '),access:()=>commands.changeVenueAccess(place.id,window.accessCommand),retry:()=>commands.retryPrivateSpacePreparation(),
-zone:()=>commands.saveVenueZone(place.id,venueZoneKey,window.zoneBody),residence:()=>commands.proposeResidenceMove('resident / A','target / B',' private / target '),
-layout:()=>commands.commitVenueZoneLayout(place.id),discard:()=>commands.discardVenueZoneLayout(place.id),proposal:()=>commands.submitVenueProposal(place,venueProposalDraft),pace:()=>pace('quiet')};
+const actions={name:()=>commands.saveVenueName(place,venueEditDraft.name),image:()=>commands.saveVenueImageContext(place,{useAssignedVillagerContext:false,useVisualLore:true}),access:()=>commands.changeVenueAccess(place.id,window.accessCommand),retry:()=>commands.retryPrivateSpacePreparation(),
+zone:()=>commands.saveVenueZone(place.id,venueZoneKey,window.zoneBody),
+layout:()=>commands.commitVenueZoneLayout(place.id),discard:()=>commands.discardVenueZoneLayout(place.id),pace:()=>pace('quiet')};
 const capture=p=>{window.pending.push(Promise.resolve(p).then(value=>({value}),cause=>({error:cause.message})));return window.pending.length-1};
 const run=kind=>capture(actions[kind]());const ui=Object.fromEntries(Object.entries(commands).map(([key,fn])=>[key,typeof fn==='function'?(...args)=>{const p=fn(...args);capture(p);return p}:fn]));
 const jump=({id=venueId,page=venuePage,zone=venueZoneKey,active=true}={})=>flushSync(()=>{setVenueId(id);setVenuePage(page);setVenueZoneKey(zone);setScreen(active?'venue':'home');
-const v=window.seed.settings.venues.find(v=>v.id===id);rawDraft(v?{...structuredClone(v),name:'Draft '+id}:null);rawProposal(structuredClone(window.proposal));rawEditError('B marker');rawNotice('B marker');rawSettingsError('B marker');rawProblem({id,text:'B marker'});});
-window.h={run,cross:kinds=>kinds.forEach(run),retain:kind=>{window.old=actions[kind]},old:()=>capture(window.old()),jump,
-edit:patch=>rawDraft(current=>({...current,...patch})),proposal:patch=>rawProposal(current=>({...current,...patch})),
+const v=window.seed.settings.venues.find(v=>v.id===id);rawDraft(v?{...structuredClone(v),name:'Draft '+id}:null);rawEditError('B marker');rawNotice('B marker');rawSettingsError('B marker');rawProblem({id,text:'B marker'});});
+window.h={run,scene:active=>setRoom(active?{id:'active-scene',status:'active'}:null),cross:kinds=>kinds.forEach(run),retain:kind=>{window.old=actions[kind]},old:()=>capture(window.old()),jump,
+edit:patch=>rawDraft(current=>({...current,...patch})),
 reset:()=>flushSync(()=>{rawSnapshot({...window.seed,isFounded:false,settings:{...window.seed.settings,setting:'reset'}});rawBusy(true)}),
 refound:()=>flushSync(()=>{rawSnapshot({...window.seed,isFounded:true,settings:{...window.seed.settings,setting:'B'}});rawBusy(false);rawEditBusy(false);rawEditError('B marker');rawNotice('B marker');rawSettingsError('B marker')}),
 poll:()=>rawSnapshot(current=>structuredClone(current)),hydrate:()=>rawSnapshot(current=>({...current,isFounded:true})),
+world:()=>rawSnapshot(current=>({...current,worldScope:'d'.repeat(64),settings:{...current.settings,setting:'New world'}})),
 removeVenue:()=>rawSnapshot(current=>({...current,settings:{...current.settings,venues:current.settings.venues.filter(v=>v.id!==venueId)}})),
 revision:()=>rawSnapshot(current=>({...current,settings:{...current.settings,venues:current.settings.venues.map(v=>v.id===venueId?{...v,accessView:{...v.accessView,revision:v.accessView.revision+1}}:v)}})),
-read:()=>({setting:snapshot.settings.setting,founded:snapshot.isFounded,screen,venueId,venuePage,venueZoneKey,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,venueProposalDraft,placeProblem})};
-const editorZone=place?.zones.find(z=>z.id===venueZoneKey)??place?.zones[0];
-return <><pre id='state'>{JSON.stringify(window.h.read())}</pre>{window.accessPanel ? <VenueAccessPanel key={JSON.stringify([place.id,editorZone.id,place.accessView.revision])} venue={place} zoneId={editorZone.id} people={[{id:'player',name:'Player'},{id:'mara',name:'Mara'}]} isFounded={snapshot.isFounded} onCommand={command=>ui.changeVenueAccess(place.id,command)} /> : <VenueScreen controller={{...ports,...ui,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,venueProposalDraft,placeProblem,
-homeBuildings:[],room:null,roomBusy:false,drawPlaceImage:async()=>{},dropPlaceImage:async()=>{},keepPlaceImage:async()=>{},leaveVenue:()=>jump({id:null,active:false}),openRoom:async()=>{},retryWork:async()=>{},
-moveTargetId:'target / B',movePrivateZoneId:' private / target ',playerMovePrivateZoneId:' private / target ',setMoveTargetId:()=>{},setMovePrivateZoneId:()=>{},setPlayerMovePrivateZoneId:()=>{},
+read:()=>({setting:snapshot.settings.setting,founded:snapshot.isFounded,screen,venueId,venuePage,venueZoneKey,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,placeProblem})};
+return <><pre id='state'>{JSON.stringify(window.h.read())}</pre>{<VenueScreen controller={{...ports,...ui,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,placeProblem,
+homeBuildings:[],mobile:true,room,roomBusy:false,drawPlaceImage:async()=>{},dropPlaceImage:async()=>{},keepPlaceImage:async()=>{},leaveVenue:()=>jump({id:null,active:false}),openRoom:async()=>{},retryWork:async()=>{},
 placeBusyId:'',nameOfCharacter:id=>id??'',standingAt:()=>[],setScreen,setVenuePage,setVenueZoneKey,
-venueSection:venuePage==='view'?'zones':'manage',setVenueSection:value=>setVenuePage(value==='zones'?'view':'edit'),planVenueRenovation:()=>{},openVenueRequests:()=>{}}}/>}
+venueSection,setVenueSection,planVenueRenovation:()=>{},openVenueRequests:()=>{}}}/>}
 </>;
 }
-window.pending=[];window.calls={snapshot:0,busy:0,settingsError:0,editBusy:0,editError:0,notice:0,draft:0,proposal:0,problem:0};
+window.pending=[];window.calls={snapshot:0,busy:0,settingsError:0,editBusy:0,editError:0,notice:0,draft:0,problem:0};
 const root=createRoot(document.getElementById('root'));window.unmount=()=>root.render(null);root.render(window.strict?<StrictMode><ConfirmationProvider><Harness/></ConfirmationProvider></StrictMode>:<ConfirmationProvider><Harness/></ConfirmationProvider>);
 `,
     },
@@ -96,14 +95,13 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
       ...seed.settings.venues[0],
       id,
       name: id,
-      classes: ["residence", "community"],
       form: "A building",
       venueType: "Home",
       layoutVersion: 1,
       workerIds: [],
       residentIds: ["mara"],
       state: { ...seed.settings.venues[0].state },
-      spaces: [{ id: "common", venueClass: "residence", description: "Common description", state, image: null }],
+      spaces: [{ id: "common", description: "Common description", state, image: null }],
       privateSpaces: [{ ownerId: "mara", description: "Private description", state, image: null }],
       accessView: { revision: 1, canManage: true, managerIds: ["player"], visitorHours: null, bans: [], changes: [] },
       zones: ["zone / same", "zone / other"].map((zoneId) => ({
@@ -111,7 +109,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         kind: "public",
         name: (index ? "B" : "A") + " Zone",
         purpose: "Community",
-        venueClass: "community",
         description: (index ? "B" : "A") + " Zone description",
         seen: true,
         state,
@@ -127,13 +124,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
     }));
     options.prepareSeed?.(seed);
     const draft = structuredClone(seed.settings.venues[0]);
-    draft.name = " Draft A ";
-    const proposal = {
-      classes: ["residence", "community"],
-      capacity: 2,
-      title: " Improvement ",
-      description: " Raw proposed detail ",
-    };
+    if (!options.cleanName) draft.name = " Draft A ";
     const accessCommand = {
       action: "zone-policy",
       zoneId: "zone / same",
@@ -147,23 +138,23 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
       fulfill(route, { status: 200, contentType: "text/html", body: '<div id="root"></div>' }),
     );
     await page.route("**/api/villages**", (route) =>
-      requests.push({
-        route,
-        path: new URL(route.request().url()).pathname,
-        method: route.request().method(),
-        body: route.request().postDataJSON(),
-      }),
+      new URL(route.request().url()).pathname.startsWith("/api/villages/projects/rooms/")
+        ? fulfill(route, { json: { entries: [] } })
+        : requests.push({
+            route,
+            path: new URL(route.request().url()).pathname,
+            method: route.request().method(),
+            body: route.request().postDataJSON(),
+          }),
     );
     await page.goto("http://venue-screen.test/");
     await page.evaluate((values) => Object.assign(window, values), {
       seed,
       draft,
-      proposal,
       accessCommand,
       zoneBody,
       strict,
       page: options.page ?? "edit",
-      accessPanel: options.accessPanel ?? false,
       initialZone: options.zone ?? "zone / same",
       occupied: options.occupied ?? false,
       confirmAnswer: true,
@@ -176,7 +167,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
       requests,
       seed,
       draft,
-      proposal,
       accessCommand,
       zoneBody,
       read,
@@ -213,69 +203,13 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
 /** Actual owner and delegated panels; HTTP is held independently and never reaches providers. */
 export async function verifyVenueScreenLifetimes(browser) {
   const mount = await createVenueScreenHarness(browser);
-  for (const width of [1366, 390]) {
-    const f = await mount(true, width, {
-      prepareSeed: (seed) => {
-        seed.isFounded = true;
-        seed.settings.communityVenueId = "B / venue";
-        for (const venue of seed.settings.venues) {
-          venue.classes = ["other"];
-          venue.residentIds = [];
-          venue.occupancy.playerHome = false;
-          venue.accessView = {
-            revision: 1,
-            canManage: false,
-            canRecover: false,
-            canDesignateCommunity: venue.id === "A / venue",
-          };
-        }
-      },
-    });
-    const choose = f.page.getByRole("button", { name: "Use as Community Venue", exact: true });
-    await expect(choose).toBeVisible();
-    await choose.click();
-    await expect(f.page.getByRole("button", { name: "Saving…", exact: true })).toBeDisabled();
-    await expect.poll(() => f.requests.length).toBe(1);
-    assert.equal(f.requests[0].path, "/api/villages/venues/A%20%2F%20venue/access");
-    assert.equal(f.requests[0].body.action, "community-venue");
-    assert.equal(f.requests[0].body.previousVenueId, "B / venue");
-    assert.equal(f.requests[0].body.previousRevision, 1);
-    assert.equal(f.requests[0].body.expectedRevision, 1);
-    const reply = structuredClone(f.seed);
-    reply.settings.communityVenueId = "A / venue";
-    reply.settings.venues[0].accessView = {
-      revision: 2,
-      canManage: false,
-      canRecover: false,
-      canDesignateCommunity: false,
-    };
-    reply.settings.venues[1].accessView = {
-      revision: 2,
-      canManage: false,
-      canRecover: true,
-      canDesignateCommunity: true,
-    };
-    await fulfill(f.requests[0].route, { status: 200, contentType: "application/json", body: JSON.stringify(reply) });
-    await expect(choose).toHaveCount(0);
-    await expect(
-      f.page.getByText(
-        "Public and unowned, with no bans or opening hours. Designate another Venue before changing its use or control.",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    assert.equal(f.requests.length, 1, "Selecting a Community Venue sends one bounded access command");
-    await f.finish();
-  }
-  const kinds = ["name", "image", "player", "access", "retry", "zone", "residence", "proposal"];
+  const kinds = ["name", "image", "access", "retry", "zone"];
   const paths = {
     name: "/locations/venue/A%20%2F%20venue",
     image: "/locations/venue/A%20%2F%20venue",
-    player: "/locations/venue/A%20%2F%20venue/player-move",
     access: "/venues/A%20%2F%20venue/access",
     retry: "/private-spaces/retry",
     zone: "/venues/A%20%2F%20venue/zones/zone%20%2F%20same/name",
-    residence: "/residences/proposals",
-    proposal: "/locations/venue/A%20%2F%20venue/proposals",
   };
   const bodies = (f) => ({
     name: { name: "Draft A" },
@@ -284,18 +218,9 @@ export async function verifyVenueScreenLifetimes(browser) {
       imageContext: { useAssignedVillagerContext: false, useVisualLore: true },
     },
 
-    player: { privateZoneId: " private / target " },
     access: f.accessCommand,
     retry: null,
     zone: f.zoneBody,
-    residence: { characterId: "resident / A", venueId: "target / B", privateZoneId: " private / target " },
-    proposal: {
-      requestId: f.requests[0].body?.requestId,
-      classes: f.proposal.classes,
-      capacity: 2,
-      title: f.proposal.title,
-      detail: f.proposal.description,
-    },
   });
   async function settled(f, index) {
     const outcome = await f.settle(index);
@@ -307,50 +232,55 @@ export async function verifyVenueScreenLifetimes(browser) {
       .toBe(true);
     return outcome;
   }
-  async function openAccess(f) {
-    await f.page.getByText("Manage access", { exact: true }).click();
-    await f.page.getByText("Zone policy", { exact: true }).click();
+  async function openRoomDetails(f) {
+    await f.page.getByRole("button", { name: "Zones", exact: true }).click();
+    await f.page
+      .getByRole("region", { name: "Zones", exact: true })
+      .getByRole("button", { name: /^A Zone/ })
+      .first()
+      .click();
+    return f.page.getByLabel("Zone name", { exact: true });
   }
   // State-only lifetime scenarios need one width; responsive UI lives in universal-venue coverage.
   for (const width of [390])
     for (const strict of [true]) {
       {
-        const f = await mount(strict, width, { page: "view" });
-        await f.page.getByRole("button", { name: /^Rename / }).click();
-        await f.page.getByLabel("Zone name", { exact: true }).fill("Retained name");
-        await f.page.getByLabel("Zone name", { exact: true }).press("Tab");
+        const f = await mount(strict, width, { cleanName: true });
+        const name = await openRoomDetails(f);
+        await name.fill("Retained name");
+        await f.page.getByRole("button", { name: "← A / venue", exact: true }).focus();
         await expect.poll(() => f.requests.length).toBe(1);
         await f.reply(0, { fail: true });
-        await expect(f.page.getByLabel("Zone name", { exact: true })).toHaveValue("Retained name");
+        await expect(name).toHaveValue("Retained name");
         await expect(f.page.getByRole("alert").filter({ hasText: "The Zone name could not be saved" })).toBeVisible();
-        await f.page.getByLabel("Zone name", { exact: true }).press("Enter");
+        await name.press("Enter");
         await expect.poll(() => f.requests.length).toBe(2);
         await f.reply(1);
-        await expect(f.page.getByRole("button", { name: /^Rename / })).toBeFocused();
+        await expect(name).toBeEnabled();
         await f.finish();
       }
       {
-        const f = await mount(strict, width, { page: "view" });
-        await f.page.getByRole("button", { name: /^Rename / }).click();
-        await f.page.getByLabel("Zone name", { exact: true }).fill("Renamed Zone");
-        await f.page.getByLabel("Zone name", { exact: true }).press("Enter");
+        const f = await mount(strict, width, { cleanName: true });
+        const name = await openRoomDetails(f);
+        await name.fill("Renamed Zone");
+        await name.press("Enter");
         await expect.poll(() => f.requests.length).toBe(1);
         await f.page.evaluate(() => {
           window.h.reset();
           window.h.refound();
         });
-        await expect(f.page.getByLabel("Zone name", { exact: true })).toBeEnabled();
-        await f.page.getByLabel("Zone name", { exact: true }).press("Enter");
+        await expect(name).toBeEnabled();
+        await name.press("Enter");
         await expect.poll(() => f.requests.length).toBe(2);
         await f.reply(0);
-        await expect(f.page.getByLabel("Zone name", { exact: true })).toBeDisabled();
+        await expect(name).toBeDisabled();
         await f.reply(1);
-        await expect(f.page.getByRole("button", { name: /^Rename / })).toBeVisible();
+        await expect(name).toBeEnabled();
         await f.finish();
       }
       for (const kind of kinds)
         for (const fail of [false, true]) {
-          const f = await mount(strict, width, { page: kind === "proposal" ? "proposal" : "edit" });
+          const f = await mount(strict, width, { page: "edit" });
           await f.run(kind);
           await expect.poll(() => f.requests.length).toBe(1);
           assert.equal(f.requests[0].path, "/api/villages" + paths[kind]);
@@ -368,7 +298,6 @@ export async function verifyVenueScreenLifetimes(browser) {
             } else if (kind === "access") assert.equal(outcome.error, "synthetic Venue failure");
             else assert.equal(s.venueEditError, "synthetic Venue failure");
           } else {
-            if (kind === "proposal") assert.equal(s.venueProposalDraft, null);
             if (["zone", "access"].includes(kind)) assert.equal(outcome.value, true);
           }
           await f.finish();
@@ -376,8 +305,7 @@ export async function verifyVenueScreenLifetimes(browser) {
       // Each existing admission group rejects an immediate second command.
       for (const group of [
         ["image", "retry", "pace"],
-        ["name", "residence", "proposal"],
-        ["player", "player"],
+        ["name", "name"],
         ["access", "access"],
         ["zone", "zone"],
       ]) {
@@ -457,19 +385,22 @@ export async function verifyVenueScreenLifetimes(browser) {
         assert.equal(f.requests.length, 0);
         await f.finish();
       }
-      for (const kind of ["name", "proposal"]) {
-        const f = await mount(strict, width);
+      for (const kind of ["name"]) {
+        const f = await mount(strict, width, { cleanName: kind === "name" });
+        if (kind === "name") {
+          await f.page.getByRole("button", { name: "About", exact: true }).click();
+          await f.page.getByRole("button", { name: "Edit", exact: true }).click();
+          await f.page.evaluate(() => window.h.edit({ name: " Draft A " }));
+        }
         await f.run(kind);
         await expect.poll(() => f.requests.length).toBe(1);
-        if (kind === "proposal") await f.page.evaluate(() => window.h.proposal({ description: "Newer proposal" }));
-        else await f.page.getByRole("textbox", { name: "Venue name", exact: true }).fill(" Newer name ");
+        await f.page.getByRole("textbox", { name: "Venue name", exact: true }).fill(" Newer name ");
         const before = await f.read();
         await f.reply(0);
         await settled(f, 0);
         const s = await f.read();
         assert.equal(s.setting, "Reply 0");
         assert.deepEqual(s.venueEditDraft, before.venueEditDraft);
-        assert.deepEqual(s.venueProposalDraft, before.venueProposalDraft);
         await f.finish();
       }
       for (const hydrate of [false, true]) {
@@ -482,7 +413,7 @@ export async function verifyVenueScreenLifetimes(browser) {
         assert.equal((await f.read()).setting, hydrate ? "Reply 0" : "A");
         await f.finish();
       }
-      for (const kind of ["image", "name", "access", "zone", "player"]) {
+      for (const kind of ["image", "name", "access", "zone"]) {
         const f = await mount(strict, width);
         await f.run(kind);
         await expect.poll(() => f.requests.length).toBe(1);
@@ -503,89 +434,6 @@ export async function verifyVenueScreenLifetimes(browser) {
         await f.reply(0);
         await f.settle(0);
         assert.deepEqual(await f.read(), before);
-        await f.finish();
-      }
-      for (const retirement of ["venue", "revision"])
-        for (const fail of [false, true]) {
-          const f = await mount(strict, width, { page: "view", accessPanel: true });
-          await openAccess(f);
-          await f.page.getByRole("button", { name: "Save Zone policy", exact: true }).click();
-          await expect.poll(() => f.requests.length).toBe(1);
-          assert.equal(f.requests[0].body.expectedRevision, 1);
-          assert.equal(typeof f.requests[0].body.operationId, "string");
-          assert(f.requests[0].body.operationId.length > 0);
-          if (retirement === "venue") await f.page.evaluate(() => window.h.jump({ id: "B / venue", page: "view" }));
-          else await f.page.evaluate(() => window.h.revision());
-          await openAccess(f);
-          await expect(f.page.getByRole("combobox", { name: "Zone access", exact: true })).toHaveValue(
-            retirement === "venue" ? "permission-required" : "public",
-          );
-          await expect(f.page.getByRole("button", { name: "Save Zone policy", exact: true })).toBeEnabled();
-          await f.page.getByRole("button", { name: "Save Zone policy", exact: true }).click();
-          await expect.poll(() => f.requests.length).toBe(2);
-          assert.equal(f.requests[1].body.expectedRevision, retirement === "revision" ? 2 : 1);
-          assert.notEqual(f.requests[1].body.operationId, f.requests[0].body.operationId);
-          await f.reply(0, { fail });
-          await f.settle(0);
-          await expect(f.page.getByRole("alert").filter({ hasText: "synthetic Venue failure" })).toHaveCount(0);
-          await expect(f.page.getByRole("button", { name: "Save Zone policy", exact: true })).toBeDisabled();
-          await f.reply(1);
-          await f.settle(1);
-          await f.finish();
-        }
-      {
-        const f = await mount(strict, width, { page: "view", accessPanel: true });
-        await openAccess(f);
-        await f.page.getByRole("button", { name: "Save Zone policy", exact: true }).click();
-        await expect.poll(() => f.requests.length).toBe(1);
-        await f.reply(0, { fail: true });
-        await f.settle(0);
-        await expect(f.page.getByRole("alert").filter({ hasText: "synthetic Venue failure" })).toBeVisible();
-        await expect(f.page.getByRole("button", { name: "Save Zone policy", exact: true })).toBeEnabled();
-        await f.finish();
-      }
-      for (const child of ["access"])
-        for (const fail of [false, true]) {
-          const f = await mount(strict, width, { page: "view", accessPanel: true });
-          if (child === "access") await openAccess(f);
-          const name = child === "access" ? "Save Zone policy" : "Save zone details";
-          await f.page.getByRole("button", { name, exact: true }).click();
-          await expect.poll(() => f.requests.length).toBe(1);
-          await f.page.evaluate(() => {
-            window.h.reset();
-            window.h.refound();
-          });
-          await expect(f.page.getByRole("button", { name, exact: true })).toBeEnabled();
-          await f.page.getByRole("button", { name, exact: true }).click();
-          await expect.poll(() => f.requests.length).toBe(2);
-          const before = await f.read();
-          await f.reply(0, { fail });
-          await f.settle(0);
-          assert.deepEqual(await f.read(), before);
-          await expect(f.page.getByRole("alert").filter({ hasText: "synthetic Venue failure" })).toHaveCount(0);
-          await expect(f.page.getByText("Zone saved.", { exact: true })).toHaveCount(0);
-          await expect(
-            f.page.getByRole("button", { name: child === "zone" ? "Saving…" : name, exact: true }),
-          ).toBeDisabled();
-          await f.reply(1);
-          await f.settle(1);
-          await expect(f.page.getByRole("button", { name, exact: true })).toBeEnabled();
-          await f.finish();
-        }
-      {
-        const f = await mount(strict, width, { page: "view", accessPanel: true });
-        await openAccess(f);
-        await f.page.getByRole("button", { name: "Save Zone policy", exact: true }).click();
-        await expect.poll(() => f.requests.length).toBe(1);
-        const submitted = structuredClone(f.requests[0].body);
-        await f.page.evaluate(() => window.h.poll());
-        await expect(f.page.getByRole("button", { name: "Save Zone policy", exact: true })).toBeDisabled();
-        await f.reply(0, { fail: true });
-        await f.settle(0);
-        assert.equal(f.requests.length, 1);
-        assert.deepEqual(f.requests[0].body, submitted);
-        await expect(f.page.getByRole("alert").filter({ hasText: "synthetic Venue failure" })).toBeVisible();
-        await expect(f.page.getByRole("button", { name: "Save Zone policy", exact: true })).toBeEnabled();
         await f.finish();
       }
     }

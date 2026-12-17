@@ -1,8 +1,7 @@
 import { useConfirmation } from "../shared/confirmation.js";
-import { useLayoutEffect, useRef, useState } from "react";
-import type { TownMapView, VillageVenue } from "../../shared/contracts/village.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { TownMapView } from "../../shared/contracts/village.js";
 import { useResidentsRetryWork } from "../features/background/actions.js";
-import { BackgroundWorkPanel } from "../features/background/BackgroundPanel.js";
 import { useProgressDiagnostics } from "../features/background/useProgressDiagnostics.js";
 import {
   useCloseExploration,
@@ -18,7 +17,6 @@ import {
 } from "../features/exploration/calculations.js";
 import { useExplorationOutsideClick, useRemovedVenueNavigation } from "../features/exploration/controller-hooks.js";
 import { useExplorationState } from "../features/exploration/useExplorationState.js";
-import { createVenueExplorationActions } from "../features/exploration/venue-actions.js";
 import { useExplorationViewport } from "../features/exploration/villages-exploration";
 import {
   useFoundVillage,
@@ -52,8 +50,6 @@ import {
   useFoundingVenueReference,
 } from "../features/founding/controller-hooks.js";
 import {
-  createFoundingExitSetupDraft,
-  createFoundingNewSetupDraft,
   createFoundingRestoreSetupDraft,
   createFoundingRetrySetupSaving,
   useFoundingDraftAutosave,
@@ -71,11 +67,10 @@ import {
 import {
   createFoundingGotoSetupStep,
   createFoundingSuggestSetupVenues,
+  createFoundingDraftSetting,
   useFoundingStartOver,
 } from "../features/founding/setup-controller.js";
 import { useFoundingState } from "../features/founding/useFoundingState.js";
-import { useProjectsController } from "../features/projects/useProjectsController.js";
-import { useProjectsState } from "../features/projects/useProjectsState.js";
 import { useRepairController } from "../features/repair/useRepairController.js";
 import {
   useApplyVillagerRefresh,
@@ -84,9 +79,9 @@ import {
   useLoadMemoryLibrary,
   usePreviewVillagerRefresh,
   useRewriteAgenda,
-  useSetAgendaScheduleIngestion,
 } from "../features/residents/actions.js";
 import { calculatePersonaPortraitId, calculatePortraitWanted } from "../features/residents/calculations.js";
+import { FOUNDING_STEP } from "../features/founding/founding-steps.js";
 import {
   useResidentAgendaPolling,
   useResidentInspection,
@@ -102,10 +97,9 @@ import {
 import {
   useCloseRoom,
   useContinueRoomWithoutGreeting,
-  useDiscardRoomDebug,
   useDismissRoomNotice,
   useGreetRoom,
-  useLeaveRoom,
+  useReactToTrespass,
   useMoveRoom,
   useOpenRoom,
   useReceiveRoomRecordEvents,
@@ -126,7 +120,7 @@ import { useSceneViewport } from "../features/scenes/villages-scene-viewport.js"
 import {
   useSaveBackgroundPace,
   useSaveScenerySettings,
-  useSaveSendOnEnter,
+  useSaveVillageSwitch,
   useSaveSettings,
 } from "../features/settings/actions.js";
 import { useAgentConnections } from "../features/settings/AgentConnections.js";
@@ -134,20 +128,12 @@ import { useSettingsDraftSession } from "../features/settings/draft-session.js";
 import { useSpriteVisualSettings } from "../features/settings/SpriteVisualSettings.js";
 import { useSettingsState } from "../features/settings/useSettingsState.js";
 import { useVillageWriting } from "../features/settings/WritingSettings.js";
-import {
-  useDecideVenueRequest,
-  useLeaveVenue,
-  useOpenVenue,
-  useRemoveVenue,
-  useSaveVenue,
-} from "../features/venues/actions.js";
-import { useVenueRequestFocus } from "../features/venues/controller-hooks.js";
-import { useVenueRequestCommands } from "../features/venues/request-commands.js";
+import { useLeaveVenue, useOpenVenue, useRemoveVenue } from "../features/venues/actions.js";
 import { useVenueScreenCommands } from "../features/venues/screen-commands.js";
 import { useVenuesState } from "../features/venues/useVenuesState.js";
 import { useVenueZoneSelection } from "../features/venues/zone-selection.js";
 import { useActivitySignal, useCapabilityVisibility, useVisibleInterval } from "../shared/activity.js";
-import { request } from "../shared/api.js";
+import { request, VILLAGE_ACCESS_DENIED } from "../shared/api.js";
 import {
   useInitialVillageLoad,
   useLoadLorebooks,
@@ -156,6 +142,7 @@ import {
   usePendingWorkPolling,
   useSnapshotReference,
   useVillagePresence,
+  useVillageTransition,
   useVillageSnapshot,
 } from "../shared/data-controller.js";
 import type { MapFrameShape, MapPin, MenuPage } from "../shared/types.js";
@@ -181,6 +168,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const { snapshot, setSnapshot, beginSnapshotRead } = useVillageSnapshot();
   const writing = useVillageWriting(snapshot?.isFounded === true);
   const [error, setError] = useState("");
+  const [snapshotFailure, setSnapshotFailure] = useState<import("../shared/support-report.js").SupportNotice>();
 
   const homeBuildings = snapshot?.settings.homeBuildings ?? [];
 
@@ -198,6 +186,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     memoryLibrary,
     setMemoryLibrary,
     agendas,
+    agendaRevision,
     setAgendas,
     personProfile,
     setPersonProfile,
@@ -233,43 +222,25 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   // the other half of that statement lives — a place with one person standing in
   // it never reaches this screen at all.
   const [room, setRoom] = useSceneRecord();
-  const [requestedScreen, setScreen] = useState<
-    "home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person"
-  >("home");
+  const [requestedScreen, setScreen] = useState<"home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person">(
+    "home",
+  );
 
-  const {
-    focusedProjectId,
-    projectFocusRequest,
-    setFocusedProjectId,
-    focusedRequestId,
-    setFocusedRequestId,
-    placingProjectId,
-    setPlacingProjectId,
-    siteProjectId,
-    setSiteProjectId,
-  } = useProjectsState();
-  const screen = sceneNavigationScreen(requestedScreen, !!room && room.status !== "closed", !!placingProjectId);
+  const foundingBlocked = snapshot?.foundingPreparation?.canPlay === false;
+  const screen = foundingBlocked
+    ? "preparing"
+    : sceneNavigationScreen(requestedScreen, !!room && room.status !== "closed");
   useLayoutEffect(() => {
-    // Ordinary exploration requests must not wait behind the Scene; Project placement is an editor.
     if (requestedScreen !== screen) setScreen(screen);
   }, [requestedScreen, screen]);
 
   useSceneViewport(element, screen === "room");
-  const projectsController = useProjectsController({
-    snapshot,
-    onSnapshot: setSnapshot,
-    focusProjectId: focusedProjectId,
-    focusProjectRequest: projectFocusRequest,
-  });
-
   const {
     venueId,
     venueSection,
     setVenueSection,
     venueReturnTo,
     setVenueReturnTo,
-    housingVenueId,
-    setHousingVenueId,
     setVenueId,
     venuePage,
     setVenuePage,
@@ -277,8 +248,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueZoneKey,
     venueEditDraft,
     setVenueEditDraft,
-    venueProposalDraft,
-    setVenueProposalDraft,
     venueEditBusy,
     setVenueEditBusy,
     venueEditError,
@@ -317,6 +286,8 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setSelectedMapId,
     showAllMaps,
     setShowAllMaps,
+    placingPlace,
+    setPlacingPlace,
   } = useExplorationState(snapshot);
   const townMapImage = selectedMap?.artwork.url ?? "";
 
@@ -343,10 +314,8 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   useRemovedVenueNavigation({ closeExploration, openPlaceId, snapshot });
 
   const [menuPage, setMenuPage] = useState<MenuPage>("index");
-  const advancedOpen = screen === "menu" && menuPage === "advanced";
-  const connections = useAgentConnections(snapshot?.isFounded === true || advancedOpen, advancedOpen);
-
-  useVenueRequestFocus({ element, focusedRequestId, menuPage, screen });
+  const generalOpen = screen === "menu" && (menuPage === "index" || menuPage === "general");
+  const connections = useAgentConnections(snapshot?.isFounded === true || generalOpen, generalOpen);
 
   const menuSection = menuCategory(menuPage);
 
@@ -363,14 +332,8 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const {
     resetArmed,
     setResetArmed,
-    requestEdits,
-    setRequestEdits,
-    knowledgeDraft,
-    setKnowledgeDraft,
     personaDraft,
     setPersonaDraft,
-    settingDraft,
-    setSettingDraft,
     lorebookDraft,
     setLorebookDraft,
     loreTokenBudgetDraft,
@@ -449,6 +412,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   const restoreSetupDraft = createFoundingRestoreSetupDraft({
     ...founding,
+    defaultMapPrompt: snapshot?.settings.townMapLayoutPrompt ?? "",
     get loadCatalog() {
       return loadCatalog;
     },
@@ -463,24 +427,23 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     updateSetupMapRequest,
   });
 
-  const exitSetupDraft = createFoundingExitSetupDraft({ ...founding, flushSetupDraft, setScreen });
-
   const confirmVillages = useConfirmation(snapshot?.settings.maps?.[0]?.id);
-  const newSetupDraft = createFoundingNewSetupDraft({
+  const retrySetupSaving = createFoundingRetrySetupSaving({
     ...founding,
     confirmVillages,
-    get openSetup() {
-      return openSetup;
-    },
-    snapshot,
-    updateSetupMapRequest,
+    persistSetupDraft,
+    setupDraftData,
   });
-
-  const retrySetupSaving = createFoundingRetrySetupSaving({ ...founding, persistSetupDraft, setupDraftData });
 
   // Roster changes reconcile only the required graph; existing authored Venues survive.
 
   const suggestionSignal = useActivitySignal(visible && screen === "setup");
+  const draftSetupSetting = createFoundingDraftSetting({
+    ...founding,
+    signal: suggestionSignal,
+    persistSetupDraft,
+    setupDraftData,
+  });
   const suggestSetupVenues = createFoundingSuggestSetupVenues({
     ...founding,
     setupWorldName: undefined,
@@ -508,8 +471,9 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   });
   useVisibleInterval(
     (signal) => {
-      if (founding.setupWorkspace.suggestionRequest && !founding.setupWorkspace.suggestionRequest.failure)
-        return suggestSetupVenues(undefined, signal);
+      const pending = founding.setupWorkspace.suggestionRequest;
+      if (pending && !pending.failure)
+        return pending.draftSetting ? draftSetupSetting("recover", signal) : suggestSetupVenues(undefined, signal);
     },
     founding.setupWorkspace.suggestionRequest && !founding.setupWorkspace.suggestionRequest.failure ? 2000 : null,
     visible && screen === "setup",
@@ -526,6 +490,13 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   /** What is true of the picture being previewed, if the panel is holding one. */
 
   const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => {
+    setBusy(false);
+    setResetArmed(false);
+    const denied = () => setBusy(false);
+    window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
+    return () => window.removeEventListener(VILLAGE_ACCESS_DENIED, denied);
+  }, [snapshot?.worldScope, setResetArmed]);
 
   /** Accept each server receipt once, regardless of which visit-ending path returned it. */
   const receiveRoomRecordEvents = useReceiveRoomRecordEvents(scenes);
@@ -546,11 +517,12 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   useSnapshotReference({ currentSnapshotRef, snapshot });
 
-  const loadSnapshot = useLoadVillageSnapshot({ setError, beginSnapshotRead });
+  const loadSnapshot = useLoadVillageSnapshot({ setError, beginSnapshotRead, setSnapshotFailure });
 
   const presenceSession = useRef("");
 
-  useVillagePresence({ visible, presenceSession, beginSnapshotRead, snapshot });
+  const returnCheck = useVillagePresence({ visible, presenceSession, beginSnapshotRead, snapshot });
+  useVillageTransition(visible && !!snapshot?.isFounded, snapshot?.village, loadSnapshot);
 
   const backgroundPending =
     snapshot?.foundingPreparation?.status === "pending" ||
@@ -564,7 +536,11 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   const loadLorebooks = useLoadLorebooks(founding);
 
-  const loadMemoryLibrary = useLoadMemoryLibrary({ setError, setMemoryLibrary });
+  const loadMemoryLibrary = useLoadMemoryLibrary({
+    setError,
+    setMemoryLibrary,
+    worldScope: snapshot?.worldScope ?? "",
+  });
 
   const forgetMemory = useForgetMemory({ loadMemoryLibrary, setBusy, setError });
 
@@ -576,39 +552,28 @@ export function useVillageController({ element }: { element: HTMLElement }) {
    * call's worth of text per villager and nobody is looking at it while it is
    * closed.
    */
-  const loadAgendas = useLoadAgendas({ setAgendas, setError });
+  const loadAgendas = useLoadAgendas({ setAgendas, setError, worldScope: snapshot?.worldScope ?? "", agendaRevision });
 
   useResidentInspection({
+    visible,
     loadAgendas,
     personProfile,
     profileInspection,
     screen,
-    setAgendas,
   });
 
   useResidentAgendaPolling({ visible, agendas, loadAgendas, personProfile, profileInspection, screen });
 
-  /**
-   * Ask the village to work one villager out again.
-   *
-   * The press only clears what is stored; the writing happens on the next part of
-   * the day, along with everything else the village does. The server answers with
-   * the whole list and that answer is what gets drawn, so a row can never be left
-   * showing something the village has already forgotten.
-   */
   const retryWork = useResidentsRetryWork({ loadAgendas, setSnapshot });
-
-  const backgroundPanel = <BackgroundWorkPanel jobs={snapshot?.backgroundWork ?? []} onRetry={retryWork} />;
 
   const rewriteAgenda = useRewriteAgenda({
     currentSnapshotRef,
     retryWork,
+    loadSnapshot,
     setAgendas,
     setBusy,
     setError,
   });
-
-  const setAgendaScheduleIngestion = useSetAgendaScheduleIngestion({ setAgendas, setBusy, setError });
 
   useInitialVillageLoad({ visible: visible && !snapshot?.isFounded, loadSnapshot });
 
@@ -619,13 +584,11 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   // recovery read failed; a delayed failure must not revive the old warning.
   useSceneOpeningWarning({ ...scenes, room });
 
-  useSceneInterruptedSubmission({ ...scenes, room });
-
   // An app reload does not end a Scene. The server owns the one active
   // session; the client restores it instead of opening another conversation.
   const sceneRestoration = useActiveSceneRestoration({
     ...scenes,
-    isFounded: snapshot?.isFounded,
+    isFounded: snapshot?.isFounded && !foundingBlocked,
     room,
     setRoom,
     setScreen,
@@ -647,11 +610,9 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const { openSettings, acceptSavedSettings } = useSettingsDraftSession({
     ...founding,
     snapshot,
-    setKnowledgeDraft,
     setLorebookDraft,
     setLoreTokenBudgetDraft,
     setPersonaDraft,
-    setSettingDraft,
     setVenuesDraft,
   });
   const { progressDebug, loadProgressDebug } = useProgressDiagnostics({ setError });
@@ -661,11 +622,9 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     loadProgressDebug,
     menuPage,
     screen,
-    setFocusedRequestId,
     setMenuPage,
     setScreen,
     setSettingsError,
-    setSiteProjectId,
     openSettings,
   });
 
@@ -691,18 +650,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setScreen,
   });
 
-  const leaveRoom = useLeaveRoom({
-    ...scenes,
-    isFounded: snapshot?.isFounded,
-    loadSnapshot,
-    receiveRoomRecordEvents,
-    room,
-    setRoom,
-    setScreen,
-  });
-
-  const discardRoomDebug = useDiscardRoomDebug({ ...scenes, loadSnapshot, room, setRoom, setScreen });
-
   /**
    * Submit one speech or action turn in the current Scene.
    *
@@ -717,7 +664,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
    */
   const moveRoom = useMoveRoom({ ...scenes, isFounded: snapshot?.isFounded, loadSnapshot, room, setRoom });
 
-  const { sendRoom, turnRecovery, checkSavedReply, replyPending } = useSendRoom({
+  const { sendRoom, turnRecovery, replyPending } = useSendRoom({
     ...scenes,
     visible: visible && screen === "room",
     loadSnapshot,
@@ -727,6 +674,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setScreen,
     snapshot,
   });
+  useSceneInterruptedSubmission({ ...scenes, room, recoveryPending: replyPending });
 
   /**
    * Everybody the village places in one place at this hour.
@@ -755,6 +703,8 @@ export function useVillageController({ element }: { element: HTMLElement }) {
    * enter one of the dedicated editing pages without a model request.
    */
   const openPlace = useOpenPlace({
+    venueId,
+    worldScope: snapshot?.worldScope,
     setVenueEditError,
     setVenueEditNotice,
     screen,
@@ -766,11 +716,47 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditDraft,
     setVenueId,
     setVenuePage,
-    setVenueProposalDraft,
     setVenueZoneKey,
   });
 
   const greetRoom = useGreetRoom({ ...scenes, isFounded: snapshot?.isFounded, room, loadSnapshot, setRoom });
+  const reactToTrespass = useReactToTrespass({
+    ...scenes,
+    isFounded: snapshot?.isFounded,
+    room,
+    loadSnapshot,
+    setRoom,
+    receiveRoomRecordEvents,
+  });
+  const trespassReactionRequested = useRef("");
+  useEffect(() => {
+    const key = room?.trespassReactionId && snapshot?.worldScope + ":" + room.id + ":" + room.trespassReactionId;
+    if (
+      !key ||
+      !visible ||
+      scenes.roomBusy ||
+      screen !== "room" ||
+      exploreSheet ||
+      trespassReactionRequested.current === key
+    )
+      return;
+    trespassReactionRequested.current = key;
+    void reactToTrespass();
+  }, [room, snapshot?.worldScope, visible, scenes.roomBusy, screen, exploreSheet, reactToTrespass]);
+  const visitEventRequested = useRef("");
+  useEffect(() => {
+    if (
+      !room?.visitEventOpening ||
+      !visible ||
+      scenes.roomBusy ||
+      screen !== "room" ||
+      exploreSheet ||
+      visitEventRequested.current === room.id
+    )
+      return;
+    visitEventRequested.current = room.id;
+    void greetRoom(room.id);
+  }, [room, visible, scenes.roomBusy, screen, exploreSheet, greetRoom]);
 
   const retrySavedScene = useRetrySavedScene({
     ...scenes,
@@ -814,6 +800,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
    */
   const openVenue = useOpenVenue({
     openPlace,
+    exploreSheet,
     explorationOrigin,
     explorationReturnTab,
     setExploreSheet,
@@ -843,31 +830,34 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditDraft,
     setVenueId,
     setVenuePage,
-    setVenueProposalDraft,
     setVenueZoneKey,
   });
 
   const saveSettings = useSaveSettings({
     ...founding,
     snapshot,
-    knowledgeDraft,
     lorebookDraft,
     loreTokenBudgetDraft,
     personaDraft,
     setBusy,
     setSettingsError,
     setSnapshot,
-    settingDraft,
     acceptSavedSettings,
   });
 
   const spriteVisualSettings = useSpriteVisualSettings({ snapshot, setSnapshot, setBusy });
 
-  const saveScenerySettings = useSaveScenerySettings({ ...founding, snapshot, setBusy, setSettingsError, setSnapshot });
+  const scenerySettings = useSaveScenerySettings({ snapshot, busy, setBusy, setSnapshot });
 
   const saveBackgroundPace = useSaveBackgroundPace({ setBusy, setSettingsError, setSnapshot, snapshot });
 
-  const saveSendOnEnter = useSaveSendOnEnter({ setBusy, setSettingsError, setSnapshot, snapshot });
+  const saveSendOnEnter = useSaveVillageSwitch("sendOnEnter", { setBusy, setSettingsError, setSnapshot, snapshot });
+  const saveSpontaneousEvents = useSaveVillageSwitch("spontaneousEvents", {
+    setBusy,
+    setSettingsError,
+    setSnapshot,
+    snapshot,
+  });
 
   // ── Town map ───────────────────────────────────────────────────────────────
   useFoundingMapReceipt({ ...founding, visible, screen, updateSetupMapRequest });
@@ -878,7 +868,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     persistSetupDraft,
     setupDraftData,
     setupMapGenerationKey,
-    snapshot,
     updateSetupMapRequest,
   });
 
@@ -1029,9 +1018,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupBeginningSourceKeyRef,
     setupVenuesRef,
     snapshot,
-    get withSetupImage() {
-      return withSetupImage;
-    },
   });
 
   const withSetupImage = createFoundingWithSetupImage();
@@ -1063,6 +1049,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   /** The destructive half of the pair the General settings panel offers. */
   const startOver = useFoundingStartOver({
+    worldScope: snapshot?.worldScope,
     ...founding,
     openSetup,
     setBusy,
@@ -1072,15 +1059,17 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setSnapshot,
   });
 
-  useFoundingDraftOffer({ ...founding, loadCatalog, loadPersonas, openSetup, setScreen, snapshot });
+  useFoundingDraftOffer({ ...founding, openSetup, restoreSetupDraft, setScreen, snapshot });
 
   useFoundingPreparationPolling({
     ...founding,
     visible,
-    canPlay: snapshot?.foundingPreparation?.canPlay,
+    canPlay: snapshot?.isFounded && (snapshot.foundingPreparation?.canPlay ?? true),
+    historyPending: !!snapshot?.backgroundWork?.some(
+      (row) => row.kind === "starting-ties" && ["queued", "running"].includes(row.status),
+    ),
     status: snapshot?.foundingPreparation?.status,
     screen,
-    setScreen,
     setSnapshot,
   });
 
@@ -1094,41 +1083,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   // are edited in different places for good reasons: a house is a spot on a map
   // and a destination has a name and Class. Each row saves by its
   // own id, so an older panel cannot replace a newly approved destination.
-  const addVenue = () => {
-    projectsController.setSelectedId("");
-    projectsController.setDraftType("new-venue");
-    openMenu("projects");
-  };
-
-  const saveVenue = useSaveVenue({
-    openMenu,
-    setBusy,
-    setSettingsError,
-    setSnapshot,
-    setVenueEditDraft,
-    setVenuesDraft,
-    snapshot,
-  });
-
   const removeVenue = useRemoveVenue({ setBusy, setSettingsError, setSnapshot, setVenuesDraft, snapshot });
-
-  const decideVenueRequest = useDecideVenueRequest({
-    snapshot,
-    requestEdits,
-    setBusy,
-    setRequestEdits,
-    setSettingsError,
-    setSnapshot,
-    setVenuesDraft,
-  });
-
-  const { generateRequestDescription, completeResidenceMove, decideResidenceMove } = useVenueRequestCommands({
-    snapshot,
-    setBusy,
-    setSettingsError,
-    setSnapshot,
-    setRequestEdits,
-  });
 
   const venueScreenCommands = useVenueScreenCommands({
     snapshot,
@@ -1143,7 +1098,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditError,
     setVenueEditNotice,
     setVenueEditDraft,
-    setVenueProposalDraft,
     setPlaceProblem,
   });
 
@@ -1161,7 +1115,18 @@ export function useVillageController({ element }: { element: HTMLElement }) {
    * pictures for a list nobody is looking at is the one kind of work this could
    * do that the player would never see the result of.
    */
-  const portraitWanted = calculatePortraitWanted({ ...founding, catalog, screen, snapshot });
+  const portraitWanted = calculatePortraitWanted({
+    catalog:
+      screen === "setup" && founding.setupStep === FOUNDING_STEP.Venues
+        ? (catalog ?? []).filter((person) => founding.setupFoundingVillagerIds.includes(person.id))
+        : catalog,
+    snapshot,
+    includeCatalog:
+      screen === "setup" &&
+      (founding.setupStep === FOUNDING_STEP.People ||
+        founding.setupStep === FOUNDING_STEP.Venues ||
+        founding.setupStep === FOUNDING_STEP.Review),
+  });
 
   /**
    * The faces behind everybody the tab can draw.
@@ -1215,21 +1180,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
    */
   const nameOfCharacter = useResidentsNameOfCharacter({ catalog, snapshot });
 
-  /**
-   * Every placed Venue uses its public photograph or a plain placeholder.
-   * Keep legacy MapPin identifiers for callers; the presentation is always a Polaroid.
-   * Unplaced Venues remain available in play without guessing map coordinates.
-   */
-  const venueExplorationActions = createVenueExplorationActions({
-    openMenu,
-    openPlace,
-    openRoom,
-    setExploreSheet,
-    setFocusedProjectId,
-    setSiteProjectId,
-    snapshot,
-  });
-
   const savedPins: MapPin[] = calculateSavedPins({
     mapId: selectedMap?.id,
     mobile,
@@ -1259,7 +1209,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
         setRoom(session);
         scenes.setRoomEnded(false);
         scenes.setRoomOpen(true);
-        scenes.setRoomMode("chat");
         return kept;
       }
     } else if (scenes.roomOpen && room) {
@@ -1283,10 +1232,10 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     ...venueScreenCommands,
     element,
     visible,
-    addVenue,
+    returnCheck,
     agendas,
     applyVillagerRefresh,
-    backgroundPanel,
+
     writing,
     busy,
     catalog,
@@ -1297,26 +1246,17 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     connectionSetupProblem: founding.connectionSetupProblem,
     continueRoomWithoutGreeting,
     debugDiscardEnabled: scenes.debugDiscardEnabled,
-    decideVenueRequest,
-    generateRequestDescription,
-    completeResidenceMove,
-    decideResidenceMove,
-    discardRoomDebug,
     dismissRoomNotice,
     draftPins,
     draftSaveError: founding.draftSaveError,
-    draftSavedAt: founding.draftSavedAt,
-    draftSaving: founding.draftSaving,
+    draftNeedsReplacement: founding.draftNeedsReplacement,
     drawPlaceImage,
     dropPlaceImage,
     error,
-    exitSetupDraft,
     explorationOrigin,
     explorationReturnTab,
     explorationSearch,
     exploreSheet,
-    focusedProjectId,
-    projectsController,
     forgetMemory,
     foundVillage,
     generateSetupImage,
@@ -1326,9 +1266,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     greetRoom,
     homeBuildings,
     keepPlaceImage,
-    knowledgeDraft,
     lastSceneEnding: scenes.lastSceneEnding,
-    leaveRoom,
     leaveVenue,
     loadMemoryLibrary,
     loadSnapshot,
@@ -1337,7 +1275,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     lorebooks: founding.lorebooks,
     lorebooksError: founding.lorebooksError,
     mailboxOpen: scenes.mailboxOpen,
-    mapVisualLore: founding.mapVisualLore,
     memoryLibrary,
     menuPage,
     menuSection,
@@ -1349,11 +1286,19 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     movingSetupVenueId: founding.movingSetupVenueId,
     nameOfCharacter,
     navigationView,
-    newSetupDraft,
     openMenu,
     openPerson,
     openPlace,
     openPlaceId,
+    placingPlace,
+    setPlacingPlace,
+    beginPlaceAdmission: (place: import("../../shared/contracts/places.js").PlaceSummary) => {
+      closeExploration();
+      setPlacingPlace(place);
+      setSelectedMapId(place.mapId);
+      setShowAllMaps(false);
+      setScreen("home");
+    },
     openRoom,
     openSetup,
     openVenue,
@@ -1369,7 +1314,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     placeCount,
     placeProblem,
     placeSetupPin,
-    placingProjectId,
     playerMovePrivateZoneId,
     portraits,
     preparationProblem: founding.preparationProblem,
@@ -1379,9 +1323,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     refreshBusyId,
     refreshPreviews,
     removeVenue,
-    requestEdits,
     resetArmed,
-    restoreSetupDraft,
     retryPreparation,
     retrySavedScene,
     retrySetupSaving,
@@ -1389,33 +1331,31 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     rewriteAgenda,
     room,
     roomBusy: scenes.roomBusy,
-    roomChangeStatus: scenes.roomChangeStatus,
     roomContactBoundary: scenes.roomContactBoundary,
     roomDraft: scenes.roomDraft,
+    roomDraftParts: scenes.roomDraftParts,
     roomEnded: scenes.roomEnded,
     roomError: scenes.roomError,
+    roomErrorTrace: scenes.roomErrorTrace,
     roomGreetingError: scenes.roomGreetingError,
     roomGreetingNotice: scenes.roomGreetingNotice,
-    roomLeaveSubmissionIdRef: scenes.roomLeaveSubmissionIdRef,
-    roomMode: scenes.roomMode,
-    legacyRecovery: scenes.legacyRecovery,
-    setLegacyRecovery: scenes.setLegacyRecovery,
+    contactRecovery: scenes.contactRecovery,
+    setContactRecovery: scenes.setContactRecovery,
     roomMoveOperationIdRef: scenes.roomMoveOperationIdRef,
-    roomMoveZoneId: scenes.roomMoveZoneId,
     roomNotices: scenes.roomNotices,
+    setRoomNotices: scenes.setRoomNotices,
     sceneReading: scenes.sceneReading,
     roomOpen: scenes.roomOpen,
-    roomRuling: scenes.roomRuling,
-    setRoomRuling: scenes.setRoomRuling,
+    roomCompletionRef: scenes.roomCompletionRef,
     roomSubmissionIdRef: scenes.roomSubmissionIdRef,
     roomTargetId: scenes.roomTargetId,
     roomUnresolvedChanges: scenes.roomUnresolvedChanges,
-    saveScenerySettings,
+    scenerySettings,
     spriteVisualSettings,
     saveSendOnEnter,
+    saveSpontaneousEvents,
     saveSettings,
     saveBackgroundPace,
-    saveVenue,
     savedPins,
     savedSetupDraft: founding.savedSetupDraft,
     savedTownMapShape,
@@ -1428,21 +1368,14 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     selectedSetupVenueId: founding.selectedSetupVenueId,
     sendRoom,
     turnRecovery,
-    checkSavedReply,
-    replyPending,
-    setAgendaScheduleIngestion,
     setBusy,
     setConnectionSetupProblem: founding.setConnectionSetupProblem,
     setError,
     setExplorationSearch,
     setExploreSheet,
-    setFocusedProjectId,
-    setFocusedRequestId,
-    setKnowledgeDraft,
     setLoreTokenBudgetDraft,
     setLorebookDraft,
     setMailboxOpen: scenes.setMailboxOpen,
-    setMapVisualLore: founding.setMapVisualLore,
     setMemoryLibrary,
     setMenuPage,
     setMovePrivateZoneId,
@@ -1455,27 +1388,21 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setPersonalizeHomes: founding.setPersonalizeHomes,
     setPickerOpen,
     setPlaceProblem,
-    setPlacingProjectId,
     setPlayerMovePrivateZoneId,
     setProfileInspection,
     loadProgressDebug,
-    setRequestEdits,
     setResetArmed,
     setRoom,
     setRoomBusy: scenes.setRoomBusy,
     setRoomContactBoundary: scenes.setRoomContactBoundary,
-    setRoomContactKind: scenes.setRoomContactKind,
     setRoomDraft: scenes.setRoomDraft,
     setRoomError: scenes.setRoomError,
-    setRoomMode: scenes.setRoomMode,
-    setRoomMoveZoneId: scenes.setRoomMoveZoneId,
     setRoomTargetId: scenes.setRoomTargetId,
     setSceneryStyle: founding.setSceneryStyle,
     setSceneryStyleProfileId: founding.setSceneryStyleProfileId,
     setScreen,
     setSearch,
     setSelectedSetupVenueId: founding.setSelectedSetupVenueId,
-    setSettingDraft,
     setSettingsError,
     setSetupEditorOpen: founding.setSetupEditorOpen,
     setSetupFocusIssue: founding.setSetupFocusIssue,
@@ -1492,6 +1419,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setSetupMapReviewed: founding.setSetupMapReviewed,
     setSetupMapSource: founding.setSetupMapSource,
     setSetupName: founding.setSetupName,
+    setSetupLocationName: founding.setSetupLocationName,
     setSetupPlacementError: founding.setSetupPlacementError,
     setSetupPlayerBackground: founding.setSetupPlayerBackground,
     setSetupProblem: founding.setSetupProblem,
@@ -1503,7 +1431,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setSetupVenues: founding.setSetupVenues,
     setSetupWorkspace: founding.setSetupWorkspace,
     setSetupContext: founding.setSetupContext,
-    setSiteProjectId,
     setSnapshot,
     setSpriteManagerId,
     setVenueEditBusy,
@@ -1512,11 +1439,8 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditNotice,
     setVenueId,
     setVenuePage,
-    setVenueProposalDraft,
     setVenueSearch,
     setVenueZoneKey,
-    setVisualLoreDefault: founding.setVisualLoreDefault,
-    settingDraft,
     settingsError,
     setupBeginningSourceKey,
     setupEditorOpen: founding.setupEditorOpen,
@@ -1525,6 +1449,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupFoundingVillagerIds: founding.setupFoundingVillagerIds,
     setupImageClaim: founding.setupImageClaim,
     setupImageTarget: founding.setupImageTarget,
+    setupArtworkFailure: founding.setupArtworkFailure,
     setupKeyboardSpot: founding.setupKeyboardSpot,
     setupLoreTokenBudgetDraft: founding.setupLoreTokenBudgetDraft,
     setupLorebookDraft: founding.setupLorebookDraft,
@@ -1542,6 +1467,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupMapSource: founding.setupMapSource,
     setupMapSrc,
     setupName: founding.setupName,
+    setupLocationName: founding.setupLocationName,
     setupTimeZone: founding.setupTimeZone,
     setSetupTimeZone: founding.setSetupTimeZone,
     setupPlacementError: founding.setupPlacementError,
@@ -1559,14 +1485,15 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupVenues: founding.setupVenues,
     setupWorkspace: founding.setupWorkspace,
     setupContext: founding.setupContext,
-    siteProjectId,
     snapshot,
+    snapshotFailure,
     spriteLeaveGuard,
     spriteManagerId,
     spriteProfileScroll,
     standingAt,
     startOver,
     suggestSetupVenues,
+    draftSetupSetting,
     townMapImage,
     updateSetupMapRequest,
     uploadSetupImage,
@@ -1574,28 +1501,12 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     venueEditDraft,
     venueEditError,
     venueEditNotice,
-    venueExplorationActions,
     venueId,
     venueSection,
     setVenueSection,
-    planVenueRenovation: (place: VillageVenue) => {
-      if (projectsController.startRenovation(place)) openMenu("projects");
-    },
-    openVenueProject: (id: string) => {
-      openMenu("projects");
-      setFocusedProjectId(id);
-    },
-    housingVenueId,
-    setHousingVenueId,
-    openVenueRequests: (venueId: string) => {
-      setHousingVenueId(venueId);
-      openMenu("venueRequests");
-    },
     venuePage,
-    venueProposalDraft,
     venueSearch,
     venueZoneKey,
     venuesDraft,
-    visualLoreDefault: founding.visualLoreDefault,
   };
 }

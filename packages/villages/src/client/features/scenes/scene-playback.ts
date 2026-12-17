@@ -3,7 +3,7 @@ import type { RoomLine } from "../../../shared/contracts/village.js";
 import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { createStagingCursor, stagingPresentation } from "../../../shared/helpers/scene-staging.js";
 import type { RoomStep } from "../../shared/types.js";
-import { villagesWalk } from "../../../shared/helpers/scene-paragraphs.js";
+import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
 
 /** Build only this window; historical presentation never depends on a preceding browser page. */
 export function scenePlaybackSteps(window: ScenePlaybackWindow, playerName: string, activeIds: string[]): RoomStep[] {
@@ -23,18 +23,17 @@ export function scenePlaybackSteps(window: ScenePlaybackWindow, playerName: stri
     const asides: RoomStep["asides"] = asideLines.map((line) => ({
       register: speechDelivery(line) === "ordinary" ? "side" : (speechDelivery(line) as "whisper" | "shout"),
       text: line.content,
+      ...(line.correction ? { correction: line.correction } : {}),
       ...(line.targetId
-        ? { target: line.targetId === "player" ? playerName : (names.get(line.targetId) ?? line.targetId) }
+        ? { target: line.targetId === "player" ? "you" : (names.get(line.targetId) ?? line.targetId) }
         : {}),
       speakerId: line.speakerId,
       name: line.name,
-      expression: line.expression,
-      gazeAt: line.gazeAt,
     }));
-    const player = line.speakerId.length === 0;
-    const walk = villagesWalk(line.content, line.beats ?? null);
-    walk.paragraphs.forEach((text, paragraph) => {
-      const last = paragraph === walk.paragraphs.length - 1;
+    const player = line.role === "user";
+    const paragraphs = splitVillagesParagraphs(line.content);
+    paragraphs.forEach((text, paragraph) => {
+      const last = paragraph === paragraphs.length - 1;
       built.push({
         key: JSON.stringify([window.scope, window.sceneId, line.id, paragraph]),
         lineId: line.id!,
@@ -47,13 +46,11 @@ export function scenePlaybackSteps(window: ScenePlaybackWindow, playerName: stri
         name: player ? playerName : line.name,
         player,
         text,
+        ...(last && line.correction ? { correction: line.correction } : {}),
         delivery: speechDelivery(line),
-        asides: [...(walk.asides[paragraph] ?? []), ...(last ? asides : [])],
+        asides: last ? asides : [],
         ...(line.kind ? { register: line.kind === "narration" ? "narration" : "speech" } : {}),
-        ...(line.expression ? { expression: line.expression } : {}),
-        ...(line.gazeAt ? { gazeAt: line.gazeAt } : {}),
         ...(line.viaDoorway ? { viaDoorway: true } : {}),
-        ...(line.remoteDelivery ? { remoteDelivery: line.remoteDelivery } : {}),
       });
     });
   };

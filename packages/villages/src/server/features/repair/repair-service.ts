@@ -1,11 +1,9 @@
-import { findNpc, placeRegistry } from "../../domain/rules/places.js";
+import { placeRegistry } from "../../domain/rules/places.js";
+import { cardCharacters, findCardCharacter } from "../../domain/rules/visitors.js";
+import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { currentVillageCircumstances } from "../../domain/rules/prompt-preset.js";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { retainBackgroundJob } from "../../adapters/storage/background-responses.js";
-import { createDepartureHistory, validateDepartureHistory } from "../../adapters/storage/departure-history.js";
-import { createWorldWishes, validateWorldWishHistory } from "../../adapters/storage/world-wishes.js";
-import { validateCapturedSources } from "../../adapters/storage/captured-admissions.js";
-import { mutableSocialWish } from "../../domain/rules/social-wishes.js";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   RepairChange,
@@ -14,7 +12,9 @@ import type {
   RepairRecord,
   RepairRequest,
   RepairReview,
+  RepairField,
 } from "../../../shared/contracts/repair.js";
+import { REPAIR_NO_CHANGES } from "../../../shared/contracts/repair.js";
 import {
   repairDigest,
   repairDocumentDigest,
@@ -32,34 +32,47 @@ import { MEMORY_PAGE_KIND } from "../../adapters/storage/memory-pages.js";
 import {
   readSceneWorkIndex,
   readSceneTranscriptIndex,
-  sceneHistoryOwners,
+  readSceneHistoryRoot,
   validateSceneHistory,
   readActiveSceneOwner,
 } from "../../adapters/storage/scene-history.js";
-import {
-  relationshipPayloadStore,
-  readRelationshipRoot,
-  readRelationshipOwner,
-  relationshipDocumentId,
-  type RelationshipScope,
-} from "../../adapters/storage/relationship-payload-store.js";
-import type { RelationshipState } from "../../domain/models/relationship-types.js";
 import { createRepairTransactionCodec } from "../../adapters/storage/repair-transaction-codec.js";
-import { unfinishedExchange } from "../../domain/decoding/exchange-codec.js";
-import { coerceVillageState } from "../../domain/decoding/village-codec.js";
-import type { ExchangeEffectReceipt } from "../../domain/models/wish-check-model.js";
+import { coerceVillageState, decodeReturnCatchup } from "../../domain/decoding/village-codec.js";
+import { readVillageRoot } from "../../adapters/storage/village-repository.js";
+import { asRecord } from "../../domain/rules/coerce.js";
+import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
+import type { ReturnCatchupBatch } from "../../domain/models/world.js";
 import type { VillageRepository } from "../../domain/models/world-repository.js";
 import type { VillageState } from "../../domain/models/world.js";
-import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
-import { defaultRelationshipState, relationshipKey } from "../../domain/rules/relationship-rules.js";
+import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
+import { memoryHash } from "../../domain/rules/memory-integrity.js";
+import { continuityHolderKey } from "../../domain/rules/continuity.js";
+import {
+  publicSceneReply,
+  repairableSceneLines,
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../../domain/rules/scene-line-repair.js";
+import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
+import { validateBackgroundJobRecord } from "../../adapters/storage/background-responses.js";
+import { readDeliveredLetter } from "../../domain/rules/mail-delivery.js";
 import {
   applyWorldRepair,
-  changeMemoryProtection,
+  restoreContinuityProtection,
+  retainAdministrativeCircumstance,
   repairId,
+  repairPlaceDirectory,
   repairParts,
   worldRepairRecords,
 } from "../../domain/rules/repair-records.js";
 import { pendingProgressTurns } from "../../domain/rules/scene-record.js";
+import { requireAgendaDay } from "../../domain/rules/repair-agenda.js";
+import {
+  snapshotScheduleSchema,
+  snapshotScheduleRecord,
+  dueSnapshotOccurrence,
+  type SnapshotSchedule,
+} from "../../domain/rules/snapshot-schedule.js";
 import { normalizeVillageMutation } from "../../domain/rules/world-mutation.js";
 import {
   createRepairStorage,
@@ -69,6 +82,17 @@ import {
   type HistoryHeader,
 } from "./repair-storage.js";
 
+import { villageWorldScope } from "../../domain/rules/village-identity.js";
+import { PRIVATE_DIAGNOSTICS_ID } from "../../adapters/observability/private-diagnostics.js";
+import { readSceneResponseReceipt, sceneResponseReceiptId } from "../../adapters/storage/scene-response-receipts.js";
+import { readSceneTerminal } from "../scenes/scene-terminal.js";
+import {
+  backgroundCompletionId,
+  readBackgroundCompletion,
+  worldBackgroundCompletions,
+} from "../../adapters/storage/background-completions.js";
+import { backgroundSlotId } from "../../domain/rules/background-revision.js";
+import type { Job } from "../../domain/models/background-model.js";
 const PKG = "villages",
   PLAN = "repair-plan",
   HISTORY = "repair-history",
@@ -93,27 +117,6 @@ type PlanData = {
   transaction: RepairTransaction;
   history: HistoryData;
 };
-function restoredReceipts(
-  saved: Record<string, ExchangeEffectReceipt>,
-  current: Record<string, ExchangeEffectReceipt>,
-) {
-  const result: Record<string, ExchangeEffectReceipt> = {};
-  for (const [id, row] of Object.entries(current))
-    if (!saved[id])
-      result[id] = {
-        id: row.id,
-        sceneId: row.sceneId,
-        submissionId: row.submissionId,
-        domain: row.domain,
-        at: row.at,
-        committedAt: row.committedAt ?? row.at,
-        status: "rejected",
-        evidenceIds: [],
-        reason: "Superseded by checkpoint restoration",
-        ...(row.wishOutcome ? { wishOutcome: "corrected" as const } : {}),
-      };
-  return { ...result, ...saved };
-}
 function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
   if (placeRegistry(prior) && placeRegistry(current)) {
     prior.worldPlaces.revision = Math.max(prior.worldPlaces.revision, current.worldPlaces.revision) + 1;
@@ -139,23 +142,18 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
         row.revision =
           Math.max(row.revision, current.narrative?.[key].find((item) => item.id === row.id)?.revision ?? 0) + 1;
   }
+  prior.backgroundPace = current.backgroundPace;
+  prior.automaticZonePictures = current.automaticZonePictures;
+  if (current.spontaneousEvents) prior.spontaneousEvents = true;
+  else delete prior.spontaneousEvents;
   prior.zonePictureBudget = structuredClone(current.zonePictureBudget);
   prior.zonePictureEpoch = Math.max(prior.zonePictureEpoch ?? 0, current.zonePictureEpoch ?? 0) + 1;
   for (const map of prior.maps)
     map.revision = Math.max(map.revision, current.maps.find((m) => m.id === map.id)?.revision ?? 0) + 1;
-  for (const project of prior.projects)
-    project.lifecycle.revision =
-      Math.max(project.lifecycle.revision, current.projects.find((p) => p.id === project.id)?.lifecycle.revision ?? 0) +
-      1;
-  for (const person of prior.villagers) {
-    const live = current.villagers.find((p) => p.characterId === person.characterId);
-    const wishRevisions = new Map(live?.wishes.map((wish) => [wish.id, wish.revision]) ?? []);
+  for (const person of cardCharacters(prior)) {
+    const live = findCardCharacter(current, person.characterId);
     person.cardSnapshot.revision = Math.max(person.cardSnapshot.revision, live?.cardSnapshot.revision ?? 0) + 1;
-    person.wishes = person.wishes.map((value) => {
-      const wish = mutableSocialWish(value);
-      wish.revision = Math.max(wish.revision, wishRevisions.get(wish.id) ?? 0) + 1;
-      return wish;
-    });
+    if ("visitsRevision" in person) person.visitsRevision = randomUUID();
   }
   for (const venue of prior.venues) {
     const currentVenue = current.venues.find((v) => v.id === venue.id);
@@ -166,45 +164,88 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
         zone.picture.claim = undefined;
         zone.picture.lastAutomaticAt = currentZone?.picture?.lastAutomaticAt;
       }
-      const savedRevision = zone.state.revision;
-      zone.state.revision =
-        Math.max(savedRevision, currentVenue?.zones?.find((z) => z.id === zone.id)?.state.revision ?? 0) + 1;
     }
     if (venue.access)
       venue.access.revision =
         Math.max(venue.access.revision, current.venues.find((v) => v.id === venue.id)?.access?.revision ?? 0) + 1;
   }
 }
-function assertSettledSocial(state: VillageState) {
-  if (state.socialMailOutbox?.length || state.socialOutbox?.some((row) => !row.processed))
-    throw conflict("Resolve pending correspondence and social recovery before restoring a checkpoint.");
+function assertSettledMail(state: VillageState) {
+  if (Object.values(state.mailbox.messages).some((message) => message.status === "pending"))
+    throw conflict("Resolve pending correspondence before changing the Village.");
 }
 function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId: string) {
+  const display = (field: RepairField | undefined) => {
+    if (!field) return "";
+    if (typeof field.value === "boolean") return field.value ? "Yes" : "No";
+    if (field.type === "days") return String(field.value).split(",").join(", ");
+    if (field.type === "choice")
+      return (
+        field.options?.find((option) => option.value === field.value)?.label ??
+        (field.value ? "Unavailable choice" : "None")
+      );
+    return String(field.value);
+  };
   const changes: RepairChange[] = [],
     affected: string[] = [],
-    prior = new Map(before.map((r) => [r.id, r]));
+    prior = new Map(before.filter((r) => !r.template || r.id === selectedId).map((r) => [r.id, r]));
   for (const row of after) {
+    if (row.template && row.id !== selectedId) continue;
     const rowStart = changes.length;
     const old = prior.get(row.id);
     prior.delete(row.id);
     if (old?.token === row.token) continue;
     affected.push(row.title);
+    if (row.agendaDay && old) {
+      const before = old.source.filter((entry) => !row.source.includes(entry));
+      const after = row.source.filter((entry) => !old.source.includes(entry));
+      if (before.length || after.length)
+        changes.push({ label: "Schedule", before: before.join("\n"), after: after.join("\n") });
+      continue;
+    }
     for (const field of row.fields) {
       // Per-person wording below is the authoritative memory comparison.
       if (row.topic === "memories" && field.key === "text" && row.people?.some((p) => p.text !== undefined)) continue;
       const previous = old?.fields.find((f) => f.key === field.key);
       if (String(previous?.value ?? "") !== String(field.value))
         changes.push({
-          label: row.id === selectedId ? field.label : `${row.title} · ${field.label}`,
-          before: String(previous?.value ?? ""),
-          after: String(field.value),
+          label: row.id === selectedId ? field.label : `${row.title}, ${field.label}`,
+          before: display(previous),
+          after: display(field),
         });
     }
     for (const person of row.people ?? []) {
       const previous = old?.people?.find((p) => p.id === person.id);
+      if (previous && person.id !== row.account?.personId) {
+        for (const [key, label] of [
+          ["memoryClass", "Type"],
+          ["current", "Current"],
+          ["status", "Status"],
+          ["subjects", "About"],
+        ] as const) {
+          const render = (value: (typeof person)[typeof key]) =>
+            typeof value === "boolean"
+              ? value
+                ? "Yes"
+                : "No"
+              : Array.isArray(value)
+                ? value.join(", ")
+                : key === "memoryClass"
+                  ? (row.fields
+                      .find((field) => field.key === "class")
+                      ?.options?.find((option) => option.value === value)?.label ?? String(value ?? ""))
+                  : String(value ?? "");
+          if (JSON.stringify(previous[key]) !== JSON.stringify(person[key]))
+            changes.push({
+              label: `${person.name}, ${label}`,
+              before: render(previous[key]),
+              after: render(person[key]),
+            });
+        }
+      }
       if (person.text !== undefined && (previous?.text !== person.text || previous.forgotten !== person.forgotten))
         changes.push({
-          label: `${person.name} · memory`,
+          label: `${person.name}, memory`,
           before: previous?.forgotten ? "Forgotten" : (previous?.text ?? ""),
           after: person.forgotten ? "Forgotten" : person.text,
         });
@@ -212,20 +253,20 @@ function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId
     const alreadyShown = (before: string, after: string) =>
       changes.slice(rowStart).some((change) => change.before === before && change.after === after);
     if (old && old.summary !== row.summary && !alreadyShown(old.summary, row.summary))
-      changes.push({ label: `${row.title} · status`, before: old.summary, after: row.summary });
+      changes.push({ label: `${row.title}, status`, before: old.summary, after: row.summary });
     if (
       old &&
       old.source.join("\n") !== row.source.join("\n") &&
       !alreadyShown(old.source.join("\n"), row.source.join("\n"))
     )
-      changes.push({ label: `${row.title} · context`, before: old.source.join("\n"), after: row.source.join("\n") });
+      changes.push({ label: `${row.title}, context`, before: old.source.join("\n"), after: row.source.join("\n") });
   }
   for (const removed of prior.values()) {
     affected.push(removed.title);
     if (removed.topic === "memories" && removed.people?.some((person) => person.text !== undefined)) {
       for (const person of removed.people)
         if (person.text !== undefined && !person.forgotten)
-          changes.push({ label: `${person.name} · memory`, before: person.text, after: "Forgotten" });
+          changes.push({ label: `${person.name}, memory`, before: person.text, after: "Forgotten" });
     } else changes.push({ label: removed.title, before: removed.summary, after: "Removed from current records" });
   }
   return { changes, affected };
@@ -233,51 +274,14 @@ function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId
 export type RepairPorts = {
   gate: RepairGate;
   repository: VillageRepository;
-  resumeProject(id: string, value: unknown, now?: Date): Promise<void>;
-  cancelProject(id: string, value: unknown, now?: Date): Promise<void>;
   replaySaved(sceneId: string): Promise<unknown>;
-  continueSaved(
-    sceneId: string,
-    submissionId: string,
-    domain: "memories" | "relationships" | "wishes" | "projects",
-  ): Promise<unknown>;
 };
 export function createRepairService(ports: RepairPorts) {
   const { gate, repository } = ports,
     documents = gate.documents;
   const storage = createRepairStorage(documents, gate.raw),
     codec = createRepairTransactionCodec(gate.raw);
-  const read = () => repository.readAuthority({ memories: true, wishes: true });
-  const relationshipPayloads = relationshipPayloadStore(documents);
-  async function socialData(
-    row: Pick<RepairDocument, "id" | "kind" | "data"> | null | undefined,
-    owner: RelationshipScope,
-  ) {
-    if (!row) return defaultRelationshipState(owner.seed);
-    const root = readRelationshipOwner(row, owner);
-    return relationshipPayloads.read(root.head, root);
-  }
-  async function currentSocial(owner: RelationshipScope) {
-    const row = await documents.getById(PKG, relationshipDocumentId(owner.seed));
-    if (row) {
-      if (row.packageId !== PKG) throw conflict("Invalid relationship owner identity.");
-      readRelationshipOwner(row, owner);
-    }
-    return row;
-  }
-  async function socialRootData(
-    value: RelationshipState,
-    owner: RelationshipScope,
-    current: Pick<Doc, "data" | "revision"> | null | undefined,
-  ) {
-    const previous = current ? readRelationshipRoot(current.data, owner).head : undefined;
-    return {
-      format: 4,
-      seed: owner.seed,
-      setupAt: owner.setupAt,
-      head: await relationshipPayloads.prepare(value, owner, previous, current?.revision ?? 0),
-    };
-  }
+  const read = () => repository.readAuthority({ memories: true });
   const store = async (id: string, kind: string, data: unknown) => {
     const stamp = new Date().toISOString();
     await documents.create({
@@ -296,6 +300,34 @@ export function createRepairService(ports: RepairPorts) {
     if (typeof id !== "string" || !/^[a-zA-Z0-9-]{1,100}$/.test(id))
       throw badRequest("Choose a saved repair or checkpoint.");
   };
+  const scheduleId = (state: VillageState) => docId("repair-schedule", repairDigest([state.seed, state.setupAt]));
+  async function readSchedule(state: VillageState): Promise<SnapshotSchedule | undefined> {
+    const row = await documents.getById(PKG, scheduleId(state));
+    if (!row) return;
+    const value = snapshotScheduleSchema.parse(row.data);
+    if (value.seed !== state.seed || value.setupAt !== state.setupAt)
+      throw conflict("Snapshot schedule belongs to another Village.");
+    return value;
+  }
+  async function saveSchedule(state: VillageState, value: SnapshotSchedule) {
+    const id = scheduleId(state),
+      row = await documents.getById(PKG, id),
+      stamp = new Date().toISOString();
+    if (row) {
+      if (
+        !(await documents.update({
+          id,
+          packageId: PKG,
+          expectedRevision: row.revision,
+          name: row.name,
+          description: row.description,
+          data: value,
+          updatedAt: stamp,
+        }))
+      )
+        throw conflict("Snapshot schedule changed. Reopen it.");
+    } else await store(id, "repair-schedule", value);
+  }
   async function ownedReview(row: Doc, state: VillageState): Promise<boolean> {
     try {
       const saved = row.data as PlanData;
@@ -376,85 +408,98 @@ export function createRepairService(ports: RepairPorts) {
     });
   }
   async function allRecords(includeMemories = true, includeArchives = true, personId?: string) {
-    const state = await repository.readAuthority({ memories: true, wishes: true }),
-      result = worldRepairRecords(state, includeMemories, personId);
+    const state = await repository.readAuthority({ memories: true }),
+      result = worldRepairRecords(
+        state,
+        includeMemories,
+        personId,
+        villageNow(state.clock?.advanceMs ?? 0).toISOString(),
+      );
+    result.push(snapshotScheduleRecord(await readSchedule(state)));
     if (
       personId &&
       personId !== "player" &&
-      !state.villagers.some((p) => p.characterId === personId) &&
-      !findNpc(state, personId)
+      !findCardCharacter(state, personId) &&
+      !placeRegistry(state)?.npcs[personId]
     )
       throw notFound("Choose a person from People.");
-    const saved = await currentSocial(state),
-      social = await socialData(saved, state);
-    for (const edge of Object.values(social.edges)) {
-      const name = (id: string) =>
-        id === "player"
-          ? "Your Persona"
-          : (state.villagers.find((v) => v.characterId === id)?.cardSnapshot.name ?? "Former resident");
-      result.push({
-        id: repairId("relationship", edge.fromId, edge.toId),
-        topic: "people",
-        title: `${name(edge.fromId)} → ${name(edge.toId)}`,
-        summary: "Directional relationship",
-        fields: [
-          { key: "connection", label: "Connection", type: "text", value: edge.connection },
-          { key: "stance", label: "Current stance", type: "text", value: edge.stance },
-          {
-            key: "expectations",
-            label: "Expectations (one per line)",
-            type: "text",
-            value: edge.expectations.join("\n"),
-          },
-          { key: "concerns", label: "Concerns (one per line)", type: "text", value: edge.concerns.join("\n") },
-        ],
-        source: ["Current relationship record. Permissions and disclosures remain separate."],
-        actions: [{ id: "correct", label: "Modify" }],
-        related: [],
-      });
-    }
     if (includeArchives) {
       const sceneIds = new Set<string>();
+      const openSceneIds = new Set<string>();
+      const episodesByScene = new Map<string, typeof state.episodes.records>();
+      for (const episode of state.episodes.records) {
+        if (!episode.sceneId) continue;
+        const episodes = episodesByScene.get(episode.sceneId) ?? [];
+        episodes.push(episode);
+        episodesByScene.set(episode.sceneId, episodes);
+      }
       for (const row of await documents.list(PKG, "venue-visit")) {
         const scene = await readSceneWorkIndex(documents, row.data);
         sceneIds.add(scene.id);
-        const unfinished =
-          scene.submissions?.filter((turn) => turn.processing && unfinishedExchange(turn.processing)) ?? [];
-        if (unfinished.length) {
+        const unfinished = pendingProgressTurns(scene, state.foundedAt);
+        if (unfinished.length)
           result.push({
             id: repairId("saved-scene", scene.id),
             topic: "progress",
-            title: `${scene.placeName} · saved work`,
-            summary: `${unfinished.length} exchanges need saved changes`,
+            title: scene.placeName + ", saved work",
+            summary:
+              unfinished.length === 1
+                ? "1 exchange has saved effects to apply"
+                : `${unfinished.length} exchanges have saved effects to apply`,
             fields: [],
-            source: ["Applies retained output without requesting replacement generation."],
+            source: ["Retained response; no replacement request."],
             actions: [{ id: "replay", label: "Replay saved work" }],
             related: [],
             revision: scene.sceneRevision,
           });
-          for (const turn of unfinished)
-            for (const domain of ["memories", "relationships", "wishes", "projects"] as const)
-              if (turn.processing?.domains[domain]?.status === "failed")
-                result.push({
-                  id: repairId("saved-domain", scene.id, turn.id, domain),
-                  topic: "progress",
-                  title: `${scene.placeName} · failed ${domain} update`,
-                  summary: "Unresolved saved effect",
-                  fields: [],
-                  source: [
-                    "Continue keeps accepted writing and explicitly discards this failed update. Immediate-authority work must be recovered first.",
-                  ],
-                  actions: [{ id: "continue", label: "Continue without this update" }],
-                  related: [],
-                  revision: scene.sceneRevision,
-                });
+        if (scene.status !== "closed") {
+          openSceneIds.add(scene.id);
+          const turn = scene.submissions.at(-1);
+          if (
+            scene.status === "active" &&
+            !unfinished.length &&
+            (!scene.operation || scene.operation.status === "complete") &&
+            turn?.mode === "chat" &&
+            turn.acceptance.status === "applied" &&
+            !turn.plan &&
+            !turn.sceneAction &&
+            !turn.accessRequest &&
+            !turn.moveWithZoneId &&
+            !turn.rememberFor
+          ) {
+            const episode = episodesByScene.get(scene.id)?.find((row) => row.id === turn.episodeId);
+            const lines = episode && publicSceneReply(state, episode);
+            if (episode && lines) {
+              const corrections = sceneLineCorrections(state, scene.id, [episode]);
+              result.push({
+                id: repairId("scene-line", episode.id + ":reply"),
+                topic: "world",
+                title: scene.placeName + ", latest reply",
+                summary: "Correct what witnesses remember. Keep the original playback and saved outcomes.",
+                fields: [
+                  {
+                    key: "text",
+                    label: "What actually happened",
+                    type: "text",
+                    value: corrections.get(lines.at(-1)!.id) ?? "",
+                    multiline: true,
+                  },
+                ],
+                source: lines.map((line) => line.content),
+                actions: [{ id: "correct", label: "Correct reply" }],
+                related: [],
+                revision: scene.sceneRevision,
+              });
+            }
+          }
+          continue;
         }
-        if (scene.status !== "closed") continue;
         const annotation = await documents.getById(PKG, docId("repair-annotation", scene.id));
+        if (!annotation && repairableSceneLines(state, scene.id, episodesByScene.get(scene.id) ?? []).length) continue;
         result.push({
           id: repairId("scene", scene.id),
           topic: "world",
-          title: `${scene.placeName} · ${new Date(scene.startedAt).toLocaleDateString("en-US")}`,
+          title: `${scene.placeName}, ${new Date(scene.startedAt).toLocaleDateString("en-US")}`,
           summary: "Scene correction",
           fields: [
             {
@@ -468,6 +513,22 @@ export function createRepairService(ports: RepairPorts) {
           actions: [{ id: "correct", label: "Modify" }],
           related: [],
         });
+      }
+      for (const [sceneId, episodes] of episodesByScene) {
+        if (openSceneIds.has(sceneId)) continue;
+        for (const { episode, line, correction } of repairableSceneLines(state, sceneId, episodes)) {
+          const place = episode.placeName ?? "Scene";
+          result.push({
+            id: repairId("scene-line", episode.id + ":" + line.id),
+            topic: "world",
+            title: line.name ? place + ", " + line.name : place,
+            summary: line.content,
+            fields: [{ key: "text", label: "Historical correction", type: "text", value: correction, multiline: true }],
+            source: [line.content],
+            actions: [{ id: "correct", label: "Modify" }],
+            related: [],
+          });
+        }
       }
       for (const row of await documents.list(PKG, "repair-annotation")) {
         const annotation = row.data as {
@@ -487,7 +548,7 @@ export function createRepairService(ports: RepairPorts) {
         result.push({
           id: repairId("scene", annotation.sceneId),
           topic: "world",
-          title: `${annotation.placeName || "Scene"} · ${annotation.startedAt ? new Date(annotation.startedAt).toLocaleDateString("en-US") : "date unavailable"}`,
+          title: `${annotation.placeName || "Scene"}, ${annotation.startedAt ? new Date(annotation.startedAt).toLocaleDateString("en-US") : "date unavailable"}`,
           summary: "Scene correction",
           fields: [{ key: "text", label: "Historical correction", type: "text", value: annotation.text }],
           source: [],
@@ -500,7 +561,23 @@ export function createRepairService(ports: RepairPorts) {
       state,
       records: result.map((record) => ({
         ...record,
-        token: repairDigest([state.seed, state.setupAt, personId ?? "", record]),
+        token: repairDigest([
+          state.seed,
+          state.setupAt,
+          personId ?? "",
+          record,
+          ["player", ...cardCharacters(state).map((p) => p.characterId), ...Object.keys(state.worldPlaces.npcs)]
+            .filter(
+              (id) =>
+                repairParts(record.id).includes(id) ||
+                record.people?.some((p) => p.id === id) ||
+                record.subjects?.includes(id) ||
+                record.fields.some(
+                  (f) => f.key.endsWith(":" + id) || f.value === id || f.options?.some((option) => option.value === id),
+                ),
+            )
+            .map((id) => continuityActor(state, id)),
+        ]),
       })),
     };
   }
@@ -521,10 +598,20 @@ export function createRepairService(ports: RepairPorts) {
     return {
       seed: state.seed,
       identity: repairDigest([state.seed, state.setupAt]),
+      villageName: state.name,
       people: [
         { id: "player", name: "Your Persona" },
-        ...state.villagers.map((p) => ({ id: p.characterId, name: p.cardSnapshot.name })),
-        ...Object.values(placeRegistry(state)?.npcs ?? {}).map((npc) => ({ id: npc.id, name: npc.label || npc.name })),
+        ...cardCharacters(state).map((p) => ({
+          id: p.characterId,
+          name: p.cardSnapshot.name,
+          ...("agenda" in p && p.agenda ? { hasAgenda: true } : {}),
+          ...("visitsEnabled" in p ? { visitor: true as const } : {}),
+        })),
+        ...Object.values(placeRegistry(state)?.npcs ?? {}).map((npc) => ({
+          id: npc.id,
+          name: npc.label || npc.name,
+          npc: true as const,
+        })),
       ],
       records: [],
       historyOffset,
@@ -534,7 +621,7 @@ export function createRepairService(ports: RepairPorts) {
       sceneOpen: await sceneOpen(),
       history: histories
         .slice(historyOffset, historyOffset + 50)
-        .map(({ id, title, at, changes, affected, undone, canUndo }) => ({
+        .map(({ id, title, at, changes, affected, undone, canUndo, command }) => ({
           id,
           title,
           at,
@@ -542,43 +629,120 @@ export function createRepairService(ports: RepairPorts) {
           affected,
           undone,
           canUndo,
+          action:
+            command.action === "correct"
+              ? "Updated"
+              : command.action === "forget"
+                ? "Forgot memory"
+                : command.action === "remember"
+                  ? "Restored memory"
+                  : command.action === "teach"
+                    ? "Added person"
+                    : command.action === "add-activity"
+                      ? "Added activity"
+                      : "Repaired",
+          recordId: command.recordId,
+          personId: command.personId,
         })),
       checkpoints: checkpoints.slice(checkpointOffset, checkpointOffset + 50).map(storage.summary),
     };
   }
-  async function list(topic: string, query = "", offset = 0, personId?: string, section = "memories") {
+  async function list(
+    topic: string,
+    query = "",
+    offset = 0,
+    personId?: string,
+    section = "memories",
+    browsePlaces = false,
+    memoryState = "",
+  ) {
+    if (topic === "places" && browsePlaces) {
+      const state = await read();
+      return {
+        records: [],
+        total: 0,
+        next: null,
+        directory: repairPlaceDirectory(state, villageNow(state.clock?.advanceMs ?? 0).toISOString()),
+      };
+    }
     if (topic === "people" && !personId) return { records: [], total: 0, next: null };
-    const memoryList = topic === "memories" || (topic === "people" && section !== "details");
-    const { state, records } = await allRecords(memoryList, topic === "world" || topic === "progress", personId),
-      words = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+    const words = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+    const searchAll = topic === "all";
+    if (searchAll && !words.length) return { records: [], total: 0, next: null };
+    const memoryList =
+      topic === "memories" || (topic === "people" && ["memories", "relationships", "wishes"].includes(section));
+    const worldKinds: Partial<Record<string, string[]>> = {
+      setting: ["world"],
+      circumstances: ["new-situation", "narrative-situation", "narrative-claim"],
+      conditions: ["new-condition", "narrative-condition"],
+      weather: ["narrative-weather"],
+      scenes: ["scene", "scene-line"],
+      snapshots: ["snapshot-schedule"],
+    };
+    const worldKindsInSection =
+      topic === "world" && Object.hasOwn(worldKinds, section) ? worldKinds[section] : undefined;
+    const { state, records } = await allRecords(
+      memoryList || searchAll,
+      searchAll || topic === "progress" || (topic === "world" && (!worldKindsInSection || section === "scenes")),
+      personId,
+    );
+    const npc = personId && placeRegistry(state)?.npcs[personId];
     const personName =
       personId === "player"
         ? "Your Persona"
-        : (state.villagers.find((p) => p.characterId === personId)?.cardSnapshot.name ??
-          findNpc(state, personId ?? "")?.name);
+        : (findCardCharacter(state, personId ?? "")?.cardSnapshot.name ?? (npc ? npc.label || npc.name : undefined));
     const creation = memoryList
-      ? records.find((r) => r.creating && (!personId || r.people?.some((p) => p.id === personId)))
+      ? records.find(
+          (r) =>
+            r.creating &&
+            repairParts(r.id)[0] === (section === "wishes" ? "new-wish" : "new-memory") &&
+            (!personId || r.people?.some((p) => p.id === personId)),
+        )
       : undefined;
     const selected = records.filter(
       (r) =>
         !r.creating &&
-        (topic === "people"
-          ? memoryList
-            ? r.topic === "memories"
-            : r.topic === "people" && repairParts(r.id).slice(1).includes(personId!)
-          : r.topic === topic) &&
+        (!worldKindsInSection || worldKindsInSection.includes(repairParts(r.id)[0])) &&
+        !(topic === "world" && repairParts(r.id)[0] === "new-condition" && repairParts(r.id)[1]) &&
+        (!personId ||
+          !memoryList ||
+          !["remembered", "forgotten"].includes(memoryState) ||
+          (memoryState === "forgotten") === !!r.people?.find((person) => person.id === personId)?.forgotten) &&
+        (searchAll ||
+          (topic === "people"
+            ? section === "home"
+              ? ["home", "home-proposal", "work", "work-proposal"].includes(repairParts(r.id)[0]) &&
+                repairParts(r.id)[1] === personId
+              : memoryList
+                ? (section === "relationships" && repairParts(r.id)[0] === "relationship") ||
+                  (r.topic === "memories" &&
+                    (section === "memories" ||
+                      (section === "wishes"
+                        ? !npc &&
+                          r.fields.some(
+                            (field) => field.key === "class" && ["desire", "commitment"].includes(String(field.value)),
+                          )
+                        : r.fields.some((field) => field.key === "class" && field.value === "perspective"))))
+                : r.topic === "people" &&
+                  repairParts(r.id)[1] === personId &&
+                  (section === "agenda"
+                    ? Boolean(r.agendaDay) || repairParts(r.id)[0] === "routine"
+                    : ["person", "npc", "visitor", "letter-font"].includes(repairParts(r.id)[0]))
+            : r.topic === topic)) &&
         words.every((w) =>
-          `${r.title} ${r.summary} ${r.source.join(" ")} ${r.people?.map((p) => p.name).join(" ") ?? ""}`
+          `${r.title} ${r.summary} ${r.source.join(" ")} ${r.fields.map((field) => [field.label, field.value, ...(field.options?.map((option) => option.label) ?? [])].join(" ")).join(" ")} ${r.actions.map((action) => action.label).join(" ")} ${r.people?.map((p) => p.name + " " + p.text).join(" ") ?? ""}`
             .toLocaleLowerCase()
             .includes(w),
         ),
     );
+    if (topic === "people" && section === "home")
+      selected.sort((a, b) => Number(repairParts(a.id)[0] !== "home") - Number(repairParts(b.id)[0] !== "home"));
     return {
       records: selected.slice(offset, offset + 50).map((r) =>
-        personName && memoryList
+        personName && memoryList && section !== "relationships"
           ? {
               ...r,
-              summary: `${r.people?.some((p) => p.id === personId) ? "Remembered by" : "About"} ${personName} · ${r.summary}`,
+              summary: `${r.people?.some((p) => p.id === personId && p.forgotten) ? "Forgotten by" : r.people?.some((p) => p.id === personId) ? "Remembered by" : "About"} ${personName}, ${r.summary}`,
             }
           : r,
       ),
@@ -590,8 +754,8 @@ export function createRepairService(ports: RepairPorts) {
   async function inspect(id: string, personId?: string) {
     const kind = repairParts(id)[0];
     const { records } = await allRecords(
-        ["memory", "new-memory", "npc", "place"].includes(kind),
-        ["scene", "saved-scene", "saved-domain"].includes(kind),
+        ["memory", "new-memory", "new-wish", "npc", "place"].includes(kind),
+        ["scene", "scene-line", "saved-scene"].includes(kind),
         personId,
       ),
       record = records.find((r) => r.id === id);
@@ -602,6 +766,7 @@ export function createRepairService(ports: RepairPorts) {
     title: string,
     id: string = randomUUID(),
     mode: CheckpointData["mode"] = "automatic",
+    capturedAt?: string,
   ): Promise<RepairCheckpoint> {
     const state = await repository.readAuthority();
     const rows: RepairDocument[] = [];
@@ -618,25 +783,7 @@ export function createRepairService(ports: RepairPorts) {
           repairDocumentDigest(rows.find((row) => row.id === scene.id) ?? null) !== repairDocumentDigest(copy(scene)))
       )
         throw conflict("The active Scene source ownership is missing from this checkpoint.");
-    const social = await currentSocial(state),
-      listed = rows.find((row) => row.id === relationshipDocumentId(state.seed));
-    if (repairDocumentDigest(listed ?? null) !== repairDocumentDigest(social ? copy(social) : null))
-      throw conflict("The current relationship owner is missing from the checkpoint sources.");
-    await socialData(social, state);
-    await validateSceneHistory(
-      documents,
-      rows.filter((row) => row.kind === "venue-visit").map((row) => row.data),
-    );
-    await validateDepartureHistory(
-      documents,
-      rows.filter((row) => row.kind === "village").map((row) => row.data),
-    );
-    await validateWorldWishHistory(
-      documents,
-      rows.filter((row) => row.kind === "village").map((row) => row.data),
-    );
-    await validateCapturedSources(documents, rows);
-    return storage.checkpoint(state, rows, id, title, randomUUID(), mode);
+    return storage.checkpoint(state, rows, id, title, randomUUID(), mode, capturedAt);
   }
   async function retireWorldJob(row: Doc, at: string) {
     const job = row.data as import("../../domain/models/background-model.js").Job;
@@ -657,41 +804,40 @@ export function createRepairService(ports: RepairPorts) {
     });
   }
   async function applyRecord(record: RepairRecord, request: RepairRequest) {
-    const [kind, id, sub] = repairParts(record.id),
+    if (
+      ["new-zone", "zone-connections", "archive-zone"].includes(repairParts(record.id)[0]) &&
+      (await readActiveSceneOwner(documents)).scene
+    )
+      throw conflict("Conclude the active Scene before changing its Location layout.");
+    if (record.id === '["snapshot-schedule"]') {
+      const state = await repository.readAuthority(),
+        at = new Date().toISOString();
+      if (Object.keys(request.values).some((key) => !record.fields.some((field) => field.key === key)))
+        throw badRequest("This schedule contains an unknown field.");
+      const editable = Object.fromEntries(
+        record.fields.map((field) => [field.key, request.values[field.key] ?? field.value]),
+      );
+      const value = snapshotScheduleSchema.safeParse({
+        ...editable,
+        seed: state.seed,
+        setupAt: state.setupAt,
+        generation: request.operationId,
+        enabledAt: at,
+      });
+      if (!value.success) throw badRequest("Choose a valid snapshot schedule, time and time zone.");
+      await saveSchedule(state, value.data);
+      return;
+    }
+    const [kind, id] = repairParts(record.id),
       now = villageNow((await repository.readAuthority()).clock?.advanceMs),
       at = now.toISOString();
-    if (kind === "relationship") {
-      const state = await repository.readAuthority(),
-        documentId = relationshipDocumentId(state.seed);
-      const row = await documents.getById(PKG, documentId);
-      if (!row) throw conflict("That relationship is unavailable.");
-      const social = await socialData(row, state),
-        edge = social.edges[relationshipKey(id, sub)];
-      if (!edge) throw conflict("That relationship changed.");
-      for (const key of ["connection", "stance", "expectations", "concerns"] as const) {
-        const value = request.values[key];
-        if (typeof value !== "string" || value.length > 2000) throw badRequest("Enter shorter relationship details.");
-        if (key === "connection" || key === "stance") edge[key] = value;
-        else
-          edge[key] = value
-            .split("\n")
-            .map((v) => v.trim())
-            .filter(Boolean);
-      }
-      edge.revision++;
-      edge.updatedAt = at;
-      if (
-        !(await documents.update({
-          id: row.id,
-          packageId: PKG,
-          expectedRevision: row.revision,
-          name: row.name,
-          description: row.description,
-          data: await socialRootData(social, state, row),
-          updatedAt: at,
-        }))
-      )
-        throw conflict("The relationship changed.");
+    if (kind === "scene-line") {
+      const { text } = request.values;
+      if (request.action !== "correct" || typeof text !== "string")
+        throw badRequest("Enter a short historical correction.");
+      await repository.mutateAuthority((state) => repairSceneLine(state, id, text, request.operationId, at), {
+        memories: true,
+      });
     } else if (kind === "scene") {
       if (
         request.action !== "correct" ||
@@ -724,23 +870,7 @@ export function createRepairService(ports: RepairPorts) {
         });
       else await store(key, "repair-annotation", data);
     } else if (kind === "saved-scene") await ports.replaySaved(id);
-    else if (kind === "saved-domain")
-      await ports.continueSaved(
-        id,
-        sub,
-        repairParts(record.id)[3] as "memories" | "relationships" | "wishes" | "projects",
-      );
-    else if (kind === "project" && ["resume", "cancel"].includes(request.action)) {
-      const project = (await repository.readAuthority()).projects.find((p) => p.id === id)!;
-      await (request.action === "resume" ? ports.resumeProject : ports.cancelProject)(
-        id,
-        {
-          requestId: request.operationId,
-          expectedRevision: project.lifecycle.revision,
-        },
-        now,
-      );
-    } else if (kind === "narrative-claim") {
+    else if (kind === "narrative-claim") {
       const claim = (await repository.readAuthority()).narrative?.claims?.find((row) => row.id === id);
       if (claim?.sceneId) {
         const source = (await documents.list(PKG, "venue-visit")).find(
@@ -767,8 +897,41 @@ export function createRepairService(ports: RepairPorts) {
       await repository.mutateAuthority((state) => applyWorldRepair(state, record, request, at));
     } else
       await repository.mutateAuthority((state) => applyWorldRepair(state, record, request, at), {
-        memories: ["memory", "new-memory", "npc", "place"].includes(kind),
-        wishes: kind === "wish" ? true : undefined,
+        memories:
+          [
+            "memory",
+            "new-memory",
+            "new-wish",
+            "relationship",
+            "new-grant",
+            "access-extra",
+            "access-place",
+            "hours-mode",
+            "hours-period",
+            "venue-ban",
+            "grant",
+            "entry-refusal",
+            "room",
+            "new-room",
+            "new-zone",
+            "zone-connections",
+            "zone-artwork",
+            "archive-zone",
+            "new-situation",
+            "new-condition",
+            "npc",
+            "place",
+            "access",
+            "permission",
+            "management",
+            "zone-details",
+            "appointment",
+            "routine",
+            "work",
+            "visitor",
+            "work-proposal",
+            "social-plan",
+          ].includes(kind) || kind.startsWith("narrative-"),
       });
   }
   function validateRequest(input: RepairRequest) {
@@ -807,10 +970,10 @@ export function createRepairService(ports: RepairPorts) {
     if (await documents.getById(PKG, docId(HISTORY, request.operationId)))
       throw conflict("This repair was already applied. Open Repair history.");
     const simulation = await gate.simulate(async () => {
-      const includeMemories = ["memory", "new-memory", "npc", "place", "wish", "saved-scene", "saved-domain"].includes(
+      const includeMemories = ["memory", "new-memory", "new-wish", "npc", "place", "saved-scene"].includes(
         repairParts(request.recordId)[0],
       );
-      const includeArchives = ["scene", "saved-scene", "saved-domain"].includes(repairParts(request.recordId)[0]);
+      const includeArchives = ["scene", "scene-line", "saved-scene"].includes(repairParts(request.recordId)[0]);
       const { state, records } = await allRecords(includeMemories, includeArchives, request.personId),
         record = records.find((r) => r.id === request.recordId);
       if (!record) throw notFound("That record is unavailable.");
@@ -824,53 +987,65 @@ export function createRepairService(ports: RepairPorts) {
         consequential = [
           "npc",
           "place",
-          "zone",
+          "room",
+          "scene-line",
           "access",
           "permission",
           "home",
-          "project",
-          "wish",
           "venue",
-          "saved-domain",
+          "management",
+          "zone-details",
+          "work",
+          "appointment",
           "narrative-claim",
           "narrative-condition",
           "narrative-weather",
           "narrative-situation",
         ].includes(kind);
-      let before: HistoryData["memoryBefore"], addedText: string | undefined;
-      if (kind === "memory") {
-        const target = state.memories.records.find((r) => r.id === id)!,
-          root = state.memories.records.find((r) => r.id === target.rootId)!;
-        before = {
-          id: root.id,
-          knowers: Object.fromEntries(request.knowers.map((k) => [k, structuredClone(root.knowers[k])])),
-        };
-      }
+      const before = ["memory", "room"].includes(kind)
+        ? structuredClone(state.continuity.records.find((row) => row.id === id)!)
+        : undefined;
       if (consequential) await checkpoint(`Before ${record.title}`, request.operationId);
       await applyRecord(record, request);
       const after = await allRecords(includeMemories, includeArchives, request.personId);
-      if (kind === "new-memory") {
-        const added = after.state.memories.records.find((r) => r.id === "player-repair:" + request.operationId)!;
-        addedText = added.text;
-        before = {
-          id: added.id,
-          knowers: Object.fromEntries(
-            request.knowers.map((k) => [
-              k,
-              {
-                ...structuredClone(added.knowers[k]),
-                forgotten: { at: new Date().toISOString(), operationId: "undo:" + request.operationId },
-              },
-            ]),
-          ),
-        };
+      const owner = record.fields.find((field) => field.key === "ownerId");
+      if (
+        kind === "memory" &&
+        owner &&
+        request.action === "correct" &&
+        request.values.ownerId !== undefined &&
+        request.values.ownerId !== owner.value
+      ) {
+        const roots = new Set(
+          after.state.continuity.versions
+            .filter(
+              (version) =>
+                version.operationId === request.operationId + "-replacement" ||
+                version.operationId.startsWith(request.operationId + "-facet-"),
+            )
+            .map((version) => version.rootId),
+        );
+        after.records.push(
+          ...worldRepairRecords(
+            after.state,
+            true,
+            String(request.values.ownerId),
+            villageNow(after.state.clock?.advanceMs).toISOString(),
+          )
+            .filter(
+              (row) =>
+                repairParts(row.id)[0] === "memory" &&
+                roots.has(repairParts(row.id)[1]!) &&
+                !after.records.some((existing) => existing.id === row.id),
+            )
+            .map((row) => ({ ...row, token: repairDigest(row) })),
+        );
       }
       const memoryGuard = before
-        ? repairDigest(after.state.memories.records.find((r) => r.id === before.id))
+        ? memoryHash(after.state.continuity.records.find((r) => r.id === before.id))
         : undefined;
       return {
         record,
-        addedText,
         before,
         memoryGuard,
         seed: state.seed,
@@ -884,34 +1059,53 @@ export function createRepairService(ports: RepairPorts) {
     const { record, before, seed, consequential } = simulation.value,
       [kind] = repairParts(record.id);
     const diff = recordChanges(simulation.value.beforeRecords, simulation.value.afterRecords, record.id),
-      changedFields =
-        kind === "new-memory" ? [{ label: "Memory", before: "", after: simulation.value.addedText! }] : diff.changes,
+      changedFields = diff.changes,
       affectedRecords = diff.affected;
-    if (request.action !== "correct" && kind !== "memory")
+    if (request.action !== "correct" && kind !== "memory" && kind !== "agenda")
       changedFields.push({
         label: "Action",
         before: record.summary,
         after: record.actions.find((a) => a.id === request.action)?.label ?? request.action,
       });
-    if (!changedFields.length) throw badRequest("Change a value before reviewing.");
-    const memory = ["memory", "new-memory"].includes(kind)
+    if (!changedFields.length)
+      throw new VillagesRequestError(400, "There are no changes to review.", REPAIR_NO_CHANGES);
+    const memory = ["memory", "new-memory", "new-wish"].includes(kind)
       ? {
-          creating: kind === "new-memory",
-          people: request.knowers.map((k) => record.people!.find((p) => p.id === k)!.name),
+          creating: !!record.creating,
+          people: [
+            ...new Set([
+              ...request.knowers,
+              ...(request.action === "correct" && typeof request.values.ownerId === "string"
+                ? [request.values.ownerId]
+                : []),
+            ]),
+          ].map(
+            (k) =>
+              [...(record.people ?? []), ...(record.recipients ?? [])].find((p) => p.id === k)?.name ??
+              record.fields.find((field) => field.key === "ownerId")?.options?.find((option) => option.value === k)
+                ?.label ??
+              k,
+          ),
         }
       : undefined;
-    const affected =
-      kind === "new-memory"
-        ? memory!.people.map((name) => `${name} · Memories`)
-        : [...new Set([record.title, ...affectedRecords])];
-    if (record.people && kind !== "new-memory")
-      affected.push(...request.knowers.map((k) => record.people!.find((p) => p.id === k)?.name ?? k));
+    const affected = [...new Set([record.title, ...affectedRecords])];
+    if (record.people)
+      affected.push(
+        ...request.knowers.map(
+          (k) => [...(record.people ?? []), ...(record.recipients ?? [])].find((p) => p.id === k)?.name ?? k,
+        ),
+      );
     if (kind === "memory")
       affected.push("Remembered knowledge only; physical state and completion records stay separate.");
-    if (kind === "zone") affected.push("Future Scene physical context and artwork eligibility.");
+    if (kind === "room") affected.push("Future Scene room context.");
     if (kind === "access") affected.push("Future entry and management checks.");
+    if (kind === "agenda" && record.agenda?.today) affected.push("Today's availability follows the revised schedule.");
+    if (kind === "visitor" && request.values.visitsEnabled === false)
+      affected.push("The current visit ends. Visit preferences and lodging are cleared.");
     if (kind === "scene") affected.push("Historical annotation; mechanical outcomes are retained.");
-    if (kind === "saved-scene" || kind === "saved-domain")
+    if (kind === "scene-line")
+      affected.push("Future recall uses the correction. Playback preserves the original line.");
+    if (kind === "saved-scene")
       affected.push("Retained Scene effects change. A previously requested conclusion may finish after recovery.");
     if (await sceneOpen()) affected.push("The unfinished Scene keeps its captured context and draft.");
     const rootWrite = simulation.transaction.writes.find((w) => (w.after ?? w.before)?.kind === "village");
@@ -920,8 +1114,7 @@ export function createRepairService(ports: RepairPorts) {
       repairDigest((rootWrite.before?.data as { memoryHead?: unknown })?.memoryHead) ===
         repairDigest((rootWrite.after?.data as { memoryHead?: unknown })?.memoryHead);
     const documentUndo =
-      !["memory", "new-memory", "saved-scene", "saved-domain"].includes(kind) &&
-      (sameMemoryHead || ["npc", "place"].includes(kind));
+      !["memory", "saved-scene"].includes(kind) && (sameMemoryHead || ["npc", "place"].includes(kind));
     const review: RepairReview = {
       kind: "repair",
       id: request.operationId,
@@ -986,6 +1179,9 @@ export function createRepairService(ports: RepairPorts) {
     const plan = await readPlan(row);
     if (plan.review?.token !== token)
       throw conflict("This review changed. Review the repair again; your draft is kept.");
+    const [kind, , date] = repairParts(plan.request.recordId);
+    if (kind === "routine" && plan.review.kind === "repair")
+      throw conflict("Routine repairs moved to Agenda. Choose a date and review a new repair.");
     const world = await repository.readAuthority();
     if (world.seed !== plan.seed || world.setupAt !== plan.setupAt) throw conflict("The Village changed.");
     const publication = await gate.simulate(async () => {
@@ -1000,7 +1196,18 @@ export function createRepairService(ports: RepairPorts) {
       await storage.saveHistory(plan.history, automaticIds);
       if (!(await documents.remove(PKG, fresh.id, fresh.revision))) throw conflict("Repair review changed.");
     }, plan.transaction);
-    await gate.commit(id, publication.transaction);
+    await gate.commit(id, publication.transaction, async () => {
+      if (kind === "agenda") {
+        const current = await repository.readAuthority();
+        requireAgendaDay(
+          current,
+          date!,
+          villageNow(current.clock?.advanceMs ?? 0).toISOString(),
+          plan.history.record?.agenda?.today ?? false,
+        );
+      }
+      if (kind === "room" && plan.review.kind === "repair") await inspect(plan.request.recordId, plan.request.personId);
+    });
     return { applied: true };
   }
   async function cancelReview(id: string, token: string) {
@@ -1028,6 +1235,14 @@ export function createRepairService(ports: RepairPorts) {
     const saved = await storage.readHistory(row);
     const state = await read();
     if (state.seed !== saved.seed || state.setupAt !== saved.setupAt) throw conflict("The Village changed.");
+    const [kind, , date] = repairParts(saved.request.recordId);
+    if (kind === "agenda")
+      requireAgendaDay(
+        state,
+        date!,
+        villageNow(state.clock?.advanceMs ?? 0).toISOString(),
+        saved.record?.agenda?.today ?? false,
+      );
     const record =
       saved.memoryBefore || saved.undoWrites
         ? saved.record!
@@ -1048,7 +1263,7 @@ export function createRepairService(ports: RepairPorts) {
         throw conflict("This repair changed. Reopen its history.");
       if (saved.memoryBefore) {
         if (
-          repairDigest(before.state.memories.records.find((r) => r.id === saved.memoryBefore!.id)) !== saved.memoryGuard
+          memoryHash(before.state.continuity.records.find((r) => r.id === saved.memoryBefore!.id)) !== saved.memoryGuard
         )
           throw conflict("This memory changed after the repair. Review a new correction instead.");
       } else if (!saved.undoWrites && (await guardRecord(record, saved.request.personId)) !== saved.guard)
@@ -1056,7 +1271,20 @@ export function createRepairService(ports: RepairPorts) {
       if (saved.memoryBefore)
         await repository.mutateAuthority(
           (current) =>
-            changeMemoryProtection(current, saved.memoryBefore!.id, saved.memoryBefore!.knowers, operationId),
+            restoreContinuityProtection(
+              current,
+              saved.memoryBefore!,
+              Object.values(saved.memoryBefore!.heads)
+                .filter(
+                  (head) =>
+                    Object.hasOwn(saved.record?.target?.heads ?? {}, continuityHolderKey(head.holder)) &&
+                    (head.holder.kind === "room" || saved.request.knowers.includes(head.holder.id)),
+                )
+                .map((head) => head.holder),
+              saved.memoryGuard!,
+              operationId,
+              villageNow(current.clock?.advanceMs ?? 0).toISOString(),
+            ),
           { memories: true },
         );
       else if (saved.undoWrites) {
@@ -1070,10 +1298,7 @@ export function createRepairService(ports: RepairPorts) {
           const target = write.after ?? write.before!,
             current = await documents.getById(PKG, target.id);
           if (write.before?.kind === "village") {
-            const priorWorld = await createWorldWishes(documents).decode(
-              await createDepartureHistory(documents).decode(write.before.data),
-              true,
-            );
+            const priorWorld = write.before.data as Record<string, unknown>;
             const priorHead = readMemoryHead(priorWorld.memoryHead);
             const priorPayload = priorHead
               ? await createMemoryPayloadStore(documents).read(priorHead, priorWorld as unknown as VillageState)
@@ -1083,37 +1308,26 @@ export function createRepairService(ports: RepairPorts) {
               (currentState) => {
                 const prior = coerceVillageState({
                   ...priorWorld,
-                  memories: currentState.memories,
-                  memoryScenes: currentState.memoryScenes,
-                  memoryReceipts: currentState.memoryReceipts,
+                  continuity: currentState.continuity,
+                  episodes: currentState.episodes,
+                  mailbox: currentState.mailbox,
                   worldPlaces: ["npc", "place"].includes(repairParts(saved.request.recordId)[0])
                     ? priorPayload.worldPlaces
                     : currentState.worldPlaces,
                 });
                 prior.clock = currentState.clock;
                 advanceRestoredRevisions(prior, currentState);
-                normalizeVillageMutation(currentState, currentState.seed, () => {
+                normalizeVillageMutation(currentState, () => {
                   Object.assign(currentState, prior);
                 });
               },
-              { memories: true, wishes: true },
+              { memories: true },
             );
           } else if (!write.before) {
             if (current) await documents.remove(PKG, current.id, current.revision);
           } else {
             const value = structuredClone(write.before),
               stamp = new Date().toISOString();
-            if (value.kind === "relationships") {
-              const owner = readRelationshipRoot(value.data),
-                previous = await socialData(value, owner),
-                live = await socialData(current, owner);
-              previous.eventSequence = Math.max(previous.eventSequence, live?.eventSequence ?? 0);
-              for (const [key, edge] of Object.entries(previous.edges)) {
-                edge.revision = Math.max(edge.revision, live?.edges[key]?.revision ?? 0) + 1;
-                edge.updatedAt = stamp;
-              }
-              value.data = await socialRootData(previous, owner, current);
-            }
             if (current)
               await documents.update({
                 ...value,
@@ -1150,8 +1364,10 @@ export function createRepairService(ports: RepairPorts) {
       token: randomUUID(),
       title: `Undo ${saved.title}`,
       changes: result.value.changes,
-      affected: result.value.affected,
-      ...(saved.memoryBefore
+      affected: saved.record?.agenda?.today
+        ? [...result.value.affected, "Today's availability follows the revised schedule."]
+        : result.value.affected,
+      ...(saved.memoryBefore && repairParts(saved.request.recordId)[0] === "memory"
         ? {
             memory: {
               creating: false,
@@ -1207,6 +1423,219 @@ export function createRepairService(ports: RepairPorts) {
     await gate.commit(id, result.transaction);
     return result.value;
   }
+  // Validate the retiring world while the same exclusive journal owns every
+  // deletion. An interrupted publication will finish before the next activation.
+  async function startOver<T>(scope: string, replace: (seed: string) => Promise<T>) {
+    return gate.commitDepartureRecovery(randomUUID(), async () => {
+      const state = await read();
+      if (villageWorldScope(state) !== scope) throw conflict("This Village changed. Reload before starting over.");
+      if (await sceneOpen()) throw conflict("Finish the active Scene before starting over.");
+      if (state.returnCatchup?.batch && !["completed", "cancelled"].includes(state.returnCatchup.batch.status))
+        throw conflict("Finish Village catch-up before starting over.");
+      assertSettledMail(state);
+      const sources: Doc[] = [];
+      for (const kind of [...GAME_KINDS, "background-work", "background-history"])
+        sources.push(...(await documents.list(PKG, kind)));
+      const owned = storage.worldSources(sources, state, false);
+      const retired: Doc[] = [];
+
+      const acknowledged = new Set(worldBackgroundCompletions(state).map(backgroundCompletionId));
+      for (const row of owned) {
+        if (row.kind === "venue-visit") {
+          const scene = await readSceneWorkIndex(documents, row.data);
+          if (
+            scene.status !== "closed" ||
+            scene.abandonedOperations?.some((op) =>
+              Object.values(op.attempts).some((attempt) => attempt.status === "dispatching"),
+            ) ||
+            (scene.operation && scene.operation.status !== "complete") ||
+            (scene.submissions && pendingProgressTurns(scene, state.foundedAt).length)
+          )
+            throw conflict("Resolve unfinished Scene work before starting over.");
+        } else if (row.kind === "scene-terminal") {
+          const id = row.id.slice("villages-scene-terminal-".length);
+          if (readSceneTerminal(row.data, id).villageSeed !== state.seed)
+            throw conflict("This Scene belongs to another Village.");
+        } else if (row.kind === "background-work" || row.kind === "background-history") {
+          const job = row.data as Job;
+          const proof = backgroundCompletionId({
+            format: 1,
+            seed: job.seed,
+            slotId: backgroundSlotId(job),
+            jobId: job.id,
+          });
+          const receipt = await documents.getById(PKG, proof);
+          if (receipt) readBackgroundCompletion(receipt);
+          const recovery = backgroundRecoveryState(job);
+          const untouched =
+            job.status === "paused" &&
+            !job.requests &&
+            !job.steps.length &&
+            !job.attemptHistory?.length &&
+            !job.hasResult &&
+            !job.partialResult &&
+            job.result === undefined;
+          if (
+            job.replacement ||
+            backgroundRecoveryState({ ...job, status: "obsolete" }) === "uncertain" ||
+            (recovery === "pending" && !untouched) ||
+            (recovery === "recoverable" && job.status !== "completed" && !receipt && !acknowledged.has(proof))
+          )
+            throw conflict("Resolve pending or uncertain background work before starting over.");
+          retired.push(row);
+        } else if (row.kind === "repair-annotation") retired.push(row);
+      }
+      for (const row of await documents.list(PKG, "generation-response")) {
+        const data = asRecord(row.data);
+        if (data.purpose !== "scene" || data.villageSeed !== state.seed) continue;
+        const receipt = readSceneResponseReceipt(row.data);
+        // Restoring or deleting a checkpoint can remove both visit and terminal.
+        // The validated receipt is scoped to the retiring Village independently.
+        if (
+          row.id !== sceneResponseReceiptId(receipt.signature) ||
+          receipt.villageSeed !== state.seed ||
+          receipt.pending.length
+        )
+          throw conflict("Resolve pending Scene responses before starting over.");
+        retired.push(row);
+      }
+      for (const kind of [PLAN, HISTORY, CHECKPOINT]) {
+        for (const row of await documents.list(PKG, kind)) {
+          const data = asRecord(row.data);
+          if (data.seed === state.seed && data.setupAt === state.setupAt) retired.push(row);
+        }
+      }
+      await storage.retireReferences(retired);
+      const log = await documents.getById(PKG, PRIVATE_DIAGNOSTICS_ID);
+      if (log?.kind === "private-diagnostics") retired.push(log);
+      for (const row of retired)
+        if (!(await documents.remove(PKG, row.id, row.revision))) throw conflict("Saved work changed. Try again.");
+      return replace(state.seed);
+    });
+  }
+  async function recoverDeparture(target: { seed: string; setupAt: string; batchId: string }) {
+    return gate.commitDepartureRecovery(randomUUID(), async () => {
+      const state = await read();
+      const tracking = state.returnCatchup;
+      const batch = tracking?.batch;
+      const recoverFirst = !tracking?.capture;
+      const recoverSecond = !!tracking?.deferredCaptureDamaged;
+      if (
+        state.seed !== target.seed ||
+        state.setupAt !== target.setupAt ||
+        !batch ||
+        batch.id !== target.batchId ||
+        (!recoverFirst && !recoverSecond) ||
+        ["completed", "cancelled"].includes(batch.status)
+      )
+        return "settled";
+      const header = (value: ReturnCatchupBatch) =>
+        memoryHash([
+          value.id,
+          value.from,
+          value.until,
+          value.budgetDate,
+          value.dailyReviewLimit,
+          value.opportunityLimit,
+          value.relationshipRefresh,
+          value.opportunities,
+          value.records?.map(({ opportunityId, status, outcome }) => [
+            opportunityId,
+            ["rejected", "settled"].includes(status) ? status : "unfinished",
+            outcome,
+          ]),
+        ]);
+      const needed = header(batch);
+      const expected = new Set<string>();
+      for (const row of await documents.list(PKG, "background-work")) {
+        if (row.kind !== "background-work") continue;
+        validateBackgroundJobRecord(row);
+        const job = asRecord(row.data),
+          input = asRecord(job.input),
+          resident = asRecord(input.catchup);
+        if (job.seed !== state.seed || !String(job.subjectId).startsWith("return:" + batch.id + ":")) continue;
+        const opportunity = String(job.subjectId).slice(("return:" + batch.id + ":").length);
+        if (
+          !batch.records?.some(
+            (record) => record.opportunityId === opportunity && !["rejected", "settled"].includes(record.status),
+          )
+        )
+          continue;
+        const revision = resident.captureRevision ?? input.captureRevision;
+        if (typeof revision !== "string") throw conflict("The saved request’s departure evidence is incomplete.");
+        expected.add(revision);
+      }
+      const saved = (await documents.list(PKG, CHECKPOINT))
+        .map((row) => storage.checkpointRow(row).value)
+        .filter((value): value is CheckpointData => !("deleted" in value) && storage.owns(value, state))
+        .sort((a, b) => b.at.localeCompare(a.at));
+      for (const checkpoint of saved) {
+        const source = (await storage.restoreCheckpoint(checkpoint)).find((row) => row.id === "villages-village");
+        if (!source) continue;
+        const data = asRecord(source.data);
+        if (data.seed !== state.seed || data.setupAt !== state.setupAt) continue;
+        const earlier = decodeReturnCatchup(data.returnCatchup, true, state);
+        const capture = earlier?.capture;
+        if (
+          !earlier?.batch ||
+          header(earlier.batch) !== needed ||
+          (recoverFirst &&
+            (!capture ||
+              capture.at !== batch.from ||
+              [...expected].some((revision) => revision !== returnCaptureRevision(capture)))) ||
+          (recoverSecond && !earlier.deferredCapture)
+        )
+          continue;
+        const root = await documents.getById(PKG, "villages-village");
+        const raw = readVillageRoot(root);
+        if (!raw || !root || raw.seed !== state.seed || raw.setupAt !== state.setupAt)
+          throw conflict("The Village changed during departure recovery.");
+        const current = decodeReturnCatchup(raw.returnCatchup, true, state);
+        if (
+          !current?.batch ||
+          recoverFirst !== !current.capture ||
+          recoverSecond !== !!current.deferredCaptureDamaged ||
+          current.batch.status !== batch.status ||
+          header(current.batch) !== needed
+        )
+          throw conflict("Catch-up changed during departure recovery.");
+        const savedTracking = asRecord(raw.returnCatchup);
+        if (
+          recoverSecond &&
+          (!earlier.deferredCapture ||
+            savedTracking.deferredCaptureRevision !== returnCaptureRevision(earlier.deferredCapture) ||
+            savedTracking.deferredReturnAt !== earlier.deferredReturnAt)
+        )
+          continue;
+        // Older saves used a failed batch status for missing evidence alone.
+        const legacyDepartureFailure =
+          recoverFirst && batch.status === "failed" && batch.reason === "The saved departure is unavailable.";
+        const repaired = {
+          ...savedTracking,
+          ...(legacyDepartureFailure
+            ? { batch: { ...batch, status: earlier.batch.status, reason: earlier.batch.reason } }
+            : {}),
+          ...(recoverFirst ? { capture } : {}),
+          ...(recoverSecond ? { deferredCapture: earlier.deferredCapture } : {}),
+        };
+        decodeReturnCatchup(repaired, false, state);
+        if (
+          !(await documents.update({
+            id: root.id,
+            packageId: PKG,
+            expectedRevision: root.revision,
+            name: root.name,
+            description: root.description,
+            data: { ...raw, returnCatchup: repaired },
+            updatedAt: new Date().toISOString(),
+          }))
+        )
+          throw conflict("Catch-up changed during departure recovery.");
+        return "recovered";
+      }
+      return "unmatched";
+    });
+  }
   async function restore(id: string, operationId: string): Promise<RepairReview> {
     validateId(id);
     validateId(operationId);
@@ -1233,21 +1662,21 @@ export function createRepairService(ports: RepairPorts) {
         throw conflict("This checkpoint belongs to another Village.");
       if (await sceneOpen())
         throw conflict("Conclude the unfinished Scene before restoring a checkpoint. Its draft is kept.");
-      assertSettledSocial(state);
+      assertSettledMail(state);
+      const targetRoot = checkpointDocuments.find((row) => row.kind === "village");
+      if (!targetRoot) throw conflict("The checkpoint has no Village authority.");
+      const targetData = targetRoot.data as Record<string, unknown>,
+        targetHead = readMemoryHead(targetData.memoryHead);
+      const targetPayload = targetHead
+        ? await createMemoryPayloadStore(documents).read(targetHead, targetData as unknown as VillageState)
+        : emptyMemoryPayload();
+      if (!targetPayload) throw conflict("The checkpoint continuity payload is unavailable.");
+      assertSettledMail(coerceVillageState({ ...targetData, ...targetPayload }));
       for (const row of await documents.list(PKG, "background-work")) {
-        const job = row.data as {
-          status?: string;
-          steps?: { status: string }[];
-          optionalAttempts?: Record<string, { status: string }>;
-        };
-        if (
-          !["completed", "failed", "obsolete"].includes(job.status ?? "") ||
-          job.steps?.some((step) => step.status === "running") ||
-          Object.values(job.optionalAttempts ?? {}).some((attempt) =>
-            ["dispatching", "unknown"].includes(attempt.status),
-          )
-        )
+        validateBackgroundJobRecord(row);
+        if (["pending", "recoverable", "uncertain"].includes(backgroundRecoveryState(row.data)))
           throw conflict("Resolve pending background work before restoring this checkpoint.");
+        const job = row.data as { status: string };
         if ((row.data as { kind?: string }).kind === "world-development" && job.status === "failed")
           await retireWorldJob(row, new Date().toISOString());
       }
@@ -1257,17 +1686,7 @@ export function createRepairService(ports: RepairPorts) {
         documents,
         checkpointDocuments.filter((row) => row.kind === "venue-visit").map((row) => row.data),
       );
-      await validateDepartureHistory(
-        documents,
-        checkpointDocuments.filter((row) => row.kind === "village").map((row) => row.data),
-      );
-      await validateWorldWishHistory(
-        documents,
-        checkpointDocuments.filter((row) => row.kind === "village").map((row) => row.data),
-      );
-      await validateCapturedSources(documents, checkpointDocuments);
       let current: Doc[] = [];
-      await currentSocial(state);
       for (const kind of GAME_KINDS) current.push(...(await documents.list(PKG, kind)));
       current = storage.worldSources(current, state, false);
       for (const savedScene of [...current, ...checkpointDocuments].filter((r) => r.kind === "venue-visit")) {
@@ -1277,7 +1696,6 @@ export function createRepairService(ports: RepairPorts) {
           (scene.status !== "closed" &&
             !(belongsToCheckpoint && scene.id === checkpointSceneId && scene.status === "active")) ||
           (scene.operation && scene.operation.status !== "complete") ||
-          scene.submissions?.some((turn) => turn.processing && unfinishedExchange(turn.processing)) ||
           (scene.submissions && pendingProgressTurns(scene, state.foundedAt).length > 0)
         )
           throw conflict(
@@ -1296,11 +1714,6 @@ export function createRepairService(ports: RepairPorts) {
       for (const [key, row] of wanted) {
         if (row.kind === "scene-terminal" && restoredScenes.has((row.data as { sceneId: string }).sceneId))
           wanted.delete(key);
-        if (row.kind === "project-scene-evidence") {
-          const index = row.data as { scenes?: { scene: { id: string } }[] };
-          if (Array.isArray(index.scenes))
-            index.scenes = index.scenes.filter((entry) => !restoredScenes.has(entry.scene.id));
-        }
       }
       const root = wanted.get("villages-village")!;
       const data = root.data as Record<string, unknown>;
@@ -1312,8 +1725,6 @@ export function createRepairService(ports: RepairPorts) {
         "lastPlanningDate",
         "processedActionIds",
         "backgroundReceipts",
-        "semanticRequestReceipts",
-        "semanticContinuations",
         "backgroundPace",
         "narrativeConsequence",
         "selectedLorebookIds",
@@ -1327,20 +1738,17 @@ export function createRepairService(ports: RepairPorts) {
       if (!("returnCatchup" in preserved)) delete data.returnCatchup;
       // A restored world cannot use an absence capture from the world it replaced.
       if (data.returnCatchup && typeof data.returnCatchup === "object")
-        delete (data.returnCatchup as { capture?: unknown }).capture;
+        for (const key of ["capture", "deferredCapture", "deferredCaptureRevision", "deferredReturnAt"] as const)
+          delete (data.returnCatchup as Record<string, unknown>)[key];
       for (const row of current) if (!wanted.has(row.id)) await documents.remove(PKG, row.id, row.revision);
       const savedHead = readMemoryHead(data.memoryHead);
       const payload = savedHead
         ? await createMemoryPayloadStore(documents).read(savedHead, data as unknown as VillageState)
         : emptyMemoryPayload();
       if (!payload) throw conflict("The checkpoint’s Memories payload is unavailable.");
-      if (
-        Object.keys(payload.memoryScenes).some((id) => id !== checkpointSceneId) ||
-        (checkpointSceneId && !payload.memoryScenes[checkpointSceneId])
-      )
-        throw conflict("The checkpoint’s Scene and frozen memories do not match.");
-      const restored = coerceVillageState({ ...(await createWorldWishes(documents).decode(data, true)), ...payload });
-      assertSettledSocial(restored);
+      const restored = coerceVillageState({ ...data, ...payload });
+      if (restored.residentPlans.selectedDate < state.residentPlans.selectedDate)
+        restored.residentPlans.selectedDate = state.residentPlans.selectedDate;
       advanceRestoredRevisions(restored, state);
       if (restored.narrative) restored.narrative.claims = [];
       for (const venue of restored.venues) {
@@ -1354,55 +1762,57 @@ export function createRepairService(ports: RepairPorts) {
                 outcome: "rejected",
               };
       }
-      restored.memories.revision = Math.max(restored.memories.revision, state.memories.revision) + 1;
-      const currentMemories = new Map(state.memories.records.map((record) => [record.id, record]));
-      restored.memories.records = restored.memories.records.map((record) => ({
-        ...record,
-        revision: Math.max(record.revision, currentMemories.get(record.id)?.revision ?? 0) + 1,
-      }));
-      restored.exchangeReceipts = restoredReceipts(restored.exchangeReceipts, state.exchangeReceipts);
-      restored.memoryReceipts = restoredReceipts(restored.memoryReceipts, state.memoryReceipts);
-      restored.noticeSequence = Math.max(restored.noticeSequence, state.noticeSequence);
+      const currentRoots = new Map(state.continuity.records.map((record) => [record.id, record]));
+      restored.continuity = {
+        ...restored.continuity,
+        revision: Math.max(restored.continuity.revision, state.continuity.revision) + 1,
+        records: restored.continuity.records.map((record) => ({
+          ...record,
+          revision: Math.max(record.revision, currentRoots.get(record.id)?.revision ?? 0) + 1,
+          heads: Object.fromEntries(
+            Object.entries(record.heads).map(([key, head]) => [
+              key,
+              {
+                ...head,
+                revision: Math.max(head.revision, currentRoots.get(record.id)?.heads[key]?.revision ?? 0) + 1,
+              },
+            ]),
+          ),
+        })),
+      };
+      for (const situation of restored.narrative?.situations ?? [])
+        retainAdministrativeCircumstance(
+          restored,
+          situation.id,
+          operationId,
+          villageNow(restored.clock?.advanceMs ?? 0).toISOString(),
+        );
       restored.dismissedNoticeIds = [...new Set([...restored.dismissedNoticeIds, ...state.dismissedNoticeIds])];
+      for (const letter of Object.values(restored.mailbox.messages))
+        if (letter.status === "delivered" && letter.to.id === "player" && !letter.readAt) {
+          try {
+            readDeliveredLetter({ ...restored }, letter.id, villageNow(restored.clock?.advanceMs ?? 0).toISOString());
+          } catch (error) {
+            throw conflict(
+              "The checkpoint's unread mail needs recovery: " +
+                (error instanceof Error ? error.message : String(error)),
+            );
+          }
+        }
       // Publish a new immutable history payload; never rewind a head or reuse old revisions.
       await repository.mutateAuthority(
         (value) => {
           Object.assign(value, restored);
         },
-        { memories: true, wishes: true },
+        { memories: true, restoreCheckpoint: true, captureSceneRetry: () => null },
       );
       for (const value of wanted.values()) {
         if (value.id === "villages-village" || value.kind === "memory-payload" || value.kind === MEMORY_PAGE_KIND)
           continue;
         const old = await documents.getById(PKG, value.id),
           stamp = new Date().toISOString();
-        if (value.kind === "relationships") {
-          const owner = readRelationshipRoot(value.data),
-            social = await socialData(value, owner),
-            live = await socialData(old, owner);
-          if (
-            social.startingActorIds.length ||
-            social.initializationConflicts.length ||
-            restored.villagers.some((p) => !social.reviewedActorIds.includes(p.characterId))
-          )
-            throw conflict("Complete the checkpoint’s starting-relationship review before using it for restoration.");
-          social.applied = { ...live?.applied, ...social.applied };
-          social.noticeSequence = Math.max(social.noticeSequence, live?.noticeSequence ?? 0);
-          social.eventSequence = Math.max(social.eventSequence, live?.eventSequence ?? 0);
-          for (const key of Object.keys(social.intentionRevisions))
-            social.intentionRevisions[key] =
-              Math.max(social.intentionRevisions[key], live?.intentionRevisions[key] ?? 0) + 1;
-          for (const [key, record] of Object.entries(social.sharedRecords))
-            social.sharedRecords[key] = {
-              ...record,
-              revision: Math.max(record.revision, live?.sharedRecords[key]?.revision ?? 0) + 1,
-            };
-          for (const [key, edge] of Object.entries(social.edges))
-            edge.revision = Math.max(edge.revision, live?.edges[key]?.revision ?? 0) + 1;
-          value.data = await socialRootData(social, owner, old);
-        }
         if (value.kind === "venue-visit") {
-          sceneHistoryOwners(value.data);
+          readSceneHistoryRoot(value.data);
           const scene = value.data as {
               id: string;
               sceneRevision: number;
@@ -1420,22 +1830,6 @@ export function createRepairService(ports: RepairPorts) {
           for (const receipt of receipts)
             if (!scene.generationReceipts.some((saved) => saved.attemptId === receipt.attemptId))
               scene.generationReceipts.push(structuredClone(receipt));
-          const terminalData = terminal?.data as
-            import("../../domain/models/scene-terminal-model.js").SceneTerminal | undefined;
-          const uncertain = Object.entries(terminalData?.optionalAttempts ?? {})
-            .filter(([, attempt]) => attempt.status === "unknown")
-            .map(([fingerprint]) => fingerprint);
-          if (uncertain.length && terminalData?.operation) {
-            const attemptId = `optional:${terminalData.operation.attemptId}`;
-            if (!scene.generationReceipts.some((saved) => saved.attemptId === attemptId))
-              scene.generationReceipts.push({
-                operationId: terminalData.operation.id,
-                attemptId,
-                stages: uncertain,
-                outcome: "unknown",
-                acknowledgedAt: terminalData.endedAt,
-              });
-          }
         }
         if (old) await documents.update({ ...value, packageId: PKG, expectedRevision: old.revision, updatedAt: stamp });
         else await documents.create({ ...value, packageId: PKG, createdAt: stamp, updatedAt: stamp });
@@ -1448,9 +1842,8 @@ export function createRepairService(ports: RepairPorts) {
       { label: "Current circumstances", value: currentVillageCircumstances(world).join("\n") },
       { label: "Standing rules", value: world.worldRules },
       { label: "Residents", value: world.villagers.map((p) => p.cardSnapshot.name).join(", ") },
-      { label: "Memories", value: String(world.memories.records.length) },
-      { label: "Places", value: world.venues.map((v) => v.name).join(", ") },
-      { label: "Projects", value: world.projects.map((p) => `${p.title} · ${p.status}`).join("\n") },
+      { label: "Memories", value: String(world.continuity.records.length) },
+      { label: "Locations", value: world.venues.map((v) => v.name).join(", ") },
     ];
     const before = summarize(simulation.value.before),
       after = summarize(simulation.value.after);
@@ -1466,7 +1859,6 @@ export function createRepairService(ports: RepairPorts) {
       affected: [
         "Memories, people, places, relationships, progress and saved Scenes return to this checkpoint.",
         "Current time, spending records and purchased responses are retained.",
-        "Elapsed Projects can finish when play resumes.",
         "A new checkpoint preserves the current Village.",
       ],
       related: [],
@@ -1509,10 +1901,39 @@ export function createRepairService(ports: RepairPorts) {
     validateId(token);
     const saved = await storage.readCheckpoint(id),
       state = await repository.readAuthority();
-    if (saved && (!storage.owns(saved.value, state) || saved.value.mode !== "manual"))
-      throw conflict("Choose a manual checkpoint from this Village.");
+    if (saved && (!storage.owns(saved.value, state) || saved.value.mode === "automatic"))
+      throw conflict("Choose a manual or scheduled snapshot from this Village.");
     // One revision-checked ownership release needs no world transaction or new epoch.
     return storage.deleteCheckpoint(id, token);
+  }
+  async function runScheduledCheckpoint(now = new Date()) {
+    const state = await repository.readAuthority(),
+      schedule = await readSchedule(state);
+    const occurrence = schedule && dueSnapshotOccurrence(schedule, now);
+    if (!schedule || !occurrence) return;
+    const id = "scheduled-" + repairDigest([state.seed, state.setupAt, schedule.generation, occurrence]).slice(0, 48);
+    const result = await gate.simulate(async () => {
+      const current = await repository.readAuthority(),
+        latest = await readSchedule(current);
+      if (!latest || latest.generation !== schedule.generation || dueSnapshotOccurrence(latest, now) !== occurrence)
+        throw conflict("The snapshot schedule changed.");
+      const existing = await storage.readCheckpoint(id);
+      if (!existing) await checkpoint("Scheduled snapshot", id, "scheduled", now.toISOString());
+      const saved = await storage.readCheckpoint(id);
+      if (!saved || "deleted" in saved.value || !storage.owns(saved.value, current) || saved.value.mode !== "scheduled")
+        throw conflict("The scheduled snapshot is unavailable.");
+      await storage.restoreCheckpoint(saved.value);
+      await saveSchedule(current, { ...latest, lastOccurrence: occurrence });
+      const scheduled = (await documents.list(PKG, CHECKPOINT))
+        .map((row) => storage.checkpointRow(row).value)
+        .filter(
+          (row): row is CheckpointData => !("deleted" in row) && storage.owns(row, current) && row.mode === "scheduled",
+        )
+        .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+      for (const expired of scheduled.slice(Number(latest.retain)))
+        await storage.deleteCheckpoint(expired.id, expired.token);
+    });
+    await gate.commit(id, result.transaction);
   }
   // Admission spans immutable artifact preparation and publication; cleanup cannot enter their gap.
   const owned =
@@ -1529,7 +1950,10 @@ export function createRepairService(ports: RepairPorts) {
     undo: owned(undo),
     createCheckpoint: owned(createCheckpoint),
     restore: owned(restore),
+    startOver,
+    recoverDeparture,
     deleteCheckpoint: owned(deleteCheckpoint),
+    runScheduledCheckpoint: owned(runScheduledCheckpoint),
   };
 }
 export type RepairService = ReturnType<typeof createRepairService>;

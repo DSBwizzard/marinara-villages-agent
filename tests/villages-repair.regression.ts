@@ -1,54 +1,45 @@
-import { fixtureWish, wishWorld } from "./helpers/social-wishes-fixture.js";
-import { knownSocialWishes } from "../packages/villages/src/server/domain/rules/social-wishes.js";
-// Test cases: repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/add-memory, repair/memory-undo, repair/people, repair/checkpoints, repair/checkpoint-retention, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/relationship-history, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/wishes, repair/wish-checkpoints, repair/place-continuity, repair/checkpoint-pages, repair/journal-integrity, repair/places
+import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
+import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+// Test cases: repair/visitors, repair/npcs, repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/checkpoints, repair/checkpoint-retention, repair/catchup-departure, repair/catchup-departure-http, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
 import assert from "node:assert/strict";
-import { authorSceneFixture, fixtureSceneState } from "./helpers/village-storage.fixture.js";
-import {
-  defaultRelationshipState,
-  neutralRelationship,
-  relationshipKey,
-} from "../packages/villages/src/server/domain/rules/relationship-rules.js";
-import {
-  relationshipPayloadStore,
-  readRelationshipRoot,
-  relationshipDocumentId,
-} from "../packages/villages/src/server/adapters/storage/relationship-payload-store.js";
+import { authorSceneFixture } from "./helpers/village-storage.fixture.js";
 import { LETTER_FONTS } from "../packages/villages/src/shared/helpers/letter-fonts.js";
-import { legacyLetterFont } from "../packages/villages/src/shared/helpers/letter-font-selection.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
   createRepairGate,
   repairDocumentDigest,
+  repairGate,
 } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
 import { createRepairTransactionCodec } from "../packages/villages/src/server/adapters/storage/repair-transaction-codec.js";
 import { createRepairSnapshots } from "../packages/villages/src/server/adapters/storage/repair-snapshot-store.js";
-import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
+import { readSceneWorkIndex } from "../packages/villages/src/server/adapters/storage/scene-history.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
-import {
-  captureSceneContinuity,
-  sceneContinuityView,
-} from "../packages/villages/src/server/domain/rules/scene-continuity.js";
+import { terminalForScene } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import {
   memoryPayloadDocuments,
   readMemoryHead,
 } from "../packages/villages/src/server/adapters/storage/memory-payload-store.js";
 import { createVillageClock } from "../packages/villages/src/server/adapters/time/clock-service.js";
+import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { createRepairService } from "../packages/villages/src/server/features/repair/repair-service.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { repairId } from "../packages/villages/src/server/domain/rules/repair-records.js";
-import { captureMemoryScene, projectMemories } from "../packages/villages/src/server/domain/rules/memory-views.js";
-import { sceneMemories } from "../packages/villages/src/server/domain/rules/village-memories.js";
-import { addMemory, memoryTime, realisticMemoryHistory, targetOf, memoryRepair } from "./helpers/memories-fixture.js";
-import { applyMemoryRepair } from "../packages/villages/src/server/domain/rules/memory-application.js";
-import { publicSceneResponse } from "../packages/villages/src/server/domain/rules/scene-public.js";
-import { fixture as projectFixture, venue } from "./fixtures/villages-projects.fixture.js";
+import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
+import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
+import { evaluateZoneAccess, mayInvite } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { nativeHistoryFixture, retainAuthoredNote } from "./helpers/continuity.fixture.js";
+import { fixture as residentWorldFixture, venue } from "./fixtures/villages-resident-world.fixture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import { villagesRoutes } from "../packages/villages/src/server/entry/routes.js";
 import Fastify from "fastify";
 import type { RepairRequest } from "../packages/villages/src/shared/contracts/repair.js";
+import type { ReturnCatchupView } from "../packages/villages/src/shared/contracts/village.js";
+
+const memoryTime = (hours = 0) => new Date(Date.UTC(2025, 0, 1) + hours * 3_600_000).toISOString();
 
 async function fixture() {
   const rows = new Map<string, any>();
@@ -96,14 +87,7 @@ async function fixture() {
     createRepairService({
       gate,
       repository: repo,
-      resumeProject: async () => {
-        throw Error("No Project command in this fixture");
-      },
-      cancelProject: async () => {
-        throw Error("No Project command in this fixture");
-      },
       replaySaved: async () => {},
-      continueSaved: async () => {},
     });
   let api = makeService();
   const initial = defaultVillageState();
@@ -111,12 +95,17 @@ async function fixture() {
   initial.setupAt = memoryTime();
   initial.name = "Willowmere";
   initial.setting = "Original setting";
-  initial.memories = addMemory(initial.memories, { audience: ["player", "aqua"] });
-  initial.memories = addMemory(initial.memories, {
-    sourceId: "secret",
-    audience: ["aqua"],
-    text: "The hidden brass compass.",
-  });
+  initial.villagers = [
+    {
+      characterId: "aqua",
+      incarnation: "one",
+      letterFontId: "caveat",
+      addedAt: initial.setupAt,
+      cardSnapshot: { id: "aqua", name: "Aqua", sourceStatus: "available", revision: 1, capturedAt: initial.setupAt },
+    },
+  ] as typeof initial.villagers;
+  retainAuthoredNote(initial, "shared", "Aqua lent the telescope.", ["player", "aqua"], initial.setupAt);
+  retainAuthoredNote(initial, "secret", "The hidden brass compass.", ["aqua"], initial.setupAt);
   await repo.mutateAuthority(
     (state) => {
       Object.assign(state, initial);
@@ -152,55 +141,6 @@ async function fixture() {
     read: () => repo.readAuthority({ memories: true, wishes: true }),
   };
 }
-await runCase("repair/place-continuity", async () => {
-  const f = await fixture();
-  const old = {
-    text: "Tea and plates.",
-    occurredAt: "2026-10-01T10:00:00.000Z",
-    expiresAt: "2026-10-02T10:00:00.000Z",
-  };
-  await f.repo.mutateAuthority((s) => {
-    const place = venue();
-    const zone = place.zones!.find((z) => z.id === "common")!;
-    zone.description = "";
-    zone.state.recent = old;
-    s.venues = [place];
-  });
-  const id = repairId("zone", "cafe", "common");
-  const record = await f.api.inspect(id);
-  const values = Object.fromEntries(record.fields.map((field) => [field.key, field.value]));
-  const request = {
-    recordId: id,
-    values,
-    operationId: "renew",
-    action: "renew-recent",
-    knowers: [],
-    expectedRecord: record.token!,
-  };
-  const review = await f.api.prepare(request);
-  assert.deepEqual((await f.read()).venues[0].zones!.find((z) => z.id === "common")!.state.recent, old);
-  await f.api.apply(review.id, review.token);
-  const renewed = (await f.read()).venues[0].zones!.find((z) => z.id === "common")!.state;
-  assert.notEqual(renewed.recent!.expiresAt, old.expiresAt);
-  const inverse = await f.api.undo(review.id, "undo-renew");
-  await f.api.apply(inverse.id, inverse.token);
-  const restored = (await f.read()).venues[0].zones!.find((z) => z.id === "common")!.state;
-  assert.deepEqual(restored.recent, old);
-  assert.ok(restored.revision > renewed.revision);
-  const current = await f.api.inspect(id);
-  const clear = await f.api.prepare({
-    ...request,
-    operationId: "clear",
-    action: "clear-recent",
-    expectedRecord: current.token!,
-  });
-  await f.api.apply(clear.id, clear.token);
-  assert.equal((await f.read()).venues[0].zones!.find((z) => z.id === "common")!.state.recent, null);
-  await f.repo.mutateAuthority((s) => {
-    s.venues[0].zones!.find((z) => z.id === "common")!.description = "Later gameplay.";
-  });
-  await assert.rejects(() => f.api.undo(clear.id, "unsafe-undo"), /changed|later/i);
-});
 const edit = (recordId: string, values: RepairRequest["values"], operationId = "first-repair"): RepairRequest => ({
   recordId,
   values,
@@ -208,6 +148,225 @@ const edit = (recordId: string, values: RepairRequest["values"], operationId = "
   action: "correct",
   knowers: [],
   expectedRecord: "fixture",
+});
+
+await runCase("repair/agenda", async () => {
+  const f = await fixture();
+  await f.repo.mutateAuthority((state) => {
+    state.villagers[0]!.agenda = unwrittenVillageAgenda();
+    const hall = venue("hall");
+    hall.zones!.find((zone) => zone.id === "common")!.name = "Entrance";
+    state.venues.push(hall);
+  });
+  const person = (await f.api.index()).people.find((row) => row.id === "aqua")!;
+  const agendaRecords = (await f.api.list("people", "", 0, person.id, "agenda")).records;
+  assert.ok(agendaRecords.some((record) => JSON.parse(record.id)[0] === "routine"));
+  const dates = agendaRecords.filter((record) => record.agendaDay);
+  assert.equal(person.hasAgenda, true);
+  assert.equal(dates.length, 7);
+  assert.equal(dates[0]!.agenda?.today, true);
+  assert.ok(dates[0]!.actions.some((action) => action.id === "add-activity"));
+  assert.ok((await f.api.list("people", "", 0, person.id, "details")).records.every((row) => !row.agendaDay));
+  assert.ok((await f.api.list("all", "Aqua Agenda")).records.some((row) => row.id === dates[1]!.id));
+  const [record, neighbor] = dates.slice(1, 3);
+  const start = (await f.read()).villagers[0]!.agenda!;
+  const plan = await f.prepare({
+    ...edit(record!.id, { "activity:0": "Arranging tools" }, "edit-day"),
+    personId: person.id,
+  });
+  assert.ok(plan.changes.some((row) => row.after.includes("Arranging tools")));
+  assert.deepEqual(plan.affected, [record!.title]);
+  await f.api.apply(plan.id, plan.token);
+  f.reopen();
+  assert.ok((await f.api.inspect(record!.id, person.id)).source.some((row) => row.includes("Arranging tools")));
+  assert.deepEqual((await f.api.inspect(neighbor!.id, person.id)).source, neighbor!.source);
+  const undo = await f.api.undo(plan.id, "undo-day");
+  await f.api.apply(undo.id, undo.token);
+  const { recentChanges, ...restoredAgenda } = (await f.read()).villagers[0]!.agenda!;
+  assert.deepEqual(restoredAgenda, start);
+  assert.equal(recentChanges?.[0]?.previous, "Arranging tools", "The resident can briefly recall an undone change");
+  const todayRecord = dates[0]!;
+  assert.deepEqual(todayRecord.agenda?.venues?.find((option) => option.value === "hall")?.zones, [
+    { value: "exterior", label: "Entrance (1)" },
+    { value: "common", label: "Entrance (2)" },
+  ]);
+  const todayEdit = await f.prepare(edit(todayRecord.id, { "activity:0": "Count the lanterns" }, "edit-today"));
+  await f.api.apply(todayEdit.id, todayEdit.token);
+  assert.equal((await f.read()).villagers[0]!.agenda!.activeDay!.blocks[0]!.activity, "Count the lanterns");
+  const addition = {
+    ...edit(
+      todayRecord.id,
+      {
+        "activity:new": "Refill the lanterns",
+        "start:new": "13:00",
+        "end:new": "14:00",
+        "venue:new": "hall",
+        "zone:new": "exterior",
+      },
+      "add-today",
+    ),
+    action: "add-activity",
+  };
+  await assert.rejects(() => f.prepare({ ...addition, values: { ...addition.values, "end:new": "noon" } }), {
+    code: "repair-field:end:new",
+  });
+  await assert.rejects(() => f.prepare({ ...addition, values: { ...addition.values, "zone:new": "elsewhere" } }), {
+    code: "repair-field:zone:new",
+  });
+  const addToday = await f.prepare(addition);
+  assert.ok(
+    addToday.changes.some(
+      (change) =>
+        change.before.includes("00:00–24:00, Count the lanterns") &&
+        change.after.includes("13:00–14:00, Refill the lanterns, hall, Entrance (1)"),
+    ),
+  );
+  await f.api.apply(addToday.id, addToday.token);
+  f.reopen();
+  const savedToday = (await f.read()).villagers[0]!.agenda!;
+  assert.deepEqual(savedToday.activeDay!.blocks, savedToday.plannedDays![todayRecord.agenda!.date]);
+  assert.ok(
+    savedToday.activeDay!.blocks.some(
+      (block) =>
+        block.startMinute === 780 &&
+        block.endMinute === 840 &&
+        block.activity === "Refill the lanterns" &&
+        block.venueId === "hall" &&
+        block.zoneId === "exterior",
+    ),
+  );
+  assert.deepEqual((await f.api.inspect(neighbor!.id, person.id)).source, neighbor!.source);
+  const undoAdd = await f.api.undo(addToday.id, "undo-add");
+  await f.api.apply(undoAdd.id, undoAdd.token);
+  assert.ok(
+    (await f.read()).villagers[0]!.agenda!.activeDay!.blocks.every((block) => block.activity !== "Refill the lanterns"),
+  );
+  const restoredAddition = await f.prepare({ ...addition, operationId: "add-for-relocation" });
+  await f.api.apply(restoredAddition.id, restoredAddition.token);
+  const noChange = edit(
+    todayRecord.id,
+    { "start:1": "13:00", "venue:1": "hall", "zone:1": "exterior" },
+    "same-location",
+  );
+  await assert.rejects(() => f.prepare(noChange), { code: "repair-no-changes" });
+  await assert.rejects(() => f.prepare(edit(todayRecord.id, { "zone:1": "elsewhere" }, "unknown-zone")), {
+    code: "repair-field:zone:1",
+  });
+  const move = await f.prepare(edit(todayRecord.id, { "zone:1": "common" }, "move-existing"));
+  assert.ok(
+    move.changes.some((row) => row.before.includes("hall, Entrance (1)") && row.after.includes("hall, Entrance (2)")),
+  );
+  await f.api.apply(move.id, move.token);
+  assert.equal((await f.read()).villagers[0]!.agenda!.activeDay!.blocks[1]!.zoneId, "common");
+  const undoMove = await f.api.undo(move.id, "undo-move");
+  await f.api.apply(undoMove.id, undoMove.token);
+  const { recentChanges: _undoRecall, ...restoredSchedule } = (await f.read()).villagers[0]!.agenda!;
+  const { recentChanges: _priorRecall, ...priorSchedule } = savedToday;
+  assert.deepEqual(restoredSchedule, priorSchedule);
+
+  {
+    let clock = new Date("2026-05-20T12:00:00Z");
+    const release = configureVillageClock({
+      now: () => clock,
+      observe: async () => {
+        throw Error("The Agenda check reads the Village clock without advancing it");
+      },
+    });
+    try {
+      const timed = await fixture();
+      await timed.repo.mutateAuthority((state) => {
+        state.timeZone = "UTC";
+        state.villagers[0]!.agenda = unwrittenVillageAgenda(clock);
+        state.villagers[0]!.agenda.personalizationPending = false;
+        state.venues.push(venue("hall"));
+        ensureNarrative(state, clock.toISOString()).conditions.push({
+          id: "spill",
+          revision: 1,
+          situationId: "spill",
+          venueId: "hall",
+          zoneId: "common",
+          observation: "The floor is dangerously slick.",
+          restriction: "ordinary-use",
+          remedy: "Wipe the floor dry.",
+          startsAt: "2026-05-21T11:59:30.000Z",
+          endsAt: null,
+          clearedAt: null,
+        });
+      });
+      await assert.rejects(
+        () =>
+          timed.prepare({
+            ...edit(
+              repairId("agenda", "aqua", "2026-05-21"),
+              {
+                "activity:new": "Read in the hall",
+                "start:new": "11:00",
+                "end:new": "12:00",
+                "venue:new": "hall",
+                "zone:new": "common",
+              },
+              "overlapping-zone-closure",
+            ),
+            action: "add-activity",
+          }),
+        { code: "repair-field:zone:new", message: /unavailable for part of that time/ },
+      );
+      await timed.repo.mutateAuthority((state) => {
+        const agenda = state.villagers[0]!.agenda!;
+        (agenda.plannedDays ??= {})["2026-05-21"] = [
+          { startMinute: 0, endMinute: 660, activity: "Morning errands", venueId: "" },
+          { startMinute: 660, endMinute: 690, activity: "Read in the hall", venueId: "hall", zoneId: "common" },
+          { startMinute: 690, endMinute: 1440, activity: "Afternoon errands", venueId: "" },
+        ];
+      });
+      await assert.rejects(
+        () =>
+          timed.prepare(
+            edit(
+              repairId("agenda", "aqua", "2026-05-21"),
+              {
+                "end:1": "12:00",
+                "start:2": "12:00",
+              },
+              "extend-existing-zone-closure",
+            ),
+          ),
+        { code: "repair-field:end:1", message: /unavailable for part of that time/ },
+      );
+      const review = await timed.prepare(
+        edit(repairId("agenda", "aqua", "2026-05-21"), { "activity:0": "Too late" }, "before-rollover"),
+      );
+      clock = new Date("2026-05-21T00:00:00Z");
+      await assert.rejects(timed.api.apply(review.id, review.token), /rolled over/);
+      assert.equal((await timed.api.index()).history.length, 0);
+      assert.equal((await timed.read()).villagers[0]!.agenda!.repairedDays, undefined);
+      clock = new Date("2026-11-01T07:00:00Z");
+      await timed.repo.mutateAuthority((state) => {
+        state.timeZone = "America/Los_Angeles";
+        ensureNarrative(state, clock.toISOString()).conditions[0]!.startsAt = "2026-11-01T09:10:00.000Z";
+      });
+      await assert.rejects(
+        () =>
+          timed.prepare({
+            ...edit(
+              repairId("agenda", "aqua", "2026-11-01"),
+              {
+                "activity:new": "Read in the hall",
+                "start:new": "01:20",
+                "end:new": "01:30",
+                "venue:new": "hall",
+                "zone:new": "common",
+              },
+              "repeated-hour-zone-closure",
+            ),
+            action: "add-activity",
+          }),
+        { code: "repair-field:zone:new", message: /unavailable for part of that time/ },
+      );
+    } finally {
+      release();
+    }
+  }
 });
 
 await runCase("repair/review", async () => {
@@ -330,316 +489,139 @@ await runCase("repair/review-retirement-recovery", async () => {
   assert.equal((await f.api.index()).historyTotal, 1);
   assert.equal([...f.rows.values()].filter((row) => row.kind === "repair-plan").length, 0);
 });
-await runCase("repair/relationship-history", async () => {
-  const f = await fixture(),
-    { seed, setupAt } = await f.read(),
-    scope = { seed, setupAt },
-    stamp = memoryTime(10);
-  const id = relationshipDocumentId(seed);
-  const readSocial = async () => {
-    const row = await f.gate.documents.getById("villages", id);
-    return relationshipPayloadStore(f.gate.documents).read(readRelationshipRoot(row!.data, scope).head, scope);
-  };
-  const social = defaultRelationshipState(seed),
-    key = relationshipKey("aqua", "player");
-  social.edges[key] = { ...neutralRelationship("aqua", "player"), revision: 4, connection: "Original connection" };
-  await f.gate.documents.create({
-    id,
-    packageId: "villages",
-    kind: "relationships",
-    name: "Relationships",
-    description: "",
-    data: {
-      format: 4,
-      ...scope,
-      head: await f.gate.work(() => relationshipPayloadStore(f.gate.documents).prepare(social, scope)),
-    },
-    createdAt: stamp,
-    updatedAt: stamp,
-  });
-  const frozenId = "villages-venue-visit-inline-relationships";
-  const frozen = coerceSession({
-    version: 3,
-    id: "inline-relationships",
-    villageSeed: seed,
-    status: "closed",
-    startedAt: stamp,
-    lines: [],
-    submissions: [],
-  });
-  await f.repo.mutateAuthority(
-    (world) => {
-      world.relationshipContext = social;
-      frozen.continuity = captureSceneContinuity(world, frozen, Date.parse(stamp));
-      delete world.memoryScenes[frozen.id];
-    },
-    { memories: true },
-  );
-  await f.gate.documents.create({
-    id: frozenId,
-    packageId: "villages",
-    kind: "venue-visit",
-    name: "Frozen relationships",
-    description: "",
-    data: frozen,
-    createdAt: stamp,
-    updatedAt: stamp,
-  });
-  const cp = await f.api.createCheckpoint("Relationship baseline", "relationship-baseline");
-  const correction = await f.prepare(
-    edit(
-      repairId("relationship", "aqua", "player"),
-      {
-        connection: "Corrected",
-        stance: "",
-        expectations: "",
-        concerns: "",
-      },
-      "correct-relationship",
-    ),
-  );
-  await f.api.apply(correction.id, correction.token);
-  const changedRevision = (await readSocial()).edges[key].revision;
-  const undo = await f.api.undo(correction.id, "undo-relationship");
-  await f.api.apply(undo.id, undo.token);
-  assert.equal((await readSocial()).edges[key].connection, "Original connection");
-  assert.ok((await readSocial()).edges[key].revision > changedRevision);
-  const current = await f.gate.documents.getById("villages", id),
-    later = await readSocial();
-  later.eventSequence = 42;
-  later.edges[key].revision = 100;
-  await f.gate.work(async () => {
-    const head = await relationshipPayloadStore(f.gate.documents).prepare(
-      later,
-      scope,
-      readRelationshipRoot(current!.data, scope).head,
-      current!.revision,
-    );
-    await f.gate.documents.update({
-      ...current!,
-      expectedRevision: current!.revision,
-      data: { format: 4, ...scope, head },
-    });
-  });
-  const restore = await f.api.restore(cp.id, "restore-relationship-baseline");
-  await f.api.apply(restore.id, restore.token);
-  f.reopen();
-  const restarted = await readSocial();
-  assert.equal(restarted.eventSequence, 42, "Checkpoint restoration cannot rewind relationship publication order");
-  assert.ok(restarted.edges[key].revision > 100);
-  assert.equal(restarted.edges[key].connection, "Original connection");
-  const retainedScene = fixtureSceneState((await f.gate.documents.getById("villages", frozenId))!.data, f.rows);
-  const retainedView = sceneContinuityView(
-    { ...(await f.read()), relationshipContext: restarted },
-    retainedScene,
-    false,
-  );
-  assert.equal(retainedView.relationshipContext!.edges[key].revision, 4);
-  assert.equal(
-    retainedView.relationshipContext!.edges[key].connection,
-    "Original connection",
-    "Inline frozen Scene facts remain exact across repair, Undo, checkpoint restoration and restart",
-  );
-});
-await runCase("repair/memory-undo", async () => {
-  const f = await fixture();
-  await f.repo.mutateAuthority(
-    (s) => {
-      s.memoryScenes.frozen = {
-        snapshot: captureMemoryScene(s.memories, "frozen", ["player", "aqua"], memoryTime(9)),
-        effects: {},
-      };
-    },
-    { memories: true },
-  );
-  const before = await f.read(),
-    id = before.memories.records[0].id;
-  const request = { ...edit(repairId("memory", id), { text: "Aqua lent the telescope." }), knowers: ["player"] };
-  const review = await f.prepare(request);
-  await f.api.apply(review.id, review.token);
-  let current = await f.read();
-  assert.equal(projectMemories(current.memories, ["player"])[0].text, request.values.text);
-  assert.deepEqual(sceneMemories(current, "frozen"), sceneMemories(before, "frozen"));
-  assert.equal(
-    projectMemories(current.memories, ["aqua"]).find((m) => m.id === id)?.text,
-    before.memories.records[0].text,
-  );
-  const revision = current.memories.revision;
-  const undo = await f.api.undo(review.id, "undo-memory");
-  await f.api.apply(undo.id, undo.token);
-  current = await f.read();
-  assert.ok(current.memories.revision > revision);
-  assert.equal(projectMemories(current.memories, ["player"])[0].text, before.memories.records[0].text);
-  assert.deepEqual(sceneMemories(current, "frozen"), sceneMemories(before, "frozen"));
-  const forget = await f.prepare({
-    ...request,
-    operationId: "forget-with-unsaved-text",
-    action: "forget",
-    values: { text: "This unfinished text edit must never be saved by Forget." },
-  });
-  assert.deepEqual(forget.changes, [
-    { label: "Your Persona · memory", before: before.memories.records[0].text, after: "Forgotten" },
-  ]);
-  await f.api.apply(forget.id, forget.token);
-  current = await f.read();
-  const forgotten = current.memories.records.find((record) => record.id === id)!;
-  assert.ok(forgotten.knowers.player.forgotten);
-  assert.deepEqual(forgotten.knowers.player.repair, before.memories.records[0].knowers.player.repair);
-  assert.equal(
-    projectMemories(current.memories, ["player"]).find((record) => record.rootId === id),
-    undefined,
-  );
-  assert.equal(
-    projectMemories(current.memories, ["aqua"]).find((record) => record.rootId === id)?.text,
-    before.memories.records[0].text,
-  );
-  assert.deepEqual(sceneMemories(current, "frozen"), sceneMemories(before, "frozen"));
-  const restore = await f.api.undo(forget.id, "undo-forget-with-unsaved-text");
-  await f.api.apply(restore.id, restore.token);
-  assert.equal(
-    projectMemories((await f.read()).memories, ["player"]).find((record) => record.rootId === id)?.text,
-    before.memories.records[0].text,
-  );
-});
-await runCase("repair/add-memory", async () => {
-  const f = await fixture(),
-    text = "I had the most slamming ham and cheese sandwich";
-  const request = { ...edit(repairId("new-memory"), { text }, "add-sandwich"), knowers: ["player"] };
-  const review = await f.prepare(request);
-  assert.deepEqual(review.memory, { creating: true, people: ["Your Persona"] });
-  assert.equal(review.changes.length, 1, "A new memory has one content change, separate from its recipients");
-  assert.equal(review.changes[0].before, "");
-  assert.equal(review.changes[0].after, text);
-  assert.ok(!review.affected.includes(text), "Memory text is not repeated as an affected-record label");
-  await f.api.apply(review.id, review.token);
-  const added = (await f.read()).memories.records.find((row) => row.id === "player-repair:add-sandwich")!;
-  assert.equal(added.text, text);
-  assert.deepEqual(Object.keys(added.knowers), ["player"]);
-  const inverse = await f.api.undo(review.id, "undo-sandwich");
-  assert.equal(inverse.changes.filter((change) => change.before === text).length, 1);
-  await f.api.apply(inverse.id, inverse.token);
-  assert.ok(!projectMemories((await f.read()).memories, ["player"]).some((row) => row.id === added.id));
-});
 await runCase("repair/people", async () => {
   const f = await fixture(),
-    model = projectFixture().state();
+    model = residentWorldFixture().state();
   model.villagers[0].cardSnapshot.name = "Nora";
   model.villagers[1].cardSnapshot.name = "Ellis";
   model.villagers[2].cardSnapshot.name = "Mira";
-  let memories = addMemory(
-    { format: 1, revision: 0, records: [] },
-    {
-      sourceId: "shared",
-      audience: ["player", "a"],
-      text: "We will repair the telescope.",
-      patch: { subjects: ["a"] },
-    },
-  );
-  const root = memories.records[0];
-  memories = addMemory(memories, {
-    sourceId: "player-correction",
-    audience: ["player"],
-    text: "The Persona remembers a later date.",
-    patch: { action: "correct", target: targetOf(memories, root.id), subjects: ["a"] },
-  });
-  memories = addMemory(memories, {
-    sourceId: "nora-secret",
-    audience: ["a"],
-    text: "Nora privately hid a compass from Ellis.",
-    patch: { subjects: ["b"] },
-  });
-  memories = addMemory(memories, {
-    sourceId: "about-ellis",
-    audience: ["player"],
-    text: "Ellis paints the harbor boats.",
-    patch: { subjects: ["b"] },
-  });
-  memories = addMemory(memories, {
-    sourceId: "residents-only",
-    audience: ["a", "b"],
-    text: "The residents plan a private festival.",
-    patch: { subjects: [] },
-  });
-  memories = addMemory(memories, {
-    sourceId: "forgotten",
-    audience: ["a"],
-    text: "A forgotten private appointment.",
-    patch: { subjects: ["a"] },
-  });
-  const forgotten = memories.records.at(-1)!;
-  memories = applyMemoryRepair(
-    memories,
-    memoryRepair(memories, "forget", ["a"], undefined, forgotten.id),
-    memoryTime(200),
-  ).collection;
   await f.repo.mutateAuthority(
-    (s) => {
-      Object.assign(s, model);
-      s.seed = f.initial.seed;
-      s.setupAt = f.initial.setupAt;
-      s.memories = memories;
+    (state) => {
+      Object.assign(state, model, { seed: f.initial.seed, setupAt: f.initial.setupAt });
+      retainAuthoredNote(state, "nora-secret", "Nora privately hid a compass from Ellis.", ["a"], memoryTime(), {
+        about: ["b"],
+      });
+      retainAuthoredNote(state, "about-ellis", "Ellis paints the harbor boats.", ["player"], memoryTime(), {
+        about: ["b"],
+      });
     },
     { memories: true },
   );
   assert.deepEqual(
-    (await f.api.index()).people.map((p) => p.name),
+    (await f.api.index()).people.map((person) => person.name),
     ["Your Persona", "Nora", "Ellis", "Mira"],
   );
-  assert.equal((await f.api.list("people")).records.length, 0, "People opens a roster, not mixed record rows");
-  const beforeBrowsing = await f.read();
+  assert.equal((await f.api.list("people")).records.length, 0);
+  const before = await f.read();
   assert.equal(
     (await f.api.list("people", "compass", 0, "b")).total,
-    1,
-    "Administrative search includes memories the Persona does not know",
+    0,
+    "a subject does not own another person's account",
   );
-  const allEllis = await f.api.list("people", "", 0, "b");
-  assert.ok(allEllis.records.some((r) => r.title.includes("compass")));
-  assert.ok(allEllis.records.some((r) => r.title.includes("private festival")));
-  assert.ok(allEllis.records.some((r) => r.title.includes("harbor") && r.summary.startsWith("About Ellis")));
-  assert.ok(allEllis.creation?.people?.some((person) => person.id === "b"));
-  assert.ok(
-    (await f.api.list("people", "", 0, "a", "details")).records.some((r) => r.title.includes("character context")),
-  );
+  assert.ok(!(await f.api.list("people", "", 0, "b")).records.some((record) => record.title.includes("harbor")));
   assert.ok(!JSON.stringify(await f.api.list("people", "", 0, "player")).includes("compass"));
-  assert.deepEqual(await f.read(), beforeBrowsing, "Administrative browsing cannot teach or change saved knowledge");
-  const nora = await f.api.inspect(repairId("memory", root.id), "a"),
-    player = await f.api.inspect(nora.id, "player");
-  assert.equal(nora.id, player.id);
-  assert.notEqual(nora.token, player.token);
-  assert.equal(nora.fields[0].value, "We will repair the telescope.");
-  assert.equal(player.fields[0].value, "The Persona remembers a later date.");
-  assert.deepEqual(
-    nora.people?.map((p) => [p.id, p.text]),
-    [
-      ["player", "The Persona remembers a later date."],
-      ["a", "We will repair the telescope."],
-    ],
+  assert.deepEqual(await f.api.list("all", "  "), { records: [], total: 0, next: null });
+  assert.equal((await f.api.list("all", "compass nonexistent")).total, 0);
+  const search = await f.api.list("all", "Nora");
+  assert.ok(search.records.some((record) => record.topic === "memories" && record.title.includes("compass")));
+  assert.ok(search.records.some((record) => record.topic === "people" && record.title.includes("Nora")));
+  assert.equal(search.creation, undefined);
+  assert.deepEqual(await f.read(), before);
+});
+await runCase("repair/visitors", async () => {
+  const f = await fixture();
+  const now = Date.now();
+  await f.repo.mutateAuthority(
+    (state) => {
+      const { admission: _admission, agenda: _agenda, ...card } = structuredClone(state.villagers[0]!);
+      state.visitors = [
+        {
+          ...card,
+          characterId: "guest",
+          incarnation: "guest-one",
+          visitsRevision: "guest-visits",
+          visitsEnabled: true,
+          cardSnapshot: { ...card.cardSnapshot, id: "guest", name: "The Visitor", personality: "Careful" },
+          firstMetAt: state.setupAt,
+          trip: {
+            arrivedAt: new Date(now - 3600000).toISOString(),
+            leavesAt: new Date(now + 86400000).toISOString(),
+            lodging: { venueId: state.venues[0]!.id, zoneId: "community" },
+          },
+          visitPreference: {
+            kind: "invite",
+            sourceId: "letter",
+            latestSourceId: "letter",
+            sentAt: state.setupAt,
+            from: state.setupAt,
+            until: new Date(now + 86400000).toISOString(),
+          },
+        },
+      ];
+      retainAuthoredNote(
+        state,
+        "guest-secret",
+        "The Visitor left a note behind the old clock.",
+        ["guest"],
+        memoryTime(),
+      );
+    },
+    { memories: true },
   );
-  const editBoth = {
-    ...edit(nora.id, { text: "The telescope will be repaired on Friday." }, "shared-edit"),
-    personId: "a",
-    knowers: ["player", "a"],
-  };
-  await assert.rejects(() => f.api.prepare({ ...editBoth, expectedRecord: player.token! }), /record changed/u);
-  const review = await f.prepare(editBoth);
-  assert.deepEqual(review.memory?.people, ["Your Persona", "Nora"]);
-  await f.api.apply(review.id, review.token);
-  for (const id of ["player", "a"])
-    assert.equal(
-      projectMemories((await f.read()).memories, [id]).find((r) => r.rootId === root.id)?.text,
-      editBoth.values.text,
-    );
-  const inverse = await f.api.undo(review.id, "shared-undo");
-  await f.api.apply(inverse.id, inverse.token);
-  assert.equal((await f.api.inspect(nora.id, "a")).fields[0].value, nora.fields[0].value);
-  assert.equal((await f.api.inspect(nora.id, "player")).fields[0].value, player.fields[0].value);
-  const allNora = await f.api.list("people", "", 0, "a");
-  assert.ok(allNora.records.some((r) => r.people?.some((p) => p.id === "a" && p.forgotten)));
+  const saved = await f.read();
+  const person = (await f.api.index()).people.find((row) => row.id === "guest")!;
+  assert.equal(person.visitor, true);
+  assert.equal(person.hasAgenda, undefined);
+  assert.equal((await f.api.list("people", "", 0, "guest", "agenda")).total, 0);
+  const memories = await f.api.list("people", "", 0, "guest", "memories");
+  assert.ok(memories.records.some((row) => row.title.includes("old clock")));
+  assert.ok(!JSON.stringify(await f.api.list("people", "", 0, "player")).includes("old clock"));
+  const memory = memories.records.find((row) => row.title.includes("old clock"))!;
+  const corrected = await f.prepare({
+    ...edit(memory.id, { text: "The Visitor left the note in the drawer." }, "visitor-memory"),
+    personId: "guest",
+    knowers: ["guest"],
+  });
+  assert.deepEqual(corrected.memory?.people, ["The Visitor"]);
+  await f.api.apply(corrected.id, corrected.token);
+  assert.ok((await f.api.list("people", "", 0, "guest")).records.some((row) => row.title.includes("drawer")));
+  const details = await f.api.list("people", "", 0, "guest", "details");
+  assert.deepEqual(details.records.map((row) => JSON.parse(row.id)[0]).sort(), ["letter-font", "person", "visitor"]);
+  const context = await f.api.inspect(repairId("person", "guest"), "guest");
+  assert.ok(context.fields.every((field) => !["homeworld", "startingSituation"].includes(field.key)));
+  const identity = await f.prepare(edit(context.id, { personality: "Brave" }, "visitor-context"));
+  await f.api.apply(identity.id, identity.token);
+  assert.equal((await f.read()).visitors![0]!.cardSnapshot.personality, "Brave");
+  const font = saved.visitors![0]!.letterFontId === "caveat" ? "patrick-hand" : "caveat";
+  const style = await f.prepare(edit(repairId("letter-font", "guest"), { letterFontId: font }, "visitor-font"));
+  await f.api.apply(style.id, style.token);
+  assert.equal((await f.read()).visitors![0]!.letterFontId, font);
+  const visits = await f.api.inspect(repairId("visitor", "guest"), "guest");
+  assert.ok(visits.fields.some((field) => field.key === "arrivedAt" && field.type === "datetime"));
+  const off = await f.prepare(edit(visits.id, { visitsEnabled: false }, "visitor-off"));
+  assert.ok(off.affected.some((line) => line.includes("current visit ends")));
+  await f.api.apply(off.id, off.token);
+  f.reopen();
+  const disabled = (await f.read()).visitors![0]!;
+  assert.equal(disabled.visitsEnabled, false);
+  assert.equal(disabled.visitPreference, undefined);
+  assert.equal(disabled.trip?.lodging, undefined);
+  assert.ok(Date.parse(disabled.trip!.leavesAt) <= Date.now());
+  const undo = await f.api.undo(off.id, "visitor-undo");
+  await f.api.apply(undo.id, undo.token);
+  const restored = (await f.read()).visitors![0]!;
+  assert.equal(restored.visitsEnabled, true);
+  assert.deepEqual(restored.trip, saved.visitors![0]!.trip);
+  assert.deepEqual(restored.visitPreference, saved.visitors![0]!.visitPreference);
+  assert.notEqual(restored.visitsRevision, saved.visitors![0]!.visitsRevision);
+  assert.equal(restored.incarnation, saved.visitors![0]!.incarnation);
 });
 await runCase("repair/checkpoints", async () => {
   const f = await fixture();
   await f.repo.mutateAuthority((state) => {
     state.foundedAt = state.setupAt;
+    state.spontaneousEvents = true;
+    state.automaticZonePictures = true;
   });
   const cp = await f.api.createCheckpoint("Before change", "manual-save");
   assert.deepEqual(
@@ -651,17 +633,25 @@ await runCase("repair/checkpoints", async () => {
   await f.repo.mutateAuthority(
     (s) => {
       s.setting = "Later setting";
+      s.automaticZonePictures = false;
+      delete s.spontaneousEvents;
+      s.backgroundPace = "off";
       s.zonePictureBudget = { startedAt: "2026-10-29T12:00:00.000Z", used: 6 };
       s.zonePictureEpoch = 11;
-      s.memories = addMemory(s.memories, { sourceId: "later" });
+      retainAuthoredNote(s, "later", "The player returned with a notebook.", ["player"], memoryTime(10));
       s.eventAttempts = {
         highWaterDate: "2026-10-26",
         lastAttemptAt: memoryTime(10),
         attempts: [{ id: "spent", at: memoryTime(10), date: "2026-10-26" }],
       };
       s.returnCatchup = {
-        batch: { id: "pending-return", status: "running" },
-        history: [{ id: "previous-return", status: "completed" }],
+        batch: {
+          budgetDate: "2026-10-26",
+          opportunityLimit: 6,
+          id: "pending-return",
+          status: "running",
+        },
+        history: [{ id: "previous-return", status: "completed", budgetDate: "2026-10-25", opportunityLimit: 6 }],
         capture: captureReturnContext(s, new Date(memoryTime(10))),
       };
       s.clock = {
@@ -689,6 +679,9 @@ await runCase("repair/checkpoints", async () => {
   assert.equal((await f.read()).setting, "Later setting");
   await f.api.apply(review.id, review.token);
   assert.equal((await f.read()).setting, "Original setting");
+  assert.equal((await f.read()).automaticZonePictures, false);
+  assert(!(await f.read()).spontaneousEvents);
+  assert.equal((await f.read()).backgroundPace, "off");
   assert.equal((await f.read()).zonePictureBudget?.used, 6, "Restore cannot rewind automatic image spending");
   assert.ok((await f.read()).zonePictureEpoch! > 11, "Restore fences in-flight artwork");
   assert.deepEqual((await f.read()).eventAttempts, spent);
@@ -710,7 +703,7 @@ await runCase("repair/checkpoints", async () => {
   const withoutBatch = await f.api.restore(withBatch.id, "restore-without-catchup");
   await f.api.apply(withoutBatch.id, withoutBatch.token);
   assert.equal((await f.read()).returnCatchup, undefined, "Restoring cannot revive an older catch-up batch.");
-  assert.equal((await f.read()).memories.records.length, 2, "Checkpoint owns independently restorable memory bytes");
+  assert.equal((await f.read()).continuity.records.length, 2, "Checkpoint owns independently restorable memory bytes");
   const now = new Date().toISOString();
   await f.gate.documents.create({
     id: "villages-active-venue",
@@ -731,10 +724,16 @@ await runCase("repair/checkpoints", async () => {
 });
 await runCase("repair/checkpoint-retention", async () => {
   const f = await fixture();
-  await f.repo.mutateAuthority((state) => {
-    state.foundedAt = state.setupAt;
-    state.venues = [venue()];
-  });
+  await f.repo.mutateAuthority(
+    (state) => {
+      state.foundedAt = state.setupAt;
+      state.venues = [...[venue()], ...sharedVenuesFixture()];
+      const common = state.venues[0].zones!.find((zone) => zone.id === "common")!;
+      initializeRoomContinuity(state, "cafe", common.id, common.description, "room-seed", state.setupAt);
+    },
+    { memories: true },
+  );
+  const room = (await f.api.list("places")).records.find((row) => row.summary === "Room detail")!;
   const manual = await f.api.createCheckpoint("Keep this", "manual-keep");
   const countBodies = () => [...f.rows.values()].filter((row) => row.kind === "repair-snapshot").length;
   const bodies = countBodies();
@@ -742,9 +741,9 @@ await runCase("repair/checkpoint-retention", async () => {
   // The first checkpoint publication adds only its small header after-image to the journal.
   assert.equal(countBodies() - bodies, 1, "An unchanged world shares its snapshot body.");
   for (let i = 0; i < 11; i++) {
-    const record = await f.api.inspect(repairId("zone", "cafe", "common"));
+    const record = await f.api.inspect(room.id);
     const values = Object.fromEntries(record.fields.map((field) => [field.key, field.value]));
-    values.description = `Physical account ${i}`;
+    values.text = `Physical account ${i}`;
     const review = await f.prepare(edit(record.id, values, `retained-${i}`));
     await f.api.apply(review.id, review.token);
   }
@@ -767,6 +766,169 @@ await runCase("repair/checkpoint-retention", async () => {
     "retained-10",
   );
 });
+await runCase("repair/catchup-departure", async () => {
+  const f = await fixture();
+  const from = "2026-09-10T08:00:00.000Z";
+  const until = "2026-09-10T10:00:00.000Z";
+  const { captureReturnContext } =
+    await import("../packages/villages/src/server/domain/rules/return-catchup-capture.js");
+  const { returnCaptureRevision } =
+    await import("../packages/villages/src/server/domain/rules/return-capture-revision.js");
+  await f.repo.mutateAuthority(
+    (state) => {
+      const deferredCapture = captureReturnContext(state, new Date(until));
+      state.returnCatchup = {
+        capture: captureReturnContext(state, new Date(from)),
+        deferredCapture,
+        deferredCaptureRevision: returnCaptureRevision(deferredCapture),
+        deferredReturnAt: "2026-09-10T12:00:00.000Z",
+        batch: {
+          id: "return-to-repair",
+          from,
+          until,
+          budgetDate: "2026-09-10",
+          opportunityLimit: 1,
+          status: "failed",
+          opportunities: [],
+          records: [],
+        },
+      };
+    },
+    { memories: true },
+  );
+  const before = await f.read();
+  const target = { seed: before.seed, setupAt: before.setupAt, batchId: "return-to-repair" };
+  assert.equal(await f.api.recoverDeparture(target), "settled");
+  await f.api.createCheckpoint("During catch-up", "return-checkpoint");
+  const root = f.rows.get("villages-village")!;
+  root.data.returnCatchup.capture.world = null;
+  root.data.returnCatchup.deferredCapture.world.seed = "different-village";
+  assert.equal((await f.read()).returnCatchup?.captureDamaged, true);
+  assert.equal((await f.read()).returnCatchup?.deferredCaptureDamaged, true);
+  await f.repo.mutateAuthority((state) => {
+    state.name = "The current Village";
+  });
+  assert.equal(f.rows.get("villages-village")!.data.returnCatchup.capture.world, null);
+  assert.equal(f.rows.get("villages-village")!.data.returnCatchup.deferredCapture.world.seed, "different-village");
+  assert.equal(await f.api.recoverDeparture({ ...target, seed: "another-village" }), "settled");
+  assert.equal(await f.api.recoverDeparture(target), "recovered");
+  const recovered = await f.read();
+  assert.deepEqual(recovered.returnCatchup, before.returnCatchup);
+  assert.equal(recovered.name, "The current Village", "Only departure evidence is recovered.");
+  await f.repo.mutateAuthority((state) => {
+    state.returnCatchup!.batch!.id = "legacy-return";
+    state.returnCatchup!.batch!.status = "running";
+  });
+  await f.api.createCheckpoint("Before legacy departure failed", "legacy-return-checkpoint");
+  const legacy = f.rows.get("villages-village")!.data.returnCatchup;
+  delete legacy.capture;
+  legacy.batch.status = "failed";
+  legacy.batch.reason = "The saved departure is unavailable.";
+  assert.equal(await f.api.recoverDeparture({ ...target, batchId: "legacy-return" }), "recovered");
+  assert.equal((await f.read()).returnCatchup?.batch?.status, "running");
+});
+
+await runCase("repair/catchup-departure-http", async () => {
+  for (const matching of [true, false]) {
+    const f = await fixture();
+    const from = "2026-09-10T08:00:00.000Z";
+    await f.repo.mutateAuthority(
+      (state) => {
+        state.foundedAt = state.setupAt;
+        state.returnCatchup = {
+          capture: captureReturnContext(state, new Date(from)),
+          batch: {
+            id: "saved-return",
+            from,
+            until: "2026-09-10T10:00:00.000Z",
+            budgetDate: "2026-09-10",
+            opportunityLimit: 1,
+            dailyReviewLimit: 2,
+            status: "failed",
+            opportunities: [],
+            records: [],
+          },
+        };
+      },
+      { memories: true },
+    );
+    await f.api.createCheckpoint("Saved departure", "http-departure");
+    const tracking = f.rows.get("villages-village").data.returnCatchup;
+    delete tracking.capture;
+    if (!matching) tracking.batch.dailyReviewLimit = 3;
+    const batchBefore = structuredClone(tracking.batch);
+    f.gate.dispose();
+    let scans = 0;
+    const list = f.store.list;
+    f.store.list = async (pkg: string, kind: string) => {
+      if (kind === "repair-checkpoint") scans++;
+      return list(pkg, kind);
+    };
+    let requests = 0;
+    const noModel = () => {
+      requests++;
+      throw new Error("Departure recovery cannot dispatch a model request");
+    };
+    const owner = createActivationScope();
+    try {
+      await owner.run(async () => {
+        const release = configureVillagesRuntime({
+          persistence: { documents: f.store },
+          resources: {},
+          languageModels: { resolve: noModel, resolveForRequest: noModel },
+          isDebugAgentsEnabled: () => false,
+          getAgentConfig: async () => ({ connectionId: "" }),
+          json: { parseJsonish: (value: string) => JSON.parse(value) },
+        } as any);
+        const app = Fastify();
+        const entered = Promise.withResolvers<void>();
+        const unblock = Promise.withResolvers<void>();
+        const admitted = repairGate().work(async () => {
+          entered.resolve();
+          await unblock.promise;
+        });
+        try {
+          await villagesRoutes(app);
+          await entered.promise;
+          const read = async () => {
+            const response = await app.inject("/background/catchup");
+            assert.equal(response.statusCode, 200, response.body);
+            return response.json<{ batch: ReturnCatchupView }>().batch;
+          };
+          const queued = await Promise.all([read(), read()]);
+          assert(queued.every((row) => row.issue === "authority" && row.status === "running"));
+          assert.equal(scans, 0, "Recovery waits for active storage work");
+          unblock.resolve();
+          await admitted;
+          let settled = await read();
+          for (let index = 0; settled.status === "running" && index < 80; index++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            settled = await read();
+          }
+          assert.equal(settled.status, "failed", "Recovery preserves an independently failed batch");
+          assert.equal(settled.issue, matching ? "review" : "authority");
+          if (!matching) {
+            assert.equal(settled.diagnostic?.code, "CATCHUP_CHECKPOINT_UNMATCHED");
+            assert.equal(settled.failureMessage, "No checkpoint matches this catch-up and its saved requests.");
+          }
+          assert.equal(!!f.rows.get("villages-village").data.returnCatchup.capture, matching);
+          assert.deepEqual(f.rows.get("villages-village").data.returnCatchup.batch, batchBefore);
+          await Promise.all([read(), read()]);
+          assert.equal(scans, 1, "Status polling does not repeat a finished checkpoint search");
+          assert.equal(requests, 0);
+        } finally {
+          unblock.resolve();
+          await admitted;
+          await app.close();
+          release();
+        }
+      });
+    } finally {
+      owner.dispose();
+    }
+  }
+});
+
 await runCase("repair/checkpoint-deletion", async () => {
   const f = await fixture();
   const checkpoint = await f.api.createCheckpoint("Delete me", "manual-delete");
@@ -857,7 +1019,7 @@ await runCase("repair/snapshot-integrity", async () => {
   const recovered = await f.api.createCheckpoint("Interrupted", "interrupted-header");
   assert.equal(recovered.id, "interrupted-header");
   assert.deepEqual(await f.read(), before);
-  const malformedScene = await f.store.create({
+  const malformedScene = {
     id: "villages-venue-visit-invalid-owner",
     packageId: "villages",
     kind: "venue-visit",
@@ -865,8 +1027,10 @@ await runCase("repair/snapshot-integrity", async () => {
     description: "",
     createdAt: memoryTime(),
     updatedAt: memoryTime(),
-    data: { version: 3, id: "invalid-owner", villageSeed: null, status: "closed", submissions: [], lines: [] },
-  });
+    revision: 1,
+    data: { version: 5, id: "invalid-owner", villageSeed: null, status: "closed", submissions: [], lines: [] },
+  };
+  f.rows.set(malformedScene.id, malformedScene);
   const control = structuredClone(f.rows.get("villages-repair-control"));
   await assert.rejects(f.api.createCheckpoint("Invalid source", "invalid-owner-save"), /source ownership/);
   await assert.rejects(f.api.restore(cp.id, "invalid-owner-restore"), /source ownership/);
@@ -1097,78 +1261,58 @@ await runCase("repair/fences", async () => {
 await runCase("repair/privacy", async () => {
   const f = await fixture();
   assert.ok(JSON.stringify(await f.api.list("memories")).includes("hidden brass compass"));
-  const untouched = await f.read();
-  assert.ok(!projectMemories(untouched.memories, ["player"]).some((r) => r.text.includes("hidden brass compass")));
-  const stamp = memoryTime(10),
-    archived = {
-      version: 3,
-      id: "private-archive",
-      status: "closed",
-      placeName: "Workshop",
-      startedAt: stamp,
-      lines: [{ id: "whisper", content: "A private archived exchange.", contactHidden: true, heardBy: ["aqua"] }],
-      submissions: [],
-      operation: {
-        id: "private",
-        kind: "turn",
-        status: "complete",
-        input: { internal: "Private runtime sentinel" },
-        checkpoints: {},
-        attempts: {},
-        snapshot: null,
-      },
-    };
-  await f.gate.documents.create({
-    id: "villages-venue-visit-private-archive",
-    packageId: "villages",
-    kind: "venue-visit",
-    name: "Workshop",
-    description: "",
-    data: archived,
-    createdAt: stamp,
-    updatedAt: stamp,
-  });
-  const archiveRecord = await f.api.inspect(repairId("scene", archived.id));
-  assert.ok(archiveRecord.source.includes(archived.lines[0].content));
-  assert.ok(!JSON.stringify(archiveRecord).includes("Private runtime sentinel"));
-  assert.equal(publicSceneResponse(archived).lines.length, 0, "Gameplay still hides the private exchange");
-  assert.deepEqual(await f.read(), untouched, "Administrative reads cannot change gameplay knowledge");
-  const id = (await f.read()).memories.records[0].id;
-  await assert.rejects(
-    () => f.prepare({ ...edit(repairId("memory", id), { text: "Teach another person" }), knowers: ["stranger"] }),
-    /knowers/u,
-  );
-  assert.equal((await f.read()).memories.revision, f.initial.memories.revision);
-  const secret = {
-    ...edit(repairId("new-memory"), { text: "Nora secretly plans a voyage." }, "private-addition"),
-    knowers: ["aqua"],
-  };
-  const added = await f.prepare(secret);
-  await f.api.apply(added.id, added.token);
-  const history = [...f.rows.values()].find((row) => row.kind === "repair-history" && row.data.id === added.id)!;
-  const undoBody = f.rows.get(history.data.undoId);
-  undoBody.data.payload.request.inspection = false;
-  undoBody.data.payload.record.private = true;
-  assert.ok(JSON.stringify(await f.api.index()).includes("voyage"), "Earlier private history remains available");
-  const undo = await f.api.undo(added.id, "undo-private-addition");
-  await f.api.apply(undo.id, undo.token);
-  assert.ok(!projectMemories((await f.read()).memories, ["aqua"]).some((row) => row.text.includes("voyage")));
+  const before = await f.read();
+  const privateId = before.continuity.records.find((record) =>
+    before.continuity.versions.some((row) => row.rootId === record.id && row.text.includes("hidden brass compass")),
+  )!.id;
+  const record = await f.api.inspect(repairId("memory", privateId), "aqua");
+  assert.ok(record.people?.some((person) => person.id === "aqua"));
+  assert.ok(!record.people?.some((person) => person.id === "player"));
+  assert.deepEqual(await f.read(), before, "Administrative reads cannot change gameplay knowledge");
 });
 
 await runCase("repair/domain-editors", async () => {
   const f = await fixture(),
-    model = projectFixture().state();
+    model = residentWorldFixture().state();
   await f.repo.mutateAuthority(
     (s) => {
       Object.assign(s, model);
-      s.memories = f.initial.memories;
       s.seed = "repair-world";
       s.name = "Village";
       s.worldRules = "Original standing rules";
+      const common = s.venues[0].zones!.find((zone) => zone.id === "common")!;
+      common.seen = false;
+      const visitor = {
+        ...structuredClone(s.villagers[0]!),
+        characterId: "visitor",
+        visitsEnabled: true,
+        visitsRevision: "initial",
+      };
+      visitor.cardSnapshot.id = "visitor";
+      visitor.cardSnapshot.name = "Visitor";
+      s.visitors = [visitor];
+      common.access!.managerIds = ["a", "visitor"];
+      common.access!.memberIds = ["visitor"];
+      initializeRoomContinuity(s, "cafe", common.id, common.description, "room-seed", s.setupAt);
     },
     { memories: true },
   );
   const opening = await f.api.inspect(repairId("world"));
+  const settings = await f.api.list("world", "", 0, undefined, "setting");
+  assert.deepEqual(
+    settings.records.map((row) => row.id),
+    [opening.id],
+  );
+  const circumstances = await f.api.list("world", "", 0, undefined, "circumstances");
+  assert.ok(circumstances.records.some((row) => row.id === repairId("new-situation")));
+  const conditions = await f.api.list("world", "", 0, undefined, "conditions");
+  assert.ok(conditions.records.some((row) => row.id.startsWith('["new-condition",')));
+  assert.ok(!conditions.records.some((row) => row.id === opening.id));
+  const weather = await f.api.list("world", "", 0, undefined, "weather");
+  assert.deepEqual(
+    weather.records.map((row) => row.id),
+    [repairId("narrative-weather", "new")],
+  );
   assert.equal(opening.fields.find((field) => field.key === "worldRules")!.value, "Original standing rules");
   const founding = await f.prepare(
     edit(
@@ -1194,26 +1338,32 @@ await runCase("repair/domain-editors", async () => {
   await f.api.apply(undoMap.id, undoMap.token);
   assert.ok((await f.read()).maps[0].revision > revision);
   assert.equal((await f.read()).venues[0].presentation.x, 0.2);
-  assert.ok(
-    (await f.api.list("places")).records.some((record) => record.id === repairId("zone", "cafe", "common")),
-    "Administrative records include unseen interiors",
-  );
-  const physical = await f.api.inspect(repairId("zone", "cafe", "common"));
-  const physicalValues = Object.fromEntries(physical.fields.map((field) => [field.key, field.value]));
-  physicalValues.description = "A shared room. The roof is sound.";
-  const roof = await f.prepare(edit(physical.id, physicalValues, "fix-roof"));
+  const room = (await f.api.list("places")).records.find((row) => row.summary === "Room detail");
+  assert.ok(room, "Administrative records include unseen interiors");
+  const roof = await f.prepare(edit(room.id, { text: "A shared room. The roof is sound." }, "fix-roof"));
   await f.api.apply(roof.id, roof.token);
-  assert.equal(
-    (await f.read()).venues[0].zones?.find((z) => z.id === "common")?.description,
-    "A shared room. The roof is sound.",
-  );
+  assert.equal((await f.api.inspect(room.id)).fields[0].value, "A shared room. The roof is sound.");
   assert.ok((await f.api.index()).checkpoints.length >= 2);
-  const legacyCheckpoint = [...f.rows.values()].find((row) => row.kind === "repair-checkpoint")!;
-  legacyCheckpoint.data.private = true;
-  assert.ok((await f.api.index()).checkpoints.some((checkpoint) => checkpoint.id === legacyCheckpoint.data.id));
-  const restoreReview = await f.api.restore(legacyCheckpoint.data.id, "legacy-private-checkpoint");
-  assert.equal(restoreReview.kind, "restore");
-  await f.api.apply(restoreReview.id, restoreReview.token);
+  const guest = "a";
+  const policy = repairId("access", "cafe", "common");
+  assert.ok((await f.api.index()).people.some((person) => person.id === "visitor" && !person.hasAgenda));
+  const visitorPolicy = await f.api.inspect(policy);
+  assert.equal(visitorPolicy.fields.find((field) => field.key === "manager:visitor")?.value, true);
+  assert.equal(visitorPolicy.fields.find((field) => field.key === "member:visitor")?.value, true);
+  const restrict = await f.prepare(edit(policy, { mode: "permission-required" }, "restrict-entry"));
+  await f.api.apply(restrict.id, restrict.token);
+  const preservedAccess = (await f.read()).venues[0]!.zones!.find((zone) => zone.id === "common")!.access!;
+  assert.ok(preservedAccess.managerIds?.includes("visitor"));
+  assert.ok(preservedAccess.memberIds.includes("visitor"));
+  const grantId = repairId("permission", "cafe", "common", guest);
+  const grant = await f.prepare(edit(grantId, { standing: true }, "grant-standing"));
+  await f.api.apply(grant.id, grant.token);
+  f.reopen();
+  const grantedVenue = (await f.read()).venues[0]!;
+  const grantedZone = grantedVenue.zones!.find((zone) => zone.id === "common")!;
+  assert.equal(mayInvite(grantedVenue, grantedZone, "system"), false);
+  assert.ok(grantedVenue.access!.permissions.some((row) => !row.revoked && row.visitorId === guest));
+  assert.equal(evaluateZoneAccess(grantedVenue, grantedZone, guest).allowed, true);
   const oldHome = venue("old-home", "residence"),
     newHome = venue("new-home", "residence");
   newHome.residentIds = [];
@@ -1226,7 +1376,7 @@ await runCase("repair/domain-editors", async () => {
       ...defaultVenueSpace("residence"),
       id: "bedroom",
       name: "Bedroom",
-      kind: "private-residence",
+      kind: "personal",
       connectedTo: ["common"],
       ownerId,
       access: {
@@ -1241,10 +1391,10 @@ await runCase("repair/domain-editors", async () => {
     });
   oldHome.zones!.find((z) => z.id === "bedroom")!.description = "A red scarf rests here.";
   await f.repo.mutateAuthority((s) => {
-    s.venues = [oldHome, newHome];
+    s.venues = [...[oldHome, newHome], ...sharedVenuesFixture()];
   });
   const home = await f.prepare({
-    ...edit(repairId("home", "a"), { destination: repairId("new-home", "bedroom") }, "fix-home"),
+    ...edit(repairId("home", "a"), { homeId: "new-home", sleepZoneId: "bedroom" }, "fix-home"),
   });
   await f.api.apply(home.id, home.token);
   const housed = await f.read();
@@ -1258,8 +1408,9 @@ await runCase("repair/retained-scenes", async () => {
   const f = await fixture(),
     stamp = memoryTime(10);
   const scene: any = {
-    version: 3,
+    version: 5,
     id: "held-scene",
+    villageSeed: f.initial.seed,
     sceneRevision: 4,
     status: "active",
     placeName: "Workshop",
@@ -1287,14 +1438,7 @@ await runCase("repair/retained-scenes", async () => {
     createdAt: stamp,
     updatedAt: stamp,
   });
-  await f.repo.mutateAuthority(
-    (s) => {
-      s.memoryScenes[scene.id] = { snapshot: captureMemoryScene(s.memories, scene.id, ["player"], stamp), effects: {} };
-    },
-    { memories: true },
-  );
   const cp = await f.api.createCheckpoint("Idle Scene");
-  const held = (await f.read()).memoryScenes[scene.id];
   const pointer = (await f.gate.documents.getById("villages", "villages-active-venue"))!;
   await f.gate.documents.update({
     ...pointer,
@@ -1311,54 +1455,18 @@ await runCase("repair/retained-scenes", async () => {
     data: { ...scene, status: "closed", sceneRevision: 9 },
     updatedAt: stamp,
   });
-  await f.repo.mutateAuthority(
-    (s) => {
-      delete s.memoryScenes[scene.id];
-      s.exchangeReceipts.future = {
-        id: "future",
-        sceneId: "later",
-        submissionId: "later",
-        domain: "physical",
-        at: stamp,
-        committedAt: stamp,
-        status: "applied",
-        reason: "Future physical proof",
-        evidenceIds: ["later"],
-        physicalOutcome: {
-          id: "future",
-          venueId: "venue",
-          venueName: "Venue",
-          zoneId: "exterior",
-          text: "A later change",
-          at: stamp,
-          actionReceipt: {
-            happened: true,
-            submissionId: "later",
-            narration: "A later change",
-            expectedRevision: 0,
-            witnessIds: [],
-            after: { description: "Later physical account", state: { revision: 1, updatedAt: stamp, recent: null } },
-          },
-        },
-      };
-    },
-    { memories: true },
-  );
   const review = await f.api.restore(cp.id, "restore-idle");
   await f.api.apply(review.id, review.token);
   f.reopen();
-  const restored = await f.read();
   assert.equal(
     (await f.gate.documents.getById("villages", "villages-active-venue"))?.data &&
       ((await f.gate.documents.getById("villages", "villages-active-venue"))!.data as any).sessionId,
     scene.id,
   );
-  assert.deepEqual(restored.memoryScenes[scene.id], held);
-  assert.equal(restored.exchangeReceipts.future.status, "rejected");
-  assert.ok(!restored.exchangeReceipts.future.physicalOutcome, "Withdrawn future proof cannot satisfy a restored Wish");
-  assert.ok(
-    ((await f.gate.documents.getById("villages", "villages-venue-visit-held-scene"))!.data as any).sceneRevision > 9,
-  );
+  const saved = await f.gate.documents.getById("villages", row.id);
+  const restored = await readSceneWorkIndex(f.gate.documents, saved!.data);
+  assert.equal(restored.status, "active");
+  assert.ok(restored.sceneRevision > 9);
 });
 await runCase("repair/correction-retained", async () => {
   const f = await fixture(),
@@ -1370,7 +1478,7 @@ await runCase("repair/correction-retained", async () => {
     name: "Library",
     description: "",
     data: {
-      version: 3,
+      version: 5,
       id: "corrected",
       villageSeed: "repair-world",
       status: "closed",
@@ -1395,7 +1503,7 @@ await runCase("repair/restored-evidence", async () => {
   const f = await fixture(),
     stamp = memoryTime(10);
   const scene = {
-    version: 3,
+    version: 5,
     id: "restored",
     villageSeed: "repair-world",
     status: "closed",
@@ -1416,16 +1524,6 @@ await runCase("repair/restored-evidence", async () => {
     createdAt: stamp,
     updatedAt: stamp,
   });
-  await f.gate.documents.create({
-    id: "villages-project-scene-evidence",
-    packageId: "villages",
-    kind: "project-scene-evidence",
-    name: "Evidence",
-    description: "",
-    data: { version: 1, seed: "repair-world", scenes: [{ revision: 12, digest: "saved", scene }] },
-    createdAt: stamp,
-    updatedAt: stamp,
-  });
   const cp = await f.api.createCheckpoint("Publication interrupted", "publication-checkpoint");
   await f.gate.documents.remove("villages", savedScene.id, savedScene.revision);
   await f.gate.documents.create({
@@ -1434,12 +1532,15 @@ await runCase("repair/restored-evidence", async () => {
     kind: "scene-terminal",
     name: "Receipt",
     description: "",
-    data: {
-      sceneId: "restored",
-      generationReceipts: [
-        { operationId: "old", attemptId: "spent", stages: ["reply"], outcome: "unknown", acknowledgedAt: stamp },
-      ],
-    },
+    data: terminalForScene(
+      coerceSession({
+        ...scene,
+        generationReceipts: [
+          { operationId: "old", attemptId: "spent", stages: ["reply"], outcome: "unknown", acknowledgedAt: stamp },
+        ],
+      }),
+      savedScene.revision,
+    ),
     createdAt: stamp,
     updatedAt: stamp,
   });
@@ -1447,22 +1548,20 @@ await runCase("repair/restored-evidence", async () => {
   await f.api.apply(review.id, review.token);
   const restored = (await f.gate.documents.getById("villages", savedScene.id))!.data as any;
   assert.equal(restored.generationReceipts[0].attemptId, "spent");
-  const index = (await f.gate.documents.getById("villages", "villages-project-scene-evidence"))!.data as any;
-  assert.deepEqual(index.scenes, [], "a restored source is rebuilt against its new revision");
   assert.equal(await f.gate.documents.getById("villages", "villages-scene-terminal-restored"), null);
 });
 await runCase("repair/scale", async () => {
   const f = await fixture();
   await f.repo.mutateAuthority(
     (s) => {
-      s.memories = realisticMemoryHistory(25000);
+      Object.assign(s, nativeHistoryFixture(s, 25_000));
     },
     { memories: true },
   );
   const page = await f.api.list("memories");
   assert.equal(page.records.length, 50);
   assert.ok(page.total > 10000);
-  const oldest = (await f.read()).memories.records[0];
+  const oldest = (await f.read()).continuity.records[0];
   const found = await f.api.inspect(repairId("memory", oldest.id));
   assert.ok(found.people?.length);
   assert.ok(found.source.length);
@@ -1472,7 +1571,7 @@ await runCase("repair/checkpoint-pages", async () => {
   await f.repo.mutateAuthority(
     (state) => {
       state.foundedAt = state.setupAt;
-      state.memories = realisticMemoryHistory(5000);
+      Object.assign(state, nativeHistoryFixture(state, 5_000));
     },
     { memories: true },
   );
@@ -1518,7 +1617,7 @@ await runCase("repair/checkpoint-pages", async () => {
   const head = readMemoryHead((savedDocuments.find((r: any) => r.id === "villages-village")!.data as any).memoryHead)!;
   await f.repo.mutateAuthority(
     (state) => {
-      state.memories = realisticMemoryHistory(7500);
+      Object.assign(state, nativeHistoryFixture(state, 7_500));
     },
     { memories: true },
   );
@@ -1536,111 +1635,128 @@ await runCase("repair/checkpoint-pages", async () => {
   await f.api.apply(review.id, review.token);
   f.reopen();
   const restored = await f.read();
-  assert.equal(restored.memories.records.length, 5000);
+  assert.equal(restored.continuity.records.length, 5_000);
   assert.deepEqual(
-    restored.memories.records.map((r) => r.text),
-    original.memories.records.map((r) => r.text),
+    restored.continuity.versions.map((r) => r.text),
+    original.continuity.versions.map((r) => r.text),
   );
-  assert.ok(restored.memories.revision > original.memories.revision);
+  assert.ok(restored.continuity.revision > original.continuity.revision);
   assert.deepEqual([...envelopes].sort(), ["repair-checkpoint", "repair-control", "repair-plan"]);
 });
 await runCase("repair/http", async () => {
   const f = await fixture();
-  const release = configureVillagesRuntime({
-    persistence: { documents: f.store },
-    resources: {},
-    languageModels: {
-      resolveForRequest() {
-        throw Error("REPAIR cannot request a model");
-      },
-    },
-    isDebugAgentsEnabled: () => false,
-    getAgentConfig: async () => ({ connectionId: "" }),
-    json: { parseJsonish: (value: string) => JSON.parse(value) },
-  } as any);
-  const app = Fastify();
+  const owner = createActivationScope();
   try {
-    await villagesRoutes(app);
-    const index = await app.inject({ url: "/repair" });
-    assert.equal(index.statusCode, 200, index.body);
-    const memories = await app.inject({ url: "/repair/records?topic=memories&inspection=false" });
-    assert.equal(memories.statusCode, 200, memories.body);
-    assert.ok(memories.json().records.some((entry: any) => entry.title.includes("hidden brass compass")));
-    assert.ok(memories.json().creation.people.some((person: any) => person.id === "aqua"));
-    const checkpoint = await app.inject({
-      method: "POST",
-      url: "/repair/checkpoints",
-      payload: { title: "HTTP checkpoint", operationId: "http-checkpoint" },
+    await owner.run(async () => {
+      const release = configureVillagesRuntime({
+        persistence: { documents: f.store },
+        resources: {},
+        languageModels: {
+          resolveForRequest() {
+            throw Error("REPAIR cannot request a model");
+          },
+        },
+        isDebugAgentsEnabled: () => false,
+        getAgentConfig: async () => ({ connectionId: "" }),
+        json: { parseJsonish: (value: string) => JSON.parse(value) },
+      } as any);
+      const app = Fastify();
+      try {
+        await villagesRoutes(app);
+        const index = await app.inject({ url: "/repair" });
+        assert.equal(index.statusCode, 200, index.body);
+        const memories = await app.inject({ url: "/repair/records?topic=memories&inspection=false" });
+        assert.equal(memories.statusCode, 200, memories.body);
+        assert.ok(memories.json().records.some((entry: any) => entry.title.includes("hidden brass compass")));
+        const places = await app.inject({ url: "/repair/records?topic=places&browse=places" });
+        assert.equal(places.statusCode, 200, places.body);
+        assert.deepEqual(
+          places
+            .json()
+            .directory.slice(0, 2)
+            .map((item: { title: string }) => item.title),
+          ["Locations", "Venues"],
+        );
+        assert.deepEqual(places.json().records, []);
+        assert.ok(index.json().people.some((person: any) => person.id === "aqua"));
+        const checkpoint = await app.inject({
+          method: "POST",
+          url: "/repair/checkpoints",
+          payload: { title: "HTTP checkpoint", operationId: "http-checkpoint" },
+        });
+        assert.equal(checkpoint.statusCode, 200, checkpoint.body);
+        const restoration = await app.inject({
+          method: "POST",
+          url: "/repair/restore",
+          payload: { id: checkpoint.json().id, operationId: "http-restoration" },
+        });
+        assert.equal(restoration.statusCode, 200, restoration.body);
+        assert.equal(restoration.json().kind, "restore");
+        const record = (await app.inject({ url: "/repair/record?id=" + encodeURIComponent(repairId("world")) })).json();
+        const input = {
+          ...edit(
+            record.id,
+            { name: "Willowmere", setting: "HTTP correction", worldName: "", worldRules: "" },
+            "http-repair",
+          ),
+          expectedRecord: record.token,
+        };
+        const prepared = await app.inject({ method: "POST", url: "/repair/review", payload: input });
+        assert.equal(prepared.statusCode, 200, prepared.body);
+        assert.equal((await f.read()).setting, "Original setting");
+        const applied = await app.inject({
+          method: "POST",
+          url: "/repair/apply",
+          payload: { id: input.operationId, token: prepared.json().token },
+        });
+        assert.equal(applied.statusCode, 200, applied.body);
+        assert.equal((await f.read()).setting, "HTTP correction");
+        const undo = await app.inject({
+          method: "POST",
+          url: "/repair/undo",
+          payload: { id: input.operationId, operationId: "http-undo" },
+        });
+        assert.equal(undo.statusCode, 200, undo.body);
+        const cancelled = await app.inject({
+          method: "POST",
+          url: "/repair/cancel",
+          payload: { id: undo.json().id, token: undo.json().token },
+        });
+        assert.equal(cancelled.statusCode, 200, cancelled.body);
+        assert.equal(cancelled.json().cancelled, true);
+      } finally {
+        await app.close();
+        release();
+      }
     });
-    assert.equal(checkpoint.statusCode, 200, checkpoint.body);
-    const restoration = await app.inject({
-      method: "POST",
-      url: "/repair/restore",
-      payload: { id: checkpoint.json().id, operationId: "http-restoration" },
-    });
-    assert.equal(restoration.statusCode, 200, restoration.body);
-    assert.equal(restoration.json().kind, "restore");
-    const record = (await app.inject({ url: "/repair/record?id=" + encodeURIComponent(repairId("world")) })).json();
-    const input = {
-      ...edit(
-        record.id,
-        { name: "Willowmere", setting: "HTTP correction", worldName: "", worldRules: "" },
-        "http-repair",
-      ),
-      expectedRecord: record.token,
-    };
-    const prepared = await app.inject({ method: "POST", url: "/repair/review", payload: input });
-    assert.equal(prepared.statusCode, 200, prepared.body);
-    assert.equal((await f.read()).setting, "Original setting");
-    const applied = await app.inject({
-      method: "POST",
-      url: "/repair/apply",
-      payload: { id: input.operationId, token: prepared.json().token },
-    });
-    assert.equal(applied.statusCode, 200, applied.body);
-    assert.equal((await f.read()).setting, "HTTP correction");
-    const undo = await app.inject({
-      method: "POST",
-      url: "/repair/undo",
-      payload: { id: input.operationId, operationId: "http-undo" },
-    });
-    assert.equal(undo.statusCode, 200, undo.body);
-    const cancelled = await app.inject({
-      method: "POST",
-      url: "/repair/cancel",
-      payload: { id: undo.json().id, token: undo.json().token },
-    });
-    assert.equal(cancelled.statusCode, 200, cancelled.body);
-    assert.equal(cancelled.json().cancelled, true);
   } finally {
-    await app.close();
-    release();
+    owner.dispose();
   }
 });
 
 await runCase("repair/letter-fonts", async () => {
   const f = await fixture(),
-    model = projectFixture().state();
+    model = residentWorldFixture().state();
   await f.repo.mutateAuthority((state) => {
     state.villagers = model.villagers;
   });
   const resident = (await f.read()).villagers[0]!;
   const id = repairId("letter-font", resident.characterId);
   const record = await f.api.inspect(id, resident.characterId);
-  const original = legacyLetterFont(resident.characterId);
+  const original = resident.letterFontId;
   assert.equal(record.fields[0]!.value, original);
-  assert.equal(record.fields[0]!.options!.length, 100);
+  assert.equal(record.fields[0]!.options!.length, LETTER_FONTS.length);
   const next = LETTER_FONTS.find((font) => font.id !== original)!.id;
   const request = { ...edit(id, { letterFontId: next }, "font-change"), personId: resident.characterId };
   const review = await f.prepare(request);
-  assert.equal((await f.read()).villagers[0]!.letterFontId, undefined, "Review is read-only");
+  assert.equal((await f.read()).villagers[0]!.letterFontId, original, "Review is read-only");
   await f.api.apply(review.id, review.token);
   assert.equal((await f.read()).villagers[0]!.letterFontId, next);
   f.reopen();
   assert.equal((await f.read()).villagers[0]!.letterFontId, next, "The decoder preserves the saved style");
   const undo = await f.api.undo(review.id, "undo-font-change");
   await f.api.apply(undo.id, undo.token);
-  assert.equal((await f.read()).villagers[0]!.letterFontId, undefined);
+  assert.equal((await f.read()).villagers[0]!.letterFontId, original);
 
   await f.repo.mutateAuthority((state) => {
     state.villagers[0]!.letterFontId = "future-font-id";
@@ -1657,92 +1773,8 @@ await runCase("repair/letter-fonts", async () => {
   assert.equal((await f.read()).villagers[0]!.letterFontId, original);
 });
 
-await runCase("repair/wishes", async () => {
-  const f = await fixture();
-  await f.repo.mutateAuthority((state) => {
-    state.villagers = wishWorld().villagers;
-    const wish = fixtureWish({ wish: "Share a conversation", reason: "Private motive." }, "talk");
-    wish.status = "fulfilled";
-    state.villagers[0].wishes = [wish];
-    state.villagers[1].wishes = [fixtureWish({ wish: "A separately retained private desire" }, "separate")];
-  });
-  const record = await f.api.inspect(repairId("wish", "a", "talk"));
-  const values = Object.fromEntries(record.fields.map((field) => [field.key, field.value]));
-  values.status = "open";
-  values.approach = "Ask when they have time.";
-  const before = await f.read(),
-    review = await f.prepare(edit(record.id, values, "fix-social-wish"));
-  assert.equal((await f.read()).villagers[0].wishes[0].status, "fulfilled", "Repair review is read-only");
-  const plan = [...f.rows.values()].find((row) => row.kind === "repair-plan" && row.data.review.id === review.id)!;
-  const originalTransaction = plan.data.transaction;
-  const codec = createRepairTransactionCodec(f.store),
-    transaction = await codec.decode(originalTransaction);
-  const dependency = f.rows.get(f.rows.get("villages-village").data.villagers[1].wishHead.root.id);
-  const { id, kind, name, description, data } = dependency;
-  transaction.writes.push({ before: { id, kind, name, description, data }, after: null });
-  plan.data.transaction = await codec.encode(transaction);
-  const protectedRows = structuredClone(f.rows);
-  await assert.rejects(f.api.apply(review.id, review.token), /Wish history is missing or changed/);
-  await assert.rejects(collectRetainedStorage(f.gate), /Wish history page is missing or changed/);
-  assert.deepEqual(f.rows, protectedRows, "A proposed deletion cannot masquerade as an available physical dependency");
-  plan.data.transaction = originalTransaction;
-  f.reopen();
-  await collectRetainedStorage(f.gate);
-  await f.api.apply(review.id, review.token);
-  const repaired = await f.read(),
-    wish = repaired.villagers[0].wishes[0];
-  assert.equal(wish.status, "open");
-  assert.equal(wish.approach, values.approach);
-  assert(wish.revision > before.villagers[0].wishes[0].revision);
-  assert.deepEqual(knownSocialWishes(repaired, "a"), [], "Administrative state repair grants no player knowledge");
-  const undo = await f.api.undo(review.id, "undo-social-wish");
-  f.reopen();
-  await collectRetainedStorage(f.gate);
-  await f.api.apply(undo.id, undo.token);
-  assert.equal((await f.read()).villagers[0].wishes[0].status, "fulfilled");
-});
-
-await runCase("repair/wish-checkpoints", async () => {
-  const f = await fixture();
-  await f.repo.mutateAuthority((state) => {
-    state.foundedAt = state.setupAt;
-    state.villagers = wishWorld().villagers;
-    state.villagers[0].wishes = Array.from({ length: 25_000 }, (_, index) =>
-      fixtureWish({ wish: "Exact retained desire " + index }, "wish:" + index),
-    );
-    state.villagers[1].wishes = [fixtureWish({ wish: "A former resident's private desire" }, "former")];
-  });
-  const checkpoint = await f.api.createCheckpoint("Large Wish library", "large-wish-library");
-  await f.repo.mutateAuthority(
-    (state) => {
-      state.villagers[0].wishes[0] = { ...state.villagers[0].wishes[0], status: "fulfilled", revision: 2 };
-      state.villagers = state.villagers.filter((resident) => resident.characterId !== "b");
-    },
-    { wishes: ["a"] },
-  );
-  assert.equal(f.rows.get("villages-village").data.wishArchiveHead.count, 1);
-  f.reopen();
-  const restore = await f.api.restore(checkpoint.id, "restore-large-wishes");
-  f.reopen();
-  await collectRetainedStorage(f.gate);
-  await f.api.apply(restore.id, restore.token);
-  f.reopen();
-  const restored = await f.read();
-  assert.equal(restored.villagers[0].wishes.length, 25_000);
-  assert.equal(restored.villagers[0].wishes[0].status, "open");
-  assert.ok(restored.villagers[0].wishes[0].revision > 2);
-  assert.equal(restored.villagers[0].wishes.at(-1)!.wish, "Exact retained desire 24999");
-  assert.equal(restored.villagers[1].wishes[0].id, "former");
-  assert.equal(
-    f.rows.get("villages-village").data.wishArchiveHead.count,
-    1,
-    "Restoration preserves the monotonic private archive instead of rewinding meaningful removed history",
-  );
-  await collectRetainedStorage(f.gate);
-});
-
 await runCase("repair/places", async () => {
-  const { establishPlace } = await import("../packages/villages/src/server/domain/rules/place-discovery.js");
+  const { establishPlace } = await import("./helpers/places.fixture.js");
   const f = await fixture();
   await f.repo.mutateAuthority(
     (state) => {
@@ -1775,6 +1807,15 @@ await runCase("repair/places", async () => {
     },
     { memories: true },
   );
+  const browse = await f.api.list("places", "", 0, undefined, "memories", true);
+  const cafe = browse.directory?.find((item) => item.title === "Locations")?.children?.[0];
+  assert.equal(cafe?.title, "Cafe");
+  assert.ok(cafe?.children?.some((item) => item.id === repairId("place", "place:cafe")));
+  assert.ok(cafe?.children?.some((item) => item.title === "Room" && item.icon === "zone"));
+  assert.deepEqual(
+    browse.directory?.find((item) => item.title === "Venues")?.children?.map((item) => item.id),
+    (await f.read()).venues.map((entry) => repairId("location", "venue", entry.id)),
+  );
   for (const [kind, id, patch] of [
     ["npc", "npc:place:cafe:jo", { disabled: true }],
     ["place", "place:cafe", { name: "Corrected Cafe" }],
@@ -1790,8 +1831,12 @@ await runCase("repair/places", async () => {
     assert.equal(review.undoAvailable, true);
     await f.api.apply(review.id, review.token);
     const changed = await f.read();
-    if (kind === "npc") assert.equal(changed.worldPlaces.npcs[id].disabled, true);
-    else assert.equal(changed.worldPlaces.places[id].location.name, "Corrected Cafe");
+    if (kind === "npc") {
+      assert.equal(changed.worldPlaces.npcs[id].disabled, true);
+      assert.ok(
+        (await f.api.list("people", "", 0, id, "details")).records.some((record) => record.id === repairId("npc", id)),
+      );
+    } else assert.equal(changed.worldPlaces.places[id].location.name, "Corrected Cafe");
     const undo = await f.api.undo(review.id, "undo-" + kind);
     await f.api.apply(undo.id, undo.token);
     const restored = await f.read();
@@ -1799,4 +1844,103 @@ await runCase("repair/places", async () => {
     assert.equal(restored.worldPlaces.places["place:cafe"].location.name, "Cafe");
     assert.deepEqual(restored.worldPlaces.places["place:cafe"].location.access?.managerIds, ["npc:place:cafe:jo"]);
   }
+  const jo = "npc:place:cafe:jo";
+  await f.repo.mutateAuthority((state) => {
+    state.venues.push(venue("workshop"));
+  });
+  const policyId = repairId("access", "workshop", "common");
+  const policy = await f.prepare(edit(policyId, { mode: "permission-required" }, "require-permission"));
+  await f.api.apply(policy.id, policy.token);
+  const grant = await f.prepare(edit(repairId("permission", "workshop", "common", jo), { standing: true }, "grant-jo"));
+  await f.api.apply(grant.id, grant.token);
+  const savedVenue = (await f.read()).venues.find((entry) => entry.id === "workshop")!;
+  const savedZone = savedVenue.zones!.find((entry) => entry.id === "common")!;
+  assert.equal(evaluateZoneAccess(savedVenue, savedZone, jo).reason, "invitation");
+  const manager = await f.prepare(edit(policyId, { inheritManagers: "custom", [`manager:${jo}`]: true }, "manage-jo"));
+  await f.api.apply(manager.id, manager.token);
+  const managed = (await f.read()).venues.find((entry) => entry.id === "workshop")!;
+  assert.ok(managed.zones!.find((entry) => entry.id === "common")!.access?.managerIds?.includes(jo));
+});
+
+await runCase("repair/npcs", async () => {
+  const { readNpc } = await import("../packages/villages/src/server/domain/rules/places.js");
+  const { npcEncounterIndex } = await import("../packages/villages/src/server/domain/rules/npc-encounters.js");
+  const { namedNpcIds } = await import("../packages/villages/src/server/domain/rules/npc-index.js");
+  const f = await fixture();
+  const id = "npc:incidental";
+  await f.repo.mutateAuthority(
+    (state) => {
+      state.maps = [
+        {
+          id: "map",
+          name: "Village",
+          revision: 1,
+          width: 100,
+          height: 100,
+          view: { fit: "cover", focusX: 50, focusY: 50, zoom: 1 },
+          artwork: { id: "map-art", ref: "global-gallery:map-art", url: "/map.png" },
+        },
+      ];
+      state.venues.push(venue("garage"));
+      state.worldPlaces.npcs[id] = readNpc({
+        id,
+        name: "Tomas Reed",
+        label: "Man in a red suit",
+        appearance: "Red suit and round glasses.",
+        mapId: "map",
+        listed: false,
+        characterization: "A quiet mechanic.",
+        revision: 1,
+        facts: [],
+        associations: [],
+        availability: "",
+        disabled: false,
+        source: "scene:encounter",
+        updatedAt: state.setupAt,
+      });
+      state.worldPlaces.revision++;
+      retainAuthoredNote(state, "npc-memory", "The player asked Tomas about their bicycle.", [id], state.setupAt);
+    },
+    { memories: true },
+  );
+  const original = await f.read();
+  assert.equal(npcEncounterIndex(original).size, 0);
+  assert(namedNpcIds(original.worldPlaces, "Tomas Reed").has(id));
+  assert((await f.api.index()).people.some((person) => person.id === id));
+  const npcRecord = await f.api.inspect(repairId("npc", id));
+  assert(!npcRecord.fields.some((field) => field.key === "listed"), "meeting history is automatic");
+  const review = await f.prepare(
+    edit(
+      npcRecord.id,
+      {
+        name: "Vesper Cedar",
+        label: "Vesper",
+        appearance: "Green silk coat and round glasses.",
+        mapId: "map",
+        newPlace: "garage",
+        newRole: "Mechanic",
+      },
+      "correct-npc",
+    ),
+  );
+  await f.api.apply(review.id, review.token);
+  const changed = await f.read();
+  assert.equal(changed.worldPlaces.npcs[id].appearance, "Green silk coat and round glasses.");
+  assert.deepEqual(changed.worldPlaces.npcs[id].associations, [{ placeId: "garage", role: "Mechanic" }]);
+  assert.equal(npcEncounterIndex(changed).size, 0, "identity repairs do not fabricate meetings");
+  assert(!namedNpcIds(changed.worldPlaces, "Tomas Reed").has(id));
+  assert(namedNpcIds(changed.worldPlaces, "Vesper Cedar").has(id));
+  assert.deepEqual(changed.continuity, original.continuity, "identity correction does not rewrite witnessed memories");
+  const memoryRows = await f.api.list("memories", "bicycle", 0, id);
+  assert(memoryRows.records.length > 0, "unlisted NPC memories are available in REPAIR");
+  const undo = await f.api.undo(review.id, "undo-npc");
+  await f.api.apply(undo.id, undo.token);
+  const restored = await f.read();
+  assert.equal(restored.worldPlaces.npcs[id].name, "Tomas Reed");
+  assert.equal(restored.worldPlaces.npcs[id].listed, false);
+  assert.deepEqual(restored.continuity, original.continuity);
+  await assert.rejects(
+    () => f.prepare(edit(npcRecord.id, { mapId: "missing-map" }, "bad-map")),
+    (error: { code?: string }) => error.code === "repair-field:mapId",
+  );
 });

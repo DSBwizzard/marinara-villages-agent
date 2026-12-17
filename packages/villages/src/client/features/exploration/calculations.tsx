@@ -2,7 +2,7 @@ import type { TownMapView, VillageVillagerView } from "../../../shared/contracts
 import { pinText, pinTone, placeSpot, playerDisplayName } from "../../shared/presentation.js";
 import type { MapFrameShape, MapPin } from "../../shared/types.js";
 import { isHouse } from "../../shared/venue.js";
-import { defaultView, PROJECT_BLUEPRINT_IMAGE, STANDING_PIN_STEP } from "./MapStage.js";
+import { defaultView, STANDING_PIN_STEP } from "./MapStage.js";
 
 export function calculateSavedTownMapView(ports: {
   snapshot: import("../../../shared/contracts/village").VillageSnapshot;
@@ -47,9 +47,7 @@ export function calculateSavedPins(ports: {
     for (const place of places) {
       const spot = placeSpot(place);
       if (!spot) continue;
-      const project = snapshot?.projects.find(
-        (entry) => entry.venueId === place.id && entry.lifecycle?.phase !== "complete",
-      );
+
       const occupant = place.occupancy.residentCharacterId;
       const house = isHouse(place);
       // Who the place is named after. A villager's own name, or the player's: the
@@ -62,7 +60,7 @@ export function calculateSavedPins(ports: {
         x: spot.x,
         y: spot.y,
         text: mobile ? place.name : house ? pinText(resident) : place.name,
-        image: project ? PROJECT_BLUEPRINT_IMAGE : (place.presentation.image?.url ?? null),
+        image: place.presentation.image?.url ?? null,
         tone: house ? pinTone({ isPlayerHome: place.occupancy.playerHome, occupant }) : "venue",
         selected: openPlaceId === place.id,
         onSelect: () => openVenue(place),

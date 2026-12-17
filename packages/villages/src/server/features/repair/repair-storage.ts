@@ -1,7 +1,4 @@
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
-import { departureHistoryOwner } from "../../adapters/storage/departure-history.js";
-import { worldWishOwners, validateWorldWishHistory } from "../../adapters/storage/world-wishes.js";
-import { capturedWorldOwners, validateCapturedSources } from "../../adapters/storage/captured-admissions.js";
 import { createHash } from "node:crypto";
 import type {
   RepairCheckpoint,
@@ -9,16 +6,15 @@ import type {
   RepairRecord,
   RepairRequest,
 } from "../../../shared/contracts/repair.js";
-import type { MemoryKnower } from "../../domain/models/memories.js";
+import type { ContinuityRecord } from "../../domain/models/continuity-model.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { memoryObject, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { conflict } from "../../domain/rules/errors.js";
 import type { RepairDocument, RepairWrite } from "../../adapters/storage/repair-gate.js";
 import { createRepairSnapshots } from "../../adapters/storage/repair-snapshot-store.js";
-import { readRelationshipRoot, relationshipDocumentId } from "../../adapters/storage/relationship-payload-store.js";
+import { createMemoryPayloadStore, readMemoryHead } from "../../adapters/storage/memory-payload-store.js";
 import {
-  sceneHistoryOwners,
-  sceneWishOwners,
+  readSceneHistoryRoot,
   validateSceneHistory,
   readActiveSceneOwner,
 } from "../../adapters/storage/scene-history.js";
@@ -30,14 +26,7 @@ import {
 export const REPAIR_HISTORY_KIND = "repair-history",
   REPAIR_CHECKPOINT_KIND = "repair-checkpoint",
   REPAIR_UNDO_KIND = "repair-undo";
-export const REPAIR_GAME_KINDS = [
-  "venue-visit",
-  "venue-active",
-  "relationships",
-  "repair-annotation",
-  "scene-terminal",
-  "project-scene-evidence",
-];
+export const REPAIR_GAME_KINDS = ["venue-visit", "venue-active", "repair-annotation", "scene-terminal"];
 const RETENTION_ID = "villages-repair-retention";
 type Doc = NonNullable<Awaited<ReturnType<CapabilityDocumentStore["getById"]>>>;
 export const repairStorageId = (kind: string, id: string) =>
@@ -49,7 +38,7 @@ export type HistoryData = RepairHistoryEntry & {
   record?: RepairRecord;
   inverse?: RepairRequest;
   guard: string;
-  memoryBefore?: { id: string; knowers: Record<string, MemoryKnower> };
+  memoryBefore?: ContinuityRecord;
   memoryGuard?: string;
   undoWrites?: RepairWrite[];
   undoOf?: string;
@@ -70,7 +59,8 @@ export type CheckpointData = {
   id: string;
   title: string;
   at: string;
-  mode: "automatic" | "manual";
+  mode: "automatic" | "manual" | "scheduled";
+  villageAt?: string;
   token: string;
   records: number;
   snapshots: string;
@@ -108,8 +98,7 @@ function validateScenePointers(rows: RepairDocument[], owner: { seed: string; se
       const scene = rows.find((row) => row.id === "villages-venue-visit-" + id);
       memoryRequire(scene?.kind === "venue-visit", "snapshot Scene pointer ownership is missing or changed");
       memoryObject(scene.data);
-      for (const context of [...sceneHistoryOwners(scene.data), ...sceneWishOwners(scene.data)])
-        memoryRequire(owns(context.scope, owner), "snapshot Scene pointer belongs to another world");
+      readSceneHistoryRoot(scene.data);
       memoryRequire(
         scene?.kind === "venue-visit" && scene.data.id === id && scene.data.villageSeed === owner.seed,
         "snapshot Scene pointer ownership is missing or changed",
@@ -135,22 +124,15 @@ function validateSources(rows: RepairDocument[], owner: { seed: string; setupAt:
         row.id === "villages-village" && owns(row.data as VillageState, owner),
         "snapshot Village ownership changed",
       );
-      departureHistoryOwner(row.data);
-      worldWishOwners(row.data);
-      capturedWorldOwners(row.data);
-    } else if (row.kind === "relationships") {
-      const root = readRelationshipRoot(row.data, owner);
-      memoryRequire(row.id === relationshipDocumentId(root.seed), "snapshot relationship ownership changed");
+      memoryRequire(row.data.version === 20, "unsupported Village snapshot format");
     } else if (row.kind === "venue-visit") {
       memoryRequire(
         row.id === "villages-venue-visit-" + row.data.id && row.data.villageSeed === owner.seed,
         "snapshot Scene ownership changed",
       );
-      for (const context of [...sceneHistoryOwners(row.data), ...sceneWishOwners(row.data)])
-        memoryRequire(
-          context.scope.seed === owner.seed && context.scope.setupAt === owner.setupAt,
-          "snapshot Scene belongs to another world",
-        );
+      readSceneHistoryRoot(row.data);
+      for (const scene of [row.data, row.data.operation?.snapshot].filter(Boolean))
+        if (scene.continuity) memoryRequire(owns(scene.continuity, owner), "snapshot Scene belongs to another world");
     } else
       for (const key of ["seed", "villageSeed"])
         if (Object.hasOwn(row.data, key))
@@ -203,28 +185,28 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
       proposed.map((write) => ({ id: (write.after ?? write.before)!.id, after: write.after })),
     );
     await readActiveSceneOwner(view);
-    await validateCapturedSources(
-      documents,
-      writes.flatMap((write) => (write.before ? [write.before] : [])),
-    );
-    await validateCapturedSources(
-      view,
-      writes.flatMap((write) => (write.after ? [write.after] : [])),
-    );
-    await validateWorldWishHistory(
-      documents,
-      writes
-        .map((write) => write.before)
-        .filter((row) => row?.kind === "village")
-        .map((row) => row!.data),
-    );
-    await validateWorldWishHistory(
-      view,
-      writes
-        .map((write) => write.after)
-        .filter((row) => row?.kind === "village")
-        .map((row) => row!.data),
-    );
+    for (const [source, rows] of [
+      [documents, writes.flatMap((write) => (write.before ? [write.before] : []))],
+      [view, writes.flatMap((write) => (write.after ? [write.after] : []))],
+    ] as const)
+      for (const row of rows)
+        if (row.kind === "village") {
+          memoryObject(row.data);
+          memoryRequire(
+            row.data.version === 20 && typeof row.data.seed === "string" && typeof row.data.setupAt === "string",
+            "unsupported Village snapshot format",
+          );
+          const world = row.data as VillageState;
+          const retry = readSceneRetryRecord(world);
+          const payloads = createMemoryPayloadStore(source as CapabilityDocumentStore);
+          for (const head of [readMemoryHead(row.data.memoryHead), retry?.before, retry?.after])
+            if (head) memoryRequire(await payloads.read(head, world), "snapshot continuity is missing");
+          if (retry)
+            await createOperationEvidence(source as CapabilityDocumentStore).inspect(retry.request, {
+              id: retry.sceneId,
+              villageSeed: world.seed,
+            });
+        }
     await validateSceneHistory(
       documents,
       writes.filter((write) => write.before?.kind === "venue-visit").map((write) => write.before!.data),
@@ -297,7 +279,7 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
         typeof raw.id === "string" &&
         typeof raw.seed === "string" &&
         typeof raw.setupAt === "string" &&
-        ["manual", "automatic"].includes(raw.mode) &&
+        ["manual", "automatic", "scheduled"].includes(raw.mode) &&
         typeof raw.token === "string",
       "invalid checkpoint metadata",
     );
@@ -336,6 +318,14 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
     );
     return { row, value: structuredClone(value) as Retention };
   }
+  async function retireReferences(retired: Doc[]) {
+    const { row, value } = await retention();
+    if (!row) return;
+    const ids = new Set(retired.map((doc) => doc.id));
+    value.undoIds = value.undoIds.filter((id) => !ids.has(repairStorageId(REPAIR_HISTORY_KIND, id)));
+    value.automaticIds = value.automaticIds.filter((id) => !ids.has(repairStorageId(REPAIR_CHECKPOINT_KIND, id)));
+    await replace(row, value);
+  }
   function summary(value: CheckpointData): RepairCheckpoint {
     return {
       id: value.id,
@@ -344,6 +334,7 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
       records: value.records,
       token: value.token,
       mode: value.mode,
+      ...(value.villageAt ? { villageAt: value.villageAt } : {}),
     };
   }
   async function checkpoint(
@@ -353,8 +344,10 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
     title: string,
     token: string,
     mode: CheckpointData["mode"],
+    capturedAt = new Date().toISOString(),
   ): Promise<RepairCheckpoint> {
     rows = worldSources(rows, world, true);
+    await validateResponseWrites(rows.map((row) => ({ before: row, after: null })));
     const value: CheckpointData = {
       version: 2,
       seed: world.seed,
@@ -363,7 +356,8 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
       title,
       token,
       mode,
-      at: new Date().toISOString(),
+      at: capturedAt,
+      villageAt: new Date(Date.parse(capturedAt) + (world.clock?.advanceMs ?? 0)).toISOString(),
       records: rows.length,
       snapshots: await snapshots.capture(rows),
     };
@@ -525,6 +519,7 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
     deleteCheckpoint,
     readHistory,
     saveHistory,
+    retireReferences,
     encodeHistory,
     decodeHistory,
     restoreCheckpoint,
@@ -536,3 +531,5 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
     worldSources,
   };
 }
+import { readSceneRetryRecord } from "../../adapters/storage/scene-retry-record.js";
+import { createOperationEvidence } from "../../adapters/storage/operation-evidence.js";

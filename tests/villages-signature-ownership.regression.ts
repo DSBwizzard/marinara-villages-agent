@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import {
   coerceVillageState,
@@ -34,10 +33,11 @@ function documents(name: string) {
     seed: "identical-seed",
     name,
     foundedAt: stamp,
-    wishSystemVersion: 3,
     villagers: [
       {
+        letterFontId: "caveat",
         characterId: "same",
+        incarnation: "same:original",
         addedAt: stamp,
         cardSnapshot: {
           id: "same",
@@ -51,8 +51,15 @@ function documents(name: string) {
     ],
   });
   const rows = new Map<string, any>([
-    ["villages-village", { id: "villages-village", data: state, revision: 1 }],
-    ["villages-connections", { id: "villages-connections", data: { imageConnectionId: "mock-image" }, revision: 1 }],
+    ["villages-village", { id: "villages-village", packageId: "villages", kind: "village", data: state, revision: 1 }],
+    [
+      "villages-connections",
+      {
+        id: "villages-connections",
+        data: { imageConnectionId: "mock-image", systemConnectionId: "mock-system" },
+        revision: 1,
+      },
+    ],
   ]);
   const api = {
     async getById(_pkg: string, id: string) {
@@ -83,11 +90,23 @@ for (let y = 6; y < 10; y++) for (let x = 4; x < 20; x++) pixels.data.set([0, 0,
 const bytes = PNG.sync.write(pixels),
   image = "data:image/png;base64," + bytes.toString("base64");
 const action = { actionId: "signature-owner-action", expectedAttempt: 0 };
+const habit = {
+  habit: "Writes the name plainly.",
+  evidence: ["Quiet."],
+  visibleText: ["same"],
+  drawingBrief: "A small, plain name written in black pen on white.",
+};
 function fixture(name: string) {
   const store = documents(name),
     events: string[] = [],
     gate = deferred(),
     entered = deferred();
+  const controls = {
+    pauseDispatch: false,
+    imagesAvailable: true,
+    failImage: false,
+    epoch: name === "A" ? 1 : 2,
+  };
   let pauseRead = false,
     pauseProvider = false,
     requests = 0,
@@ -96,7 +115,7 @@ function fixture(name: string) {
     owner: "same-process-owner",
     tasks: createResidentSignatureTasks(),
     villagesDocuments: () => store.api,
-    villagesRuntimeEpoch: () => (name === "A" ? 1 : 2),
+    villagesRuntimeEpoch: () => controls.epoch,
     async readVillageAuthority() {
       events.push("authority:" + name);
       if (pauseRead) {
@@ -117,11 +136,18 @@ function fixture(name: string) {
     },
     async resolveVillageImageConnectionId() {
       events.push("connection:" + name);
+      if (!controls.imagesAvailable) throw new Error("Images disabled");
       return name;
     },
     async generateVillageImage(input) {
+      if (controls.pauseDispatch) {
+        entered.resolve();
+        await gate.promise;
+      }
+      await input.beforeDispatch?.();
       events.push("generate:" + name);
       requests++;
+      if (controls.failImage) throw new Error("Image provider unavailable");
       assert.equal(input.connectionId, name);
       const claim = [...store.rows.values()].find((row) => row.kind === "resident-signature");
       assert.equal(claim.data.status, "running", "claim is persisted before any paid request");
@@ -151,6 +177,7 @@ function fixture(name: string) {
     events,
     gate,
     entered,
+    controls,
     pauseRead() {
       pauseRead = true;
     },
@@ -162,6 +189,88 @@ function fixture(name: string) {
     },
   };
 }
+
+// The only paid dispatch is fenced by the original admission and character evidence.
+const admitted = fixture("admitted");
+admitted.controls.pauseDispatch = true;
+const admittedTask = admitted.service.generateResidentSignature("same", action);
+await admitted.entered.promise;
+const admittedDuplicate = admitted.service.generateResidentSignature("same", action);
+await assert.rejects(
+  admitted.service.generateResidentSignature("same", { actionId: "another-request", expectedAttempt: 1 }),
+  /already/,
+);
+admitted.store.rows.get("villages-village").data.villagers[0].cardSnapshot.personality = "Changed before dispatch";
+admitted.gate.resolve();
+assert.equal((await admittedTask).status, "failed");
+await admittedDuplicate;
+assert.equal(admitted.requests, 0, "A card changed before dispatch prevents image spending");
+
+for (const kind of ["world", "removed", "runtime"] as const) {
+  const changed = fixture(kind);
+  changed.controls.pauseDispatch = true;
+  const pending = changed.service.generateResidentSignature("same", action);
+  await changed.entered.promise;
+  if (kind === "world") changed.store.rows.get("villages-village").data.seed = "different-world";
+  if (kind === "removed") changed.store.rows.get("villages-village").data.villagers = [];
+  if (kind === "runtime") changed.controls.epoch++;
+  changed.gate.resolve();
+  if (kind === "removed") await assert.rejects(pending, /no longer/);
+  else assert.equal((await pending).status, kind === "runtime" ? "interrupted" : "local");
+  assert.equal(changed.requests, 0, `${kind} change before dispatch fences image spending`);
+}
+
+for (const kind of ["response", "uploaded"] as const) {
+  const legacy = fixture("legacy-" + kind);
+  await legacy.service.generateResidentSignature("same", action);
+  const claim = [...legacy.store.rows.values()].find((row) => row.kind === "resident-signature");
+  // A previous two-call version retained its selector alongside the purchased image.
+  const selection = { key: "legacy-selector", response: { content: JSON.stringify(habit), finishReason: "stop" } };
+  claim.data.selection = structuredClone(selection);
+  claim.data.prompt = "Legacy two-call drawing prompt";
+  claim.data.status = "failed";
+  if (kind === "response") {
+    claim.data.response = image;
+    delete claim.data.original;
+    delete claim.data.image;
+  }
+  legacy.controls.imagesAvailable = false;
+  assert.equal((await legacy.service.readResidentSignature("same")).recoverable, true);
+  assert.equal(
+    (await legacy.service.generateResidentSignature("same", { actionId: "legacy-free-recovery", expectedAttempt: 1 }))
+      .status,
+    "saved",
+  );
+  assert.equal(legacy.requests, 1, "Legacy paid image recovery makes no provider request");
+  const recovered = [...legacy.store.rows.values()].find((row) => row.kind === "resident-signature");
+  assert.deepEqual(recovered.data.selection, selection, "Recovery preserves old paid selection evidence");
+  assert.equal(recovered.data.prompt, "Legacy two-call drawing prompt");
+}
+
+const habitOnly = fixture("habit-only");
+await habitOnly.service.generateResidentSignature("same", action);
+const habitClaim = [...habitOnly.store.rows.values()].find((row) => row.kind === "resident-signature");
+habitClaim.data.selection = {
+  key: "legacy-selector",
+  response: { content: JSON.stringify(habit), finishReason: "stop" },
+};
+habitClaim.data.status = "failed";
+delete habitClaim.data.original;
+delete habitClaim.data.image;
+assert.equal((await habitOnly.service.readResidentSignature("same")).recoverable, false, "A habit is not a free image");
+assert.equal(
+  (await habitOnly.service.generateResidentSignature("same", { actionId: "single-image-retry", expectedAttempt: 1 }))
+    .status,
+  "saved",
+);
+assert.equal(habitOnly.requests, 2, "An explicit retry of an old habit-only attempt makes one image request");
+
+const disabled = fixture("disabled");
+disabled.controls.imagesAvailable = false;
+assert.equal((await disabled.service.readResidentSignature("same")).available, false);
+await assert.rejects(disabled.service.generateResidentSignature("same", action), /Images disabled/);
+assert.equal(disabled.requests, 0);
+assert.ok(![...disabled.store.rows.values()].some((row) => row.kind === "resident-signature"));
 
 // A delayed request cannot admit, join or return a signature from a different world,
 // even when seed, resident and addedAt (therefore document ID) are identical.
@@ -196,26 +305,28 @@ const paused = fixture("paused-A"),
   fresh = fixture("fresh-B");
 const releaseA = ownerA.run(() => configureResidentSignatures(paused.service));
 const releaseB = ownerB.run(() => configureResidentSignatures(fresh.service));
-const clearA = installDefaultActivation(ownerA, () => {});
-paused.pauseRead();
-const delayed = generateResidentSignature("same", action);
+
+ownerA.run(() => paused.pauseRead());
+const delayed = ownerA.run(() => generateResidentSignature("same", action));
 await paused.entered.promise;
-const clearB = installDefaultActivation(ownerB, () => {});
+
 paused.gate.resolve();
 assert.equal((await delayed).saved?.name, "paused-A");
-assert(paused.events.every((event) => event.endsWith("paused-A")));
+ownerB.run(() => assert(paused.events.every((event) => event.endsWith("paused-A"))));
 assert.deepEqual(fresh.events, []);
-ownerA.run(releaseA);
-clearA();
+ownerB.run(() => ownerA.run(releaseA));
+
 ownerA.dispose();
-assert.equal((await readResidentSignature("same")).status, "local");
+await ownerB.run(async () => assert.equal((await readResidentSignature("same")).status, "local"));
 const missing = createActivationScope();
-await assert.rejects(
-  missing.run(() => generateResidentSignature("same", action)),
-  /not configured/,
+await ownerB.run(() =>
+  assert.rejects(
+    missing.run(() => generateResidentSignature("same", action)),
+    /not configured/,
+  ),
 );
-ownerB.run(releaseB);
-clearB();
+ownerB.run(() => ownerB.run(releaseB));
+
 ownerB.dispose();
 await assert.rejects(
   ownerB.run(() => readResidentSignature("same")),
@@ -247,6 +358,11 @@ try {
       two = createActivationScope();
     const host = (api: object) =>
       ({
+        languageModels: {
+          resolveForRequest: async () => {
+            throw new Error("Signatures must not resolve System");
+          },
+        },
         persistence: { documents: villageFixtureDocuments(api) },
         resources: { listCharacters: async () => [] },
         logger: { debug() {}, info() {}, warn() {}, error() {}, debugOverride() {} },
@@ -265,7 +381,7 @@ try {
       if (path === "/api/connections") return Response.json([{ id: "mock-image", provider: "image_generation" }]);
       if (path === "/api/characters/avatar-generation") {
         requests++;
-        assert.equal(scopedActivation(), one);
+        assert.equal(activationScope(), one);
         assert(
           [...store.rows.values()].some((row) => row.kind === "resident-signature" && row.data.status === "running"),
         );
@@ -276,7 +392,7 @@ try {
       if (path === "/api/image-metadata/inspect") return Response.json({ width: 24, height: 16 });
       if (path === "/api/global-gallery/folders") return Response.json([{ id: "villages", name: "Villages" }]);
       if (path === "/api/global-gallery/upload" && init?.method === "POST") {
-        uploadOwners.push(scopedActivation());
+        uploadOwners.push(activationScope());
         return Response.json({
           id: `art-${uploadOwners.length}`,
           url: `/api/global-gallery/art-${uploadOwners.length}/file`,

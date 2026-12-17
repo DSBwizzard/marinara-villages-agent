@@ -1,9 +1,10 @@
 export type SpeechDelivery = "ordinary" | "whisper" | "shout";
 export type SpeechPresentation = "main" | "aside";
+export const MAX_SCENE_ASIDES = 2;
 
 type SpeechLine = { kind?: string; delivery?: SpeechDelivery; presentation?: SpeechPresentation };
 
-/** Old saved lines retain their original bubble and whisper behavior. */
+/** Explicit delivery and canonical whisper lines share the same presentation. */
 export function speechDelivery(line: SpeechLine): SpeechDelivery {
   return line.delivery ?? (line.kind === "whisper" ? "whisper" : "ordinary");
 }
@@ -13,8 +14,10 @@ export function isSceneAside(line: SpeechLine): boolean {
 }
 
 /** Main text and its chatter are one playback moment, including orphaned anchors. */
-export function groupSceneMoments<T extends SpeechLine & { id?: string; asideFor?: string }>(lines: readonly T[]) {
-  const main = lines.filter((line) => !isSceneAside(line));
+export function groupSceneMoments<T extends SpeechLine & { id?: string; asideFor?: string; readingBeat?: string }>(
+  lines: readonly T[],
+) {
+  const main = lines.filter((line) => line.readingBeat || !isSceneAside(line));
   if (!main.length && lines.length) main.push(lines[0]);
   const moments = main.map((line) => ({ line, asides: [] as T[] }));
   const byLine = new Map(moments.map((moment) => [moment.line, moment]));

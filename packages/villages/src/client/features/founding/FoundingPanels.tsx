@@ -1,5 +1,7 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { FoundingHelp } from "./FoundingField.js";
 import { FoundingDialog } from "./FoundingDialog.js";
+import { FoundingPagination } from "./FoundingPagination.js";
 import type {
   CatalogEntry,
   PersonaEntry,
@@ -11,64 +13,60 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import type { Portrait, PortraitMap, SetupVenueDraft } from "../../shared/types.js";
 import { AvatarFace, readAvatarCrop } from "../residents/ResidentPanels.js";
 import { startingZone } from "./founding-template.js";
-import { useId, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 /**
  * The founding wizard, in order. One list so the step strip and the screens it
  * labels cannot drift apart.
  */
-export { SETUP_STEPS } from "./founding-steps.js";
 
 export const SETUP_MIN_VILLAGER_COUNT = 1;
 
 export const SETUP_MAX_VILLAGER_COUNT = 3;
 
-export function newSetupVenue(
-  id: string,
-  venueClass: "residence" | "community" | "workplace" | "other",
-  x: number,
-  y: number,
-  playerHome = false,
-  index = 1,
-): SetupVenueDraft {
-  const name =
-    venueClass === "community"
-      ? "Meeting place"
-      : venueClass !== "residence"
-        ? "New Venue"
-        : playerHome
-          ? "Your residence"
-          : `Residence ${index}`;
+export function newSetupVenue(id: string, x: number, y: number, playerHome = false, _index = 1): SetupVenueDraft {
   const venue: SetupVenueDraft = {
     id,
-    name,
-    form:
-      venueClass === "residence" ? "Residence" : venueClass === "community" ? "Community place" : "Existing structure",
-    classes: [venueClass],
+    name: playerHome ? "Your home" : "New Venue",
+    form: "Existing structure",
     layoutVersion: 1,
     spaces: [],
-    residenceCapacity: 1,
-    ...(venueClass === "residence" ? { foundingCapacity: null } : {}),
-    residentIds: [],
 
-    description:
-      venueClass === "residence"
-        ? "A residence in the Village."
-        : venueClass === "community"
-          ? "A place where the community gathers."
-          : "An existing place in the community.",
-    category: venueClass === "community" ? "public-center" : "",
+    residentIds: [],
+    description: "An existing place in the Village.",
+    category: "",
     presentation: { mapId: "", image: null, x, y },
     occupancy: { playerHome, residentCharacterId: null, homeKind: null },
     capabilities: [],
-    state: { revision: 0, updatedAt: "", recent: null },
   };
-  return {
-    ...venue,
-    layout: "common",
-    spaces: [{ ...startingZone(venue, false), ...(venueClass === "residence" ? { access: undefined } : {}) }],
-    privateSpaces: [],
-  };
+  return { ...venue, layout: "common", spaces: [startingZone(venue, false)], privateSpaces: [] };
+}
+
+export const FOUNDING_MAP_FAILED = "Couldn’t generate the map";
+export const FOUNDING_MAP_DETAILS_REQUIRED = "Enter Map details before generating its image.";
+
+export function foundingMapFailure(error: unknown): string {
+  if (typeof error !== "string") return FOUNDING_MAP_FAILED + ".";
+  const engine = error.match(/^The Engine refused \/api\/characters\/avatar-generation \(([45]\d{2})\)(?:\.|: (.*))$/);
+  if (!engine) return FOUNDING_MAP_FAILED + ".";
+  const detail = engine[2] ?? "";
+  const provider = detail.match(/^.{1,80}? failed \(([45]\d{2})\)(?:[^:]*: (.*))?$/);
+  const codeBody = provider?.[2] ?? detail.match(/^OpenRouter returned an error: (.*)$/)?.[1];
+  let code = provider ? `HTTP ${provider[1]}` : `Engine ${engine[1]}`;
+  if (codeBody) {
+    try {
+      const body = JSON.parse(codeBody);
+      const value = body?.error?.code ?? body?.code;
+      if (typeof value === "number" || typeof value === "string") {
+        const token = String(value);
+        if (/^[45]\d{2}$/.test(token)) code = `HTTP ${token}`;
+        else if (/^[a-z][a-z0-9_-]{0,47}$/i.test(token)) code = token;
+      }
+    } catch {
+      // The Engine can return plain text or truncate the provider's JSON.
+    }
+  }
+  return `${FOUNDING_MAP_FAILED} (${code}).`;
 }
 
 export async function requestSetupMapReceipt(path: string, init?: RequestInit): Promise<SetupMapReceipt> {
@@ -201,7 +199,11 @@ export function FoundingPersonaSelector({
         <p role="alert">The saved Persona is no longer in your library. Choose another Persona to continue.</p>
       ) : null}
       {open ? (
-        <FoundingDialog title="Choose Persona" onClose={() => setOpen(false)}>
+        <FoundingDialog
+          title="Choose Persona"
+          className="villages-founding-persona-dialog"
+          onClose={() => setOpen(false)}
+        >
           <input
             autoComplete="off"
             type="search"
@@ -223,12 +225,24 @@ export function FoundingPersonaSelector({
                 action={person.id === draft ? "Selected" : "Select"}
                 onClick={() => {
                   onDraft(person.id);
-                  setOpen(false);
                 }}
               />
             ))}
             {!choices.length ? <p>No Personas match your search.</p> : null}
           </div>
+          <footer>
+            <button type="button" onClick={() => setOpen(false)}>
+              Back
+            </button>
+            <button
+              type="button"
+              className="villages-forging-primary"
+              disabled={disabled || !selected}
+              onClick={() => setOpen(false)}
+            >
+              Confirm
+            </button>
+          </footer>
         </FoundingDialog>
       ) : null}
     </div>
@@ -236,8 +250,7 @@ export function FoundingPersonaSelector({
 }
 
 export function FoundingVillagerPicker({
-  onEditSprites,
-  activeId,
+  appearance,
   catalog,
   portraits,
   selectedIds,
@@ -249,8 +262,7 @@ export function FoundingVillagerPicker({
   selectedIds: string[];
   onChange(ids: string[]): void;
   disabled: boolean;
-  onEditSprites(id: string): void;
-  activeId?: string | null;
+  appearance?(id: string): ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -263,35 +275,31 @@ export function FoundingVillagerPicker({
       },
   );
   const choices = (catalog ?? [])
+    .filter((person) => person.id !== "__professor_mari__")
     .filter((person) =>
       (person.name + " " + person.summary).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
   const toggle = (id: string) => {
     onChange(selectedIds.includes(id) ? selectedIds.filter((value) => value !== id) : [...selectedIds, id]);
-    if (!selectedIds.includes(id)) setOpen(false);
   };
   return (
     <section className={ELEMENT_TAG + "-founding-roster"} aria-label="Founding villagers">
       <div className="villages-people-selected">
         {selected.map((person) => (
-          <div className="villages-selected-villager" key={person.id} data-selected={activeId === person.id}>
-            <button
-              type="button"
-              className="villages-selected-resident"
-              disabled={disabled}
-              aria-label={person.name}
-              aria-pressed={activeId === person.id}
-              onClick={() => onEditSprites(person.id)}
-            >
+          <div className="villages-selected-villager" key={person.id}>
+            <div className="villages-selected-resident">
               <AvatarFace
                 portrait={portraits[person.id]}
                 name={person.name}
                 className={ELEMENT_TAG + "-identity-card-face"}
                 glyph="person"
               />
-              <strong className="villages-selected-name">{person.name}</strong>
-            </button>
+              <span className="villages-selected-labels">
+                <strong className="villages-selected-name">{person.name}</strong>
+                {appearance?.(person.id)}
+              </span>
+            </div>
             <button
               type="button"
               className="villages-remove-resident"
@@ -324,18 +332,18 @@ export function FoundingVillagerPicker({
       {open ? (
         <FoundingDialog
           title="Choose founding villagers"
+          className="villages-founding-roster-dialog"
+          scrollBody
           onClose={() => setOpen(false)}
-          headerContent={
-            <input
-              autoComplete="off"
-              type="search"
-              aria-label="Search character cards by name"
-              placeholder="Search character cards..."
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          }
         >
+          <input
+            autoComplete="off"
+            type="search"
+            aria-label="Search character cards by name"
+            placeholder="Search character cards..."
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
           <div className="villages-people-choices" role="group" aria-label="Choose founding villagers">
             {choices.map((person) => (
               <FoundingIdentityRow
@@ -348,20 +356,14 @@ export function FoundingVillagerPicker({
                 disabled={disabled || (!selectedIds.includes(person.id) && selectedIds.length >= 3)}
                 action={selectedIds.includes(person.id) ? "✓" : "Add"}
                 actionButton
-                onClick={() => {
-                  if (selectedIds.includes(person.id)) toggle(person.id);
-                  else {
-                    setOpen(false);
-                    toggle(person.id);
-                  }
-                }}
+                onClick={() => toggle(person.id)}
               />
             ))}
             {!choices.length ? <p>No character cards match your search.</p> : null}
           </div>
           <footer>
             <button type="button" className="villages-forging-primary" onClick={() => setOpen(false)}>
-              Done
+              Confirm
             </button>
           </footer>
         </FoundingDialog>
@@ -376,19 +378,34 @@ export function VillageLorebookPicker({
   selected,
   onChange,
   disabled,
+  founding,
+  embedded = false,
+  budget,
 }: {
   books: VillageLorebookOption[] | null;
   error: string;
   selected: string[];
   onChange(ids: string[]): void;
   disabled: boolean;
+  founding?: { inline: boolean; onBack(): void };
+  embedded?: boolean;
+  budget?: Parameters<typeof LoreTokenBudgetField>[0];
 }) {
-  const [open, setOpen] = useState(false);
-  const [pending, setPending] = useState<string[]>([]);
-  const [baseSelection, setBaseSelection] = useState<string[]>([]);
-  const active = open ? pending : selected;
+  const inline = founding?.inline ?? false;
+  const [open, setOpen] = useState(!!founding);
+  const [pending, setPending] = useState(selected);
+  const [pendingBudget, setPendingBudget] = useState<number>();
+  const [baseSelection, setBaseSelection] = useState(selected);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    if (inline) requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  };
+  const active = embedded ? selected : open ? pending : selected;
   const stale =
-    open && (baseSelection.length !== selected.length || baseSelection.some((id, index) => id !== selected[index]));
+    !embedded &&
+    open &&
+    (baseSelection.length !== selected.length || baseSelection.some((id, index) => id !== selected[index]));
   const [query, setQuery] = useState("");
   const byId = new Map((books ?? []).map((book) => [book.id, book]));
   const visible = (books ?? []).filter(
@@ -397,151 +414,211 @@ export function VillageLorebookPicker({
   const missing = [...new Set([...selected, ...active])].filter((id) => !byId.has(id));
   const options = [...visible, ...missing.map((id) => ({ id, name: id, enabled: false }))];
   const filtered = options.filter((book) => book.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const shown = filtered.slice(0, 50);
+  const [page, setPage] = useState(0);
+  const pageSize = embedded ? 4 : founding && !inline ? 6 : 12;
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageIndex = Math.min(page, pages - 1);
+  const shown = filtered.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
   const status = error ? (
-    <p role="alert">{error}</p>
+    <ErrorNotice action="founding" message={error} />
   ) : books === null ? (
     <p role="status">Loading lorebooks…</p>
   ) : options.length === 0 ? (
     <p>No lorebooks available.</p>
   ) : null;
+  const choices = (
+    <>
+      <div className="villages-lorebook-search-row">
+        <input
+          autoComplete="off"
+          autoFocus={inline}
+          type="search"
+          className="villages-lorebook-search"
+          value={query}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!founding) close();
+            }
+          }}
+          aria-label="Search Lorebooks"
+          placeholder="Search Lorebooks"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPage(0);
+          }}
+        />
+      </div>
+      {stale ? <p role="alert">Lorebooks changed. Close and reopen this picker.</p> : null}
+      <div className="villages-lorebook-results" role="group" aria-label="Lorebooks">
+        {status}
+        {shown.map((book) => {
+          const checked = active.includes(book.id);
+          const state = missing.includes(book.id)
+            ? books === null
+              ? error
+                ? "Unavailable"
+                : "Checking"
+              : "Missing"
+            : book.enabled
+              ? ""
+              : "Disabled";
+          return (
+            <label
+              key={book.id}
+              className="villages-lorebook-option"
+              data-selected={checked}
+              title={state ? `${book.name} · ${state}` : book.name}
+            >
+              <span className="villages-lorebook-check" data-unavailable={!!state || undefined}>
+                <input
+                  autoComplete="off"
+                  type="checkbox"
+                  aria-label={state ? `${book.name} · ${state}` : book.name}
+                  checked={checked}
+                  disabled={
+                    disabled ||
+                    stale ||
+                    (!book.enabled && !checked && !selected.includes(book.id)) ||
+                    (!checked && active.length >= 24)
+                  }
+                  onChange={() =>
+                    (embedded ? onChange : setPending)(
+                      checked ? active.filter((id) => id !== book.id) : [...active, book.id],
+                    )
+                  }
+                />
+                {state ? (
+                  <span className="villages-lorebook-state" aria-hidden="true" title={state}>
+                    ⊘
+                  </span>
+                ) : null}
+              </span>
+              <span className="villages-lorebook-name">{book.name}</span>
+            </label>
+          );
+        })}
+        {books !== null && options.length > 0 && filtered.length === 0 ? <p>No matches</p> : null}
+      </div>
+    </>
+  );
+  const editor = (
+    <>
+      {choices}
+      {budget ? (
+        <LoreTokenBudgetField {...budget} value={pendingBudget ?? budget.value} onChange={setPendingBudget} />
+      ) : null}
+      <footer className="villages-lorebook-footer">
+        {founding ? null : <span aria-live="polite">{active.length} selected</span>}
+        <FoundingPagination compact page={pageIndex} count={pages} onPage={setPage} label="Lorebooks" />
+        <div className="villages-lorebook-actions">
+          {founding ? (
+            <button type="button" data-reader-direction="back" onClick={founding.onBack}>
+              Back
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="villages-forging-primary"
+            disabled={disabled || stale}
+            onClick={() => {
+              if (disabled || stale) return;
+              if (budget && pendingBudget !== undefined) budget.onChange(pendingBudget);
+              onChange(pending);
+              close();
+            }}
+          >
+            {founding ? "Next" : "Done"}
+          </button>
+        </div>
+      </footer>
+    </>
+  );
+  if (embedded)
+    return (
+      <section className="villages-lorebook-inline villages-lorebook-embedded" aria-label="Village Lorebooks">
+        {choices}
+        {budget ? <LoreTokenBudgetField {...budget} description={false} /> : null}
+        <FoundingPagination compact page={pageIndex} count={pages} onPage={setPage} label="Lorebooks" />
+      </section>
+    );
   return (
     <section
-      className={ELEMENT_TAG + "-field " + ELEMENT_TAG + "-lore-picker villages-lorebook-card"}
+      className={founding ? undefined : ELEMENT_TAG + "-field " + ELEMENT_TAG + "-lore-picker villages-lorebook-card"}
       aria-label="Village Lorebooks"
+      data-picker-open={(!!founding && open) || undefined}
     >
-      <div className="villages-lorebook-header">
-        <div className="villages-lorebook-heading">
-          <h3>Village Lorebooks</h3>
-          <FoundingHelp label="Village Lorebooks">
-            Selected lorebooks enrich your Village with information for places, stories, village life and image
-            generation.
-          </FoundingHelp>
-        </div>
+      <div className="villages-lorebook-header" hidden={!!founding && open}>
+        {founding ? null : (
+          <>
+            <div className="villages-lorebook-heading">
+              <h3>Village Lorebooks</h3>
+              <FoundingHelp label="Village Lorebooks">
+                Selected lorebooks enrich your Village with information for places, stories, village life and image
+                generation.
+              </FoundingHelp>
+            </div>
+          </>
+        )}
         <button
           type="button"
-          className="villages-lorebook-action"
-          aria-label="Choose Village Lorebooks"
+          ref={trigger}
+          className={founding ? "villages-forging-primary" : "villages-lorebook-action"}
+          data-reader-direction={founding ? "next" : undefined}
+          aria-label={founding ? undefined : "Choose Village Lorebooks"}
           disabled={disabled}
           onClick={() => {
             setQuery("");
+            setPage(0);
+            setPendingBudget(undefined);
             setPending([...selected]);
             setBaseSelection([...selected]);
             setOpen(true);
           }}
         >
-          Choose...
+          {founding ? "Next" : "Choose..."}
         </button>
       </div>
-      <div className={ELEMENT_TAG + "-lore-selected"} aria-live="polite">
-        {selected.length ? (
-          selected.map((id) => (
-            <span className={ELEMENT_TAG + "-lore-chip"} key={id}>
-              <span>
-                {byId.get(id)?.name ?? id}
-                {books === null
-                  ? " (checking)"
-                  : !byId.has(id)
-                    ? " (missing)"
-                    : !byId.get(id)?.enabled
-                      ? " (disabled)"
-                      : ""}
+      {founding ? null : (
+        <div className={ELEMENT_TAG + "-lore-selected"} aria-live="polite">
+          {selected.length ? (
+            selected.map((id) => (
+              <span className={ELEMENT_TAG + "-lore-chip"} key={id}>
+                <span>
+                  {byId.get(id)?.name ?? id}
+                  {books === null
+                    ? " (checking)"
+                    : !byId.has(id)
+                      ? " (missing)"
+                      : !byId.get(id)?.enabled
+                        ? " (disabled)"
+                        : ""}
+                </span>
+                <button
+                  type="button"
+                  aria-label={"Remove " + (byId.get(id)?.name ?? id)}
+                  disabled={disabled}
+                  onClick={() => onChange(selected.filter((choice) => choice !== id))}
+                >
+                  ×
+                </button>
               </span>
-              <button
-                type="button"
-                aria-label={"Remove " + (byId.get(id)?.name ?? id)}
-                disabled={disabled}
-                onClick={() => onChange(selected.filter((choice) => choice !== id))}
-              >
-                ×
-              </button>
-            </span>
-          ))
-        ) : (
-          <span className={ELEMENT_TAG + "-hint"}>None selected</span>
-        )}
-      </div>
-      {!open ? status : null}
+            ))
+          ) : (
+            <span className={ELEMENT_TAG + "-hint"}>None selected</span>
+          )}
+        </div>
+      )}
+      {!open && !founding ? status : null}
       {open ? (
-        <FoundingDialog title="Choose Lorebooks" scrollBody onClose={() => setOpen(false)}>
-          <input
-            autoComplete="off"
-            type="search"
-            className="villages-lorebook-search"
-            value={query}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                setOpen(false);
-              }
-            }}
-            aria-label="Search Lorebooks"
-            placeholder="Search Lorebooks"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {status}
-          {stale ? <p role="alert">Lorebooks changed. Close and reopen this picker.</p> : null}
-          <div className="villages-lorebook-results" role="group" aria-label="Lorebooks">
-            {shown.map((book) => {
-              const checked = active.includes(book.id);
-              const state = missing.includes(book.id)
-                ? books === null
-                  ? error
-                    ? "Unavailable"
-                    : "Checking"
-                  : "Missing"
-                : book.enabled
-                  ? ""
-                  : "Disabled";
-              return (
-                <label key={book.id} className="villages-lorebook-option" data-selected={checked}>
-                  <input
-                    autoComplete="off"
-                    type="checkbox"
-                    checked={checked}
-                    disabled={
-                      disabled ||
-                      stale ||
-                      (!book.enabled && !checked && !selected.includes(book.id)) ||
-                      (!checked && active.length >= 24)
-                    }
-                    onChange={() =>
-                      setPending((current) =>
-                        checked ? current.filter((id) => id !== book.id) : [...current, book.id],
-                      )
-                    }
-                  />
-                  <span>
-                    {book.name}
-                    {state ? <small>{state}</small> : null}
-                  </span>
-                </label>
-              );
-            })}
-            {books !== null && options.length > 0 && filtered.length === 0 ? <p>No matches</p> : null}
-            {filtered.length > shown.length ? (
-              <p>
-                {shown.length} of {filtered.length} matches
-              </p>
-            ) : null}
-          </div>
-          <footer className="villages-lorebook-footer">
-            <span aria-live="polite">{active.length} / 24</span>
-            <button
-              type="button"
-              className="villages-forging-primary"
-              disabled={disabled || stale}
-              onClick={() => {
-                if (disabled || stale) return;
-                onChange(pending);
-                setOpen(false);
-              }}
-            >
-              Done
-            </button>
-          </footer>
-        </FoundingDialog>
+        inline ? (
+          <div className="villages-lorebook-inline">{editor}</div>
+        ) : (
+          <FoundingDialog title="Choose Lorebooks" className="villages-lorebook-dialog" onClose={close}>
+            {editor}
+          </FoundingDialog>
+        )
       ) : null}
     </section>
   );
@@ -553,44 +630,48 @@ export function LoreTokenBudgetField({
   min = 0,
   max = 3200,
   disabled = false,
+  description = true,
 }: {
   value: number;
   onChange(value: number): void;
   min?: number;
   max?: number;
   disabled?: boolean;
+  description?: boolean;
 }) {
   const id = useId();
   const [empty, setEmpty] = useState(false);
   const invalid = !Number.isInteger(value) || value < min || value > max;
   return (
     <div className="villages-lorebook-budget">
-      <div className="villages-lorebook-budget-heading">
-        <label htmlFor={id}>Lorebook Token Budget</label>
-        <FoundingHelp label="Lorebook Token Budget">
-          Estimated token allowance per prompt. Constant entries need no keyword match but still need space. Current and
-          recent shared dialogue matches take priority. Primary keys, secondary conditions, case, whole-word matching
-          and entry order are supported. Regex keys are unsupported.
-        </FoundingHelp>
+      <label htmlFor={id}>Lorebook Token Budget</label>
+      <div className="villages-lorebook-budget-value">
+        <input
+          id={id}
+          aria-label="Lorebook Token Budget"
+          aria-describedby={description ? `${id}-description` : undefined}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="off"
+          placeholder="1600"
+          value={empty && value === 0 ? "" : String(value)}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          onChange={(event) => {
+            const raw = event.target.value.trim();
+            if (!/^\d*$/.test(raw)) return;
+            setEmpty(raw === "");
+            onChange(raw === "" ? 0 : Number(raw));
+          }}
+        />
+        <span>tokens</span>
       </div>
-      <input
-        id={id}
-        aria-label="Lorebook Token Budget"
-        type="text"
-        inputMode="numeric"
-        pattern="[0-9]*"
-        autoComplete="off"
-        placeholder="1600"
-        value={empty && value === 0 ? "" : String(value)}
-        disabled={disabled}
-        aria-invalid={invalid || undefined}
-        onChange={(event) => {
-          const raw = event.target.value.trim();
-          if (!/^\d*$/.test(raw)) return;
-          setEmpty(raw === "");
-          onChange(raw === "" ? 0 : Number(raw));
-        }}
-      />
+      {description ? (
+        <p id={`${id}-description`}>
+          Lore tokens per play request. Founding and arrivals use up to 3,200 for starting history before asking.
+        </p>
+      ) : null}
     </div>
   );
 }

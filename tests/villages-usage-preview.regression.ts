@@ -1,14 +1,22 @@
+import { randomUUID } from "node:crypto";
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import {
+  nativeBackgroundJob,
+  backgroundResponseClaim,
+  prepareBackgroundResponse,
+} from "../packages/villages/src/server/adapters/storage/background-responses.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { withSettingsOwners, settingsJobId } from "./fixtures/villages-settings-owner.fixture.js";
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
-import { fixtureWish } from "./helpers/social-wishes-fixture.js";
-import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
-import { resetNativeScheduleCache } from "../packages/villages/src/server/adapters/engine/native-schedules.js";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { proposeRemap, remapBlocks } from "../packages/villages/src/server/domain/rules/native-remap.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import { proposeCompactFounding } from "../packages/villages/src/server/features/founding/founding-compact.js";
 import { readUsageMeter, saveUsageRate } from "../packages/villages/src/server/features/settings/usage-meter.js";
@@ -48,6 +56,9 @@ const model: any = {
           venue: 0,
           status: "idle",
           flexible: true,
+          essential: false,
+          duration: 90,
+          parts: [0, 1, 2, 3],
         })),
         days: Array.from({ length: 7 }, () => [0, 1, 2, 3, 4, 5, 0, 1]),
         rhythm: [],
@@ -57,44 +68,47 @@ const model: any = {
     };
   },
 };
-const release = configureVillagesRuntime({
-  isDebugAgentsEnabled: () => false,
-  logger: { debugOverride() {}, warn() {}, error() {}, info() {}, debug() {} },
-  getAgentConfig: async () => ({ connectionId: "paid", settings: { imageConnectionId: "picture" } }),
-  persistence: {
-    documents: villageFixtureDocuments({
-      async getById(_p: string, id: string) {
-        return structuredClone(records.get(id) ?? null);
+const owner = createActivationScope();
+const release = owner.run(() =>
+  configureVillagesRuntime({
+    isDebugAgentsEnabled: () => false,
+    logger: { debugOverride() {}, warn() {}, error() {}, info() {}, debug() {} },
+    getAgentConfig: async () => ({ connectionId: "paid", settings: { imageConnectionId: "picture" } }),
+    persistence: {
+      documents: {
+        async getById(_p: string, id: string) {
+          return structuredClone(records.get(id) ?? null);
+        },
+        async list(_p: string, kind: string) {
+          return structuredClone([...records.values()].filter((r) => r.kind === kind));
+        },
+        async create(value: any) {
+          writes++;
+          const r = { ...structuredClone(value), revision: 1 };
+          records.set(value.id, r);
+          return r;
+        },
+        async update(value: any) {
+          writes++;
+          const r = { ...structuredClone(value), revision: (records.get(value.id)?.revision ?? 0) + 1 };
+          records.set(value.id, r);
+          return r;
+        },
       },
-      async list(_p: string, kind: string) {
-        return structuredClone([...records.values()].filter((r) => r.kind === kind));
-      },
-      async create(value: any) {
-        writes++;
-        const r = { ...structuredClone(value), revision: 1 };
-        records.set(value.id, r);
-        return r;
-      },
-      async update(value: any) {
-        writes++;
-        const r = { ...structuredClone(value), revision: (records.get(value.id)?.revision ?? 0) + 1 };
-        records.set(value.id, r);
-        return r;
-      },
-    }),
-  },
-  resources: {
-    async listCharacters() {
-      if (failCards) throw Error("Unreadable");
-      return [{ id: "a", data: { extensions: { conversationSchedule: schedule } } }];
     },
-  },
-  languageModels: {
-    async resolveForRequest() {
-      return model;
+    resources: {
+      async listCharacters() {
+        if (failCards) throw Error("Unreadable");
+        return [{ id: "a", data: { extensions: { conversationSchedule: schedule } } }];
+      },
     },
-  },
-} as any);
+    languageModels: {
+      async resolveForRequest() {
+        return model;
+      },
+    },
+  } as any),
+);
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () =>
   new Response(
@@ -106,21 +120,22 @@ globalThis.fetch = async () =>
 const state = coerceVillageState({
   ...defaultVillageState(),
 
-  wishSystemVersion: 3,
   seed: "seed",
   setting: "Village",
   venues: [
     venueFixture({
+      spaces: [{ id: "community", description: "A place in the community.", image: null }],
       residentIds: [null].filter((id) => typeof id === "string" && !!id),
       id: "park",
       name: "Park",
-      classes: ["community"],
       form: "Park",
     }),
   ],
   villagers: [
     {
+      letterFontId: "caveat",
       characterId: "a",
+      incarnation: "one",
       addedAt: "2026-09-01",
       cardSnapshot: {
         id: "a",
@@ -129,15 +144,33 @@ const state = coerceVillageState({
         name: "A",
         capturedAt: "2026-09-01T00:00:00.000Z",
       },
-      agenda: { generatedAt: "2026-09-01", routineSummary: "Routine", day: [], week: {} },
+      agenda: agendaFixture({ generatedAt: "2026-09-01", routineSummary: "Routine", day: [], week: {} }),
     },
   ],
 });
-const storeState = () =>
-  records.set("villages-village", { id: "villages-village", data: structuredClone(state), revision: 1 });
+const storeState = async () => {
+  const documents = {
+    getById: async (_pkg: string, id: string) => structuredClone(records.get(id) ?? null),
+    create: async (input: any) => {
+      const row = { ...structuredClone(input), revision: 1 };
+      records.set(input.id, row);
+      return structuredClone(row);
+    },
+    update: async (input: any) => {
+      const before = records.get(input.id);
+      if (!before || before.revision !== input.expectedRevision) return null;
+      const row = { ...before, ...structuredClone(input), revision: before.revision + 1 };
+      records.set(input.id, row);
+      return structuredClone(row);
+    },
+  };
+  await createVillageRepository(() => documents as any).mutateAuthority((current) => Object.assign(current, state), {
+    memories: true,
+  });
+};
 async function main() {
   try {
-    storeState();
+    await storeState();
     const plan = await previewVillageBurst({ action: "agenda", characterId: "a" });
     assert.equal(plan.requests, 1, "one owned routine request, no translation");
     assert.equal(plan.residents[0]?.requests, 1);
@@ -147,78 +180,70 @@ async function main() {
     assert.equal(calls, 0);
     assert.equal(writes, 0, "previews do not reconcile or write village state");
     const context = {
+      continuity: continuityPreparationContext(state, "a", "2026-09-01T00:00:00.000Z"),
       card: { id: "a", name: "A", summary: "", personality: "", description: "", tags: [] },
       village: "V",
       setting: "Village",
       lore: [],
       home: "",
-      venues: [],
-      activeWishes: [],
+      venues: state.venues,
       wishes: [],
       schedule: null,
-      allowInitialWish: false,
     };
     await proposeCompactFounding(context, async () => {});
-    await assert.rejects(proposeRemap({} as any), /retired/);
     assert.equal(calls, plan.requests, "forecast matches actual mocked generator dispatches");
-    const signature = "unused-retired-translation";
-    state.villagers[0].remap = {
-      signature,
-      moves: remapBlocks(schedule).map((block) => ({
-        day: block.day,
-        time: block.time,
-        here: "Studying",
-        venueId: "",
-      })),
-      attempts: 1,
-      generatedAt: new Date().toISOString(),
-      weekStart: schedule.weekStart,
-      routine: "",
-    } as any;
-    storeState();
-    assert.equal(
-      (await previewVillageBurst({ action: "agenda", characterId: "a" })).requests,
-      1,
-      "retired translation data cannot add follow-on requests",
-    );
     assert.equal((await previewVillageBurst({ action: "change", settings: { setting: state.setting } })).requests, 0);
     assert.equal(
       (await previewVillageBurst({ action: "change", settings: { setting: "A different world" } })).requests,
       0,
     );
-    state.villagers[0].wishes = [fixtureWish({ wish: "Talk about pottery" })];
-    state.villagers[0].remap!.signature = "unused-retired-translation-with-wish";
-    storeState();
+    retainNativeFact(
+      state,
+      { id: "wish", kind: "initialization", targetId: "a", revision: 1, text: "Talk about pottery", witnesses: ["a"] },
+      "2026-09-01T00:00:00.000Z",
+      { class: "desire", owner: continuityActor(state, "a")!, about: ["a"] },
+    );
+    await storeState();
     assert.equal(
       (await previewVillageBurst({ action: "agenda", characterId: "a" })).requests,
       1,
-      "existing wishes cannot revive retired translation requests",
+      "Existing Wishes add no requests to Agenda regeneration",
     );
     const unchanged = structuredClone(records.get("villages-village"));
     await readUsageMeter(true);
     assert.deepEqual(records.get("villages-village"), unchanged, "meter reads cannot reconcile the village");
     const jobSlot = "villages-background-" + backgroundRevision(["agenda", "a"]);
+    const savedJob: any = {
+      id: "fixture-job",
+      seed: state.seed,
+      instanceId: randomUUID(),
+      attempt: 1,
+      kind: "agenda",
+      subjectId: "a",
+      status: "failed",
+      steps: Array.from({ length: 3 }, (_, index) => ({
+        fingerprint: "saved:" + index,
+        status: "completed",
+        response: { content: "{}", finishReason: "stop" },
+      })),
+      input: {},
+    };
+    for (const [index, step] of savedJob.steps.entries()) {
+      step.responseClaim = backgroundResponseClaim(savedJob, index);
+      const body = prepareBackgroundResponse(savedJob, index, step.response);
+      records.set(body.ref.id, {
+        id: body.ref.id,
+        kind: "generation-response",
+        packageId: "villages",
+        revision: 1,
+        data: body.data,
+      });
+      step.responseRef = body.ref;
+    }
     records.set(jobSlot, {
       id: jobSlot,
       kind: "background-work",
-      data: {
-        seed: state.seed,
-        id: "fixture-job",
-        attempt: 1,
-        kind: "agenda",
-        subjectId: "a",
-        status: "failed",
-        finite: true,
-        steps: Array.from({ length: 3 }, (_, index) => ({
-          fingerprint: "saved:" + index,
-          status: "completed",
-          response: { content: "{}", finishReason: "stop" },
-        })),
-        settings: {},
-        input: {},
-        failedStep: null,
-        completedCount: 0,
-      },
+      data: nativeBackgroundJob(savedJob),
     });
     assert.equal(
       (await previewVillageBurst({ action: "agenda", characterId: "a" })).requests,
@@ -244,11 +269,9 @@ async function main() {
     assert.equal(unknown.unknownCosts, 2);
     assert.equal(unknown.dollars, null);
     failCards = true;
-    resetNativeScheduleCache();
-    assert.equal(
-      (await previewVillageBurst({ action: "translation", characterId: "a" })).requests,
-      0,
-      "retired translation stays zero even when cards are unreadable",
+    await assert.rejects(
+      previewVillageBurst({ action: "translation", characterId: "a" }),
+      /supported generation preview/,
     );
     assert.equal(
       (await previewVillageBurst({ action: "retry", jobId: jobSlot })).requests,
@@ -261,7 +284,6 @@ async function main() {
   } finally {
     release();
     globalThis.fetch = originalFetch;
-    resetNativeScheduleCache();
   }
   for (const [op, id, at] of [
     ["get", "villages-village", 1],
@@ -271,12 +293,11 @@ async function main() {
     ["get", "villages-connections", 2],
     ["get", "villages-ai-usage", 1],
   ] as const) {
-    await withSettingsOwners(async (a, b, selectB) => {
+    await withSettingsOwners(async (a, b) => {
       const paused = a.pause(op, id, at);
-      const pending = previewVillageBurst({ action: "images", count: 1 });
+      const pending = a.owner.run(() => previewVillageBurst({ action: "images", count: 1 }));
       await paused.wait(pending);
-      selectB();
-      assert.equal((await previewVillageBurst({ action: "images", count: 2 })).requests, 2);
+      assert.equal((await b.owner.run(() => previewVillageBurst({ action: "images", count: 2 }))).requests, 2);
       const bCalls = b.calls.length;
       paused.resume();
       const result = await pending;
@@ -290,14 +311,13 @@ async function main() {
         a.owner.run(() => previewVillageBurst({ action: "images" })),
         /usage preview is not configured/,
       );
-      assert.equal((await previewVillageBurst({ action: "images", count: 0 })).requests, 0);
+      assert.equal((await b.owner.run(() => previewVillageBurst({ action: "images", count: 0 }))).requests, 0);
     });
   }
-  await withSettingsOwners(async (a, b, selectB) => {
+  await withSettingsOwners(async (a, b) => {
     const paused = a.pause("list", "background-work");
-    const pending = previewVillageBurst({ action: "retry", jobId: settingsJobId });
+    const pending = a.owner.run(() => previewVillageBurst({ action: "retry", jobId: settingsJobId }));
     await paused.wait(pending);
-    selectB();
     paused.resume();
     await pending;
     assert.equal(
@@ -312,17 +332,21 @@ async function main() {
   await withSettingsOwners(async (a) => {
     const failure = new Error("A raw world storage failure");
     a.failNext("get", "villages-village", failure);
-    await assert.rejects(previewVillageBurst({ action: "images" }), (error) => error === failure);
+    await assert.rejects(
+      a.owner.run(() => previewVillageBurst({ action: "images" })),
+      (error) => error === failure,
+    );
     assert.ok(
       a.calls.every((call) => call.op === "get" && ["villages-repair-control", "villages-village"].includes(call.id)),
       "raw read failure precedes model and background lookup; only recovery admission may precede it",
     );
     assert.equal(a.calls.filter((call) => call.id === "villages-village").length, 1);
     a.failNext("resolver", "same-connection", new Error("model unavailable"));
-    const result = await previewVillageBurst({ action: "images", count: 1 });
+    const result = await a.owner.run(() => previewVillageBurst({ action: "images", count: 1 }));
     assert.equal(result.requests, 1, "resolution failure retains counts and unknown prices");
     assert(a.calls.some((call) => call.op === "list"));
     assert.equal(a.writes, 0);
   });
 }
-void main();
+await owner.run(main);
+owner.dispose();

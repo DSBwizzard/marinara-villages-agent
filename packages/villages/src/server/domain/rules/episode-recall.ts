@@ -1,0 +1,681 @@
+import type { ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
+import type { AcceptedEpisode } from "../models/episode-model.js";
+import type { VillageState } from "../models/world.js";
+import { actorContinuityEvidence, continuityHolderKey, continuitySourceUnit } from "./continuity.js";
+import { continuityActor } from "./continuity-actors.js";
+import { episodeUnit } from "../decoding/episode-codec.js";
+import { episodeContextActors, episodeContextRooms } from "./episode-sources.js";
+import {
+  actorEpisodeView,
+  privateListener,
+  recallEpisodeSpeech,
+  recallEpisodeMail,
+  type selectEpisodeHistory,
+} from "./episodes.js";
+import { memoryHash } from "./memory-integrity.js";
+import { sceneQuotedPassage } from "./scene-quoted-passage.js";
+type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
+
+/** Scene and correspondence prompts share exact perception and inherited private-context provenance. */
+export function projectEpisodeRecall(
+  state: VillageState,
+  episode: AcceptedEpisode,
+  view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
+  holders: Actor[],
+  actors: Actor[],
+  contextScopes: Map<string, string>,
+  sourceAlias: () => string,
+) {
+  const part = {
+    sources: {} as Record<string, ContinuityEvidence>,
+    provenance: {} as Record<string, string[]>,
+    episodeIds: [episode.id],
+  };
+  const aliases: { ref: string; holder: string; evidence: ContinuityEvidence }[] = [];
+  // Keep old playback and Repair units intact. The original mixed span cannot certify the clipped words.
+  const clippedSpeech = new Map<string, string>();
+  for (const line of episode.segments) {
+    if (line.role !== "assistant" || line.kind !== "dialogue" || (line.delivery && line.delivery !== "ordinary"))
+      continue;
+    const passage = sceneQuotedPassage(line.content);
+    if (passage)
+      clippedSpeech.set(
+        line.id,
+        passage.parts
+          .filter((part) => part.kind === "speech")
+          .map((part) => part.text)
+          .join(" "),
+      );
+  }
+  for (const holder of holders) {
+    const own = actorEpisodeView(episode, state.continuity, holder, state.episodes);
+    if (!own) continue;
+    const inputs = view.groundedInput.filter((input) => input.for === holder.id);
+    const letters = own.letters.filter((letter) =>
+      view.letters?.some((row) => row.id === letter.id && row.text === letter.text && row.knownBy.includes(holder.id)),
+    );
+    const witnessedLines = own.segments.filter((line) =>
+      view.segments.some(
+        (row) =>
+          row.id === line.id &&
+          (("text" in row && row.text === line.text && row.perceivedBy[holder.id] === line.channel) ||
+            row.projections.some(
+              (projection) =>
+                projection.for === holder.id && projection.text === line.text && projection.channel === line.channel,
+            )),
+      ),
+    );
+    const eligible = episode.grounding.flatMap((source) => {
+      if (clippedSpeech.has(source.unitId)) return [];
+      try {
+        const projected = actorContinuityEvidence(source, holder.id);
+        return inputs.some((row) => row.id === source.id && row.text === projected.excerpt) ||
+          (source.kind === "written" &&
+            letters.some((row) => row.id === source.unitId && row.text === projected.excerpt)) ||
+          witnessedLines.some(
+            (row) =>
+              row.id === source.unitId &&
+              row.text === projected.excerpt &&
+              row.channel === projected.perceptions[0]?.channel,
+          )
+          ? [projected]
+          : [];
+      } catch {
+        return [];
+      }
+    });
+    for (const segment of witnessedLines)
+      if (!clippedSpeech.has(segment.id) && !eligible.some((source) => source.unitId === segment.id)) {
+        const source = recallEpisodeSpeech(episode, segment.id, state.continuity, holder, state.episodes);
+        if (source) eligible.push(source);
+      }
+    for (const letter of letters)
+      if (!eligible.some((source) => source.unitId === letter.id)) {
+        const source = recallEpisodeMail(episode, letter.id, state.continuity, holder, state.episodes);
+        if (source) eligible.push(source);
+      }
+    const key = continuityHolderKey(holder);
+    part.provenance[key] = [
+      ...new Set([
+        ...eligible.map(continuitySourceUnit),
+        ...witnessedLines
+          .filter(
+            (row) =>
+              row.channel !== "sound-only" &&
+              episode.segments.some((line) => line.id === row.id && line.content === row.text),
+          )
+          .map((row) => episodeUnit(episode, row.id)),
+      ]),
+    ];
+    for (const source of eligible) {
+      const ref = sourceAlias();
+      part.sources[ref] = source;
+      aliases.push({ ref, holder: holder.id, evidence: source });
+    }
+  }
+  const segments = view.segments.flatMap((line) => {
+    if (!("gmOnlyText" in line)) return [line];
+    const scopes = [...episode.actors, ...episodeContextActors(episode)].filter(
+      (holder) => episode.holderDependencies?.[continuityHolderKey({ kind: "actor", ...holder })]?.[line.id]?.length,
+    );
+    if (
+      scopes.some((holder) => {
+        const incarnation = contextScopes.get(holder.id) ?? continuityActor(state, holder.id)?.incarnation;
+        return incarnation && incarnation !== holder.incarnation;
+      })
+    ) {
+      const perceived = { ...line };
+      delete perceived.gmOnlyText;
+      return line.projections.length ? [perceived] : [];
+    }
+    for (const holder of scopes) {
+      contextScopes.set(holder.id, holder.incarnation);
+      const key = continuityHolderKey({ kind: "actor", ...holder });
+      (part.provenance[key] ??= []).push(episodeUnit(episode, line.id));
+    }
+    return [line];
+  });
+  const gmUnits = segments.filter((row) => "gmOnlyText" in row).map((row) => episodeUnit(episode, row.id));
+  for (const holder of [...(episode.room ? [episode.room] : []), ...episodeContextRooms(episode)]) {
+    const key = continuityHolderKey(holder),
+      units = [...segments.map((line) => line.id), ...(view.letters ?? []).map((letter) => letter.id)].filter(
+        (unit) => episode.holderDependencies?.[key]?.[unit]?.length,
+      );
+    if (units.length)
+      part.provenance[key] = [
+        ...new Set([...(part.provenance[key] ?? []), ...units.map((unit) => episodeUnit(episode, unit))]),
+      ];
+  }
+  for (const holder of holders.filter((holder) =>
+    actors.some((actor) => continuityHolderKey(actor) === continuityHolderKey(holder)),
+  )) {
+    const key = continuityHolderKey(holder);
+    part.provenance[key] = [...new Set([...(part.provenance[key] ?? []), ...gmUnits])];
+  }
+  const sourceRefs = (holder: string, unit: string, text: string) =>
+    aliases
+      .filter((row) => row.holder === holder && row.evidence.unitId === unit && row.evidence.excerpt === text)
+      .map(({ ref, evidence }) => ({ ref, ...(evidence.act ? { act: evidence.act } : {}) }));
+  const named = new Set([
+    ...segments.map((line) => line.speakerId),
+    ...(view.letters ?? []).flatMap((letter) => [letter.fromId, letter.toId]),
+    ...aliases.flatMap((alias) => (alias.evidence.actorId ? [alias.evidence.actorId] : [])),
+  ]);
+  const formerActors = episode.actors
+    .filter((actor) => named.has(actor.id) && continuityActor(state, actor.id)?.incarnation !== actor.incarnation)
+    .map((actor) => actor.id);
+  const interaction = {
+    ...view,
+    gmPrivateInput: { withheld: true as const },
+    ...(formerActors.length ? { formerActors } : {}),
+    ...(view.letters
+      ? {
+          letters: view.letters.map((letter) => ({
+            ...letter,
+            knownBy: Object.fromEntries(
+              letter.knownBy.map((id) => [id, { source: sourceRefs(id, letter.id, letter.text) }]),
+            ),
+          })),
+        }
+      : {}),
+    groundedInput: view.groundedInput.map((row) => ({
+      ...row,
+      source: aliases
+        .filter((alias) => alias.holder === row.for && alias.evidence.id === row.id)
+        .map((alias) => alias.ref),
+    })),
+    segments: segments.map((row) => ({
+      ...row,
+      ...("text" in row && clippedSpeech.has(row.id) ? { text: clippedSpeech.get(row.id)! } : {}),
+      perceivedBy: Object.fromEntries(
+        Object.entries(row.perceivedBy).map(([id, channel]) => [
+          id,
+          { channel, source: sourceRefs(id, row.id, "text" in row ? row.text : "") },
+        ]),
+      ),
+      projections: row.projections
+        .filter((projection) => projection.channel !== "words" || !clippedSpeech.has(row.id))
+        .map((projection) => ({ ...projection, source: sourceRefs(projection.for, row.id, projection.text) })),
+    })),
+  };
+  return { ...part, interaction };
+}
+
+/** Read-only history. Every retained line keeps its own witnesses and Repair ancestry. */
+export function sharedSceneExchange(
+  state: VillageState,
+  episode: AcceptedEpisode,
+  view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
+  audience: readonly string[],
+  scopes: Map<string, string>,
+  currentRoomNames?: ReadonlyMap<string, string>,
+) {
+  // A later arrival cannot erase public words. A missing projection alone is never proof of arrival:
+  // someone already present may have missed a line or had it corrected in Repair.
+  function publicWords(heard: (id: string) => boolean, index: number) {
+    const present = audience.filter(heard);
+    if (present.length === audience.length) return { present, prefix: "" };
+    if (!currentRoomNames || present.length < 2 || !present.includes("player")) return;
+    const later = audience.filter((id) => !present.includes(id));
+    if (audience.some((id) => id !== "player" && !currentRoomNames.has(id))) return;
+    if (
+      later.some(
+        (id) =>
+          episode.actors.some((a) => a.id === id) &&
+          !episode.commandReceipts.some((r) => r.targetId === id && r.admission && r.admission.segment > index),
+      )
+    )
+      return;
+    const names = (ids: string[]) =>
+      ids
+        .filter((id) => id !== "player")
+        .map((id) => currentRoomNames.get(id))
+        .join(", ");
+    return {
+      present,
+      prefix: "[Heard by player and " + names(present) + " before " + names(later) + " joined] ",
+    };
+  }
+  let splitAudience = false;
+  const inputs = new Map<string, string>();
+  const provenance: Record<string, string[]> = {};
+  const add = (key: string, unit: string) => {
+    (provenance[key] ??= []).push(unit);
+  };
+  const original = [
+    ...episode.actors.map((actor) => ({ kind: "actor" as const, ...actor })),
+    ...episodeContextActors(episode),
+  ];
+  const dependencies = [...original, ...(episode.room ? [episode.room] : []), ...episodeContextRooms(episode)];
+  for (const row of view.groundedInput) {
+    if (inputs.has(row.id) || row.channel !== "words") continue;
+    const proof = episode.grounding.find(
+      (source) => source.id === row.id && source.kind === "speech" && source.actorId === "player",
+    );
+    if (!proof) continue;
+    const words = publicWords(
+      (id) =>
+        view.groundedInput.some(
+          (r) => r.id === row.id && r.for === id && r.channel === "words" && r.text === row.text,
+        ) && proof.perceptions.some((r) => r.actorId === id && r.channel === "words" && r.text === row.text),
+      -1,
+    );
+    if (!words) continue;
+    if (
+      words.prefix &&
+      (privateListener(episode, proof) ||
+        proof.moment?.index !== 0 ||
+        proof.moment.side !== "before" ||
+        !words.present.every((id) => proof.positions?.[id] === episode.room?.zoneId) ||
+        proof.perceptions.some((p) => audience.includes(p.actorId) && !words.present.includes(p.actorId)))
+    )
+      continue;
+    if (words.prefix) splitAudience = true;
+    inputs.set(row.id, (words.prefix ? words.prefix + "Player: " : "") + JSON.stringify(row.text));
+    for (const holder of original.filter((holder) => words.present.includes(holder.id)))
+      add(continuityHolderKey(holder), continuitySourceUnit(proof));
+  }
+  const reply: string[] = [];
+  const heardSpeech = new Set<number>();
+  let heardSound = false;
+  for (const row of view.segments) {
+    const line = episode.segments.find((part) => part.id === row.id);
+    if (
+      !line ||
+      line.narratorOnly ||
+      line.contactHidden ||
+      line.kind === "whisper" ||
+      line.presentation === "aside" ||
+      (line.delivery && line.delivery !== "ordinary") ||
+      (line.targetId &&
+        !(line.viaDoorway && line.targetId === "player" && line.kind === "dialogue") &&
+        !(
+          line.kind === "dialogue" &&
+          audience.every((id) => id === line.speakerId || id === line.targetId) &&
+          episode.commandReceipts.some(
+            (receipt) =>
+              audience.every((id) => receipt.witnesses.includes(id)) &&
+              episode.dependencies["native:" + receipt.id]?.includes(episodeUnit(episode, line.id)),
+          )
+        ))
+    )
+      continue;
+    const channel = line.kind === "dialogue" ? "words" : line.kind === "narration" ? "sight" : undefined;
+    const words =
+      channel === "words" && "text" in row
+        ? publicWords((id) => row.perceivedBy[id] === "words", episode.segments.indexOf(line))
+        : undefined;
+    if (
+      words?.prefix &&
+      (line.targetId ||
+        line.viaDoorway ||
+        line.contactReport ||
+        line.soundOnly ||
+        line.zoneId !== episode.room?.zoneId ||
+        !words.present.includes(line.speakerId) ||
+        line.heardBy.some((id) => audience.includes(id) && !words.present.includes(id)))
+    )
+      continue;
+    const visible =
+      !!words || (channel === "sight" && "text" in row && audience.every((id) => row.perceivedBy[id] === channel));
+    const sound = line.soundOnly?.text;
+    const heard =
+      !!sound &&
+      audience.every((id) =>
+        row.projections.some((r) => r.for === id && r.channel === "sound-only" && r.text === sound),
+      );
+    if (!visible && !heard) continue;
+    if (visible && "text" in row && channel === "words" && sceneQuotedPassage(row.text)) continue;
+    const relevant = dependencies.filter(
+      (holder) =>
+        (holder.kind === "actor" && (words?.present ?? audience).includes(holder.id)) ||
+        !!episode.holderDependencies?.[continuityHolderKey(holder)]?.[line.id]?.length,
+    );
+    if (
+      relevant.some(
+        (holder) =>
+          holder.kind === "actor" &&
+          (scopes.get(holder.id) ?? continuityActor(state, holder.id)?.incarnation ?? holder.incarnation) !==
+            holder.incarnation,
+      )
+    )
+      continue;
+    for (const holder of relevant) {
+      if (holder.kind === "actor") scopes.set(holder.id, holder.incarnation);
+      add(continuityHolderKey(holder), episodeUnit(episode, line.id));
+    }
+    if (visible && "text" in row) {
+      const contribution =
+        line.contributorId &&
+        row.text === line.content &&
+        episode.actors.some(
+          (actor) =>
+            actor.id === line.contributorId && actor.incarnation === continuityActor(state, actor.id)?.incarnation,
+        );
+      // Preserve witnessed wording as speech. A caption on a mixed
+      // contribution is not testimony that every sentence is a fact.
+      const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : row.text;
+      if (words?.prefix) splitAudience = true;
+      if (channel === "words") heardSpeech.add(reply.length);
+      reply.push(
+        (words?.prefix ?? "") +
+          ((channel === "words" || contribution) && line.name ? line.name + ": " + content : content),
+      );
+    } else if (heard) {
+      heardSound = true;
+      reply.push("Sound only: " + sound);
+    }
+  }
+  // Distinguish a spoken cue from a sound actually heard, using only the shared projection.
+  if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
+  return {
+    splitAudience,
+    exchange: {
+      player: [...inputs.values()].join("\n"),
+      reply: reply.join("\n\n"),
+    },
+    provenance,
+  };
+}
+
+/** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
+export function compactSceneExchange(
+  { formerActors, groundedInput, letters, segments }: ReturnType<typeof projectEpisodeRecall>["interaction"],
+  sources: Record<string, ContinuityEvidence>,
+  exchangeNumber: number,
+  transcript: boolean,
+  episode: AcceptedEpisode,
+  currentIncarnation: (id: string) => string | undefined,
+  roomResults: ReadonlySet<string>,
+  compactAudience?: readonly string[],
+  dialogueOnly = false,
+  currentSpeaker?: (caption: string) => string | undefined,
+) {
+  const visible: Record<string, ContinuityEvidence> = {};
+  const citation = (ref: string) => {
+    const source = sources[ref];
+    visible[ref] = source;
+    return source.act ? [ref, source.act] : ref;
+  };
+  const captured = new Map(episode.segments.map((line) => [line.id, line]));
+  const moves = episode.commandReceipts.flatMap((receipt) => {
+    const move = receipt.movement ?? receipt.departure;
+    return move
+      ? [{ ...move, to: receipt.movement?.zoneId, dependencies: episode.dependencies["native:" + receipt.id] ?? [] }]
+      : [];
+  });
+  const byLine = Map.groupBy(moves, (move) => episode.segments[move.segment].id);
+  const former = new Set(formerActors);
+  const speakerLabels = new Map<string, string>();
+  const segmentsWithAudience = segments.map(({ id, perceivedBy, projections, ...segment }) => {
+    // Use only the historical caption the player saw for these words. A private identity or an offstage sound has no caption here.
+    const line = captured.get(id);
+    // Only the surviving player-visible evidence can bring its committed crossing into recall.
+    // The relative positions reveal no private destination, route, or other occupants.
+    const crossing = byLine.get(id);
+    const playerMove = crossing?.find((move) => move.actorId === "player");
+    const crossed = crossing?.flatMap<{ actor: string; couldSeePlayerBefore?: boolean; couldSeePlayerAfter?: boolean }>(
+      (move) => {
+        if (
+          !line?.zoneId ||
+          line.contactHidden ||
+          line.narratorOnly ||
+          perceivedBy.player?.channel !== "sight" ||
+          !perceivedBy.player.source.some(
+            ({ ref }) =>
+              sources[ref].kind === "observation" && move.dependencies.includes(continuitySourceUnit(sources[ref])),
+          )
+        )
+          return [];
+        if (move.actorId === "player") return [{ actor: "player" }];
+        if (currentIncarnation(move.actorId) !== episode.actors.find((actor) => actor.id === move.actorId)?.incarnation)
+          former.add(move.actorId);
+        return [
+          {
+            actor: move.actorId,
+            couldSeePlayerBefore: move.from === (playerMove?.from ?? line.zoneId),
+            couldSeePlayerAfter: move.to === (playerMove?.to ?? line.zoneId),
+          },
+        ];
+      },
+    );
+    const caption =
+      (perceivedBy.player?.channel === "words" ||
+        (segment.speakerId !== "player" && perceivedBy[segment.speakerId]?.channel === "words")) &&
+      line?.role === "assistant" &&
+      line.kind !== "narration" &&
+      !line.contactHidden &&
+      line.heardBy.includes("player") &&
+      line.speakerId === segment.speakerId
+        ? line.name
+        : undefined;
+    const playerTranscriptLabel = caption && speakerLabels.get(segment.speakerId) !== caption ? caption : undefined;
+    if (playerTranscriptLabel) speakerLabels.set(segment.speakerId, playerTranscriptLabel);
+    const audiences = Object.entries(perceivedBy);
+    const words = audiences.map(([actor, { channel, source }]) => {
+      const ref = source.length === 1 && channel === "words" ? source[0].ref : undefined;
+      if (!ref) return;
+      const evidence = sources[ref];
+      const { perceptions, ...identity } = evidence;
+      if (
+        perceptions.length !== 1 ||
+        perceptions[0].actorId !== actor ||
+        perceptions[0].channel !== "words" ||
+        perceptions[0].text !== evidence.excerpt
+      )
+        return;
+      return { actor, ref, identity: memoryHash(identity), evidence, perceptions };
+    });
+    const first = words[0];
+    const shared = first && words.every((row) => row?.identity === first.identity);
+    const sight =
+      perceivedBy.player?.channel === "sight"
+        ? perceivedBy.player.source.map(({ ref }) => sources[ref]).filter((source) => source.kind === "observation")
+        : [];
+    const performer =
+      line?.performedBy && !line.contactHidden && sight.some((source) => source.actorId === line.performedBy)
+        ? line.performedBy
+        : undefined;
+    if (
+      performer &&
+      currentIncarnation(performer) !== episode.actors.find((actor) => actor.id === performer)?.incarnation
+    )
+      former.add(performer);
+    const contributor =
+      line?.contributorId &&
+      !line.contactHidden &&
+      "text" in segment &&
+      segment.text === line.content &&
+      Object.values(perceivedBy).every((p) => p.channel === "sight") &&
+      Object.keys(perceivedBy).length &&
+      currentIncarnation(line.contributorId) === episode.actors.find((a) => a.id === line.contributorId)?.incarnation
+        ? { id: line.contributorId, name: line.name, ...(line.delivery === "whisper" && { delivery: "whisper" }) }
+        : undefined;
+    if (shared) visible[first.ref] = { ...first.evidence, perceptions: words.flatMap((row) => row!.perceptions) };
+    return {
+      segment: {
+        ...segment,
+        ...(playerTranscriptLabel ? { playerTranscriptLabel } : {}),
+        ...(performer ? { performedBy: performer } : {}),
+        ...(contributor && { contributor }),
+        ...(sight.some((source) => roomResults.has(continuitySourceUnit(source))) && {
+          witnessedRoomResult: true,
+        }),
+        ...(crossed?.length ? { zoneCrossing: crossed } : {}),
+      },
+      caption,
+      shared: shared ? { actors: words.map((row) => row!.actor), ref: first.ref, act: first.evidence.act } : undefined,
+      audiences,
+      projections,
+      ordinaryDelivery:
+        !!line &&
+        !line.narratorOnly &&
+        !line.contactHidden &&
+        !line.soundOnly &&
+        (!line.delivery || line.delivery === "ordinary") &&
+        line.presentation !== "aside" &&
+        !line.targetId,
+    };
+  });
+  const sharedLines = segmentsWithAudience.flatMap((row) => (row.shared ? [row.shared] : []));
+  const common = sharedLines[0]?.actors;
+  const audience =
+    transcript && common && sharedLines.every((row) => JSON.stringify(row.actors) === JSON.stringify(common))
+      ? common
+      : undefined;
+  // The same submitted span can have several witnesses. Each keeps their own citation and channel.
+  const inputs = Map.groupBy(groundedInput, ({ id, channel, text }) => JSON.stringify([id, channel, text]));
+  const sharedByAll = (ids: readonly string[]) =>
+    compactAudience && ids.length === compactAudience.length && ids.every((id) => compactAudience.includes(id));
+  const publicCaptions =
+    dialogueOnly &&
+    transcript &&
+    segmentsWithAudience.length > 0 &&
+    segmentsWithAudience.every(
+      ({ segment, caption }) =>
+        segment.kind === "narration" || (!!caption && currentSpeaker?.(caption) === segment.speakerId),
+    );
+  if (
+    (transcript || dialogueOnly) &&
+    compactAudience?.length &&
+    !former.size &&
+    !letters?.length &&
+    [...inputs.values()].every((rows) => rows[0].channel === "words" && sharedByAll(rows.map(({ for: who }) => who))) &&
+    segmentsWithAudience.every(
+      ({ segment, audiences, projections, ordinaryDelivery, shared }) =>
+        ordinaryDelivery &&
+        !shared?.act &&
+        (publicCaptions || !segment.speakerId.startsWith("npc:")) &&
+        Object.hasOwn(segment, "text") &&
+        !Object.hasOwn(segment, "gmOnlyText") &&
+        !Object.hasOwn(segment, "witnessedRoomResult") &&
+        !Object.hasOwn(segment, "zoneCrossing") &&
+        !projections.length &&
+        sharedByAll(audiences.map(([id]) => id)) &&
+        audiences.every(
+          ([, perception]) => perception.channel === (segment.kind === "narration" ? "sight" : "words"),
+        ) &&
+        (segment.kind === "narration" || segment.kind === "dialogue"),
+    )
+  ) {
+    if (dialogueOnly) {
+      const player = [...inputs.values()].map(([row]) => ["words", "player", row.text]);
+      const reply = segmentsWithAudience.map(({ segment }) =>
+        segment.contributor
+          ? ["contribution", segment.contributor.id, "text" in segment ? segment.text : ""]
+          : segment.kind === "narration"
+            ? ["action", segment.performedBy ?? null, "text" in segment ? segment.text : ""]
+            : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
+      );
+      return {
+        sharedExchange: publicCaptions
+          ? {
+              player: player.map(([, , words]) => "“" + words + "”").join("\n"),
+              reply: segmentsWithAudience
+                .map(({ segment, caption }) => {
+                  const text = "text" in segment ? segment.text : "";
+                  if (segment.contributor) return segment.contributor.name + ": " + text;
+                  if (segment.kind === "narration")
+                    return (segment.performedBy ? "[action " + segment.performedBy + "]: " : "[action]: ") + text;
+                  return caption + ": " + (/^["“]/u.test(text) ? text : "“" + text + "”");
+                })
+                .join("\n\n"),
+            }
+          : undefined,
+        exchange: { pastDialogue: [...player, ...reply] },
+        sources: visible,
+        audience: [...compactAudience],
+      };
+    }
+    return {
+      exchange: {
+        pastExchange: "e" + exchangeNumber,
+        inputWithheld: true,
+        groundedInput: [...inputs.values()].map(([row]) => ({ kind: "speech", who: "player", text: row.text })),
+        historyLines: segmentsWithAudience.map(({ segment, shared, caption }) => ({
+          ...(caption && { speakerName: caption }),
+          kind: segment.contributor ? "contribution" : segment.kind === "narration" ? "visible" : "speech",
+          ...(segment.contributor && { contributor: segment.contributor }),
+          who: segment.kind === "narration" ? segment.performedBy : segment.speakerId,
+          text: "text" in segment ? segment.text : "",
+          ...(shared && { witnessedWords: { ref: shared.ref } }),
+        })),
+      },
+      sources: visible,
+      audience: [...compactAudience],
+    };
+  }
+  const exchange = {
+    pastExchange: "e" + exchangeNumber,
+    ...(!dialogueOnly && { inputWithheld: true }),
+    ...(former.size ? { formerActors: [...former] } : {}),
+    ...(groundedInput.length
+      ? {
+          groundedInput: [...inputs.values()].map((rows) => ({
+            ...(transcript ? {} : { who: "player" }),
+            text: rows[0].text,
+            channel: rows[0].channel,
+            ...(episode.grounding.some((g) => g.id === rows[0].id && privateListener(episode, g)) && {
+              delivery: "whisper",
+            }),
+            perceivedBy: rows.map((row) => [row.for, row.source.map(citation)]),
+          })),
+        }
+      : {}),
+    ...(letters?.length
+      ? {
+          letters: letters.map(({ id: _id, knownBy, ...row }) => ({
+            ...row,
+            readBy: Object.entries<{ source: { ref: string }[] }>(knownBy).map(([actor, { source }]) => [
+              actor,
+              ...(source.length ? [source.map(({ ref }) => citation(ref))] : []),
+            ]),
+          })),
+        }
+      : {}),
+    historyLines: segmentsWithAudience.map(
+      ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections, caption }) => {
+        const name = caption && kind !== "narration" ? { speakerName: caption } : {};
+        return {
+          ...(!text.contributor && (!dialogueOnly || kind !== "narration") && { pastSpeaker: speakerId }),
+          ...name,
+          kind: text.contributor
+            ? "contribution"
+            : kind === "dialogue"
+              ? "speech"
+              : kind === "narration"
+                ? "visible"
+                : kind,
+          ...text,
+          ...(performedBy ? { who: performedBy } : {}),
+          ...(shared
+            ? {
+                witnessedWords: {
+                  ...(audience ? {} : { by: shared.actors }),
+                  ref: shared.ref,
+                  ...(shared.act ? { act: shared.act } : {}),
+                },
+              }
+            : audiences.length
+              ? {
+                  perceivedBy: audiences.map(([actor, { channel, source }]) => [
+                    actor,
+                    channel,
+                    ...(source.length ? [source.map(({ ref }) => citation(ref))] : []),
+                  ]),
+                }
+              : {}),
+          ...(projections.length
+            ? {
+                projections: projections.map(({ source, ...row }) => ({
+                  ...row,
+                  source: source.map(({ ref }) => citation(ref)),
+                })),
+              }
+            : {}),
+        };
+      },
+    ),
+  };
+  return { exchange, sources: visible, audience };
+}

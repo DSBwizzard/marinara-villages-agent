@@ -1,13 +1,20 @@
 import { foundingVenueShapeProblem } from "../../../shared/helpers/founding-venues.js";
+import { activeFoundingCircumstances } from "./draft-model.js";
 import { FOUNDING_CIRCUMSTANCE_MAX_LENGTH } from "../../../shared/helpers/founding-circumstance.js";
 import type { AreaDraftCache } from "./villages-founding-editor.js";
 import { SETUP_STEPS } from "./founding-steps.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import { EMPTY_RESIDENT_ADMISSION } from "../../../shared/helpers/resident-admission.js";
 import { messageFrom, request } from "../../shared/api.js";
+import { useFocusRevision } from "../../shared/activity.js";
 import { measureImage } from "../../shared/presentation.js";
 import type { SetupVenueDraft } from "../../shared/types.js";
-import { requestSetupMapReceipt, SETUP_MAX_VILLAGER_COUNT, SETUP_MIN_VILLAGER_COUNT } from "./FoundingPanels.js";
+import {
+  foundingMapFailure,
+  requestSetupMapReceipt,
+  SETUP_MAX_VILLAGER_COUNT,
+  SETUP_MIN_VILLAGER_COUNT,
+} from "./FoundingPanels.js";
 import { foundingZoneProblem } from "./villages-founding-zones";
 import { playerBackgroundProblem } from "./villages-player-background.js";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -84,7 +91,6 @@ export function useFoundingAuthoredReference(ports: {
 }
 
 export function useFoundingSetupDraftData(ports: {
-  mapVisualLore: boolean;
   movingSetupVenueId: string;
   personaDraft: string;
   personalizeHomes: boolean;
@@ -115,6 +121,7 @@ export function useFoundingSetupDraftData(ports: {
   setupMapSize: { width: number; height: number };
   setupMapSource: import("../../shared/types.js").SetupMapSource;
   setupName: string;
+  setupLocationName: string;
   setupTimeZone?: string;
   setupPlayerBackground: import("../../../shared/contracts/player-background.js").PlayerBackground;
   setupResidentAdmissions: Record<string, import("../../../shared/helpers/resident-admission.js").ResidentAdmission>;
@@ -128,10 +135,8 @@ export function useFoundingSetupDraftData(ports: {
   setupWorkspace: import("./villages-founding-workspace-state.js").FoundingWorkspaceState;
   setupContext: import("./draft-model.js").FoundingContext;
   setupZoneDrafts: React.RefObject<Record<string, AreaDraftCache["current"]>>;
-  visualLoreDefault: boolean;
 }) {
   const {
-    mapVisualLore,
     movingSetupVenueId,
     personaDraft,
     personalizeHomes,
@@ -162,6 +167,7 @@ export function useFoundingSetupDraftData(ports: {
     setupMapSize,
     setupMapSource,
     setupName,
+    setupLocationName,
     setupTimeZone,
     setupPlayerBackground,
     setupResidentAdmissions,
@@ -175,13 +181,13 @@ export function useFoundingSetupDraftData(ports: {
     setupWorkspace,
     setupContext,
     setupZoneDrafts,
-    visualLoreDefault,
   } = ports;
   return useMemo(
     () => ({
       step: setupStep,
       phase: SETUP_STEPS[setupStep],
       name: setupName,
+      startingLocationName: setupLocationName,
       timeZone: setupTimeZone,
       worldName: setupWorldName,
       setting: setupSetting,
@@ -199,8 +205,6 @@ export function useFoundingSetupDraftData(ports: {
       artStyle: sceneryStyle,
       styleProfileId: sceneryStyleProfileId,
       personalizeHomes,
-      visualLoreDefault,
-      mapVisualLore,
       mapSource: setupMapSource,
       mapImage: setupMapImage,
       mapImageSource: setupMapImageSource,
@@ -226,6 +230,7 @@ export function useFoundingSetupDraftData(ports: {
     [
       setupStep,
       setupName,
+      setupLocationName,
       setupTimeZone,
       setupWorldName,
       setupSetting,
@@ -242,8 +247,6 @@ export function useFoundingSetupDraftData(ports: {
       sceneryStyle,
       sceneryStyleProfileId,
       personalizeHomes,
-      visualLoreDefault,
-      mapVisualLore,
       setupMapSource,
       setupMapImage,
       setupMapImageSource,
@@ -272,8 +275,11 @@ export function useFoundingSetupDraftData(ports: {
 }
 
 export function useFoundingMapReceipt(ports: {
+  setSetupWorkspace?: React.Dispatch<
+    React.SetStateAction<import("./villages-founding-workspace-state.js").FoundingWorkspaceState>
+  >;
   visible: boolean;
-  screen: "home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person";
+  screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
   setSetupMapBusy: React.Dispatch<React.SetStateAction<boolean>>;
   setSetupMapGeneratedKey: React.Dispatch<React.SetStateAction<string>>;
   setSetupMapImage: React.Dispatch<React.SetStateAction<string>>;
@@ -295,9 +301,11 @@ export function useFoundingMapReceipt(ports: {
     setSetupMapProblem,
     setSetupMapReviewed,
     setSetupMapSize,
+    setSetupWorkspace,
     setupMapRequest,
     updateSetupMapRequest,
   } = ports;
+  const focusRevision = useFocusRevision(ports.visible && screen === "setup" && setupMapRequest?.phase === "waiting");
   useEffect(() => {
     if (!ports.visible || screen !== "setup" || setupMapRequest?.phase !== "waiting") return;
     const pending = setupMapRequest;
@@ -319,7 +327,9 @@ export function useFoundingMapReceipt(ports: {
         }
         if (receipt.status !== "complete" || !receipt.result) {
           setSetupMapProblem(
-            receipt.error || "The map request stopped without an image. Generate again only when you choose.",
+            receipt.status === "interrupted"
+              ? "Map generation stopped. This attempt may have been billed."
+              : foundingMapFailure(receipt.error),
           );
           updateSetupMapRequest(null);
           setSetupMapBusy(false);
@@ -331,6 +341,7 @@ export function useFoundingMapReceipt(ports: {
         if (measured.width !== generated.width || measured.height !== generated.height)
           throw new Error("The generated map's reported dimensions do not match the image.");
         setSetupMapImage(generated.image);
+        setSetupWorkspace?.((state) => ({ ...state, mapLore: generated.lore }));
         setSetupMapImageSource("generate");
         setSetupMapSource("generate");
         setSetupMapGeneratedKey(receipt.sourceKey);
@@ -339,11 +350,9 @@ export function useFoundingMapReceipt(ports: {
         setSetupMapProblem("");
         updateSetupMapRequest(null);
         setSetupMapBusy(false);
-      } catch (cause) {
+      } catch {
         if (cancelled) return;
-        setSetupMapProblem(
-          `${messageFrom(cause, "Map status could not be retrieved.")} Check map status to retrieve this attempt without generating again.`,
-        );
+        setSetupMapProblem("Couldn’t check map status.");
         updateSetupMapRequest({ ...pending, phase: "paused" });
         setSetupMapBusy(false);
       }
@@ -364,9 +373,11 @@ export function useFoundingMapReceipt(ports: {
     setSetupMapProblem,
     setSetupMapReviewed,
     setSetupMapSize,
+    setSetupWorkspace,
     setupMapRequest,
     updateSetupMapRequest,
     ports.visible,
+    focusRevision,
   ]);
 }
 
@@ -380,6 +391,7 @@ export function useFoundingSetupBlocker(ports: {
   setupMapReviewed: boolean;
   setupMapSrc: string;
   setupName: string;
+  setupLocationName: string;
   setupPlayerBackground: import("../../../shared/contracts/player-background.js").PlayerBackground;
   setupSetting: string;
   setupVenues: import("../../../shared/contracts/village.js").VillageVenue[];
@@ -396,6 +408,7 @@ export function useFoundingSetupBlocker(ports: {
     setupMapReviewed,
     setupMapSrc,
     setupName,
+    setupLocationName,
     setupPlayerBackground,
     setupSetting,
     setupVenues,
@@ -405,15 +418,19 @@ export function useFoundingSetupBlocker(ports: {
   return useCallback(
     (reviewingMap = false): string => {
       if (setupName.trim().length === 0) return "Give the village a name.";
+      if (!setupLocationName.trim()) return "Name the starting location.";
       if (personaDraft.trim().length === 0) return "Choose the Persona who lives in this village.";
       if (!snapshot?.isFounded && playerBackgroundProblem(setupPlayerBackground))
         return playerBackgroundProblem(setupPlayerBackground);
-      const presentFacts = setupContext.circumstances.map((line) => line.summary.trim()).filter(Boolean);
+      const presentFacts = activeFoundingCircumstances(setupContext.circumstances, setupVenues).map((line) =>
+        line.summary.trim(),
+      );
       if (presentFacts.length > 4 || presentFacts.some((line) => line.length > FOUNDING_CIRCUMSTANCE_MAX_LENGTH))
         return "Use at most four starting circumstances of 4000 characters each.";
-      if (setupSetting.trim().length === 0) return "Describe what the village is like.";
+      if (setupSetting.trim().length === 0) return "Describe the starting location.";
       if (!snapshot?.isFounded && setupMapBusy) return "Wait for the requested map artwork.";
-      if (!snapshot?.isFounded && !setupMapSrc) return "Generate or upload map artwork on Map before founding.";
+      if (!snapshot?.isFounded && !setupMapSrc)
+        return "Choose a free starter map, upload artwork or generate an image before founding.";
       if (
         !snapshot?.isFounded &&
         setupVenues.some((venue) => venue.presentation.x === null || venue.presentation.y === null)
@@ -421,9 +438,9 @@ export function useFoundingSetupBlocker(ports: {
         return "Place every starting Venue.";
       if (!snapshot?.isFounded && !setupMapReviewed && !reviewingMap) return "Check the Venue positions on the map.";
 
-      const shapeProblem = foundingVenueShapeProblem(setupVenues, setupContext.communityVenueId);
+      const shapeProblem = foundingVenueShapeProblem(setupVenues);
       if (!snapshot?.isFounded && shapeProblem) return shapeProblem;
-      const residences = setupVenues.filter((venue) => venue.classes?.includes("residence"));
+      const residences = setupVenues.filter((venue) => venue.occupancy.playerHome || !!venue.residentIds?.length);
       const villagerHomes = residences;
       if (
         setupFoundingVillagerIds.length < SETUP_MIN_VILLAGER_COUNT ||
@@ -431,7 +448,7 @@ export function useFoundingSetupBlocker(ports: {
       ) {
         return "Place one to three homes for initial villagers.";
       }
-      if (!residences.some((venue) => venue.occupancy.playerHome)) return "One Residence has to be yours.";
+      if (!residences.some((venue) => venue.occupancy.playerHome)) return "Assign your Home on Venues.";
       if (
         setupVenues.some(
           (venue) =>
@@ -449,49 +466,25 @@ export function useFoundingSetupBlocker(ports: {
         !snapshot?.isFounded &&
         (occupants.length !== setupHomeCount || occupants.some((id) => !setupFoundingVillagerIds.includes(id)))
       )
-        return "Assign every villager chosen on People to one Residence.";
+        return `Assign a Home to ${
+          setupFoundingVillagerIds
+            .filter((id) => !occupants.includes(id))
+            .map((id) => catalog?.find((person) => person.id === id)?.name ?? "the selected Villager")
+            .join(", ") || "each selected Villager"
+        } on Venues.`;
       if (
         setupVenues.some((venue) =>
           venue.privateSpaces?.some(
             (room) =>
               !room.access &&
-              (!room.name?.trim() ||
-                !room.purpose?.trim() ||
-                (!["residence", "workplace"].includes(room.venueClass) && !room.controllerIds?.length)),
+              (!room.name?.trim() || !room.purpose?.trim() || (!room.ownerId && !room.controllerIds?.length)),
           ),
         )
       )
         return "Give each Private Space a name, purpose, and controller on Venues.";
       if (!snapshot?.isFounded && setupFoundingVillagerIds.some((id) => !catalog?.some((entry) => entry.id === id)))
         return "A chosen villager is no longer in your character cards. Choose another villager on People.";
-      const community = setupVenues.find((venue) => venue.id === setupContext.communityVenueId);
-      if (
-        !community ||
-        community.classes?.includes("residence") ||
-        community.residentIds?.length ||
-        community.occupancy.playerHome ||
-        community.workerIds?.length
-      )
-        return "Choose a separate non-residential Community Venue.";
-      if (
-        !community.spaces?.some(
-          (zone) =>
-            zone.description.trim() &&
-            (!zone.access ||
-              (zone.access.mode === "public" &&
-                !zone.access.accompanied &&
-                !zone.access.managerIds?.length &&
-                !Array.isArray(zone.access.visitorHours))),
-        )
-      )
-        return "The Community Venue needs a usable public common Zone.";
-      if (setupVenues.length > 16) return "A Village supports at most 16 Venues.";
-      if (
-        residences.some(
-          (home) => (home.residentIds?.length ?? 0) + Number(home.occupancy.playerHome) > (home.residenceCapacity ?? 1),
-        )
-      )
-        return "Household assignments exceed a Residence’s capacity.";
+      if (!snapshot?.isFounded && setupVenues.length > 6) return "Keep at most six starting Venues.";
       return "";
     },
     [
@@ -504,6 +497,7 @@ export function useFoundingSetupBlocker(ports: {
       personaDraft,
       setupMapSrc,
       setupName,
+      setupLocationName,
       setupPlayerBackground,
       snapshot?.isFounded,
       setupContext,
@@ -514,24 +508,18 @@ export function useFoundingSetupBlocker(ports: {
 
 export function useFoundingPreparationPolling(ports: {
   visible: boolean;
+  historyPending: boolean;
   canPlay: boolean | undefined;
   status: VillageSnapshot["foundingPreparation"]["status"] | undefined;
-  screen: "home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person";
+  screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
   setPreparationProblem: React.Dispatch<React.SetStateAction<string>>;
-  setScreen: React.Dispatch<
-    React.SetStateAction<"home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person">
-  >;
   setSnapshot: React.Dispatch<React.SetStateAction<import("../../../shared/contracts/village.js").VillageSnapshot>>;
 }) {
-  const { screen, setPreparationProblem, setScreen, setSnapshot } = ports;
+  const { screen, setPreparationProblem, setSnapshot } = ports;
   const status = ports.status;
   useEffect(() => {
-    if (screen !== "preparing" || !ports.visible) return;
-    if (ports.canPlay) {
-      setScreen("home");
-      return;
-    }
-    if (status === "failed") return;
+    if (screen !== "preparing" || !ports.visible || ports.canPlay) return;
+    if (status === "failed" && !ports.historyPending) return;
     let cancelled = false;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -541,8 +529,15 @@ export function useFoundingPreparationPolling(ports: {
         if (cancelled) return;
         setSnapshot(next);
         setPreparationProblem("");
-        if (!next.foundingPreparation || next.foundingPreparation.canPlay) setScreen("home");
-        else if (next.foundingPreparation.status === "pending") timer = setTimeout(() => void poll(), 2500);
+        if (
+          next.foundingPreparation &&
+          !next.foundingPreparation.canPlay &&
+          (next.foundingPreparation.status === "pending" ||
+            next.backgroundWork?.some(
+              (row) => row.kind === "starting-ties" && ["queued", "running"].includes(row.status),
+            ))
+        )
+          timer = setTimeout(() => void poll(), 2500);
       } catch (cause) {
         if (!cancelled) {
           setPreparationProblem(messageFrom(cause, "Preparation status could not be read."));
@@ -556,5 +551,5 @@ export function useFoundingPreparationPolling(ports: {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [screen, setPreparationProblem, setScreen, setSnapshot, ports.visible, ports.canPlay, status]);
+  }, [screen, setPreparationProblem, setSnapshot, ports.visible, ports.canPlay, ports.historyPending, status]);
 }

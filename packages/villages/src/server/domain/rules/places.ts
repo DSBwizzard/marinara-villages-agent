@@ -1,12 +1,23 @@
+import { cardCharacters } from "./visitors.js";
 import { z } from "zod";
+import { readLoreUse } from "../../../shared/helpers/lore.js";
 import type { PlaceSummary } from "../../../shared/contracts/places.js";
 import type { NpcIdentity, PlaceRegistry, WorldPlace } from "../models/places.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import { badRequest } from "./errors.js";
 import { readVenueAccess, readZonePolicy } from "./venue-access.js";
+import { selectNpcCandidates } from "./npc-index.js";
+import type { RecallPriority } from "./recall-priority.js";
 
 export const NPC_PREFIX = "npc:";
+
+export function findNamedLocation(state: VillageState, mapId: string, name: string): VillageVenue | undefined {
+  const key = (value: string) => value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+  return [...state.venues, ...Object.values(state.worldPlaces.places).map((place) => place.location)].find(
+    (location) => location.presentation.mapId === mapId && key(location.name) === key(name),
+  );
+}
 const npcSchema = z
   .object({
     id: z.string().startsWith(NPC_PREFIX).max(200),
@@ -14,6 +25,9 @@ const npcSchema = z
     name: z.string().trim().min(1).max(100),
     label: z.string().max(100),
     characterization: z.string().max(1000),
+    mapId: z.string().max(200).optional(),
+    appearance: z.string().max(1000).optional(),
+    listed: z.boolean().optional(),
     facts: z.array(z.string().max(500)).max(12),
     associations: z.array(z.object({ placeId: z.string().max(200), role: z.string().max(160) })).max(12),
     availability: z.string().max(500),
@@ -27,7 +41,7 @@ const operationSchema = z
     id: z.string().min(1).max(100),
     attempt: z.number().int().positive(),
     fingerprint: z.string().min(1).max(8000),
-    kind: z.enum(["explore", "prepare"]),
+    kind: z.enum(["explore", "prepare", "populate"]),
     placeId: z.string().max(200),
     status: z.enum(["started", "ready", "failed"]),
     input: z
@@ -42,6 +56,7 @@ const operationSchema = z
       .min(1)
       .max(3),
     connectionId: z.string().min(1).max(200),
+    lore: z.array(z.unknown()).max(48).transform(readLoreUse).optional(),
     error: z.string().max(4000).optional(),
   })
   .strict();
@@ -53,12 +68,15 @@ const savedPlace = z
     knownBy: z.array(z.string().max(200)),
     report: z.boolean(),
     prepared: z.boolean(),
+    visited: z.boolean(),
     disabled: z.boolean(),
     location: z
       .object({
         id: z.string().min(1).max(200),
         name: z.string().min(1).max(100),
         description: z.string().max(4000),
+        state: z.never().optional(),
+        exteriorState: z.never().optional(),
         presentation: z
           .object({
             mapId: z.string().min(1).max(200),
@@ -80,12 +98,10 @@ const savedPlace = z
               .object({
                 id: z.string().min(1),
                 name: z.string(),
-                kind: z.enum(["exterior", "public", "shared-residence", "private-residence", "staff", "restricted"]),
-                venueClass: z.enum(["other", "workplace", "community", "residence"]),
+                kind: z.enum(["exterior", "public", "personal", "restricted"]),
                 description: z.string().max(4000),
-                state: z
-                  .object({ revision: z.number().int().nonnegative(), updatedAt: z.string(), recent: z.unknown() })
-                  .strict(),
+                state: z.never().optional(),
+                image: z.unknown(),
                 connectedTo: z.array(z.string()).optional(),
               })
               .passthrough(),
@@ -136,6 +152,7 @@ export function readPlaceRegistry(value: unknown): PlaceRegistry {
       if (!parsed.success) throw badRequest("Invalid saved Place.");
       const place = parsed.data as WorldPlace;
       place.location.access = readVenueAccess(place.location.access);
+      if (!place.location.access) throw badRequest("Saved Place has no access record.");
       for (const zone of place.location.zones ?? []) {
         if (zone.kind === "exterior") {
           if (zone.access !== undefined) throw badRequest("Entrance has no access policy.");
@@ -182,32 +199,62 @@ export function findNpc(state: VillageState, id: string): NpcIdentity | undefine
 
 export function sceneActorIds(state: VillageState): string[] {
   return [
-    ...state.villagers.map((person) => person.characterId),
+    ...cardCharacters(state).map((person) => person.characterId),
     ...Object.values(placeRegistry(state)?.npcs ?? {})
       .filter((npc) => !npc.disabled)
       .map((npc) => npc.id),
   ];
 }
 
-export function placeSummary(place: WorldPlace): PlaceSummary {
+export function locationSummary(location: VillageVenue) {
   return {
-    id: place.id,
-    revision: place.revision,
-    name: place.location.name,
-    description: place.location.description,
-    mapId: place.location.presentation.mapId,
-    x: place.location.presentation.x,
-    y: place.location.presentation.y,
-    report: place.report,
-    prepared: place.prepared,
+    id: location.id,
+    name: location.name,
+    description: location.zones?.find((zone) => zone.id === "exterior")?.observed?.description ?? "",
+    mapId: location.presentation.mapId,
+    x: location.presentation.x,
+    y: location.presentation.y,
   };
 }
 
-export function npcProfile(npc: NpcIdentity): string {
-  return `${npc.name} (${npc.id}): ${npc.characterization}\nEstablished facts: ${npc.facts.join("; ")}.\nCurrent associations: ${npc.associations.map((row) => `${row.placeId}: ${row.role}`).join("; ")}.\nAvailability: ${npc.availability || "No established restriction"}. This is a supporting character, not a simulated Villager. Association is not attendance or mechanical authority.`;
+export function placeSummary(place: WorldPlace): PlaceSummary {
+  return {
+    ...locationSummary(place.location),
+    revision: place.revision,
+    report: place.report,
+    visited: place.visited,
+    venue: false,
+  };
 }
 
-export function capturePlaceContext(state: VillageState, placeId: string, actors: readonly string[]): PlaceRegistry {
+export function hasAssociatedNpc(state: VillageState, placeId: string): boolean {
+  return Object.values(placeRegistry(state)?.npcs ?? {}).some(
+    (npc) => !npc.disabled && npc.associations.some((row) => row.placeId === placeId),
+  );
+}
+
+export function npcProfile(npc: NpcIdentity): string {
+  return [
+    `${npc.name} (${npc.id}, role: ${npc.label || npc.name}): ${npc.characterization}`,
+    npc.appearance ? `Appearance: ${npc.appearance}` : "",
+    npc.facts.length ? `Facts: ${npc.facts.join("; ")}` : "",
+    npc.associations.length
+      ? `Associations: ${npc.associations.map((row) => `${row.placeId}: ${row.role}`).join("; ")}`
+      : "",
+    npc.availability ? `Usual routine: ${npc.availability}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function capturePlaceContext(
+  state: VillageState,
+  placeId: string,
+  actors: readonly string[],
+  query = "",
+  excludedCandidates: readonly string[] = [],
+  recall?: RecallPriority,
+): PlaceRegistry {
   const registry = emptyPlaceRegistry(),
     source = placeRegistry(state);
   if (!source) return registry;
@@ -238,15 +285,12 @@ export function capturePlaceContext(state: VillageState, placeId: string, actors
   ]);
   const candidates = [
     ...active,
-    ...Object.values(source.npcs)
-      .filter(
-        (npc) =>
-          !npc.disabled &&
-          !actors.includes(npc.id) &&
-          (authorityIds.has(npc.id) || npc.associations.some((association) => association.placeId === placeId)),
-      )
-      .sort((a, b) => Number(authorityIds.has(b.id)) - Number(authorityIds.has(a.id)))
-      .slice(0, Math.max(0, 8 - active.length)),
+    ...selectNpcCandidates(
+      source,
+      { placeId, mapId: location?.presentation.mapId, query, authorityIds: [...authorityIds], recall },
+      [...actors, ...excludedCandidates],
+      Math.max(0, 8 - active.length),
+    ),
   ];
   registry.npcs = Object.fromEntries(candidates.map((npc) => [npc.id, structuredClone(npc)]));
   return registry;

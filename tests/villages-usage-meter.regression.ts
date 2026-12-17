@@ -122,6 +122,7 @@ async function main() {
     assert.equal(deep("2026-10-17T02:00:00Z")?.input, 0.15);
     assert.equal(deep("2026-10-01T02:00:00Z")?.input, 0.15, "Chinese public holiday is off peak");
     assert.equal(deep("2027-01-01T02:00:00Z"), null, "unreviewed holiday years stay unknown");
+    assert.equal(deep("2027-01-01T15:00:00Z")?.input, 0.15, "known off-peak hours need no holiday table");
     const rate = catalogRate("google", "gemini-2.5-flash-lite")!;
     assert.equal(catalogRate("openrouter", "gemini-2.5-flash-lite"), null);
     assert.equal(catalogRate("google", "gemini-2.5-flash-lite", "https://proxy.test"), null);
@@ -153,7 +154,6 @@ async function main() {
     const running = completeWithRoom(model, [{ role: "user", content: "DO NOT STORE THIS" }], 100, {
       temperature: null,
       debugMode: false,
-      retryEmpty: false,
     });
     while (!held) await new Promise((r) => setTimeout(r, 1));
     const live = await readUsageMeter();
@@ -304,13 +304,12 @@ async function main() {
     () => resetUsagePeriod(),
     () => saveUsageRate("same-connection", "same-model", { input: 2, output: 8 }),
   ]) {
-    await withSettingsOwners(async (a, b, selectB) => {
+    await withSettingsOwners(async (a, b) => {
       const paused = a.pause("get", "villages-ai-usage");
-      const pending = command();
+      const pending = a.owner.run(command);
       await paused.wait(pending);
-      selectB();
       assert.deepEqual(
-        (await readUsageMeter()).bursts.map((row) => row.label),
+        (await b.owner.run(() => readUsageMeter())).bursts.map((row) => row.label),
         ["B job"],
       );
       const bCalls = b.calls.length;
@@ -325,21 +324,20 @@ async function main() {
       assert(!JSON.stringify(result.bursts).includes("privateScene"));
       a.owner.run(a.release);
       assert.deepEqual(
-        (await readUsageMeter()).bursts.map((row) => row.label),
+        (await b.owner.run(() => readUsageMeter())).bursts.map((row) => row.label),
         ["B job"],
         "old cleanup retains B",
       );
     });
   }
-  await withSettingsOwners(async (a, b, selectB) => {
-    const result = await readUsageMeter(false);
+  await withSettingsOwners(async (a, b) => {
+    const result = await a.owner.run(() => readUsageMeter(false));
     assert.equal(result.since, "A-ledger");
     assert.deepEqual(result.bursts, []);
     assert(!a.calls.some((call) => call.op === "list"));
     const paused = a.pause("list", "background-work");
-    const pending = readUsageMeter();
+    const pending = a.owner.run(() => readUsageMeter());
     await paused.wait(pending);
-    selectB();
     a.owner.run(a.release);
     a.owner.dispose();
     const bCalls = b.calls.length;
@@ -356,15 +354,14 @@ async function main() {
       /usage meter is not configured/,
     );
     assert.deepEqual(
-      (await readUsageMeter()).bursts.map((row) => row.label),
+      (await b.owner.run(() => readUsageMeter())).bursts.map((row) => row.label),
       ["B job"],
     );
   });
-  await withSettingsOwners(async (a, b, selectB) => {
+  await withSettingsOwners(async (a, b) => {
     const paused = a.pause("get", "villages-ai-usage");
-    const pending = readUsageMeter();
+    const pending = a.owner.run(() => readUsageMeter());
     await paused.wait(pending);
-    selectB();
     const failure = new Error("A background storage failure");
     a.failNext("list", "background-work", failure);
     const bCalls = b.calls.length;
@@ -372,9 +369,9 @@ async function main() {
     await assert.rejects(pending, (error) => error === failure);
     assert.equal(b.calls.length, bCalls);
     assert.deepEqual(
-      (await readUsageMeter()).bursts.map((row) => row.label),
+      (await b.owner.run(() => readUsageMeter())).bursts.map((row) => row.label),
       ["B job"],
     );
   });
 }
-void main();
+await main();

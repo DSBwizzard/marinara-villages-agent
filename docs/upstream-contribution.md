@@ -1,6 +1,6 @@
 # Marinara Agents compatibility and contributions
 
-Villages is a standalone optional Marinara package. Follow the current upstream [AGENTS.md](https://github.com/Pasta-Devs/Marinara-Agents/blob/main/AGENTS.md), [CONTRIBUTING.md](https://github.com/Pasta-Devs/Marinara-Agents/blob/main/CONTRIBUTING.md) and [agent workflow](https://github.com/Pasta-Devs/Marinara-Agents/blob/main/.github/agents/chai-workflow.md) when preparing a contribution. Recheck these live rules; this document is not a frozen substitute.
+Villages is a standalone optional Marinara package. Follow the current upstream [AGENTS.md](https://github.com/Pasta-Devs/Marinara-Agents/blob/staging/AGENTS.md), [CONTRIBUTING.md](https://github.com/Pasta-Devs/Marinara-Agents/blob/staging/CONTRIBUTING.md) and [agent workflow](https://github.com/Pasta-Devs/Marinara-Agents/blob/staging/.github/agents/chai-workflow.md) when preparing a contribution. Recheck these live rules; this document is not a frozen substitute.
 
 ## Product engineering
 
@@ -16,11 +16,6 @@ Before upstream submission, inspect the affected manifest, builder, payload and 
 
 ## Upstream submission
 
-1. Obtain authorization to contribute upstream, then open/link the required issue and check existing ownership.
-2. Branch from current upstream staging and open a focused draft PR there. Do not submit ordinary work to upstream main.
-3. Rebuild the narrowest affected packages and catalog lanes. Include the generated outputs required by that repository; preserve lane compatibility and staging-only/incomplete visibility rules.
-4. Run upstream's current check, catalog-lane, locale, catalog, release-note regression and diff checks, plus affected package behavior tests. Document actual install/update/activation/restart/offline/uninstall verification and gaps. Minor/major releases need the required package changelog entry.
-5. Mark ready after self-review and validation. Required catalog/security/quality/dependency checks and CodeRabbit must pass. Outside/first-time contributors also need the current-head approval required from SpicyMarinara. An internal read-only review agent is additional review, not a substitute.
-6. Only the upstream owner promotes tested staging work to main. Leave manual verification checkboxes unchecked unless a human actually performed them. Never include credentials, private world data or personal-only features.
+Local Villages development and staging approval cover this repository only. Obtain separate authorization before contacting upstream, pushing a fork branch or opening a PR. When contributing, check current issue ownership, upstream staging instructions and the PR template. Build generated catalog payloads through their owning builders, run the receiving repository's checks and record actual package lifecycle evidence.
 
-Local standing staging authorization does not authorize upstream issues, PRs, merges or publication.
+Official staging requires Dottore Review, supplied by CodeRabbit or the documented fallback. Apply the current-head membership and outside-contributor approval rules and resolve required reviews. Human checklist items belong to the human who performed them. The owner separately authorizes an upstream staging merge. Only the upstream owner promotes main.

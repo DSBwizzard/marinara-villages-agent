@@ -1,64 +1,19 @@
-import type { VillagePlaceView, VillagePlayerIdentity, VillageState, VillageVillager } from "../models/world.js";
+import type { VillagePlaceView, VillageState, VillageVillager } from "../models/world.js";
 import { findLocation } from "./places.js";
 import { agendaAt } from "./agenda-plan.js";
+import { activeOuting } from "./outing-presence.js";
 import { badRequest, conflict } from "./errors.js";
-import { homeBuildingOptions, type VillageHomeLine } from "./prompt-preset.js";
-import type { NativeRoutine } from "./schedule-rules.js";
+import { homeBuildingOptions } from "./prompt-preset.js";
 import { MAX_ZONE_VILLAGERS, venueResidentIds } from "./venue-model.js";
 import { canOccupyZone, chooseAgendaZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { deriveVillageMoment } from "./village-clock.js";
 
-export function readPlayerIdentity(village: VillageState): VillagePlayerIdentity {
-  if (village.playerPersonaId.length === 0) {
-    return { name: "", description: "", personaId: "", missing: false };
-  }
-  return {
-    name: village.playerPersonaName,
-    description: village.playerPersonaIdentity,
-    personaId: village.playerPersonaId,
-    missing: village.playerPersonaMissing,
-  };
-}
-export function projectHomeLines(
-  village: Pick<VillageState, "venues" | "villagers"> & Partial<Pick<VillageState, "homeBuildingNames">>,
-  names: ReadonlyMap<string, string>,
-): VillageHomeLine[] {
-  const occupants = new Map(
-    village.villagers.map((villager) => [
-      villager.characterId,
-      names.get(villager.characterId) ?? villager.cardSnapshot.name,
-    ]),
-  );
-  const lines: VillageHomeLine[] = [];
-  for (const place of village.venues) {
-    if (place.occupancy.playerHome) {
-      lines.push({
-        isPlayerHome: true,
-        occupant: "",
-        building: place.occupancy.homeKind,
-        buildingName: place.occupancy.homeKind ? village.homeBuildingNames?.[place.occupancy.homeKind] : undefined,
-        venueName: place.name,
-      });
-    }
-    for (const residentId of venueResidentIds(place)) {
-      const occupant = occupants.get(residentId) ?? names.get(residentId) ?? "";
-      if (!occupant) continue;
-      lines.push({
-        isPlayerHome: false,
-        occupant,
-        building: place.occupancy.homeKind,
-        buildingName: place.occupancy.homeKind ? village.homeBuildingNames?.[place.occupancy.homeKind] : undefined,
-        venueName: place.name,
-      });
-    }
-  }
-  return lines;
-}
+export { readPlayerIdentity } from "./player-identity.js";
+
 function preferredVillagerPlace(
   village: VillageState,
   villager: VillageVillager,
-  _routine: NativeRoutine | null,
   minuteOfDay = deriveVillageMoment({
     foundedAt: village.foundedAt,
     environment: village.narrative,
@@ -67,17 +22,23 @@ function preferredVillagerPlace(
   }).minuteOfDay,
   at = new Date(),
 ): VillagePlaceView | null {
-  const agenda = agendaAt(villager.agenda, minuteOfDay, at, villager.ingestSchedule !== false);
+  const outing = activeOuting(village, villager, at);
+  if (outing)
+    return {
+      id: outing.venue.id,
+      name: outing.venue.name,
+      image: outing.venue.presentation.image,
+      kind: "venue",
+      zoneId: outing.zone.id,
+      zoneName: outing.zone.name,
+    };
+  const agenda = agendaAt(villager.agenda, minuteOfDay, at);
   const venueId = agenda?.venueId ?? "";
-  // A translation can name a place that has since been deleted from the village,
-  // so the lookup is by id against the current list rather than by position into
-  // the one the translation was written from. A place that is gone reads as
-  // unplaced, which is where the fallback below picks the villager up.
+  // Resolve the saved location against current Places, then fall back if it was removed.
   const venue = venueId.length > 0 ? findLocation(village, venueId) : undefined;
   if (venue) {
-    const zone = chooseAgendaZone(venue, villager.characterId, agenda?.activity, agenda?.zoneId, village, {
+    const zone = chooseAgendaZone(venue, villager.characterId, agenda, agenda?.zoneId, village, {
       at,
-      relationships: village.relationshipContext,
     });
     return {
       id: venue.id,
@@ -95,9 +56,8 @@ function preferredVillagerPlace(
   const home = village.venues.find((entry) => venueResidentIds(entry).includes(villager.characterId));
   if (!home) return null;
   const building = homeBuildingOptions().find((option) => option.kind === home.occupancy.homeKind);
-  const zone = chooseAgendaZone(home, villager.characterId, agenda?.activity, agenda?.zoneId, village, {
+  const zone = chooseAgendaZone(home, villager.characterId, agenda, agenda?.zoneId, village, {
     at,
-    relationships: village.relationshipContext,
   });
   return {
     id: home.id,
@@ -134,12 +94,12 @@ export function villagePresence(
   };
   for (const resident of residents) {
     const preferred =
-      positions?.get(resident.characterId) ?? preferredVillagerPlace(village, resident, null, minuteOfDay, at);
+      positions?.get(resident.characterId) ?? preferredVillagerPlace(village, resident, minuteOfDay, at);
     if (preferred && !place(resident, preferred)) pending.push(resident);
   }
   for (const resident of pending) {
     const preferred =
-      positions?.get(resident.characterId) ?? preferredVillagerPlace(village, resident, null, minuteOfDay, at)!;
+      positions?.get(resident.characterId) ?? preferredVillagerPlace(village, resident, minuteOfDay, at)!;
     const origin = findLocation(village, preferred.id)!;
     const home = village.venues.find((venue) => venueResidentIds(venue).includes(resident.characterId));
     const destinations = [...new Set([origin, home, ...village.venues].filter((venue) => !!venue))];
@@ -149,11 +109,10 @@ export function villagePresence(
         // Other households' interiors are never a generic overflow destination.
         if (venue !== origin && venue !== home && zone.kind !== "exterior") continue;
         if (
-          zoneClosed(village, venue, zone) ||
+          zoneClosed(zone) ||
           !(venue.access
             ? evaluateZoneAccess(venue, zone, resident.characterId, {
                 at,
-                relationships: village.relationshipContext,
               }).allowed
             : canOccupyZone(venue, zone, resident.characterId))
         )
@@ -182,7 +141,6 @@ export function villagePresence(
 export function villagerPlaceView(
   village: VillageState,
   villager: VillageVillager,
-  _routine: NativeRoutine | null,
   minuteOfDay = deriveVillageMoment({
     foundedAt: village.foundedAt,
     environment: village.narrative,

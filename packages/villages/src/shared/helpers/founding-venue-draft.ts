@@ -1,3 +1,4 @@
+import { zoneDayNightDefault } from "./zone-day-night.js";
 import type { VillageVenue } from "../contracts/village.js";
 import type { FoundingVenueSuggestion } from "../contracts/founding.js";
 import { draftZonePolicy } from "./founding-zone-policy.js";
@@ -12,18 +13,18 @@ export function applyFoundingVenueDraft(venue: VillageVenue, plan: FoundingVenue
   const existing = [...(venue.spaces ?? []), ...(venue.privateSpaces ?? [])];
   const zones = plan.zones.map((zone) => {
     const prior = existing.find((old) => old.id === zone.id);
-    const venueClass = zone.private ? "residence" : (venue.classes?.[0] ?? "other");
     const base = prior ?? {
       id: zone.id,
       ownerId: zone.ownerId,
-      venueClass,
       image: null,
-      state: { revision: 0, updatedAt: "", recent: null },
       description: "",
-      access: draftZonePolicy(venue, { ownerId: zone.ownerId, venueClass }, zone.private),
+      access: draftZonePolicy(venue, { ownerId: zone.ownerId }, zone.private),
     };
     return {
       ...base,
+      ownerId: prior?.ownerId ?? "",
+      access: prior?.access ?? zone.access ?? draftZonePolicy(venue, {}, zone.private),
+      ...zoneDayNightDefault(zone.dayNight),
       name: zone.name,
       purpose: zone.purpose,
       description: zone.description,
@@ -36,6 +37,7 @@ export function applyFoundingVenueDraft(venue: VillageVenue, plan: FoundingVenue
   const spaces = zones.filter((zone) => !plan.zones!.find((draft) => draft.id === zone.id)!.private);
   return {
     ...venue,
+    ...zoneDayNightDefault(plan.dayNight),
     name: plan.name,
     venueType: plan.venueType,
     form: plan.form,

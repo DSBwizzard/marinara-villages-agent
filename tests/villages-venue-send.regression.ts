@@ -7,17 +7,11 @@ import {
 import { createVillagesClientId } from "../packages/villages/src/client/shared/request-id.js";
 
 const ui = clientImplementation();
-const sendButton = ui.match(
-  /className=\{`\$\{ELEMENT_TAG\}-chat-send`\}[\s\S]*?aria-label=\{busy \? "Sending" : "Send"\}/u,
-)?.[0];
+const sendButton = ui.match(/className=\{`\$\{ELEMENT_TAG\}-chat-send`\}[\s\S]*?aria-label=\{sendLabel\}/u)?.[0];
 assert.ok(sendButton, "the room has a native Send button");
 assert.match(sendButton, /onClick=\{submitComposer\}/u, "one click handler sends the room line");
 assert.doesNotMatch(sendButton, /onPointerDown|onTouchStart|onTouchEnd/u, "Send has no competing touch handlers");
-assert.match(
-  ui,
-  /roomSubmissionIdRef\.current \?\? createVillagesClientId\(\)/u,
-  "room sends use the LAN-safe ID helper",
-);
+assert.match(ui, /let submissionId = createVillagesClientId\(\)/u, "a fresh Send uses the LAN-safe ID helper");
 assert.doesNotMatch(ui, /crypto\.randomUUID\(\)/u, "other Villages controls also work over an HTTP LAN address");
 assert.equal(shouldSubmitVenueKey("Enter", false, false), false, "Enter does not submit by default");
 assert.equal(shouldSubmitVenueKey("Enter", false, false, true), true, "Enter submits when enabled");
@@ -30,27 +24,13 @@ const saved = {
   attemptId: "attempt",
   input: { message: "Hello", mode: "chat", targetId: "" },
 };
-assert.deepEqual(sceneResend(saved, saved.input, "new"), { submissionId: "original", retryOfAttemptId: "attempt" });
-assert.deepEqual(sceneResend(saved, { ...saved.input, message: "Hello again" }, "new"), {
-  submissionId: "new",
-  retryOfAttemptId: "attempt",
-  replaceOfOperationId: "original",
-});
+const draft = { ...saved, stage: "draft", status: "complete" };
+for (const message of ["Hello", " Hello", "Hello ", "Hello\n", "Hello again"])
+  assert.deepEqual(sceneResend(draft, { ...saved.input, message }, "next"), { submissionId: "next" });
+assert.notEqual(sceneResend(draft, saved.input, saved.id).submissionId, saved.id);
+for (const acceptance of [undefined, "held", "abandoned"])
+  assert.throws(() => sceneResend({ ...saved, acceptance }, saved.input, "next"), /still being checked/);
 assert.deepEqual(sceneResend({ ...saved, status: "complete" }, saved.input, "new"), { submissionId: "new" });
-assert.deepEqual(sceneResend({ ...saved, status: "complete", error: "invalid-json" }, saved.input, "new"), {
-  submissionId: "original",
-  retryOfAttemptId: "attempt",
-});
-for (const mode of ["chat", "leave", "contact"])
-  assert.deepEqual(
-    sceneResend(
-      { ...saved, kind: "change-interpretation", status: "complete", error: "Invalid background retry.", input: {} },
-      { message: "My next reply", mode },
-      "next",
-    ),
-    { submissionId: "next" },
-    "A failed completed interpretation cannot block a new Scene operation",
-  );
 for (const mode of ["chat", "leave", "contact"])
   assert.deepEqual(
     sceneResend(
@@ -66,18 +46,42 @@ assert.throws(
   /Recover the saved request/,
 );
 assert.throws(() => sceneResend({ ...saved, status: "running" }, saved.input, "new"), /still responding/);
-for (const mode of ["chat", "contact", "act", "fulfill", "leave"])
-  assert.deepEqual(sceneResend(saved, { message: "Edited", mode, targetId: "new-target" }, "new"), {
-    submissionId: "new",
-    retryOfAttemptId: "attempt",
-    replaceOfOperationId: "original",
-  });
+assert.deepEqual(sceneResend({ ...saved, kind: "retry", input: {} }, saved.input, "new"), { submissionId: "new" });
+for (const mode of ["contact", "leave"])
+  assert.throws(() => sceneResend(saved, { message: "Edited", mode }, "new"), /still being checked/);
+for (const mode of ["contact", "leave"])
+  assert.deepEqual(
+    sceneResend(
+      { ...saved, input: { ...saved.input, mode } },
+      { message: "Edited", mode, targetId: "new-target" },
+      "new",
+    ),
+    {
+      submissionId: "new",
+      retryOfAttemptId: "attempt",
+      replaceOfOperationId: "original",
+    },
+  );
 const interruptedMove = { ...saved, kind: "move", input: { zoneId: "common" } };
 assert.deepEqual(sceneResend(interruptedMove, { zoneId: "common" }, "new"), {
   submissionId: "original",
   retryOfAttemptId: "attempt",
 });
 assert.throws(() => sceneResend(interruptedMove, { zoneId: "exterior" }, "new"), /Recover the saved request/);
+assert.throws(
+  () => sceneResend(interruptedMove, { zoneId: "common", follow: true }, "new"),
+  /Recover the saved request/,
+  "An old failed move keeps its original party until explicitly recovered",
+);
+const partyMove = { ...interruptedMove, input: { zoneId: "common", companions: ["b", "a"] } };
+assert.deepEqual(sceneResend(partyMove, { zoneId: "common", companions: ["a", "b"] }, "new"), {
+  submissionId: "original",
+  retryOfAttemptId: "attempt",
+});
+assert.throws(
+  () => sceneResend(partyMove, { zoneId: "common", companions: ["a"] }, "new"),
+  /Recover the saved request/,
+);
 assert.throws(
   () => sceneResend(interruptedMove, { mode: "chat", message: "Hello" }, "new"),
   /Recover the saved request/,

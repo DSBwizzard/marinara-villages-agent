@@ -9,6 +9,7 @@ import type { VillageState, VillageSnapshot } from "../../domain/models/world.js
 import { decodeVillageImageDataUrl } from "../../adapters/engine/image-files.js";
 import { asRecord, asString } from "../../domain/rules/coerce.js";
 import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
+import { findCardCharacter } from "../../domain/rules/visitors.js";
 import { emptySpriteManager, isEngineSpriteFilename } from "../../domain/rules/sprite-manager-model.js";
 import { createHash, randomUUID } from "node:crypto";
 import { spritePng } from "./sprite-image-codec.js";
@@ -36,10 +37,10 @@ export function createSpriteManager({
   saveSpriteFile,
   writes,
 }: SpriteManagerPorts) {
-  const serialize = writes.serialize;
+  const serialize = <T>(id: string, action: () => Promise<T>) => writes.serialize("resident:" + id, action);
   const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
   async function owner(id: string) {
-    const resident = (await readVillageState()).villagers.find((item) => item.characterId === id);
+    const resident = findCardCharacter(await readVillageState(), id);
     if (!resident) throw notFound("That resident no longer lives here.");
     return resident;
   }
@@ -48,10 +49,11 @@ export function createSpriteManager({
   }
   async function commit(id: string, addedAt: string, change: (manager: SpriteManagerState) => void) {
     await mutateVillageState((village) => {
-      const resident = village.villagers.find((item) => item.characterId === id && item.addedAt === addedAt);
-      if (!resident) throw conflict("The resident changed. Reopen Sprite Manager.");
+      const resident = findCardCharacter(village, id);
+      if (!resident || resident.addedAt !== addedAt) throw conflict("The character changed. Reopen Sprite Manager.");
       resident.spriteManager ??= emptySpriteManager();
       change(resident.spriteManager);
+      delete resident.spriteManager.lastSave;
     });
   }
   async function result(id: string) {
@@ -240,31 +242,17 @@ export function createSpriteManager({
         next.assignments = next.assignments.filter(
           (item) => item.expressionId !== expressionId || item.view !== body.view,
         );
-        next.assignments.push({ expressionId, view: body.view as "front" | "side", artworkId: art.id });
+        const view = body.view as "front" | "side";
+        next.assignments.push({ expressionId, view, artworkId: art.id });
+        if (next.excluded && current.engineSource) {
+          next.excluded[view] = next.excluded[view].filter((file) => file !== current.engineSource?.filename);
+        }
         next.defaultExpressionId ??= expressionId;
       });
       return result(id);
     });
   }
 
-  async function reframeArtwork(art: SpriteArtwork, frame: SpriteFrame): Promise<SpriteArtwork> {
-    const image = await readImage(art.source.url);
-    const bytes = decodeVillageImageDataUrl(image, { label: "sprite", maxBase64Length: 16_000_000 }).bytes;
-    if (digest(bytes) !== art.source.sha256) throw conflict("The saved original changed. Import the artwork again.");
-    let processed: ReturnType<typeof renderSpritePixels>;
-    try {
-      processed = renderSpritePixels(await decodeSpriteImage(image), frame);
-    } catch (error) {
-      throw badRequest(error instanceof Error ? error.message : "Check the artwork framing.");
-    }
-    if (processed.clipped) throw badRequest("Artwork exceeds the safe margin. Reduce its size or adjust its position.");
-    return {
-      ...art,
-      frame,
-      warnings: processed.warnings,
-      rendered: await saveImage(art.assetId, "r-" + randomUUID().replaceAll("-", ""), spritePng(processed.image)),
-    };
-  }
   function setSpriteDefault(id: string, raw: unknown) {
     return serialize(id, async () => {
       const resident = await owner(id),
@@ -273,6 +261,7 @@ export function createSpriteManager({
         if (!manager.assignments.some((item) => item.expressionId === expressionId))
           throw badRequest("Choose an expression with assigned artwork.");
         manager.defaultExpressionId = expressionId;
+        delete manager.defaultView;
       });
       return result(id);
     });
@@ -334,7 +323,6 @@ export function createSpriteManager({
 
   return {
     prepareArtwork,
-    reframeArtwork,
     readImage,
     readSpriteManager,
     importSpriteArtwork,

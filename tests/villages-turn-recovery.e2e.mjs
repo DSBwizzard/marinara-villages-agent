@@ -12,10 +12,10 @@ import React,{useState,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {useTurnRecovery} from './packages/villages/src/client/features/scenes/turn-recovery.js';
 function Harness(){
- const [room,setRoom]=useState(window.initial),[draft,setDraft]=useState('sent'),[error,setError]=useState(''),[ended,setEnded]=useState(false),[notices,setNotices]=useState([]),[refreshes,setRefreshes]=useState(0);
- const submission=useRef('submission'),editVersion=useRef(0),[visible,setVisible]=useState(true);
- const recovery=useTurnRecovery({visible,room,setRoom,setRoomEnded:setEnded,setRoomError:setError,setRoomDraft:setDraft,submission,editVersion,receiveRoomRecordEvents:setNotices,refreshSnapshot:()=>setRefreshes(n=>n+1)});
- window.h={begin:()=>recovery.begin('submission','sent',0),check:recovery.check,select:()=>setRoom({...room,id:'B'}),
+ const [room,setRoom]=useState(window.initial),[draft,setDraft]=useState(''),[error,setError]=useState(''),[ended,setEnded]=useState(false),[notices,setNotices]=useState([]),[refreshes,setRefreshes]=useState(0);
+ const submission=useRef('submission'),editVersion=useRef(0),draftParts=useRef(null),[visible,setVisible]=useState(true);
+ const recovery=useTurnRecovery({visible,room,setRoom,setRoomEnded:setEnded,setRoomError:setError,setRoomDraft:setDraft,submission,editVersion,draftParts,receiveRoomRecordEvents:setNotices,refreshSnapshot:()=>setRefreshes(n=>n+1)});
+ window.h={begin:(changed)=>recovery.begin('submission','sent',0,undefined,changed),check:recovery.check,select:()=>setRoom({...room,id:'B'}),
  visible:setVisible,edit:(value)=>{editVersion.current++;setDraft(value)}};
  return <pre id='state'>{JSON.stringify({room,draft,error,ended,notices,refreshes,status:recovery.status,pending:recovery.pending,submission:submission.current})}</pre>;
 }createRoot(document.getElementById('root')).render(<Harness/>);
@@ -37,13 +37,16 @@ await withBrowser(browser, async () => {
     for (const mode of [
       "receipt",
       "error",
-      "clarify",
-      "stale-clarify",
+      "status-only-error",
+      "abandoned",
       "draft",
       "same-draft",
+      "cleared-during-failure",
+      "edited-lost",
       "selection",
       "unknown",
       "hidden-return",
+      "running-then-offline",
       "retired",
       "retired-draft",
       "retired-unknown",
@@ -51,7 +54,8 @@ await withBrowser(browser, async () => {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       await mockEngineLookups(page);
       let scene = structuredClone(initial),
-        unavailable = true;
+        unavailable = true,
+        exactUnavailable = false;
       const requests = [],
         errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -62,6 +66,10 @@ await withBrowser(browser, async () => {
         requests.push(r.request().method());
         if (unavailable) return fulfill(r, { status: 503, json: { error: "offline" } });
         const path = new URL(r.request().url()).pathname;
+        if (exactUnavailable && path.includes("/operations/"))
+          return fulfill(r, { status: 503, json: { error: "Exact receipt unavailable" } });
+        if (mode === "status-only-error" && !path.includes("/operations/"))
+          return fulfill(r, { status: 503, json: { error: "Scene read unavailable" } });
         if (mode.startsWith("retired") && path.includes("/archive/"))
           return fulfill(r, { status: 404, json: { error: "Scene unavailable" } });
         return fulfill(r, {
@@ -80,19 +88,33 @@ await withBrowser(browser, async () => {
       await page.evaluate((value) => (window.initial = value), authorSceneView(initial, scope));
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       await expect(page.locator("#state")).toContainText('"pending":false');
-      if (mode === "unknown" || mode === "hidden-return") await page.clock.install();
-      await page.evaluate(() => window.h.begin());
-      await expect(page.locator("#state")).toContainText("Reconnecting");
+      if (["unknown", "hidden-return", "running-then-offline"].includes(mode)) await page.clock.install();
+      await page.evaluate((changed) => window.h.begin(changed), mode === "edited-lost");
+      await expect(page.locator("#state")).toContainText('"pending":true');
       if (mode === "draft" || mode === "retired-draft") await page.evaluate(() => window.h.edit("new draft"));
       if (mode === "same-draft") await page.evaluate(() => window.h.edit("sent"));
+      if (mode === "cleared-during-failure")
+        await page.evaluate(() => {
+          window.h.edit("new draft");
+          window.h.edit("");
+        });
       if (mode === "selection") await page.evaluate(() => window.h.select());
       if (mode === "unknown") {
         await page.clock.fastForward(65000);
-        await expect(page.locator("#state")).toContainText("outcome unknown");
+        await expect(page.locator("#state")).toContainText("Couldn’t confirm your reply.");
       }
       if (mode === "hidden-return") {
         await page.evaluate(() => window.h.visible(false));
         await page.clock.fastForward(65_000);
+      }
+      if (mode === "running-then-offline") {
+        unavailable = false;
+        scene.operation = { id: "submission", status: "running" };
+        await page.evaluate(() => window.h.check());
+        await expect(page.locator("#state")).toContainText("Waiting for the reply…");
+        unavailable = true;
+        await page.clock.fastForward(65_000);
+        await expect(page.locator("#state")).toContainText('"pending":true');
       }
       unavailable = false;
       scene = { ...initial, sceneRevision: 2 };
@@ -101,36 +123,34 @@ await withBrowser(browser, async () => {
           id: "submission",
           status: mode === "retired-unknown" ? "interrupted" : "complete",
           terminal: true,
-          recordEvents: [{ id: "notice", kind: "project", text: "Project updated" }],
+          recordEvents: [{ id: "notice", kind: "memory", text: "Memory saved" }],
           ...(mode === "retired-unknown" ? { error: "The request outcome is unavailable." } : {}),
         };
         scene.submissions = [];
-      } else if (mode === "error")
+      } else if (["error", "status-only-error", "cleared-during-failure"].includes(mode))
         scene.operation = { id: "submission", status: "complete", error: "Confirmed validation failure" };
-      else if (mode === "clarify")
-        scene.attentionClarification = {
-          id: "submission",
-          message: "sent",
-          question: "Which surface?",
-          choices: [],
-        };
-      else scene.submissions = [{ id: "submission" }];
-      if (mode === "stale-clarify") {
-        scene.attentionClarification = {
-          id: "old-submission",
-          message: "sent",
-          question: "Which surface?",
-          choices: [],
-        };
-        scene.submissions = [];
+      else if (mode === "abandoned")
+        scene.operation = { id: "submission", status: "complete", acceptance: "abandoned" };
+      else if (mode === "edited-lost") {
+        scene.submissions = [{ mode: "chat", id: "submission" }];
+        exactUnavailable = true;
         await page.evaluate(() => window.h.check());
+        await expect(page.locator("#state")).toContainText('"sceneRevision":2');
         await expect(page.locator("#state")).toContainText('"pending":true');
-        const current = JSON.parse(await page.locator("#state").textContent());
-        assert.equal(current.submission, "submission");
-        scene.attentionClarification = undefined;
-        scene.submissions = [{ id: "submission" }];
-      }
+        await expect(page.locator("#state")).toContainText('"draft":""');
+        exactUnavailable = false;
+        scene.submissions = [{ mode: "chat", id: "later-turn-from-another-tab" }];
+        scene.operation = {
+          id: "submission",
+          status: "complete",
+          input: null,
+          committed: true,
+          replyReady: true,
+          submittedMessage: "earlier text",
+        };
+      } else scene.submissions = [{ mode: "chat", id: "submission" }];
       if (mode === "hidden-return") await page.evaluate(() => window.h.visible(true));
+      else if (mode === "running-then-offline") await page.clock.runFor(2_000);
       else await page.evaluate(() => window.h.check());
       if (mode === "selection") {
         await expect(page.locator("#state")).toContainText('"id":"B"');
@@ -141,19 +161,24 @@ await withBrowser(browser, async () => {
           state.draft,
           mode === "draft" || mode === "retired-draft"
             ? "new draft"
-            : mode === "clarify" || mode === "error" || mode === "same-draft" || mode === "retired-unknown"
+            : ["error", "status-only-error", "abandoned", "same-draft", "edited-lost", "retired-unknown"].includes(mode)
               ? "sent"
               : "",
+          mode,
         );
         assert.equal(
           state.error,
-          mode === "error"
+          ["error", "status-only-error", "cleared-during-failure"].includes(mode)
             ? "Confirmed validation failure"
-            : mode === "retired-unknown"
-              ? "The request outcome is unavailable."
-              : mode.startsWith("retired")
-                ? "The Scene ended. Your turn completed, but the reply text is no longer available."
-                : "",
+            : mode === "abandoned"
+              ? "Villages replaced this request."
+              : mode === "retired-unknown"
+                ? "The request outcome is unavailable."
+                : mode === "edited-lost"
+                  ? "An earlier version of this message went through."
+                  : mode.startsWith("retired")
+                    ? "The Scene ended. Couldn’t open the reply."
+                    : "",
         );
         if (mode !== "error" && mode !== "retired-unknown") assert.equal(state.submission, null);
         if (mode.startsWith("retired")) {

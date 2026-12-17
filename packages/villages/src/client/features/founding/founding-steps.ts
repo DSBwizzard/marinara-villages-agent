@@ -1,14 +1,15 @@
-/** One ordered list for the phase strip, draft navigation and resume labels. */
-export const SETUP_STEPS = ["Setting", "People", "Venues and Map", "Review"] as const;
-export type FoundingPhase = (typeof SETUP_STEPS)[number];
+/** One ordered list for the phase rail and draft navigation. */
+export const FOUNDING_STEP = { Setting: 0, People: 1, Maps: 2, Venues: 3, Review: 4 } as const;
+export type FoundingPhase = keyof typeof FOUNDING_STEP;
+export const SETUP_STEPS = Object.keys(FOUNDING_STEP) as FoundingPhase[];
 
-/** Only the fresh draft contract reaches this navigation helper. */
-export function savedFoundingStep(draft?: {
-  step: number;
-  phase?: FoundingPhase;
-  mapSource?: string;
-  mapImage?: string;
-}): number {
-  if (!draft) return 0;
-  return Number.isInteger(draft.step) ? Math.max(0, Math.min(3, draft.step)) : 0;
+export function savedFoundingStep({ step, phase }: { step: number; phase?: string }): number {
+  if (phase === "Zones") return FOUNDING_STEP.Venues;
+  const named = SETUP_STEPS.findIndex((label) => label === phase);
+  if (named !== -1) return named;
+  // Older drafts without a phase used People at 1, Maps at 2 and Review at 3.
+  if (!Number.isInteger(step) || step < 1) return FOUNDING_STEP.Setting;
+  if (step === 1) return FOUNDING_STEP.People;
+  if (step === 2) return FOUNDING_STEP.Maps;
+  return FOUNDING_STEP.Review;
 }

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
@@ -27,13 +29,14 @@ import { repairStorageId } from "../packages/villages/src/server/features/repair
 function deferred<T = void>() {
   return Promise.withResolvers<T>();
 }
-function fixture(name: string, decisionsEnabled: boolean) {
+function fixture(name: string) {
   const reads: string[] = [];
   const checkpointId = repairStorageId("repair-checkpoint", "shared-checkpoint");
   let checkpoint: { id: string; packageId: string; kind: string; revision: number; data: any } | undefined;
-  let onInterpretation: (() => Promise<void>) | undefined;
+  let onVillageRead: (() => Promise<void>) | undefined;
   const state = defaultVillageState();
   state.name = name;
+  state.narrationStyle.person = name === "application-A" ? "first" : "third";
   state.timeZone = "UTC";
   state.clock = { revision: 1, trustedAt: new Date().toISOString(), recovery: null, replayUntilDate: "" };
   const runtime = {
@@ -42,11 +45,10 @@ function fixture(name: string, decisionsEnabled: boolean) {
         async getById(_package: string, id: string) {
           reads.push(id);
           if (id === checkpointId) return structuredClone(checkpoint ?? null);
-          if (id === "villages-interpretation-settings") {
-            await onInterpretation?.();
-            return { id, revision: 1, data: { decisionsEnabled } };
-          }
-          return id === "villages-village" ? { id, revision: 1, data: structuredClone(state) } : null;
+          if (id === "villages-village") await onVillageRead?.();
+          return id === "villages-village"
+            ? { id, packageId: "villages", kind: "village", revision: 1, data: structuredClone(state) }
+            : null;
         },
         async list() {
           return [];
@@ -91,76 +93,92 @@ function fixture(name: string, decisionsEnabled: boolean) {
       };
     },
     checkpoint: () => structuredClone(checkpoint),
-    holdInterpretation(work: typeof onInterpretation) {
-      onInterpretation = work;
+    holdVillageRead(work: typeof onVillageRead) {
+      onVillageRead = work;
     },
   };
 }
+const unowned = spawnSync(
+  process.execPath,
+  ["--import", "tsx", fileURLToPath(new URL("./fixtures/villages-no-owner.fixture.mjs", import.meta.url))],
+  { encoding: "utf8", windowsHide: true, timeout: 15000 },
+);
+assert.equal(unowned.status, 0, unowned.stdout + unowned.stderr);
+
 async function scopeDispatch() {
-  const a = createActivationScope(),
-    b = fixture("B", true),
-    f = fixture("A", false);
-  const releaseA = a.run(() => configureVillagesRuntime(f.runtime));
-  a.run(() => configureSceneQueries({ activeVenueSession: async () => ({ owner: "A" }) } as unknown as SceneQueries));
-  const epochA = a.run(villagesRuntimeEpoch);
-  const entered = deferred(),
-    resume = deferred();
-  const paused = a.run(async () => {
-    assert.equal(requireHost(), f.runtime);
-    entered.resolve();
-    await resume.promise;
-    assert.equal(requireHost(), f.runtime);
-    assert.equal(villagesRuntimeEpoch(), epochA);
-    assert.equal((await readVillageAuthority()).name, "A");
-    assert.deepEqual(await sceneQueries().activeVenueSession(), { owner: "A" });
-  });
-  await entered.promise;
-  const releaseB = configureVillagesRuntime(b.runtime);
-  const epochB = villagesRuntimeEpoch();
-  assert.notEqual(epochA, epochB);
-  resume.resolve();
-  await paused;
-  const bound = a.bind(function (this: { value: number }, delta: number) {
-    assert.equal(requireHost(), f.runtime);
-    return this.value + delta;
-  });
-  assert.equal(bound.call({ value: 4 }, 3), 7, "binding preserves this and synchronous return");
-  assert.equal(activationScope()?.active, true, "nested run restores the default B owner");
-  assert.equal(requireHost(), b.runtime);
+  const caller = createActivationScope();
+  try {
+    await caller.run(async () => {
+      const a = createActivationScope(),
+        b = fixture("B"),
+        f = fixture("A");
+      const releaseA = a.run(() => configureVillagesRuntime(f.runtime));
+      a.run(() =>
+        configureSceneQueries({ activeVenueSession: async () => ({ owner: "A" }) } as unknown as SceneQueries),
+      );
+      const epochA = a.run(villagesRuntimeEpoch);
+      const entered = deferred(),
+        resume = deferred();
+      const paused = a.run(async () => {
+        assert.equal(requireHost(), f.runtime);
+        entered.resolve();
+        await resume.promise;
+        assert.equal(requireHost(), f.runtime);
+        assert.equal(villagesRuntimeEpoch(), epochA);
+        assert.equal((await readVillageAuthority()).name, "A");
+        assert.deepEqual(await sceneQueries().activeVenueSession(), { owner: "A" });
+      });
+      await entered.promise;
+      const releaseB = configureVillagesRuntime(b.runtime);
+      const epochB = villagesRuntimeEpoch();
+      assert.notEqual(epochA, epochB);
+      resume.resolve();
+      await paused;
+      const bound = a.bind(function (this: { value: number }, delta: number) {
+        assert.equal(requireHost(), f.runtime);
+        return this.value + delta;
+      });
+      assert.equal(bound.call({ value: 4 }, 3), 7, "binding preserves this and synchronous return");
+      assert.equal(activationScope()?.active, true, "nested run restores the calling B owner");
+      assert.equal(requireHost(), b.runtime);
 
-  const binding = createActivationBinding<{ value: number }>("fixture service missing");
-  binding.configure({ value: 9 });
-  assert.throws(() => a.run(binding.get), /fixture service missing/, "missing A slot cannot borrow B's slot");
-  const same = { value: 1 };
-  a.run(() => {
-    const first = binding.configure(same),
-      second = binding.configure(same);
-    first();
-    assert.equal(binding.get(), same, "each repeated registration owns a distinct token");
-    second();
-    assert.throws(binding.get, /fixture service missing/);
-  });
-  releaseA();
-  a.dispose();
-  assert.equal(a.run(villagesRuntimeEpoch), null);
-  assert.throws(() => a.run(villagesDocuments), /runtime is not configured/, "closed A cannot borrow B's host");
-  assert.throws(bound, /runtime is not configured/);
-  assert.equal(requireHost(), b.runtime, "old cleanup preserves the live default");
-  releaseB();
-  assert.equal(villagesRuntimeEpoch(), null);
-  assert.throws(requireHost, /runtime is not configured/);
-  assert.equal(activationScope(), undefined);
+      const binding = createActivationBinding<{ value: number }>("fixture service missing");
+      binding.configure({ value: 9 });
+      assert.throws(() => a.run(binding.get), /fixture service missing/, "missing A slot cannot borrow B's slot");
+      const same = { value: 1 };
+      a.run(() => {
+        const first = binding.configure(same),
+          second = binding.configure(same);
+        first();
+        assert.equal(binding.get(), same, "each repeated registration owns a distinct token");
+        second();
+        assert.throws(binding.get, /fixture service missing/);
+      });
+      releaseA();
+      a.dispose();
+      assert.equal(a.run(villagesRuntimeEpoch), null);
+      assert.throws(() => a.run(villagesDocuments), /runtime is not configured/, "closed A cannot borrow B's host");
+      assert.throws(bound, /runtime is not configured/);
+      assert.equal(requireHost(), b.runtime, "old cleanup preserves the calling owner");
+      releaseB();
+      assert.equal(villagesRuntimeEpoch(), null);
+      assert.throws(requireHost, /runtime is not configured/);
+      assert.equal(activationScope(), caller);
 
-  const thrown = new Error("synchronous fixture error");
-  const scope = createActivationScope();
-  assert.throws(
-    scope.bind(() => {
-      throw thrown;
-    }),
-    (error) => error === thrown,
-  );
-  assert.equal(activationScope(), undefined, "throwing run restores prior context");
-  scope.dispose();
+      const thrown = new Error("synchronous fixture error");
+      const scope = createActivationScope();
+      assert.throws(
+        scope.bind(() => {
+          throw thrown;
+        }),
+        (error) => error === thrown,
+      );
+      assert.equal(activationScope(), caller, "throwing run restores prior context");
+      scope.dispose();
+    });
+  } finally {
+    caller.dispose();
+  }
 }
 async function productionHandlers() {
   async function activate(name: string, compare: boolean) {
@@ -185,25 +203,22 @@ async function productionHandlers() {
   try {
     const entered = deferred(),
       resume = deferred();
-    a.holdInterpretation(async () => {
+    a.holdVillageRead(async () => {
       entered.resolve();
       await resume.promise;
     });
-    const paused = a.engine.inject({ url: "/api/villages/interpretation-settings" });
+    const paused = a.engine.inject({ url: "/api/villages/narration" });
     await entered.promise;
     b = await activate("application-B", true);
-    assert.equal(requireHost(), b.runtime, "direct helpers select the latest successful activation");
-    const responseB = await b.engine.inject({ url: "/api/villages/interpretation-settings" });
+    assert.throws(requireHost, /runtime is not configured/, "activation never installs a process-wide host");
+    assert.equal(b.owner.run(requireHost), b.runtime);
+    const responseB = await b.engine.inject({ url: "/api/villages/narration" });
     assert.equal(responseB.statusCode, 200);
-    assert.equal(responseB.json().settings.decisionsEnabled, true);
+    assert.equal(responseB.json().person, "third");
     resume.resolve();
     const responseA = await paused;
     assert.equal(responseA.statusCode, 200);
-    assert.equal(
-      responseA.json().settings.decisionsEnabled,
-      false,
-      "actual late handler retains its original document store",
-    );
+    assert.equal(responseA.json().person, "first", "actual late handler retains its original document store");
     a.state.setupAt = "already-founded";
     const savedA = structuredClone(a.state),
       beforeSetup = a.reads.length;
@@ -245,7 +260,7 @@ async function productionHandlers() {
     await assert.rejects(
       startVillagesApplication({
         api: {
-          runtime: fixture("failed-replacement", false).runtime,
+          runtime: fixture("failed-replacement").runtime,
           async registerPrivilegedRoutes() {
             failedOwner = activationScope();
             throw failedSetup;
@@ -255,7 +270,7 @@ async function productionHandlers() {
       (error) => error === failedSetup,
     );
     assert.equal(failedOwner?.active, false);
-    assert.equal(requireHost(), b.runtime, "failed production setup never replaces the successful default");
+    assert.equal(b.owner.run(requireHost), b.runtime, "failed production setup preserves the live owner");
     const beforeA = a.reads.length,
       beforeB = b.reads.length;
     await a.application.selfCheck();
@@ -268,12 +283,12 @@ async function productionHandlers() {
     assert.equal(a.application.stop(), stopped, "disposed owner preserves repeated stop identity");
     assert.equal(a.owner.active, false);
     assert.equal(b.owner.active, true);
-    assert.equal(requireHost(), b.runtime, "old production cleanup cannot clear the new default");
+    assert.equal(b.owner.run(requireHost), b.runtime, "old production cleanup cannot clear another owner");
     await assert.rejects(a.application.selfCheck(), /state service is not configured/);
     await b.application.selfCheck();
-    const stillB = await b.engine.inject({ url: "/api/villages/interpretation-settings" });
+    const stillB = await b.engine.inject({ url: "/api/villages/narration" });
     assert.equal(stillB.statusCode, 200);
-    assert.equal(stillB.json().settings.decisionsEnabled, true);
+    assert.equal(stillB.json().person, "third");
   } finally {
     await a.application.stop();
     await b?.application.stop();
@@ -289,7 +304,7 @@ async function main() {
 const watchdog = setTimeout(() => {
   throw new Error("Activation scope scenarios did not finish");
 }, 20_000);
-main()
+await main()
   .catch((error) => {
     console.error(error);
     process.exitCode = 1;

@@ -1,11 +1,17 @@
 import type { VillageRepository } from "../../domain/models/world-repository.js";
 import type { VillageClockRecord, VillageClockView } from "../../../shared/contracts/clock.js";
 import { ZonedDate, validTimeZone } from "../../../shared/helpers/zoned-date.js";
-import { clockAdministration, type VillageClockAuthority } from "./clock-gate.js";
+import type { VillageClockAuthority } from "./clock-gate.js";
 import { badRequest, conflict } from "../../domain/rules/errors.js";
 
 // Keep a month inside the four-digit calendar for agenda planning and ordinary ticks.
 const MAX_VILLAGE_INSTANT = Date.UTC(9999, 10, 30);
+const villageDateKey = (date: Date) =>
+  String(date.getFullYear()).padStart(4, "0") +
+  "-" +
+  String(date.getMonth() + 1).padStart(2, "0") +
+  "-" +
+  String(date.getDate()).padStart(2, "0");
 
 /** Wall time plus a durable development advance. Operational clocks remain on the host. */
 export function createVillageClock(
@@ -26,12 +32,9 @@ export function createVillageClock(
     return next;
   }
   function view(): VillageClockView {
-    // Compatibility for older clients; this version never pauses the village.
     return {
       revision: cached?.revision ?? 1,
       timeZone: zone,
-      paused: false,
-      recovery: null,
       instant: new Date(sources.wall() + (cached?.advanceMs ?? 0)).toISOString(),
       advanceMs: cached?.advanceMs ?? 0,
       worldId: cachedWorld,
@@ -51,20 +54,8 @@ export function createVillageClock(
       stored ? Date.parse(stored.trustedAt) : wall,
       stored && cached?.revision === stored.revision ? Date.parse(cached.trustedAt) : wall,
     );
-    const visitedDate = new ZonedDate(previous, zone);
-    const key =
-      String(visitedDate.getFullYear()).padStart(4, "0") +
-      "-" +
-      String(visitedDate.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(visitedDate.getDate()).padStart(2, "0");
-    const currentDate = new ZonedDate(wall, zone);
-    const currentKey =
-      String(currentDate.getFullYear()).padStart(4, "0") +
-      "-" +
-      String(currentDate.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(currentDate.getDate()).padStart(2, "0");
+    const key = villageDateKey(new ZonedDate(previous, zone));
+    const currentKey = villageDateKey(new ZonedDate(wall, zone));
     const replayUntilDate =
       currentKey < key
         ? [stored?.replayUntilDate ?? "", cached?.replayUntilDate ?? "", key].sort().at(-1)!
@@ -72,10 +63,7 @@ export function createVillageClock(
     const desired: VillageClockRecord = {
       revision: stored?.revision ?? 1,
       trustedAt: new Date(Math.max(wall, previous)).toISOString(),
-      recovery: null,
       replayUntilDate,
-      // Retain offsets from an older explicitly accepted recovery; never shift timers now.
-      shiftTotalMs: stored?.shiftTotalMs ?? 0,
       ...(stored?.advanceMs !== undefined ? { advanceMs: stored.advanceMs } : {}),
       ...(stored?.lastAdvance ? { lastAdvance: stored.lastAdvance } : {}),
       ...(stored?.advanceReceipts ? { advanceReceipts: stored.advanceReceipts } : {}),
@@ -83,26 +71,23 @@ export function createVillageClock(
     if (
       !stored ||
       !state.timeZone ||
-      stored.recovery ||
       stored.replayUntilDate !== desired.replayUntilDate ||
       Date.parse(desired.trustedAt) - Date.parse(stored.trustedAt) >= 10_000
     ) {
       let changed = false;
-      await clockAdministration(() =>
-        repository.mutateAuthority((current) => {
-          if (
-            current.seed !== state.seed ||
-            current.setupAt !== state.setupAt ||
-            current.timeZone !== state.timeZone ||
-            JSON.stringify(current.clock) !== JSON.stringify(stored)
-          ) {
-            changed = true;
-            return;
-          }
-          current.timeZone ||= zone;
-          current.clock = desired;
-        }),
-      );
+      await repository.mutateAuthority((current) => {
+        if (
+          current.seed !== state.seed ||
+          current.setupAt !== state.setupAt ||
+          current.timeZone !== state.timeZone ||
+          JSON.stringify(current.clock) !== JSON.stringify(stored)
+        ) {
+          changed = true;
+          return;
+        }
+        current.timeZone ||= zone;
+        current.clock = desired;
+      });
       if (changed) {
         return observeUnlocked();
       }
@@ -116,13 +101,7 @@ export function createVillageClock(
   }
   return {
     observe: () => serial(observeUnlocked),
-    commit: (work) =>
-      serial(async () => {
-        await observeUnlocked();
-        return work();
-      }),
     now: (advanceMs = cached?.advanceMs ?? 0) => new ZonedDate(sources.wall() + advanceMs, zone),
-    shiftMs: () => cached?.shiftTotalMs ?? 0,
     onAdvance(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -130,6 +109,44 @@ export function createVillageClock(
     advanceSettled() {
       for (const listener of listeners) listener();
     },
+    returnToRealTime: (request) =>
+      serial(async () => {
+        if (!request || typeof request.worldId !== "string" || !Number.isSafeInteger(request.revision))
+          throw badRequest("Refresh the Village clock before returning to real time.");
+        await observeUnlocked();
+        let committed: VillageClockRecord | null = null;
+        await repository.mutateAuthority((state) => {
+          committed = null;
+          const clock = state.clock;
+          if (!clock || JSON.stringify([state.seed, state.setupAt]) !== request.worldId)
+            throw conflict("The Village changed. Refresh its clock first.", "CLOCK_CHANGED");
+          if (!clock.advanceMs) return false;
+          if (clock.revision !== request.revision || !Number.isSafeInteger(clock.revision + 1))
+            throw conflict("Time already changed. Refresh the clock before trying again.", "CLOCK_CHANGED");
+          const status = state.returnCatchup?.batch?.status;
+          if (status && status !== "completed" && status !== "cancelled")
+            throw conflict("Finish Village catch-up before returning to real time.");
+          const wall = sources.wall();
+          const trusted = Math.max(wall + clock.advanceMs, Date.parse(clock.trustedAt));
+          const lastDay = villageDateKey(new ZonedDate(trusted, zone));
+          const replayUntilDate =
+            villageDateKey(new ZonedDate(wall, zone)) < lastDay && clock.replayUntilDate < lastDay
+              ? lastDay
+              : clock.replayUntilDate;
+          state.clock = {
+            ...clock,
+            advanceMs: 0,
+            revision: clock.revision + 1,
+            trustedAt: new Date(trusted).toISOString(),
+            replayUntilDate,
+          };
+          committed = state.clock;
+        });
+        if (committed) cached = committed;
+        const result = await observeUnlocked();
+        if (committed) for (const listener of listeners) listener();
+        return result;
+      }),
     advance: (request, effect) =>
       serial(async () => {
         if (
@@ -150,7 +167,7 @@ export function createVillageClock(
             advanced = false;
             const clock = state.clock;
             if (JSON.stringify([state.seed, state.setupAt]) !== request.worldId || !clock)
-              throw conflict("The Village changed. Refresh its clock before advancing time.");
+              throw conflict("The Village changed. Refresh its clock before advancing time.", "CLOCK_CHANGED");
             if (!state.foundedAt) throw badRequest("Found a Village before advancing time.");
             committed = clock;
             const receipt =
@@ -162,7 +179,7 @@ export function createVillageClock(
               return false;
             }
             if (clock.revision !== request.revision)
-              throw conflict("Time already changed. Refresh the clock before advancing again.");
+              throw conflict("Time already changed. Refresh the clock before advancing again.", "CLOCK_CHANGED");
             const wall = sources.wall();
             const offset = (clock.advanceMs ?? 0) + request.milliseconds;
             const target = wall + offset;
@@ -192,14 +209,12 @@ export function createVillageClock(
             committed = state.clock;
             advanced = true;
           },
-          effect ? { memories: true, wishes: true } : undefined,
+          effect ? { memories: true } : undefined,
         );
         if (committed) cached = committed;
         const result = await observeUnlocked();
         if (advanced) for (const listener of listeners) listener();
         return result;
       }),
-    // An older open client may still submit this request. It is harmless and idempotent.
-    resolve: () => serial(observeUnlocked),
   };
 }

@@ -1,28 +1,25 @@
 import { type SetStateAction, useCallback, useLayoutEffect, useRef } from "react";
-import { useConfirmation } from "../../shared/confirmation.js";
-import type { VenueClass, VenueRequest, VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
+import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
+import { useConfirmation } from "../../shared/confirmation.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
-import { destinationPlaces, freshRowKey } from "../../shared/presentation.js";
-import type { MenuPage } from "../../shared/types.js";
-import { venueClassesFor, venueSpaceFor } from "../../shared/venue.js";
 import type { ExplorationSheet, ExplorationTab } from "../exploration/villages-exploration.js";
 
 export function useOpenVenue(ports: {
   openPlace: (place: VillageVenue) => void;
+  exploreSheet: ExplorationSheet;
   explorationOrigin: React.RefObject<HTMLElement>;
   explorationReturnTab: React.RefObject<ExplorationTab>;
   setExploreSheet: React.Dispatch<SetStateAction<ExplorationSheet>>;
   setMovePrivateZoneId: React.Dispatch<SetStateAction<string>>;
   setOpenPlaceId: React.Dispatch<SetStateAction<string>>;
   setPlayerMovePrivateZoneId: React.Dispatch<SetStateAction<string>>;
-  setScreen: React.Dispatch<
-    SetStateAction<"menu" | "venue" | "home" | "setup" | "resume" | "preparing" | "room" | "person">
-  >;
+  setScreen: React.Dispatch<SetStateAction<"menu" | "venue" | "home" | "setup" | "preparing" | "room" | "person">>;
 }) {
   const {
     explorationOrigin,
     explorationReturnTab,
+    exploreSheet,
     setExploreSheet,
     setMovePrivateZoneId,
     setPlayerMovePrivateZoneId,
@@ -34,7 +31,7 @@ export function useOpenVenue(ports: {
       setMovePrivateZoneId("");
       setExploreSheet(null);
       if (!(document.activeElement instanceof HTMLHeadingElement)) {
-        explorationReturnTab.current = "map";
+        explorationReturnTab.current = exploreSheet?.tab === "places" ? "places" : "map";
         explorationOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       }
       openPlace(place);
@@ -42,6 +39,7 @@ export function useOpenVenue(ports: {
     [
       explorationOrigin,
       explorationReturnTab,
+      exploreSheet,
       openPlace,
       setExploreSheet,
       setMovePrivateZoneId,
@@ -59,35 +57,15 @@ export function useLeaveVenue(ports: {
   venueReturnTo?: "home" | "menu" | "room" | "person";
   setExploreSheet: React.Dispatch<SetStateAction<ExplorationSheet>>;
   setOpenPlaceId: React.Dispatch<SetStateAction<string>>;
-  setScreen: React.Dispatch<
-    SetStateAction<"menu" | "venue" | "home" | "setup" | "resume" | "preparing" | "room" | "person">
-  >;
+  setScreen: React.Dispatch<SetStateAction<"menu" | "venue" | "home" | "setup" | "preparing" | "room" | "person">>;
   setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>>;
   setVenueId: React.Dispatch<SetStateAction<string>>;
   setVenuePage: React.Dispatch<SetStateAction<"view" | "edit" | "proposal">>;
-  setVenueProposalDraft: React.Dispatch<
-    SetStateAction<{
-      classes: VenueClass[];
-      capacity: number;
-
-      title: string;
-      description: string;
-    }>
-  >;
   setVenueZoneKey: React.Dispatch<SetStateAction<string>>;
 }) {
   const { screen, element, explorationReturnTab, venueId, explorationOrigin, venueReturnTo } = ports;
 
-  const {
-    setExploreSheet,
-    setOpenPlaceId,
-    setScreen,
-    setVenueEditDraft,
-    setVenueId,
-    setVenuePage,
-    setVenueProposalDraft,
-    setVenueZoneKey,
-  } = ports;
+  const { setExploreSheet, setOpenPlaceId, setScreen, setVenueEditDraft, setVenuePage } = ports;
   const focusSelector = useRef("");
   useLayoutEffect(() => {
     if (screen !== "home" || !focusSelector.current) return;
@@ -108,115 +86,36 @@ export function useLeaveVenue(ports: {
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [screen, element]);
-  return useCallback(() => {
-    const pinId =
-      explorationReturnTab?.current === "map" ? venueId : explorationOrigin?.current?.getAttribute("data-pin-id");
-    setExploreSheet(null);
-    setVenueId(null);
-    setVenuePage("view");
-    setVenueZoneKey("exterior");
-    setVenueEditDraft(null);
-    setVenueProposalDraft(null);
-    setOpenPlaceId(null);
-    setScreen(venueReturnTo ?? "home");
-    if (!venueReturnTo || venueReturnTo === "home")
-      focusSelector.current = pinId
-        ? `[data-pin-id="${CSS.escape(pinId)}"]`
-        : `[data-explore-tab="${explorationReturnTab?.current ?? "map"}"]`;
-  }, [
-    explorationReturnTab,
-    venueId,
-    explorationOrigin,
-    setExploreSheet,
-    setVenueId,
-    setVenuePage,
-    setVenueZoneKey,
-    setVenueEditDraft,
-    setVenueProposalDraft,
-    setOpenPlaceId,
-    setScreen,
-    venueReturnTo,
-  ]);
-}
-
-export function useAddVenue(ports: { setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>> }) {
-  const { setVenueEditDraft } = ports;
-  return useCallback(() => {
-    setVenueEditDraft({
-      id: freshRowKey(),
-      name: "",
-      form: "",
-      classes: ["other"],
-      spaces: [],
-      residenceCapacity: 1,
-      residentIds: [],
-
-      description: "",
-      category: "",
-      presentation: { mapId: "", image: null, x: null, y: null },
-      occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-      capabilities: [],
-      state: { revision: 0, updatedAt: "", recent: null },
-    });
-  }, [setVenueEditDraft]);
-}
-
-export function useSaveVenue(ports: {
-  openMenu: (tab: MenuPage) => void;
-  setBusy: React.Dispatch<SetStateAction<boolean>>;
-  setSettingsError: React.Dispatch<SetStateAction<string>>;
-  setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
-  setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>>;
-  setVenuesDraft: React.Dispatch<SetStateAction<VillageVenue[]>>;
-  snapshot: VillageSnapshot;
-}) {
-  const { openMenu, setBusy, setSettingsError, setSnapshot, setVenueEditDraft, setVenuesDraft, snapshot } = ports;
-  const lifetime = useVillageMutationLifetime(snapshot?.isFounded, setBusy);
   return useCallback(
-    async (draft: VillageVenue) => {
-      const claim = lifetime.begin();
-      if (!claim) return;
-      setBusy(true);
-      setSettingsError("");
-      try {
-        const existing = snapshot?.settings.venues.some((venue) => venue.id === draft.id) ?? false;
-        const spaces = venueClassesFor(draft).map((item) => venueSpaceFor(draft, item));
-        const next = await request<VillageSnapshot>(
-          existing ? `/locations/venue/${encodeURIComponent(draft.id)}` : "/projects",
-          {
-            method: existing ? "PUT" : "POST",
-            body: JSON.stringify(
-              existing
-                ? { name: draft.name, description: spaces[0]?.description ?? draft.description }
-                : {
-                    name: draft.name,
-                    classes: draft.classes,
-                    description: spaces[0]?.description ?? draft.description,
-                  },
-            ),
-          },
-        );
-        if (!lifetime.owns(claim)) return;
-        const saved = destinationPlaces(next.settings.venues).find((venue) =>
-          existing ? venue.id === draft.id : venue.name.toLowerCase() === draft.name.trim().toLowerCase(),
-        );
-        setSnapshot(next);
-        setVenueEditDraft((current) => (current === draft ? null : current));
-        if (!existing) openMenu("projects");
-        setVenuesDraft((rows) => {
-          const merged = rows.map((row) => (row.id === draft.id && saved ? saved : row));
-          return [
-            ...merged,
-            ...destinationPlaces(next.settings.venues).filter((venue) => !merged.some((row) => row.id === venue.id)),
-          ];
-        });
-      } catch (cause) {
-        if (lifetime.owns(claim)) setSettingsError(messageFrom(cause, "That place could not be saved."));
-      } finally {
-        if (lifetime.finish(claim)) setBusy(false);
-      }
+    (destination?: "map") => {
+      const returnTo = destination === "map" ? "home" : (venueReturnTo ?? "home");
+      const places = returnTo === "home" && (destination === "map" || explorationReturnTab?.current === "places");
+      const pinId =
+        explorationReturnTab?.current === "map" ? venueId : explorationOrigin?.current?.getAttribute("data-pin-id");
+      setExploreSheet(places ? { tab: "places" } : null);
+      setVenuePage("view");
+      setVenueEditDraft(null);
+      setOpenPlaceId(null);
+      setScreen(returnTo);
+      if (returnTo === "home")
+        focusSelector.current =
+          places && venueId
+            ? `[data-exploration-row="${CSS.escape(venueId)}"]`
+            : pinId
+              ? `[data-pin-id="${CSS.escape(pinId)}"]`
+              : `[data-explore-tab="${explorationReturnTab?.current ?? "map"}"]`;
     },
-    [snapshot, openMenu, setBusy, setSettingsError, setSnapshot, setVenueEditDraft, setVenuesDraft, lifetime],
+    [
+      explorationReturnTab,
+      venueId,
+      explorationOrigin,
+      setExploreSheet,
+      setVenuePage,
+      setVenueEditDraft,
+      setOpenPlaceId,
+      setScreen,
+      venueReturnTo,
+    ],
   );
 }
 
@@ -250,10 +149,8 @@ export function useRemoveVenue(ports: {
           residentCharacterIds: string[];
           playerHome: boolean;
           workerCharacterIds: string[];
-          pendingResidenceCharacterIds: string[];
-          remapCount: number;
+          pendingResidenceCount: number;
           roomPresent: boolean;
-          eventCount: number;
         }>(`/locations/venue/${encodeURIComponent(id)}/dependencies`);
         if (!lifetime.owns(claim)) return;
         if (dependencies.roomPresent || dependencies.playerHome || dependencies.residentCharacterIds.length) {
@@ -264,10 +161,10 @@ export function useRemoveVenue(ports: {
           );
           return;
         }
-        const affected = dependencies.residentCharacterIds.length + dependencies.pendingResidenceCharacterIds.length;
+        const affected = dependencies.residentCharacterIds.length + dependencies.pendingResidenceCount;
         const note =
-          affected || dependencies.workerCharacterIds.length || dependencies.remapCount || dependencies.eventCount
-            ? `This place is referenced by ${affected} pending moves, ${dependencies.workerCharacterIds.length} workers, ${dependencies.remapCount} schedule moves, and ${dependencies.eventCount} World changes. Delete it?`
+          affected || dependencies.workerCharacterIds.length
+            ? `This place is referenced by ${affected} pending moves and ${dependencies.workerCharacterIds.length} workers. Delete it?`
             : `Delete ${existing.name}?`;
         if (!(await confirmVillages(note)) || !lifetime.owns(claim)) return;
         const next = await request<VillageSnapshot>(`/locations/venue/${encodeURIComponent(id)}`, {
@@ -284,66 +181,5 @@ export function useRemoveVenue(ports: {
       }
     },
     [snapshot, setBusy, setSettingsError, setSnapshot, setVenuesDraft, lifetime, confirmVillages],
-  );
-}
-
-export function useDecideVenueRequest(ports: {
-  snapshot: VillageSnapshot;
-  requestEdits: Record<
-    string,
-    { name: string; classes: Array<"residence" | "workplace" | "community" | "other">; description: string }
-  >;
-  setBusy: React.Dispatch<SetStateAction<boolean>>;
-  setRequestEdits: React.Dispatch<
-    SetStateAction<
-      Record<
-        string,
-        { name: string; classes: Array<"residence" | "workplace" | "community" | "other">; description: string }
-      >
-    >
-  >;
-  setSettingsError: React.Dispatch<SetStateAction<string>>;
-  setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
-  setVenuesDraft: React.Dispatch<SetStateAction<VillageVenue[]>>;
-}) {
-  const { requestEdits, setBusy, setRequestEdits, setSettingsError, setSnapshot, setVenuesDraft } = ports;
-  const lifetime = useVillageMutationLifetime(ports.snapshot?.isFounded, setBusy);
-  return useCallback(
-    async (entry: VenueRequest, approved: boolean) => {
-      const claim = lifetime.begin();
-      if (!claim) return;
-      setBusy(true);
-      setSettingsError("");
-      try {
-        const submittedEdit = requestEdits[entry.id];
-        const draft = submittedEdit ?? entry.venueDraft;
-        const next = await request<VillageSnapshot>(
-          `/venue-requests/${encodeURIComponent(entry.id)}/${approved ? "approve" : "deny"}`,
-          { method: "POST", body: approved ? JSON.stringify(draft) : undefined },
-        );
-        if (!lifetime.owns(claim)) return;
-        setSnapshot(next);
-        if (approved) {
-          setVenuesDraft((rows) => {
-            const known = new Set(rows.map((venue) => venue.id));
-            return [...rows, ...destinationPlaces(next.settings.venues).filter((venue) => !known.has(venue.id))];
-          });
-        }
-        setRequestEdits((current) => {
-          if (current[entry.id] !== submittedEdit) return current;
-          const nextEdits = { ...current };
-          delete nextEdits[entry.id];
-          return nextEdits;
-        });
-      } catch (cause) {
-        if (lifetime.owns(claim))
-          setSettingsError(
-            messageFrom(cause, approved ? "That venue could not be approved." : "That request could not be denied."),
-          );
-      } finally {
-        if (lifetime.finish(claim)) setBusy(false);
-      }
-    },
-    [requestEdits, setBusy, setRequestEdits, setSettingsError, setSnapshot, setVenuesDraft, lifetime],
   );
 }

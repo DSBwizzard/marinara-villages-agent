@@ -1,15 +1,13 @@
 import { useRef, useState } from "react";
 import type { RoomOperation, RoomRecordEvent, SceneChangeIssue } from "../../../shared/contracts/village.js";
-import type { SceneComposerMode } from "../../shared/types.js";
 import { useSceneReadingSession } from "./reading-session.js";
+import type { SceneFailure, SceneGreetingFailure } from "./scene-error-report.js";
 
-export type LegacySceneRecovery = { sceneId: string; operation: RoomOperation };
+export type ContactRecovery = { sceneId: string; operation: RoomOperation };
 
 /** Always mounted by the application controller so navigation retains this feature state. */
 export function useScenesState(isFounded?: boolean) {
   const sceneReading = useSceneReadingSession(isFounded);
-
-  const [_endFailed, setEndFailed] = useState(false);
 
   const [mailboxOpen, setMailboxOpen] = useState(false);
 
@@ -17,13 +15,17 @@ export function useScenesState(isFounded?: boolean) {
 
   /** What has been typed into the room's box and not yet said. */
   const [roomDraft, setRoomDraft] = useState("");
+  const roomDraftParts = useRef<{
+    sceneId: string;
+    text: string;
+    recipient?: import("../../../shared/contracts/village.js").SceneAction;
+    attachment?: import("./turn-recovery.js").DraftRequest;
+    composition: import("../../../shared/helpers/scene-composer.js").SceneComposition;
+  } | null>(null);
 
-  const [roomMode, setRoomMode] = useState<SceneComposerMode>("chat");
-  const [legacyRecovery, setLegacyRecovery] = useState<LegacySceneRecovery | null>(null);
+  const [contactRecovery, setContactRecovery] = useState<ContactRecovery | null>(null);
 
   const [roomContactBoundary, setRoomContactBoundary] = useState("");
-
-  const [roomContactKind, setRoomContactKind] = useState<"knock" | "call">("call");
 
   const [roomTargetId, setRoomTargetId] = useState("");
 
@@ -31,15 +33,11 @@ export function useScenesState(isFounded?: boolean) {
 
   const roomMoveOperationIdRef = useRef<string | null>(null);
 
-  const [roomRuling, setRoomRuling] = useState("");
-
   const [roomNotices, setRoomNotices] = useState<RoomRecordEvent[]>([]);
 
   const seenRoomEventIdsRef = useRef(new Set<string>());
 
   const dismissedRoomEventIdsRef = useRef(new Set<string>());
-
-  const [roomChangeStatus, setRoomChangeStatus] = useState({ pending: 0, failed: 0, rejected: 0 });
 
   const [roomUnresolvedChanges, setRoomUnresolvedChanges] = useState<SceneChangeIssue[]>([]);
 
@@ -49,21 +47,12 @@ export function useScenesState(isFounded?: boolean) {
 
   const [lastSceneEnding, setLastSceneEnding] = useState("");
 
-  /**
-   * The room's own busy flag, and not the tab's.
-   *
-   * For the reason `placeBusyId` and `spinOffBusyId` have their own: a turn in a
-   * room can be four model calls long, and the tab's shared `busy` greys out the
-   * settings panel, the map and every button in it while it is up. What has to be
-   * shut is the box the answer is coming to, and that is all that is shut.
-   */
+  // A pending Scene response leaves settings and exploration usable.
   const [roomBusy, setRoomBusy] = useState(false);
 
   const leavingRoomPendingRef = useRef(false);
 
   const roomSubmissionIdRef = useRef<string | null>(null);
-
-  const roomLeaveSubmissionIdRef = useRef<string | null>(null);
 
   const roomCompletionRef = useRef<{ roomId: string; submissionId: string } | null>(null);
 
@@ -74,9 +63,9 @@ export function useScenesState(isFounded?: boolean) {
   const restoredSceneDraftRef = useRef("");
 
   /** What the room's last attempt had to say, and empty when it has nothing to. */
-  const [roomError, setRoomError] = useState("");
+  const [roomFailure, setRoomError] = useState<string | SceneFailure>("");
 
-  const [roomGreetingError, setRoomGreetingError] = useState<{ sessionId: string; message: string } | null>(null);
+  const [roomGreetingError, setRoomGreetingError] = useState<SceneGreetingFailure | null>(null);
 
   const [roomGreetingNotice, setRoomGreetingNotice] = useState("");
 
@@ -97,35 +86,26 @@ export function useScenesState(isFounded?: boolean) {
    */
   return {
     sceneReading,
-    _endFailed,
-    setEndFailed,
     mailboxOpen,
     setMailboxOpen,
     roomOpen,
     setRoomOpen,
     roomDraft,
+    roomDraftParts,
     setRoomDraft,
-    roomMode,
-    setRoomMode,
-    legacyRecovery,
-    setLegacyRecovery,
+    contactRecovery,
+    setContactRecovery,
     roomContactBoundary,
     setRoomContactBoundary,
-    roomContactKind,
-    setRoomContactKind,
     roomTargetId,
     setRoomTargetId,
     roomMoveZoneId,
     setRoomMoveZoneId,
     roomMoveOperationIdRef,
-    roomRuling,
-    setRoomRuling,
     roomNotices,
     setRoomNotices,
     seenRoomEventIdsRef,
     dismissedRoomEventIdsRef,
-    roomChangeStatus,
-    setRoomChangeStatus,
     roomUnresolvedChanges,
     setRoomUnresolvedChanges,
     debugDiscardEnabled,
@@ -137,12 +117,12 @@ export function useScenesState(isFounded?: boolean) {
     setRoomBusy,
     leavingRoomPendingRef,
     roomSubmissionIdRef,
-    roomLeaveSubmissionIdRef,
     roomCompletionRef,
     roomSendInFlightRef,
     composerEditVersionRef,
     restoredSceneDraftRef,
-    roomError,
+    roomError: typeof roomFailure === "string" ? roomFailure : roomFailure.message,
+    roomErrorTrace: typeof roomFailure === "string" ? undefined : roomFailure.trace,
     setRoomError,
     roomGreetingError,
     setRoomGreetingError,

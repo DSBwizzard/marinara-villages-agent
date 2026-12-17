@@ -1,26 +1,19 @@
-import type { VillageAgenda, VillageAgendaBlock, VillageRemap, VillageVenue } from "../models/world.js";
-import { flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { composeAgenda } from "./agenda-composition.js";
-import { lookupRemap, remapBlockKey } from "./native-remap.js";
+import type { VillageAgenda, VillageAgendaBlock, VillageVenue } from "../models/world.js";
+import { composeAgenda, type CapturedAgendaShape } from "./agenda-composition.js";
+import {
+  fixedRestAgendaBlock,
+  flexibleAgendaBlock,
+  normalizeAgendaNap,
+  readAgendaPurpose,
+  scheduledAgendaActivity,
+} from "./agenda-flexibility.js";
+import { calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { routineDay } from "./owned-routine.js";
-import { type NativeWeekSchedule, parseBlockRange } from "./schedule-rules.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 
-/** A dated opportunity remains valid across unrelated edits and equivalent splits. */
-export function flexibleAgendaInterval(blocks: readonly VillageAgendaBlock[], start: number, end: number): boolean {
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 1440 || start >= end) return false;
-  let covered = start;
-  for (const row of blocks
-    .filter((row) => row.endMinute > start && row.startMinute < end)
-    .sort((a, b) => a.startMinute - b.startMinute)) {
-    if (row.startMinute > covered || !flexibleAgendaBlock(row)) return false;
-    covered = Math.max(covered, row.endMinute);
-  }
-  return covered >= end;
-}
-
-export const agendaDateKey = (at: Date): string =>
-  `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+export { agendaDateKey } from "../../../shared/helpers/calendar-day.js";
+import { agendaDateKey } from "../../../shared/helpers/calendar-day.js";
+import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
 
 const block = (startMinute: number, endMinute: number, venueId: string, activity: string): VillageAgendaBlock => ({
   startMinute,
@@ -29,42 +22,45 @@ const block = (startMinute: number, endMinute: number, venueId: string, activity
   activity,
 });
 
-/** A complete, varied week exists before any model or schedule is consulted. */
-export function workingAgendaWeek(
-  _venues: readonly VillageVenue[],
-  _name: string,
-): Record<string, VillageAgendaBlock[]> {
-  return Object.fromEntries(
-    VILLAGE_WEEKDAYS.map((weekday) => [
-      weekday,
-      [
-        {
-          startMinute: 0,
-          endMinute: 1440,
-          venueId: "",
-          activity: "Taking care of their own affairs",
-          flexible: true,
-        },
-      ],
-    ]),
-  ) as Record<string, VillageAgendaBlock[]>;
+const openDay = (): VillageAgendaBlock[] => [
+  {
+    ...block(0, 1440, "", "Taking care of their own affairs"),
+    purpose: "unplanned",
+    flexible: true,
+  },
+];
+
+/** Open intervals can receive dated plans and commitments. */
+export function workingAgendaWeek(): Record<string, VillageAgendaBlock[]> {
+  return Object.fromEntries(VILLAGE_WEEKDAYS.map((weekday) => [weekday, openDay()]));
 }
 
-/** Keep elapsed time exactly as it was while adopting a new plan for the rest of today. */
-export function replaceRemainingAgendaDay(
-  previous: readonly VillageAgendaBlock[],
-  next: readonly VillageAgendaBlock[],
-  minute: number,
-): VillageAgendaBlock[] {
-  const at = Math.max(0, Math.min(1440, minute));
-  return [
-    ...previous
-      .filter((part) => part.startMinute < at)
-      .map((part) => ({ ...part, endMinute: Math.min(part.endMinute, at) })),
-    ...next
-      .filter((part) => part.endMinute > at)
-      .map((part) => ({ ...part, startMinute: Math.max(part.startMinute, at) })),
-  ].filter((part) => part.startMinute < part.endMinute);
+export function agendaReadyOn(agenda: VillageAgenda | null, date: string): boolean {
+  if (!agenda) return false;
+  if ((agenda.starterWeekThrough ?? "") >= date && (agenda.starterWeekFrom ?? "") <= date) return true;
+  if (agenda.weeklyFrom && agenda.weeklyThrough && agenda.weeklyFrom <= date && agenda.weeklyThrough >= date)
+    return true;
+  const manual = agenda.manualWeek;
+  if (!manual || manual.through < date) return false;
+  const through = Date.parse(manual.through);
+  if (!Number.isFinite(through)) return false;
+  const from = manual.from ?? new Date(through - (AGENDA_WEEK_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+  return from <= date;
+}
+
+export function agendaTracksDatedPlans(agenda: VillageAgenda | null): boolean {
+  return !!(
+    agenda?.calendarVersion === 1 &&
+    (agenda.starterWeekFrom ||
+      agenda.starterWeekThrough ||
+      agenda.manualWeek ||
+      agenda.weeklyThrough ||
+      agenda.personalizationPending)
+  );
+}
+
+export function agendaPersonalPlansPending(agenda: VillageAgenda, date: string): boolean {
+  return agendaTracksDatedPlans(agenda) && !agendaReadyOn(agenda, date);
 }
 
 /** Preserve valid proposed intervals and fill every gap with the working week. */
@@ -80,7 +76,7 @@ export function completeAgendaWeek(
     VILLAGE_WEEKDAYS.map((weekday) => {
       const raw = Array.isArray(source[weekday]) ? (source[weekday] as unknown[]) : [];
       const candidates = raw
-        .flatMap((entry) => {
+        .flatMap((entry): VillageAgendaBlock[] => {
           if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
           const row = entry as Record<string, unknown>;
           const start = row.startMinute;
@@ -101,12 +97,15 @@ export function completeAgendaWeek(
               : "";
           return [
             {
-              ...block(start as number, end as number, venueId, activity),
+              ...block(start as number, end as number, venueId, normalizeAgendaNap(activity)),
+              ...(readAgendaPurpose(row.purpose) ? { purpose: readAgendaPurpose(row.purpose) } : {}),
+              ...(row.restKind === "sleep" || row.restKind === "other" || row.restKind === "nap"
+                ? { restKind: row.restKind }
+                : {}),
               zoneId: typeof row.zoneId === "string" ? row.zoneId : undefined,
               ...(row.essential === true ? { essential: true } : {}),
               ...(typeof row.commitmentId === "string" ? { commitmentId: row.commitmentId } : {}),
               flexible: row.flexible === true,
-              ...(typeof row.sourceTime === "string" ? { sourceTime: row.sourceTime } : {}),
             },
           ];
         })
@@ -135,109 +134,136 @@ function fillFromFallback(fallback: VillageAgendaBlock[], start: number, end: nu
   });
 }
 
-export function legacyAgendaWeek(
-  agenda: VillageAgenda,
-  fallback: Record<string, VillageAgendaBlock[]>,
-): Record<string, VillageAgendaBlock[]> {
-  if (agenda.week) return completeAgendaWeek(agenda.week, fallback);
-  const day = agenda.day.map((entry) => ({
-    ...block(entry.startMinute, entry.endMinute, entry.venueId, entry.activity),
-    zoneId: entry.zoneId,
-  }));
-  if (!day.length) return fallback;
-  return completeAgendaWeek(Object.fromEntries(VILLAGE_WEEKDAYS.map((weekday) => [weekday, day])), fallback);
-}
+const intersects = (a: VillageAgendaBlock, b: Pick<VillageAgendaBlock, "startMinute" | "endMinute">) =>
+  a.startMinute < b.endMinute && b.startMinute < a.endMinute;
 
-/** Native slots may guide an agenda, but only the persisted village plan is read during play. */
-export function scheduleInformedWeek(
-  base: Record<string, VillageAgendaBlock[]>,
-  native: NativeWeekSchedule,
-  remap: VillageRemap | null,
-): Record<string, VillageAgendaBlock[]> {
-  const proposals: Record<string, VillageAgendaBlock[]> = Object.fromEntries(
-    VILLAGE_WEEKDAYS.map((weekday) => [weekday, []]),
+function withRecurringRest(
+  agenda: VillageAgenda,
+  key: string,
+  base: readonly VillageAgendaBlock[],
+  blocks: VillageAgendaBlock[],
+  restoreAfter: number,
+) {
+  const windows = base.filter(
+    (block) => (block.restKind || block.activity === "Sleeping") && !flexibleAgendaBlock(block),
   );
-  for (const [index, weekday] of VILLAGE_WEEKDAYS.entries()) {
-    for (const entry of native.days[weekday] ?? []) {
-      const range = parseBlockRange(entry.time);
-      if (!range) continue;
-      const key = remapBlockKey(weekday, entry.time);
-      const move = remap?.moves.find((candidate) => remapBlockKey(candidate.day, candidate.time) === key);
-      const translated = lookupRemap(remap, key);
-      const add = (day: string, start: number, end: number) => {
-        if (start >= end) return;
-        const villageBlock = base[day]?.find(
-          (candidate) => candidate.startMinute <= start && candidate.endMinute > start,
-        );
-        proposals[day]!.push({
-          ...block(
-            start,
-            end,
-            move?.venueId ?? villageBlock?.venueId ?? "",
-            translated || villageBlock?.activity || "Taking care of ordinary things",
-          ),
-          sourceTime: entry.time,
-          flexible: move?.flexible === true,
-          zoneId:
-            move?.zoneId ??
-            (move?.venueId && move.venueId !== villageBlock?.venueId ? undefined : villageBlock?.zoneId),
-        });
-      };
-      if (range.end > range.start) {
-        add(weekday, range.start, range.end);
-      } else {
-        add(weekday, range.start, 1440);
-        add(VILLAGE_WEEKDAYS[(index + 1) % VILLAGE_WEEKDAYS.length]!, 0, range.end);
-      }
+  if (!windows.length || agenda.repairedDays?.includes(key)) return blocks;
+  let result = blocks;
+  // Existing commitments keep their times when composing a dated plan with recurring sleep.
+  const commitments = (agenda.reservations ?? []).filter((entry) => entry.dateKey === key && entry.source !== "work");
+  const protectedBlocks = result.filter((block) => !flexibleAgendaBlock(block) || fixedRestAgendaBlock(block));
+  for (const window of windows) {
+    if (window.endMinute <= restoreAfter) continue;
+    let pieces = [{ ...window, startMinute: Math.max(window.startMinute, restoreAfter) }];
+    for (const occupied of [...protectedBlocks, ...commitments])
+      pieces = pieces.flatMap((part) => withoutInterval(part, occupied));
+    for (const piece of pieces) {
+      result = result.flatMap((block) => withoutInterval(block, piece));
+      result.push(piece);
     }
   }
-  return Object.fromEntries(
-    VILLAGE_WEEKDAYS.map((weekday) => {
-      return [weekday, completeAgendaWeek({ [weekday]: proposals[weekday] }, base)[weekday]];
-    }),
-  ) as Record<string, VillageAgendaBlock[]>;
+  return result === blocks ? blocks : result.sort((a, b) => a.startMinute - b.startMinute);
 }
 
-export function agendaBlocksFor(agenda: VillageAgenda, _ingestSchedule: boolean, at: Date): VillageAgendaBlock[] {
+export function activeAgendaSleep(agenda: VillageAgenda | null, now: Date) {
+  const day = agenda?.activeDay;
+  if (!agenda?.calendarVersion || !day || day.dateKey !== agendaDateKey(now)) return;
+  if (agendaPersonalPlansPending(agenda, day.dateKey)) return;
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const activeBlocks = composeAgenda(
+    day.blocks,
+    (agenda.reservations ?? []).filter((reservation) => reservation.dateKey === day.dateKey),
+  );
+  const current = activeBlocks.find(({ startMinute, endMinute }) => minute >= startMinute && minute < endMinute);
+  const blocks = withRecurringRest(
+    agenda,
+    day.dateKey,
+    agenda.repairedWeek?.[day.weekday] ?? agenda.week?.[day.weekday] ?? [],
+    day.blocks,
+    current && scheduledAgendaActivity(current) ? current.endMinute : minute,
+  );
+  if (blocks !== day.blocks) return blocks;
+}
+
+function withoutInterval(block: VillageAgendaBlock, interval: Pick<VillageAgendaBlock, "startMinute" | "endMinute">) {
+  if (!intersects(block, interval)) return [block];
+  return [
+    ...(block.startMinute < interval.startMinute ? [{ ...block, endMinute: interval.startMinute }] : []),
+    ...(block.endMinute > interval.endMinute ? [{ ...block, startMinute: interval.endMinute }] : []),
+  ];
+}
+
+export function ordinaryAgendaBlocksFor(
+  agenda: VillageAgenda,
+  at: Date,
+  activating = false,
+  captured = false,
+): VillageAgendaBlock[] {
   const key = agendaDateKey(at);
   const weekday = VILLAGE_WEEKDAYS[(at.getDay() + 6) % 7]!;
-  const ordinary =
-    agenda.activeDay?.dateKey === key
-      ? agenda.activeDay.blocks
-      : (agenda.plannedDays?.[key] ??
-        (agenda.routineProfile
-          ? routineDay(
-              agenda.routineProfile,
-              agenda.generatedAt || agenda.routineSummary,
-              at,
-              agenda.scheduleInfluenceSnapshot,
-              {
-                version: 1,
-                enabled: agenda.scheduleInfluenceSnapshot?.enabled === true,
-                categories: {
-                  rhythm: true,
-                  busyFree: true,
-                  weekdayWeekend: true,
-                  interests: true,
-                  establishedEntities: true,
-                },
-              },
-            )
-          : undefined) ??
-        agenda.week?.[weekday] ??
-        agenda.day.map((entry) => ({
-          ...block(entry.startMinute, entry.endMinute, entry.venueId, entry.activity),
-          zoneId: entry.zoneId,
-        })));
-  return composeAgenda(ordinary, [
-    ...(agenda.socialActivities ?? [])
-      .filter((activity) => activity.dateKey === key)
-      .map((activity) => ({
-        ...activity,
-        id: activity.wishId,
-        source: "social" as const,
-        replaces: "flexible" as const,
-      })),
-    ...(agenda.reservations ?? []).filter((reservation) => reservation.dateKey === key),
-  ]);
+  const dated = agenda.activeDay?.dateKey === key ? agenda.activeDay.blocks : agenda.plannedDays?.[key];
+  const repeating = agenda.repairedWeek?.[weekday];
+  const pending = agendaPersonalPlansPending(agenda, key);
+  const preserved = agenda.repairedDays?.includes(key) || (agenda.activeDay && key < agenda.activeDay.dateKey);
+  // Old saves may already have written copies of the starter week into dated rows.
+  if (!captured && agendaTracksDatedPlans(agenda) && (!dated || (pending && !preserved))) {
+    if (repeating) return repeating;
+    const sleep = (agenda.week?.[weekday] ?? []).filter(
+      (row) => row.restKind === "sleep" || (row.activity === "Sleeping" && !flexibleAgendaBlock(row)),
+    );
+    return withRecurringRest(agenda, key, sleep, openDay(), 0);
+  }
+  const influence = !agenda.calendarVersion ? agenda.scheduleInfluenceSnapshot : undefined;
+  const blocks =
+    dated ??
+    repeating ??
+    (agenda.calendarVersion && agenda.routineProfile?.baseWeek ? agenda.week?.[weekday] : undefined) ??
+    (agenda.routineProfile
+      ? routineDay(agenda.routineProfile, agenda.generatedAt || agenda.routineSummary, at, influence, {
+          version: 1,
+          enabled: influence?.enabled === true,
+          categories: {
+            rhythm: true,
+            busyFree: true,
+            weekdayWeekend: true,
+            interests: true,
+            establishedEntities: true,
+          },
+        })
+      : undefined) ??
+    agenda.week?.[weekday] ??
+    agenda.day.map((entry) => ({
+      ...block(entry.startMinute, entry.endMinute, entry.venueId, entry.activity),
+      ...(entry.purpose ? { purpose: entry.purpose } : {}),
+      zoneId: entry.zoneId,
+    }));
+  return agenda.calendarVersion === 1 && (agenda.activeDay ? key > agenda.activeDay.dateKey : activating)
+    ? withRecurringRest(agenda, key, repeating ?? agenda.week?.[weekday] ?? [], blocks, 0)
+    : blocks;
+}
+
+export function bookedAgendaDays(agenda: VillageAgenda, now: Date) {
+  const today = agendaDateKey(now);
+  const dates = new Set(
+    (agenda.reservations ?? [])
+      .filter((row) => row.source !== "work" && row.dateKey >= today)
+      .map((row) => row.dateKey),
+  );
+  return Object.fromEntries([...dates].map((key) => [key, ordinaryAgendaBlocksFor(agenda, calendarAt(now, key, 720))]));
+}
+
+export function agendaBlocksFor(
+  agenda: VillageAgenda,
+  at: Date,
+  capturedShape?: CapturedAgendaShape,
+): VillageAgendaBlock[] {
+  const blocks = composeAgenda(
+    ordinaryAgendaBlocksFor(agenda, at),
+    (agenda.reservations ?? []).filter((reservation) => reservation.dateKey === agendaDateKey(at)),
+    capturedShape,
+  );
+  if (capturedShape !== "untyped-joined") return blocks;
+  return blocks.map(({ purpose, ...row }) =>
+    purpose === "unplanned" && row.activity === "Taking care of their own affairs" ? row : { ...row, purpose },
+  );
 }

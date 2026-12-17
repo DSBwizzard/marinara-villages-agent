@@ -3,12 +3,15 @@ import type { FastifyInstance } from "fastify";
 import Fastify from "fastify";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { WRITING_GUIDANCE_MAX_LENGTH } from "../packages/villages/src/server/domain/rules/narration-style.js";
 import { villagesRoutes } from "../packages/villages/src/server/entry/routes.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import type { ResidentAgendas } from "../packages/villages/src/server/features/residents/resident-agenda-service.js";
 import { configureResidentAgendas } from "../packages/villages/src/server/features/residents/resident-agendas.js";
 import { registerAgendaRoutes } from "../packages/villages/src/server/features/residents/routes.js";
+import {
+  mutateVillageState,
+  peekVillageAuthority,
+} from "../packages/villages/src/server/features/world/village-store.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
 async function agendaHttpAdmission() {
@@ -17,18 +20,14 @@ async function agendaHttpAdmission() {
     async queueVillagerAgenda() {
       throw Error("Unexpected background admission.");
     },
-    async backfillAgendas(state) {
+    async queuePendingAgendas(state) {
       return state;
     },
-    async refreshVillagerRemaps() {},
     async buildVillageAgendas() {
       return [];
     },
     async clearVillagerAgenda(characterId, actionId) {
       commands.push(["regenerate", characterId, actionId]);
-    },
-    async setVillagerScheduleInfluence(characterId, value) {
-      commands.push(["influence", characterId, value]);
     },
     agendaBackgroundHandler: {
       async generate() {
@@ -67,12 +66,8 @@ async function agendaHttpAdmission() {
     assert.equal(generated.statusCode, 200);
     assert.deepEqual(generated.json(), { villagers: [] });
     const influenced = await app.inject({ method: "PATCH", url: "/agendas/a/influence", payload: { enabled: false } });
-    assert.equal(influenced.statusCode, 200);
-    assert.deepEqual(influenced.json(), { villagers: [] });
-    assert.deepEqual(commands, [
-      ["regenerate", "a", "review-1"],
-      ["influence", "a", { enabled: false }],
-    ]);
+    assert.equal(influenced.statusCode, 404);
+    assert.deepEqual(commands, [["regenerate", "a", "review-1"]]);
   } finally {
     await app.close();
     release();
@@ -174,8 +169,6 @@ async function currentSceneAndWritingHttp() {
     tense: "past",
     person: "third",
     rating: "nsfw",
-    writingGuidance: "Keep the narration dry and preserve each character's voice.",
-    writingGuidanceMaxLength: WRITING_GUIDANCE_MAX_LENGTH,
   };
   // Recreate the complete activation graph over the same document store to
   // prove persisted settings survive reload without an old preset document.
@@ -198,6 +191,17 @@ async function currentSceneAndWritingHttp() {
       const scene = await app.inject({ method: "GET", url: "/rooms/active" });
       assert.equal(scene.statusCode, 200);
       assert.equal(scene.json().session, null, "the current Scene route remains available in a fresh world");
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/npcs/prepare",
+            payload: { mapId: "map", worldScope: "world", requestId: "retired" },
+          })
+        ).statusCode,
+        404,
+        "Map NPC generation is retired",
+      );
       if (!reload) {
         const initial = await app.inject({ method: "GET", url: "/narration" });
         assert.equal(initial.statusCode, 200);
@@ -205,8 +209,6 @@ async function currentSceneAndWritingHttp() {
           tense: "present",
           person: "second",
           rating: "sfw",
-          writingGuidance: "",
-          writingGuidanceMaxLength: WRITING_GUIDANCE_MAX_LENGTH,
         });
         const saved = await app.inject({ method: "PUT", url: "/narration", payload: desired });
         assert.equal(saved.statusCode, 200);
@@ -216,6 +218,7 @@ async function currentSceneAndWritingHttp() {
           { person: "fourth" },
           { rating: "unknown" },
           { writingGuidance: null },
+          { writingGuidance: "Legacy guidance" },
         ]) {
           assert.equal((await app.inject({ method: "PUT", url: "/narration", payload })).statusCode, 400);
         }
@@ -225,13 +228,91 @@ async function currentSceneAndWritingHttp() {
       assert.deepEqual(read.json(), desired);
       assert.strictEqual(records.get(key("villages", obsolete.id)), obsolete, "retired settings remain untouched");
       assert.equal(accesses.includes(obsolete.id), false, "current writing never reads or writes the retired document");
+      if (reload) {
+        const nameBefore = (await peekVillageAuthority()).name;
+        const invalidPace = await app.inject({
+          method: "PATCH",
+          url: "/settings",
+          payload: { name: "Unwanted change", backgroundPace: "invalid" },
+        });
+        assert.equal(invalidPace.statusCode, 400);
+        assert.equal((await peekVillageAuthority()).name, nameBefore, "Rejected Pace must leave other settings intact");
+        const at = "2026-11-12T08:17:00.000Z";
+        const lastSeen = Date.now() - 2 * 60 * 60_000;
+        await mutateVillageState((state) => {
+          state.returnCatchup = { lastPresenceWallTime: lastSeen };
+        });
+        const review = (payload: Record<string, unknown>) =>
+          app.inject({ method: "POST", url: "/background/review-starting-history", payload });
+        assert.equal((await review({})).statusCode, 400);
+        assert.equal(
+          (await peekVillageAuthority()).returnCatchup?.lastPresenceWallTime,
+          lastSeen,
+          "validating a saved review must not start return catch-up",
+        );
+        const staleReview = await review({
+          id: "villages-background-" + "a".repeat(64),
+          expectedAttempt: 1,
+          expectedInstanceId: "11111111-1111-4111-8111-111111111111",
+          actionId: "stale-review",
+          startingHistoryReview: { citedNotesFrom: "b".repeat(64) },
+        });
+        assert.equal(staleReview.statusCode, 409, staleReview.body);
+        assert.deepEqual((await peekVillageAuthority()).returnCatchup, { lastPresenceWallTime: lastSeen });
+        await mutateVillageState((state) => {
+          state.returnCatchup = {
+            batch: {
+              id: "paused-return",
+              from: at,
+              until: at,
+              budgetDate: "2026-11-12",
+              status: "failed",
+              opportunityLimit: 1,
+              opportunities: [],
+              records: [],
+            },
+          };
+        });
+        const settings = (payload: Record<string, unknown>) =>
+          app.inject({ method: "PATCH", url: "/settings", payload });
+        assert.equal((await settings({})).statusCode, 200, "a settings access check works during a paused return");
+        assert.equal((await app.inject({ method: "PATCH", url: "/settings", payload: [] })).statusCode, 409);
+        assert.equal((await settings({ backgroundPace: "quiet", name: "Changed" })).statusCode, 409);
+        assert.equal((await settings({ name: "Changed" })).statusCode, 409);
+        const turn = await app.inject({ method: "POST", url: "/rooms/turn", payload: {} });
+        assert.equal(turn.statusCode, 409);
+        assert.match(turn.json().error, /catch-up must finish/u);
+        assert.equal(
+          (
+            await app.inject({
+              method: "POST",
+              url: "/background/catchup/continue",
+              payload: { batchId: "paused-return" },
+            })
+          ).statusCode,
+          404,
+          "the old Continue route cannot dismiss a catch-up",
+        );
+        assert.equal((await settings({ backgroundPace: "off" })).json().settings.backgroundPace, "off");
+        assert((await peekVillageAuthority()).returnCatchup!.batch!.dailyReviewLimit! > 0);
+        const pace = await settings({ backgroundPace: "quiet" });
+        assert.equal(pace.statusCode, 200, pace.body);
+        assert.equal(pace.json().settings.backgroundPace, "quiet");
+        const held = await app.inject({ method: "GET", url: "/debug/return-catchup" });
+        assert.equal(held.json().status, "failed", "a Pace change does not resume a paused return");
+        await mutateVillageState((state) => {
+          state.returnCatchup!.batch!.status = "running";
+        });
+        assert.equal((await settings({ backgroundPace: "lively" })).statusCode, 409);
+        assert.equal((await settings({ backgroundPace: "off" })).statusCode, 409);
+      }
     } finally {
       await app.close();
       release();
     }
   }
 }
-main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -17,9 +17,11 @@ export type AccessPermission = {
   zoneId: string;
   visitorId: string;
   issuerId: string;
-  duration: "visit" | "standing";
+  duration: "visit" | "standing" | "lodging";
+  expiresAt?: string;
   /** Unclaimed future invitations bind to exactly one Scene on acceptance. */
   sceneId: string | null;
+  excludedSceneId?: string;
   accompaniedBy: string | null;
   outsideHours: boolean;
   revoked: boolean;
@@ -52,6 +54,8 @@ export type AccessChange = {
   sourceLineIds: string[];
 };
 export type VenueAccessState = {
+  work?: import("./venue-work.js").VenueWork[];
+  workOffers?: import("./venue-work.js").WorkOffer[];
   version: 1;
   revision: number;
   managerIds: string[];
@@ -61,7 +65,7 @@ export type VenueAccessState = {
   exceptions: AccessException[];
   changes: AccessChange[];
   visitDenials: { zoneId: string; visitorId: string; sceneId: string; issuerId: string }[];
-  receipts: Record<string, { fingerprint: string; revision: number; outcome?: "applied" | "rejected" }>;
+  receipts: Record<string, { fingerprint: string; revision: number; outcome?: "rejected" }>;
 };
 export type AccessReason =
   | "entrance"
@@ -72,9 +76,12 @@ export type AccessReason =
   | "member"
   | "public"
   | "invitation"
-  | "regular-visitor"
   | "accompaniment-required"
   | "permission-required";
+export type TrespassReason = "permission-required" | "outside-hours" | "accompaniment-required";
+export function isTrespassReason(reason: unknown): reason is TrespassReason {
+  return reason === "permission-required" || reason === "outside-hours" || reason === "accompaniment-required";
+}
 export type ZoneAccessDecision = {
   allowed: boolean;
   available: boolean;
@@ -89,6 +96,21 @@ export type ZoneAccessDecision = {
 };
 /** Explicit player projections. Never serialize the authoritative ledger. */
 export type ZoneAccessView = {
+  reachable?: boolean;
+  routeBlocked?: boolean;
+  accessNeededVia?: string;
+  canTrespass?: boolean;
+  companions?: { id: string; name: string; staying?: true; trespass?: true }[];
+  nextOpening?: string;
+  visitorHours?: Exclude<ZoneVisitorHours, "inherit">;
+  canAllowAfterHours?: boolean;
+  invitation?: {
+    issuerId: string;
+    duration: AccessPermission["duration"];
+    future: boolean;
+    accompanied: boolean;
+    outsideHours: boolean;
+  };
   decision: ZoneAccessDecision;
   policy?: ZoneAccessPolicy;
   permissions?: AccessPermission[];
@@ -96,10 +118,11 @@ export type ZoneAccessView = {
   changes?: AccessChange[];
 };
 export type VenueAccessView = {
-  canDesignateCommunity?: boolean;
+  work?: import("./venue-work.js").VenueWork[];
   revision: number;
   canManage: boolean;
   canRecover?: boolean;
+  runnerIds?: string[];
   managerIds?: string[];
   visitorHours?: VisitorHours | null;
   bans?: AccessBan[];
@@ -111,9 +134,10 @@ export type AccessCommand = {
   expectedRevision: number;
   zoneId: string | null;
 } & (
-  | { action: "community-venue"; previousVenueId: string; previousRevision: number }
+  | { action: "work-propose"; characterId: string; terms: import("./venue-work.js").VenueWork | null }
+  | { action: "work-decide"; offerId: string; accept: boolean }
   | { action: "recover-managers"; managerIds: string[] }
-  | { action: "venue-policy"; managerIds: string[]; visitorHours: VisitorHours | null }
+  | { action: "venue-policy"; managerIds: string[]; visitorHours?: VisitorHours | null }
   | { action: "zone-policy"; policy: ZoneAccessPolicy }
   | {
       action: "invite";
@@ -121,6 +145,7 @@ export type AccessCommand = {
       duration: "visit" | "standing";
       accompanied: boolean;
       outsideHours: boolean;
+      visitTiming?: "this" | "next";
       sceneId?: string;
     }
   | { action: "revoke"; permissionId: string }
@@ -130,3 +155,33 @@ export type AccessCommand = {
   | { action: "lift-ban"; banId: string }
   | { action: "exception"; permissionId: string; banIds: string[] }
 );
+
+/** Explicit schedules count only when their combined intervals cover every day. */
+export function alwaysOpenVisitorHours(hours: VisitorHours | null): boolean {
+  if (hours === null) return true;
+  const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const minute = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+  return days.every((day, index) => {
+    const intervals: number[][] = [];
+    for (const row of hours) {
+      const start = minute(row.start),
+        end = minute(row.end);
+      if (row.days.includes(day)) intervals.push(start === end ? [0, 1440] : [start, start < end ? end : 1440]);
+      if (start > end && row.days.includes(days[(index + 6) % 7]!)) intervals.push([0, end]);
+    }
+    let through = 0;
+    for (const [start, end] of intervals.sort((a, b) => a[0]! - b[0]!)) {
+      if (start! > through) return false;
+      through = Math.max(through, end!);
+    }
+    return through === 1440;
+  });
+}
+
+/** Older saved Zones retain their effective schedule when the editor removes inheritance. */
+export function zoneVisitingHours(
+  hours: ZoneVisitorHours | undefined,
+  previousDefault: VisitorHours | null = null,
+): Exclude<ZoneVisitorHours, "inherit"> {
+  return hours === "inherit" ? (previousDefault ?? "always") : (hours ?? "always");
+}

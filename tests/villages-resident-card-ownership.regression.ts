@@ -2,8 +2,7 @@ import Fastify from "fastify";
 import assert from "node:assert/strict";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { readVillagerCard, toCatalogEntry } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -38,14 +37,12 @@ function fixture(name: string) {
   state.setupAt = state.foundedAt = stamp;
   state.villagers = [
     {
+      letterFontId: "caveat",
       characterId: "same",
       cardSnapshot: snapshotFromCard(card, 4),
       addedAt: stamp,
       wishes: [],
-      ingestSchedule: false,
-      agenda: unwrittenVillageAgenda(state.venues, card.name),
-      remap: { signature: "retained-remap" } as any,
-      remapFailure: { signature: "retained-failure" } as any,
+      agenda: unwrittenVillageAgenda(),
     },
   ];
   const calls: string[] = [],
@@ -58,7 +55,7 @@ function fixture(name: string) {
     retry: ((next: VillageState) => void) | undefined;
   const note = (operation: string) => {
     calls.push(operation);
-    owners.push(scopedActivation());
+    owners.push(activationScope());
   };
   const service = createResidentCards({
     async readVillageState() {
@@ -67,7 +64,7 @@ function fixture(name: string) {
         pause = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       return structuredClone(state);
     },
@@ -174,16 +171,12 @@ assert.deepEqual(recovered.state.villagers[0]!.agenda, recoveredAgenda);
 
 const color = fixture("Color");
 const retainedAgenda = structuredClone(color.state.villagers[0]!.agenda);
-const retainedRemap = structuredClone(color.state.villagers[0]!.remap);
-const retainedFailure = structuredClone(color.state.villagers[0]!.remapFailure);
 color.card.nameColor = "#123456";
 color.card.dialogueColor = "#654321";
 await color.service.applyVillagerRefresh("same");
 assert.equal(color.state.villagers[0]!.cardSnapshot.revision, 5);
 assert.equal(color.state.villagers[0]!.cardSnapshot.nameColor, "#123456");
 assert.deepEqual(color.state.villagers[0]!.agenda, retainedAgenda);
-assert.deepEqual(color.state.villagers[0]!.remap, retainedRemap);
-assert.deepEqual(color.state.villagers[0]!.remapFailure, retainedFailure);
 
 const prose = fixture("Prose");
 prose.state.villagers[0]!.identityDescription = {
@@ -192,11 +185,8 @@ prose.state.villagers[0]!.identityDescription = {
   initialGenerationComplete: true,
 };
 prose.card.description = "Changed authored prose";
-const firstVenue = venueDraft({ name: "First Venue", description: "A community place", classes: ["community"] }, null);
-const retryVenue = venueDraft(
-  { name: "Retry Venue", description: "A changed community place", classes: ["community"] },
-  null,
-);
+const firstVenue = venueDraft({ name: "First Venue", description: "A community place" }, null);
+const retryVenue = venueDraft({ name: "Retry Venue", description: "A changed community place" }, null);
 prose.state.venues = [firstVenue];
 prose.retryWith((state) => {
   state.venues = [retryVenue];
@@ -213,11 +203,12 @@ assert.equal(
   prose.attempts[0]!.villagers[0]!.cardSnapshot.capturedAt,
   prose.attempts[1]!.villagers[0]!.cardSnapshot.capturedAt,
 );
-assert(prose.attempts[0]!.villagers[0]!.agenda!.day.some((block) => block.venueId === firstVenue.id));
-assert(prose.state.villagers[0]!.agenda!.day.some((block) => block.venueId === retryVenue.id));
-assert(!prose.state.villagers[0]!.agenda!.day.some((block) => block.venueId === firstVenue.id));
-assert.equal(prose.state.villagers[0]!.remap, null);
-assert.equal(prose.state.villagers[0]!.remapFailure, null);
+assert.equal(prose.attempts[0]!.venues[0]!.id, firstVenue.id);
+assert.equal(prose.state.venues[0]!.id, retryVenue.id);
+assert.ok(
+  prose.attempts.every((state) => state.villagers[0]!.agenda!.day.every((block) => !block.venueId)),
+  "Provisional routines never invent destinations from map placement",
+);
 assert.equal(prose.state.villagers[0]!.agenda!.personalizationPending, true);
 
 const removed = fixture("Removed");
@@ -242,54 +233,62 @@ const first = fixture("First owner"),
   second = fixture("Second owner");
 const releaseFirst = one.run(() => configureResidentCards(first.service));
 const releaseSecond = two.run(() => configureResidentCards(second.service));
-const clearFirst = installDefaultActivation(one, () => {});
+
 first.pause();
 first.card.description = "First owner's refreshed prose";
-const pending = applyVillagerRefresh("same");
+const pending = one.run(() => applyVillagerRefresh("same"));
 await first.entered.promise;
-const clearSecond = installDefaultActivation(two, () => {});
-assert.equal((await previewVillagerRefresh("same")).current.name, "Second owner");
+
+await two.run(async () => assert.equal((await previewVillagerRefresh("same")).current.name, "Second owner"));
 first.gate.resolve();
 assert.equal((await pending).village.name, "First owner");
 assert.equal(first.state.villagers[0]!.cardSnapshot.description, "First owner's refreshed prose");
 assert.equal(second.state.villagers[0]!.cardSnapshot.revision, 4);
 assert(first.owners.every((owner) => owner === one));
 assert(second.owners.every((owner) => owner === two));
-one.run(releaseFirst);
+two.run(() => one.run(releaseFirst));
 one.dispose();
-clearFirst();
-assert.equal(
-  (await buildVillageCatalog())[0]!.name,
-  "Second owner",
-  "Older cleanup cannot release the newer card owner.",
+
+await two.run(async () =>
+  assert.equal(
+    (await buildVillageCatalog())[0]!.name,
+    "Second owner",
+    "Older cleanup cannot release the newer card owner.",
+  ),
 );
 
-const app = Fastify();
-try {
-  registerSnapshotCatalogRoutes(app);
-  registerResidentRoutes(app);
-  const list = await app.inject({ method: "GET", url: "/catalog" });
-  assert.equal(list.statusCode, 200);
-  assert.equal(list.json().characters[0].name, "Second owner");
-  const view = await app.inject({ method: "GET", url: "/villagers/same/refresh" });
-  assert.equal(view.statusCode, 200);
-  assert.equal(view.json().characterId, "same");
-  assert.equal(view.json().current.revision, 4);
-  const apply = await app.inject({ method: "POST", url: "/villagers/same/refresh" });
-  assert.equal(apply.statusCode, 200);
-  assert.equal(apply.json().village.name, "Second owner");
-  assert.equal((await app.inject({ method: "GET", url: "/villagers/absent/refresh" })).statusCode, 404);
-} finally {
-  await app.close();
-}
+await two.run(async () => {
+  const app = two.run(() => Fastify());
+  try {
+    two.run(() => registerSnapshotCatalogRoutes(app));
+    two.run(() => registerResidentRoutes(app));
+    const list = await two.run(() => app.inject({ method: "GET", url: "/catalog" }));
+    assert.equal(list.statusCode, 200);
+    two.run(() => assert.equal(list.json().characters[0].name, "Second owner"));
+    const view = await two.run(() => app.inject({ method: "GET", url: "/villagers/same/refresh" }));
+    assert.equal(view.statusCode, 200);
+    two.run(() => assert.equal(view.json().characterId, "same"));
+    two.run(() => assert.equal(view.json().current.revision, 4));
+    const apply = await two.run(() => app.inject({ method: "POST", url: "/villagers/same/refresh" }));
+    assert.equal(apply.statusCode, 200);
+    two.run(() => assert.equal(apply.json().village.name, "Second owner"));
+    await two.run(async () =>
+      assert.equal((await app.inject({ method: "GET", url: "/villagers/absent/refresh" })).statusCode, 404),
+    );
+  } finally {
+    await app.close();
+  }
+});
 const unconfigured = createActivationScope();
-await assert.rejects(
-  unconfigured.run(() => previewVillagerRefresh("same")),
-  /not configured/,
+await two.run(() =>
+  assert.rejects(
+    unconfigured.run(() => previewVillagerRefresh("same")),
+    /not configured/,
+  ),
 );
-two.run(releaseSecond);
+two.run(() => two.run(releaseSecond));
 two.dispose();
-clearSecond();
+
 await assert.rejects(
   two.run(() => applyVillagerRefresh("same")),
   /not configured/,

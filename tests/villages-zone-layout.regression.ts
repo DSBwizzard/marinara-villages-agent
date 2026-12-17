@@ -20,9 +20,35 @@ import {
   zonePositionFits,
 } from "../packages/villages/src/shared/helpers/zone-layout.js";
 import { contactNeighborIds } from "../packages/villages/src/shared/helpers/zone-contact.js";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import type { VenueScene } from "../packages/villages/src/server/domain/models/scene-model.js";
-import type { VillageProject } from "../packages/villages/src/server/domain/models/world.js";
+import { immutableMemoryValue } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { zoneConnectionPath } from "../packages/villages/src/client/shared/zone-connection-path.js";
+
+for (const layout of [
+  { a: { x: 0, y: 0 }, b: { x: 32, y: 0 } },
+  { a: { x: 0, y: 0 }, b: { x: 0, y: 14 } },
+  { a: { x: 0, y: 0 }, b: { x: 68, y: 42 } },
+  { a: { x: 0, y: 0 }, middle: { x: 0, y: 24 }, b: { x: 0, y: 48 } },
+]) {
+  const points = zoneConnectionPath(layout, "a", "b")
+    .split(" ")
+    .map((p) => p.split(",").map(Number));
+  assert.ok(new Set(points.map((p) => p.join(","))).size > 1, "Touching boxes retain a visible connection");
+  for (let i = 1; i < points.length; i++) {
+    const [x, y] = points[i - 1],
+      [endX, endY] = points[i];
+    assert.ok(x === endX || y === endY, "All connection segments are orthogonal");
+    for (const p of Object.values(layout)) {
+      assert.ok(
+        !(x === endX
+          ? x > p.x && x < p.x + 32 && Math.max(y, endY) > p.y && Math.min(y, endY) < p.y + 14
+          : y > p.y && y < p.y + 14 && Math.max(x, endX) > p.x && Math.min(x, endX) < p.x + 32),
+        "Connections route around boxes",
+      );
+    }
+  }
+}
 
 const f = fixture(),
   state = structuredClone(f.state()),
@@ -35,6 +61,11 @@ venue.zones = Array.from({ length: 7 }, (_, i) => ({
 }));
 const ids = venue.zones.map((z) => z.id);
 const positions = resolveZoneLayout(ids);
+assert.doesNotThrow(() => immutableMemoryValue(positions), "Resolved positions are valid saved-memory JSON containers");
+const unusual = readZoneLayout(Object.fromEntries([["__proto__", { x: 0, y: 0 }]]), ["__proto__"])!;
+assert.equal(Object.getPrototypeOf(unusual), Object.prototype);
+assert.ok(Object.hasOwn(unusual, "__proto__"));
+assert.deepEqual(immutableMemoryValue(unusual)["__proto__"], { x: 0, y: 0 }, "Authored IDs remain own data properties");
 assert.ok(ids.every((id) => zonePositionFits(positions, id, positions[id])));
 assert.equal(
   readZoneLayout({ ...positions, "zone:1": positions.exterior }, ids),
@@ -57,6 +88,14 @@ const command = () => ({
 });
 const first = command();
 applyVenueZoneLayout(state, venue, first);
+assert.doesNotThrow(
+  () => immutableMemoryValue(venue.zoneLayout),
+  "Layout edits can enter the authoritative saved-memory snapshot",
+);
+assert.doesNotThrow(
+  () => immutableMemoryValue(coerceVillageState(state).venues[0].zoneLayout),
+  "Decoded layout stays compatible with the persistence boundary",
+);
 assert.deepEqual(JSON.parse(JSON.stringify(venue.zoneLayout)), JSON.parse(JSON.stringify(positions)));
 assert.deepEqual(
   JSON.parse(JSON.stringify(coerceVillageState(state).venues[0].zoneLayout)),
@@ -109,11 +148,19 @@ zone.access = {
   visitorHours: "inherit",
   accompanied: false,
 };
+assert.doesNotThrow(
+  () => applyVenueZoneLayout(state, structuredClone(venue), unauthorized),
+  "Venue operators can rewire general Zones with legacy delegates",
+);
+zone.kind = "personal";
+zone.ownerId = "other";
 assert.throws(
   () => applyVenueZoneLayout(state, venue, unauthorized),
   /managers/,
   "A Venue manager cannot rewire independently managed private boundaries",
 );
+zone.kind = "public";
+delete zone.ownerId;
 zone.access = {
   mode: "public",
   managerIds: ["player"],
@@ -123,12 +170,14 @@ zone.access = {
   visitorHours: "always",
   accompanied: false,
 };
-state.projects.push({ venueId: venue.id, lifecycle: { phase: "planning" } } as VillageProject);
-assert.throws(() => applyVenueZoneLayout(state, venue, unauthorized), /current Venue project/);
-state.projects = [];
 const cosmetic = command();
 cosmetic.positions.exterior = { x: 2, y: 2 };
 venue.access!.managerIds = ["other"];
+assert.throws(
+  () => applyVenueZoneLayout(state, venue, cosmetic, true),
+  /End the active Scene/,
+  "Even cosmetic arrangement waits until the Scene ends",
+);
 applyVenueZoneLayout(state, venue, cosmetic);
 assert.deepEqual(
   venue.zoneLayout!.exterior,
@@ -141,7 +190,7 @@ assert.equal(
   undefined,
   "Removed structural IDs are pruned without discarding remaining positions",
 );
-const home = newSetupVenue("home", "residence", 0.2, 0.3, true);
+const home = newSetupVenue("home", 0.2, 0.3, true);
 home.layout = "both";
 home.privateSpaces = [startingZone(home, true)];
 home.form = "Cottage";
@@ -176,7 +225,7 @@ assert.deepEqual(
   "All references can be cleared for an actor",
 );
 assert.doesNotThrow(() => parsePlace(removed, true), "Removing a moved Zone prunes positions and incoming links");
-const legacy = newSetupVenue("legacy", "residence", 0.2, 0.3, true);
+const legacy = newSetupVenue("legacy", 0.2, 0.3, true);
 legacy.layout = "both";
 legacy.privateSpaces = [startingZone(legacy, true)];
 const removedHub = removeFoundingZone(legacy, legacy.spaces![0].id);

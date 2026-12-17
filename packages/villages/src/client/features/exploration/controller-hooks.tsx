@@ -6,15 +6,19 @@ export function useExplorationOutsideClick(ports: {
   element: HTMLElement;
   exploreSheet: import("./villages-exploration.js").ExplorationSheet;
   openPlaceId: string;
-  screen: "home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person";
+  screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
   setExploreSheet: React.Dispatch<React.SetStateAction<import("./villages-exploration.js").ExplorationSheet>>;
   setOpenPlaceId: React.Dispatch<React.SetStateAction<string>>;
 }) {
   const { closeExploration, element, exploreSheet, openPlaceId, screen, setExploreSheet, setOpenPlaceId } = ports;
   useEffect(() => {
     if (screen !== "home" || (!exploreSheet && !openPlaceId)) return;
+    const keepsExplorationOpen = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !!target.closest(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"]), .villages-catchup-overlay`);
     const outside = (event: PointerEvent) => {
       if (
+        keepsExplorationOpen(event.target) ||
         !(event.target instanceof Element) ||
         !element.contains(event.target) ||
         event.target.closest(
@@ -40,7 +44,13 @@ export function useExplorationOutsideClick(ports: {
       } else closeExploration();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && element.contains(event.target as Node)) closeExploration();
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !keepsExplorationOpen(event.target) &&
+        element.contains(event.target as Node)
+      )
+        closeExploration();
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);

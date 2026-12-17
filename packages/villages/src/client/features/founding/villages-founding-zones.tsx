@@ -4,11 +4,17 @@ import { resolveZoneLayout } from "../../../shared/helpers/zone-layout.js";
 import { connectionProblem, materializeConnections } from "../../../shared/helpers/zone-contact.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 
-function foundingLayoutZones(venue: VillageVenue) {
+export function foundingLayoutZones(venue: VillageVenue) {
   return materializeConnections([
     { id: "exterior", name: "Entrance", kind: "exterior", connectedTo: undefined as string[] | undefined },
-    ...(venue.spaces ?? []).map((zone) => ({ ...zone, kind: "public" })),
-    ...(venue.privateSpaces ?? []).map((zone) => ({ ...zone, kind: "restricted" })),
+    ...(venue.spaces ?? []).map((zone) => ({
+      ...zone,
+      kind: "public",
+    })),
+    ...(venue.privateSpaces ?? []).map((zone) => ({
+      ...zone,
+      kind: "personal",
+    })),
   ]);
 }
 
@@ -68,6 +74,7 @@ export function FoundingConnections({
   allowAdd = false,
   busy = false,
   readOnly = false,
+  layoutOnly = false,
 }: {
   venue: VillageVenue;
   onPatch(venue: VillageVenue): void;
@@ -77,12 +84,14 @@ export function FoundingConnections({
   allowAdd?: boolean;
   busy?: boolean;
   readOnly?: boolean;
+  layoutOnly?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
-  const editingLayout = editing && !readOnly;
+  const editingLayout = (editing || layoutOnly) && !readOnly;
   const zones = foundingLayoutZones(venue);
+  const canRemove = zones.length > 2 && !!selectedZoneId && selectedZoneId !== "exterior";
   const remove = () => {
-    if (!selectedZoneId || selectedZoneId === "exterior") return;
+    if (!canRemove || !selectedZoneId) return;
     onPatch(removeFoundingZone(venue, selectedZoneId));
     onSelect?.("exterior");
   };
@@ -90,7 +99,7 @@ export function FoundingConnections({
     <section className="villages-founding-zone-nav" data-editing={editingLayout} aria-label="Zones">
       <header className="villages-founding-zone-nav-heading">
         <h3>Zones</h3>
-        {editingLayout ? (
+        {editingLayout && !layoutOnly ? (
           <button type="button" disabled={busy} onClick={() => setEditing(false)}>
             Finish layout
           </button>
@@ -120,7 +129,6 @@ export function FoundingConnections({
         </>
       ) : (
         <ZoneMap
-          compact
           zones={zones}
           positions={venue.zoneLayout}
           selectedId={selectedZoneId}
@@ -133,11 +141,7 @@ export function FoundingConnections({
                 <button type="button" disabled={busy || zones.length >= 7} onClick={() => onAdd?.(false)}>
                   Add Zone
                 </button>
-                <button
-                  type="button"
-                  disabled={busy || !selectedZoneId || selectedZoneId === "exterior"}
-                  onClick={remove}
-                >
+                <button type="button" disabled={busy || !canRemove} onClick={remove}>
                   Remove Zone
                 </button>
               </>

@@ -74,15 +74,13 @@ export async function previewBackgroundJobs() {
   return binding.get().previewBackgroundJobs();
 }
 
-/** Private server-only frozen inputs and response receipts for deliberate migration. */
+/** Current server-only job ownership and admitted inputs. */
+export function decidingAutomaticRetry(job: Parameters<BackgroundWorkService["decidingAutomaticRetry"]>[0]): boolean {
+  return binding.get().decidingAutomaticRetry(job);
+}
 export function backgroundJobSnapshot(kind: BackgroundKind, subjectId: string) {
   return binding.get().backgroundJobSnapshot(kind, subjectId);
 }
-
-export function backgroundLegacyFounding(subjectId: string, seed: string, revision: string) {
-  return binding.get().backgroundLegacyFounding(subjectId, seed, revision);
-}
-
-export function retireLegacyFounding(...args: Parameters<BackgroundWorkService["retireLegacyFounding"]>) {
-  return binding.get().retireLegacyFounding(...args);
+export function pendingStartingHistoryInputs(seed: string) {
+  return binding.get().pendingStartingHistoryInputs(seed);
 }

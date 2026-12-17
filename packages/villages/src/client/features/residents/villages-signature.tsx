@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useState } from "react";
 import type {
   ResidentSignature,
   ResidentSignatureImage,
@@ -21,12 +23,16 @@ export function VillagerSignature({
   signature,
   saved,
   request,
+  toolsContainer,
+  artContainer,
 }: {
   actorId: string;
   name: string;
   signature?: ResidentSignature;
   saved?: ResidentSignatureImage;
   request: Request;
+  toolsContainer: HTMLElement | null;
+  artContainer: HTMLElement | null;
 }) {
   const [view, setView] = useState<ResidentSignatureView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,9 +90,8 @@ export function VillagerSignature({
       setBusy(false);
     }
   };
-  return (
-    <div className={`${P}-signature`}>
-      <SignatureArt name={name} signature={local} saved={image} />
+  const controls = (
+    <div>
       <div className={`${P}-signature-controls`}>
         {view?.available || view?.recoverable ? (
           <button type="button" disabled={busy || running} onClick={() => void draw()}>
@@ -118,8 +123,21 @@ export function VillagerSignature({
       {view?.status === "interrupted" ? (
         <p role="status">Generation was interrupted and may have been charged. Retry is deliberate.</p>
       ) : null}
-      {error || view?.error ? <p role="alert">{error || view?.error}</p> : null}
+      {error || view?.error ? <ErrorNotice action="person" message={error || view?.error} /> : null}
     </div>
+  );
+  return (
+    <>
+      {artContainer
+        ? createPortal(
+            <div className={`${P}-signature`}>
+              <SignatureArt name={name} signature={local} saved={image} ink />
+            </div>,
+            artContainer,
+          )
+        : null}
+      {toolsContainer ? createPortal(controls, toolsContainer) : null}
+    </>
   );
 }
 
@@ -127,11 +145,14 @@ export function SignatureArt({
   name,
   signature,
   saved,
+  ink = false,
 }: {
   name: string;
   signature?: ResidentSignature;
   saved?: ResidentSignatureImage | null;
+  ink?: boolean;
 }) {
+  const inkId = useId();
   const [broken, setBroken] = useState("");
   const local = signature ?? { name, hand: "flowing", slant: 0, spacing: 0, flourish: 0 };
   const url = saved?.image.url;
@@ -141,8 +162,29 @@ export function SignatureArt({
       role="img"
       aria-label={`${url && broken !== url ? saved?.name : local.name}'s signature`}
     >
+      {ink ? (
+        <svg className="mari-rgb-static-icon" width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
+          <defs>
+            <filter id={inkId} colorInterpolationFilters="sRGB">
+              <feColorMatrix type="luminanceToAlpha" />
+              <feComponentTransfer>
+                <feFuncA type="linear" slope="-1.25" intercept="1.125" />
+              </feComponentTransfer>
+              <feComposite operator="in" in2="SourceAlpha" result="ink" />
+              <feFlood floodColor="currentColor" />
+              <feComposite operator="in" in2="ink" />
+            </filter>
+          </defs>
+        </svg>
+      ) : null}
       {url && broken !== url ? (
-        <img className={`${P}-signature-image`} src={url} alt="" onError={() => setBroken(url)} />
+        <img
+          className={`${P}-signature-image`}
+          src={url}
+          alt=""
+          onError={() => setBroken(url)}
+          style={ink ? { filter: `url("#${inkId}")` } : undefined}
+        />
       ) : (
         <>
           <span
@@ -154,7 +196,7 @@ export function SignatureArt({
           >
             {local.name}
           </span>
-          <svg className={`${P}-signature-flourish`} viewBox="0 0 220 32" aria-hidden="true">
+          <svg className={`${P}-signature-flourish mari-rgb-static-icon`} viewBox="0 0 220 32" aria-hidden="true">
             <path d={flourishes[local.flourish] ?? flourishes[0]} />
           </svg>
         </>

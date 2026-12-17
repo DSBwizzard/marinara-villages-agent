@@ -1,6 +1,7 @@
 import type { PersonaResponse, VillageLorebookOption, VillageSnapshot } from "../../shared/contracts/village.js";
 import { useVisibleInterval } from "./activity.js";
-import { messageFrom, request } from "./api.js";
+import { invalidatesRead, messageFrom, request } from "./api.js";
+import { requestNotice, supportReason, type SupportNotice } from "./support-report.js";
 import { createVillagesClientId } from "./request-id.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -58,7 +59,7 @@ export function useSnapshotReference(ports: {
 }) {
   const { currentSnapshotRef, snapshot } = ports;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     currentSnapshotRef.current = snapshot;
   }, [currentSnapshotRef, snapshot]);
 }
@@ -67,8 +68,9 @@ export function useSnapshotReference(ports: {
 export function useLoadVillageSnapshot(ports: {
   readonly setError: React.Dispatch<React.SetStateAction<string>>;
   readonly beginSnapshotRead: () => SnapshotRead;
+  readonly setSnapshotFailure?: React.Dispatch<React.SetStateAction<SupportNotice | undefined>>;
 }) {
-  const { setError, beginSnapshotRead } = ports;
+  const { setError, beginSnapshotRead, setSnapshotFailure } = ports;
 
   return useCallback(
     async (options: { signal?: AbortSignal; quiet?: boolean } = {}) => {
@@ -77,13 +79,20 @@ export function useLoadVillageSnapshot(ports: {
         const next = await request<VillageSnapshot>("", {
           signal: options.signal,
         });
-        if (!options.signal?.aborted && read.publish(next)) setError("");
+        if (!options.signal?.aborted && read.publish(next)) {
+          setError("");
+          setSnapshotFailure?.(undefined);
+        }
       } catch (cause) {
-        if (options.signal?.aborted || options.quiet || !read.publish(null)) return;
-        setError(messageFrom(cause, "Could not read the village."));
+        if (options.signal?.aborted || options.quiet || !read.isCurrent()) return;
+        if (invalidatesRead(cause)) read.publish(null);
+        const notice = requestNotice(cause, "open", "Couldn’t load the Village.");
+        const message = supportReason(notice.diagnostic) ?? messageFrom(cause, notice.message);
+        setError(message);
+        setSnapshotFailure?.({ ...notice, message });
       }
     },
-    [beginSnapshotRead, setError],
+    [beginSnapshotRead, setError, setSnapshotFailure],
   );
 }
 
@@ -95,12 +104,20 @@ export function useVillagePresence(ports: {
   snapshot: VillageSnapshot;
 }) {
   const { visible, presenceSession, beginSnapshotRead, snapshot } = ports;
+  const [returning, setReturning] = useState(true);
+  const [returnProblem, setReturnProblem] = useState<SupportNotice>();
   useEffect(() => {
-    if (!snapshot?.isFounded || !visible) return;
+    if (!snapshot?.isFounded || !visible) {
+      setReturning(true);
+      return;
+    }
     presenceSession.current ||= createVillagesClientId();
+    setReturning(true);
+    setReturnProblem(undefined);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let reading = false;
+    let checked = false;
     const heartbeat = async () => {
       if (controller.signal.aborted || reading) return;
       reading = true;
@@ -112,9 +129,16 @@ export function useVillagePresence(ports: {
           body: JSON.stringify({ sessionId: presenceSession.current, visible: true }),
           signal: controller.signal,
         });
-        if (!controller.signal.aborted && presence.snapshot) read.publish(presence.snapshot);
-      } catch {
-        // A lost heartbeat expires on the server; no action is resubmitted here.
+        if (controller.signal.aborted) return;
+        if (presence.snapshot) read.publish(presence.snapshot);
+        checked = true;
+        setReturning(false);
+        setReturnProblem(undefined);
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          const problem = requestNotice(cause, "catchup", messageFrom(cause, "Couldn’t check the Village."));
+          if (!checked || problem.httpStatus === 503) setReturnProblem(problem);
+        }
       } finally {
         reading = false;
         if (!controller.signal.aborted) timer = setTimeout(() => void heartbeat(), 30_000);
@@ -137,6 +161,7 @@ export function useVillagePresence(ports: {
       }).catch(() => {});
     };
   }, [snapshot?.isFounded, visible, presenceSession, beginSnapshotRead]);
+  return { returning, returnProblem };
 }
 
 /** Faster shared reads have an owner: unfinished background work. */
@@ -150,6 +175,30 @@ export function usePendingWorkPolling(ports: {
     ports.backgroundPending ? 5_000 : null,
     ports.visible,
   );
+}
+
+export function useVillageTransition(
+  visible: boolean,
+  moment: VillageSnapshot["village"] | undefined,
+  loadSnapshot: (options?: { signal?: AbortSignal; quiet?: boolean }) => Promise<void>,
+) {
+  const instant = moment?.instant;
+  const next = moment?.nextTransitionAt;
+  useEffect(() => {
+    const delay = Date.parse(next ?? "") - Date.parse(instant ?? "");
+    if (!visible || !Number.isFinite(delay) || delay <= 0) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      await loadSnapshot({ signal: controller.signal, quiet: true });
+      if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 30_000);
+    };
+    timer = setTimeout(() => void refresh(), delay + 1_000);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [visible, instant, next, loadSnapshot]);
 }
 
 export function useLoadPersonas(ports: {

@@ -29,8 +29,8 @@ function Harness(){
   state.setRoomEnded(initial==='closed');state.setRoomDraft('A draft');state.setRoomError('A error');
   if(window.options.marker)state.roomCompletionRef.current={roomId:'A',submissionId:'prior-marker'};
  },[]);
- const commands={open:()=>open({id:'other',name:'Other'},'workplace','owner','private','private-room'),
-  zone:()=>open({id:'mill',name:'Mill'},undefined,'',undefined,'exterior'),greet:()=>greet(room?.id),
+ const commands={open:()=>open({id:'other',name:'Other'},'private-room'),
+  zone:()=>open({id:'mill',name:'Mill'},'exterior'),greet:()=>greet(room?.id),
   continue:()=>continueRoom(room?.id),close:closeRoom};
  const launch=work=>{window.pending.push(work());return window.pending.length-1};
  window.h={run:kind=>launch(commands[kind]),twice:kind=>{launch(commands[kind]);launch(commands[kind])},
@@ -173,14 +173,12 @@ root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
         assert.equal(await f.loads(), 2);
         assert.deepEqual(f.requests[0].body, {
           venueId: "other",
-          spaceClass: "workplace",
-          privateOwnerId: "owner",
-          entryArea: "private",
           zoneId: "private-room",
+          follow: true,
           ...(initial === null ? {} : { expectedSceneRevision: 0 }),
         });
         assert.deepEqual(f.requests[1].body, { sessionId: "A-new" });
-        assert.deepEqual(await f.page.evaluate(() => window.timeouts), [20_000]);
+        assert.deepEqual(await f.page.evaluate(() => window.timeouts), []);
         assert.equal(
           (await f.refs()).completion,
           null,
@@ -201,7 +199,12 @@ root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
         assert.equal((await f.state()).busy, false);
         assert.equal(await f.loads(), 1);
         if (kind === "zone")
-          assert.deepEqual(f.requests[0].body, { sessionId: "A", zoneId: "exterior", expectedSceneRevision: 0 });
+          assert.deepEqual(f.requests[0].body, {
+            sessionId: "A",
+            zoneId: "exterior",
+            follow: true,
+            expectedSceneRevision: 0,
+          });
         if (kind === "greet") assert.deepEqual(f.requests[0].body, { sessionId: "A" });
         await f.finish();
       }

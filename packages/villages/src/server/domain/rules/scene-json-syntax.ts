@@ -1,39 +1,10 @@
-/** Syntax-only normalization. Never guess quotation boundaries, values, or missing closers. */
-export function normalizeSceneJson(text: string): string {
-  let result = "",
-    quoted = false,
-    escaped = false;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]!;
-    if (quoted) {
-      if (escaped) {
-        result += char;
-        escaped = false;
-      } else if (char === "\\") {
-        result += char;
-        escaped = true;
-      } else if (char === '"') {
-        result += char;
-        quoted = false;
-      } else if (char === "\n") result += "\\n";
-      else if (char === "\r") result += "\\r";
-      else if (char === "\t") result += "\\t";
-      else result += char;
-    } else if (char === '"') {
-      quoted = true;
-      result += char;
-    } else if (
-      char !== "," ||
-      !/^[\x20\t\r\n]*[}\]]/u.test(text.slice(index + 1)) ||
-      /[\[{:,]/u.test(result.trimEnd().slice(-1))
-    )
-      result += char;
-  }
-  return result;
-}
+import type { SceneJsonIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
 
 /** Reject duplicate keys rather than resolving an ambiguous repaired object by last-key wins. */
-export function parseSceneObject(text: string): Record<string, unknown> | null {
+export function parseSceneObject(
+  text: string,
+  onIssue?: (issue: SceneJsonIssue) => void,
+): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -47,12 +18,17 @@ export function parseSceneObject(text: string): Record<string, unknown> | null {
       else if (token.startsWith('"') && tokens[index + 1] === ":") {
         const keys = stack.at(-1);
         const key = JSON.parse(token) as string;
-        if (!keys || keys.has(key)) return null;
+        if (!keys || keys.has(key)) {
+          if (keys) onIssue?.("duplicate_key");
+          return null;
+        }
         keys.add(key);
       }
     }
     return value as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    if (error instanceof SyntaxError && /^(Unexpected end of JSON input|Unterminated string)/u.test(error.message))
+      onIssue?.("incomplete_json");
     return null;
   }
 }

@@ -1,20 +1,12 @@
+import { VillageIcon } from "../../shared/VillageIcon.js";
 import type { MobileMapBox, MobileMapSize } from "./villages-mobile-map";
-import { type DOMAttributes, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, type DOMAttributes, type ReactNode, useLayoutEffect } from "react";
 
 const P = "marinara-capability-villages";
 
-export type ExplorationTab = "map" | "places" | "people" | "projects" | "more";
+export type ExplorationTab = "map" | "places" | "people" | "more";
 
 export type ExplorationSheet = { tab: "places" | "people" };
-
-export type ExplorationRow = {
-  id: string;
-  name: string;
-  detail: string;
-  onSelect?: () => void;
-  selected?: boolean;
-  actions?: { label: string; onSelect: () => void }[];
-};
 
 export type ExplorationPin = {
   id: string;
@@ -37,12 +29,13 @@ export function useExplorationViewport(host: HTMLElement, active: boolean): void
       const focused =
         document.activeElement instanceof Element &&
         host.contains(document.activeElement) &&
-        document.activeElement.matches("." + P + "-explore-sheet input");
+        document.activeElement.matches("." + P + "-locations-directory input");
       const inset =
         focused && viewport && viewport.scale === 1
           ? Math.max(0, host.getBoundingClientRect().bottom - viewport.offsetTop - viewport.height)
           : 0;
       host.style.setProperty("--villages-exploration-inset", inset + "px");
+      if (inset > 0 && focused) document.activeElement?.scrollIntoView({ block: "nearest" });
     };
     const observer = new ResizeObserver(update);
     observer.observe(host);
@@ -63,28 +56,12 @@ export function useExplorationViewport(host: HTMLElement, active: boolean): void
 }
 
 export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) {
+  if (name === "people" || name === "places") return <VillageIcon name={name} />;
   const paths: Record<typeof name, ReactNode> = {
     map: (
       <>
         <path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2Z" />
         <path d="M9 3v16M15 5v16" />
-      </>
-    ),
-    places: (
-      <>
-        <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z" />
-        <circle cx="12" cy="10" r="3" />
-      </>
-    ),
-    people: (
-      <>
-        <circle cx="9" cy="7" r="4" />
-        <path d="M2 21v-3a7 7 0 0 1 14 0v3ZM17 3a4 4 0 0 1 0 8M20 21v-3a7 7 0 0 0-3-6" />
-      </>
-    ),
-    projects: (
-      <>
-        <path d="m14 5 5 5M3 21l9-9m1-8 3-2 6 6-2 3-7-7ZM3 21l3-1-2-2-1 3Z" />
       </>
     ),
     more: (
@@ -103,6 +80,7 @@ export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) 
   };
   return (
     <svg
+      className="mari-rgb-static-icon"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -117,19 +95,21 @@ export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) 
   );
 }
 
-export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "projects", "more"] as const;
+export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "more"] as const;
 
 export function ExplorationNavigation({
   active,
+  compact,
   disabled,
   onChoose,
 }: {
   active: ExplorationTab;
+  compact: boolean;
   disabled: boolean;
   onChoose: (tab: ExplorationTab, button: HTMLButtonElement) => void;
 }) {
   return (
-    <nav className={P + "-explore-nav"} aria-label="Village exploration">
+    <nav className={P + "-explore-nav"} data-compact={compact || undefined} aria-label="Village exploration">
       {EXPLORATION_DESTINATIONS.map((tab) => (
         <button
           key={tab}
@@ -139,8 +119,8 @@ export function ExplorationNavigation({
           aria-pressed={active === tab}
           onClick={(event) => onChoose(tab, event.currentTarget)}
         >
-          <MapIcon name={tab} />
-          <span>{tab[0].toUpperCase() + tab.slice(1)}</span>
+          {tab === "more" ? <VillageIcon name="settings" /> : <MapIcon name={tab} />}
+          <span>{tab === "places" ? "Locations" : tab[0].toUpperCase() + tab.slice(1)}</span>
         </button>
       ))}
     </nav>
@@ -162,6 +142,7 @@ export function ExplorationMarkers({
   offset?: { id: string; x: number; y: number } | null;
   pinInteractions?(pin: ExplorationPin): DOMAttributes<HTMLButtonElement>;
 }) {
+  const labels: { left: number; right: number; top: number }[] = [];
   return (
     <>
       {pins
@@ -170,19 +151,33 @@ export function ExplorationMarkers({
           const left = picture.left + pin.x * picture.width;
           const top = picture.top + pin.y * picture.height;
           if (left < 0 || top < 0 || left > frame.width || top > frame.height) return null;
+          const pinLeft = left + (offset?.id === pin.id ? offset.x : 0);
+          const halfWidth = Math.min(frame.width <= 700 ? 70 : 90, pin.text.length * 3.8 + 7);
+          const label = { left: pinLeft - halfWidth, right: pinLeft + halfWidth, top };
+          const crowded =
+            !onNudge &&
+            labels.some(
+              (other) => Math.abs(top - other.top) < 26 && label.left < other.right + 4 && label.right > other.left - 4,
+            );
+          if (!crowded) labels.push(label);
           return (
             <span
               key={pin.id}
               className={P + "-explore-anchor"}
-              style={{
-                left: left + (offset?.id === pin.id ? offset.x : 0),
-                top: top + (offset?.id === pin.id ? offset.y : 0),
-              }}
+              style={
+                {
+                  left: pinLeft,
+                  top: top + (offset?.id === pin.id ? offset.y : 0),
+                  "--pin-left": `${pinLeft}px`,
+                  "--pin-right": `${frame.width - pinLeft}px`,
+                } as CSSProperties
+              }
             >
               <button
                 type="button"
                 className={P + "-pin " + P + "-explore-marker"}
                 data-selected={pin.selected ? "true" : "false"}
+                data-crowded={crowded || undefined}
                 data-pin-id={pin.id}
                 data-kind="place"
                 aria-label={pin.text}
@@ -215,99 +210,5 @@ export function ExplorationMarkers({
           );
         })}
     </>
-  );
-}
-
-export function LocationNavigator({
-  rows,
-  search,
-  onSearch,
-  disabled,
-  onClose,
-  mobile,
-  focusSearch,
-}: {
-  rows: ExplorationRow[];
-  search: string;
-  onSearch: (value: string) => void;
-  disabled: boolean;
-  onClose: () => void;
-  mobile: boolean;
-  focusSearch: boolean;
-}) {
-  const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const selectedId = rows.find((row) => row.selected)?.id;
-  useEffect(() => {
-    if (focusSearch) searchRef.current?.focus({ preventScroll: true });
-  }, [focusSearch]);
-  useEffect(() => {
-    listRef.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
-  const filtered = rows.filter((row) => row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
-  return (
-    <aside
-      className={P + "-location-navigator " + P + "-explore-sheet"}
-      data-layout={mobile ? "navigator-sheet" : "navigator-rail"}
-      aria-label="Places navigator"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <header>
-        <h2>Places</h2>
-        <button type="button" aria-label={mobile ? "Close places" : "Collapse places"} onClick={onClose}>
-          <MapIcon name="close" />
-        </button>
-      </header>
-      <label className={P + "-explore-search"}>
-        <span className={P + "-sr-only"}>Search places</span>
-        <input
-          ref={searchRef}
-          autoComplete="off"
-          type="search"
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-          placeholder="Find a place"
-        />
-      </label>
-      <div ref={listRef} className={P + "-explore-list"}>
-        {filtered.map((row) => (
-          <div key={row.id} className={P + "-navigator-place"} data-selected={row.selected ? "true" : "false"}>
-            <button
-              type="button"
-              className={P + "-explore-row"}
-              data-exploration-row={row.id}
-              aria-pressed={row.selected === true}
-              disabled={disabled || !row.onSelect}
-              onClick={row.onSelect}
-            >
-              <MapIcon name="places" />
-              <span>
-                <strong>{row.name}</strong>
-                <small>{row.detail}</small>
-              </span>
-            </button>
-            {row.selected ? (
-              <div className={P + "-navigator-actions"}>
-                {row.actions?.map((action) => (
-                  <button key={action.label} type="button" disabled={disabled} onClick={action.onSelect}>
-                    {action.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ))}
-        {filtered.length === 0 ? (
-          <p className={P + "-explore-empty"} role="status">
-            {search.trim() ? "No matching places." : "No places yet."}
-          </p>
-        ) : null}
-      </div>
-    </aside>
   );
 }

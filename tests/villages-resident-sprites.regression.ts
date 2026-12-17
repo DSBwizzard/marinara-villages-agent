@@ -1,51 +1,52 @@
-import { downloadSpriteImage } from "../packages/villages/src/client/shared/image-download.js";
 import assert from "node:assert/strict";
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { villagesWalk } from "../packages/villages/src/shared/helpers/scene-paragraphs.ts";
+import { selectSpriteImage } from "../packages/villages/src/client/features/scenes/villages-sprite-stage.ts";
 import {
-  selectSpriteImage,
-  spriteFacing,
-} from "../packages/villages/src/client/features/scenes/villages-sprite-stage.ts";
+  emptySpriteManager,
+  managerResidentSprite,
+} from "../packages/villages/src/server/domain/rules/sprite-manager-model.js";
 import {
   coerceVillageState,
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { parseVenueReply } from "../packages/villages/src/server/domain/rules/scene-reply.js";
+import { lineStagingCues } from "../packages/villages/src/shared/helpers/scene-staging.js";
+import { readNarrationReply } from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import {
   describeSpriteExpressions,
   resolveSpriteExpression,
   resolveSceneSpriteExpressions,
   validateSpriteExpression,
 } from "../packages/villages/src/server/domain/rules/sprite-expressions.js";
-import {
-  parseVillagesTurnBeats,
-  renderVillagesTurnBeats,
-} from "../packages/villages/src/server/domain/rules/turn-beats.js";
-const answer = `[expression:happy] "Welcome home."\n\n[expression:unknown] "Maybe."\n\n[side] "Quiet now."`;
-const beats = parseVillagesTurnBeats(answer);
-assert.ok(beats);
-assert.deepEqual(
-  beats.map((beat) => beat.expression ?? null),
-  ["happy", "unknown", null],
-);
-assert.equal(renderVillagesTurnBeats(beats).includes("[expression:"), false);
-const walk = villagesWalk(renderVillagesTurnBeats(beats), beats);
-assert.deepEqual(walk.expressions, ["happy", "unknown"]);
-assert.equal(walk.asides[1]?.[0]?.text, '"Quiet now."');
-assert.deepEqual(villagesWalk('"Old line."', null).expressions, [null]);
-const directions = [spriteFacing(1, -1), spriteFacing(1, 0), spriteFacing(1, 2)];
-assert.deepEqual(directions, ["front", "left", "right"]);
 const images = [
   { view: "front" as const, label: "neutral", url: "/front-neutral" },
   { view: "front" as const, label: "happy", url: "/front-happy" },
   { view: "side" as const, label: "neutral", url: "/side-neutral" },
 ];
-assert.deepEqual(selectSpriteImage(images, "happy", "left"), { image: images[2], mirrored: true });
-assert.deepEqual(selectSpriteImage(images, "happy", "right"), { image: images[2], mirrored: false });
-assert.deepEqual(selectSpriteImage(images.slice(0, 2), "happy", "left"), { image: images[1], mirrored: false });
+const legacyManager = emptySpriteManager();
+legacyManager.expressions = [
+  { id: "paired", name: "Happy" },
+  { id: "single", name: "Thoughtful" },
+];
+legacyManager.assignments = [
+  { expressionId: "paired", view: "front", engineFilename: "happy.png" },
+  { expressionId: "paired", view: "side", engineFilename: "happy-alt.png" },
+  { expressionId: "single", view: "side", engineFilename: "thoughtful.png" },
+];
+legacyManager.defaultExpressionId = "paired";
+legacyManager.defaultView = "side";
+const storedManager = structuredClone(legacyManager);
+const ordinary = managerResidentSprite(legacyManager, "resident")!;
+assert.deepEqual(
+  ordinary.expressions.map(({ filename, view }) => ({ filename, view })),
+  [
+    { filename: "happy-alt.png", view: "front" },
+    { filename: "thoughtful.png", view: "front" },
+  ],
+);
+assert.deepEqual(legacyManager, storedManager, "Reading ordinary sprites preserves all paired saved assignments");
+assert.deepEqual(selectSpriteImage(images, "happy"), { image: images[1], mirrored: false });
+assert.deepEqual(selectSpriteImage(images, "happy"), { image: images[1], mirrored: false });
+assert.deepEqual(selectSpriteImage(images.slice(0, 2), "happy"), { image: images[1], mirrored: false });
 const customImages = [
   {
     view: "side" as const,
@@ -56,14 +57,10 @@ const customImages = [
   },
   { view: "front" as const, label: "running", expressionId: "e-running", url: "/running" },
 ];
-assert.equal(selectSpriteImage(customImages, "", "left")?.image.url, "/delighted");
-assert.equal(selectSpriteImage(customImages, "e-running", "left")?.image.url, "/delighted");
-assert.equal(
-  selectSpriteImage(customImages, "pleased", "front")?.image.url,
-  "/delighted",
-  "unavailable labels use the default",
-);
-assert.equal(selectSpriteImage(customImages, "unknown", "front")?.image.url, "/delighted");
+assert.equal(selectSpriteImage(customImages, "")?.image.url, "/delighted");
+assert.equal(selectSpriteImage(customImages, "e-running")?.image.url, "/running");
+assert.equal(selectSpriteImage(customImages, "pleased")?.image.url, "/delighted", "unavailable labels use the default");
+assert.equal(selectSpriteImage(customImages, "unknown")?.image.url, "/delighted");
 const directionalImages = [
   { view: "front" as const, label: "neutral", expressionId: "e-neutral", isDefault: true, url: "/front-default" },
   { view: "side" as const, label: "smile", expressionId: "e-smile", url: "/side-smile" },
@@ -75,20 +72,26 @@ const directionalImages = [
   },
 ];
 assert.deepEqual(
-  selectSpriteImage(directionalImages, "e-smile", "front"),
-  { image: directionalImages[0], mirrored: false },
-  "player attention uses the front default when the expression has only side artwork",
+  selectSpriteImage(directionalImages, "e-smile"),
+  { image: directionalImages[1], mirrored: false },
+  "The chosen expression is used regardless of its old facing",
 );
-assert.deepEqual(selectSpriteImage(directionalImages, "e-smile", "left"), {
+assert.deepEqual(selectSpriteImage(directionalImages, "e-smile"), {
   image: directionalImages[1],
-  mirrored: true,
+  mirrored: false,
 });
 assert.deepEqual(
-  selectSpriteImage(directionalImages, "missing", "right"),
-  { image: directionalImages[2], mirrored: false },
-  "left-facing originals mirror toward a resident on the right",
+  selectSpriteImage(directionalImages, "missing"),
+  { image: directionalImages[0], mirrored: false },
+  "Missing expressions use the ordinary default",
 );
-assert.equal(selectSpriteImage([], "e-smile", "front"), null);
+assert.equal(selectSpriteImage([], "e-smile"), null);
+const exactDefaultImages = [
+  { ...directionalImages[0], isDefault: false },
+  { ...directionalImages[2], isDefault: true },
+];
+assert.equal(selectSpriteImage(exactDefaultImages, "")?.image.url, "/side-default");
+assert.equal(selectSpriteImage(exactDefaultImages, "e-neutral")?.image.url, "/front-default");
 const semanticSprite = {
   assetId: "villages-123e4567-e89b-42d3-a456-426614174000",
   expressions: [
@@ -110,28 +113,28 @@ const catalog = describeSpriteExpressions({
   expressions: [...semanticSprite.expressions, { ...semanticSprite.expressions[0], view: "side" as const }],
 });
 const described = JSON.parse(catalog);
-assert.deepEqual(described.views, ["front", "side"], "the writer sees every available view of one expression");
+assert.equal(Object.hasOwn(described, "views"), false, "The writer sees one sprite pool");
 assert.equal(described.id, "e-running");
 assert.equal(validateSpriteExpression(semanticSprite, "e-running"), "e-running");
 assert.equal(validateSpriteExpression(semanticSprite, "running"), "", "new selections require stable IDs");
 assert.equal(validateSpriteExpression(semanticSprite, "e-someone-else"), "", "another character's IDs are rejected");
 
-const staged = parseVenueReply(
+const staged = readNarrationReply(
   {
-    heardPlayerBy: [],
     segments: [
-      { kind: "dialogue", speakerId: "resident-a", text: "Hello.", heardBy: ["resident-b"], gazeAt: "resident-b" },
-      { kind: "dialogue", speakerId: "resident-b", text: "Hi.", heardBy: ["resident-a"], gazeAt: "outsider" },
-      { kind: "whisper", speakerId: "resident-a", text: "Quiet.", heardBy: ["resident-b"], targetId: "resident-b" },
+      { kind: "dialogue", delivery: "whisper", speakerId: "resident-a", text: "Quiet.", targetId: "resident-b" },
     ],
   },
   ["resident-a", "resident-b"],
 );
-assert.equal(staged.lines[0]?.gazeAt, "resident-b");
-assert.equal(staged.lines[1]?.gazeAt, undefined, "unknown gaze targets cannot steer the stage");
-assert.equal(staged.lines[2]?.gazeAt, "resident-b", "whispers face their target without extra model output");
+const whisper = staged.segments[0]!;
+assert.equal(whisper.kind, "dialogue");
+assert.deepEqual(
+  lineStagingCues({ ...whisper, kind: "whisper" }),
+  [{ characterId: "resident-a", look: { target: "villager", characterId: "resident-b" } }],
+  "Whispers face their target without extra model output",
+);
 
-const now = new Date().toISOString();
 assert.equal(defaultVillageState().spriteCardFlipEnabled, true, "new Villages start with flips on");
 assert.equal(
   coerceVillageState(defaultVillageState()).spriteCardFlipEnabled,
@@ -153,27 +156,7 @@ assert.equal(
   true,
   "the Village document preserves the shared setting through storage round trips",
 );
-const resident = {
-  characterId: "a",
-  addedAt: now,
-  cardSnapshot: { id: "a", revision: 1, sourceStatus: "available", name: "A", capturedAt: now },
-  sprite: semanticSprite,
-};
-assert.equal(
-  coerceVillageState({ ...defaultVillageState(), wishSystemVersion: 3, villagers: [resident] }).villagers[0]?.sprite,
-  null,
-  "retired unversioned assignments are ignored",
-);
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const entry = readFileSync(
-  join(root, "packages/villages/src/client/features/residents/villages-sprite-manager.tsx"),
-  "utf8",
-);
-assert.match(entry, /Upload images/);
-assert.match(entry, /Save and use in Scenes/);
-assert.match(entry, /Download saved PNG/);
-assert.doesNotMatch(entry, /generate-sheet|repair-background|Suggest another pose/);
-console.log("Resident expressions, stage selection, gaze, portrait fallback and retired assignments passed.");
+console.log("Resident expressions, stage selection, gaze and portrait fallback passed.");
 
 // Engine filenames group automatically, independently of reviewed display labels.
 const variantSprite = {
@@ -195,32 +178,75 @@ const grouped = JSON.parse(
 assert.equal(grouped.name, "happy");
 assert.equal(grouped.id, "g-e-base");
 assert.equal(grouped.isDefault, true);
-assert.deepEqual(grouped.views, ["front", "side"]);
+assert.equal(Object.hasOwn(grouped, "views"), false);
 assert.equal(choices.length, 2, "a single suffixed sad image stays an individual choice");
 assert.equal(validateSpriteExpression(variantSprite, grouped.id, false), "");
-assert.equal(resolveSpriteExpression(variantSprite, grouped.id, false, "front", 0.9), "");
-assert.equal(resolveSpriteExpression(variantSprite, grouped.id, true, "front", 0), "e-base");
-assert.equal(resolveSpriteExpression(variantSprite, grouped.id, true, "front", 0.99), "e-second");
-assert.equal(resolveSpriteExpression(variantSprite, grouped.id, true, "side", 0), "e-side");
-assert.equal(
-  resolveSpriteExpression(variantSprite, "e-first", true, "front", 0.99),
-  "e-first",
-  "concrete choices never reroll",
-);
+assert.equal(resolveSpriteExpression(variantSprite, grouped.id, false, 0.9), "");
+assert.equal(resolveSpriteExpression(variantSprite, grouped.id, true, 0), "e-base");
+assert.equal(resolveSpriteExpression(variantSprite, grouped.id, true, 0.99), "e-side");
+assert.equal(resolveSpriteExpression(variantSprite, grouped.id, true, 0), "e-base");
+assert.equal(resolveSpriteExpression(variantSprite, "e-first", true, 0.99), "e-first", "concrete choices never reroll");
 assert.ok(!describeSpriteExpressions(variantSprite, false).includes('"id":"g-'));
 assert.equal(
-  resolveSpriteExpression(semanticSprite, grouped.id, true, "front", 0),
+  resolveSpriteExpression(semanticSprite, grouped.id, true, 0),
   "",
   "groups cannot select another resident's artwork",
 );
+
+const numberedPairs = {
+  defaultExpressionId: "e-one",
+  expressions: [
+    { expressionId: "e-one", name: "Big_Smile_01", spriteName: "front_a", view: "front" as const },
+    { expressionId: "e-one", name: "Big_Smile_01", spriteName: "side_x", view: "side" as const },
+    { expressionId: "e-two", name: "BIG_SMILE_02", spriteName: "front_b", view: "front" as const },
+    { expressionId: "e-three", name: "Big_Smile_03", spriteName: "front_c", view: "front" as const },
+    { expressionId: "e-three", name: "Big_Smile_03", spriteName: "side_y", view: "side" as const },
+  ],
+};
+const numberedId = "g-e-one";
+assert.deepEqual(JSON.parse(describeSpriteExpressions(numberedPairs, true)), {
+  id: numberedId,
+  name: "Big_Smile",
+  isDefault: true,
+});
+assert.equal(resolveSpriteExpression(numberedPairs, numberedId, true, 0.5), "e-two");
+assert.equal(resolveSpriteExpression(numberedPairs, numberedId, true, 0.5), "e-two");
+assert.equal(resolveSpriteExpression(numberedPairs, numberedId, false, 0.5), "");
+assert.equal(resolveSpriteExpression(numberedPairs, "e-one", true, 0.99), "e-one");
+const withPlainFront = {
+  ...numberedPairs,
+  expressions: [
+    { ...numberedPairs.expressions[0], name: "Big_Smile" },
+    { ...numberedPairs.expressions[4], name: "Big_Smile_03" },
+  ],
+};
+assert.equal(resolveSpriteExpression(withPlainFront, numberedId, true, 0.99), "e-three");
+assert.equal(resolveSpriteExpression(withPlainFront, numberedId, true, 0), "e-one");
+
+const named = {
+  named: true as const,
+  expressions: [
+    { expressionId: "e-a", name: "Happy_01", view: "front" as const },
+    { expressionId: "e-b", name: "Happy_pajamas_02", view: "front" as const },
+    { expressionId: "e-c", name: "Happy_pajamas_04", view: "side" as const },
+    { expressionId: "e-d", name: "Happy_pajamas_05", view: "side" as const },
+    { expressionId: "e-e", name: "Unhappy_pajamas_04", view: "side" as const },
+    { expressionId: "e-f", name: "Happy_pajamas_talk", view: "side" as const },
+  ],
+};
+assert.equal(resolveSpriteExpression(named, "happy_pajamas_wounded", true, 0.99), "e-d");
+assert.equal(resolveSpriteExpression(named, "happy_pajamas_wounded", true, 0.99), "e-d");
+assert.equal(resolveSpriteExpression(named, "happy_pajamas", false, 0.99), "e-b");
+assert.equal(resolveSpriteExpression(named, "happy_formal", true, 0), "e-a");
+assert.equal(resolveSpriteExpression(named, "unhappy", true, 0), "e-e");
+assert.equal(resolveSpriteExpression(named, "unknown_pajamas", true, 0), "");
+
 const cueLines = [
   { speakerId: "a", staging: [{ characterId: "a", look: { target: "villager" as const, characterId: "b" } }] },
-  { speakerId: "a", expression: grouped.id, staging: [{ characterId: "a", expression: grouped.id }] },
+  { speakerId: "a", staging: [{ characterId: "a", expression: grouped.id }] },
   {
     speakerId: "a",
-    expression: grouped.id,
-    gazeAt: "b",
-    staging: [{ characterId: "a", look: { target: "player" as const } }],
+    staging: [{ characterId: "a", expression: grouped.id, look: { target: "player" as const } }],
   },
 ];
 const stageState = { a: { position: "left" as const, expression: "", look: { target: "player" as const } } };
@@ -231,9 +257,8 @@ resolveSceneSpriteExpressions(
   true,
   () => 0.99,
 );
-assert.equal(cueLines[1].expression, "e-side", "gaze-only cues persist to later variant selection");
-assert.equal(cueLines[1].staging[0].expression, "e-side", "speaker and staging share the same concrete pick");
-assert.equal(cueLines[2].expression, "e-second", "explicit staging attention wins over older gaze hints");
+assert.equal(cueLines[1].staging[0].expression, "e-side", "Gaze-only cues persist to later variant selection");
+assert.equal(cueLines[2].staging[0].expression, "e-side", "Attention does not switch sprite pools");
 const persisted = JSON.parse(JSON.stringify(cueLines));
 resolveSceneSpriteExpressions(
   persisted,
@@ -252,32 +277,3 @@ assert.equal(
   coerceVillageState({ ...defaultVillageState(), spriteVariantsEnabled: undefined }).spriteVariantsEnabled,
   true,
 );
-
-const globalHost = globalThis as typeof globalThis & { __MARINARA_HOST__?: unknown };
-const previousHost = globalHost.__MARINARA_HOST__;
-const downloads: unknown[] = [];
-try {
-  globalHost.__MARINARA_HOST__ = {
-    api: {
-      api: {
-        download: async (...args: unknown[]) => {
-          downloads.push(args);
-        },
-      },
-    },
-  };
-  await downloadSpriteImage("/api/sprites/villages-owned/file/saved.png", "happy.png");
-  assert.deepEqual(downloads, [["/sprites/villages-owned/file/saved.png", "happy.png"]]);
-  globalHost.__MARINARA_HOST__ = {
-    api: {
-      api: {
-        download: async () => {
-          throw new Error("Host save failed");
-        },
-      },
-    },
-  };
-  await assert.rejects(downloadSpriteImage("/api/sprites/owned/file/image.png", "image.png"), /Host save failed/);
-} finally {
-  globalHost.__MARINARA_HOST__ = previousHost;
-}

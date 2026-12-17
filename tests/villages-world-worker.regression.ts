@@ -1,9 +1,10 @@
-import { fixtureWishIdentity, fixtureRelationshipIdentity } from "./helpers/village-storage.fixture.js";
+import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
+import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
+import { initialOpening } from "./helpers/venues.fixture.js";
 import { createNarrative } from "../packages/villages/src/server/features/narrative/narrative-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
@@ -12,6 +13,7 @@ import { worldRepairRecords } from "../packages/villages/src/server/domain/rules
 import { createRepairGate } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createRepairService } from "../packages/villages/src/server/features/repair/repair-service.js";
+import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 
 let now = new Date("2026-10-29T10:00:00.000Z"),
   state = defaultVillageState();
@@ -27,8 +29,20 @@ const venue = venueDraft(
   null,
 );
 synchronizeVenueZones(venue);
-state.venues = [venue];
+state.venues = [...[venue], ...sharedVenuesFixture()];
 ensureNarrative(state, now.toISOString());
+function addCircumstance(id: string) {
+  state.narrative!.situations.push({
+    id,
+    revision: 1,
+    scope: "zone",
+    title: "Wet paving",
+    summary: "A window has let rain onto the paving.",
+    status: "active",
+    targets: [{ venueId: venue.id, zoneId: "exterior" }],
+    updatedAt: now.toISOString(),
+  });
+}
 const releaseClock = configureVillageClock({
   now: () => new Date(now),
   observe: async () => ({}) as any,
@@ -38,6 +52,8 @@ const rows = new Map<string, any>(),
   context = createBackgroundContext();
 let requests = 0,
   proposal: any,
+  prompt: any,
+  chosen: { venueId: string; zoneId: string },
   failApply = false;
 const mutate = async (update: (world: typeof state) => void) => {
   const next = structuredClone(state);
@@ -49,24 +65,15 @@ const model: any = {
   model: "fixture",
   maxOutputTokens: 3000,
   fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
-  chatComplete: async () => {
+  chatComplete: async (messages: any[]) => {
     requests++;
-    if (requests % 2)
-      return {
-        finishReason: "stop",
-        content: JSON.stringify({
-          quiet: false,
-          proposal: { occurrence: "Drizzle collects beneath a window.", reason: "Changing harbor weather." },
-        }),
-      };
+    prompt = JSON.parse(messages.at(-1).content);
     if (failApply) state.narrativeConsequence = "gentle";
-    return { content: JSON.stringify({ consistent: true, development: proposal }), finishReason: "stop" };
+    return { content: JSON.stringify({ quiet: false, development: proposal }), finishReason: "stop" };
   },
 };
 let documents: any;
 const narrative = createNarrative({
-  relationshipIdentity: fixtureRelationshipIdentity,
-  wishIdentity: fixtureWishIdentity,
   read: async () => structuredClone(state),
   mutate,
   socialSnapshot: async () => {
@@ -77,6 +84,7 @@ const narrative = createNarrative({
   },
   queue: async (work) => {
     const target = (work.input as any).grant.targets[0];
+    chosen = { venueId: target.venueId, zoneId: target.zoneId };
     proposal = {
       severity: failApply ? "moderate" : "gentle",
       occurrence: "Drizzle collects beneath a window.",
@@ -88,7 +96,7 @@ const narrative = createNarrative({
         summary: "Wet paving beneath a window.",
         status: "active",
       },
-      physical: [],
+      room: [{ text: "Drizzle beads on the sill.", expiresInMinutes: 15 }],
       conditions: [
         {
           id: null,
@@ -153,9 +161,31 @@ const stop = background.startBackgroundWork({ now: () => 0 });
 try {
   await background.villageBackgroundPresence("world", true);
   await narrative.reconcile(now);
+  assert.equal(requests, 0, "A quiet world needs no purchase");
+  addCircumstance("first-circumstance");
+  state.opening = initialOpening([], venue.id, "opening");
+  // A saved opening marker cannot defer an otherwise eligible event.
+  await narrative.reconcile(now);
   await background.settleBackgroundWork();
   assert.equal((await background.backgroundWorkSummaries())[0]!.status, "completed");
-  assert.equal(requests, 2);
+  assert.equal(requests, 1);
+  assert.equal(prompt.target.zoneId, chosen!.zoneId);
+  assert.equal(
+    prompt.target.roomBasis,
+    undefined,
+    "The provider receives the scoped Room view without its authority digest.",
+  );
+  assert.equal(prompt.target.controllers, undefined);
+  assert.deepEqual(
+    currentRoomViews(
+      state.continuity,
+      state.episodes,
+      { kind: "room", placeId: chosen!.venueId, zoneId: chosen!.zoneId },
+      now.toISOString(),
+    ).map((row) => row.version.text),
+    ["Drizzle beads on the sill."],
+  );
+  assert.equal(state.episodes.records.filter((episode) => episode.room?.zoneId === chosen!.zoneId).length, 2);
   assert.equal(state.eventAttempts!.attempts.length, 1);
   assert.equal(state.eventAttempts!.attempts[0]!.origin, "world");
   assert.equal(state.narrative!.conditions.length, 1);
@@ -163,6 +193,7 @@ try {
   failApply = true;
   state.narrativeConsequence = "moderate";
   now = new Date(now.getTime() + 31 * 60_000);
+  addCircumstance("second-circumstance");
   await narrative.reconcile(now);
   await background.settleBackgroundWork();
   const held = (await background.backgroundWorkSummaries())[0]!;
@@ -177,18 +208,16 @@ try {
   const record = worldRepairRecords(state, false).find((row) => row.id.includes("narrative-claim"))!;
   const gate = createRepairGate(documents),
     repository = createVillageRepository(() => gate.documents);
-  await repository.mutateAuthority((world) => {
-    Object.assign(world, structuredClone(state));
-  });
+  await repository.mutateAuthority(
+    (world) => {
+      Object.assign(world, structuredClone(state));
+    },
+    { memories: true },
+  );
   const repair = createRepairService({
     gate,
     repository,
-    resumeProject: async () => {
-      throw new Error("No projects in fixture");
-    },
-    cancelProject: async () => {
-      throw new Error("No projects in fixture");
-    },
+
     replaySaved: async () => {},
     continueSaved: async () => {},
   });
@@ -202,11 +231,11 @@ try {
     expectedRecord: selected.token,
   } as any);
   await repair.apply(review.id, review.token);
-  state = await repository.readAuthority();
+  state = await repository.readAuthority({ memories: true });
   assert.equal(state.narrative!.claims!.length, 0);
   const undo = await repair.undo("reject", "undo-reject");
   await repair.apply(undo.id, undo.token);
-  state = await repository.readAuthority();
+  state = await repository.readAuthority({ memories: true });
   assert.equal(state.narrative!.claims!.length, 1, "Undo restores the held claim with its saved job.");
   assert.equal((await background.backgroundWorkSummaries())[0]!.status, "failed");
   const again = await repair.inspect(record.id);
@@ -219,9 +248,10 @@ try {
     expectedRecord: again.token,
   } as any);
   await repair.apply(againReview.id, againReview.token);
-  state = await repository.readAuthority();
+  state = await repository.readAuthority({ memories: true });
   failApply = false;
   now = new Date(now.getTime() + 31 * 60_000);
+  addCircumstance("third-circumstance");
   await narrative.reconcile(now);
   await background.settleBackgroundWork();
   assert.equal((await background.backgroundWorkSummaries())[0]!.status, "completed");
@@ -230,7 +260,7 @@ try {
     3,
     "Replacement after explicit rejection reserves a new normal opportunity.",
   );
-  assert.equal(requests, 6);
+  assert.equal(requests, 3);
   assert.ok(
     [...rows.values()].some((row) => row.kind === "background-history" && row.data.hasResult),
     "The rejected paid result and source survive in existing background history.",

@@ -3,24 +3,23 @@
   "routes": [
     {
       "method": "get",
-      "path": "/interpretation-settings"
-    },
-    {
-      "method": "patch",
-      "path": "/interpretation-settings",
-      "bodyLimit": 1024
+      "path": "/keepsakes"
     },
     {
       "method": "get",
-      "path": "/interpretation-diagnostics/:sceneId"
+      "path": "/keepsakes/:id/illustration"
+    },
+    {
+      "method": "post",
+      "path": "/keepsakes/:id/illustration"
+    },
+    {
+      "method": "get",
+      "path": "/villagers/:characterId/wishes"
     },
     {
       "method": "get",
       "path": "/villagers/:characterId/wishes/inspect"
-    },
-    {
-      "method": "patch",
-      "path": "/villagers/:characterId/wishes/:wishId/follow"
     },
     {
       "method": "get",
@@ -48,7 +47,7 @@
     },
     {
       "method": "post",
-      "path": "/relationships/outbox/:id/recovery"
+      "path": "/relationships/starting-lore"
     },
     {
       "method": "post",
@@ -67,24 +66,8 @@
       "path": "/characters/:characterId/sprites/setup/settled"
     },
     {
-      "method": "get",
-      "path": "/characters/:characterId/sprites/setup"
-    },
-    {
-      "method": "post",
-      "path": "/characters/:characterId/sprites/setup/prepare"
-    },
-    {
       "method": "post",
       "path": "/characters/:characterId/sprites/setup/save"
-    },
-    {
-      "method": "post",
-      "path": "/characters/:characterId/sprites/setup/frame"
-    },
-    {
-      "method": "post",
-      "path": "/characters/:characterId/sprites/setup/apply"
     },
     {
       "method": "get",
@@ -165,6 +148,26 @@
       "bodyLimit": 8065536
     },
     {
+      "method": "get",
+      "path": "/artwork/:size/:id/:extension"
+    },
+    {
+      "method": "get",
+      "path": "/npcs"
+    },
+    {
+      "method": "put",
+      "path": "/visitors/:characterId"
+    },
+    {
+      "method": "post",
+      "path": "/visitors/:characterId/move-in"
+    },
+    {
+      "method": "post",
+      "path": "/visitors/:characterId/host"
+    },
+    {
       "method": "patch",
       "path": "/villagers/:characterId/description"
     },
@@ -194,11 +197,35 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/planning"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/room-actions"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/offers"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/:id/offers"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/playback"
     },
     {
       "method": "get",
       "path": "/rooms/:id/history"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/turn-report"
+    },
+    {
+      "method": "get",
+      "path": "/progress/debug"
     },
     {
       "method": "get",
@@ -230,7 +257,19 @@
     },
     {
       "method": "post",
+      "path": "/rooms/react"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/error-details"
+    },
+    {
+      "method": "post",
       "path": "/rooms/greet"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/retry"
     },
     {
       "method": "post",
@@ -242,15 +281,15 @@
     },
     {
       "method": "post",
-      "path": "/rooms/enter-private"
-    },
-    {
-      "method": "post",
       "path": "/rooms/debug/discard"
     },
     {
       "method": "get",
       "path": "/rooms/:id/changes"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/changes/diagnostics"
     },
     {
       "method": "get",
@@ -263,24 +302,15 @@
     },
     {
       "method": "post",
-      "path": "/rooms/:id/notices/:noticeId/dismiss"
-    },
-    {
-      "method": "post",
-      "path": "/rooms/:id/changes/:submissionId/continue",
-      "bodyLimit": 2048
-    },
-    {
-      "method": "post",
       "path": "/rooms/:id/changes/replay"
-    },
-    {
-      "method": "post",
-      "path": "/rooms/:id/changes/:submissionId/interpret"
     },
     {
       "method": "get",
       "path": "/rooms/:id/operations/:operationId"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/:id/operations/:operationId/dismiss"
     },
     {
       "method": "post",
@@ -411,10 +441,6 @@
       "path": "/locations/venue/image/retry"
     },
     {
-      "method": "post",
-      "path": "/locations/venue/image/update"
-    },
-    {
       "method": "patch",
       "path": "/locations/venue/image/freeze"
     },
@@ -433,71 +459,7 @@
     },
     {
       "method": "post",
-      "path": "/projects"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/plan"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/place"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/builder"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/start"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/complete"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/resume"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/cancel"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/debug-complete"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/revise"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/renew-approvals"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/record"
-    },
-    {
-      "method": "get",
-      "path": "/projects/:projectId/evidence"
-    },
-    {
-      "method": "get",
-      "path": "/progress/debug"
-    },
-    {
-      "method": "post",
-      "path": "/projects/establishments/:placeId"
-    },
-    {
-      "method": "post",
-      "path": "/projects/renovations/:venueId"
-    },
-    {
-      "method": "post",
-      "path": "/places/:id/position"
+      "path": "/places/:id/admit"
     },
     {
       "method": "get",
@@ -512,18 +474,6 @@
       "path": "/places/:id"
     },
     {
-      "method": "post",
-      "path": "/places/:id/prepare"
-    },
-    {
-      "method": "post",
-      "path": "/venue-requests/:requestId/approve"
-    },
-    {
-      "method": "post",
-      "path": "/venue-requests/:requestId/deny"
-    },
-    {
       "method": "put",
       "path": "/locations/venue/:venueId"
     },
@@ -536,30 +486,6 @@
       "path": "/locations/venue/:venueId"
     },
     {
-      "method": "post",
-      "path": "/residences/proposals"
-    },
-    {
-      "method": "post",
-      "path": "/locations/venue/:venueId/proposals"
-    },
-    {
-      "method": "post",
-      "path": "/locations/venue/:venueId/player-move"
-    },
-    {
-      "method": "post",
-      "path": "/residences/approvals"
-    },
-    {
-      "method": "post",
-      "path": "/residences/denials"
-    },
-    {
-      "method": "post",
-      "path": "/residences/debug/complete-now"
-    },
-    {
       "method": "get",
       "path": "/clock"
     },
@@ -569,7 +495,7 @@
     },
     {
       "method": "post",
-      "path": "/clock/recover"
+      "path": "/clock/realtime"
     },
     {
       "method": "post",
@@ -593,11 +519,15 @@
     },
     {
       "method": "post",
-      "path": "/background/catchup/continue"
+      "path": "/background/catchup/agendas"
     },
     {
       "method": "post",
       "path": "/background/retry"
+    },
+    {
+      "method": "post",
+      "path": "/background/review-starting-history"
     },
     {
       "method": "get",
@@ -629,11 +559,11 @@
     },
     {
       "method": "post",
-      "path": "/agendas/:characterId/regenerate"
+      "path": "/agendas/:characterId/appointments"
     },
     {
-      "method": "patch",
-      "path": "/agendas/:characterId/influence"
+      "method": "post",
+      "path": "/agendas/:characterId/regenerate"
     },
     {
       "method": "get",

@@ -3,8 +3,9 @@ import { readSceneryStyleProfileId } from "../../domain/rules/image-style-profil
 import type { loadEngineImageStyleSupport } from "../../adapters/engine/image-style-profiles.js";
 import type { villageEngineJson } from "../../adapters/engine/engine-loopback.js";
 import type { decodeVillageImageDataUrl, DecodedVillageImage } from "../../adapters/engine/image-files.js";
+import type { readLoreImageReferences } from "../../adapters/engine/lore-image-references.js";
 import { asRecord, asTrimmedString } from "../../domain/rules/coerce.js";
-import { badRequest } from "../../domain/rules/errors.js";
+import { badRequest, EngineRefusal, VillagesRequestError } from "../../domain/rules/errors.js";
 import { imageEditSupport } from "../../domain/rules/image-edit-support.js";
 import {
   imagePromptId,
@@ -18,6 +19,7 @@ export type ImageGenerationPorts = {
   villageEngineJson: typeof villageEngineJson;
   villagesImageConnectionChoice: typeof villagesImageConnectionChoice;
   decodeVillageImageDataUrl: typeof decodeVillageImageDataUrl;
+  readLoreImageReferences?: typeof readLoreImageReferences;
 };
 /** Cheap validation, connection selection, one Engine dispatch and decoding share one owner. */
 export function createImageGeneration(ports: ImageGenerationPorts) {
@@ -30,7 +32,7 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
     if (trimmed.length > 0) return trimmed;
 
     const choice = await villagesImageConnectionChoice();
-    if (!choice.enabled) throw badRequest("Image generation is disabled for this village.");
+    if (!choice.enabled) throw badRequest("Image generation is disabled for this village.", "IMAGE_DISABLED");
     const chosen = choice.connectionId ?? "";
     if (chosen.trim().length > 0) return chosen.trim();
 
@@ -40,7 +42,10 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
     const preferred = imageRows.find((row) => row.isDefault === true || row.isDefault === "true") ?? imageRows[0];
     const id = preferred ? asTrimmedString(preferred.id) : "";
     if (id.length > 0) return id;
-    throw badRequest("No image connection is set up. Add one in the Engine's settings, or upload an image instead.");
+    throw badRequest(
+      "No image connection is set up. Add one in the Engine's settings, or upload an image instead.",
+      "IMAGE_CONNECTION_MISSING",
+    );
   }
 
   async function styleSupport() {
@@ -68,6 +73,8 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
   }
   async function generateVillageImage(input: {
     referenceImages?: string[];
+    loreImages?: Parameters<typeof readLoreImageReferences>[0];
+    beforeDispatch?: () => Promise<void>;
     connectionId?: string;
     sceneryStyleProfileId?: unknown;
     name: string;
@@ -98,7 +105,7 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
       });
       prompt = compiled.prompt;
       negativePrompt = compiled.negativePrompt;
-      // The authored source retains its existing 4k limit; profiles have separate Engine-normalized bounds.
+      // Authored prompts are validated first; profiles have separate Engine-normalized bounds.
       if (!prompt.trim() || prompt.length > 16000 || negativePrompt.length > 16000)
         throw badRequest(
           "The Engine image style makes this prompt too long. Shorten the profile in Generation settings.",
@@ -110,13 +117,41 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
       throw badRequest(`Image dimensions can cover at most ${MAX_IMAGE_PIXELS.toLocaleString()} pixels.`);
     }
     const connectionId = await resolveVillageImageConnectionId(input.connectionId);
+    let referenceImages = input.referenceImages;
+    if (input.loreImages?.length) {
+      const images = [...new Map(input.loreImages.map((image) => [image.path, image])).values()];
+      const count = images.length + (referenceImages?.length ?? 0);
+      if (count > 4)
+        throw badRequest(
+          `This artwork needs ${count} reference images; Engine accepts at most 4. Reduce the matching Lorebook images and retry. No image request was made.`,
+          "IMAGE_REFERENCE_LIMIT",
+        );
+      const support = await resolveVillageImageEditing(connectionId);
+      if (!support || count > support.maxReferences)
+        throw badRequest(
+          "The image connection or its fallback cannot use these Lorebook reference images. Choose a connection that supports them, then retry. No image request was made.",
+          "IMAGE_REFERENCES_UNSUPPORTED",
+        );
+      if (!ports.readLoreImageReferences)
+        throw badRequest(
+          "Lorebook reference images are unavailable. Reload Villages and retry.",
+          "IMAGE_REFERENCES_UNAVAILABLE",
+        );
+      referenceImages = [...(referenceImages ?? []), ...(await ports.readLoreImageReferences(images))];
+      if ((await resolveVillageImageEditing(connectionId))?.signature !== support.signature)
+        throw badRequest(
+          "The image connection changed while loading Lorebook images. Retry artwork deliberately. No image request was made.",
+          "IMAGE_CONNECTION_CHANGED",
+        );
+    }
     const name = input.name.trim() || "Village image";
+    await input.beforeDispatch?.();
     const answer = asRecord(
       await guardedClockGeneration(() =>
         villageEngineJson<unknown>(IMAGE_GENERATION_PATH, {
           body: {
             connectionId,
-            referenceImages: input.referenceImages,
+            referenceImages,
             name,
             appearance: prompt,
             purpose: "avatar",
@@ -131,18 +166,30 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
             ],
           },
         }),
-      ),
+      ).catch((cause: unknown) => {
+        if (cause instanceof EngineRefusal)
+          throw new EngineRefusal(cause.engineStatus, cause.message, "IMAGE_ENGINE_REFUSAL");
+        throw cause;
+      }),
     );
-    return decodeVillageImageDataUrl(answer.image, {
-      label: "generated image",
-      maxBase64Length: input.maxBase64Length,
-    });
+    try {
+      return decodeVillageImageDataUrl(answer.image, {
+        label: "generated image",
+        maxBase64Length: input.maxBase64Length,
+      });
+    } catch (error) {
+      if (error instanceof VillagesRequestError)
+        throw new VillagesRequestError(error.statusCode, error.message, "IMAGE_RESPONSE_INVALID");
+      throw error;
+    }
   }
 
-  async function resolveVillageImageEditing() {
-    const choice = await villagesImageConnectionChoice();
-    if (!choice.enabled) return null;
-    const connectionId = await resolveVillageImageConnectionId();
+  async function resolveVillageImageEditing(explicit = "") {
+    if (!explicit) {
+      const choice = await villagesImageConnectionChoice();
+      if (!choice.enabled) return null;
+    }
+    const connectionId = await resolveVillageImageConnectionId(explicit);
     const listed = await villageEngineJson<unknown>("/api/connections");
     if (!Array.isArray(listed)) return null;
     const rows = listed.map(asRecord);
@@ -161,6 +208,7 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
     return {
       connectionId,
       multiple: relevant.every((row) => imageEditSupport(row).multiple),
+      maxReferences: Math.min(...relevant.map((row) => imageEditSupport(row).maxReferences)),
       signature: JSON.stringify(
         relevant.map((row) => [
           row.id,

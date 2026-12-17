@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { activityDate, reserveEventAttempt } from "../packages/villages/src/server/domain/rules/event-attempts.js";
+import {
+  defaultVillageState,
+  coerceVillageState,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  activityDate,
+  eventAttemptAvailable,
+  reserveEventAttempt,
+} from "../packages/villages/src/server/domain/rules/event-attempts.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { createReturnCatchup } from "../packages/villages/src/server/features/background/return-catchup-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { villageSchedulerDelayMs } from "../packages/villages/src/server/jobs/village-refresh-scheduler.js";
+import { residentPlanningInput } from "./fixtures/resident-planning.fixture.js";
 
 const scheduled = defaultVillageState();
 scheduled.seed = "activity";
@@ -38,15 +46,79 @@ const bounded = structuredClone(scheduled);
 bounded.backgroundPace = "lively";
 bounded.eventAttempts = undefined;
 bounded.returnCatchup = {
-  batch: { id: "six", status: "running", budgetDate: "2026-10-29", opportunityLimit: 6 },
+  batch: { id: "six", status: "running", budgetDate: "2026-10-29", opportunityLimit: 6, dailyReviewLimit: 6 },
 };
 for (let index = 0; index < 6; index++)
   reserveEventAttempt(bounded, "six-" + index, "2026-10-29", wakeAt.getTime() + index, "six");
 assert.throws(() => reserveEventAttempt(bounded, "seventh", "2026-10-29", wakeAt.getTime() + 7, "six"));
 reserveEventAttempt(bounded, "six-0", "2026-10-29", Date.parse("2026-10-30T00:01:00Z"), "six");
 assert.equal(bounded.eventAttempts!.attempts.length, 6, "Continuation does not consume another slot.");
+const resumed = structuredClone(bounded);
+resumed.eventAttempts!.attempts.pop();
+resumed.backgroundPace = "quiet";
+const later = Date.parse("2026-10-30T00:05:00Z");
+assert.equal(
+  eventAttemptAvailable(resumed, "2026-10-30", later, "six"),
+  false,
+  "catch-up cannot borrow the new day's allowance",
+);
+const legacyQuiet = structuredClone(bounded);
+legacyQuiet.returnCatchup!.batch!.opportunityLimit = 2;
+legacyQuiet.returnCatchup!.batch!.dailyReviewLimit = 2;
+legacyQuiet.eventAttempts!.attempts = [scheduled.eventAttempts.attempts[0]!, bounded.eventAttempts!.attempts[0]!];
+const migrated = coerceVillageState({ ...legacyQuiet, backgroundPace: "off" });
+assert.equal(migrated.backgroundPace, "off");
+const paused = coerceVillageState({ ...scheduled, backgroundPace: "off" });
+assert.equal(eventAttemptAvailable(paused, "2026-10-29", later), false);
+assert.throws(() => reserveEventAttempt(paused, "paused", "2026-10-29", later));
+assert.deepEqual(paused.eventAttempts, scheduled.eventAttempts);
+assert.equal(coerceVillageState({ ...scheduled, backgroundPace: undefined }).backgroundPace, "balanced");
+assert.deepEqual(migrated.returnCatchup?.batch, legacyQuiet.returnCatchup?.batch);
+assert.equal(
+  eventAttemptAvailable(migrated, "2026-10-29", later, "six"),
+  false,
+  "The captured Quiet budget stays exhausted even with an unused batch slot",
+);
+const oldOff = structuredClone(resumed);
+oldOff.backgroundPace = "off";
+delete oldOff.returnCatchup!.batch!.dailyReviewLimit;
+oldOff.returnCatchup!.batch!.opportunityLimit = 2;
+for (const row of oldOff.eventAttempts!.attempts.slice(0, 4)) delete row.batchId;
+assert(
+  eventAttemptAvailable(oldOff, "2026-10-29", later, "six"),
+  "An admitted legacy batch keeps its remaining captured allowance.",
+);
+reserveEventAttempt(resumed, "six-5", "2026-10-29", later, "six");
+assert.equal(
+  resumed.eventAttempts!.attempts.at(-1)?.date,
+  "2026-10-29",
+  "a saved batch can finish from its original allowance",
+);
 
-for (const evidence of ["unstarted", "paid", "uncertain", "retry", "legacy"] as const) {
+const undated = structuredClone(scheduled);
+undated.backgroundPace = "lively";
+undated.eventAttempts = undefined;
+undated.returnCatchup = { batch: { id: "undated", status: "running" } } as any;
+assert.equal(
+  eventAttemptAvailable(undated, "2026-10-29", wakeAt.getTime(), "undated"),
+  false,
+  "Undated batches cannot borrow today's allowance",
+);
+assert.throws(() => coerceVillageState(undated), /catch-up allowance/);
+const unbounded = structuredClone(undated);
+unbounded.returnCatchup!.batch!.budgetDate = "2026-10-29";
+assert.equal(
+  eventAttemptAvailable(unbounded, "2026-10-29", wakeAt.getTime(), "undated"),
+  false,
+  "A missing batch limit admits no requests",
+);
+for (const field of ["budgetDate", "opportunityLimit"]) {
+  const partial = structuredClone(bounded);
+  delete (partial.returnCatchup!.batch! as any)[field];
+  assert.throws(() => coerceVillageState(partial), /catch-up allowance/);
+}
+
+for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
   const state = defaultVillageState();
   state.seed = "return";
   state.setupAt = "2026-10-29T00:00:00Z";
@@ -70,20 +142,20 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry", "legacy"] as 
       status: "running",
       from: capture.at,
       until: returned.toISOString(),
-      ...(evidence === "legacy" ? {} : { budgetDate: activityDate(state, returned), opportunityLimit: 1 }),
+      budgetDate: activityDate(state, returned),
+      opportunityLimit: 1,
       opportunities: [opportunity],
       records: [
         {
           opportunityId: opportunity.id,
-          status: evidence === "unstarted" || evidence === "legacy" ? "pending" : "queued",
+          status: evidence === "unstarted" ? "pending" : "queued",
         },
       ],
     },
   };
-  let queued = 0,
-    rearmed = 0;
+  let queued = 0;
   const job: any =
-    evidence === "unstarted" || evidence === "legacy"
+    evidence === "unstarted"
       ? null
       : {
           id: "paid-job",
@@ -104,39 +176,38 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry", "legacy"] as 
     },
     job: async () => job,
     retryJob: async () => {},
-    cancel: async () => {
-      state.returnCatchup!.batch!.status = "cancelled";
-    },
-    settle: async () => "settled",
-    reinterpret: async () => {},
     hasPresence: () => true,
     now: () => afterMidnight,
-    activityChanged: () => {
-      rearmed++;
-    },
   });
   await service.advance();
   if (evidence === "unstarted") {
-    assert.equal(queued, 0);
-    assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
-    assert.equal(state.returnCatchup.batch!.status, "completed");
-  } else if (evidence === "legacy") {
-    assert.equal(queued, 1, "Already admitted legacy batches keep their original recovery contract.");
+    assert.equal(queued, 1, "a due review is still admitted after midnight");
+    assert.equal(state.returnCatchup.batch!.records![0]!.status, "queued");
+    assert.equal(state.returnCatchup.batch!.status, "running");
   } else {
     assert.equal(state.returnCatchup.batch!.status, "failed", "Purchased or uncertain work requires recovery.");
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "queued");
   }
-  rearmed = 0;
-  await service.continueToVillage("return");
-  assert.equal(rearmed, 1, "Continue re-arms the existing activity timer.");
 }
 
 // Exercise actual background dispatch across month retirement, not just the date helper.
 let instant = new Date("2026-10-31T23:59:00Z");
 let world = defaultVillageState();
 world.seed = "month-rollover";
-world.setupAt = instant.toISOString();
+world.setupAt = world.foundedAt = instant.toISOString();
 world.timeZone = "UTC";
+world = coerceVillageState({
+  ...world,
+  villagers: [
+    {
+      characterId: "actor",
+      incarnation: "actor-one",
+      letterFontId: "caveat",
+      addedAt: world.setupAt,
+      cardSnapshot: { id: "actor", name: "Actor", capturedAt: world.setupAt, revision: 1, sourceStatus: "available" },
+    },
+  ],
+});
 const releaseClock = configureVillageClock({
   now: () => new Date(instant),
   observe: async () => ({}) as any,
@@ -219,24 +290,13 @@ try {
     finite: false,
     label: "Activity",
     automaticDate: "2026-10-31",
-    input: {
-      admitted: {
-        seed: world.seed,
-        setupAt: world.setupAt,
-        villagers: [{ characterId: "actor", cardSnapshot: { name: "Actor", capturedAt: world.setupAt }, wishes: [] }],
-      },
-      opportunity: { actorIds: ["actor"] },
-      actorIncarnations: { actor: world.setupAt },
-      context: {
-        residents: [{ characterId: "actor", capturedAt: world.setupAt, wishes: [] }],
-        social: { state: undefined },
-      },
-    },
+    input: residentPlanningInput(world, "actor", instant.toISOString(), "october"),
   });
   await service.settleBackgroundWork();
   const outcome = (await service.backgroundWorkSummaries())[0]!;
-  assert.equal(outcome.status, "completed", outcome.error);
-  assert.equal(calls, 2, "A purchased source can complete its check without buying a new review.");
+  assert.equal(outcome.status, "failed");
+  assert.match(outcome.error, /principal request allowance/);
+  assert.equal(calls, 1, "A month rollover cannot grant a second principal request.");
   assert.deepEqual(
     world.eventAttempts!.attempts.map((row) => row.id),
     ["next-month"],

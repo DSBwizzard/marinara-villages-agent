@@ -1,3 +1,4 @@
+import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import type { CapabilityDocumentStore, CapabilityResolvedLanguageModel } from "@marinara-engine/shared";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -5,17 +6,12 @@ import {
   backgroundResponseClaim,
   retainBackgroundJob,
 } from "../packages/villages/src/server/adapters/storage/background-responses.js";
-import {
-  createActivationScope,
-  installDefaultActivation,
-} from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import {
   backgroundCalls,
-  backgroundSetting,
   configureBackgroundContext,
 } from "../packages/villages/src/server/adapters/operations/background-context.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { BackgroundCompletion } from "../packages/villages/src/server/domain/models/background-completion-model.js";
 import type { BackgroundInput, Handler } from "../packages/villages/src/server/domain/models/background-model.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
@@ -28,7 +24,7 @@ import {
   settleBackgroundWork,
   startBackgroundWork,
 } from "../packages/villages/src/server/jobs/background-work.js";
-import { authorWorldWishFixture, villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
+import { authorVillageFixture, villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
 function deferred() {
   return Promise.withResolvers<void>();
@@ -56,7 +52,9 @@ function fixture(label: string) {
   world.villagers = ["same", "next", "automatic", "offline", "other"].map(
     (characterId) =>
       ({
+        letterFontId: "caveat",
         characterId,
+        incarnation: characterId + ":original",
         cardSnapshot: {
           id: characterId,
           name: characterId,
@@ -68,7 +66,6 @@ function fixture(label: string) {
           backstory: "",
           tags: [],
         },
-        wishes: [],
         agenda: null,
       }) as any,
   );
@@ -77,10 +74,8 @@ function fixture(label: string) {
     timingGate = deferred();
   let holdTiming = false,
     timingEntered = false;
-  let optionalHold: "before" | "after" | undefined;
   const calls: string[] = [],
     signals: AbortSignal[] = [];
-  const settings: string[] = [];
   let fail = false,
     conflicts = 0;
   const documents = {
@@ -97,16 +92,6 @@ function fixture(label: string) {
       return structuredClone(row);
     },
     async update(value: any) {
-      const hold =
-        optionalHold &&
-        Object.values(value.data?.optionalAttempts ?? {}).some((row: any) => row.status === "dispatching")
-          ? optionalHold
-          : undefined;
-      if (hold) {
-        optionalHold = undefined;
-        timingEntered = true;
-      }
-      if (hold === "before") await timingGate.promise;
       if (holdTiming && value.data?.steps?.some((step: any) => step.timing?.outcome === "pending")) {
         timingEntered = true;
         holdTiming = false;
@@ -117,7 +102,6 @@ function fixture(label: string) {
       if (!old || old.revision !== value.expectedRevision) return null;
       const row = { ...old, ...structuredClone(value), revision: old.revision + 1 };
       records.set(value.id, row);
-      if (hold === "after") await timingGate.promise;
       return structuredClone(row);
     },
     async remove(_packageId: string, id: string, revision: number) {
@@ -148,13 +132,11 @@ function fixture(label: string) {
   } as CapabilityResolvedLanguageModel;
   function handler(
     getCompletion: () => BackgroundCompletion | undefined = () => context.backgroundCalls.getStore(),
-    setting: typeof backgroundSetting = context.backgroundSetting,
   ): Handler {
     return {
       async generate(value) {
         const complete = getCompletion();
         assert.equal(complete?.metadata?.kind, "agenda");
-        settings.push(await setting("owner-setting", () => label));
         return (
           await complete!(model, [{ role: "user", content: value.text }], 100, { temperature: 0, debugMode: false })
         ).content;
@@ -168,11 +150,6 @@ function fixture(label: string) {
   const suppliedHandlers = new Map<"agenda", Handler>([["agenda", handler()]]);
   let beforeCurrentWrite: (() => Promise<void>) | undefined;
   function seedRuntimeWorld() {
-    const native = structuredClone(world) as any;
-    delete native.memories;
-    delete native.memoryScenes;
-    delete native.memoryReceipts;
-    delete native.worldPlaces;
     records.set("villages-village", {
       id: "villages-village",
       packageId: "villages",
@@ -180,7 +157,7 @@ function fixture(label: string) {
       name: label,
       description: "",
       revision: (records.get("villages-village")?.revision ?? 0) + 1,
-      data: authorWorldWishFixture(records, { ...native, memoryHead: null }),
+      data: authorVillageFixture(records, world),
     });
   }
   seedRuntimeWorld();
@@ -213,9 +190,6 @@ function fixture(label: string) {
     holdTiming: () => {
       holdTiming = true;
     },
-    holdOptional: (stage: "before" | "after") => {
-      optionalHold = stage;
-    },
     timingEntered: () => timingEntered,
     timingGate,
     context,
@@ -227,7 +201,6 @@ function fixture(label: string) {
     gate,
     calls,
     signals,
-    settings,
     handler,
     suppliedHandlers,
     world: () => structuredClone(world),
@@ -403,7 +376,6 @@ async function independentQueues() {
     } finally {
       restartA();
     }
-    assert.deepEqual([a.settings, b.settings], [["A"], ["B", "B"]]);
   } finally {
     stopA();
     stopB();
@@ -449,7 +421,6 @@ async function nestedContexts() {
   const completion = (label: string): BackgroundCompletion =>
     Object.assign(async () => ({ content: label }), {
       metadata: { id: label, kind: "agenda", cause: "fixture" },
-      setting: async <T>(_key: string, create: () => T | Promise<T>) => create(),
     });
   const ca = completion("A"),
     cb = completion("B");
@@ -460,7 +431,6 @@ async function nestedContexts() {
       await tick();
       assert.equal(a.backgroundCalls.getStore(), ca);
       assert.equal(b.backgroundCalls.getStore(), cb);
-      assert.equal(await b.backgroundSetting("owner", () => "B"), "B");
       const failure = new Error("inside B");
       assert.throws(
         () => b.requireBackgroundSuccess(failure),
@@ -477,36 +447,35 @@ async function defaultContextDispatch() {
     b = createActivationScope();
   const releaseA = a.run(() => configureBackgroundContext(createBackgroundContext()));
   const releaseB = b.run(() => configureBackgroundContext(createBackgroundContext()));
-  const clearA = installDefaultActivation(a, () => {});
-  let clearB: (() => void) | undefined;
+
   const completion = Object.assign(async () => ({ content: "fixture" }), {
     metadata: { id: "A", kind: "agenda", cause: "fixture" },
   });
   const entered = deferred(),
     resume = deferred();
   try {
-    const pending = backgroundCalls.run(completion, async () => {
-      entered.resolve();
-      await resume.promise;
-      assert.equal(
-        backgroundCalls.getStore(),
-        completion,
-        "direct run retains its selected owner after default replacement",
-      );
-    });
+    const pending = a.run(() =>
+      backgroundCalls.run(completion, async () => {
+        entered.resolve();
+        await resume.promise;
+        assert.equal(
+          backgroundCalls.getStore(),
+          completion,
+          "direct run retains its selected owner after default replacement",
+        );
+      }),
+    );
     await entered.promise;
-    clearB = installDefaultActivation(b, () => {});
-    assert.equal(backgroundCalls.getStore(), undefined);
+
+    b.run(() => assert.equal(backgroundCalls.getStore(), undefined));
     resume.resolve();
     await pending;
   } finally {
     resume.resolve();
-    releaseA();
-    releaseB();
+    b.run(() => releaseA());
+    b.run(() => releaseB());
     a.dispose();
     b.dispose();
-    clearA();
-    clearB?.();
   }
 }
 
@@ -532,8 +501,6 @@ async function scopedDispatch() {
   const ownedHandler = (f: ReturnType<typeof fixture>): Handler => ({
     generate: async (value) => {
       assert.equal(backgroundCalls.getStore()?.metadata?.kind, "agenda");
-      const frozen = await backgroundSetting("owner", () => f.world().name);
-      assert.equal(frozen, f.world().name);
       const answer = await completeWithRoom(f.model, [{ role: "user", content: value.text }], 100, {
         temperature: 0,
         debugMode: false,
@@ -583,37 +550,20 @@ async function scopedDispatch() {
   }
 }
 async function replacedInstanceCallbacks() {
-  for (const stage of [
-    "provider",
-    "setting",
-    "optional",
-    "optional-owner",
-    "optional-reset",
-    "optional-closed",
-    "result",
-    "owner",
-  ] as const) {
+  for (const stage of ["provider", "result", "owner"] as const) {
     const f = fixture("recreated-" + stage),
       entered = deferred(),
       release = deferred();
-    let optionalCalls = 0,
-      parsed = 0;
+    let parsed = 0;
     if (stage !== "provider")
       f.service.registerBackgroundHandler("agenda", {
         valid: () => true,
         async generate() {
-          const complete = f.context.backgroundCalls.getStore()!;
           const delayed = async () => {
             entered.resolve();
             await release.promise;
             return "old purchased value";
           };
-          if (stage === "setting") return complete.setting!("delayed-setting", delayed);
-          if (stage.startsWith("optional"))
-            return complete.optionalCompletion!("delayed-optional", async () => {
-              optionalCalls++;
-              return delayed();
-            });
           return delayed();
         },
         recoverSavedResult() {
@@ -630,23 +580,20 @@ async function replacedInstanceCallbacks() {
       if (stage === "provider") await until(() => f.calls.length === 1);
       else await entered.promise;
       const old = [...f.records.values()].find((row) => row.kind === "background-work")!;
-      if (stage !== "optional-owner" && stage !== "optional-closed") await retainBackgroundJob(f.documents, old.data);
+      await retainBackgroundJob(f.documents, old.data);
       const replacement = structuredClone(old);
-      if (stage === "owner" || stage === "optional-owner") replacement.data.owner = randomUUID();
+      if (stage === "owner") replacement.data.owner = randomUUID();
       else replacement.data.instanceId = randomUUID();
       replacement.revision++;
       Object.assign(replacement.data, {
         status: "interrupted",
         steps: [],
-        optionalAttempts: stage === "optional-owner" ? replacement.data.optionalAttempts : {},
-        settings: {},
         requests: 0,
         tokens: null,
         hasResult: false,
         result: undefined,
       });
       f.records.set(old.id, replacement);
-      if (stage === "optional-reset") f.records.get("villages-village").data.seed = "explicitly-reset-world";
       const expected = structuredClone(replacement);
       release.resolve();
       f.gate.resolve();
@@ -665,20 +612,7 @@ async function replacedInstanceCallbacks() {
           "Late purchased evidence remains owned by its original instance",
         );
       }
-      if (stage.startsWith("optional")) {
-        assert.equal(optionalCalls, 1);
-        assert.equal(
-          [...f.records.values()].some(
-            (row) =>
-              row.kind === "background-history" &&
-              row.data.instanceId === old.data.instanceId &&
-              row.data.optionalAttempts?.["delayed-optional"]?.result === "old purchased value",
-          ),
-          stage === "optional" || stage === "optional-owner",
-          "Only a durable same-world reservation may retain a known optional result",
-        );
-      }
-      if (stage !== "owner" && stage !== "optional-owner") {
+      if (stage !== "owner") {
         await assert.rejects(
           f.service.retryBackgroundJob(old.id, old.data.attempt, "stale-instance", old.data.instanceId),
           /changed/,
@@ -720,7 +654,6 @@ async function reusedNativeRevisions() {
         instanceId: randomUUID(),
         status: "interrupted",
         steps: [],
-        settings: {},
         hasResult: false,
         result: undefined,
       };
@@ -748,7 +681,7 @@ async function reusedNativeRevisions() {
       release = deferred();
     const stop = f.service.startBackgroundWork();
     try {
-      await f.service.queueBackgroundJob({ ...input(), legacyError: "Hold without purchasing" });
+      await f.service.queueBackgroundJob({ ...input(), initialError: "Hold without purchasing" });
       await f.service.settleBackgroundWork();
       const old = [...f.records.values()].find((row) => row.kind === "background-work")!;
       Object.assign(old.data, { owner: "previous-activation", status: "queued", requests: 0 });
@@ -796,9 +729,67 @@ async function reusedNativeRevisions() {
     }
   }
 }
+async function resumeCannotOverwriteTerminalWork() {
+  for (const status of ["paused", "queued", "running"] as const) {
+    const f = fixture("lost-resume-" + status);
+    f.gate.resolve();
+    const stop = f.service.startBackgroundWork();
+    try {
+      await f.service.queueBackgroundJob({ ...input(), initialError: "Hold without a provider request" });
+      await f.service.settleBackgroundWork();
+      const prior = [...f.records.values()].find((row) => row.kind === "background-work")!;
+      Object.assign(prior.data, { status, owner: "previous-activation" });
+      if (status === "running") {
+        prior.data.steps = [{ status: "running", fingerprint: "unresolved-request" }];
+        prior.data.steps[0].responseClaim = backgroundResponseClaim(prior.data, 0);
+      }
+      let terminal: unknown;
+      f.beforeCurrentWrite(async () => {
+        terminal = await f.documents.update({
+          id: prior.id,
+          packageId: "villages",
+          expectedRevision: prior.revision,
+          data: { ...prior.data, status: "failed", steps: [], error: "Original owner held this work" },
+        });
+      });
+      await f.service.recoverBackgroundWork();
+      await f.service.settleBackgroundWork();
+      assert(terminal, "Another owner wrote a terminal status before the resume CAS");
+      assert.deepEqual(f.records.get(prior.id), terminal);
+      assert.deepEqual(f.calls, []);
+      assert.equal(f.world().setting, "");
+    } finally {
+      stop();
+      await f.service.settleBackgroundWork();
+    }
+  }
+}
+async function heartbeatKeepsLiveFoundingWork() {
+  const f = fixture("live-founding");
+  const stop = f.service.startBackgroundWork();
+  try {
+    await f.service.villageBackgroundPresence("founding-session", true);
+    const work = input();
+    await f.service.queueBackgroundJob({ ...work, input: { ...(work.input as object), foundingContract: 1 } });
+    await until(() => f.calls.length === 1);
+    await f.service.villageBackgroundPresence("founding-session", true);
+    assert.equal((await f.service.backgroundWorkSummaries())[0].status, "running");
+    f.gate.resolve();
+    await f.service.settleBackgroundWork();
+    assert.equal((await f.service.backgroundWorkSummaries())[0].status, "completed");
+    assert.deepEqual(f.calls, ["same"]);
+    assert.equal(f.world().setting, "live-founding:same");
+  } finally {
+    f.gate.resolve();
+    stop();
+    await f.service.settleBackgroundWork();
+  }
+}
 async function main() {
   await replacedInstanceCallbacks();
   await reusedNativeRevisions();
+  await resumeCannotOverwriteTerminalWork();
+  await heartbeatKeepsLiveFoundingWork();
   const admittedRetry = fixture("explicit-admission-replay");
   admittedRetry.fail(true);
   admittedRetry.gate.resolve();
@@ -842,41 +833,6 @@ async function main() {
     stopAdmission();
     admission.timingGate.resolve();
     await admission.service.settleBackgroundWork();
-  }
-  for (const stage of ["before", "after"] as const) {
-    const pending = fixture("unsubmitted-optional-" + stage);
-    pending.holdOptional(stage);
-    let calls = 0;
-    pending.service.registerBackgroundHandler("agenda", {
-      generate: async () =>
-        pending.context.backgroundCalls.getStore()!.optionalCompletion!("decision", async () => {
-          calls++;
-          return "done";
-        }),
-      valid: () => true,
-      apply(state, _input, result) {
-        state.setting = result;
-      },
-    });
-    const stop = pending.service.startBackgroundWork();
-    try {
-      await pending.service.queueBackgroundJob(input());
-      await until(pending.timingEntered);
-      await pending.service.queueBackgroundJob({ ...input(), revision: "replacement" });
-      pending.timingGate.resolve();
-      await pending.service.settleBackgroundWork();
-      assert.equal(calls, 1, "A superseded unsubmitted optional reservation never invokes its provider.");
-      assert.equal((await pending.service.backgroundWorkSummaries())[0].status, "completed");
-      assert.equal(
-        [...pending.records.values()].filter((row) => row.kind === "background-history").length,
-        0,
-        "Unsubmitted optional work cannot become uncertain history.",
-      );
-    } finally {
-      stop();
-      pending.timingGate.resolve();
-      await pending.service.settleBackgroundWork();
-    }
   }
   const replaced = fixture("late-config");
   const stopReplaced = replaced.service.startBackgroundWork({ now: () => 0 });
@@ -937,7 +893,7 @@ async function main() {
 const watchdog = setTimeout(() => {
   throw new Error("Background ownership scenarios did not finish");
 }, 20000);
-main()
+await main()
   .catch((error) => {
     console.error(error);
     process.exitCode = 1;

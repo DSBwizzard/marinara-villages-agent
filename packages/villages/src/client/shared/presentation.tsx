@@ -1,15 +1,10 @@
-import type {
-  SceneView,
-  VillageBuildingOption,
-  VillagerAgendaView,
-  VillageSnapshot,
-  VillageVenue,
-} from "../../shared/contracts/village.js";
+import { PictureReadFailure } from "../../shared/helpers/town-map-upload.js";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import type { SceneView, VillageSnapshot, VillageVenue } from "../../shared/contracts/village.js";
 import { ELEMENT_TAG } from "./constants.js";
 import type { EngineConnectionRow, VillageConnectionOption, VillagesStyledNode } from "./types.js";
-import { isHouse, venueClassesFor, venueSpaceFor } from "./venue.js";
+import { villageConnectionCategory } from "../../shared/helpers/connection-category.js";
 import { parseVillagesInlineMarkdown, type VillagesMarkdownNode } from "./villages-inline-markdown";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
 /**
  * A stamp as a wall-clock time, or nothing when there is not one to read.
@@ -23,33 +18,6 @@ export function stampTime(at: string): string {
   const when = new Date(at);
   return Number.isNaN(when.getTime()) ? "" : CLOCK_TIME.format(when);
 }
-
-/**
- * Which place an id names, for the panel that prints the table.
- *
- * The id is the only thing the translation stores, on purpose — a stored name
- * would re-point at whatever building now answers to it. So the name is looked
- * up at the moment it is drawn, out of the places the player can see in the
- * settings panel, and an id that matches nothing is said to match nothing rather
- * than left blank. That distinction is the point of showing this at all: "the
- * translator said nowhere" and "the place it named has been deleted" look
- * identical in the drawer, and only one of them is a fault.
- */
-export function remapPlaceName(venues: readonly VillageVenue[], venueId: string): string {
-  return venues.find((venue) => venue.id === venueId)?.name ?? "a place that is gone";
-}
-
-export function agendaMinuteLabel(minute: number): string {
-  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
-}
-
-export function agendaUpdatePending(view: VillagerAgendaView): boolean {
-  const active = view.agenda?.activeDay;
-  if (!active) return false;
-  const future = view.agenda?.week?.[active.weekday];
-  return !!future && JSON.stringify(active.blocks) !== JSON.stringify(future);
-}
-
 /**
  * The picture of one place, or `""` for one that has never been drawn.
  *
@@ -66,36 +34,35 @@ export function venuePictureOf(venues: readonly VillageVenue[], room: SceneView)
     if (!zone) return "";
     // A deliberate removal stays blank; old Entrance rows without artwork
     // keep their Venue-image fallback.
+    if (room.lighting === "night" && zone.nightImage) return zone.nightImage.url;
     if (zone.image !== undefined) return zone.image?.url ?? "";
     if (room.area !== "outside") return "";
   }
   if (room.area === "outside") return venue.presentation.image?.url ?? "";
   if (room.area === "private")
     return venue.privateSpaces?.find((entry) => entry.ownerId === room.privateOwnerId)?.image?.url ?? "";
-  return (room.spaceClass ? venueSpaceFor(venue, room.spaceClass).image : null)?.url ?? "";
+  return "";
 }
 
-/**
- * The Engine's connection list, reduced to what a picker can draw.
- *
- * Video connections are dropped rather than shown greyed out: the village never
- * generates video, so offering one would be a choice that cannot be made.
- * Anything that is not an image connection is a language connection, which is
- * the same rule the Engine's own dropdowns apply.
- */
+/** Engine list metadata used to identify saved connections in the picker. */
 export function connectionOptionsFrom(rows: readonly EngineConnectionRow[]): VillageConnectionOption[] {
   const options: VillageConnectionOption[] = [];
   for (const row of rows) {
     const id = typeof row.id === "string" ? row.id.trim() : "";
-    if (id.length === 0) continue;
-    const provider = typeof row.provider === "string" ? row.provider : "";
-    if (["video_generation", "decision", "audio_generation"].includes(provider)) continue;
-    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : id;
+    const category = villageConnectionCategory(typeof row.provider === "string" ? row.provider.trim() : "");
+    if (!id || !category) continue;
+    const model = typeof row.model === "string" ? row.model.trim() : "";
+    const name = (typeof row.name === "string" && row.name.trim()) || model || id;
+    const provider = category === "image_generation" ? row.imageService : row.provider;
+    const detail = [typeof provider === "string" ? provider.trim() : "", model]
+      .filter((text) => text && text.toLowerCase() !== name.toLowerCase())
+      .join(" · ");
     options.push({
       id,
       name,
-      category: provider === "image_generation" ? "image_generation" : "language",
-      defaultForAgents: row.defaultForAgents === true || row.defaultForAgents === "true",
+      category,
+      detail,
+      needsReview: row.profileImportReviewRequired === true || row.profileImportReviewRequired === "true",
     });
   }
   return options;
@@ -113,7 +80,7 @@ export function connectionOptionsFrom(rows: readonly EngineConnectionRow[]): Vil
  * Two of the six marks are the ENGINE'S OWN element and get no class at all:
  * `**bold**` is a `<strong>` and `*italic*` is an `<em>`, and the theme's fonts
  * already say what those mean. The rest need a word of styling the browser does
- * not supply on its own — see the sheet, where the three classes are one short
+ * not supply on its own — see the sheet, where Venue roles are one short
  * block and where the Engine's own version of them lives (scoped there to
  * `.mari-message-content`, which is what keeps it from being reused as-is).
  *
@@ -180,7 +147,7 @@ export function drawVillagesNodes(nodes: readonly VillagesMarkdownNode[], keyPre
   });
 }
 
-/** The six marks, one element each. Bold-italic is the two the Engine nests. */
+/** Bold-italic uses the same two nested elements as the Engine. */
 function drawVillagesStyled(node: VillagesStyledNode, at: string) {
   const children = drawVillagesNodes(node.children, `${at}-`);
   switch (node.style) {
@@ -198,6 +165,12 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
       return <u key={at}>{children}</u>;
     case "strikethrough":
       return <del key={at}>{children}</del>;
+    case "scene-direction":
+      return (
+        <span key={at} data-scene-direction="true">
+          {children}
+        </span>
+      );
     default:
       return (
         <mark key={at} className={`${ELEMENT_TAG}-chat-md-highlight`}>
@@ -241,15 +214,7 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
 
 /** And the other half of the same list: everywhere a villager can be sent. */
 export function destinationPlaces(places: readonly VillageVenue[]): VillageVenue[] {
-  return places.filter((place) => !isHouse(place) || venueClassesFor(place).some((item) => item !== "residence"));
-}
-
-/**
- * A stable key for a row the player adds by hand — a venue, a home. Uniqueness
- * only has to hold within the open editor; the server mints the real id.
- */
-export function freshRowKey(): string {
-  return Math.random().toString(36).slice(2, 10);
+  return [...places];
 }
 
 /** Four decimal places is finer than a pixel on any map and keeps stored numbers readable. */
@@ -286,7 +251,7 @@ function clockLabel(now: Date, timeZone?: string): string {
         new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", timeZone }).format(now)
       );
     } catch {
-      /* Legacy snapshots may not name an IANA zone. */
+      /* Display local time until a valid Village time zone is available. */
     }
   }
   return `${CLOCK_DATE.format(now)} · ${CLOCK_TIME.format(now)}`;
@@ -302,18 +267,17 @@ function clockLabel(now: Date, timeZone?: string): string {
  * The server snapshot and saved village timezone are authoritative. A local
  * monotonic timer animates between snapshots; the browser clock is not authority.
  */
-function useRealClock(village?: VillageSnapshot["village"], paused = false): string {
+function useRealClock(village?: VillageSnapshot["village"]): string {
   const [label, setLabel] = useState(() => clockLabel(new Date(village?.instant || Date.now()), village?.timeZone));
   useEffect(() => {
     const epoch = Date.parse(village?.instant ?? "");
     const base = Number.isFinite(epoch) ? epoch : Date.now();
     const began = performance.now();
-    const update = () =>
-      setLabel(clockLabel(new Date(base + (paused ? 0 : performance.now() - began)), village?.timeZone));
+    const update = () => setLabel(clockLabel(new Date(base + (performance.now() - began)), village?.timeZone));
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
-  }, [village?.instant, village?.timeZone, paused]);
+  }, [village?.instant, village?.timeZone]);
   return label;
 }
 
@@ -324,28 +288,48 @@ function useRealClock(village?: VillageSnapshot["village"], paused = false): str
  * nothing else — putting the hook in the view would redraw the whole tab, map
  * included, every time the minute turned over.
  */
-function MobileHudClock({ village, paused }: { village?: VillageSnapshot["village"]; paused?: boolean }) {
-  const [date, time] = useRealClock(village, paused).split(" · ");
-  return (
-    <span className={`${ELEMENT_TAG}-mobile-clock`}>
-      <span>{date}</span>
-      <strong>{time}</strong>
-    </span>
-  );
-}
-
 export function HomeDateWeather({
   weather,
   village,
-  paused,
+  compact = false,
+  night = false,
 }: {
   weather: string;
   village?: VillageSnapshot["village"];
-  paused?: boolean;
+  compact?: boolean;
+  night?: boolean;
 }) {
+  const [date, time] = useRealClock(village).split(" · ");
+  if (compact) {
+    const glyph = weatherEmoji(weather);
+    return (
+      <details
+        className={ELEMENT_TAG + "-map-weather"}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }}
+      >
+        <summary>
+          <span className={ELEMENT_TAG + "-sr-only"}>Date and weather, </span>
+          <span aria-hidden="true">{glyph === "🌤️" ? (night ? "🌙" : "☀️") : glyph}</span>
+          <time>{time}</time>
+        </summary>
+        <div>
+          <strong>{date}</strong>
+          <span>{weather || "Weather unavailable"}</span>
+        </div>
+      </details>
+    );
+  }
   return (
     <span className={`${ELEMENT_TAG}-mobile-datetime`}>
-      <MobileHudClock village={village} paused={paused} />
+      <span className={ELEMENT_TAG + "-mobile-clock"}>
+        <span>{date}</span>
+        <strong>{time}</strong>
+      </span>
       <span role="img" aria-label={`Weather: ${weather || "unknown"}`} title={weather || "Weather unavailable"}>
         {weatherEmoji(weather)}
       </span>
@@ -404,38 +388,10 @@ export function pinText(occupant: string): string {
   return occupant.length > 0 ? houseLabel(occupant, true) : "Empty house";
 }
 
-/**
- * What a building is called and the class it belongs to, as the village named
- * them. A kind the tab was not handed — reachable only from a document written
- * by some later version — is drawn by its own name rather than as a blank row.
- */
-export function buildingOf(buildings: readonly VillageBuildingOption[], kind: string | null): VillageBuildingOption {
-  if (kind === null) return { kind: "", name: "Venue residence", category: "" };
-  return buildings.find((option) => option.kind === kind) ?? { kind, name: kind, category: "" };
-}
-
 /** How a house's pin reads at a glance: yours, someone's, or nobody's yet. */
 export function pinTone(place: { isPlayerHome: boolean; occupant: string }): "player" | "resident" | "empty" {
   if (place.isPlayerHome) return "player";
   return place.occupant ? "resident" : "empty";
-}
-
-/**
- * What the screen standing in a place is called.
- *
- * A house is named by who lives in it rather than by its own name, because the
- * village does not give houses names — everybody knows where everybody lives —
- * and the player's own house is named the same way out of the same reader. A
- * named house still says its name once nobody has moved in, which is the one case
- * where the name is the only true thing about it.
- *
- * A landmark is its own name, and the village never made one without one: the
- * server drops a place with no name and nothing to make it a house, so the last
- * arm here is reached only by an empty house.
- */
-export function venueTitle(place: Pick<VillageVenue, "name">, occupant: string): string {
-  if (occupant.length > 0) return houseLabel(occupant, true);
-  return place.name || "An empty house";
 }
 
 /**
@@ -457,7 +413,7 @@ export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
-    reader.onerror = () => reject(new Error("That picture could not be read."));
+    reader.onerror = () => reject(new PictureReadFailure("unreadable", "That picture could not be read."));
     reader.readAsDataURL(file);
   });
 }
@@ -475,7 +431,7 @@ export function measureImage(src: string): Promise<{ width: number; height: numb
     const image = new Image();
     const timer = window.setTimeout(() => {
       image.onload = image.onerror = null;
-      reject(new Error("The picture is taking too long to open. Try again."));
+      reject(new PictureReadFailure("timeout", "The picture is taking too long to open. Try again."));
     }, 30_000);
     image.onload = () => {
       window.clearTimeout(timer);
@@ -483,7 +439,7 @@ export function measureImage(src: string): Promise<{ width: number; height: numb
     };
     image.onerror = () => {
       window.clearTimeout(timer);
-      reject(new Error("That picture could not be read."));
+      reject(new PictureReadFailure("unreadable", "That picture could not be read."));
     };
     image.src = src;
   });

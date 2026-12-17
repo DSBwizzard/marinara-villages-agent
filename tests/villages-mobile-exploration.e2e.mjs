@@ -1,3 +1,4 @@
+import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
@@ -57,18 +58,16 @@ const place = (id, x, y) =>
     residentIds: [null].filter((id) => typeof id === "string" && !!id),
     id,
     name: id === "mill" ? "The Mill" : id === "harbour" ? "The Harbour" : "The Market",
-    classes: id === "mill" ? ["workplace", "community"] : ["other"],
     category: "destination",
     description: "A village place.",
     capabilities: [],
     presentation: {
       mapId: "map-house",
-      image: { ref: id, url: image(id === "mill" ? "#a77a54" : "#6e91aa"), id },
+      image: id === "unplaced" ? null : { ref: id, url: image(id === "mill" ? "#a77a54" : "#6e91aa"), id },
       x,
       y,
     },
     occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-    state: { revision: 0, recent: null, updatedAt: now },
   });
 const snapshot = {
   worldScope: "a".repeat(64),
@@ -92,13 +91,9 @@ const snapshot = {
     nextTransitionAt: "",
   },
   venueRequests: [],
-  projects: [],
   residences: [],
   villagers: residents,
   settings: {
-    promptKnowledge: "",
-    defaultPromptKnowledge: "",
-    promptBoxMaxLength: 1000,
     backgroundPace: "normal",
     venues: [place("mill", 0.04, 0.08), place("harbour", 0.96, 0.92), place("market", 0.5, 0.5)],
     homeBuildingNames: {},
@@ -132,7 +127,6 @@ const snapshot = {
     townMapExpectedHeight: 1000,
     townMapView: { fit: "cover", focusX: 50, focusY: 50, zoom: 1 },
     backgroundPaces: [],
-    macros: [],
   },
 };
 
@@ -143,7 +137,7 @@ await withBrowser(browser, async () => {
     { width: 320, height: 568, shell: 120 },
     { width: 390, height: 844, shell: 144 },
     { width: 360, height: 640, shell: 80 },
-    { width: 390, height: 500, shell: 144 },
+    { width: 390, height: 580, shell: 144 },
     { width: 1440, height: 900, shell: 160 },
     { width: 1024, height: 768, shell: 120 },
     { width: 720, height: 900, shell: 120 },
@@ -168,8 +162,26 @@ await withBrowser(browser, async () => {
     const sceneRequests = [];
     page.on("pageerror", (error) => errors.push(error.message));
     let fixture = structuredClone(snapshot);
+    const market = place("market", 0.5, 0.5);
+    const roomImage = { ...market.presentation.image, url: image("#a77a54") };
     fixture.settings.venues = [
-      { ...place("market", 0.5, 0.5), name: "Village Market" },
+      {
+        ...market,
+        name: "Village Market",
+        ...(height === 580 && {
+          zones: [
+            market.zones[0],
+            ...Array.from({ length: 5 }, (_, index) => ({
+              ...market.zones[0],
+              id: `room-${index + 1}`,
+              name: `Room ${index + 1}`,
+              kind: "public",
+              image: index === 4 ? null : roomImage,
+              pictureUpdating: index === 0,
+            })),
+          ],
+        }),
+      },
       { ...place("crowded", 0.51, 0.51), name: "A nearby venue with a very long readable name" },
       {
         ...place("unplaced", null, null),
@@ -181,15 +193,6 @@ await withBrowser(browser, async () => {
       { ...place("left-edge", 0.01, 0.5), name: "Left Edge Venue" },
       { ...place("right-edge", 0.99, 0.5), name: "Right Edge Venue" },
       { ...place("bottom-edge", 0.5, 0.99), name: "Bottom Edge Venue" },
-    ];
-    fixture.projects = [
-      {
-        id: "project-1",
-        venueId: "worksite",
-        kind: "new-venue",
-        title: "New Mill",
-        lifecycle: { phase: "construction" },
-      },
     ];
     fixture.villagers = residents.map((resident, index) => ({
       ...resident,
@@ -206,6 +209,10 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = fixture;
+      if (path.endsWith("/places"))
+        return fulfill(route, {
+          json: placesPage(fixture, new URL(route.request().url()).searchParams.get("query") ?? ""),
+        });
       if (path.endsWith("/rooms/active")) value = { session: null };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
       else if (path.endsWith("/town-map")) value = { image: servedImage };
@@ -251,8 +258,9 @@ await withBrowser(browser, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const home = page.locator("." + P + "-home-full");
+    const venue = home.locator(".marinara-capability-villages-venue-profile");
     const nav = page.getByRole("navigation", { name: "Village exploration" });
-    const navigator = page.getByRole("complementary", { name: "Places navigator" });
+    const navigator = page.getByRole("region", { name: "Locations directory" });
     const canvas = home.getByRole("group", { name: "Map navigation" });
     const stage = home.locator("." + P + "-stage");
     const art = canvas.locator("img").first();
@@ -267,29 +275,70 @@ await withBrowser(browser, async () => {
       return { left: image.left - frame.x, top: image.top - frame.y, width: image.width, height: image.height };
     };
     const showPlaces = async () => {
-      if (!(await navigator.isVisible())) await page.getByRole("button", { name: "Show places", exact: true }).click();
+      if (!(await navigator.isVisible()))
+        await page
+          .getByRole("navigation", { name: "Village exploration" })
+          .getByRole("button", { name: "Locations", exact: true })
+          .click();
       await expect(navigator).toBeVisible();
+      await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
+    };
+    const placesSearch = navigator.getByRole("searchbox");
+    const openLocation = async (name) => {
+      const row = navigator.getByRole("button", { name: new RegExp("^" + name) });
+      if (!mobile) {
+        await placesSearch.fill(name);
+      } else {
+        const firstTile = navigator.locator("[data-exploration-row]:visible").first();
+        const previous = navigator.getByRole("button", { name: "Previous", exact: true });
+        const next = navigator.getByRole("button", { name: "Next", exact: true });
+        await expect(firstTile).toBeVisible();
+        if (!(await row.isVisible())) {
+          while ((await previous.isVisible()) && (await previous.isEnabled())) {
+            await previous.click();
+            await expect(firstTile).toBeVisible();
+          }
+          while (!(await row.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) {
+            await next.click();
+            await expect(firstTile).toBeVisible();
+          }
+        }
+      }
+      await row.click();
+    };
+    const closePlaces = async () => {
+      if (await navigator.isVisible()) {
+        if (page.viewportSize().width <= 704) await nav.getByRole("button", { name: "Map", exact: true }).click();
+        else await navigator.getByRole("button", { name: "Map", exact: true }).click();
+      }
+      await expect(navigator).toHaveCount(0);
+      await expect(page.locator(`[data-desk]`)).toHaveAttribute("data-desk", "none");
     };
     const select = async (name) => {
       await showPlaces();
-      await navigator.getByRole("searchbox").fill(name);
-      await navigator.getByRole("button", { name: new RegExp("^" + name) }).click();
+      await openLocation(name);
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "← Locations", exact: true }).click();
+      await closePlaces();
       await settleLayout();
     };
     const screenshot = async (name) => {
       if (process.env.VILLAGES_VISUAL_OUTPUT)
         await page.screenshot({
           path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "navigator-" + name + "-" + width + "x" + height + ".png"),
+          animations: "disabled",
         });
     };
     const settleLayout = () =>
       page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(home).toHaveAttribute("data-mobile", String(mobile));
     await expect(art).toHaveAttribute("src", mapImage);
-    for (const name of ["Zoom out", "Reset map view", "Zoom in"]) {
-      const control = home.getByRole("button", { name, exact: true });
-      if (mobile) await expect(control).toHaveCount(0);
-      else await expect(control).toBeVisible();
+    const slider = home.getByRole("slider", { name: "Map zoom", exact: true });
+    if (mobile) {
+      await expect(slider).toHaveCount(0);
+    } else {
+      await expect(slider).toBeVisible();
+      await expect(slider).toHaveAttribute("aria-orientation", "vertical");
     }
     await expect(home.locator("." + P + "-pin-photo-card")).toHaveCount(0);
     await expect(home.locator('[data-kind="person"]')).toHaveCount(0);
@@ -311,34 +360,34 @@ await withBrowser(browser, async () => {
     }
     await expect(navigator).toHaveCount(0);
     await showPlaces();
-    await expect(navigator).toHaveAttribute("data-layout", mobile ? "navigator-sheet" : "navigator-rail");
-    await navigator.getByRole("searchbox").fill("unPLACED");
-    await expect(navigator.locator("." + P + "-explore-row")).toHaveCount(1);
-    await navigator.getByRole("button", { name: /Unplaced Venue/ }).click();
-    await expect(navigator.getByRole("button", { name: "Visit", exact: true })).toBeVisible();
-    await navigator.getByRole("button", { name: "View venue", exact: true }).click();
+    await expect(home.locator(`.${P}-home-map-paper`)).toBeHidden();
+    assert((await navigator.boundingBox()).width <= width, "Locations fill the available workspace");
+    if (mobile) await expect(placesSearch).toHaveCount(0);
+    await openLocation("Unplaced Venue");
+    await expect(page.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Unplaced Venue", exact: true })).toBeVisible();
+    const storybook = page.locator("." + P + "-venue-storybook-photo");
+    await expect(storybook).toHaveAttribute("src", /\/venue-fallback(?:-day)?\.webp$/);
+    await expect.poll(() => storybook.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    await screenshot("venue-fallback");
     assert.equal(sceneRequests.length, 0, "selecting and reading a Venue never starts a Scene");
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "Map", exact: true })
-      .click();
+    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await showPlaces();
-    await expect(navigator.getByRole("searchbox")).toHaveValue("unPLACED");
+    if (!mobile) await expect(placesSearch).toHaveValue("Unplaced Venue");
     await page.setViewportSize({ width: mobile ? 1100 : 390, height: 844 });
     await expect(home).toHaveAttribute("data-mobile", String(!mobile));
     await showPlaces();
-    await expect(navigator).toHaveAttribute("data-layout", mobile ? "navigator-rail" : "navigator-sheet");
-    await expect(navigator.getByRole("searchbox")).toHaveValue("unPLACED");
+    assert((await navigator.boundingBox()).width <= (mobile ? 1100 : 390));
+    if (mobile) await expect(placesSearch).toHaveValue("");
+    else await expect(placesSearch).toHaveCount(0);
     await page.setViewportSize({ width, height });
-    await navigator.getByRole("searchbox").fill("missing location");
-    await expect(navigator.getByRole("status")).toHaveText("No matching places.");
-    await navigator.getByRole("searchbox").fill("");
+    if (!mobile) {
+      await expect(placesSearch).toHaveValue("Unplaced Venue");
+      await placesSearch.fill("missing location");
+      await expect(navigator.getByRole("status")).toHaveText("No matching locations.");
+      await placesSearch.fill("");
+    }
     await select("Village Market");
-    await expect(navigator.locator('[data-selected="true"] .' + P + "-explore-row")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
     const marker = home.locator('[data-pin-id="market"]');
     await expect(
       marker,
@@ -347,15 +396,11 @@ await withBrowser(browser, async () => {
         height,
         marker: await marker.boundingBox(),
         canvas: await canvas.boundingBox(),
-        navigator: await navigator.boundingBox(),
+        directoryVisible: await navigator.isVisible(),
       }),
     ).toBeInViewport({ ratio: 1 });
     const markerBox = await marker.boundingBox();
     assert.ok(markerBox.width >= 44 && markerBox.height >= 44, "location targets remain touch sized");
-    if (mobile) {
-      const drawer = await navigator.boundingBox();
-      assert.ok(markerBox.y + markerBox.height <= drawer.y + 1, "drawer does not cover selected map target");
-    }
     await cover();
     assert.equal(sceneRequests.length, 0);
     const dot = await marker.locator("." + P + "-map-point").boundingBox();
@@ -364,24 +409,142 @@ await withBrowser(browser, async () => {
       label.y > dot.y + dot.height && Math.abs(label.x + label.width / 2 - dot.x - dot.width / 2) < 1,
       "venue name is centered below its dot",
     );
-    if (mobile) await marker.locator("." + P + "-map-point").tap();
-    else await marker.locator("." + P + "-map-point").click();
+    const markerPoint = marker.locator("." + P + "-map-point");
+    const chooseCrowdedPin = async (name) => {
+      const chooser = page.getByRole("dialog", { name: "Choose a location" });
+      const profile = page.getByRole("heading", { name, exact: true });
+      await expect(chooser.or(profile)).toBeVisible();
+      if (await chooser.isVisible()) await chooser.getByRole("button", { name, exact: true }).click();
+    };
+    if (mobile) {
+      await page.touchscreen.tap(dot.x + dot.width / 2, dot.y + dot.height / 2);
+      await chooseCrowdedPin("Village Market");
+    } else {
+      await markerPoint.click({ button: "middle" });
+      await expect(venue.getByRole("heading", { name: "Village Market", exact: true })).toHaveCount(0);
+      await markerPoint.click();
+      await chooseCrowdedPin("Village Market");
+    }
     await expect(page.getByRole("heading", { name: "Village Market", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await screenshot("venue");
     assert.equal(sceneRequests.length, 0, "opening a Venue directly never starts a Scene");
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "Map", exact: true })
-      .click();
+    await venue.getByRole("button", { name: "Back to map", exact: true }).click();
+    await expect(page.locator("[data-desk]")).toHaveAttribute("data-desk", "none");
     await settleLayout();
     const beforeMarker = await cameraGeometry();
+    const beforeStage = await stage.boundingBox();
+    const statusBar = home.locator("." + P + "-home-bar");
+    await expect(statusBar).toBeVisible();
     await marker.press("Enter");
-    await expect(page.getByRole("heading", { name: "Village Market", exact: true })).toBeVisible();
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "Map", exact: true })
-      .click();
+    await chooseCrowdedPin("Village Market");
+    await expect(venue.getByRole("heading", { name: "Village Market", exact: true })).toBeFocused();
+    await expect(statusBar).toBeHidden();
+    assert.deepEqual(await stage.boundingBox(), beforeStage, "Opening a Venue leaves the map stage in place");
+    assert.deepEqual(await cameraGeometry(), beforeMarker, "Opening a Venue leaves the map camera unchanged");
+    await expect(venue.locator("img")).toHaveAttribute("src", fixture.settings.venues[0].presentation.image.url);
+    await expect(venue.getByRole("button", { name: "View venue", exact: true })).toHaveCount(0);
+    await expect(venue.getByRole("group", { name: "Venues", exact: true })).toHaveCount(0);
+    const tabs = venue.getByRole("navigation", { name: "Venue sections" });
+    const backdrop = venue.locator("." + P + "-venue-photo img");
+    const client = mobile ? await page.context().newCDPSession(page) : null;
+    const touch = (type, points) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    await expect(tabs.getByRole("button", { name: "About", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const heading = venue.getByRole("heading", { name: "Village Market", exact: true });
+    const headerPosition = async () =>
+      (await Promise.all([heading.boundingBox(), tabs.boundingBox()])).map(({ x, y }) => [x, y]);
+    await page.evaluate(() => document.fonts.ready);
+    const aboutPosition = await headerPosition();
+    for (const section of ["Zones", "Assignments", "About"]) {
+      await tabs.getByRole("button", { name: section, exact: true }).click();
+      if (mobile) {
+        assert.deepEqual(await headerPosition(), aboutPosition);
+        await expect(backdrop).toBeVisible();
+        await expect(backdrop).toHaveAttribute("src", market.presentation.image.url);
+      }
+      if (section === "Zones") {
+        const thumb = venue.locator("." + P + "-venue-zone-thumb").first();
+        if (mobile) await expect(thumb.locator("img")).toBeVisible();
+        else await expect(thumb).toBeHidden();
+      }
+    }
+    if (mobile && height === 580) {
+      await tabs.getByRole("button", { name: "Zones", exact: true }).click();
+      const list = venue.getByRole("region", { name: "Zones", exact: true });
+      const editor = venue.getByRole("region", { name: "Edit room details", exact: true });
+      const backToZones = venue.locator("." + P + "-venue-navigation button").first();
+      const arrival = home.locator("[data-arrival]");
+      const scroller = arrival.locator("." + P + "-workspace-content");
+      await expect(list.locator("." + P + "-venue-zone-caption")).toHaveCount(6);
+      const cards = list.getByRole("button").filter({ has: page.locator("." + P + "-venue-zone-caption") });
+      const [first, second, third] = await Promise.all([0, 1, 2].map((index) => cards.nth(index).boundingBox()));
+      assert(first.y === second.y && first.x < second.x && third.x === first.x && third.y > first.y);
+      await expect
+        .poll(() => scroller.evaluate((node) => node.scrollHeight - node.clientHeight))
+        .toBeLessThanOrEqual(1);
+      const roomWithArtwork = list.getByRole("button", { name: /^Room 1\b/ });
+      await expect(roomWithArtwork.locator("img")).toHaveAttribute("src", roomImage.url);
+      await expect(venue.locator("." + P + "-venue-zone-editor")).toHaveCSS("translate", "100%");
+      await roomWithArtwork.click();
+      await expect(backToZones).toBeFocused();
+      await expect(venue.getByRole("heading", { name: "Room 1", exact: true, level: 1 })).toBeVisible();
+      await expect(venue.getByRole("textbox", { name: "Zone name" })).toHaveValue("Room 1");
+      await expect(editor.getByText("Zone name", { exact: true })).toHaveCount(0);
+      await expect(editor.getByRole("heading", { name: "Room 1", exact: true })).toHaveCount(0);
+      await expect(editor.getByRole("status").filter({ hasText: "Artwork pending" })).toBeVisible();
+      await editor.getByRole("switch", { name: "Automatic artwork updates" }).scrollIntoViewIfNeeded();
+      await expect(editor.getByRole("switch", { name: "Automatic artwork updates" })).toBeInViewport({ ratio: 1 });
+      assert(
+        await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+        "Zone editing stays inside the phone",
+      );
+      const roomBackdrop = venue.locator("." + P + "-venue-zone-photo");
+      await expect(roomBackdrop).toHaveAttribute("src", roomImage.url);
+      await expect(editor.locator("img")).toHaveCount(0);
+      const viewFullImage = editor.getByRole("button", { name: "View fullsize" });
+      await viewFullImage.tap();
+      const viewer = page.getByRole("dialog", { name: "Room 1", exact: true });
+      await expect(viewer.getByRole("img")).toHaveAttribute("src", roomImage.url);
+      await expect(viewer.getByRole("img")).toHaveCSS("object-fit", "contain");
+      const viewerBox = await viewer.boundingBox();
+      const closeImage = viewer.getByRole("button", { name: "Close Room 1" });
+      const closeBox = await closeImage.boundingBox();
+      assert.ok(viewerBox.width <= width - 32 && viewerBox.height <= height * 0.75);
+      assert.ok(closeBox.width >= 44 && closeBox.height >= 44);
+      assert.ok(closeBox.x + closeBox.width >= viewerBox.x + viewerBox.width - 16);
+      await closeImage.tap();
+      await expect(viewer).toHaveCount(0);
+      await expect(viewFullImage).toBeFocused();
+      await viewFullImage.tap();
+      await page.keyboard.press("Escape");
+      await expect(viewer).toHaveCount(0);
+      await expect(viewFullImage).toBeFocused();
+      await backToZones.click();
+      await expect(roomWithArtwork).toBeFocused();
+      await expect(backdrop).toHaveAttribute("src", market.presentation.image.url);
+      const lastZone = list.getByRole("button", { name: /^Room 5/ });
+      await expect(lastZone).toBeInViewport({ ratio: 1 });
+      await expect(lastZone.locator("." + P + "-venue-zone-thumb svg")).toBeVisible();
+      await lastZone.click();
+      await expect(backToZones).toBeFocused();
+      await expect(list).toHaveCount(0);
+      await expect(venue.locator("." + P + "-venue-zone-list")).toHaveCSS("translate", "-100%");
+      await expect(venue.getByRole("textbox", { name: "Zone name" })).toHaveValue("Room 5");
+      await expect(storybook).toHaveAttribute("src", /\/venue-fallback(?:-day)?\.webp$/);
+      await expect(viewFullImage).toBeDisabled();
+      await backToZones.press("Escape");
+      await expect(lastZone).toBeFocused();
+      await expect(lastZone).toHaveAttribute("aria-current", "true");
+      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(0);
+    }
+    await screenshot("arrival");
+    await page.keyboard.press("Escape");
+    await expect(marker).toBeFocused();
+    await expect(statusBar).toBeVisible();
     await expect.poll(cameraGeometry).toEqual(beforeMarker);
     for (const [id, name] of [
       ["edge", "Edge Venue"],
@@ -391,36 +554,34 @@ await withBrowser(browser, async () => {
       ["crowded", "A nearby venue with a very long readable name"],
     ]) {
       await select(name);
-      await navigator.getByRole("button", { name: /^(Close|Collapse) places$/ }).click();
+      await closePlaces();
       await settleLayout();
       const beforeTap = await cameraGeometry();
-      await home
+      const point = await home
         .locator('[data-pin-id="' + id + '"]')
         .locator("." + P + "-map-point")
-        .click();
-      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+        .boundingBox();
+      assert(point);
+      await page.mouse.click(point.x + point.width / 2, point.y + point.height / 2);
+      await chooseCrowdedPin(name);
+      await expect(venue.getByRole("heading", { name, exact: true })).toBeVisible();
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      await page
-        .getByRole("navigation", { name: "Village navigation" })
-        .getByRole("button", { name: "Map", exact: true })
-        .click();
+      await venue.getByRole("button", { name: "Back to map" }).click();
       await expect.poll(cameraGeometry).toEqual(beforeTap);
     }
     assert.equal(sceneRequests.length, 0, "map and keyboard selections remain free of Scene requests");
-    await select("New Mill");
-    await expect(navigator.getByRole("button", { name: "View Project", exact: true })).toBeVisible();
-    await expect(navigator.getByRole("button", { name: "Visit", exact: true })).toHaveCount(0);
-    await navigator.getByRole("searchbox").fill("");
-    if (mobile) await navigator.getByRole("button", { name: "Close places" }).click();
-    const client = mobile ? await page.context().newCDPSession(page) : null;
-    const touch = (type, points) =>
-      client.send("Input.dispatchTouchEvent", {
-        type,
-        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
-      });
-    if (!mobile) await home.getByRole("button", { name: "Reset map view" }).click();
+    await showPlaces();
+    await openLocation("New Mill");
+    const worksite = page.getByRole("region", { name: "Venue", exact: true });
+    await expect(worksite.getByRole("button", { name: "View Project", exact: true })).toHaveCount(0);
+    await expect(worksite.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
+    await worksite.getByRole("button", { name: "← Locations", exact: true }).click();
+    if (!mobile) await placesSearch.fill("");
+    await closePlaces();
+    if (!mobile) await canvas.press("Home");
     await settleLayout();
     const initial = await geometry();
+    const zoomBefore = Number(await stage.getAttribute("data-navigation-zoom"));
     if (mobile) {
       const frame = await canvas.boundingBox();
       const px = frame.x + frame.width * 0.5,
@@ -435,11 +596,12 @@ await withBrowser(browser, async () => {
       ]);
       await touch("touchEnd", []);
     } else {
-      await home.getByRole("button", { name: "Zoom in", exact: true }).click();
+      await slider.fill(String(Math.min(100, Number(await slider.inputValue()) + 20)));
     }
     await expect
       .poll(async () => (await geometry()).width, { message: `pinch or zoom at ${width}x${height}` })
       .toBeGreaterThan(initial.width);
+    await expect.poll(async () => Number(await stage.getAttribute("data-navigation-zoom"))).toBeGreaterThan(zoomBefore);
     await select("Village Market");
     // A new selection after zooming must become the next drag's starting view.
     const before = await geometry(),
@@ -465,42 +627,38 @@ await withBrowser(browser, async () => {
         Math.abs(moved.width - before.width) < 1,
       `drag starts at the selected camera rather than an old gesture: ${JSON.stringify({ width, before, moved, box })}`,
     );
-    await navigator.getByRole("button", { name: /^(Close|Collapse) places$/ }).click();
+    await closePlaces();
     await settleLayout();
     const retained = await geometry();
     await nav.getByRole("button", { name: "More", exact: true }).click();
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "Map", exact: true })
-      .click();
+    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await expect.poll(geometry).toEqual(retained);
     if (mobile) {
       await showPlaces();
-      await navigator.getByRole("searchbox").fill("Village Market");
+      await expect(placesSearch).toHaveCount(0);
       if (height >= 640) {
+        await navigator.getByRole("button", { name: "Other places", exact: true }).click();
+        await navigator.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
+        const intent = navigator.getByRole("textbox", { name: "New location", exact: true });
+        await intent.focus();
         await page.evaluate((height) => {
           window.explorationViewport.height = height - 260;
           window.explorationViewport.dispatchEvent(new Event("resize"));
         }, height);
         await settleLayout();
-        const n = await nav.boundingBox(),
-          s = await navigator.getByRole("searchbox").boundingBox();
-        const drawer = await navigator.boundingBox(),
-          close = await navigator.getByRole("button", { name: "Close places" }).boundingBox();
+        const input = await intent.boundingBox();
         assert.ok(
-          s.y >= drawer.y && close.y >= drawer.y,
-          "short-phone search and Close remain inside the visible drawer",
-        );
-        assert.ok(
-          n.y + n.height <= height - 260 + 1 && s.y + s.height <= height - 260 + 1,
-          "search and navigation clear the keyboard",
+          input && input.y >= 0 && input.y + input.height <= height - 260 + 1,
+          `the keyboard clears the Explore field: ${JSON.stringify({ input, height })}`,
         );
         await page.evaluate((height) => {
           window.explorationViewport.height = height;
           window.explorationViewport.dispatchEvent(new Event("resize"));
         }, height);
+        await navigator.getByRole("button", { name: "Back to Other places", exact: true }).click();
+        await navigator.getByRole("button", { name: "Venues", exact: true }).click();
       }
-      await navigator.getByRole("button", { name: "Close places" }).click();
+      await closePlaces();
     }
     await nav.getByRole("button", { name: "People", exact: true }).click();
     const people = page.getByRole("main", { name: "Villagers directory", exact: true });
@@ -513,20 +671,77 @@ await withBrowser(browser, async () => {
       "contain",
     );
     await expect(people.getByRole("button", { name: "Open Noor profile" }).locator("img")).toHaveCount(0);
-    await page.getByRole("button", { name: "Close ×", exact: true }).click();
+    await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
+    if (mobile) {
+      const tile = people.getByRole("button", { name: "Open Mara profile" });
+      assert.ok((await tile.boundingBox()).height <= 151, "The mobile roster keeps compact person cards");
+      assert.ok(
+        (await tile.locator("." + P + "-avatar").boundingBox()).width <= 74,
+        "The portrait fits the compact card",
+      );
+      await expect(eli).toHaveAttribute("loading", "eager");
+      await expect(nav.getByRole("button")).toHaveText(["Map", "Locations", "People", "More"]);
+      await expect(nav.getByRole("button", { name: "People", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("navigation", { name: "Village navigation", exact: true })).toHaveCount(0);
+      const peopleArt = await page
+        .locator("[data-desk=people]")
+        .evaluate((desk) => getComputedStyle(desk).backgroundImage);
+      const monitor = await page.locator("[data-desk=people]").evaluateHandle((desk) => {
+        const changes = [];
+        const observer = new MutationObserver((records) => {
+          for (const record of records) changes.push([record.attributeName, record.oldValue]);
+        });
+        observer.observe(desk, {
+          attributes: true,
+          attributeOldValue: true,
+          attributeFilter: ["data-desk", "data-phase"],
+        });
+        return { changes, observer };
+      });
+      await nav.getByRole("button", { name: "Locations", exact: true }).click();
+      await expect(navigator).toBeVisible();
+      await expect(page.locator("[data-desk=places]")).toHaveCSS("background-image", peopleArt);
+      await nav.getByRole("button", { name: "People", exact: true }).click();
+      await expect(people).toBeVisible();
+      assert.deepEqual(
+        await monitor.evaluate(({ changes, observer }) => {
+          observer.disconnect();
+          return changes;
+        }),
+        [
+          ["data-desk", "people"],
+          ["data-desk", "places"],
+        ],
+        "Tabs switch directly without an intermediate map or fade",
+      );
+      await monitor.dispose();
+      await nav.getByRole("button", { name: "Map", exact: true }).click();
+      await expect(canvas).toBeVisible();
+    } else {
+      await page
+        .getByRole("navigation", { name: "Village navigation", exact: true })
+        .getByRole("button", { name: "People", exact: true })
+        .focus();
+      await page.keyboard.press("Escape");
+    }
     await showPlaces();
     await select("Village Market");
-    await marker.locator("." + P + "-map-point").click();
+    await closePlaces();
+    await settleLayout();
+    await marker.press("Enter");
+    await chooseCrowdedPin("Village Market");
     await screenshot("visit");
     assert.equal(sceneRequests.length, 0, "search, selection, pan, zoom and People remain free of Scene requests");
-    await page.getByRole("button", { name: "Visit venue", exact: true }).click();
+    await venue.getByRole("button", { name: "Visit venue", exact: true }).click();
     await expect.poll(() => sceneRequests.length).toBe(1);
     assert.equal(sceneRequests[0].venueId, "market");
     await expect(page.getByRole("textbox", { name: "Message at Village Market" })).toBeVisible();
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "End Scene now", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Conclude", exact: true }).click();
     await page.getByRole("button", { name: "Return to map", exact: true }).click();
     await expect(home).toBeVisible();
+    await expect(venue).toHaveCount(0);
+    await expect(marker).toBeVisible();
     assert.deepEqual(errors, []);
     if (client) await client.detach();
     await page.close();

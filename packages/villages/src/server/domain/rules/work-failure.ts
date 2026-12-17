@@ -1,12 +1,29 @@
 import { asRecord, asTrimmedString } from "./coerce.js";
+import type { SupportDiagnostic, SupportCode } from "../../../shared/contracts/support-diagnostic.js";
 import { coerceResponseDiagnostics, type ResponseDiagnostics } from "./response-diagnostics.js";
+import {
+  sceneFailureDiagnostic,
+  type SceneFailureDiagnostic,
+  type SceneFailureMetadata,
+} from "../../../shared/contracts/scene-failure-diagnostic.js";
+
+/** The captured opportunity ended. Background work can retire without retrying. */
+export class ObsoleteBackgroundWork extends Error {}
+
+export const RESIDENT_SOURCE_REQUIRED = "lasting resident meaning needs its actual encounter or reflection";
+export const RESIDENT_SOURCE_STAGE = "resident-planning-source";
 
 /** Technical failures are distinct from a valid negative or uncertain interpretation. */
 export type WorkFailure = {
+  /** Exact bounded parser cause, available only in explicit owner diagnostics. */
+  detail?: string;
+  model?: string;
+  connectionId?: string;
   cause:
     | "empty_output"
     | "output_limit"
     | "invalid_json"
+    | "invalid_reply"
     | "missing_result"
     | "duplicate_result"
     | "unsupported_outcome"
@@ -22,6 +39,7 @@ export type WorkFailure = {
   requestedOutputTokens?: number;
   checkIds?: string[];
   responseDiagnostics?: ResponseDiagnostics;
+  diagnostic?: SceneFailureDiagnostic;
 };
 export class WorkFailureError extends Error {
   constructor(public readonly failure: WorkFailure) {
@@ -29,43 +47,29 @@ export class WorkFailureError extends Error {
   }
 }
 
-/** Public summaries contain fixed validation vocabulary, never model/provider text or evidence. */
-export function workFailureSummary(failure: WorkFailure): string {
-  const stages: Record<string, string> = {
-    "proposal-witnesses": "The proposal has missing or invalid resident witnesses.",
-    "proposal-evidence": "A citation is unavailable or was not witnessed by every affected resident.",
-    "proposal-memory-version": "A referenced memory is missing, obsolete or changed.",
-    "proposal-context": "Proposal evidence exceeds the verification context limit.",
-    "proposal-budget": "System verification has insufficient output budget.",
-    "proposal-count": "More than 16 proposals need verification.",
-    "proposal-provider": "System verification failed during the model request.",
-    "proposal-rejected": "System rejected the proposal as unsupported by its evidence.",
-    "proposal-unresolved": "System could not determine whether the evidence supports the proposal.",
-    "proposal-result": "System returned a missing, duplicate or invalid verification result.",
-  };
-  if (stages[failure.stage]) return stages[failure.stage];
-  if (failure.stage === "metadata") {
-    const shape =
-      /^Error: Malformed (memory|Wish|relationship) proposal: ((?:memories|wishes|changes|permissions|disclosures)(?:\[\d{1,2}\]\.(?:kind|text|category|subjectCharacterIds|knownByCharacterIds|evidence|actorId|wishId|intent|fromId|toId|dimension|strength|direction|reason|lineIds|controllerId|visitorId|venueId|zoneId|action|ordinary|disclosed))? must be (?:a nonempty string|an array|a boolean|an array with at most 16 rows))$/u.exec(
-        failure.message,
-      );
-    if (shape) return shape[2] + ".";
-  }
-  const causes: Record<WorkFailure["cause"], string> = {
-    empty_output: "The model returned no answer.",
-    output_limit: "The response reached its output limit.",
-    invalid_json: "The response was not valid JSON.",
-    missing_result: "Required response metadata is missing or invalid.",
-    duplicate_result: "The response contains duplicate results.",
-    unsupported_outcome: "System could not verify the proposal against its evidence.",
-    invalid_citation: "The proposal cites unavailable or unwitnessed evidence.",
-    provider_exception: "The model request failed.",
-    unknown_request: "The model request outcome is unknown.",
-    storage_application: "The saved update could not be applied to storage.",
-    insufficient_budget: "The request exceeds the available budget.",
-  };
-  return causes[failure.cause];
+export function isResidentSourceFailure(failure?: WorkFailure): boolean {
+  return (
+    (failure?.cause === "missing_result" && failure.stage === RESIDENT_SOURCE_STAGE) ||
+    (failure?.cause === "storage_application" &&
+      failure.stage === "application" &&
+      failure.message === "Memory: " + RESIDENT_SOURCE_REQUIRED)
+  );
 }
+
+const workProblemCodes: Partial<Record<WorkFailure["cause"], SupportCode>> = {
+  unknown_request: "WORK_PROVIDER_OUTCOME_UNKNOWN",
+  empty_output: "WORK_REPLY_EMPTY",
+  output_limit: "WORK_REPLY_TRUNCATED",
+  invalid_json: "WORK_REPLY_INVALID",
+  invalid_reply: "WORK_REPLY_INVALID",
+  insufficient_budget: "WORK_CONTEXT_TOO_LARGE",
+};
+
+export function supportWorkDiagnostic(failure?: WorkFailure): SupportDiagnostic | undefined {
+  const code = failure && workProblemCodes[failure.cause];
+  return code ? { code } : undefined;
+}
+
 export function completionFailure(
   answer: { content: string | null; finishReason?: string },
   stage: string,
@@ -102,6 +106,7 @@ export function coerceWorkFailure(value: unknown): WorkFailure | undefined {
     "empty_output",
     "output_limit",
     "invalid_json",
+    "invalid_reply",
     "missing_result",
     "duplicate_result",
     "unsupported_outcome",
@@ -113,6 +118,7 @@ export function coerceWorkFailure(value: unknown): WorkFailure | undefined {
   ];
   if (!causes.includes(String(raw.cause))) return undefined;
   const diagnostics = coerceResponseDiagnostics(raw.responseDiagnostics);
+  const diagnostic = sceneFailureDiagnostic(raw.diagnostic);
   return {
     cause: raw.cause as WorkFailure["cause"],
     ...(["configuration", "request"].includes(String(raw.connectionIssue))
@@ -120,6 +126,9 @@ export function coerceWorkFailure(value: unknown): WorkFailure | undefined {
       : {}),
     stage: asTrimmedString(raw.stage).slice(0, 80),
     message: asTrimmedString(raw.message).slice(0, 500),
+    ...(typeof raw.detail === "string" ? { detail: raw.detail.slice(0, 2000) } : {}),
+    ...(typeof raw.model === "string" ? { model: raw.model.slice(0, 160) } : {}),
+    ...(typeof raw.connectionId === "string" ? { connectionId: raw.connectionId.slice(0, 160) } : {}),
     ...(typeof raw.finishReason === "string" ? { finishReason: raw.finishReason.slice(0, 80) } : {}),
     ...(Number.isFinite(raw.requestedOutputTokens) ? { requestedOutputTokens: Number(raw.requestedOutputTokens) } : {}),
     ...(Array.isArray(raw.checkIds)
@@ -131,5 +140,25 @@ export function coerceWorkFailure(value: unknown): WorkFailure | undefined {
         }
       : {}),
     ...(diagnostics ? { responseDiagnostics: diagnostics } : {}),
+    ...(diagnostic ? { diagnostic } : {}),
   };
+}
+
+export function sceneFailureMetadata(failure?: WorkFailure): SceneFailureMetadata | undefined {
+  if (!failure) return;
+  const diagnostic =
+    failure.diagnostic ||
+    failure.responseDiagnostics ||
+    failure.finishReason ||
+    failure.requestedOutputTokens !== undefined
+      ? sceneFailureDiagnostic({
+          checks: [],
+          rejected: 0,
+          finishReason: failure.finishReason,
+          requestedOutputTokens: failure.requestedOutputTokens,
+          ...failure.responseDiagnostics,
+          ...failure.diagnostic,
+        })
+      : undefined;
+  return { failureCause: failure.cause, failureStage: failure.stage, ...(diagnostic ? { diagnostic } : {}) };
 }

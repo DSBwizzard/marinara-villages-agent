@@ -14,14 +14,12 @@ for (const playerPersonaName of [undefined, null, 1, "", "   ", " Robin "]) {
 
 const validVenue = venueFixture({
   residentIds: [null].filter((id) => typeof id === "string" && !!id),
-  classes: false || null ? ["residence"] : ["other"],
   id: "library",
   name: "Library",
   category: "destination",
   presentation: { image: null, x: 0.4, y: 0.6 },
   occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
   capabilities: ["reading"],
-  state: { revision: 0, updatedAt: "", recent: null },
 });
 const malformedVenue = { id: "legacy-library", name: "Legacy Library" };
 const normalizedSnapshot = normalizeVillageSnapshot({

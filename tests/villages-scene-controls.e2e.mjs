@@ -1,7 +1,6 @@
 import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
 import { mockEngineLookups, fulfill } from "./fixtures/browser-diagnostics.mjs";
-import { openSceneErrors } from "./fixtures/villages-scene-errors.fixture.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
@@ -33,14 +32,32 @@ await withBrowser(browser, async () => {
       const home = count % 2 === 1;
       const fixture = structuredClone(snapshot);
       fixture.settings.venues[0].occupancy.playerHome = home;
-      fixture.settings.venues[0].classes = home ? ["residence"] : ["workplace"];
+      const inviteZone = count === 4 && fixture.settings.venues[0].zones.find(({ kind }) => kind === "public");
       const session = {
+        ...(inviteZone
+          ? {
+              whisperRecipientIds: ["mara"],
+              moveWithDestinations: [{ actorId: "mara", zoneIds: [inviteZone.id] }],
+              planningResidentIds: [residents[1].characterId],
+              accessDestinations: [
+                {
+                  actorId: "mara",
+                  destinations: [
+                    {
+                      venueId: "mill",
+                      zoneId: inviteZone.id,
+                      label: "The Mill / Workshop",
+                      durations: ["visit"],
+                    },
+                  ],
+                },
+              ],
+            }
+          : {}),
         version: 2,
-        stagingVersion: 1,
         id: "scene-controls",
         placeId: "mill",
         placeName: "The Mill",
-        spaceClass: home ? "residence" : "workplace",
         area: "public",
         zoneId: "exterior",
         startedAt: now,
@@ -78,20 +95,24 @@ await withBrowser(browser, async () => {
         {
           id: "request",
           requesterName: "Mara",
-          venueDraft: { name: "Workshop", category: "destination", classes: ["workplace"] },
+          venueDraft: { name: "Workshop", category: "destination" },
         },
       ];
       let turns = 0;
-      let failDecisionSave = true;
-      const interpretationReads = { settings: 0, diagnostics: 0 };
+      let offerPending = count === 1;
+      let appointmentPending = count === 2;
       await page.route("**/api/villages**", async (route) => {
         const path = new URL(route.request().url()).pathname;
-        if (path.endsWith("/interpretation-settings") && route.request().method() === "GET")
-          interpretationReads.settings++;
-        if (path.includes("/interpretation-diagnostics/")) interpretationReads.diagnostics++;
         let value = fixture;
         if (path.endsWith("/connections"))
           value = { systemConnectionId: "", narrationConnectionId: "", imageConnectionId: "" };
+        else if (path.endsWith("/relationships"))
+          value = {
+            profiles: [
+              { characterId: residents[0].characterId, choices: ["date", "share"] },
+              { characterId: residents[1].characterId, name: "Kit", dating: "exclusive" },
+            ],
+          };
         else if (path.endsWith("/mailbox"))
           value = {
             scope: snapshot.worldScope,
@@ -101,21 +122,77 @@ await withBrowser(browser, async () => {
             recovery: [],
             recoveryTotal: 0,
           };
-        else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
+        else if (path.endsWith("/rooms/" + session.id + "/planning")) {
+          const actorId = new URL(route.request().url()).searchParams.get("actorId");
+          assert.equal(actorId, residents[1].characterId);
+          value = {
+            today: "2027-04-02",
+            suggestions: [
+              { date: "2027-04-03", startMinute: 360, endMinute: 390, venueId: "mill", zoneId: "workshop" },
+            ],
+            residents: [{ id: actorId, name: residents[1].name }],
+            places: [
+              {
+                id: "mill",
+                name: "The Mill",
+                zones: [
+                  { id: "exterior", name: "Entrance" },
+                  { id: "workshop", name: "Workshop" },
+                ],
+              },
+            ],
+          };
+        } else if (path.endsWith("/rooms/" + session.id + "/offers")) {
+          if (route.request().method() === "POST") {
+            assert.deepEqual(route.request().postDataJSON(), { token: "offer-token", act: "accept" });
+            offerPending = false;
+          }
+          value = {
+            residents:
+              count === 2 ? [{ id: residents[1].characterId, name: residents[1].name, suggestsPlan: true }] : [],
+            appointments: appointmentPending
+              ? [
+                  {
+                    id: "tea",
+                    actorId: "mara",
+                    name: "Mara",
+                    token: "tea-token",
+                    terms: "Tea, tomorrow at 13:00, The Mill",
+                    activity: "Tea",
+                    time: { date: "2027-04-03", startMinute: 780, endMinute: 825 },
+                    place: "The Mill",
+                  },
+                ]
+              : [],
+            offers: offerPending
+              ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
+              : [],
+          };
+        } else if (path.endsWith("/agendas/mara/appointments")) {
+          assert.equal(route.request().method(), "POST");
+          assert.deepEqual(route.request().postDataJSON(), { token: "tea-token" });
+          appointmentPending = false;
+          value = { confirmed: [{ id: "tea" }] };
+        } else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
         else if (path.endsWith("/rooms/" + session.id + "/history")) {
           assert.equal(new URL(route.request().url()).searchParams.get("scope"), fixture.worldScope);
-          value = { scope: fixture.worldScope, sceneId: session.id, version: "a".repeat(64), lines: session.lines };
+          value = {
+            scope: fixture.worldScope,
+            sceneId: session.id,
+            version: "a".repeat(64),
+            lines: [
+              ...session.lines,
+              ...Array.from({ length: 30 }, (_, index) => ({
+                id: "history-" + index,
+                role: "assistant",
+                speakerId: "__venue_scene__",
+                kind: "narration",
+                content: `Transcript paragraph ${index + 1}. The room is quiet and the afternoon light fills the window.`,
+                at: now,
+              })),
+            ],
+          };
         } else if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity")) value = { session };
-        else if (
-          path.endsWith("/interpretation-settings") &&
-          route.request().method() === "PATCH" &&
-          failDecisionSave
-        ) {
-          failDecisionSave = false;
-          return fulfill(route, { status: 500, json: { error: "Server could not persist the Decisions setting." } });
-        } else if (path.endsWith("/interpretation-settings"))
-          value = { settings: { decisionsEnabled: false, compareSystem: true }, status: { available: false } };
-        else if (path.includes("/interpretation-diagnostics/")) value = { checks: [] };
         else if (path.endsWith("/rooms/end")) {
           const endBody = route.request().postDataJSON();
           if (count === 1) {
@@ -159,11 +236,123 @@ await withBrowser(browser, async () => {
       const composer = page.getByRole("textbox", { name: "Message at The Mill" });
       const send = page.getByRole("button", { name: "Send", exact: true });
       const dock = page.locator(`.${tag}-chat-vn`);
+      const compactDock = await dock.boundingBox();
       const images = page.locator(`.${tag}-chat-cast-person > img`);
+      const appointmentChip = page.getByRole("button", { name: "Appointment", exact: true });
+      const appointment = page.getByRole("dialog", { name: "Appointment", exact: true });
+      if (count === 2) await expect(appointmentChip).toHaveCount(0);
+      while (
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      )
+        await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toBeVisible();
-      await expect(page.locator(".mari-home-browser-chrome")).toBeVisible();
+      if (inviteZone) {
+        const portrait = page.getByRole("button", { name: "Mara actions" });
+        if (mobile) await portrait.tap();
+        else await portrait.press("Enter");
+        const move = page.getByRole("button", { name: "Move with Mara", exact: true });
+        await expect(move).toBeVisible();
+        const shoeprints = page.getByRole("button", { name: "Move", exact: true }).locator("svg");
+        assert.deepEqual(await move.locator("svg").innerHTML(), await shoeprints.innerHTML());
+        await move.click();
+        const form = page.getByRole("dialog", { name: "Move with Mara" });
+        await expect(form).toBeInViewport();
+        for (const theme of ["day", "night"]) {
+          await form.evaluate(
+            (element, value) => element.closest("[data-reader-theme]").setAttribute("data-reader-theme", value),
+            theme,
+          );
+          const ratio = await form.evaluate((element) => {
+            const luminance = (color) =>
+              color
+                .match(/[.\d]+/g)
+                .slice(0, 3)
+                .map(Number)
+                .map((channel) => channel / 255)
+                .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+                .reduce((value, channel, index) => value + channel * [0.2126, 0.7152, 0.0722][index], 0);
+            const palette = getComputedStyle(element);
+            const [low, high] = [luminance(palette.color), luminance(palette.backgroundColor)].sort((a, b) => a - b);
+            return (high + 0.05) / (low + 0.05);
+          });
+          assert(ratio >= 4.5, theme + " portrait form contrast " + ratio);
+        }
+        await form.getByRole("combobox", { name: "Destination" }).selectOption(inviteZone.id);
+        await form.getByRole("button", { name: "Continue in Say" }).click();
+        await expect(form).toHaveCount(0);
+        await expect(page.getByText(/Move together now/)).toBeVisible();
+        await composer.fill('"Care to walk with me?"');
+        await expect(send).toBeEnabled();
+        await page.getByRole("button", { name: "Remove request" }).click();
+        await portrait.click();
+        await page.getByRole("button", { name: "Ask Mara for access" }).click();
+        const access = page.getByRole("dialog", { name: "Ask Mara for access" });
+        await expect(access.getByRole("option", { name: "The Mill / Workshop" })).toBeAttached();
+        await access.getByRole("button", { name: "Cancel" }).click();
+        await composer.fill("An unsent ordinary draft");
+        await portrait.click();
+        const whisper = page.getByRole("button", { name: "Whisper to Mara" });
+        await whisper.click();
+        await expect(page.getByRole("dialog", { name: "Whisper to Mara" })).toHaveCount(0);
+        await expect(page.getByText("Whispering to Mara")).toBeVisible();
+        await page.getByRole("button", { name: "Stop whispering" }).click();
+        await expect(composer).toHaveText("An unsent ordinary draft");
+        await composer.fill("");
+        const second = residents[1].name;
+        await page.getByRole("button", { name: second + " actions" }).click();
+        await expect(page.getByRole("button", { name: "Move with " + second })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Whisper to " + second })).toHaveCount(0);
+        await page.getByRole("button", { name: "Plan a time with " + second }).click();
+        const plan = page.getByRole("dialog", { name: "Plan a time with " + second });
+        await expect(plan.getByRole("textbox", { name: "Activity" })).toBeVisible();
+        await expect(plan.getByRole("combobox", { name: "Resident" })).toHaveCount(0);
+        await plan.getByRole("button", { name: /Close/ }).click();
+        assert.equal(turns, 0);
+      }
+      if (count === 2) {
+        await composer.fill("A draft I want to keep.");
+        const invitation = page.getByRole("button", { name: "Plan with " + residents[1].name });
+        await expect(invitation).toBeInViewport();
+        await invitation.click();
+        const planner = page.getByRole("dialog", { name: "Plan a time with " + residents[1].name });
+        await planner.getByRole("button", { name: /06:00–06:30/ }).click();
+        await expect(planner.getByLabel("From", { exact: true })).toHaveValue("06:00");
+        await expect(planner.getByLabel("Until")).toHaveValue("06:30");
+        await expect(planner.getByLabel("Village date")).toHaveValue("2027-04-03");
+        await expect(planner.getByRole("combobox", { name: "Place" })).toHaveValue("1");
+        await planner.getByRole("textbox", { name: "Activity" }).fill("Compare maps");
+        await planner.getByRole("button", { name: "Continue in Say" }).click();
+        await expect(page.getByText(/Compare maps.*Workshop.*06:00/)).toBeVisible();
+        await page.getByRole("button", { name: "Remove request" }).click();
+        await expect(composer).toContainText("A draft I want to keep.");
+        const dockWithDraft = await dock.boundingBox();
+        await appointmentChip.click();
+        await expect(appointment).toContainText("Tea with Mara");
+        await expect(appointment).toContainText("13:00–13:45");
+        await expect(appointment).toContainText("The Mill");
+        await appointment.getByRole("button", { name: "Close Appointment" }).click();
+        await expect(appointment).toHaveCount(0);
+        await expect(composer).toContainText("A draft I want to keep.");
+        assert.deepEqual(await dock.boundingBox(), dockWithDraft);
+        await appointmentChip.click();
+        await appointment.getByRole("button", { name: "Confirm appointment" }).click();
+        await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
+        await expect(appointment).toHaveCount(0);
+        await expect(appointmentChip).toHaveCount(0);
+        assert.equal(turns, 0);
+      }
+      if (count === 1) {
+        const offer = page.getByRole("region", { name: "Offer", exact: true });
+        await expect(page.getByRole("button", { name: "Ask about an offer" })).toHaveCount(0);
+        await expect(page.getByText("Borrow the brass key until morning.")).toHaveCount(0);
+        assert(offerPending, "hidden legacy terms cannot be accepted by accident");
+        await expect(offer).toHaveCount(0);
+        assert.equal(turns, 0);
+      }
+      await expect(page.locator(".mari-home-browser-chrome")).toBeHidden();
       await expect(page.locator(`.${tag}-chat-vn-portrait`)).toBeVisible();
-      await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height - 80);
+      await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
       const buttonBox = await send.boundingBox();
       assert.equal(buttonBox.width, mobile ? 44 : 32);
       assert.equal((await send.locator("svg").boundingBox()).width, 15);
@@ -175,93 +364,100 @@ await withBrowser(browser, async () => {
       const inputAfter = await composer.locator("..").boundingBox();
       assert.equal(inputAfter.width, inputBefore.width, "scrollbars cannot resize the composer");
       await composer.fill("Tea sounds perfect.");
-      await page.getByRole("button", { name: "Previous paragraph" }).click();
-      await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("Rain taps");
-      await expect(composer).toHaveCount(0);
-      await expect(send).toHaveCount(0);
-      await page.getByRole("button", { name: "History", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Previous paragraph" })).toHaveCount(0);
+      await page.getByRole("button", { name: "Transcript", exact: true }).click();
       await expect(page.getByRole("log", { name: "Scene history" })).toBeVisible();
       await expect(page.getByRole("log", { name: "Scene history" })).toContainText("Rain taps against the window.");
       const historyPages = page.getByRole("navigation", { name: "Scene history pages" });
       assert.equal(
-        (await historyPages.getByRole("button", { name: "Refresh", exact: true }).boundingBox()).height,
+        (await historyPages.getByRole("button", { name: "Close Transcript", exact: true }).boundingBox()).height,
         mobile ? 44 : 32,
       );
+      await expect(historyPages.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
+      const expandedDock = await dock.boundingBox();
+      assert(expandedDock.height > compactDock.height, "Transcript extends the existing dock upwards");
+      await expect(dock).toHaveCSS("box-shadow", "none");
+      const history = page.getByRole("log", { name: "Scene history" });
+      await expect(history).toHaveCSS("position", "static");
+      await expect(history).toHaveCSS("box-shadow", "none");
+      await expect(history.locator(`.${tag}-scene-message .${tag}-chat-vn-portrait`)).toHaveCount(1);
       await expect(page.getByRole("region", { name: "Current paragraph" })).toBeHidden();
-      await expect(composer).toHaveCount(0);
-      await expect(send).toHaveCount(0);
-      await page.getByRole("button", { name: "Hide history" }).click();
-      await page.getByRole("button", { name: "Next paragraph" }).click();
+      await expect(composer).toBeDisabled();
+      await expect(send).toBeDisabled();
+      const messages = page.getByRole("region", { name: "Transcript messages" });
+      const closeHistory = page.getByRole("button", { name: "Close Transcript", exact: true });
+      const toolbarBefore = await historyPages.boundingBox();
+      assert.equal(await historyPages.innerText(), "", "transcript controls use icons instead of a large text header");
+      const messagesBox = await messages.boundingBox();
+      assert(toolbarBefore.y + toolbarBefore.height <= messagesBox.y + 1, "toolbar stays above the text");
+      for (const fraction of [0, 0.5, 1]) {
+        await messages.evaluate((node, value) => {
+          node.scrollTop = (node.scrollHeight - node.clientHeight) * value;
+        }, fraction);
+        assert.deepEqual(await historyPages.boundingBox(), toolbarBefore, "scrolling cannot move the toolbar");
+        assert(
+          await closeHistory.evaluate((button) => {
+            const box = button.getBoundingClientRect();
+            return (
+              document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === button
+            );
+          }),
+          "close control remains reachable at every scroll position",
+        );
+      }
+      assert(
+        await messages.evaluate((node) => node.scrollTop > 0),
+        "long transcripts scroll inside their own text area",
+      );
+      if (count === 1) await page.screenshot({ path: `artifacts/transcript-controls-${width}x${height}.png` });
+      await page.getByRole("button", { name: "Close Transcript", exact: true }).click();
       await expect(send).toBeEnabled();
-      await expect(composer).toHaveValue("Tea sounds perfect.");
-      await page.getByRole("button", { name: "Mode: Say / Do. Choose mode" }).click();
-      for (const mode of ["Say / Do", "Move", "Conclude"])
-        await expect(page.getByRole("menuitemradio", { name: mode, exact: true })).toBeVisible();
-      for (const removed of ["Contact", "Fulfill"])
-        await expect(page.getByRole("menuitemradio", { name: removed, exact: true })).toHaveCount(0);
-      await expect(page.getByRole("menuitemradio", { name: "Knock / Call", exact: true })).toHaveCount(0);
-      await page.getByRole("menuitemradio", { name: "Say / Do", exact: true }).click();
+      await expect(composer).toHaveText("Tea sounds perfect.");
       await page.getByRole("button", { name: "Venue actions" }).click();
-      await expect(page.getByRole("menuitem", { name: "Projects", exact: true })).toBeVisible();
-      await expect(page.getByRole("menuitem", { name: "Proposals", exact: true })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Hide dialogue", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Venue actions" }).click();
+      await expect(composer).toHaveText("Tea sounds perfect.");
+      await page.getByRole("button", { name: "Venue actions" }).click();
+      for (const action of ["Conclude"])
+        await expect(page.getByRole("menuitem", { name: action, exact: true })).toBeVisible();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: /^(Contact|Fulfill|Knock \/ Call)$/u })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Projects", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Housing Requests", exact: true })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
-      await page.getByRole("menuitem", { name: "Scene settings", exact: true }).click();
-      await expect(page.getByRole("switch", { name: "Use Decisions" })).toBeVisible();
-      const decisionSwitch = page.getByRole("switch", { name: "Use Decisions" });
-      await expect(decisionSwitch).toBeEnabled();
-      await decisionSwitch.click();
-      await expect(page.getByRole("button", { name: "1 Scene error", exact: true })).toBeVisible();
-      await expect(page.getByText("The switch could not be saved.", { exact: false })).toHaveCount(0);
-      const settingsErrors = await openSceneErrors(page);
-      await expect(settingsErrors).toContainText("Server could not persist the Decisions setting.");
-      await page.keyboard.press("Escape");
-      await expect(settingsErrors).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Close Scene settings" })).toBeVisible();
-      await openSceneErrors(page);
-      const closeSettings = page.getByRole("button", { name: "Close Scene settings" });
-      await closeSettings.focus();
-      await closeSettings.press("Enter");
-      await expect(page.getByRole("button", { name: "1 Scene error", exact: true })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      await page.getByRole("button", { name: "Venue actions" }).click();
-      await page.getByRole("menuitem", { name: "Scene settings", exact: true }).click();
-      await decisionSwitch.click();
-      await expect(page.getByRole("button", { name: "1 Scene error", exact: true })).toHaveCount(0);
-      await page.getByRole("button", { name: "Close Scene settings" }).click();
+      await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
+      await expect(page.getByRole("menuitem")).toHaveCount(6);
+      await expect(page.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
+      await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+      await expect(page.locator("." + tag + "-room-screen")).toBeHidden();
+      await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+      await expect(page.getByRole("checkbox", { name: "Send on Enter", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
+      await expect(composer).toHaveText("Tea sounds perfect.");
 
       await page.getByRole("button", { name: "Venue actions" }).click();
-      const draftBeforeVenue = await composer.inputValue();
+      const draftBeforeVenue = await composer.textContent();
       await page.getByRole("menuitem", { name: "View Venue", exact: true }).click();
       const venueProfile = page.locator("." + tag + "-venue-profile");
       await expect(venueProfile).toBeVisible();
-      for (const section of ["About", "Zones", "Manage"]) {
+      for (const section of ["About", "Zones", "Assignments"]) {
         await page
           .getByRole("navigation", { name: "Venue sections" })
           .getByRole("button", { name: section, exact: true })
           .click();
         await expect(venueProfile).toBeVisible();
       }
-      await venueProfile.getByRole("button", { name: "Back to Scene", exact: true }).click();
-      await expect(composer).toHaveValue(draftBeforeVenue);
+      await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
+      await expect(composer).toHaveText(draftBeforeVenue);
       {
         await page.getByRole("button", { name: "Venue actions" }).click();
         await page.getByRole("menuitem", { name: "View Mailbox" }).click();
         const mailbox = page.getByRole("dialog", { name: "Mailbox", exact: true });
         await expect(mailbox.getByText("Venue decisions", { exact: true })).toHaveCount(0);
         await mailbox.getByRole("button", { name: "Close Mailbox", exact: true }).click();
-      }
-
-      for (const menu of ["Projects", "Proposals"]) {
-        await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: menu, exact: true }).click();
-        await expect(page.locator("." + tag + "-room-screen")).toBeHidden();
-        await expect(page.locator("." + tag + "-home")).toHaveCount(0);
-        if (menu === "Projects") await page.getByRole("button", { name: /^Close/ }).click();
-        await page.getByRole("button", { name: "Back to Scene", exact: true }).click();
-        await expect(composer).toHaveValue(draftBeforeVenue);
       }
 
       for (const [key, label] of [
@@ -271,19 +467,21 @@ await withBrowser(browser, async () => {
         ["advanced", "Advanced"],
       ]) {
         await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: "Proposals", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
         if (mobile) await page.getByRole("combobox", { name: "Section" }).selectOption(key);
         else await page.getByRole("button", { name: label, exact: true }).click();
-        await expect(page.getByRole("heading", { name: label, level: 1 })).toBeVisible();
-        await page.getByRole("button", { name: "Back to Scene", exact: true }).click();
-        await expect(composer).toHaveValue(draftBeforeVenue);
+        if (mobile && key === "general") await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue(key);
+        else await expect(page.getByRole("heading", { name: label, level: 1 })).toBeVisible();
+        await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
+        await expect(composer).toHaveText(draftBeforeVenue);
       }
 
       if (mobile) {
-        // The retained Scene remeasures after returning from a menu.
-        await page.evaluate(
-          () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-        );
+        // Fonts, reading pagination and the retained canvas settle through chained frame callbacks.
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          for (let frame = 0; frame < 3; frame++) await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
         const baseline = await images.evaluateAll((nodes) =>
           nodes.map((node) => {
             const { x, y, width, height } = node.getBoundingClientRect();
@@ -292,6 +490,7 @@ await withBrowser(browser, async () => {
         );
         const keyboardHeight = Math.min(300, Math.round(height * 0.45));
         const visible = height - keyboardHeight;
+        let keyboardFirstY = 0;
         for (const resizesLayout of [false, true]) {
           await composer.focus();
           await page.evaluate((height) => {
@@ -310,11 +509,17 @@ await withBrowser(browser, async () => {
             }),
           );
           for (let i = 0; i < baseline.length; i++)
-            for (const key of ["x", "y", "width", "height"])
+            for (const key of ["x", "width", "height"])
               assert.ok(
                 Math.abs(baseline[i][key] - after[i][key]) < 1,
                 `keyboard preserves sprite ${i} ${key} (${resizesLayout ? "layout" : "visual"} viewport)`,
               );
+          assert.ok(
+            after.every((box, index) => box.y <= baseline[index].y + 1),
+            "the keyboard may lift the art: " +
+              JSON.stringify({ width, height, count, resizesLayout, baseline, after }),
+          );
+          keyboardFirstY = Math.round(after[0].y);
           assert.ok((await dock.boundingBox()).y >= 0, "dock stays inside the visible screen");
           assert.ok(
             after.some((box) => box.y + box.height > visible),
@@ -330,10 +535,10 @@ await withBrowser(browser, async () => {
           }, height);
           if (resizesLayout) await page.setViewportSize({ width, height });
           await expect(host).not.toHaveAttribute("data-scene-keyboard", "");
-          await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height - 80);
-          await expect(composer).toHaveValue("Keyboard draft");
+          await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
+          await expect(composer).toHaveText("Keyboard draft");
         }
-        // Viewport panning moves the dock, not the artwork.
+        // Panning that preserves the visible bottom also preserves the keyboard layout.
         await page.evaluate(
           ({ visible }) => {
             window.sceneViewport.height = visible - 30;
@@ -344,9 +549,7 @@ await withBrowser(browser, async () => {
           { visible },
         );
         await expect(host).toHaveAttribute("data-scene-keyboard", "");
-        await expect
-          .poll(async () => Math.round((await images.first().boundingBox()).y))
-          .toBe(Math.round(baseline[0].y));
+        await expect.poll(async () => Math.round((await images.first().boundingBox()).y)).toBe(keyboardFirstY);
         await page.evaluate((height) => {
           window.sceneViewport.height = height;
           window.sceneViewport.offsetTop = 0;
@@ -354,7 +557,7 @@ await withBrowser(browser, async () => {
           window.sceneViewport.dispatchEvent(new Event("resize"));
         }, height);
         await expect(host).not.toHaveAttribute("data-scene-keyboard", "");
-        await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height - 80);
+        await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
         // iOS-style panning may offset the entire lost height, keeping the bottom unchanged.
         await page.evaluate(
           ({ visible, keyboardHeight }) => {
@@ -368,7 +571,7 @@ await withBrowser(browser, async () => {
           { visible, keyboardHeight },
         );
         await expect(host).toHaveAttribute("data-scene-keyboard", "");
-        await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height - 80);
+        await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
         await expect
           .poll(async () => Math.round((await images.first().boundingBox()).y))
           .toBe(Math.round(baseline[0].y));
@@ -381,45 +584,7 @@ await withBrowser(browser, async () => {
           window.sceneViewport.dispatchEvent(new Event("resize"));
         }, height);
         await expect(host).not.toHaveAttribute("data-scene-keyboard", "");
-        await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height - 80);
-      }
-      if (count === 1) {
-        // Advance timers after the keyboard/animation checks, which use the real browser clock.
-        await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: "Scene settings", exact: true }).click();
-        await expect(decisionSwitch).toBeEnabled();
-        const settingsReads = interpretationReads.settings;
-        await page.clock.install();
-        const idle = async () => {
-          await page.clock.fastForward(10_000);
-          // Allow dispatched requests to reach the fixture after advancing past the former polling interval.
-          await page.waitForTimeout(100);
-        };
-        await idle();
-        assert.deepEqual(
-          interpretationReads,
-          { settings: settingsReads, diagnostics: 0 },
-          "closed checks do no background reads",
-        );
-        await page.getByRole("button", { name: "0 checks", exact: true }).click();
-        const checksPanel = page.getByRole("region", { name: "Interpretation checks" });
-        await expect(checksPanel).toBeVisible();
-        await expect.poll(() => interpretationReads.diagnostics).toBe(1);
-        await idle();
-        assert.deepEqual(interpretationReads, { settings: settingsReads, diagnostics: 1 }, "open checks do not poll");
-        if (process.env.VILLAGES_VISUAL_OUTPUT)
-          await page.screenshot({
-            path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, `scene-checks-${width}x${height}.png`),
-          });
-        await checksPanel.getByRole("button", { name: "Close interpretation checks", exact: true }).click();
-        await idle();
-        assert.deepEqual(interpretationReads, { settings: settingsReads, diagnostics: 1 });
-        await page.getByRole("button", { name: "0 checks", exact: true }).click();
-        await expect(checksPanel).toBeVisible();
-        await expect.poll(() => interpretationReads.diagnostics).toBe(2);
-        await page.keyboard.press("Escape");
-        await expect(checksPanel).toHaveCount(0);
-        await page.getByRole("button", { name: "Close Scene settings" }).click();
+        await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
       }
       if (process.env.VILLAGES_VISUAL_OUTPUT && count === 1)
         await page.screenshot({
@@ -429,9 +594,13 @@ await withBrowser(browser, async () => {
       await send.click();
       await expect.poll(() => turns).toBe(1);
       await expect(page.getByRole("region", { name: "Current paragraph" })).toBeVisible();
-      while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
-        await page.getByRole("button", { name: "Next paragraph" }).click();
-      await expect(composer).toHaveValue("");
+
+      while (
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      )
+        await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
+      await expect(composer).toHaveText("");
       assert.equal(turns, 1);
       if (count === 4) {
         await host.evaluate((el) => {
@@ -447,13 +616,14 @@ await withBrowser(browser, async () => {
         );
       } else {
         await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: "End Scene now", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Conclude", exact: true }).click();
         await page.getByRole("button", { name: "Venue actions" }).click();
         await page.getByRole("menuitem", { name: "Return to map", exact: true }).click();
         await expect(host).not.toHaveAttribute("data-scene-play", "");
         assert.equal(await host.evaluate((el) => el.style.getPropertyValue("--villages-scene-canvas-height")), "");
       }
-      await expect(page.locator(".mari-home-browser-chrome")).toBeVisible();
+      if (count === 4) await expect(page.locator(".mari-home-browser-chrome")).toBeVisible();
+      else await expect(page.locator(".mari-home-browser-chrome")).toBeHidden();
       assert.deepEqual(errors, []);
       await page.close();
     }

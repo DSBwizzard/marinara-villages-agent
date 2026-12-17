@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { z } from "zod";
 import { groupSceneMoments } from "../../../shared/helpers/scene-speech.js";
-import { villagesWalk } from "../../../shared/helpers/scene-paragraphs.js";
+import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
 import {
   advanceStaging,
   createStagingCursor,
@@ -74,7 +74,14 @@ const id = z.string().min(1),
     z.object({ target: z.literal("villager"), characterId: id }).strict(),
     z.object({ target: z.literal("direction"), direction: z.enum(["left", "right"]) }).strict(),
   ]),
-  person = z.object({ position: z.enum(["left", "center", "right"]), expression: z.string(), look }).strict(),
+  person = z
+    .object({
+      position: z.enum(["left", "center", "right"]),
+      expression: z.string(),
+      sideExpression: z.string().max(40).optional(),
+      look,
+    })
+    .strict(),
   facing = z.enum(["front", "left", "right"]),
   finite = z.number().finite(),
   presentation = z
@@ -355,6 +362,10 @@ export function createScenePresentations(documents: Pick<CapabilityDocumentStore
     if (remembered) {
       assertParagraphs(remembered.moments);
       memoryRequire(
+        remembered.moments.every((moment) => moment.lines.every((line) => line.position < lineCount)),
+        "invalid Scene moment position",
+      );
+      memoryRequire(
         versionOf(remembered.layout, versions) === head.publicVersion,
         "Scene presentation version changed",
       );
@@ -402,22 +413,14 @@ export function createScenePresentations(documents: Pick<CapabilityDocumentStore
   async function prepare(
     scene: VenueScene,
     positions: Position[],
-    privateHearing: boolean,
     source: string,
-    previous?: ScenePresentationHead,
+    previous?: { head: ScenePresentationHead; lineCount: number },
+    refresh = false,
   ) {
-    if (previous) readScenePresentationHead(previous, scene);
-    const old = previous ? await read(previous, scene, scene.lines.length) : undefined;
-    if (previous?.source === source) return previous;
-    const { head, pages, ...entry } = encodeScenePresentations(
-      scene,
-      positions,
-      privateHearing,
-      source,
-      previous,
-      old,
-      versions,
-    );
+    if (previous) readScenePresentationHead(previous.head, scene);
+    const old = previous ? await read(previous.head, scene, previous.lineCount) : undefined;
+    if (!refresh && previous?.head.source === source) return previous.head;
+    const { head, pages, ...entry } = encodeScenePresentations(scene, positions, source, previous?.head, old, versions);
     const stamp = new Date().toISOString();
     for (const [id, data] of pages) {
       const exists = await documents.getById("villages", id);
@@ -452,7 +455,6 @@ export function createScenePresentations(documents: Pick<CapabilityDocumentStore
 export function encodeScenePresentations(
   scene: VenueScene,
   positions: Position[],
-  privateHearing: boolean,
   source: string,
   previous?: ScenePresentationHead,
   old?: Entry,
@@ -469,9 +471,9 @@ export function encodeScenePresentations(
   });
   const boundaries = stagingBoundaries(
     lines,
-    scene.submissions.filter((turn) => turn.semanticProvenance?.version !== 2 || turn.semanticReady === true),
+    scene.submissions.filter((turn) => turn.acceptance.status === "applied"),
   );
-  const byId = new Map(positions.map((position) => [position.id, position]));
+  const byId = new Map(positions.map(({ id, position, publicDigest }) => [id, { id, position, publicDigest }]));
   const sources = groupSceneMoments(lines).map(({ line, asides }) => {
     const selected = [line, ...asides],
       edges = selected.map((line) => boundaries.get(line.id));
@@ -516,9 +518,9 @@ export function encodeScenePresentations(
         ? prior!
         : { ...prior!, lines: source.positions };
     }
-    const project = (line: typeof source.line) => publicSceneResponse([line], visible, privateHearing)[0];
+    const project = (line: typeof source.line) => publicSceneResponse([line], visible)[0];
     const main = project(source.line);
-    const paragraphs = main.presenceChange ? 0 : villagesWalk(main.content, null).paragraphs.length,
+    const paragraphs = main.presenceChange ? 0 : splitVillagesParagraphs(main.content).length,
       offset = paragraphStart;
     paragraphStart += paragraphs;
     advanceStaging(cursor, { beforeIds: source.beforeIds, cues: lineStagingCues(main) });
@@ -555,6 +557,7 @@ export function encodeScenePresentations(
           row.person !== undefined &&
           prior.person.position === row.person.position &&
           prior.person.expression === row.person.expression &&
+          prior.person.sideExpression === row.person.sideExpression &&
           prior.person.look.target === row.person.look.target &&
           (prior.person.look.target !== "villager" ||
             (row.person.look.target === "villager" && prior.person.look.characterId === row.person.look.characterId)) &&

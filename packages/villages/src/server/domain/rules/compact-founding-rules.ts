@@ -1,29 +1,26 @@
 import type { VillagerCard } from "../models/catalog-model.js";
-import type {
-  VillageAgenda,
-  VillagePlayerBackground,
-  VillageRemap,
-  VillageRemapMove,
-  VillageVenue,
-  VillageWish,
-} from "../models/world.js";
-import { villageAgendaDay } from "./agenda-plan.js";
+import type { VillageAgenda, VillageAgendaBlock, VillagePlayerBackground, VillageVenue } from "../models/world.js";
 import { extractModelJsonObject } from "./json-reply.js";
-import { remapBlocks, VILLAGE_UNTRANSLATED_ACTIVITY } from "./native-remap.js";
 import type { RoutineProfile } from "./owned-routine.js";
-import {
-  influenceSettings,
-  readPreparedInfluence,
-  routineDay,
-  scheduleSemanticSource,
-  validRoutineRhythm,
-} from "./owned-routine.js";
+import { routineDay, routineProfileFromWeek, validRoutineRhythm } from "./owned-routine.js";
 import { boundText, MAX_ROUTINE_SUMMARY_LENGTH } from "./prompt-preset.js";
 import { generatedIdentityDescription } from "./resident-description.js";
 import { ROUTINE_CONTRACT } from "./routine-contract.js";
-import type { NativeWeekSchedule } from "./schedule-rules.js";
-import { semanticHash } from "./semantic-contract.js";
+import { backgroundRevision } from "./background-revision.js";
+import { asRecord } from "./coerce.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
+import { generatedAgendaActivityLabel } from "./agenda-plan.js";
+import { completeAgendaWeek, workingAgendaWeek, agendaDateKey } from "./agenda-week.js";
+import { AGENDA_NAP_ACTIVITY } from "./agenda-flexibility.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import {
+  AGENDA_WEEK_DAYS,
+  agendaActivityKey,
+  shiftAgendaDate,
+  weeklyAgendaSlots,
+  type WeeklyAgendaChoice,
+  type WeeklyAgendaSlot,
+} from "./weekly-agenda.js";
 
 export class RoutineResponseError extends Error {}
 
@@ -39,12 +36,16 @@ type PaletteEntry = {
 };
 
 export type CompactFoundingContext = {
+  continuity: {
+    fingerprint: string;
+    sources: string[];
+    protectionFingerprint: string;
+    protections: ReturnType<typeof import("./continuity.js").continuityConstraints>;
+  };
+  loreUse?: import("../../../shared/contracts/lore.js").LoreUse[];
   identityDescriptionRevision?: string;
-  playerAgencyVersion?: 1;
   sourceRevision?: string;
-  contractVersion?: 1 | 2;
-  circumstances?: unknown;
-  semanticVersion?: 2;
+  circumstances?: { worldFacts: readonly string[]; worldRules: string };
   playerBackground?: VillagePlayerBackground | null;
   playerPersonaName?: string;
   village: string;
@@ -53,63 +54,28 @@ export type CompactFoundingContext = {
   card: Partial<Omit<VillagerCard, "tags">> & Pick<VillagerCard, "id" | "name"> & { tags?: readonly string[] };
   venues: readonly VillageVenue[];
   lore: readonly string[];
-  wishes: readonly VillageWish[];
-  schedule: NativeWeekSchedule | null;
+  wishes: readonly string[];
   characterId?: string;
-  influenceHints?: readonly string[];
-  influenceSettings?: import("./owned-routine.js").ScheduleInfluence;
+  activityLabelFormat?: 1 | 2;
+  starterWeekStart?: string;
+  starterRestFormat?: 1;
+  compactWishContext?: true;
 };
 
 export type CompactFoundingResult = {
   identityDescription?: string;
   agenda: VillageAgenda;
-  moves: VillageRemapMove[];
-};
-
-const compactKey = (activity: string): string => activity.trim().replace(/\s+/g, " ").toLocaleLowerCase();
-
-export function foundingNativeActivities(schedule: NativeWeekSchedule | null): string[] {
-  if (!schedule) return [];
-  const seen = new Set<string>();
-  return remapBlocks(schedule).flatMap((block) => {
-    const key = compactKey(block.activity);
-    if (!key || seen.has(key)) return [];
-    seen.add(key);
-    return [block.activity];
-  });
-}
-
-export function rebaseFoundingRemap(
-  remap: VillageRemap,
-  schedule: NativeWeekSchedule,
-  signature: string,
-): VillageRemap {
-  const known = new Map(remap.moves.map((move) => [compactKey(move.activity), move]));
-  return {
-    ...remap,
-    weekStart: schedule.weekStart,
-    signature,
-    moves: remapBlocks(schedule).map((entry) => {
-      const prior = known.get(compactKey(entry.activity));
-      return {
-        day: entry.day,
-        time: entry.time,
-        activity: entry.activity,
-        here: prior?.here ?? VILLAGE_UNTRANSLATED_ACTIVITY,
-        venueId: prior?.venueId ?? "",
-        wishId: prior?.wishId ?? "",
-        flexible: prior?.flexible === true,
-      };
-    }),
-    attempts: 1,
-    generatedAt: new Date().toISOString(),
+  starterWeek?: {
+    slots: WeeklyAgendaSlot[];
+    choices: (WeeklyAgendaChoice | null)[];
+    through: string;
   };
-}
+};
 
 const validIndex = (value: unknown, length: number): value is number =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) < length;
 
-function checkedPalette(value: unknown, venues: readonly VillageVenue[]): PaletteEntry[] {
+function checkedPalette(value: unknown, { venues, activityLabelFormat }: CompactFoundingContext): PaletteEntry[] {
   if (!Array.isArray(value) || value.length < 6 || value.length > 16)
     throw new RoutineResponseError("The model did not provide 6–16 village activities.");
   return value.map((raw, index) => {
@@ -117,11 +83,7 @@ function checkedPalette(value: unknown, venues: readonly VillageVenue[]): Palett
       throw new RoutineResponseError(`Village activity ${index + 1} is invalid.`);
     const row = raw as Record<string, unknown>;
     const activity = typeof row.activity === "string" ? row.activity.trim() : "";
-    if (row.venue !== undefined && row.venueNumber !== undefined && row.venue !== row.venueNumber)
-      throw new RoutineResponseError(`Village activity ${index + 1} has conflicting venue fields.`);
-    // Older prompts said "venue number", and some saved replies use that spelling.
-    // Preserve exact numeric indexes and reject ambiguous or invented destinations.
-    const venue = row.venue ?? row.venueNumber;
+    const venue = row.venue;
     if (!activity || activity.length > ROUTINE_CONTRACT.maxActivityCharacters)
       throw new RoutineResponseError(`Village activity ${index + 1} needs activity text of 1–160 characters.`);
     if (!Number.isInteger(venue) || (venue as number) < 0 || (venue as number) > venues.length)
@@ -129,7 +91,10 @@ function checkedPalette(value: unknown, venues: readonly VillageVenue[]): Palett
         `Village activity ${index + 1} needs a numeric venue index from 0 to ${venues.length}.`,
       );
     return {
-      activity,
+      activity: activityLabelFormat ? generatedAgendaActivityLabel(activity) : activity,
+      ...(row.purpose === "rest" || row.purpose === "work" || row.purpose === "ordinary"
+        ? { purpose: row.purpose }
+        : {}),
       ...(Array.isArray(row.weekdays) ? { weekdays: row.weekdays as number[] } : {}),
       duration: Math.max(
         ROUTINE_CONTRACT.minMinutes,
@@ -151,7 +116,7 @@ function checkedPalette(value: unknown, venues: readonly VillageVenue[]): Palett
 
 /** Models select activities and dayparts; code owns the repeated calendar structure. */
 export function compileRoutineDays(palette: readonly PaletteEntry[], residentId: string): number[][] {
-  const seed = Number.parseInt(semanticHash(residentId).slice(0, 8), 16);
+  const seed = Number.parseInt(backgroundRevision(residentId).slice(0, 8), 16);
   return VILLAGE_WEEKDAYS.map((_, day) =>
     Array.from({ length: 8 }, (_, slot) => {
       const candidates = palette.flatMap((activity, index) =>
@@ -159,7 +124,7 @@ export function compileRoutineDays(palette: readonly PaletteEntry[], residentId:
           ? [index]
           : [],
       );
-      if (!candidates.length) throw new RoutineResponseError("Routine activities must cover every daypart.");
+      if (!candidates.length) throw new RoutineResponseError("Agenda activities must cover every daypart.");
       return candidates[(seed + day * 2 + slot) % candidates.length]!;
     }),
   );
@@ -169,7 +134,8 @@ export function parseCompactFounding(
   payload: Record<string, unknown>,
   context: CompactFoundingContext,
 ): CompactFoundingResult {
-  if (context.contractVersion && Array.isArray(payload.palette))
+  if (context.starterWeekStart) return parseStarterWeek(payload, context, context.starterWeekStart);
+  if (Array.isArray(payload.palette))
     for (const [index, value] of payload.palette.entries()) {
       const row = value as Record<string, unknown>;
       if (
@@ -181,7 +147,7 @@ export function parseCompactFounding(
           row.duration > ROUTINE_CONTRACT.maxMinutes)
       )
         throw new RoutineResponseError(
-          `Routine activity ${index + 1} duration ${typeof row.duration === "number" && Number.isFinite(row.duration) ? row.duration : "non-numeric"}; expected ${ROUTINE_CONTRACT.minMinutes}–${ROUTINE_CONTRACT.maxMinutes} minutes.`,
+          `Agenda activity ${index + 1} duration ${typeof row.duration === "number" && Number.isFinite(row.duration) ? row.duration : "non-numeric"}; expected ${ROUTINE_CONTRACT.minMinutes}–${ROUTINE_CONTRACT.maxMinutes} minutes.`,
         );
       if (
         !row ||
@@ -196,54 +162,37 @@ export function parseCompactFounding(
         !row.parts.length ||
         row.parts.some((part) => !Number.isInteger(part) || part < 0 || part > 3)
       )
-        throw new RoutineResponseError("Routine activity fields are incomplete or invalid.");
+        throw new RoutineResponseError("Agenda activity fields are incomplete or invalid.");
       if (
         row.weekdays !== undefined &&
         (!Array.isArray(row.weekdays) ||
           !row.weekdays.length ||
           row.weekdays.some((day) => !Number.isInteger(day) || Number(day) < 0 || Number(day) > 6))
       )
-        throw new RoutineResponseError("Routine weekday preferences must use Monday–Sunday indexes 0–6.");
+        throw new RoutineResponseError("Agenda weekday preferences must use Monday–Sunday indexes 0–6.");
       if (
         row.zoneId !== undefined &&
         (typeof row.zoneId !== "string" ||
-          !(context.venues[Number(row.venue ?? row.venueNumber) - 1]?.zones ?? []).some(
+          !(context.venues[Number(row.venue) - 1]?.zones ?? []).some(
             (zone) => zone.id === row.zoneId && ["exterior", "public"].includes(zone.kind),
           ))
       )
-        throw new RoutineResponseError("Routine activity has an unavailable Zone identifier.");
+        throw new RoutineResponseError("Agenda activity has an unavailable Zone identifier.");
     }
-  const palette = checkedPalette(payload.palette, context.venues);
-  if (
-    context.contractVersion &&
-    (!Array.isArray(payload.palette) || payload.palette.length > ROUTINE_CONTRACT.maxActivities)
-  )
-    throw new RoutineResponseError("Routine requires 6–8 activities.");
-  const days = context.contractVersion === 2 ? compileRoutineDays(palette, context.card.id) : payload.days;
-  if (
-    !Array.isArray(days) ||
-    days.length !== 7 ||
-    days.some(
-      (day) => !Array.isArray(day) || ![4, 8].includes(day.length) || day.some((id) => !validIndex(id, palette.length)),
-    )
-  )
-    throw new RoutineResponseError("The model did not provide a complete seven-day activity pattern.");
+  const palette = checkedPalette(payload.palette, context);
+  if (!Array.isArray(payload.palette) || payload.palette.length > ROUTINE_CONTRACT.maxActivities)
+    throw new RoutineResponseError("An Agenda requires 6–8 activities.");
+  const days = compileRoutineDays(palette, context.card.id);
   if (typeof payload.routine !== "string" || !payload.routine.trim())
-    throw new RoutineResponseError("The model did not describe the villager's routine.");
+    throw new RoutineResponseError("The model did not describe the villager's Agenda.");
   const at = new Date().toISOString();
   if (!Array.isArray(payload.rhythm))
-    throw new RoutineResponseError("The routine must explicitly describe rest windows, or use an empty list.");
+    throw new RoutineResponseError("The Agenda must explicitly describe rest windows, or use an empty list.");
   const rhythm = payload.rhythm.map((value) => {
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new RoutineResponseError("Invalid resident rest pattern.");
     const row = value as Record<string, unknown>;
-    if (
-      row.activity !== undefined &&
-      row.activityPaletteIndex !== undefined &&
-      row.activity !== row.activityPaletteIndex
-    )
-      throw new RoutineResponseError("Resident rest pattern has conflicting activity fields.");
-    const activity = row.activity ?? row.activityPaletteIndex;
+    const activity = row.activity;
     if (
       !Number.isInteger(row.startMinute) ||
       !Number.isInteger(row.endMinute) ||
@@ -260,74 +209,11 @@ export function parseCompactFounding(
   if (!validRoutineRhythm(rhythm)) throw new RoutineResponseError("Resident rest windows overlap.");
   const profile: RoutineProfile = {
     version: 1,
-    ...(context.semanticVersion === 2 ? { semanticVersion: 2 as const } : {}),
+    semanticVersion: 2,
     activities: palette,
-    // A single supplied option per daypart is also a complete plan; duplicate only its choice slot.
-    days: (days as number[][]).map((day) => (day.length === 4 ? day.flatMap((id) => [id, id]) : [...day])),
+    days,
     rhythm,
   };
-  const influence = payload.scheduleInfluence;
-  if (
-    context.semanticVersion === 2 &&
-    context.schedule &&
-    context.influenceSettings?.enabled &&
-    (!influence || typeof influence !== "object" || Array.isArray(influence))
-  )
-    throw new RoutineResponseError("System schedule interpretation is missing.");
-  if (influence && typeof influence === "object" && !Array.isArray(influence)) {
-    const row = influence as Record<string, unknown>;
-    profile.influence = {
-      version: 1,
-      signature: semanticHash(influence),
-      available: !!context.schedule,
-      enabled: true,
-      rhythms: Array.isArray(row.rhythms)
-        ? row.rhythms.filter(
-            (item: any) =>
-              typeof item.weekday === "string" &&
-              Number.isInteger(item.startMinute) &&
-              Number.isInteger(item.endMinute) &&
-              item.startMinute >= 0 &&
-              item.endMinute <= 1440,
-          )
-        : [],
-      busy: Array.isArray(row.busy)
-        ? row.busy.filter(
-            (item: any) =>
-              typeof item.weekday === "string" &&
-              Number.isInteger(item.part) &&
-              item.part >= 0 &&
-              item.part <= 3 &&
-              typeof item.free === "boolean",
-          )
-        : [],
-      interests: Array.isArray(row.interests)
-        ? row.interests.filter(
-            (item: unknown) => typeof item === "string" && palette.some((activity) => activity.activity === item),
-          )
-        : [],
-      entities: Array.isArray(row.entities)
-        ? row.entities.filter(
-            (item: unknown) => typeof item === "string" && context.venues.some((venue) => venue.id === item),
-          )
-        : [],
-      adopted: [],
-      unresolved: [],
-    };
-    if (
-      context.semanticVersion === 2 &&
-      (!readPreparedInfluence(profile.influence) ||
-        ["rhythms", "busy", "interests", "entities"].some(
-          (key) =>
-            !Array.isArray(row[key]) || (row[key] as unknown[]).length !== (profile.influence as any)[key].length,
-        ))
-    )
-      throw new RoutineResponseError("System schedule interpretation has invalid fields.");
-    profile.influenceSource = scheduleSemanticSource(
-      context.schedule,
-      context.influenceSettings ?? influenceSettings(undefined),
-    );
-  }
   const week = Object.fromEntries(
     VILLAGE_WEEKDAYS.map((weekday, index) => [
       weekday,
@@ -339,17 +225,158 @@ export function parseCompactFounding(
       ? { identityDescription: generatedIdentityDescription(payload.identityDescription) }
       : {}),
     agenda: {
+      calendarVersion: 1,
       routineProfile: profile,
       routineSummary: boundText(payload.routine, MAX_ROUTINE_SUMMARY_LENGTH),
-      day: villageAgendaDay(null, context.venues, context.card.name),
+      day: week[VILLAGE_WEEKDAYS[(new Date(at).getDay() + 6) % 7]!]!,
       week,
-      scheduleWeek: null,
       personalizationPending: false,
       personalizationFailure: "",
-      source: "village",
       generatedAt: at,
     },
-    moves: [],
+  };
+}
+
+function invalidStarter(message: string): never {
+  throw new RoutineResponseError(message);
+}
+
+function starterActivityTitle(value: unknown): string {
+  const text = typeof value === "string" ? generatedAgendaActivityLabel(value.trim()) : "";
+  if (!agendaActivityKey(text) || text.length > 80 || /[\u0000-\u001f]/u.test(text))
+    invalidStarter("Each starter Agenda activity needs a short standalone label.");
+  return text;
+}
+
+export function starterAgendaBase(payload: Record<string, unknown>, start: string, restFormat?: 1) {
+  const first = new ZonedDate(`${start}T12:00:00.000Z`, "UTC");
+  const invalid = invalidStarter;
+  if (
+    typeof payload.routine !== "string" ||
+    !payload.routine.trim() ||
+    !Number.isFinite(first.getTime()) ||
+    !Array.isArray(payload.rest) ||
+    payload.rest.length > 2
+  )
+    return invalid("The starter Agenda needs a summary and up to two recurring rest windows.");
+  const restBlocks: VillageAgendaBlock[] = [];
+  for (const rest of payload.rest) {
+    let activity: unknown, from: unknown, to: unknown;
+    let restKind: VillageAgendaBlock["restKind"];
+    if (restFormat === 1) {
+      const { kind, label, startMinute, endMinute } = asRecord(rest);
+      if (kind !== "sleep" && kind !== "nap" && kind !== "other")
+        return invalid("A starter Agenda rest window needs a valid kind.");
+      activity = kind === "sleep" ? "Sleeping" : kind === "nap" ? AGENDA_NAP_ACTIVITY : label;
+      restKind = kind;
+      from = startMinute;
+      to = endMinute;
+    } else {
+      if (!Array.isArray(rest) || (rest.length !== 2 && rest.length !== 3))
+        return invalid("A starter Agenda rest window is invalid.");
+      [activity, from, to] = rest.length === 2 ? ["Resting at home", ...rest] : rest;
+    }
+    if (
+      typeof from !== "number" ||
+      typeof to !== "number" ||
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      from < 0 ||
+      from >= 1440 ||
+      to < 0 ||
+      to > 1440 ||
+      from === to
+    )
+      return invalid("A starter Agenda rest window is invalid.");
+    const label = starterActivityTitle(activity);
+    for (const [startMinute, endMinute] of from < to
+      ? [[from, to]]
+      : [
+          [0, to],
+          [from, 1440],
+        ]) {
+      if (startMinute < endMinute)
+        restBlocks.push({
+          startMinute,
+          endMinute,
+          activity: label,
+          ...(restKind ? { purpose: "rest" as const } : {}),
+          venueId: "",
+          essential: true,
+          flexible: false,
+          ...(restKind ? { restKind } : {}),
+        });
+    }
+  }
+  restBlocks.sort((a, b) => a.startMinute - b.startMinute);
+  if (restBlocks.some((row, index) => index > 0 && row.startMinute < restBlocks[index - 1]!.endMinute))
+    return invalid("Starter Agenda rest windows overlap.");
+  const week = completeAgendaWeek(
+    Object.fromEntries(VILLAGE_WEEKDAYS.map((day) => [day, restBlocks])),
+    workingAgendaWeek(),
+  );
+  const agenda: VillageAgenda = {
+    calendarVersion: 1,
+    routineProfile: routineProfileFromWeek(week),
+    routineSummary: boundText(payload.routine, MAX_ROUTINE_SUMMARY_LENGTH),
+    day: week[VILLAGE_WEEKDAYS[(first.getDay() + 6) % 7]!]!,
+    week,
+    personalizationPending: false,
+    personalizationFailure: "",
+    generatedAt: new Date().toISOString(),
+  };
+  return { agenda, restBlocks, first };
+}
+
+function parseStarterWeek(
+  payload: Record<string, unknown>,
+  context: CompactFoundingContext,
+  start: string,
+): CompactFoundingResult {
+  const { agenda, first } = starterAgendaBase(payload, start, context.starterRestFormat);
+  const invalid = invalidStarter;
+  if (!Array.isArray(payload.starterDays) || payload.starterDays.length !== AGENDA_WEEK_DAYS)
+    return invalid("The starter Agenda needs plans for all seven days.");
+  const slots: WeeklyAgendaSlot[] = [],
+    choices: (WeeklyAgendaChoice | null)[] = [];
+  const distinct = new Set<string>();
+  for (const [offset, entries] of payload.starterDays.entries()) {
+    const date = shiftAgendaDate(first, offset);
+    const offered = weeklyAgendaSlots(agenda, date, context.characterId ?? context.card.id).slice(0, 8);
+    if (!Array.isArray(entries) || entries.length !== 8 || !offered.length)
+      return invalid("Each starter Agenda day needs eight activity choices and some waking time.");
+    const wakingChoices = entries.map((entry): WeeklyAgendaChoice => {
+      if (!Array.isArray(entry) || entry.length !== 2) return invalid("A starter Agenda activity is invalid.");
+      const [label, place] = entry;
+      if (!Number.isInteger(place) || place < 0 || place > context.venues.length)
+        return invalid("A starter Agenda activity has an unavailable place.");
+      const activity = starterActivityTitle(label);
+      return { activity, venueId: place === 0 ? "" : context.venues[place - 1]!.id };
+    });
+    const dayTitles = new Set<string>();
+    for (const [index, slot] of offered.entries()) {
+      const suggestion = wakingChoices[index];
+      const key = suggestion ? agendaActivityKey(suggestion.activity) : "";
+      const choice = suggestion && !dayTitles.has(key) ? suggestion : null;
+      slots.push(slot);
+      choices.push(choice);
+      if (choice) {
+        dayTitles.add(key);
+        distinct.add(key);
+      }
+    }
+  }
+  if (distinct.size < Math.ceil(slots.length * 0.6)) return invalid("The starter Agenda repeats too many activities.");
+  return {
+    ...(context.identityDescriptionRevision
+      ? { identityDescription: generatedIdentityDescription(payload.identityDescription) }
+      : {}),
+    agenda,
+    starterWeek: {
+      slots,
+      choices,
+      through: agendaDateKey(shiftAgendaDate(first, AGENDA_WEEK_DAYS - 1)),
+    },
   };
 }
 
@@ -359,7 +386,7 @@ export function parseCompactFoundingCompletion(
 ): CompactFoundingResult {
   const payload = extractModelJsonObject(completion);
   if (completion.finishReason === "length")
-    throw new RoutineResponseError("Routine output was truncated. Retry deliberately with enough output room.");
+    throw new RoutineResponseError("Agenda output was truncated. Retry deliberately with enough output room.");
   if (!payload) throw new RoutineResponseError("The System model returned empty or invalid JSON for founding.");
   return parseCompactFounding(payload, context);
 }

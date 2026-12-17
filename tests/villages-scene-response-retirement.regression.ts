@@ -1,6 +1,6 @@
+import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createRepairService } from "../packages/villages/src/server/features/repair/repair-service.js";
@@ -12,8 +12,7 @@ import {
 import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
 import { createSceneTerminalStore } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-project.js";
-import { releaseSceneMemories } from "../packages/villages/src/server/domain/rules/scene-memory-lifecycle.js";
+import { initialOpening } from "./helpers/venues.fixture.js";
 import {
   createRepairStorage,
   repairStorageId,
@@ -31,25 +30,26 @@ const owner = { id: "retired-response", villageSeed: "retired-response-world" },
 async function fixture() {
   const f = sceneHistoryFixture(),
     world = createVillageRepository(() => f.gate.documents);
-  await world.mutateAuthority((state) => {
-    Object.assign(state, defaultVillageState());
-    state.seed = owner.villageSeed;
-    state.setupAt = state.foundedAt = at;
-  });
+  await world.mutateAuthority(
+    (state) => {
+      state.venues = sharedVenuesFixture();
+      state.seed = owner.villageSeed;
+      state.setupAt = state.foundedAt = at;
+    },
+    { memories: true },
+  );
   const repair = createRepairService({
     gate: f.gate,
     repository: world,
-    resumeProject: async () => {},
-    cancelProject: async () => {},
+
     replaySaved: async () => {},
-    continueSaved: async () => {},
   });
   const receipts = createSceneResponseReceipts(f.gate.documents),
     claim = (await receipts.begin(owner, signature, "attempt", false)).claim!,
     purchased = { content: "Exact purchased café 東京 🌼 ".repeat(1000), finishReason: "stop" },
     saved = (await receipts.retain(owner, signature, claim, purchased))!;
   async function createScene() {
-    const scene = coerceSession({ version: 3, ...owner, status: "active", startedAt: at });
+    const scene = coerceSession({ version: 5, ...owner, placeId: "place", status: "active", startedAt: at });
     await world.mutateAuthority(
       (state) => {
         scene.continuity = captureSceneContinuity(state, scene, Date.parse(at));
@@ -76,7 +76,6 @@ async function fixture() {
     }).save(closed, source.revision);
     await f.repository.clearActivePointer(owner.id);
     assert(await f.gate.work(() => f.gate.documents.remove("villages", sceneId, source.revision)));
-    await world.mutateAuthority((state) => releaseSceneMemories(state, closed), { memories: true });
   }
   return { ...f, world, repair, receipts, claim, purchased, saved, createScene, retireScene };
 }
@@ -123,14 +122,12 @@ for (const prospectiveId of [owner.id, " " + owner.id + " "]) {
   const f = await fixture();
   try {
     await f.world.mutateAuthority((state) => {
-      state.opening = { ...initialOpening([], "place", "opening", 3), gatheringSceneId: owner.id };
+      state.opening = { ...initialOpening([], "place", "opening"), gatheringSceneId: owner.id };
     });
     f.rows.get("villages-village").data.opening.gatheringSceneId = prospectiveId;
     const checkpoint = await f.repair.createCheckpoint("Interrupted gathering creation", "prospective-gathering");
     await f.createScene();
-    await f.world.mutateAuthority((state) => {
-      state.opening!.stage = "complete";
-    });
+    // The legacy marker remains in the live world. Only the Repair checkpoint still owns this ID.
     await f.retireScene();
     await collectRetainedStorage(f.gate);
     assert(
@@ -155,7 +152,7 @@ for (const retainedBy of ["undo-scene", "undo-world", "plan-scene", "plan-world"
     let source: RepairDocument;
     if (retainedBy.endsWith("world")) {
       await f.world.mutateAuthority((state) => {
-        state.opening = { ...initialOpening([], "place", "opening", 3), gatheringSceneId: owner.id };
+        state.opening = { ...initialOpening([], "place", "opening"), gatheringSceneId: owner.id };
       });
       source = native("villages-village");
       await f.world.mutateAuthority((state) => {
@@ -390,7 +387,7 @@ for (const count of [1000, 10_000, 25_000]) {
       clone = structuredClone;
     let terminalWork = 0;
     globalThis.structuredClone = ((value: any, options?: StructuredSerializeOptions) => {
-      if (value?.version === 1 && value.sceneId === owner.id && Array.isArray(value.submissions))
+      if (value?.version === 2 && value.sceneId === owner.id && Array.isArray(value.submissions))
         terminalWork += value.submissions.length;
       return clone(value, options);
     }) as typeof structuredClone;

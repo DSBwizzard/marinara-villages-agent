@@ -6,10 +6,19 @@ import { readTownMapGeneration, requestTownMapGeneration } from "../../jobs/town
 import { resetVenueSessions } from "../scenes/archive.js";
 import { draftVenueDescriptions, runVillageSetup } from "./founding-setup.js";
 import { foundingPreparationSnapshot, retryFoundedVillagePreparation } from "./preparation.js";
-import { generateFoundingVenueImage, suggestStartingVenues, uploadFoundingVenueImage } from "./founding-drafts.js";
+import { generateFoundingVenueImage, uploadFoundingVenueImage } from "./founding-drafts.js";
+import { conflict } from "../../domain/rules/errors.js";
+import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
+import { peekVillageAuthority } from "../world/village-store.js";
 import type { FastifyInstance } from "fastify";
 
-export function registerFoundingRoutes(engine: FastifyInstance) {
+export function registerFoundingRoutes(
+  engine: FastifyInstance,
+  startOver?: (
+    scope: string,
+    replace: (seed: string) => ReturnType<typeof resetVillage>,
+  ) => ReturnType<typeof resetVillage>,
+) {
   const app = engine;
   app.post<{
     Body: {
@@ -17,11 +26,11 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
       foundingSpriteRevisions?: unknown;
       foundingResidentAdmissions?: unknown;
       name?: unknown;
+      startingLocationName?: unknown;
       timeZone?: unknown;
       setting?: unknown;
       worldRules?: unknown;
       worldName?: unknown;
-      communityVenueId?: unknown;
       playerBackground?: unknown;
       circumstances?: unknown;
       selectedLorebookIds?: unknown;
@@ -45,11 +54,11 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
         foundingSpriteRevisions: body.foundingSpriteRevisions,
         foundingResidentAdmissions: body.foundingResidentAdmissions,
         name: body.name,
+        startingLocationName: body.startingLocationName,
         timeZone: body.timeZone,
         setting: body.setting,
         worldRules: body.worldRules,
         worldName: body.worldName,
-        communityVenueId: body.communityVenueId,
         playerBackground: body.playerBackground,
         circumstances: body.circumstances,
         selectedLorebookIds: body.selectedLorebookIds,
@@ -70,11 +79,11 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
   });
   app.post<{ Body: unknown }>("/setup/venues/suggest", async (request, reply) => {
     try {
-      const body = request.body as { actionId?: unknown } | null;
-      if (body?.actionId !== undefined) return await requestFoundingSuggestions(request.body);
-      return await suggestStartingVenues(request.body);
+      if (isVillageFounded(await peekVillageAuthority()))
+        throw conflict("Draft Venues only during Founding. Manage this Village through its Venue profiles.");
+      return await requestFoundingSuggestions(request.body);
     } catch (error) {
-      return fail(reply, error, "suggesting starting spaces");
+      return fail(reply, error, "requesting a Founding draft");
     }
   });
   app.get<{ Params: { actionId: string; targetId: string } }>(
@@ -83,7 +92,7 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
       try {
         return await readFoundingSuggestions(request.params.actionId);
       } catch (error) {
-        return fail(reply, error, "retrieving Venue suggestions");
+        return fail(reply, error, "retrieving the Founding draft");
       }
     },
   );
@@ -120,10 +129,14 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
       }
     },
   );
-  app.post("/setup/reset", async (_request, reply) => {
+  app.post<{ Body: { worldScope?: string } }>("/setup/reset", async (request, reply) => {
     try {
-      await resetVenueSessions();
-      return await resetVillage();
+      const scope = request.body?.worldScope;
+      if (!scope || !startOver) throw conflict("Reload this Village before starting over.");
+      return await startOver(scope, async (seed) => {
+        await resetVenueSessions(seed);
+        return resetVillage();
+      });
     } catch (error) {
       return fail(reply, error, "resetting the village");
     }

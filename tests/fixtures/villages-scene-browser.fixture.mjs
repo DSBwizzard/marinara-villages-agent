@@ -1,5 +1,17 @@
+import { projectVenueAccess, projectZoneAccess } from "../../packages/villages/src/server/domain/rules/venue-access.js";
 import { venueFixture } from "../helpers/venues.fixture.js";
 const now = new Date().toISOString();
+
+export function emptyAgendaWeek(inspect) {
+  return {
+    visibility: inspect ? "inspect" : "known",
+    days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((weekday, index) => ({
+      date: `2026-11-${16 + index}`,
+      weekday,
+      blocks: [],
+    })),
+  };
+}
 const image = (color) =>
   `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1000"><rect width="1500" height="1000" fill="${color}"/><path d="M0 500h1500M750 0v1000" stroke="#eee1bf" stroke-width="80"/></svg>`).toString("base64")}`;
 const spriteImage = (color) =>
@@ -25,11 +37,10 @@ const longGreeting =
   "The mill hums softly while dust turns in the late light, and each villager pauses to listen. ".repeat(12);
 const mapImage = image("#719b77");
 const place = (id, x, y) =>
-  venueFixture({
+  venueSnapshotFixture({
     residentIds: [null].filter((id) => typeof id === "string" && !!id),
     id,
     name: id === "mill" ? "The Mill" : id === "harbour" ? "The Harbour" : "The Market",
-    classes: id === "mill" ? ["workplace", "community"] : ["other"],
     category: "destination",
     description: "A village place.",
     capabilities: [],
@@ -40,8 +51,25 @@ const place = (id, x, y) =>
       y,
     },
     occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-    state: { revision: 0, recent: null, updatedAt: now },
   });
+export function venueSnapshotFixture(input, managerIds) {
+  const venue = venueFixture(input);
+  if (managerIds) venue.access.managerIds = managerIds;
+  const zones = venue.zones.map((zone) => ({
+    ...zone,
+    access: undefined,
+    controllerIds: undefined,
+    accessView: projectZoneAccess(venue, zone, "player"),
+  }));
+  return {
+    ...venue,
+    access: undefined,
+    accessView: projectVenueAccess(venue, "player"),
+    zones,
+    spaces: zones.filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal"),
+    privateSpaces: zones.filter((zone) => zone.kind === "personal"),
+  };
+}
 const snapshot = {
   worldScope: "b".repeat(64),
   status: "ready",
@@ -68,9 +96,6 @@ const snapshot = {
   residences: [],
   villagers: residents,
   settings: {
-    promptKnowledge: "",
-    defaultPromptKnowledge: "",
-    promptBoxMaxLength: 1000,
     backgroundPace: "normal",
     venues: [place("mill", 0.04, 0.08), place("harbour", 0.96, 0.92), place("market", 0.5, 0.5)],
     homeBuildingNames: {},
@@ -104,7 +129,6 @@ const snapshot = {
     townMapExpectedHeight: 1000,
     townMapView: { fit: "cover", focusX: 50, focusY: 50, zoom: 1 },
     backgroundPaces: [],
-    macros: [],
   },
 };
 

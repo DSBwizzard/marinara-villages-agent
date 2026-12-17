@@ -1,26 +1,32 @@
 import type { SpeechDelivery, SpeechPresentation } from "../../../shared/helpers/scene-speech.js";
 import type { StagingCue } from "../../../shared/helpers/scene-staging.js";
-import type { ProjectSpeechContext, ProjectSpeechProposal } from "../rules/project-interpretation.js";
 import type { ResponseDiagnostics } from "../rules/response-diagnostics.js";
-import type { AttentionPlan } from "../rules/scene-attention.js";
-import type { ContactIntent, ContactMove, ContactRelay, DoorwayContact } from "../rules/venue-contact.js";
-import type { VenueSceneChange } from "../rules/venue-scene-state.js";
-import type { ExchangeProcessing } from "./exchange-model.js";
-import type { LiveExchangeProposals } from "./memory-model.js";
+import type { DoorwayContact } from "../rules/venue-contact.js";
 import type { VenueOperation, VenueRequestMetrics } from "./operation-model.js";
-import type { VenueActionResult } from "./venue-action-model.js";
-import type { WishProposal } from "./wish-check-model.js";
-import type { VillageVenueClass } from "./world.js";
+
+export const trespassReactionIdPattern = /^trespass-[a-f0-9]{64}$/u;
+export const encounterBeats = { quiet: "encounter-quiet", response: "encounter-response" } as const;
 
 export type VenueLine = {
-  speechSource?: { version: 3; spans: import("../rules/player-speech-capture.js").SpeechSource[] };
+  agendaDetail?: string;
+  suggestsPlan?: true;
+  readingBeat?: string;
+  paragraphStarts?: number[];
   id: string;
+  inputOf?: string;
   speakerId: string;
   name: string;
   role: "user" | "assistant";
   content: string;
   at: string;
   heardBy: string[];
+  /** Sole identified performer of a witnessed narration beat. */
+  performedBy?: string;
+  /** Owner of a mixed passage. Never evidence for specific words or deeds. */
+  contributorId?: string;
+  /** Playback portrait only. Never grants speech, action, first contact or knowledge. */
+  respondentId?: string;
+  narratorOnly?: true;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
   zoneId?: string;
@@ -29,164 +35,107 @@ export type VenueLine = {
   physicalIdsAfter?: string[];
   /** Server-authored attendance notice, retained for staging but outside the dialogue walk. */
   presenceChange?: true;
-  remoteDelivery?: "loud";
   contactHidden?: boolean;
   attentionEvidence?: boolean;
   contactReport?: boolean;
-  kind?: "narration" | "dialogue" | "side" | "whisper";
+  kind?: "narration" | "dialogue" | "side" | "whisper" | "input";
   delivery?: SpeechDelivery;
   presentation?: SpeechPresentation;
-  expression?: string;
-  gazeAt?: string;
   staging?: StagingCue[];
   targetId?: string;
   asideFor?: string;
 };
 export type VenueParticipant = { characterId: string; name: string; doing: string };
 export type SceneAttendance = {
-  layout?: Pick<import("./world.js").VillageVenueZone, "id" | "kind" | "name" | "venueClass" | "connectedTo">[];
+  layout?: Pick<import("./world.js").VillageVenueZone, "id" | "kind" | "name" | "connectedTo">[];
   capturedAt: string;
   occupants: (VenueParticipant & { zoneId: string })[];
 };
 export type VenueSubmission = {
-  npcAdmissions?: import("../rules/npc-participation.js").NpcAdmission[];
-  placeDiscoveries?: unknown[];
-  establishmentProgress?: unknown[];
-  residentActionReceipt?: import("../rules/resident-actions.js").ResidentActionReceipt;
-  speechCapture?: { version: 3; status: "captured" | "silent" };
-  effectFailures?: Partial<
-    Record<
-      import("./exchange-model.js").ExchangeDomain,
-      { kind: "metadata" | "interpretation"; message: string; proposal?: unknown }
-    >
-  >;
-  zoneEventsVersion?: 1;
-  attention?: AttentionPlan;
-  wishProposals?: WishProposal[];
-  wishAuthority?: import("../rules/social-wishes.js").WishAuthority;
-  wishProposalError?: string;
-  processing?: ExchangeProcessing;
   id: string;
   message: string;
-  mode: "chat" | "ask" | "fulfill" | "act" | "leave" | "contact";
-  contact?: ContactIntent;
-  speechIdsAtTurn?: string[];
-  contactEvidence?: { moves: ContactMove[]; relay: ContactRelay | null };
+  mode: "chat" | "contact" | "leave";
   targetId: string;
-  areaAtTurn?: VenueScene["area"];
+  rememberFor?: string;
+  plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+  moveWithZoneId?: string;
+  /** Only the last published invitation can be taken up, in the same Scene revision. */
+  invitation?: { revision: number; incarnation: string; accessRevision?: number };
+  accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+  sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
+  sayLength?: number;
+  composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
+  at: string;
+  requestFingerprint: string;
+  /** The existing Scene outbox owns the purchased fit until its episode is published. */
+  narration?: Omit<import("../rules/narration-acceptance.js").NarrationPublication, "native">;
+  /** Identifies a canonical Episode awaiting publication without storing the model reply. */
+  replyCommit?: { episodeId: string; digest: string; setupAt: string };
+  acceptance: { status: "pending" | "held" | "applied" | "abandoned"; rejected: { id: string; reason: string }[] };
+  episodeId?: string;
+  lore?: import("../../../shared/contracts/lore.js").LoreUse[];
+  replyLineIds?: string[];
   zoneIdAtTurn?: string;
-  privateOwnerIdAtTurn?: string;
   activeIdsAtTurn?: string[];
   activeIdsAfterTurn?: string[];
-  replyLineIds?: string[];
-  projectContexts?: ProjectSpeechContext[];
-  projectSpeech?: ProjectSpeechProposal[];
-  projectInterpretationVersion?: 1;
   progressProcessedAt?: string;
   progressError?: string;
-  verdict: { fulfilled: boolean; reason: string } | null;
-  wishId: string;
-  wishMemory: string;
-  action?: VenueActionResult;
-  actionReplyDone?: boolean;
-  physicalOutcomeVersion?: 1;
-  narrativeSource?: import("../rules/scene-narrative-effects.js").SceneNarrativeSource;
-  requestMode?: "act" | "fulfill";
-  movement?: { operationId: string; originZoneId: string; destinationZoneId: string; transitionLineId: string };
-  placeUpdate?: VenueSceneChange;
-  semanticPlayerMoves?: import("../rules/semantic-timeline.js").SemanticPlayerMove[];
-  physicalContext?: import("../../../shared/contracts/place-continuity.js").PlaceEvidence & {
-    zoneId: string;
-    segment: number;
-  };
-  residenceSignal?: {
-    kind: "request" | "decision";
-    characterId: string;
-    venueId: string;
-    approved?: boolean;
-    approverId?: string;
-    agreementScope?: string;
-  };
-  venueRequestSignal?: {
-    characterId: string;
-    name: string;
-    classes: VillageVenueClass[];
-    quote: string;
-    sourceLineId?: string;
-  };
-  /** Approved access interpretations saved with their exact witnessed reply; never sent to the client. */
-  accessEvents?: SavedAccessEvent[];
-  invitationSignal?: {
-    accessOperationId?: string;
-    /** Minted by Villages after interpretation and evidence validation, never by narration. */
-    interpretationVersion?: 1;
-    residentId: string;
-    venueId: string;
-    scope: "shared" | "private";
-    zoneLabel?: string;
-    privateSpaceId?: string;
-    zoneId?: string;
-    area?: VenueScene["area"];
-    spaceClass?: VillageVenueClass;
-    accompanies?: boolean;
-    timing: "now" | "later";
-    evidenceKind?: "speech" | "action";
-    ownerId: string;
-    quote: string;
-    sourceLineId?: string;
-    accessRevision?: number;
-  };
-  semanticReady?: boolean;
-  semanticConclude?: boolean;
-  semanticContinuedDomains?: import("./exchange-model.js").ExchangeDomain[];
-  semanticProvenance?: import("./semantic-model.js").SemanticProvenance;
-  liveProposals?: LiveExchangeProposals;
-  wishContexts?: import("./wish-check-model.js").CapturedWishContexts;
   requestMetrics?: VenueRequestMetrics;
   timing?: import("./operation-model.js").VenueTiming;
-  interpretationHistory?: {
-    at: string;
-    domain: string;
-    source: string;
-    proposals: unknown;
-    responseDiagnostics?: ResponseDiagnostics;
-  }[];
+  responseDiagnostics?: ResponseDiagnostics;
   changeSequence?: number;
   recordEvents?: VenueRecordEvent[];
-  at?: string;
 };
 export type VenueRecordEvent = {
   id: string;
-  kind: "memory" | "wish" | "venue" | "request" | "project" | "relationship-up" | "relationship-down";
+  kind: "memory" | "wish" | "venue" | "request" | "relationship-up" | "relationship-down";
   text: string;
   wishUpdate?: { actorId?: string; wishId: string; state: "revealed" | "progress" | "fulfilled" };
   /** Player-visible saved details; formatting never makes a model request. */
   detail?: string;
+  travel?: { venueId: string; zoneId: string; grantId: string; label: string };
 };
 export type VenueScene = {
+  visitorIntroduction?: true;
   /** Provisional writer cast, validated before publication; never persisted as Scene authority. */
   pendingNpcAdmissions?: import("../rules/npc-participation.js").NpcAdmission[];
   /** Private captured writing context; never part of a client projection. */
   continuity?: import("../rules/scene-continuity.js").SceneContinuity;
   openingGatheringId?: string;
-  semanticVersion?: 2;
-  semanticIntent?: import("./semantic-model.js").SemanticIntent;
-  version: 3;
-  processingVersion?: 1;
+  visitEvent?: "waiting" | "opening" | "place";
+  /** The active pointer commits arrival. Keep the source reference until its closure is saved. */
+  arrival?: {
+    sourceId: string;
+    offerId: string;
+    settled?: true;
+    outing?: {
+      from: string;
+      playerName: string;
+      identities: Record<string, string>;
+      departureWitnesses: string[];
+      party: NonNullable<import("./resident-plans.js").ResidentPlans["outings"]>;
+    };
+  };
+  version: 5;
+  /** The last Episode of a conversation whose participants left earshot. */
+  conversationThrough?: string;
   changeSequence?: number;
   villageSeed?: string;
   sceneRevision: number;
-  /** Absent on saved encounters that retain their original frozen moment. */
-  liveSceneVersion?: 1;
   operation?: VenueOperation;
+  /** Opaque stored operation heads retain purchases from explicitly abandoned requests. */
+  abandonedOperations?: VenueOperation[];
   /** Idempotent free navigation, separate from conversational turns. */
-  navigationReceipts?: { id: string; originZoneId: string; destinationZoneId: string; at: string }[];
-  /** Operational receipts only: rejected inputs never become fictional submissions. */
-  rejectedSubmissions?: {
+  navigationReceipts?: {
     id: string;
-    inputHash: string;
-    sceneRevision: number;
-    turnOutcome: import("../../../shared/contracts/scene-turn-outcome.js").SceneTurnOutcome;
+    originZoneId: string;
+    destinationZoneId: string;
+    departureWitnesses?: { id: string; incarnation: string }[];
+    at: string;
+    trespass?: true;
+    companions?: string[];
+    follow?: true;
+    path?: string[];
   }[];
   generationReceipts?: {
     operationId: string;
@@ -195,47 +144,42 @@ export type VenueScene = {
     outcome: "unknown";
     acknowledgedAt: string;
   }[];
-  stagingVersion?: 1;
   id: string;
   placeId: string;
   placeName: string;
-  spaceClass?: VillageVenueClass;
   zoneId?: string;
-  legacyCast?: boolean;
-  grantedZoneIds?: string[];
   enteredFromZoneId?: string;
+  trespass?: { zoneId: string; reason: import("../../../shared/helpers/venue-access.js").TrespassReason };
+  actorTrespasses?: import("../rules/scene-trespass.js").ActorTrespass[];
+  companyRefusals?: { actorId: string; incarnation: string; refusedAt: Record<string, number> }[];
+  movementAgreements?: import("../rules/scene-trespass.js").MovementAgreement[];
+  trespassEncounterKeys?: string[];
+  unawareOccupants?: string[];
+  trespassReaction?: import("../rules/scene-trespass.js").TrespassReaction;
   accessPreviousZones?: Record<string, string>;
   pendingAccessClaim?: string;
-  dismissedZoneIds?: string[];
   pendingRoomQuestions?: string[];
-  pendingProjectQuestions?: string[];
-  zoneGrants?: { zoneId: string; controllerId: string; source?: "relationship" }[];
-  privateSpaceId?: string;
   accompanying?: { characterId: string; zoneId: string }[];
   doorwayContacts?: DoorwayContact[];
-  pendingAttention?: {
-    intentKey?: string;
-    id: string;
-    message: string;
-    revision: number;
-    originZoneId: string;
-    plan: AttentionPlan;
-    choices: { id: string; label: string }[];
-  };
-  entryOffers?: { zoneId: string; label: string; controllerId: string; accompanies: boolean }[];
   /** Ephemeral prompt context; never stored or disclosed. */
   contactGeneration?: {
     zoneEvents?: boolean;
-    attention?: AttentionPlan;
-    acoustics?: boolean;
+    /** Captured on new requests so retained older replies keep their original routing. */
+    hearing?: "local" | "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
-    replyAudiences?: Record<string, string[]>;
     instruction: string;
+    trespassReactionId?: string;
+    plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+    moveWith?: { actorId: string; zoneId: string };
+    accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+    sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
+    contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];
+    doorwayVoiceIds?: string[];
     /** Selected writers only; physical attendance and witnesses remain independent. */
     actorIds?: string[];
-    delivery?: "voice" | "loud";
+    leadSpeakerId?: string;
   };
   departedIds?: string[];
   /** Server-only destinations for validated forced departures, never another Scene's cast. */
@@ -246,9 +190,7 @@ export type VenueScene = {
   startedAt: string;
   endedAt: string;
   lastActivityAt: string;
-  clockShiftMs?: number;
   endReason: "player" | "scene" | "inactivity" | "debug" | "";
-  memoryMode: "live";
   status: "opening" | "active" | "closing" | "closed";
   participants: VenueParticipant[];
   sceneAttendance?: SceneAttendance;
@@ -258,23 +200,18 @@ export type VenueScene = {
   recap: string;
 };
 export type VenueSession = VenueScene;
-export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?: string };
+export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?: string; settlingSourceId?: string };
 export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) => void;
-export type VenueReplyFailureKind =
-  | "invalid-json"
-  | "invalid-segments"
-  | "player-echo"
-  | "repeated-question"
-  | "residence-consent"
-  | "construction-worksite"
-  | "unsupported-physical-claim";
 export type VenueReplyLine = {
-  speechSource?: VenueLine["speechSource"];
+  readingBeat?: string;
+  performedBy?: string;
+  /** Owner of a mixed passage. Never evidence for specific words or deeds. */
+  contributorId?: string;
+  narratorOnly?: true;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];
   attentionEvidence?: boolean;
   role?: "user" | "assistant";
-  evidenceId?: string;
   kind: NonNullable<VenueLine["kind"]>;
   delivery?: SpeechDelivery;
   presentation?: SpeechPresentation;
@@ -283,28 +220,9 @@ export type VenueReplyLine = {
   heardBy: string[];
   viaDoorway?: boolean;
   physicalIdsAfter?: string[];
-  remoteDelivery?: "loud";
   contactHidden?: boolean;
   contactReport?: boolean;
-  expression?: string;
-  gazeAt?: string;
   staging?: StagingCue[];
   targetId?: string;
   anchorIndex?: number;
-};
-export type SavedAccessEvent = {
-  /** Unversioned pending effects lack interpreter provenance and require fresh interpretation. */
-  interpretationVersion?: 1;
-  id: string;
-  facts: {
-    actorId: string;
-    venueId: string;
-    zoneId: string | null;
-    accessRevision: number;
-    semanticVersion?: 2;
-    accompanies?: boolean;
-    accessCommand?: import("../../../shared/helpers/venue-access.js").AccessCommand;
-  };
-  outcome: string;
-  evidenceIds: string[];
 };

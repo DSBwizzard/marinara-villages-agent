@@ -1,56 +1,77 @@
+import { foundingReadyForPlay, useBasicAgenda } from "../../domain/rules/founding-tasks.js";
+import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
+import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
+import { continuityContextRevision, continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
-import { calendarDate, copyDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { readEffectiveVillagerCard } from "../../adapters/engine/catalog.js";
 import type { readVillageLore } from "../../adapters/engine/lorebooks.js";
-import type { readNativeScheduleSnapshot } from "../../adapters/engine/native-schedules.js";
+import type { LoreInspection } from "../../../shared/contracts/lore.js";
+import { inspectedLoreUse } from "../../domain/rules/lore-context.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
+import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
 import type { Handler } from "../../domain/models/background-model.js";
 import type { VillageAgenda, VillageAgendaView, VillageState } from "../../domain/models/world.js";
-import { unwrittenVillageAgenda } from "../../domain/rules/agenda-plan.js";
+import { scheduledAgendaActivity, unwrittenVillageAgenda } from "../../domain/rules/agenda-plan.js";
 import { agendaRevision } from "../../domain/rules/agenda-revision.js";
-import { agendaBlocksFor, agendaDateKey, workingAgendaWeek } from "../../domain/rules/agenda-week.js";
-import type { parseCompactFoundingCompletion } from "../../domain/rules/compact-founding-rules.js";
-import { badRequest, notFound } from "../../domain/rules/errors.js";
+import { backgroundRevision } from "../../domain/rules/background-revision.js";
+import {
+  activeAgendaSleep,
+  agendaDateKey,
+  agendaPersonalPlansPending,
+  bookedAgendaDays,
+  workingAgendaWeek,
+} from "../../domain/rules/agenda-week.js";
+import { calendarReplay } from "../../domain/rules/clock-state.js";
+import type {
+  CompactFoundingResult,
+  parseCompactFoundingCompletion,
+} from "../../domain/rules/compact-founding-rules.js";
+import { conflict, notFound } from "../../domain/rules/errors.js";
 import {
   completeFoundingTask,
+  FOUNDING_AGENDA_SLOT,
+  FOUNDING_AGENDA_SUBJECT,
   foundingSlot,
   foundingTaskRevision,
   ownsFoundingTask,
 } from "../../domain/rules/founding-tasks.js";
 
-import {
-  deriveInfluence,
-  INFLUENCE_CATEGORIES,
-  influenceSettings,
-  validateRoutineDay,
-} from "../../domain/rules/owned-routine.js";
-import { currentVillageCircumstances, remapVenues } from "../../domain/rules/prompt-preset.js";
+import { routineVenues } from "../../domain/rules/prompt-preset.js";
 import { activateVillagerDay, planRoutineDays } from "../../domain/rules/resident-agenda.js";
-import { projectAgendaReservations } from "../../domain/rules/project-focus.js";
+import { refreshAgendaReservations } from "../../domain/rules/agenda-reservations.js";
 import { applyInitialIdentityDescription } from "../../domain/rules/resident-description.js";
-import {
-  deriveVillageMoment,
-  randomVillageSeed,
-  VILLAGE_WEEKDAYS,
-  villageDateLabel,
-} from "../../domain/rules/village-clock.js";
-import type { backgroundWorkSummaries, queueBackgroundJob } from "../../jobs/background-work.js";
+import { randomVillageSeed, VILLAGE_WEEKDAYS } from "../../domain/rules/village-clock.js";
+import type { backgroundJobSnapshot, backgroundWorkSummaries, queueBackgroundJob } from "../../jobs/background-work.js";
 import type { proposeCompactFounding } from "../founding/founding-compact.js";
 import type { reportFoundingProgress } from "../founding/founding-progress.js";
 import type { mutateVillageState, readVillageState } from "../world/village-store.js";
+import type { createWeeklyAgenda } from "./weekly-agenda-service.js";
+import {
+  AGENDA_WEEK_DAYS,
+  agendaCalendar,
+  applyWeeklyAgenda,
+  hasUnfilledAgendaDate,
+  shiftAgendaDate,
+} from "../../domain/rules/weekly-agenda.js";
+import { refreshWorkReservations } from "../../domain/rules/venue-work.js";
+import type { WorkFailure } from "../../domain/rules/work-failure.js";
 export interface ResidentAgendaPorts {
-  queueScheduleInfluence?(characterId: string): Promise<void>;
   readVillageState: typeof readVillageState;
   mutateVillageState: typeof mutateVillageState;
   reportFoundingProgress: typeof reportFoundingProgress;
   readEffectiveVillagerCard: typeof readEffectiveVillagerCard;
   readVillageLore: typeof readVillageLore;
   queueBackgroundJob: typeof queueBackgroundJob;
+  backgroundJobSnapshot: typeof backgroundJobSnapshot;
   backgroundWorkSummaries: typeof backgroundWorkSummaries;
   parseCompactFoundingCompletion: typeof parseCompactFoundingCompletion;
   proposeCompactFounding: typeof proposeCompactFounding;
-  readNativeScheduleSnapshot: typeof readNativeScheduleSnapshot;
+  weeklyAgenda: Pick<
+    ReturnType<typeof createWeeklyAgenda>,
+    "handler" | "queueResidentWeek" | "captureStartingWeek" | "captureFoundingBatch" | "planner"
+  >;
 }
 /** A resident Agenda owns its specific saved-world, schedule, job and generation connections. */
 export function createResidentAgendas(ports: ResidentAgendaPorts) {
@@ -61,17 +82,31 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     readEffectiveVillagerCard,
     readVillageLore,
     queueBackgroundJob,
+    backgroundJobSnapshot,
     backgroundWorkSummaries,
     parseCompactFoundingCompletion,
     proposeCompactFounding,
-    readNativeScheduleSnapshot,
+    weeklyAgenda,
   } = ports;
   async function rollActiveAgendas(at?: Date, known?: VillageState, clockRevision?: number): Promise<boolean> {
     const clock = at ? undefined : await observeVillageClock();
     const now = at ?? (clock?.instant ? new ZonedDate(clock.instant, clock.timeZone) : villageNow());
     const revision = clockRevision ?? clock?.revision;
     const village = known ?? (await readVillageState());
-    if (village.villagers.every((villager) => villager.agenda?.activeDay?.dateKey === agendaDateKey(now))) return false;
+    const today = agendaDateKey(now);
+    if (
+      village.villagers.every(
+        ({ agenda }) =>
+          !agenda ||
+          (agenda.activeDay?.dateKey === today &&
+            !activeAgendaSleep(agenda, now) &&
+            !Object.keys(agenda.plannedDays ?? {}).some(
+              (date) =>
+                date >= today && agendaPersonalPlansPending(agenda, date) && !agenda.repairedDays?.includes(date),
+            )),
+      )
+    )
+      return false;
     let changed = false;
     await mutateVillageState((state) => {
       changed = false;
@@ -84,8 +119,10 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     });
     return changed;
   }
-  async function readFoundingResidentContext(characterId: string) {
-    const village = await readVillageState({ wishes: [characterId] });
+  async function readFoundingResidentContext(characterId: string, agendaBatchSize = 1) {
+    const authority = await readVillageState({ memories: true });
+    const sources = playSources(authority);
+    const village = relationshipPlayView(authority, sources);
     const villager = village.villagers.find((entry) => entry.characterId === characterId);
     if (!villager) return;
     await reportFoundingProgress(village.seed, { stage: "reading" }, characterId);
@@ -94,46 +131,45 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       await mutateVillageState((state) => {
         const resident = state.villagers.find((entry) => entry.characterId === characterId);
         if (!resident) return;
-        resident.agenda ??= unwrittenVillageAgenda(state.venues, resident.cardSnapshot.name, villageNow());
+        resident.agenda ??= unwrittenVillageAgenda(villageNow());
         resident.agenda.personalizationPending = false;
         resident.agenda.personalizationFailure =
-          "Character identity is unavailable. Keep the existing routine and retry deliberately after restoring the card.";
+          "Character identity is unavailable. Keep the existing Agenda and retry deliberately after restoring the card.";
       });
       return;
     }
     const agendaSetting = village.setting;
     await reportFoundingProgress(village.seed, { stage: "lore" }, characterId);
-    const native = villager.scheduleInfluence?.enabled
-      ? await readNativeScheduleSnapshot(villageNow(), [characterId])
-      : null;
+    let loreInspection: LoreInspection | undefined;
+    const continuity = continuityPreparationContext(village, characterId, villageNow().toISOString());
     const context = {
+      continuity: {
+        fingerprint: continuity.fingerprint,
+        sources: continuity.sources,
+        protectionFingerprint: continuity.protectionFingerprint,
+        protections: continuity.protections,
+      },
       ...(villager.identityDescription && !villager.identityDescription.initialGenerationComplete
         ? { identityDescriptionRevision: villager.identityDescription.revision }
         : {}),
-      playerAgencyVersion: 1 as const,
-      semanticVersion: 2 as const,
       card: effectiveCard,
       characterId,
-      sourceRevision: foundingTaskRevision(village, characterId, "routine"),
-      contractVersion: 2 as const,
+      sourceRevision: foundingTaskRevision(authority, characterId, "routine"),
       circumstances: {
-        worldFacts: currentVillageCircumstances(village),
+        worldFacts: [...continuity.relationships, ...continuity.circumstances],
         worldRules: village.worldRules,
       },
       playerBackground: village.playerBackground,
-      playerPersonaName: village.playerPersonaName,
-      schedule: native?.schedules.find((row) => row.characterId === characterId) ?? null,
-      influenceSettings: villager.scheduleInfluence,
-      influenceHints: villager.scheduleInfluence?.enabled ? villager.agenda?.scheduleInfluenceSnapshot?.unresolved : [],
+      playerPersonaName: readPlayerIdentity(village).name,
       village: village.name,
       setting: [agendaSetting, village.worldName ? `Village world: ${JSON.stringify(village.worldName)}` : ""]
         .filter(Boolean)
         .join("\n"),
       home: (() => {
         const home = village.venues.find((venue) => venueResidentIds(venue).includes(characterId));
-        return home ? [home.name, home.form, home.description].filter(Boolean).join("; ") : "";
+        return home ? [home.name, home.form].filter(Boolean).join("; ") : "";
       })(),
-      wishes: villager.wishes,
+      wishes: continuity.wishes,
       lore: await readVillageLore(
         village.selectedLorebookIds,
         [
@@ -144,56 +180,71 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
           effectiveCard.summary,
           effectiveCard.personality,
           effectiveCard.description,
-          ...remapVenues(village.venues).map((venue) => venue.name),
+          ...routineVenues(village.venues).map((venue) => venue.name),
         ].join("\n"),
         undefined,
-        village.loreTokenBudget,
+        Math.floor(village.loreTokenBudget / agendaBatchSize),
+        {
+          playSources: sources,
+          inspect: (report) => {
+            loreInspection = report;
+          },
+        },
       ),
-      // The SENDABLE places: a wish is about something somebody does out in the
-      // village, and "they would like to spend more time at home" is not a wish a
-      // house can be named for. The houses are left out for the same reason the
-      // translation leaves them out — see `remapVenues`.
-      venues: remapVenues(village.venues),
+      venues: routineVenues(village.venues),
     };
-    return context;
+    return { ...context, loreUse: inspectedLoreUse(loreInspection, "Agenda") };
   }
   async function queueVillagerAgenda(characterId: string, finite = true, origin?: "founding"): Promise<void> {
-    let village = await readVillageState();
+    let village = await readVillageState({ memories: true });
     const villager = village.villagers.find((row) => row.characterId === characterId);
     if (!villager) return;
     const context = await readFoundingResidentContext(characterId);
     if (!context) throw new Error("Character identity is unavailable.");
-    village = await readVillageState();
+    village = await readVillageState({ memories: true });
     if (context.sourceRevision !== foundingTaskRevision(village, characterId, "routine"))
-      throw new Error("Resident context changed. Retry routine.");
+      throw new Error("Resident context changed. Retry the Agenda.");
     const founding = origin === "founding";
     const revision = founding
       ? foundingTaskRevision(village, characterId, "routine")
       : agendaRevision(village, characterId);
     if (founding)
-      await mutateVillageState((state) => {
-        const marker = state.foundingPreparation;
-        if (
-          state.seed !== village.seed ||
-          !marker ||
-          marker.tasksVersion !== 1 ||
-          marker.status !== "pending" ||
-          context.sourceRevision !== foundingTaskRevision(state, characterId, "routine")
-        )
-          throw new Error("Resident context changed. Retry routine.");
-        marker.tasks ??= {};
-        marker.tasks[characterId] ??= {};
-        const old = marker.tasks[characterId].routine;
-        if (old?.revision !== revision)
-          marker.tasks[characterId].routine = {
-            contract: 1,
-            revision,
-            jobId: foundingSlot("routine", characterId),
-            status: "pending",
-            attempt: 0,
-            error: "",
-          };
-      });
+      await mutateVillageState(
+        (state) => {
+          const marker = state.foundingPreparation;
+          if (
+            state.seed !== village.seed ||
+            !marker ||
+            (state.founderIncarnations && !state.founderIncarnations.includes(villager.incarnation)) ||
+            !state.villagers.some((p) => p.characterId === characterId && p.incarnation === villager.incarnation) ||
+            marker.tasksVersion !== 1 ||
+            marker.status !== "pending" ||
+            context.sourceRevision !== foundingTaskRevision(state, characterId, "routine")
+          )
+            throw new Error("Resident context changed. Retry the Agenda.");
+          marker.tasks ??= {};
+          marker.tasks[characterId] ??= {};
+          const old = marker.tasks[characterId].routine;
+          if (old?.revision !== revision)
+            marker.tasks[characterId].routine = {
+              contract: 1,
+              revision,
+              jobId: foundingSlot("routine", characterId),
+              status: "pending",
+              attempt: 0,
+              error: "",
+            };
+        },
+        { memories: true },
+      );
+    const start = agendaCalendar(village, villageNow());
+    const weekPlan = weeklyAgenda.captureStartingWeek(
+      village,
+      start,
+      characterId,
+      !!context.identityDescriptionRevision,
+      context.lore,
+    );
     await reportFoundingProgress(village.seed, { stage: "queued", loreEntryCount: context.lore.length }, characterId);
     await queueBackgroundJob({
       kind: "agenda",
@@ -203,41 +254,128 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       revision,
       finite,
       label: villager.cardSnapshot.name + "'s agenda",
-      legacyError: founding ? undefined : villager.agenda?.personalizationFailure,
+      initialError: founding ? undefined : villager.agenda?.personalizationFailure,
       input: {
         seed: village.seed,
         characterId,
         foundingContract: founding ? 1 : undefined,
         revision,
-        context,
+        ...(weekPlan ? { weekPlan } : {}),
+        context: {
+          ...context,
+          activityLabelFormat: 2,
+        },
       },
     });
   }
 
   const agendaBackgroundHandler: Handler = {
+    async afterFailure(input) {
+      if (!input?.characterId || input.foundingContract || input.weekActionId) return;
+      const job = await backgroundJobSnapshot("agenda", input.characterId);
+      if (
+        !job ||
+        !["failed", "interrupted"].includes(job.status) ||
+        job.revision !== input.revision ||
+        job.seed !== input.seed
+      )
+        return;
+      await mutateVillageState((state) => {
+        const resident = state.villagers.find((p) => p.characterId === input.characterId);
+        if (
+          !resident?.agenda?.personalizationPending ||
+          state.seed !== input.seed ||
+          agendaRevision(state, input.characterId) !== input.revision
+        )
+          return false;
+        useBasicAgenda(resident.agenda);
+      });
+    },
+    canReuseSavedReply(previous, next) {
+      if (
+        previous?.foundingContract !== 1 ||
+        next?.foundingContract !== 1 ||
+        !previous.weekPlan ||
+        !next.weekPlan ||
+        !previous.context?.continuity?.protectionFingerprint ||
+        !next.context?.continuity?.protectionFingerprint
+      )
+        return false;
+      // An Initial Wish can change the world revision without changing any evidence used to write this Agenda.
+      const evidence = (input: typeof previous) => [
+        input.seed,
+        input.characterId,
+        // A format upgrade does not change the facts used to generate a saved week.
+        { ...input.weekPlan, dailyPlan: undefined },
+        input.context?.identityDescriptionRevision,
+        input.context?.continuity?.protectionFingerprint,
+        input.context?.circumstances,
+        input.context?.playerBackground,
+        input.context?.playerPersonaName,
+        input.context?.card,
+        input.context?.home,
+        input.context?.setting,
+        input.context?.venues,
+        input.context?.loreUse?.map(({ bookId, id }: { bookId: string; id: string }) => [bookId, id]),
+      ];
+      return backgroundRevision(evidence(previous)) === backgroundRevision(evidence(next));
+    },
+    async refreshRetryInput(input, readState) {
+      if (typeof input.weekActionId === "string") return weeklyAgenda.handler.refreshRetryInput!(input, readState);
+    },
     recoverSavedResult: (input, steps) => {
-      const key = input.context.contractVersion === 2 ? "founding-routine-v2" : "founding-routine-v1";
+      if (typeof input.weekActionId === "string") return weeklyAgenda.handler.recoverSavedResult!(input, steps);
+      if (input.weekPlan)
+        return weeklyAgenda.planner.recoverSavedResult(
+          { ...input.weekPlan, atFounding: input.foundingContract === 1 },
+          steps,
+        )?.starter;
+      const key = "founding-routine-v2";
       const saved = steps.find((step) => step.key === key && step.status === "completed");
       if (!saved?.response) return undefined;
       return parseCompactFoundingCompletion(saved.response, input.context);
     },
     generate: async (input) => {
+      if (typeof input.weekActionId === "string") return weeklyAgenda.handler.generate(input);
       const job = (await backgroundWorkSummaries()).find(
         (entry) => entry.kind === "agenda" && entry.subjectId === input.characterId,
       );
       await reportFoundingProgress(input.seed, { stage: "resolving", attempt: job?.attempt }, input.characterId);
-      const result = await proposeCompactFounding(input.context, async (modelName) => {
+      const onModel = async (modelName: string) => {
         await reportFoundingProgress(input.seed, { stage: "model", modelName }, input.characterId);
-      });
+      };
+      const saved = input.weekPlan ? undefined : readSavedBackgroundCheckpoint("founding-routine-v2");
+      const result = input.weekPlan
+        ? (
+            await weeklyAgenda.planner.generate(
+              { ...input.weekPlan, atFounding: input.foundingContract === 1 },
+              onModel,
+            )
+          ).starter
+        : saved
+          ? parseCompactFoundingCompletion(saved, input.context)
+          : await proposeCompactFounding(input.context, onModel);
       await reportFoundingProgress(input.seed, { stage: "applying" }, input.characterId);
       return result;
     },
-    valid: (state, input) =>
-      state.villagers.some((resident) => resident.characterId === input.characterId) &&
-      (input.foundingContract === 1
-        ? ownsFoundingTask(state, input.characterId, "routine", input.revision, input.context)
-        : agendaRevision(state, input.characterId) === input.revision),
-    apply: (state, input, result) => {
+    valid: (state, input, admission) =>
+      typeof input.weekActionId === "string"
+        ? weeklyAgenda.handler.valid(state, input, admission)
+        : state.villagers.some(
+            (resident) =>
+              resident.characterId === input.characterId &&
+              (!input.weekPlan?.bootstrap || input.foundingContract === 1 || !resident.agenda?.generatedAt),
+          ) &&
+          input.context.continuity?.fingerprint === continuityContextRevision(state, input.characterId) &&
+          (input.foundingContract === 1
+            ? ownsFoundingTask(state, input.characterId, "routine", input.revision)
+            : agendaRevision(state, input.characterId) === input.revision),
+    apply: (state, input, result, context) => {
+      if (typeof input.weekActionId === "string") return weeklyAgenda.handler.apply(state, input, result, context);
+      const failure = applyAgenda(state, input.characterId, result.agenda, result.starterWeek);
+      if (failure) return failure;
+      const task = state.foundingPreparation?.tasks?.[input.characterId]?.routine;
+      if (input.foundingContract === 1 && task?.revision === input.revision) task.lore = input.context.loreUse;
       const resident = state.villagers.find((row) => row.characterId === input.characterId);
       if (resident)
         applyInitialIdentityDescription(
@@ -245,8 +383,228 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
           input.context.identityDescriptionRevision,
           result.identityDescription,
         );
-      applyAgenda(state, input.characterId, result.agenda ?? result);
       if (input.foundingContract === 1) completeFoundingTask(state, input.characterId, "routine", input.revision);
+    },
+  };
+
+  const REBUILD_SUBJECT = "rebuild";
+  type StartingBatch = ({ foundingContract: 1 } | { rebuildActionId: string }) & {
+    seed: string;
+    weekPlan: ReturnType<typeof weeklyAgenda.captureFoundingBatch>;
+    members: Array<{
+      id: string;
+      revision: string;
+      descriptionRevision?: string;
+      lore: ReturnType<typeof inspectedLoreUse>;
+      repairs?: [string, string][];
+    }>;
+  };
+  async function startingContexts(ids: readonly string[]) {
+    const contexts = await Promise.all(ids.map((id) => readFoundingResidentContext(id, ids.length)));
+    return contexts.map((context) => {
+      if (!context) throw new Error("Character identity is unavailable.");
+      return context;
+    });
+  }
+  async function queueFoundingAgendas(ids: readonly string[], seed: string) {
+    const admitted = await startingContexts(ids);
+    const state = await readVillageState({ memories: true });
+    const members: StartingBatch["members"] = admitted.map((context) => ({
+      id: context.characterId,
+      revision: context.sourceRevision,
+      descriptionRevision: context.identityDescriptionRevision,
+      lore: context.loreUse,
+    }));
+    const valid = (live: VillageState) =>
+      live.seed === seed && members.every(({ id, revision }) => ownsFoundingTask(live, id, "routine", revision));
+    if (!valid(state)) throw new Error("Resident context changed. Retry the Agendas.");
+    const start = agendaCalendar(state, villageNow());
+    const weekPlan = weeklyAgenda.captureFoundingBatch(
+      state,
+      start,
+      admitted.map(({ characterId, identityDescriptionRevision, lore }) => ({
+        id: characterId,
+        describe: !!identityDescriptionRevision,
+        lore,
+      })),
+    );
+    await mutateVillageState(
+      (live) => {
+        if (!valid(live) || live.foundingPreparation?.status !== "pending")
+          throw new Error("Resident context changed. Retry the Agendas.");
+        for (const { id } of members) {
+          const task = live.foundingPreparation.tasks![id]!.routine!;
+          task.jobId = FOUNDING_AGENDA_SLOT;
+          task.status = "running";
+        }
+      },
+      { memories: true },
+    );
+    await reportFoundingProgress(seed, { stage: "queued" });
+    await queueBackgroundJob({
+      kind: "weekly-agenda",
+      subjectId: FOUNDING_AGENDA_SUBJECT,
+      seed,
+      revision: backgroundRevision(members.map(({ id, revision }) => [id, revision])),
+      finite: true,
+      label: "Founding Agendas",
+      retryActionId: state.foundingPreparation?.retryActions?.at(-1),
+      input: { foundingContract: 1, seed, weekPlan, members } satisfies StartingBatch,
+    });
+  }
+  function rebuildRevision(state: VillageState, id: string) {
+    const resident = state.villagers.find(({ characterId }) => characterId === id);
+    return (
+      resident &&
+      backgroundRevision([
+        foundingTaskRevision(state, id, "routine"),
+        resident.agenda?.generatedAt,
+        resident.agenda?.manualWeek,
+      ])
+    );
+  }
+  function rebuildRepairs(state: VillageState, id: string, from: string): [string, string][] {
+    const agenda = state.villagers.find(({ characterId }) => characterId === id)?.agenda;
+    return (agenda?.repairedDays ?? [])
+      .filter((date) => date >= from)
+      .sort()
+      .map((date) => [date, backgroundRevision(agenda?.plannedDays?.[date])]);
+  }
+  async function rebuildResidentAgendas(ids: readonly string[], actionId: string) {
+    const initial = await readVillageState({ memories: true });
+    const revision = backgroundRevision([REBUILD_SUBJECT, actionId]);
+    const prior = await backgroundJobSnapshot("weekly-agenda", REBUILD_SUBJECT);
+    if (prior?.seed === initial.seed && prior.revision === revision) return;
+    if (!foundingReadyForPlay(initial)) throw conflict("Complete Founding before rebuilding Agendas.");
+    const start = agendaCalendar(initial, villageNow());
+    const first = agendaDateKey(start);
+    if (calendarReplay(initial, start)) throw conflict("Wait for Village time to catch up before rebuilding Agendas.");
+    const revisions = ids.map((id) => rebuildRevision(initial, id));
+    const repairs = ids.map((id) => rebuildRepairs(initial, id, first));
+    if (revisions.some((revision) => !revision)) throw notFound("A selected villager no longer lives here.");
+    if (
+      (await backgroundWorkSummaries()).some(
+        (job) =>
+          ["queued", "running", "paused", "interrupted"].includes(job.status) &&
+          ((job.kind === "agenda" && ids.includes(job.subjectId)) || job.kind === "weekly-agenda"),
+      )
+    )
+      throw conflict("Wait for the current Agenda request to finish.");
+    const contexts = await startingContexts(ids);
+    const state = await readVillageState({ memories: true });
+    if (
+      state.seed !== initial.seed ||
+      contexts.some(
+        ({ characterId, sourceRevision }, index) =>
+          sourceRevision !== foundingTaskRevision(state, characterId, "routine") ||
+          revisions[index] !== rebuildRevision(state, characterId) ||
+          JSON.stringify(repairs[index]) !== JSON.stringify(rebuildRepairs(state, characterId, first)),
+      )
+    )
+      throw conflict("Resident context changed. Rebuild the Agendas again.");
+    const weekPlan = weeklyAgenda.captureFoundingBatch(
+      state,
+      start,
+      contexts.map(({ characterId, lore }) => ({ id: characterId, describe: false, lore })),
+    );
+    await queueBackgroundJob({
+      kind: "weekly-agenda",
+      subjectId: REBUILD_SUBJECT,
+      seed: state.seed,
+      revision,
+      expectedAttempt: prior?.attempt ?? 0,
+      expectedInstanceId: prior?.instanceId ?? null,
+      finite: true,
+      label: "Rebuild Agendas",
+      input: {
+        rebuildActionId: actionId,
+        seed: state.seed,
+        weekPlan,
+        members: contexts.map(({ characterId, loreUse }, index) => ({
+          id: characterId,
+          lore: loreUse,
+          revision: revisions[index]!,
+          repairs: repairs[index],
+        })),
+      } satisfies StartingBatch,
+    });
+  }
+  const startingBatch = (input: Record<string, unknown>) =>
+    input.foundingContract === 1 || typeof input.rebuildActionId === "string";
+  const weeklyAgendaBackgroundHandler: Handler = {
+    ...weeklyAgenda.handler,
+    async generate(input) {
+      if (!startingBatch(input)) return weeklyAgenda.handler.generate(input);
+      const { seed, weekPlan } = input as StartingBatch;
+      if (input.rebuildActionId)
+        return (await weeklyAgenda.planner.generate(weekPlan, undefined, REBUILD_SUBJECT)).starters;
+      await reportFoundingProgress(seed, { stage: "resolving" });
+      const result = await weeklyAgenda.planner.generate(
+        weekPlan,
+        async (modelName) => {
+          await reportFoundingProgress(seed, { stage: "model", modelName });
+        },
+        FOUNDING_AGENDA_SUBJECT,
+      );
+      await reportFoundingProgress(seed, { stage: "applying" });
+      return result.starters;
+    },
+    recoverSavedResult(input, steps) {
+      return startingBatch(input)
+        ? weeklyAgenda.planner.recoverSavedResult(input.weekPlan, steps)?.starters
+        : weeklyAgenda.handler.recoverSavedResult!(input, steps);
+    },
+    refreshRetryInput(input, readState) {
+      if (startingBatch(input)) return Promise.resolve(undefined);
+      return weeklyAgenda.handler.refreshRetryInput!(input, readState);
+    },
+    valid(state, input, admission) {
+      if (!startingBatch(input)) return weeklyAgenda.handler.valid(state, input, admission);
+      const { members, weekPlan } = input as StartingBatch;
+      if (input.rebuildActionId) {
+        const now = agendaCalendar(state, villageNow());
+        const today = agendaDateKey(now);
+        return (
+          foundingReadyForPlay(state) &&
+          !calendarReplay(state, now) &&
+          today >= weekPlan.start &&
+          today <= weekPlan.end &&
+          members.every(
+            ({ id, revision, repairs }) =>
+              rebuildRevision(state, id) === revision &&
+              JSON.stringify((repairs ?? []).filter(([date]) => date >= today)) ===
+                JSON.stringify(rebuildRepairs(state, id, today)),
+          )
+        );
+      }
+      return members.every(
+        ({ id, revision }) =>
+          state.foundingPreparation?.tasks?.[id]?.routine?.jobId === FOUNDING_AGENDA_SLOT &&
+          ownsFoundingTask(state, id, "routine", revision),
+      );
+    },
+    apply(state, input, result, context) {
+      if (!startingBatch(input)) return weeklyAgenda.handler.apply(state, input, result, context);
+      const staged = {
+        ...state,
+        villagers: structuredClone(state.villagers),
+        foundingPreparation: structuredClone(state.foundingPreparation),
+      };
+      for (const [index, { id, revision, descriptionRevision, lore }] of (input as StartingBatch).members.entries()) {
+        const starter = (result as CompactFoundingResult[])[index]!;
+        const failure = applyAgenda(staged, id, starter.agenda, starter.starterWeek, input.rebuildActionId);
+        if (failure) return failure;
+        if (input.rebuildActionId) {
+          continue;
+        }
+        const task = staged.foundingPreparation!.tasks![id]!.routine!;
+        task.lore = lore;
+        const resident = staged.villagers.find((row) => row.characterId === id)!;
+        applyInitialIdentityDescription(resident, descriptionRevision, starter.identityDescription);
+        completeFoundingTask(staged, id, "routine", revision);
+      }
+      state.villagers = staged.villagers;
+      state.foundingPreparation = staged.foundingPreparation;
     },
   };
 
@@ -259,7 +617,13 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
    * is right in that case — the call was made for a villager who no longer
    * exists, and there is no error a player could act on.
    */
-  function applyAgenda(state: VillageState, characterId: string, agenda: VillageAgenda): void {
+  function applyAgenda(
+    state: VillageState,
+    characterId: string,
+    agenda: VillageAgenda,
+    starter?: CompactFoundingResult["starterWeek"],
+    rebuildActionId?: string,
+  ): WorkFailure | undefined {
     const villager = state.villagers.find((entry) => entry.characterId === characterId);
     if (!villager) return;
     if (state.foundingPreparation?.status === "pending" && state.foundingPreparation.currentId === characterId) {
@@ -267,147 +631,124 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       state.foundingPreparation.stageStartedAt = villageNow().toISOString();
     }
     const previous = villager.agenda;
-    const now = villageNow();
-    const weekday = VILLAGE_WEEKDAYS[(now.getDay() + 6) % 7]!;
-    const nextDay = agenda.week?.[weekday] ?? workingAgendaWeek(state.venues, villager.cardSnapshot.name)[weekday]!;
+    const now = agendaCalendar(state, villageNow());
+    const today = agendaDateKey(now);
+    const rebuildToday = !!rebuildActionId && starter?.slots[0]?.date === today;
+    const dayHasRolled = rebuildToday || previous?.activeDay?.dateKey !== today;
+    const booked = previous ? bookedAgendaDays(previous, now) : {};
     villager.agenda = {
       ...agenda,
-      plannedDays: Object.fromEntries(
-        Object.entries(previous?.plannedDays ?? {}).filter(
-          ([key]) =>
-            (previous?.socialActivities ?? []).some((entry) => entry.dateKey === key) ||
-            (previous?.reservations ?? []).some((entry) => entry.dateKey === key),
-        ),
-      ),
-      socialActivities: previous?.socialActivities ?? [],
-      scheduleInfluenceSnapshot: previous?.scheduleInfluenceSnapshot,
-      activeDay:
-        previous?.activeDay?.dateKey === agendaDateKey(now)
-          ? previous.activeDay
-          : { dateKey: agendaDateKey(now), weekday, blocks: nextDay, scheduleInformed: false },
-      personalizationAttemptDate: agendaDateKey(now),
+      calendarVersion: 1,
+      recentChanges: previous?.recentChanges,
+      plannedDays: rebuildActionId
+        ? Object.fromEntries(
+            Object.keys(booked).map((date) => {
+              const weekday = VILLAGE_WEEKDAYS[(calendarAt(now, date, 720).getDay() + 6) % 7]!;
+              return [date, previous?.repairedWeek?.[weekday] ?? workingAgendaWeek()[weekday]!];
+            }),
+          )
+        : {
+            ...booked,
+            ...Object.fromEntries(
+              Object.entries(previous?.plannedDays ?? {}).filter(
+                ([key]) =>
+                  previous?.repairedDays?.includes(key) ||
+                  previous?.reservations?.some((entry) => entry.dateKey === key),
+              ),
+            ),
+          },
+      repairedDays: rebuildActionId ? undefined : previous?.repairedDays,
+      repairedWeek: previous?.repairedWeek,
+      reservations: previous?.reservations ?? [],
+      activeDay: dayHasRolled ? undefined : previous?.activeDay,
+      personalizationAttemptDate: today,
     };
-    if (villager.agenda.week)
-      for (const weekday of VILLAGE_WEEKDAYS) {
-        const date = copyDate(now);
-        date.setDate(now.getDate() + ((VILLAGE_WEEKDAYS.indexOf(weekday) - ((now.getDay() + 6) % 7) + 7) % 7));
-        villager.agenda.week[weekday] = validateRoutineDay(villager.agenda.week[weekday]!, villager, state, date);
+    if (starter) {
+      if (dayHasRolled) activateVillagerDay(villager, now, state);
+      const active = villager.agenda.activeDay!;
+      let todayAfter = rebuildToday ? 0 : undefined;
+      if (
+        !rebuildToday &&
+        starter.slots.some(({ date }) => date === today) &&
+        !villager.agenda.repairedDays?.includes(today)
+      ) {
+        const minute = now.getHours() * 60 + now.getMinutes();
+        const current = active.blocks.find((block) => block.startMinute <= minute && minute < block.endMinute);
+        todayAfter = current && scheduledAgendaActivity(current) ? current.endMinute : minute;
+        const cut = todayAfter;
+        const routine = villager.agenda.repairedWeek?.[active.weekday] ?? agenda.week![active.weekday]!;
+        if (!previous?.reservations?.some((row) => row.dateKey === today && row.source !== "work"))
+          villager.agenda.activeDay = {
+            ...active,
+            blocks: [
+              ...active.blocks
+                .filter((block) => block.startMinute < cut)
+                .map((block) => ({ ...block, endMinute: Math.min(block.endMinute, cut) })),
+              ...routine
+                .filter((block) => block.endMinute > cut)
+                .map((block) => ({ ...block, startMinute: Math.max(block.startMinute, cut) })),
+            ],
+          };
       }
-    if (!previous?.activeDay || previous.activeDay.dateKey !== agendaDateKey(now)) {
-      villager.agenda.activeDay = undefined;
-      planRoutineDays(state, now);
-      activateVillagerDay(villager, now, state);
+      refreshAgendaReservations(state);
+      refreshWorkReservations(state, now);
+      const placed = new Set<string>();
+      applyWeeklyAgenda(state, villager, now, starter.slots, starter.choices, {
+        todayAfter,
+        onPlaced: (date) => placed.add(date),
+      });
+      const first = shiftAgendaDate(calendarAt(now, starter.through, 720), 1 - AGENDA_WEEK_DAYS);
+      if (hasUnfilledAgendaDate(villager, now, agendaDateKey(first), placed, todayAfter)) {
+        villager.agenda = previous;
+        return {
+          cause: "missing_result",
+          stage: "agenda",
+          message: "The new plans could not fit the available times and places.",
+        };
+      }
+      villager.agenda.starterWeekFrom = today > agendaDateKey(first) ? today : agendaDateKey(first);
+      if (starter.through >= villager.agenda.starterWeekFrom) {
+        villager.agenda.starterWeekThrough = starter.through;
+        if (rebuildActionId) villager.agenda.manualWeek = { actionId: rebuildActionId, through: starter.through };
+      }
     }
-    projectAgendaReservations(state);
+    planRoutineDays(state, now);
+    if (!starter) {
+      if (dayHasRolled) activateVillagerDay(villager, now, state);
+      refreshAgendaReservations(state);
+    }
   }
 
   /** Discover missing agendas. The coordinator retains failures across dates and throttles provider requests. */
-  async function backfillAgendas(village: VillageState, _now: Date): Promise<VillageState> {
+  async function queuePendingAgendas(village: VillageState, _now: Date): Promise<VillageState> {
     const pending = village.villagers.filter((resident) => resident.agenda?.personalizationPending === true);
-    if (village.villagers.some((resident) => resident.agenda === null))
-      await mutateVillageState((state) => {
-        for (const resident of state.villagers)
-          if (!resident.agenda) {
-            resident.agenda = unwrittenVillageAgenda(state.venues, resident.cardSnapshot.name, villageNow());
-            resident.agenda.personalizationPending = false;
-          }
-      });
-    // Only explicitly admitted new/regen profiles are eligible, never missing legacy data.
     for (const resident of pending) await queueVillagerAgenda(resident.characterId, Boolean(resident.agendaGeneration));
     return readVillageState();
   }
 
-  /** Normalize preferences locally without altering today's persisted plan. */
-  async function refreshVillagerRemaps(village: VillageState, now: Date, only?: string): Promise<void> {
-    const snapshot = await readNativeScheduleSnapshot(
-      now,
-      village.villagers.map((resident) => resident.characterId),
-    );
-    if (!snapshot.cardsReadable) return;
-    const weeks = new Map(snapshot.schedules.map((schedule) => [schedule.characterId, schedule]));
-    await mutateVillageState((state) => {
-      for (const resident of state.villagers) {
-        if ((only && resident.characterId !== only) || !resident.agenda) continue;
-        const next = deriveInfluence(weeks.get(resident.characterId) ?? null, resident, state, now);
-        if (next.signature !== resident.agenda.scheduleInfluenceSnapshot?.signature) {
-          for (const key of Object.keys(resident.agenda.plannedDays ?? {})) {
-            if (
-              key === resident.agenda.activeDay?.dateKey ||
-              (resident.agenda.reservations ?? []).some((activity) => activity.dateKey === key) ||
-              (resident.agenda.socialActivities ?? []).some((activity) => activity.dateKey === key)
-            )
-              continue;
-            delete resident.agenda.plannedDays![key];
-          }
-          resident.agenda.scheduleInfluenceSnapshot = next;
-        }
-      }
-      planRoutineDays(state, now);
-    });
-  }
-
-  /** Resolve owned days and refresh optional local preferences; no paid work is dispatched. */
   async function buildVillageAgendas(): Promise<VillageAgendaView[]> {
-    const now = villageNow(),
-      initial = await readVillageState();
-    await refreshVillagerRemaps(initial, now);
-    await rollActiveAgendas();
     const village = await readVillageState();
-    const snapshot = await readNativeScheduleSnapshot(
-      now,
-      village.villagers.map((resident) => resident.characterId),
-    );
-    const weeks = new Map(snapshot.schedules.map((schedule) => [schedule.characterId, schedule]));
-    const moment = deriveVillageMoment({
-      foundedAt: village.foundedAt,
-      environment: village.narrative,
-      seed: village.seed,
-      timeZone: village.timeZone || undefined,
-      now,
-    });
-    return village.villagers.map((resident) => ({
-      canInterpretSchedule: resident.agenda?.routineProfile?.semanticVersion === 2,
-      characterId: resident.characterId,
-      name: resident.cardSnapshot.name,
-      missing: false,
-      weekUnreadable: !snapshot.cardsReadable,
-      addedAt: resident.addedAt,
-      agenda: resident.agenda,
-      ingestSchedule: resident.scheduleInfluence?.enabled === true,
-      scheduleInfluence: influenceSettings(resident.scheduleInfluence),
-      nativeSchedule: weeks.has(resident.characterId) ? { weekStart: "", days: {} } : null,
-      effectiveDays: Object.fromEntries(
-        Array.from({ length: 7 }, (_, offset) => {
-          const date = calendarDate(now, now.getFullYear(), now.getMonth(), now.getDate() + offset, 12);
-          return [
-            VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!,
-            resident.agenda ? agendaBlocksFor(resident.agenda, false, date) : [],
-          ];
-        }),
-      ),
-      remap: null,
-      weekStart: "",
-      stale: false,
-      missingMoves: 0,
-      remapFailure: null,
-      fallback: "",
-      remapPrompt: null,
-      signature: "",
-      days: Array.from({ length: 7 }, (_, offset) => ({
-        weekday: VILLAGE_WEEKDAYS[(((now.getDay() + 6) % 7) + offset) % 7]!,
-        dateLabel: villageDateLabel(village.foundedAt, moment.dayIndex + offset),
-        isToday: offset === 0,
-        blocks: [],
-      })),
+    return village.villagers.map(({ characterId, agenda }) => ({
+      characterId,
+      agenda: agenda
+        ? {
+            personalizationPending: agenda.personalizationPending,
+            personalizationFailure: agenda.personalizationFailure,
+          }
+        : null,
     }));
   }
 
   /** Record a deliberate agenda revision before queuing it; repeated action IDs reuse the intent. */
   async function clearVillagerAgenda(characterId: string, actionId = randomVillageSeed()): Promise<void> {
-    const village = await readVillageState();
+    const village = await readVillageState({ memories: true });
     const resident = village.villagers.find((entry) => entry.characterId === characterId);
     if (!resident) throw notFound("That villager does not live here.");
-    if (resident.agendaGeneration === actionId) return;
+    if (resident.agendaGeneration === actionId || resident.agenda?.manualWeek?.actionId === actionId) return;
+    if (resident.agenda?.generatedAt && !resident.agenda.personalizationPending) {
+      await weeklyAgenda.queueResidentWeek(village, characterId, actionId);
+      return;
+    }
     await mutateVillageState((state) => {
       const entry = state.villagers.find((entry) => entry.characterId === characterId);
       if (!entry || entry.agendaGeneration === actionId) return;
@@ -420,50 +761,17 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     await queueVillagerAgenda(characterId);
   }
 
-  async function setVillagerScheduleInfluence(characterId: string, value: unknown): Promise<void> {
-    const raw = value as { enabled?: unknown; categories?: Record<string, unknown> };
-    if (
-      !raw ||
-      typeof raw !== "object" ||
-      (raw.enabled !== undefined && typeof raw.enabled !== "boolean") ||
-      (raw.categories !== undefined &&
-        (!raw.categories ||
-          typeof raw.categories !== "object" ||
-          Object.entries(raw.categories).some(
-            ([key, value]) =>
-              !INFLUENCE_CATEGORIES.includes(key as (typeof INFLUENCE_CATEGORIES)[number]) ||
-              typeof value !== "boolean",
-          )))
-    )
-      throw badRequest("Choose valid schedule influence settings.");
-    await mutateVillageState((state) => {
-      const resident = state.villagers.find((entry) => entry.characterId === characterId);
-      if (!resident) throw notFound("That villager does not live here.");
-      const previous = influenceSettings(resident.scheduleInfluence);
-      resident.scheduleInfluence = influenceSettings({
-        ...previous,
-        ...raw,
-        categories: { ...previous.categories, ...raw.categories },
-      });
-      resident.ingestSchedule = resident.scheduleInfluence.enabled;
-    });
-    await ports.queueScheduleInfluence?.(characterId);
-    await refreshVillagerRemaps(await readVillageState(), villageNow(), characterId);
-  }
   return {
-    adoptFoundingRoutine: (state: VillageState, id: string, agenda: VillageAgenda, revision: string) => {
-      applyAgenda(state, id, agenda);
-      completeFoundingTask(state, id, "routine", revision);
-    },
     readFoundingResidentContext,
     rollActiveAgendas,
     queueVillagerAgenda,
-    backfillAgendas,
-    refreshVillagerRemaps,
+    queuePendingAgendas,
     buildVillageAgendas,
     clearVillagerAgenda,
-    setVillagerScheduleInfluence,
     agendaBackgroundHandler,
+    weeklyAgendaBackgroundHandler,
+    queueFoundingAgendas,
+    rebuildResidentAgendas,
   };
 }
 export type ResidentAgendas = ReturnType<typeof createResidentAgendas>;

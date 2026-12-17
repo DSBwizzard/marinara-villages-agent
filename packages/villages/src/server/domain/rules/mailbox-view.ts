@@ -2,79 +2,81 @@ import { z } from "zod";
 import type {
   MailboxQuery,
   MailboxView,
+  Keepsake,
   PersonalLetter,
   PersonalLetterSummary,
-  PersonalMailThread,
 } from "../../../shared/contracts/mailbox.js";
-import { legacyLetterFont } from "../../../shared/helpers/letter-font-selection.js";
 import type { BackgroundSummary } from "../models/background-model.js";
-import type { RelationshipState } from "../models/relationship-types.js";
-import type { SocialMailMessage, SocialMailThread, WorldSocialMailOutbox } from "../models/social-mail.js";
+import type { MailboxMessage, MailboxState } from "../models/social-mail.js";
 import type { VillageState } from "../models/world.js";
 import { badRequest, conflict } from "./errors.js";
 import { villageWorldScope } from "./village-identity.js";
-import { semanticHash } from "./semantic-contract.js";
+import { memoryHash } from "./memory-integrity.js";
+import { continuityActor } from "./continuity-actors.js";
+import { findCardCharacter } from "./visitors.js";
+import { supportWorkDiagnostic } from "./work-failure.js";
 
-/** A checkpoint may rewind the request-ID directory. Bind commands to the exact content the player selected. */
+const peer = (message: MailboxMessage) => (message.from.id === "player" ? message.to : message.from);
+export const mailboxThreadId = (residentId: string) => "personal:" + residentId;
+export function readKeepsakes(village: VillageState): Keepsake[] {
+  return Object.values(village.residentPlans.activities ?? {})
+    .flatMap(({ id, resident: author, playerIncarnation, keepsake }) => {
+      if (!keepsake) return [];
+      const message = village.mailbox.messages[keepsake.letterId];
+      if (
+        !message?.readAt ||
+        message.status !== "delivered" ||
+        message.to.id !== "player" ||
+        message.to.incarnation !== continuityActor(village, "player")?.incarnation ||
+        message.to.incarnation !== playerIncarnation ||
+        message.from.id !== author.id ||
+        message.from.incarnation !== author.incarnation
+      )
+        return [];
+      const resident = village.villagers.find(
+        (person) => person.characterId === message.from.id && person.incarnation === message.from.incarnation,
+      );
+      return [
+        {
+          id,
+          caption: keepsake.caption,
+          sender: resident?.cardSnapshot.name ?? "Former resident",
+          at: message.at,
+        },
+      ];
+    })
+    .sort((left, right) => right.at.localeCompare(left.at));
+}
 export function mailboxLetterIdentity(
   village: VillageState,
-  state: RelationshipState,
+  _state: MailboxState,
   threadId: string,
-  message: SocialMailMessage,
+  message: MailboxMessage,
 ) {
-  return semanticHash([
+  return memoryHash([
     villageWorldScope(village),
     threadId,
     message.id,
-    message.fromId,
-    message.toId,
     message.at,
-    message.sourceHash ?? null,
-    message.fromId === "player" ? null : (state.mailDeliveries[message.id]?.sourceHash ?? null),
+    message.from,
+    message.to,
     message.text,
-    message.disclosures ?? [],
-    message.wishDisclosures ?? [],
+    message.reading ?? null,
   ]);
 }
-export function mailboxRecoveryIdentity(village: VillageState, entry: WorldSocialMailOutbox) {
-  return semanticHash([
-    villageWorldScope(village),
-    entry.id,
-    entry.input.threadId,
-    entry.input.sourceHash,
-    entry.input.admittedAt,
-    entry.result,
-    entry.error,
-  ]);
+export function hasUnreadMail(state: MailboxState | undefined) {
+  return (
+    !!state &&
+    Object.values(state.messages).some(
+      (message) => message.to.id === "player" && message.status === "delivered" && !message.readAt && !message.withheld,
+    )
+  );
 }
-
-const PAGE_SIZE = 50,
-  LETTER_PAGE_BYTES = 64 * 1024,
-  RECOVERY_PAGE_BYTES = 16 * 1024;
-type Key = [string, string, string];
-type Kind = "inbox" | "sent" | "recovery";
-const busy = (status?: string) => ["queued", "running", "paused"].includes(status ?? "");
-const compare = (a: Key, b: Key) => {
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
-  return 0;
-};
-const cursorSchema = z
-  .object({
-    version: z.literal(1),
-    seed: z.string(),
-    setupAt: z.string(),
-    shift: z.number(),
-    kind: z.enum(["inbox", "sent", "recovery"]),
-    after: z.tuple([z.string(), z.string(), z.string()]),
-  })
-  .strict();
+const scopeId = z.string().regex(/^[a-f0-9]{64}$/);
 export function readMailboxQuery(raw: unknown): MailboxQuery {
   return z
     .object({
-      scope: z
-        .string()
-        .regex(/^[a-f0-9]{64}$/)
-        .optional(),
+      scope: scopeId.optional(),
       folder: z.enum(["inbox", "sent"]).optional(),
       cursor: z.string().min(1).max(4096).optional(),
       recoveryCursor: z.string().min(1).max(4096).optional(),
@@ -82,10 +84,27 @@ export function readMailboxQuery(raw: unknown): MailboxQuery {
     .strict()
     .parse(raw ?? {});
 }
+const cursor = z
+  .object({
+    version: z.literal(1),
+    seed: z.string(),
+    setupAt: z.string(),
+    kind: z.enum(["inbox", "sent", "recovery"]),
+    after: z.tuple([z.string(), z.string(), z.string()]),
+  })
+  .strict();
+type Key = [string, string, string];
+type Kind = "inbox" | "sent" | "recovery";
+const compare = (a: Key, b: Key) => {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  return 0;
+};
+const busy = (status: string) => ["queued", "running", "paused"].includes(status);
 
-/** Index retry state once; project only selected summaries or one exact authorized letter. */
-export function createMailboxPresentation(village: VillageState, state: RelationshipState, jobs: BackgroundSummary[]) {
-  const jobByMessage = new Map<string, BackgroundSummary>();
+/** Native letters own delivery; threads and bounded UI pages are projections, never fictional relationship state. */
+export function createMailboxPresentation(village: VillageState, state: MailboxState, jobs: BackgroundSummary[]) {
+  const scope = { version: 1 as const, seed: village.seed, setupAt: village.setupAt },
+    jobByMessage = new Map<string, BackgroundSummary>();
   for (const job of jobs) {
     if (job.kind !== "personal-mail") continue;
     const prior = jobByMessage.get(job.subjectId);
@@ -96,122 +115,109 @@ export function createMailboxPresentation(village: VillageState, state: Relation
     )
       jobByMessage.set(job.subjectId, job);
   }
-  const errors = new Map((village.socialMailOutbox ?? []).filter((row) => row.error).map((row) => [row.id, row]));
-  const residents = new Map(village.villagers.map((resident) => [resident.characterId, resident]));
-  const metadata = new Map<string, PersonalMailThread>();
-  function threadInfo(thread: SocialMailThread) {
-    if (metadata.has(thread.id)) return metadata.get(thread.id)!;
-    const residentId = thread.participantIds.find((id) => id !== "player");
-    if (!residentId || !thread.participantIds.includes("player")) throw badRequest("That thread is unavailable.");
-    const resident = residents.get(residentId);
-    const result = {
-      id: thread.id,
-      residentId,
+  const visible = (message: MailboxMessage) =>
+    message.from.id === "player" || (message.to.id === "player" && message.status === "delivered");
+  function threadInfo(message: MailboxMessage) {
+    const party = peer(message),
+      person = findCardCharacter(village, party.id),
+      resident = person?.incarnation === party.incarnation ? person : undefined;
+    const letterFontId = resident?.letterFontId ?? village.formerLetterFonts?.[party.id];
+    if (letterFontId === undefined) throw conflict("This correspondent has no writing-style assignment.");
+    return {
+      id: mailboxThreadId(party.id),
+      residentId: party.id,
       residentName: resident?.cardSnapshot.name ?? "Former resident",
-      revision: thread.revision,
-      letterFontId:
-        resident?.letterFontId ??
-        (village.formerLetterFonts && Object.hasOwn(village.formerLetterFonts, residentId)
-          ? village.formerLetterFonts[residentId]
-          : undefined) ??
-        legacyLetterFont(residentId),
+      ...(!resident ? { former: true as const } : {}),
+      letterFontId,
+      revision: state.revision,
     };
-    metadata.set(thread.id, result);
-    return result;
   }
-  function canRecover(message: SocialMailMessage | undefined, id: string) {
+  function canRecover(message: MailboxMessage) {
+    const job = jobByMessage.get(message.id);
     return (
-      !village.clock?.recovery &&
-      !message?.replyUnavailable &&
-      !["cancelled", "undeliverable"].includes(message?.status ?? "") &&
-      !busy(jobByMessage.get(id)?.status)
+      message.status === "pending" &&
+      (!job || !busy(job.status)) &&
+      (message.admissionFailed === true || (!!job && ["failed", "interrupted"].includes(job.status)))
     );
   }
-  function summary(thread: SocialMailThread, message: SocialMailMessage) {
-    const job = jobByMessage.get(message.id);
-    const retryAvailable =
-      canRecover(message, message.id) &&
-      (errors.has(message.id) ||
-        (message.admissionFailed === true && message.status === "pending" && !job) ||
-        ["failed", "interrupted"].includes(job?.status ?? ""));
-    let preview = "",
-      characters = 0;
-    if (message.fromId === "player" || message.readAt)
-      for (const character of message.text) {
-        if (characters++ >= 160) break;
-        preview += character;
-      }
+  function summary(message: MailboxMessage) {
+    const job = jobByMessage.get(message.id),
+      retryAvailable = canRecover(message),
+      known = message.from.id === "player" || !!message.readAt;
     return {
-      token: mailboxLetterIdentity(village, state, thread.id, message),
+      token: mailboxLetterIdentity(village, state, mailboxThreadId(peer(message).id), message),
       id: message.id,
-      fromId: message.fromId,
-      preview,
+      fromId: message.from.id,
+      ...(known && message.visitRequest ? { visitRequest: message.visitRequest } : {}),
+      preview: known ? [...message.text].slice(0, 160).join("") : "",
       at: message.at,
-      status: state.mailDeliveries[message.id] ? ("delivered" as const) : message.status,
+      status: message.status,
       read: !!message.readAt,
-      replyPending: message.replyStatus === "pending",
+      ...(message.withheld ? { withheld: message.withheld } : {}),
+      replyPending:
+        message.from.id === "player" &&
+        message.status === "pending" &&
+        (!job || !["failed", "interrupted"].includes(job.status)),
       retryAvailable,
-      error:
-        message.status === "undeliverable" || message.replyUnavailable
+      ...(retryAvailable
+        ? {
+            processingDiagnostic: supportWorkDiagnostic(job?.failure) ?? {
+              code:
+                message.admissionFailed && !job
+                  ? ("MAIL_PROCESSING_NOT_CONFIRMED" as const)
+                  : ("MAIL_PROCESSING_FAILED" as const),
+            },
+          }
+        : {}),
+      error: message.withheld
+        ? "This letter is unavailable after a memory correction or deletion."
+        : message.status === "undeliverable"
           ? message.error
           : retryAvailable
-            ? "Letter processing needs attention."
+            ? "Couldn’t process the letter. Open Mailbox → Recovery."
             : undefined,
     };
   }
-  function visible(thread: SocialMailThread, message: SocialMailMessage) {
-    return (
-      thread.participantIds.includes("player") &&
-      (message.fromId === "player" || (message.toId === "player" && !!state.mailDeliveries[message.id]))
-    );
-  }
-  const scope = { version: 1, seed: village.seed, setupAt: village.setupAt, shift: state.clockShiftMs ?? 0 };
-  function after(value: string | undefined, kind: Kind): Key | undefined {
-    if (!value) return undefined;
-    let parsed: z.infer<typeof cursorSchema>;
-    try {
-      if (!/^[a-zA-Z0-9_-]{1,4096}$/.test(value)) throw Error();
-      parsed = cursorSchema.parse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
-    } catch {
-      throw badRequest("Choose a valid mailbox page.");
-    }
-    if (
-      parsed.seed !== scope.seed ||
-      parsed.setupAt !== scope.setupAt ||
-      parsed.shift !== scope.shift ||
-      parsed.kind !== kind
-    )
-      throw conflict("The mailbox changed. Open its newest page.");
-    return [parsed.after[0]!, parsed.after[1]!, parsed.after[2]!];
-  }
   function page<T, R>(
     rows: { key: Key; value: T }[],
-    cursor: string | undefined,
+    value: string | undefined,
     kind: Kind,
     limit: number,
     project: (value: T) => R,
   ) {
-    const boundary = after(cursor, kind);
+    let after: Key | undefined;
+    if (value) {
+      try {
+        if (!/^[a-zA-Z0-9_-]{1,4096}$/.test(value)) throw Error();
+        const parsed = cursor.parse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
+        if (parsed.seed !== scope.seed || parsed.setupAt !== scope.setupAt || parsed.kind !== kind)
+          throw conflict("The Mailbox changed. Open its newest page.");
+        after = [parsed.after[0]!, parsed.after[1]!, parsed.after[2]!];
+      } catch (error) {
+        if (error instanceof Error && "statusCode" in error) throw error;
+        throw badRequest("Choose a valid Mailbox page.");
+      }
+    }
     rows.sort((a, b) => compare(b.key, a.key));
     const result: R[] = [];
     let bytes = 2,
       last: Key | undefined,
       more = false;
     for (const row of rows) {
-      if (boundary && compare(row.key, boundary) >= 0) continue;
-      if (result.length >= PAGE_SIZE) {
+      if (after && compare(row.key, after) >= 0) continue;
+      if (result.length >= 50) {
         more = true;
         break;
       }
-      const value = project(row.value),
-        size = Buffer.byteLength(JSON.stringify(value)) + 1;
+      const projected = project(row.value),
+        size = Buffer.byteLength(JSON.stringify(projected)) + 1;
       if (size + 2 > limit)
-        throw new Error("A mailbox entry exceeds its response budget. Its saved contents are retained.");
+        throw new Error("A Mailbox entry exceeds its response budget. Its saved contents are retained.");
       if (bytes + size > limit) {
         more = true;
         break;
       }
-      result.push(value);
+      result.push(projected);
       bytes += size;
       last = row.key;
     }
@@ -222,40 +228,36 @@ export function createMailboxPresentation(village: VillageState, state: Relation
     };
   }
   function mailbox(query: MailboxQuery): MailboxView {
-    const folder = query.folder ?? "inbox";
-    const letters: { key: Key; value: { thread: SocialMailThread; message: SocialMailMessage } }[] = [];
-    const sources = new Map<string, Map<string, SocialMailMessage>>();
-    for (const thread of Object.values(state.mailThreads)) {
-      const messages = new Map<string, SocialMailMessage>();
-      sources.set(thread.id, messages);
-      for (const message of thread.messages) {
-        messages.set(message.id, message);
-        if (visible(thread, message) && (folder === "sent") === (message.fromId === "player"))
-          letters.push({ key: [message.at, thread.id, message.id], value: { thread, message } });
-      }
-    }
-    const selected = page(
-      letters,
-      query.cursor,
-      folder,
-      LETTER_PAGE_BYTES,
-      ({ thread, message }): PersonalLetterSummary => ({
-        thread: threadInfo(thread),
-        message: summary(thread, message),
-      }),
-    );
-    const pending = [...errors.values()]
-      .filter((row) => canRecover(sources.get(row.input.threadId)?.get(row.id), row.id))
-      .map((row) => ({ key: [row.input.sourceAt, row.input.threadId, row.id] as Key, value: row }));
-    const recovery = page(pending, query.recoveryCursor, "recovery", RECOVERY_PAGE_BYTES, (row) => ({
-      token: sources.get(row.input.threadId)?.get(row.id)
-        ? mailboxLetterIdentity(village, state, row.input.threadId, sources.get(row.input.threadId)!.get(row.id)!)
-        : mailboxRecoveryIdentity(village, row),
-      threadId: row.input.threadId,
-      messageId: row.id,
-      label: "Saved mail processing needs recovery.",
-      reinterpretRequired: !!row.reinterpretRequired,
-    }));
+    const folder = query.folder ?? "inbox",
+      letters = Object.values(state.messages).filter(
+        (message) => visible(message) && (folder === "sent") === (message.from.id === "player"),
+      ),
+      key = (message: MailboxMessage): Key => [message.at, mailboxThreadId(peer(message).id), message.id],
+      selected = page(
+        letters.map((message) => ({ key: key(message), value: message })),
+        query.cursor,
+        folder,
+        64 * 1024,
+        (message): PersonalLetterSummary => ({ thread: threadInfo(message), message: summary(message) }),
+      ),
+      pending = Object.values(state.messages).filter(canRecover),
+      recovery = page(
+        pending.map((message) => ({ key: key(message), value: message })),
+        query.recoveryCursor,
+        "recovery",
+        16 * 1024,
+        (message) => {
+          const { token, processingDiagnostic } = summary(message);
+          return {
+            token,
+            threadId: mailboxThreadId(peer(message).id),
+            messageId: message.id,
+            label: "Couldn’t confirm letter processing.",
+            reinterpretRequired: false,
+            processingDiagnostic,
+          };
+        },
+      );
     return {
       scope: villageWorldScope(village),
       folder,
@@ -268,14 +270,18 @@ export function createMailboxPresentation(village: VillageState, state: Relation
     };
   }
   function letter(threadId: string, messageId: string): PersonalLetter {
-    if (!Object.hasOwn(state.mailThreads, threadId)) throw badRequest("That letter is unavailable.");
-    const thread = state.mailThreads[threadId];
-    const message = thread?.messages.find((row) => row.id === messageId);
-    if (!thread || !message || !visible(thread, message)) throw badRequest("That letter is unavailable.");
+    const message = Object.hasOwn(state.messages, messageId) ? state.messages[messageId] : undefined;
+    if (!message || mailboxThreadId(peer(message).id) !== threadId || !visible(message))
+      throw badRequest("That letter is unavailable.");
+    const attachment = Object.values(village.residentPlans.activities ?? {}).find(
+      (row) => row.keepsake?.letterId === messageId,
+    );
+    const keepsake = attachment && readKeepsakes(village).find((row) => row.id === attachment.id);
     return {
       scope: villageWorldScope(village),
-      thread: threadInfo(thread),
-      message: { ...summary(thread, message), text: message.text },
+      thread: threadInfo(message),
+      message: { ...summary(message), text: message.from.id === "player" || message.readAt ? message.text : "" },
+      ...(keepsake ? { keepsake } : {}),
     };
   }
   return { mailbox, letter };

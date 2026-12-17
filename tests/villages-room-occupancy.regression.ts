@@ -1,4 +1,4 @@
-import { venueFixture } from "./helpers/venues.fixture.js";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import assert from "node:assert/strict";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
@@ -14,7 +14,8 @@ import { publicSceneResponse } from "../packages/villages/src/server/domain/rule
 import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { villagerPlaceView } from "../packages/villages/src/server/domain/rules/village-projections.js";
-import { currentScenePrompt } from "./fixtures/villages-scene-writing.fixture.js";
+import { currentScenePrompt, scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
 
 async function main() {
   const at = new Date("2026-10-07T12:00:00.000Z");
@@ -25,7 +26,6 @@ async function main() {
       layoutVersion: 1,
       id,
       name: id,
-      classes: ["residence", "community"],
       baseClasses: ["residence", "community"],
       residentIds: id === "hub" ? ["hidden"] : [],
       description: "A shared building.",
@@ -34,13 +34,27 @@ async function main() {
       state: { revision: 0, recent: null, updatedAt: stamp },
       zones: [
         { ...defaultVenueSpace("community"), id: "exterior", name: "Entrance", kind: "exterior", seen: true },
-        { ...defaultVenueSpace("community"), id: "common", name: "Common Space", kind: "public", seen: true },
+        {
+          ...defaultVenueSpace("community"),
+          id: "common",
+          name: "Common Space",
+          kind: "public",
+          access: {
+            mode: "public",
+            managerIds: null,
+            memberIds: [],
+            memberRoles: [],
+            inviterIds: [],
+            visitorHours: "always",
+            accompanied: false,
+          },
+          seen: true,
+        },
         {
           ...defaultVenueSpace("residence"),
           id: "private:hidden",
           name: "Private Space",
-          kind: id === "hub" ? "private-residence" : "restricted",
-          venueClass: id === "hub" ? "residence" : "community",
+          kind: id === "hub" ? "personal" : "restricted",
           ownerId: id === "hub" ? "hidden" : undefined,
           controllerIds: id === "hub" ? [] : ["hidden"],
           seen: false,
@@ -48,7 +62,9 @@ async function main() {
       ],
     });
   const resident = (characterId: string, venueId: string, zoneId: string, activity: string) => ({
+    letterFontId: "caveat",
     characterId,
+    incarnation: characterId + "-one",
     cardSnapshot: {
       id: characterId,
       name: characterId === "hidden" ? "HIDDEN_PERSON_POISON" : characterId,
@@ -57,9 +73,7 @@ async function main() {
       capturedAt: stamp,
     },
     addedAt: stamp,
-    ingestSchedule: false,
-    wishes: [],
-    agenda: {
+    agenda: agendaFixture({
       routineSummary: "Owned day",
       source: "village",
       generatedAt: stamp,
@@ -71,7 +85,7 @@ async function main() {
           { startMinute: 0, endMinute: 1440, venueId, zoneId, activity, status: "online", reason: "Owned routine" },
         ],
       },
-    },
+    }),
   });
   const world = coerceVillageState({
     ...defaultVillageState(),
@@ -85,7 +99,9 @@ async function main() {
       resident("hidden", "hub", "private:hidden", "HIDDEN_ACTIVITY_POISON"),
       resident("distant", "elsewhere", "common", "repairing tools"),
       {
+        letterFontId: "caveat",
         characterId: "unplaced",
+        incarnation: "unplaced-one",
         cardSnapshot: { id: "unplaced", name: "Unplaced", revision: 1, sourceStatus: "missing", capturedAt: stamp },
         addedAt: stamp,
       },
@@ -105,7 +121,7 @@ async function main() {
     "capture spans all Zones in the selected Venue and excludes other Venues/unplaced residents",
   );
   const scene = coerceSession({
-    version: 3,
+    version: 5,
     id: "attendance-scene",
     placeId: "hub",
     placeName: "Shared building",
@@ -119,20 +135,23 @@ async function main() {
     activeIds: ["visible"],
   });
   assert.deepEqual(
-    sceneZoneOccupants(scene, world, hub, "common").map((entry) => entry.characterId),
+    sceneZoneOccupants(scene, hub, "common").map((entry) => entry.characterId),
     ["visible"],
   );
   assert.deepEqual(
-    sceneZoneOccupants(scene, world, hub, "private:hidden").map((entry) => entry.characterId),
+    sceneZoneOccupants(scene, hub, "private:hidden").map((entry) => entry.characterId),
     ["hidden"],
   );
   const card = readEffectiveVillagerCard(world.villagers.find((entry) => entry.characterId === "visible")!);
   const prompt = await currentScenePrompt(world, card, "chat", "What are you doing?", scene);
-  assert.match(prompt, /sorting herbs/u);
+  const packet = scenePromptPacket(prompt, "location");
+  assert.equal(packet.location.zone.id, "common");
+  assert.deepEqual(packet.location.withPlayer, [{ who: "visible", doing: "sorting herbs" }]);
+  assert.doesNotMatch(prompt, /HIDDEN_ACTIVITY_POISON/u);
   assert.doesNotMatch(
-    prompt,
-    /HIDDEN_PERSON_POISON|HIDDEN_ACTIVITY_POISON/u,
-    "captured private Zone attendance stays out of the current writer",
+    JSON.stringify(packet.location),
+    /private:hidden|Private Space/u,
+    "The prompt never identifies a privately occupied unseen Zone",
   );
   assert.doesNotMatch(
     JSON.stringify(publicSceneResponse(scene)),
@@ -148,33 +167,29 @@ async function main() {
     "a new Scene uses the current agenda",
   );
   assert.deepEqual(
-    sceneZoneOccupants(scene, world, hub, "common").map((entry) => entry.doing),
+    sceneZoneOccupants(scene, hub, "common").map((entry) => entry.doing),
     ["sorting herbs"],
     "the active Scene keeps its captured position and activity",
   );
   assert.deepEqual(scene.sceneAttendance, before);
   const laterPrompt = await currentScenePrompt(world, card, "chat", "And now?", scene);
-  assert.match(laterPrompt, /sorting herbs/u);
+  assert.deepEqual(scenePromptPacket(laterPrompt, "location"), packet);
   assert.doesNotMatch(laterPrompt, /BACKGROUND_ACTIVITY_POISON/u);
   const reloaded = coerceSession(JSON.parse(JSON.stringify(scene)));
   assert.deepEqual(reloaded.sceneAttendance, before, "new Scene attendance survives save/reload");
   reloaded.accompanying = [{ characterId: "visible", zoneId: "exterior" }];
-  assert.deepEqual(sceneZoneOccupants(reloaded, world, hub, "common"), []);
+  assert.deepEqual(sceneZoneOccupants(reloaded, hub, "common"), []);
   assert.deepEqual(
-    sceneZoneOccupants(reloaded, world, hub, "exterior").map((entry) => entry.characterId),
+    sceneZoneOccupants(reloaded, hub, "exterior").map((entry) => entry.characterId),
     ["visible"],
     "only recorded movement changes positions",
   );
   reloaded.departedIds = ["visible"];
-  assert.deepEqual(
-    sceneZoneOccupants(reloaded, world, hub, "exterior"),
-    [],
-    "an evidenced departure removes the occupant",
-  );
+  assert.deepEqual(sceneZoneOccupants(reloaded, hub, "exterior"), [], "an evidenced departure removes the occupant");
   const hidden = world.villagers.find((entry) => entry.characterId === "hidden")!;
   hidden.agenda = null;
   assert.equal(
-    villagerPlaceView(world, hidden, null, 0, at)?.id,
+    villagerPlaceView(world, hidden, 0, at)?.id,
     "hub",
     "a resident without a destination falls back to their home",
   );
@@ -182,7 +197,6 @@ async function main() {
     villagerPlaceView(
       world,
       world.villagers.find((entry) => entry.characterId === "unplaced")!,
-      null,
       0,
       at,
     ),
@@ -193,7 +207,7 @@ async function main() {
     "Villages room occupancy: current Venue capture, Zone privacy, frozen attendance, reload, movement and departure passed",
   );
 }
-void main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -1,3 +1,5 @@
+import { foundingHomeMembers, reconcileFoundingHome } from "./founding-homes.js";
+import { FOUNDING_STEP } from "./founding-steps.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import {
   MAP_UPLOAD_FALLBACK,
@@ -14,6 +16,7 @@ import { measureImage, readFileAsDataUrl } from "../../shared/presentation.js";
 import type { SetupMapSource, SetupVenueDraft } from "../../shared/types.js";
 import { defaultView } from "../exploration/MapStage.js";
 import { removeDeviceDraft } from "../../shared/device-drafts.js";
+import { activeFoundingCircumstances } from "./draft-model.js";
 import { venueHasCommon } from "./villages-founding-editor";
 import { emptyFoundingWorkspace } from "./villages-founding-workspace-state";
 import type { FoundingIssue, FoundingWorkspaceState } from "./villages-founding-workspace-state.js";
@@ -77,7 +80,7 @@ export function usePickSetupTownMap(ports: {
         setSetupMapReviewed(false);
         updateSetupMapRequest(null);
       } catch (cause) {
-        setSetupMapProblem(townMapUploadError(messageFrom(cause, MAP_UPLOAD_FALLBACK)));
+        setSetupMapProblem(townMapUploadError(cause, messageFrom(cause, MAP_UPLOAD_FALLBACK)));
       } finally {
         setSetupMapBusy(false);
       }
@@ -171,39 +174,28 @@ export function usePatchSetupVenue(ports: {
   const { setSetupAuthoredFields, setSetupVenues } = ports;
   return useCallback(
     (id: string, next: (venue: SetupVenueDraft) => SetupVenueDraft) => {
-      setSetupVenues((rows) =>
-        rows.map((row) => {
-          if (row.id !== id) return row;
-          const changed = next(row);
-          const fields = ["name", "venueType", "form", "description", "layout", "spaces", "privateSpaces"] as const;
-          const edited = fields.filter((field) => JSON.stringify(row[field]) !== JSON.stringify(changed[field]));
-          const zoneFields: string[] = [];
-          for (const key of ["spaces", "privateSpaces"] as const) {
-            if (!edited.includes(key)) continue;
-            zoneFields.push(`zone:${key}:structure`);
-            for (const current of changed[key] ?? []) {
-              const previous = row[key]?.find((zone) => zone.id === current.id);
-              if (!previous) continue;
-              for (const field of ["name", "purpose", "description"] as const)
-                if (previous[field] !== current[field]) zoneFields.push(`zone:${key}:${current.id}:${field}`);
-            }
-          }
+      setSetupVenues((rows) => {
+        const target = rows.find((row) => row.id === id);
+        if (!target) return rows;
+        const updated = next(target);
+        const claimed = foundingHomeMembers(updated);
+        return rows.map((row) => {
+          if (row.id !== id)
+            return reconcileFoundingHome(
+              row,
+              foundingHomeMembers(row).filter((actor) => !claimed.includes(actor)),
+            );
+          const changed = updated;
+          const fields = ["name", "venueType", "form", "description"] as const;
+          const edited = fields.filter((field) => row[field] !== changed[field]);
           if (edited.length)
-            setSetupAuthoredFields((current) => {
-              const previous = current[id] ?? [];
-              const legacy = (["spaces", "privateSpaces"] as const)
-                .filter(
-                  (key) =>
-                    edited.includes(key) &&
-                    previous.includes(key) &&
-                    !previous.some((entry) => entry.startsWith(`zone:${key}:`)),
-                )
-                .map((key) => `zone:${key}:legacy`);
-              return { ...current, [id]: [...new Set([...previous, ...edited, ...legacy, ...zoneFields])] };
-            });
+            setSetupAuthoredFields((current) => ({
+              ...current,
+              [id]: [...new Set([...(current[id] ?? []), ...edited])],
+            }));
           return changed;
-        }),
-      );
+        });
+      });
     },
     [setSetupAuthoredFields, setSetupVenues],
   );
@@ -213,7 +205,6 @@ export function useOpenSetup(ports: {
   loadCatalog: (signal?: AbortSignal) => Promise<void>;
   loadLorebooks: (signal?: AbortSignal) => Promise<void>;
   loadPersonas: (signal?: AbortSignal) => Promise<void>;
-  setMapVisualLore: React.Dispatch<SetStateAction<boolean>>;
   setMovingSetupVenueId: React.Dispatch<SetStateAction<string>>;
   setPersonaDraft: React.Dispatch<SetStateAction<string>>;
   setPersonalizeHomes: React.Dispatch<SetStateAction<boolean>>;
@@ -221,9 +212,7 @@ export function useOpenSetup(ports: {
   setResetArmed: React.Dispatch<SetStateAction<boolean>>;
   setSceneryStyle: React.Dispatch<SetStateAction<string>>;
   setSceneryStyleProfileId: React.Dispatch<SetStateAction<string | null>>;
-  setScreen: React.Dispatch<
-    SetStateAction<"menu" | "venue" | "home" | "setup" | "resume" | "preparing" | "room" | "person">
-  >;
+  setScreen: React.Dispatch<SetStateAction<"menu" | "venue" | "home" | "setup" | "preparing" | "room" | "person">>;
   setSearch: React.Dispatch<SetStateAction<string>>;
   setSelectedSetupVenueId: React.Dispatch<SetStateAction<string>>;
   setSettingsError: React.Dispatch<SetStateAction<string>>;
@@ -244,6 +233,7 @@ export function useOpenSetup(ports: {
   setSetupMapSize: React.Dispatch<SetStateAction<{ width: number; height: number }>>;
   setSetupMapSource: React.Dispatch<SetStateAction<SetupMapSource>>;
   setSetupName: React.Dispatch<SetStateAction<string>>;
+  setSetupLocationName: React.Dispatch<SetStateAction<string>>;
   setSetupPlacementError: React.Dispatch<SetStateAction<string>>;
   setSetupPlayerBackground: React.Dispatch<SetStateAction<PlayerBackground>>;
   setSetupProblem: React.Dispatch<SetStateAction<string>>;
@@ -255,14 +245,12 @@ export function useOpenSetup(ports: {
   setSetupVenues: React.Dispatch<SetStateAction<VillageVenue[]>>;
   setSetupWorkspace: React.Dispatch<SetStateAction<FoundingWorkspaceState>>;
   setSetupContext: React.Dispatch<SetStateAction<import("./draft-model.js").FoundingContext>>;
-  setVisualLoreDefault: React.Dispatch<SetStateAction<boolean>>;
   updateSetupMapRequest: (value: SetupMapRequest | null) => void;
 }) {
   const {
     loadCatalog,
     loadLorebooks,
     loadPersonas,
-    setMapVisualLore,
     setMovingSetupVenueId,
     setPersonaDraft,
     setPersonalizeHomes,
@@ -291,6 +279,7 @@ export function useOpenSetup(ports: {
     setSetupMapSize,
     setSetupMapSource,
     setSetupName,
+    setSetupLocationName,
     setSetupPlacementError,
     setSetupPlayerBackground,
     setSetupProblem,
@@ -302,7 +291,6 @@ export function useOpenSetup(ports: {
     setSetupVenues,
     setSetupWorkspace,
     setSetupContext,
-    setVisualLoreDefault,
     updateSetupMapRequest,
   } = ports;
   return useCallback(
@@ -317,11 +305,12 @@ export function useOpenSetup(ports: {
       setPickerOpen(false);
       setSearch("");
       setSetupStep(0);
-      setSetupWorkspace(emptyFoundingWorkspace());
+      setSetupWorkspace({ ...emptyFoundingWorkspace(), settingIntroPending: true });
       setSetupShowIssues(false);
       setSetupFocusIssue(null);
       // Unfounded snapshots have a server fallback name; authored drafts restore their own name separately.
       setSetupName("");
+      setSetupLocationName("");
       setSetupWorldName?.(fresh ? "" : (village?.settings.worldName ?? ""));
       setSetupSetting(fresh ? "" : (village?.village.setting ?? ""));
       setSetupPlayerBackground(fresh ? "" : (village?.settings.playerBackground ?? ""));
@@ -329,13 +318,13 @@ export function useOpenSetup(ports: {
       setSetupContext({
         rules: "",
         circumstances: [],
-        communityVenueId: "founding-community",
       });
       const foundingPlaces =
         fresh || !village
           ? []
           : village.settings.venues.filter(
-              (venue) => venue.classes?.includes("residence") || venue.category === "public-center",
+              (venue) =>
+                venue.occupancy.playerHome || !!venue.residentIds?.length || venue.category === "public-center",
             );
       setSetupVenues(foundingPlaces);
       setSetupFoundingVillagerIds(foundingPlaces.flatMap((venue) => venue.residentIds ?? []));
@@ -343,8 +332,6 @@ export function useOpenSetup(ports: {
       setSceneryStyle("");
       setSceneryStyleProfileId("");
       setPersonalizeHomes(village?.settings.personalizeVenueImagesByDefault !== false);
-      setVisualLoreDefault(village?.settings.useVisualLoreByDefault !== false);
-      setMapVisualLore(village?.settings.useVisualLoreByDefault !== false);
       setSelectedSetupVenueId(foundingPlaces[0]?.id ?? null);
       setMovingSetupVenueId(null);
       setSetupPlacementError("");
@@ -355,7 +342,7 @@ export function useOpenSetup(ports: {
       setSetupMapImageSource(null);
       setSetupMapGeneratedKey("");
       setSetupMapSize(null);
-      setSetupMapPrompt(fresh ? "" : (village?.settings.townMapLayoutPrompt ?? ""));
+      setSetupMapPrompt(village?.settings.townMapLayoutPrompt ?? "");
       setSetupMapNegativePrompt(village?.settings.townMapNegativePrompt ?? "");
       setSetupMapBusy(false);
       setSetupMapProblem("");
@@ -372,7 +359,6 @@ export function useOpenSetup(ports: {
       loadCatalog,
       loadLorebooks,
       loadPersonas,
-      setMapVisualLore,
       setMovingSetupVenueId,
       setPersonaDraft,
       setPersonalizeHomes,
@@ -399,6 +385,7 @@ export function useOpenSetup(ports: {
       setSetupMapSize,
       setSetupMapSource,
       setSetupName,
+      setSetupLocationName,
       setSetupPlacementError,
       setSetupPlayerBackground,
       setSetupProblem,
@@ -410,7 +397,6 @@ export function useOpenSetup(ports: {
       setSetupWorkspace,
       setSetupContext,
       setSetupWorldName,
-      setVisualLoreDefault,
       updateSetupMapRequest,
     ],
   );
@@ -421,7 +407,6 @@ export function useFoundVillage(ports: {
   draftSaveQueue: React.RefObject<Promise<void>>;
   element: HTMLElement;
   flushSetupDraft: () => Promise<void>;
-  mapVisualLore: boolean;
   personaDraft: string;
   personalizeHomes: boolean;
   residentContextProblem: "" | "Check starting notes in People.";
@@ -430,9 +415,7 @@ export function useFoundVillage(ports: {
   selectedResidentAdmissions: { [k: string]: ResidentAdmission };
   setBusy: React.Dispatch<SetStateAction<boolean>>;
   setDraftReady: React.Dispatch<SetStateAction<boolean>>;
-  setScreen: React.Dispatch<
-    SetStateAction<"menu" | "venue" | "home" | "setup" | "resume" | "preparing" | "room" | "person">
-  >;
+  setScreen: React.Dispatch<SetStateAction<"menu" | "venue" | "home" | "setup" | "preparing" | "room" | "person">>;
   setSelectedSetupVenueId: React.Dispatch<SetStateAction<string>>;
   setSetupProblem: React.Dispatch<SetStateAction<string>>;
   setSetupStep: React.Dispatch<SetStateAction<number>>;
@@ -445,19 +428,18 @@ export function useFoundVillage(ports: {
   setupLoreTokenBudgetDraft: number;
   setupMapSrc: string;
   setupName: string;
+  setupLocationName: string;
   setupTimeZone?: string;
   setupPlayerBackground: PlayerBackground;
   setupWorldName?: string;
   setupSetting: string;
   setupVenues: VillageVenue[];
   snapshot: VillageSnapshot;
-  visualLoreDefault: boolean;
 }) {
   const {
     draftSaveQueue,
     element,
     flushSetupDraft,
-    mapVisualLore,
     personaDraft,
     personalizeHomes,
     residentContextProblem,
@@ -473,18 +455,17 @@ export function useFoundVillage(ports: {
     setSnapshot,
     setupBlocker,
 
-    setupSpriteRevisions,
     setupFoundingVillagerIds,
     setupLorebookDraft,
     setupLoreTokenBudgetDraft,
     setupMapSrc,
     setupName,
+    setupLocationName,
     setupPlayerBackground,
     setupWorldName,
     setupSetting,
     setupVenues,
     snapshot,
-    visualLoreDefault,
   } = ports;
   return useCallback(async () => {
     if (snapshot?.isFounded) {
@@ -514,8 +495,9 @@ export function useFoundVillage(ports: {
               ? "exterior-description"
               : "interior-description";
         setSelectedSetupVenueId(incomplete.id);
-        setSetupStep(2);
-        window.setTimeout(() => element.querySelector<HTMLElement>(`#${ELEMENT_TAG}-setup-${field}`)?.focus(), 0);
+        setSetupStep(FOUNDING_STEP.Venues);
+        if (!window.matchMedia("(max-width:727px)").matches)
+          window.setTimeout(() => element.querySelector<HTMLElement>(`#${ELEMENT_TAG}-setup-${field}`)?.focus(), 0);
       }
       setSetupProblem(blocker);
       return;
@@ -528,19 +510,17 @@ export function useFoundVillage(ports: {
         method: "POST",
         body: JSON.stringify({
           name: setupName.trim(),
+          startingLocationName: setupLocationName.trim(),
           timeZone: snapshot.clock?.timeZone || snapshot.village.timeZone,
           worldName: setupWorldName,
           setting: setupSetting.trim(),
           worldRules: ports.setupContext.rules,
-          communityVenueId: ports.setupContext.communityVenueId,
           playerBackground: setupPlayerBackground,
-          circumstances: ports.setupContext.circumstances.filter((row) => row.summary.trim()),
+          circumstances: activeFoundingCircumstances(ports.setupContext.circumstances, setupVenues),
           selectedLorebookIds: setupLorebookDraft,
           personalizeVenueImagesByDefault: personalizeHomes,
-          useVisualLoreByDefault: visualLoreDefault,
           sceneryArtStyle: sceneryStyle,
           sceneryStyleProfileId,
-          useVisualLore: mapVisualLore,
           loreTokenBudget: setupLoreTokenBudgetDraft,
           playerPersonaId: personaDraft,
           townMapImage: setupMapSrc ?? "",
@@ -548,16 +528,15 @@ export function useFoundVillage(ports: {
           // Founding is authoritative: submit the complete graph, including
           // the named public center, rather than relying on stored destinations.
           venues: setupVenues,
-          foundingSpriteRevisions: setupSpriteRevisions,
           foundingCharacterIds: setupFoundingVillagerIds,
           foundingResidentAdmissions: selectedResidentAdmissions,
         }),
       });
       setSnapshot(founded);
       setDraftReady(false);
+      setScreen((current) => (current === "setup" ? "preparing" : current));
       await draftSaveQueue.current;
       await removeDeviceDraft(API_PATH).catch(() => undefined);
-      setScreen(founded.foundingPreparation?.canPlay ? "home" : "preparing");
     } catch (cause) {
       setSetupProblem(messageFrom(cause, "The village could not be founded."));
     } finally {
@@ -577,20 +556,18 @@ export function useFoundVillage(ports: {
     element,
     flushSetupDraft,
     setupName,
+    setupLocationName,
     setupWorldName,
     setupSetting,
     ports.setupContext,
     setupPlayerBackground,
     setupLorebookDraft,
     personalizeHomes,
-    visualLoreDefault,
     sceneryStyle,
     sceneryStyleProfileId,
-    mapVisualLore,
     setupLoreTokenBudgetDraft,
     personaDraft,
     setupMapSrc,
-    setupSpriteRevisions,
     setupFoundingVillagerIds,
     selectedResidentAdmissions,
     setSnapshot,

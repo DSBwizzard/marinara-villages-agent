@@ -6,14 +6,12 @@ import type { VillageState } from "./world.js";
 export type BackgroundKind =
   | "schedule-influence"
   | "starting-ties"
-  | "story" // Read-only compatibility for retired prose jobs.
   | "resident-planning"
   | "world-development"
   | "agenda"
-  | "translation"
+  | "weekly-agenda"
   | "wish"
-  | "personal-mail"
-  | "social-recovery";
+  | "personal-mail";
 export type BackgroundStatus = "queued" | "running" | "paused" | "failed" | "interrupted" | "completed" | "obsolete";
 export type BackgroundSummary = {
   id: string;
@@ -28,6 +26,8 @@ export type BackgroundSummary = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  foundingTask?: true;
+  savedHistoryDigest?: string;
   failure?: WorkFailure;
   updatedAt?: string;
   failedAt?: string;
@@ -65,7 +65,7 @@ export type BackgroundInput = {
   finite: boolean;
   label: string;
   input: unknown;
-  legacyError?: string;
+  initialError?: string;
   automaticDate?: string;
   expectedAttempt?: number;
   /** Paired with expectedAttempt; null asserts that the slot is empty. */
@@ -80,10 +80,6 @@ export type Job = BackgroundInput & {
   owner: string;
   attempt: number;
   steps: Step[];
-  optionalAttempts?: Record<
-    string,
-    { status: "dispatching" | "complete" | "unknown"; elapsedMs: number; result?: unknown }
-  >;
   attemptHistory?: Array<{
     attempt: number;
     requests: number;
@@ -91,7 +87,6 @@ export type Job = BackgroundInput & {
     failure?: WorkFailure;
     steps: Array<Pick<Step, "key" | "status" | "timing" | "responseDiagnostics">>;
   }>;
-  settings: Record<string, unknown>;
   result?: unknown;
   hasResult: boolean;
   requests: number;
@@ -111,15 +106,25 @@ export type Job = BackgroundInput & {
   partialResult?: boolean;
   failedAt?: string;
 };
+export type GenerationRetry = { previousFailure?: WorkFailure; previousReasoning?: string };
 export type Handler = {
   authority?: "raw";
   reserve?(state: VillageState, input: any, attemptId: string): void;
-  generate(input: any): Promise<unknown>;
+  generate(input: any, retry?: GenerationRetry): Promise<unknown>;
+  beforeRetry?(input: any, retry: GenerationRetry): Promise<void>;
   valid(state: VillageState, input: any, admission?: { activityAttemptId: string; activityDate?: string }): boolean;
   apply(state: VillageState, input: any, result: any, context: { retrying: boolean }): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
-  recoverSavedResult?(input: any, steps: readonly Step[]): unknown;
+  recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;
+  /** A new revision may accept a paid reply only when its captured generation evidence still matches. */
+  canReuseSavedReply?(previous: any, next: any): boolean;
+  /** Fill in missing capture data for an explicit retry that will start a new request. */
+  refreshRetryInput?(
+    input: any,
+    readState: () => Promise<VillageState>,
+    savedSteps?: readonly Step[],
+  ): Promise<unknown>;
   afterApply?(input: any, finite: boolean): Promise<void>;
-  afterFailure?(input: any): Promise<void>;
+  afterFailure?(input: any, failure?: WorkFailure, recovering?: boolean): Promise<void>;
 };
 export type Ticket = { start(): Promise<void>; reject(error: Error): void };

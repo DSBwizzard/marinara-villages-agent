@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import {
   coerceVillageState,
@@ -38,11 +37,11 @@ const village = (name: string) =>
 
     name,
     foundedAt: new Date().toISOString(),
-    wishSystemVersion: 3,
-    visitMemoryBackfilled: true,
     villagers: [
       {
+        letterFontId: "caveat",
         characterId: "same",
+        incarnation: "same:original",
         addedAt: "2026-10-07T00:00:00.000Z",
         cardSnapshot: {
           id: "same",
@@ -167,28 +166,30 @@ const delayed = fixture("delayed A"),
   current = fixture("current B");
 const releaseA = ownerA.run(() => configureSpriteManager(delayed.service));
 const releaseB = ownerB.run(() => configureSpriteManager(current.service));
-const clearA = installDefaultActivation(ownerA, () => {});
+
 delayed.pause();
-const pending = importSpriteArtwork("same", { images: [{ name: "owned artwork", image }] });
+const pending = ownerA.run(() => importSpriteArtwork("same", { images: [{ name: "owned artwork", image }] }));
 await delayed.entered.promise;
-const clearB = installDefaultActivation(ownerB, () => {});
+
 delayed.gate.resolve();
 assert.equal((await pending).snapshot.village.name, "delayed A");
-assert(delayed.events.every((event) => event.endsWith("delayed A")));
+ownerB.run(() => assert(delayed.events.every((event) => event.endsWith("delayed A"))));
 assert.deepEqual(current.events, []);
-ownerA.run(releaseA);
-clearA();
+ownerB.run(() => ownerA.run(releaseA));
+
 ownerA.dispose();
-assert.equal((await readSpriteManager("same")).artwork.length, 0);
-assert.equal((await decodeSpriteImage(image)).width, 16);
+await ownerB.run(async () => assert.equal((await readSpriteManager("same")).artwork.length, 0));
+await ownerB.run(async () => assert.equal((await decodeSpriteImage(image)).width, 16));
 const missing = createActivationScope();
-await assert.rejects(
-  missing.run(() => readSpriteManager("same")),
-  /not configured/,
+await ownerB.run(() =>
+  assert.rejects(
+    missing.run(() => readSpriteManager("same")),
+    /not configured/,
+  ),
 );
-ownerB.run(releaseB);
+ownerB.run(() => ownerB.run(releaseB));
 ownerB.dispose();
-clearB();
+
 await assert.rejects(
   ownerB.run(() => decodeSpriteImage(image)),
   /not configured/,
@@ -196,7 +197,10 @@ await assert.rejects(
 
 function documents(name: string) {
   const rows = new Map<string, any>([
-    ["villages-village", { id: "villages-village", data: village(name), revision: 1 }],
+    [
+      "villages-village",
+      { id: "villages-village", packageId: "villages", kind: "village", data: village(name), revision: 1 },
+    ],
   ]);
   const api = {
     async getById(_pkg: string, id: string) {
@@ -250,7 +254,7 @@ try {
       const path = new URL(String(input)).pathname;
       if (path === "/api/characters/same") return Response.json({ id: "same" });
       if (path === "/api/sprites/same") {
-        if (scopedActivation() === two) twoLibraryReads++;
+        if (activationScope() === two) twoLibraryReads++;
         return Response.json([{ filename: "neutral.png" }]);
       }
       if (path === "/api/sprites/same/file/neutral.png")
@@ -258,7 +262,7 @@ try {
       if (path === "/api/image-metadata/inspect") return Response.json({ width: 16, height: 24 });
       if (path.startsWith("/api/sprites/villages-") && init.method === "POST") {
         saves++;
-        fileOwners.push(scopedActivation());
+        fileOwners.push(activationScope());
         if (saves === 1) {
           uploadEntered.resolve();
           await uploadGate.promise;

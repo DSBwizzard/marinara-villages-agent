@@ -1,14 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { fail, readPlaceId, readVenueId } from "../../adapters/http/route-support.js";
 import { retryPrivateSpaces } from "../../jobs/private-space-preparation.js";
-import { createRenovationProject } from "../projects/project-lifecycle.js";
-import {
-  approveVillageResidence,
-  completeVillageResidence,
-  decideVillageResidence,
-  movePlayerToResidence,
-  proposeVillageResidence,
-} from "../venues/residences.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import {
   changeVenueAccess,
@@ -18,7 +10,6 @@ import {
   renameVillageZone,
   updateVenueZoneLayout,
 } from "./services.js";
-import { decideVillageVenueRequest } from "./venue-requests.js";
 
 export function registerVenueAccessRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -61,23 +52,7 @@ export function registerVenueAccessRoutes(engine: FastifyInstance) {
 }
 export function registerVenueManagementRoutes(engine: FastifyInstance) {
   const app = engine;
-  app.post<{ Params: { requestId: string }; Body: unknown }>(
-    "/venue-requests/:requestId/approve",
-    async (request, reply) => {
-      try {
-        return await decideVillageVenueRequest(readVenueId(request.params.requestId), true, request.body);
-      } catch (error) {
-        return fail(reply, error, "approving a venue request");
-      }
-    },
-  );
-  app.post<{ Params: { requestId: string } }>("/venue-requests/:requestId/deny", async (request, reply) => {
-    try {
-      return await decideVillageVenueRequest(readVenueId(request.params.requestId), false, null);
-    } catch (error) {
-      return fail(reply, error, "denying a venue request");
-    }
-  });
+
   app.put<{ Params: { venueId: string }; Body: unknown }>("/locations/venue/:venueId", async (request, reply) => {
     try {
       return await updateVillageVenue(readVenueId(request.params.venueId), request.body);
@@ -102,79 +77,4 @@ export function registerVenueManagementRoutes(engine: FastifyInstance) {
       }
     },
   );
-  app.post<{ Body: { characterId?: unknown; venueId?: unknown; privateZoneId?: string } }>(
-    "/residences/proposals",
-    async (request, reply) => {
-      try {
-        return await proposeVillageResidence(
-          request.body?.characterId,
-          request.body?.venueId,
-          "player",
-          "",
-          typeof request.body?.privateZoneId === "string" ? request.body.privateZoneId : "",
-        );
-      } catch (error) {
-        return fail(reply, error, "proposing a residence");
-      }
-    },
-  );
-  app.post<{ Params: { venueId: string }; Body: unknown }>(
-    "/locations/venue/:venueId/proposals",
-    async (request, reply) => {
-      try {
-        await createRenovationProject(readVenueId(request.params.venueId), request.body);
-        return await buildVillageSnapshot();
-      } catch (error) {
-        return fail(reply, error, "proposing a Venue change");
-      }
-    },
-  );
-  app.post<{ Params: { venueId: string }; Body: { privateZoneId?: string } }>(
-    "/locations/venue/:venueId/player-move",
-    async (request, reply) => {
-      try {
-        await movePlayerToResidence(
-          readVenueId(request.params.venueId),
-          typeof request.body?.privateZoneId === "string" ? request.body.privateZoneId : "",
-        );
-        return await buildVillageSnapshot();
-      } catch (error) {
-        return fail(reply, error, "requesting a player move");
-      }
-    },
-  );
-  app.post<{ Body: { characterId?: unknown; expectedScope?: string } }>(
-    "/residences/approvals",
-    async (request, reply) => {
-      try {
-        return await approveVillageResidence(request.body?.characterId, request.body?.expectedScope);
-      } catch (error) {
-        return fail(reply, error, "approving a residence");
-      }
-    },
-  );
-  app.post<{ Body: { characterId?: unknown; expectedScope?: string } }>(
-    "/residences/denials",
-    async (request, reply) => {
-      try {
-        return await decideVillageResidence(
-          request.body?.characterId,
-          false,
-          "player",
-          undefined,
-          undefined,
-          request.body?.expectedScope,
-        );
-      } catch (error) {
-        return fail(reply, error, "denying a residence change");
-      }
-    },
-  );
-  app.post<{ Body: { characterId?: unknown } }>("/residences/debug/complete-now", async (request, reply) => {
-    try {
-      return await completeVillageResidence(request.body?.characterId, true);
-    } catch (error) {
-      return fail(reply, error, "completing a residence change");
-    }
-  });
 }

@@ -1,3 +1,4 @@
+import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { fulfill, abort } from "./fixtures/browser-diagnostics.mjs";
 import { readFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -40,6 +41,10 @@ await withBrowser(browser, async () => {
       }
       if (path.startsWith("/api/villages")) {
         let value = snapshot;
+        if (path.endsWith("/places"))
+          return fulfill(route, {
+            json: placesPage(snapshot, new URL(route.request().url()).searchParams.get("query") ?? ""),
+          });
         if (path.endsWith("/town-map")) value = { image: mapImage };
         else if (path.endsWith("/rooms/active")) value = { session: null };
         else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
@@ -72,10 +77,38 @@ await withBrowser(browser, async () => {
     await openVillages.click();
     const home = page.locator(".marinara-capability-villages-home-full");
     await expect(home).toBeVisible({ timeout: 20000 });
+    const villageHost = page.locator("marinara-capability-villages");
+    const colors = () =>
+      villageHost.evaluate((element) => {
+        const palette = getComputedStyle(element);
+        return {
+          surface: palette.backgroundColor,
+          ink: palette.color,
+          primary: palette.getPropertyValue("--primary"),
+          panel: palette.getPropertyValue("--marinara-chat-chrome-panel-bg"),
+          scrollbar: getComputedStyle(element.querySelector(".marinara-capability-villages-home-full")).scrollbarColor,
+          icons: [...element.querySelectorAll("svg")].map((icon) => {
+            const { color, fill, stroke } = getComputedStyle(icon);
+            return { color, fill, stroke };
+          }),
+        };
+      });
+    const original = await colors();
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      root.dataset.marinaraAccentAnimation = "true";
+      root.style.setProperty("--primary", "#ff00ff");
+      root.style.setProperty("--foreground", "#ff0000");
+      root.style.setProperty("--background", "#00ffff");
+      root.style.setProperty("--y2k-pink", "#ff0000");
+      root.style.setProperty("--marinara-chat-chrome-panel-bg", "#00ff00");
+      root.style.setProperty("--marinara-chat-chrome-button-text-active", "#ff00ff");
+    });
+    await expect.poll(colors).toEqual(original);
     await expect(home).toHaveAttribute("data-mobile", String(viewport.width < 705));
-    await expect(home.getByRole("button", { name: /^(Zoom in|Zoom out|Reset map view)$/ })).toHaveCount(
-      viewport.width < 705 ? 0 : 3,
-    );
+    const slider = home.getByRole("slider", { name: "Map zoom", exact: true });
+    if (viewport.width < 705) await expect(slider).toHaveCount(0);
+    else await expect(slider).toBeVisible();
     for (const button of await home
       .locator(
         ".marinara-capability-villages-explore-nav button, .marinara-capability-villages-explore-notices, .marinara-capability-villages-home-bar .marinara-capability-villages-icon-button",
@@ -85,8 +118,11 @@ await withBrowser(browser, async () => {
       await expect(button.locator("svg")).toHaveCSS("color", color);
     }
     await page.screenshot({ path: resolve(output, `warm-engine-map-${viewport.width}.png`) });
-    await home.getByRole("button", { name: "Show places", exact: true }).click();
-    const panel = page.getByRole("complementary", { name: "Places navigator", exact: true });
+    await home
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "Locations", exact: true })
+      .click();
+    const panel = page.getByRole("region", { name: "Locations directory", exact: true });
     await expect(panel).toBeVisible();
     const bounds = await panel.boundingBox();
     const host = await home.boundingBox();

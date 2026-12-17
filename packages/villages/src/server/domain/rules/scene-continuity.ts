@@ -1,33 +1,111 @@
-import { findLocation, capturePlaceContext } from "./places.js";
+import { refreshWorkReservations } from "./venue-work.js";
+import { agendaCalendar } from "./weekly-agenda.js";
 import type { VenueScene } from "../models/scene-model.js";
-import type { VillageState, VillageVenue, VillageWish } from "../models/world.js";
-import { replaySceneRelationships, coerceRelationshipState } from "./relationship-rules.js";
-import { mergeNarrativeAfter } from "./narrative-development.js";
-import { extendSceneNarrative } from "./scene-narrative-effects.js";
-import { sceneLayoutVenue } from "./scene-layout.js";
+import type { VillageState, VillageVenue } from "../models/world.js";
+import { restoreResidenceRequests } from "./residence-agreement.js";
+import { capturePlaceContext } from "./places.js";
+import { requireSceneZoneId, sceneLayoutVenue } from "./scene-layout.js";
 import { contactNeighbors, contactPosition } from "./venue-contact.js";
-import { physicalVenueEvents } from "./venue-scene-state.js";
-import { legacyZoneId, resolveVenueZone, venueZones } from "./venue-zones.js";
-import { reserveMemoryScene, sceneMemories } from "./village-memories.js";
-import { cloneWorldContext } from "./world-context-copy.js";
-import { blockWishHistory, immutableSocialWishes, wishHistoryLoaded } from "./social-wishes.js";
+import type { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { scheduledPublicHours } from "./venue-access.js";
+import { venueZones } from "./venue-zones.js";
+import { immutableMemoryValue, memoryHash } from "./memory-integrity.js";
+import { continuityActor } from "./continuity-actors.js";
+
+/** Only the two visible crossings establish a shared absence. The route and events
+ * elsewhere are never part of the account for someone who stayed behind. */
+export function sharedSceneReturn(scene: VenueScene, world: VillageState, listeners: readonly string[]) {
+  if (!listeners.length || scene.trespass || scene.trespassReaction || scene.unawareOccupants?.length) return;
+  const moves = scene.navigationReceipts?.filter((r) => r.originZoneId !== r.destinationZoneId);
+  const arrival = moves?.at(-1);
+  if (!arrival || arrival.trespass || arrival.destinationZoneId !== scene.zoneId) return;
+  const departure = moves?.findLast((r) => r.originZoneId === scene.zoneId);
+  if (!departure?.departureWitnesses) return;
+  const line = scene.lines.findLast((l) => l.id.startsWith("arrival-"));
+  if (
+    line?.at !== arrival.at ||
+    line.zoneId !== scene.zoneId ||
+    line.id !== "arrival-" + memoryHash([scene.id, arrival.id]).slice(0, 32)
+  )
+    return;
+  const shared = listeners.every(
+    (id) =>
+      line.physicalIdsAfter?.includes(id) &&
+      departure.departureWitnesses!.some(
+        (actor) => actor.id === id && actor.incarnation === continuityActor(world, id)?.incarnation,
+      ),
+  );
+  if (!shared) return;
+  const awayMs = Date.parse(arrival.at) - Date.parse(departure.at);
+  if (!Number.isFinite(awayMs) || awayMs < 0) return;
+  const minutes = Math.floor(awayMs / 60000);
+  const together = (move: typeof arrival) => move.companions?.filter((id) => listeners.includes(id));
+  return {
+    playerAwayFromRoom: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "under a minute",
+    leftWith: together(departure),
+    returnedWith: together(arrival),
+    sharedObservation: "Player left this room and came back.",
+  };
+}
 
 /** Current writer context, never evidence or a public attendance/room disclosure. */
-export function sceneLocationContext(scene: VenueScene, venue: VillageVenue, actorIds: readonly string[]) {
-  const zones = venueZones(sceneLayoutVenue(venue, scene));
-  const origin = scene.zoneId ?? legacyZoneId(venue, scene.area, scene.spaceClass, scene.privateOwnerId);
+export function sceneLocationContext(
+  scene: VenueScene,
+  venue: VillageVenue,
+  actorIds: readonly string[],
+  activities: readonly { actorId: string; doing: string }[] = [],
+  authority?: VillageState,
+  requestTime?: ZonedDate,
+) {
+  const current = sceneLayoutVenue(venue, scene);
+  const zones = venueZones(current);
+  const origin = requireSceneZoneId(scene);
   const adjacent = contactNeighbors(venue, origin, scene);
+  const visitorHours = zones.flatMap((zone) => {
+    if (!requestTime || (zone.id !== origin && !adjacent.includes(zone.id))) return [];
+    const hours = scheduledPublicHours(current, zone, requestTime);
+    return hours ? [{ zone: zone.name, ...hours }] : [];
+  });
   const knownZone = (id: string) => {
     const zone = zones.find((row) => row.id === id);
     return zone && (id === origin || zone.seen) ? { id: zone.id, name: zone.name, kind: zone.kind } : undefined;
   };
+  const move = scene.navigationReceipts?.findLast((row) => row.originZoneId !== row.destinationZoneId);
+  const lastArrival = scene.lines.findLast((line) => line.id.startsWith("arrival-"));
+  const arrivedFrom =
+    move?.destinationZoneId === origin &&
+    move.originZoneId === scene.enteredFromZoneId &&
+    lastArrival?.zoneId === origin &&
+    lastArrival.at === move.at &&
+    lastArrival.id === "arrival-" + memoryHash([scene.id, move.id]).slice(0, 32)
+      ? knownZone(move.originZoneId)
+      : undefined;
   return {
     venue: scene.placeName,
+
     player: { zone: knownZone(origin) ?? { id: origin } },
+    ...(visitorHours.length ? { publicVisitingHours: visitorHours } : {}),
     residents: [...new Set(actorIds)]
       .filter((id) => !scene.departedIds?.includes(id))
       .map((characterId) => {
-        const position = contactPosition(scene, characterId) || (scene.activeIds.includes(characterId) ? origin : "");
+        const physicalZone = contactPosition(scene, characterId);
+        const position = physicalZone || (scene.activeIds.includes(characterId) ? origin : "");
+        const doing = activities.find((activity) => activity.actorId === characterId)?.doing;
+        const traveler =
+          arrivedFrom && physicalZone === origin && move?.companions?.includes(characterId) && authority
+            ? continuityActor(authority, characterId)
+            : undefined;
+        const priorIdentity =
+          traveler &&
+          authority?.episodes.records
+            .findLast(
+              (episode) =>
+                episode.sceneId === scene.id &&
+                episode.seed === scene.villageSeed &&
+                episode.acceptedAt <= move!.at &&
+                episode.actors.some((actor) => actor.id === characterId),
+            )
+            ?.actors.find((actor) => actor.id === characterId);
         return {
           characterId,
           name: scene.participants.find((row) => row.characterId === characterId)?.name ?? characterId,
@@ -38,15 +116,22 @@ export function sceneLocationContext(scene: VenueScene, venue: VillageVenue, act
               : adjacent.includes(position)
                 ? "adjacent Zone, apart from player"
                 : "offstage, apart from player",
+          ...(scene.arrival?.outing?.party[characterId]?.incarnation &&
+          scene.arrival.outing.party[characterId].incarnation ===
+            scene.continuity?.facts.villagers.find((row) => row.characterId === characterId)?.incarnation
+            ? { arrivedWithPlayer: { from: scene.arrival.outing.from, at: scene.startedAt } }
+            : {}),
           ...(knownZone(position) ? { zone: knownZone(position) } : {}),
+          ...(traveler && priorIdentity?.incarnation === traveler.incarnation
+            ? { arrivedWithPlayerFrom: arrivedFrom }
+            : {}),
+          ...(doing ? { doing } : {}),
         };
       }),
   };
 }
 
-// Source facts consumed by Scene writing/meaning, never a replacement world.
-// Settings, operational clocks and world-write receipts stay outside this copy.
-// Captured access governs Scene participation; live authority still protects world writes.
+// Request snapshots contain native circumstances; continuity and accepted history retain their own immutable evidence.
 export const sceneContinuityFields = [
   "name",
   "setting",
@@ -54,7 +139,6 @@ export const sceneContinuityFields = [
   "worldRules",
   "narrative",
   "foundedAt",
-  "socialContractVersion",
   "seed",
   "timeZone",
   "playerName",
@@ -62,244 +146,62 @@ export const sceneContinuityFields = [
   "playerPersonaId",
   "playerPersonaName",
   "playerPersonaIdentity",
+  "playerIdentityRepair",
   "playerBackground",
   "villagers",
+  "visitors",
   "venues",
   "residences",
-  "relationshipContext",
-  "venueEvents",
-  "projects",
+  "residentPlans",
   "opening",
-  "promptKnowledge",
 ] as const satisfies readonly (keyof VillageState)[];
 
 export type SceneContinuity = {
-  version: 3;
+  version: 4;
   seed: string;
   setupAt: string;
   capturedAt: string;
-  receiptIds: string[];
-  facts: Pick<VillageState, (typeof sceneContinuityFields)[number]> & {
-    foundingHistory?: string;
-    worldPlaces?: VillageState["worldPlaces"];
-  };
+  facts: Pick<VillageState, (typeof sceneContinuityFields)[number]> & { worldPlaces?: VillageState["worldPlaces"] };
 };
-/** Captured relationship history is immutable; copying other facts must not duplicate it. */
 export function cloneSceneFacts(facts: SceneContinuity["facts"]): SceneContinuity["facts"] {
-  const copied = cloneWorldContext(facts);
-  for (const [index, row] of copied.villagers.entries())
-    row.wishes = immutableSocialWishes(facts.villagers[index].wishes);
-  return copied;
+  return structuredClone(facts);
 }
-
-/** Exact after-values retained atomically with an accepted effect. Server-only. */
-export type SceneEffectFacts = {
-  standingPermissions?: import("../models/relationship-types.js").RelationshipReview["permissions"];
-  /** Missing value is unloaded; null is an exact deletion after-image. */
-  wish?: { actorId: string; wishId: string; value?: VillageWish | null };
-};
-
-export function captureSceneWishEffect(state: VillageState, actorId: string, wishId: string): SceneEffectFacts {
-  const wish = state.villagers.find((row) => row.characterId === actorId)?.wishes.find((row) => row.id === wishId);
-  return {
-    wish: {
-      actorId,
-      wishId,
-      value: wish ? immutableSocialWishes([wish])[0] : null,
-    },
-  };
-}
-
-/** Transcript order, including delayed completion, chooses one final after-image per Wish. */
-export function sceneWishEffectIds(current: VillageState, scene: VenueScene): string[] {
-  const baseline = new Set(scene.continuity?.receiptIds),
-    receipts = new Map<string, string[]>(),
-    latest = new Map<string, string>();
-  for (const receipt of Object.values(current.exchangeReceipts)) {
-    if (
-      receipt.sceneId !== scene.id ||
-      receipt.status !== "applied" ||
-      baseline.has(receipt.id) ||
-      !receipt.sceneFacts?.wish
-    )
-      continue;
-    const ids = receipts.get(receipt.submissionId) ?? [];
-    ids.push(receipt.id);
-    receipts.set(receipt.submissionId, ids);
-  }
-  for (const turn of scene.submissions)
-    for (const id of receipts.get(turn.id) ?? []) {
-      const wish = current.exchangeReceipts[id].sceneFacts!.wish!;
-      const key = JSON.stringify([wish.actorId, wish.wishId]);
-      latest.set(key, id);
-    }
-  return [...latest.values()];
-}
-
-/** Narrator continuity never grants resident knowledge or supplies save evidence. */
-export function visibleSceneContinuity(scene: VenueScene): string {
-  const recent: string[] = [];
-  let size = 0;
-  for (let index = scene.lines.length - 1; index >= 0 && recent.length < 8; index--) {
-    const line = scene.lines[index];
-    if (line.kind !== "narration" || line.contactHidden || line.contactReport) continue;
-    if (size + line.content.length > 6000) break;
-    recent.unshift(line.content);
-    size += line.content.length;
-  }
-  return recent.length
-    ? "Player-visible narration continuity (narrator only; not resident knowledge or citable evidence): " +
-        JSON.stringify(recent) +
-        " Continue after these events. Keep established appearance and completed actions consistent; do not reopen an already opened door or introduce the same outfit again. Only an explicit new event changes them. Residents still know only their individually witnessed history."
-    : "";
-}
-
 export function captureSceneContinuity(state: VillageState, scene: VenueScene, now: number): SceneContinuity {
-  const capturedAt = new Date(
-    scene.liveSceneVersion === 1 ? now : scene.sceneAttendance?.capturedAt || scene.startedAt || now,
-  ).toISOString();
-  if (scene.liveSceneVersion !== 1) reserveMemoryScene(state, scene.id, capturedAt);
   const facts = cloneSceneFacts(
-    Object.fromEntries(sceneContinuityFields.map((key) => [key, state[key]])) as Pick<
-      VillageState,
-      (typeof sceneContinuityFields)[number]
-    >,
+    Object.fromEntries(sceneContinuityFields.map((key) => [key, state[key]])) as unknown as SceneContinuity["facts"],
   );
+  // The simulation cursor can lag behind an arrival. Project shifts once at admission.
+  refreshWorkReservations(facts, agendaCalendar(state, new Date(now)));
+  const attending = new Set([
+    ...scene.participants.map((person) => person.characterId),
+    ...(scene.sceneAttendance?.occupants ?? []).map((person) => person.characterId),
+  ]);
+  if (facts.visitors) facts.visitors = facts.visitors.filter((person) => attending.has(person.characterId));
+  else delete facts.visitors;
   facts.worldPlaces = capturePlaceContext(
     state,
     scene.placeId,
-    (scene.participants ?? []).map((person) => person.characterId),
+    scene.participants.map((person) => person.characterId),
   );
-  return {
-    version: 3,
+  return immutableMemoryValue({
+    version: 4,
     seed: state.seed,
     setupAt: state.setupAt,
-    capturedAt,
-    receiptIds: physicalVenueEvents(state)
-      .map((row) => row.id)
-      .concat(Object.keys(state.exchangeReceipts)),
+    capturedAt: new Date(now).toISOString(),
     facts,
-  };
+  });
 }
 
-/** Historical presentation plus this Scene's committed evidence; never use for a world write. */
-export function sceneContinuityView(current: VillageState, scene: VenueScene, includeMemories = true): VillageState {
+/** Frozen native request circumstances never replace live write authority or individual continuity. */
+export function sceneContinuityView(current: VillageState, scene: VenueScene): VillageState {
   const context = scene.continuity;
   if (!context || context.seed !== current.seed || scene.villageSeed !== current.seed) return current;
   const view = {
     ...current,
     ...cloneSceneFacts(context.facts),
-    relationshipContext: context.facts.relationshipContext
-      ? coerceRelationshipState(context.seed, context.facts.relationshipContext)
-      : undefined,
-    narrative: structuredClone(context.facts.narrative),
-    ...(includeMemories && scene.liveSceneVersion !== 1
-      ? {
-          memories: current.memoryScenes[scene.id]
-            ? sceneMemories(current, scene.id)
-            : scene.status === "closed"
-              ? { format: 1 as const, revision: 0, records: [] }
-              : sceneMemories(current, scene.id),
-        }
-      : {}),
+    playerIdentityRepair: context.facts.playerIdentityRepair,
+    visitors: context.facts.visitors ?? [],
   };
-  // Live encounters freeze facts per admission; model packets retain their exact Memory evidence.
-  if (scene.liveSceneVersion === 1) return view;
-  // Artwork is a presentation setting, not a later fictional event.
-  for (const resident of view.villagers) {
-    const live = current.villagers.find((row) => row.characterId === resident.characterId);
-    if (live) {
-      resident.sprite = structuredClone(live.sprite);
-      resident.spriteManager = structuredClone(live.spriteManager);
-    }
-  }
-  const baselineReceipts = new Set(context.receiptIds);
-  const residents = new Map<string, VillageState["villagers"][number]>();
-  for (const resident of view.villagers)
-    if (!residents.has(resident.characterId)) residents.set(resident.characterId, resident);
-  const wishUpdates = new Map<VillageState["villagers"][number], Map<string, VillageWish>>();
-  for (const id of sceneWishEffectIds(current, scene)) {
-    const { actorId, wishId, value } = current.exchangeReceipts[id].sceneFacts!.wish!;
-    const resident = residents.get(actorId);
-    if (!resident) continue;
-    if (value === undefined) {
-      blockWishHistory(resident);
-      wishUpdates.delete(resident);
-    } else if (wishHistoryLoaded(resident)) {
-      let wishes = wishUpdates.get(resident);
-      if (!wishes) {
-        wishes = new Map(resident.wishes.map((wish) => [wish.id, wish]));
-        wishUpdates.set(resident, wishes);
-      }
-      if (!value) wishes.delete(wishId);
-      else wishes.set(wishId, value);
-    }
-  }
-  for (const [resident, wishes] of wishUpdates) resident.wishes = immutableSocialWishes([...wishes.values()]);
-
-  if (view.relationshipContext && current.relationshipContext) {
-    const ledger = current.relationshipContext.intentionReceipts;
-    const byTurn = new Map<string, Array<[string, (typeof ledger)[string]]>>();
-    for (const [id, receipt] of Object.entries(ledger)) {
-      if (receipt.sceneId !== scene.id || !receipt.submissionId) continue;
-      const entries = byTurn.get(receipt.submissionId) ?? [];
-      entries.push([id, receipt]);
-      byTurn.set(receipt.submissionId, entries);
-    }
-    for (const turn of scene.submissions)
-      for (const [id, receipt] of byTurn.get(turn.id) ?? []) {
-        if (view.relationshipContext.intentionReceipts[id]) continue;
-        view.relationshipContext.intentions[receipt.actorId] = structuredClone(receipt.sceneAfter);
-        view.relationshipContext.intentionRevisions[receipt.actorId] = receipt.sceneRevision;
-        view.relationshipContext.intentionReceipts[id] = structuredClone(receipt);
-      }
-    replaySceneRelationships(view.relationshipContext, current.relationshipContext, scene);
-  }
-
-  // Replay only already-committed physical receipts, in transcript order.
-  // This edits a disposable presentation copy, never writes live state.
-  const physical = new Map(
-    physicalVenueEvents(current)
-      .filter((row) => row.actionReceipt?.happened && !baselineReceipts.has(row.id))
-      .map((row) => [row.id, row]),
-  );
-  for (const turn of scene.submissions) {
-    const event = physical.get(`venue-chat:${scene.id}:${turn.id}`);
-    extendSceneNarrative(view, current, scene, turn);
-    const change = event?.actionReceipt;
-    const venue = findLocation(view, scene.placeId);
-    if (!change || !venue) continue;
-    venue.zones ??= structuredClone(venueZones(venue));
-    const zoneId =
-      event.zoneId ??
-      turn.zoneIdAtTurn ??
-      scene.zoneId ??
-      legacyZoneId(
-        venue,
-        turn.areaAtTurn ?? scene.area,
-        scene.spaceClass,
-        turn.privateOwnerIdAtTurn ?? scene.privateOwnerId,
-      );
-    const zone = resolveVenueZone(venue, zoneId);
-    if (!zone) continue;
-    // Exact committed after-values extend this captured Scene only; live time and preconditions do not apply.
-    zone.description = change.after.description;
-    zone.state = structuredClone(change.after.state);
-    if (view.narrative)
-      for (const receipt of current.narrative?.receipts ?? []) {
-        if (
-          receipt.sourceId === scene.id &&
-          receipt.source === "action" &&
-          receipt.physical.some(
-            (after) =>
-              after.venueId === venue.id &&
-              after.zoneId === zone.id &&
-              after.state.revision === change.after.state.revision,
-          )
-        )
-          mergeNarrativeAfter(view.narrative, receipt.after);
-      }
-    view.venueEvents = [event, ...view.venueEvents.filter((row) => row.id !== event.id)];
-  }
+  restoreResidenceRequests(view);
   return view;
 }

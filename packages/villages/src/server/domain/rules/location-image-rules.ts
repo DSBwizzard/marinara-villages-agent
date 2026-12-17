@@ -1,8 +1,8 @@
-import { currentVillageCircumstances } from "./prompt-preset.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
-import { imagePromptId } from "./image-generation-rules.js";
 import { venueZones } from "./venue-zones.js";
-import { describeMoment, type VillageMoment } from "./village-clock.js";
+
+export const DAYTIME_IMAGE_INSTRUCTION =
+  "Use stable daytime lighting wherever daylight reaches this Zone; enclosed spaces retain their established artificial lighting. Ignore the current clock, passing weather and transient descriptions of darkness. Honor explicit standing world rules and lasting physical conditions.";
 
 export const LOCATION_IMAGE_WIDTH = 1216;
 
@@ -21,12 +21,9 @@ export function venueImageCompositionPrompt(area: "exterior" | "interior"): stri
   );
 }
 
-export const avatarPromptId = imagePromptId;
-
 export function buildLocationPrompt(
   village: VillageState,
   venue: VillageVenue,
-  moment: VillageMoment,
   lore = "",
   area: "exterior" | "interior" = "exterior",
   spaceLabel = "",
@@ -48,9 +45,8 @@ export function buildLocationPrompt(
       ? `A wide, empty exterior view of ${venue.name} and its approach in ${village.name}. Show its described entrance and approach, not its enterable interior. For a room within a larger place, the approach can be a corridor; do not invent a detached building or outdoor surroundings.`
       : `A wide, empty interior view of ${spaceLabel || "the described space"} at ${venue.name} in ${village.name}. Show the room from inside; do not show the building exterior.`,
     building ? `Building type: ${building}.` : "",
-    venue.classes?.length ? `Venue roles: ${venue.classes.join(" and ")}.` : "",
     venue.layoutVersion === 1
-      ? `Physical layout: ${JSON.stringify(venueZones(venue).map((zone) => ({ kind: zone.kind, role: zone.venueClass })))}. Do not invent absent or adjoining interiors, or reveal private contents outside this depicted area.`
+      ? `Physical layout: ${JSON.stringify(venueZones(venue).map((zone) => ({ kind: zone.kind, purpose: zone.purpose })))}. Do not invent absent or adjoining interiors, or reveal private contents outside this depicted area.`
       : "",
     venue.residentIds?.length && !building ? "This venue is also a villager's residence." : "",
     form ? `Venue form: ${form}.` : "",
@@ -59,13 +55,10 @@ export function buildLocationPrompt(
       : "",
     setting.length > 0 ? `Village setting and theme: ${setting}.` : "",
     village.worldRules ? `Standing world rules: ${village.worldRules}` : "",
-    currentVillageCircumstances(village).length
-      ? `Current circumstances: ${currentVillageCircumstances(village).join("; ")}.`
-      : "",
     surrounding ? `Other known places in the village: ${surrounding}.` : "",
     lore ? `Established visual lore: ${lore}.` : "",
     "Current Venue and Zone records govern physical truth; lore and starting descriptions cannot undo changed physical conditions.",
-    `It is ${describeMoment(moment)}, and the weather is ${moment.weather}.`,
+    DAYTIME_IMAGE_INSTRUCTION,
     `Honor these facts and do not invent conflicting architecture, technology or geography. ${village.sceneryArtStyle ? "Background scenery" : "Painted background art"} for a story: no people, no animals, no text, no lettering, no watermark.`,
   ]
     .filter((part) => part.length > 0)

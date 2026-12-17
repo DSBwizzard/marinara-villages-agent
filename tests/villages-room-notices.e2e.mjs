@@ -45,14 +45,12 @@ const snapshot = {
     maps: [],
     townMapView: { fit: "cover", focusX: 50, focusY: 50, zoom: 1 },
     backgroundPaces: [],
-    macros: [],
   },
 };
 
 const session = {
   version: 2,
   id: "live",
-  memoryMode: "live",
   sceneRevision: 1,
   placeId: "park",
   placeName: "The Park",
@@ -77,37 +75,44 @@ const session = {
   ],
 };
 const notices = [],
-  dismissed = new Set();
+  dismissed = new Set(),
+  hiddenWishes = new Set();
+const progressId = "notice:" + "a".repeat(64);
 let pending = true,
   failed = false,
   polls = 0,
   interpretations = 0,
   replays = 0,
   closingReviews = 0;
-let failedDomain = "memories";
-const interpretedDomains = [];
+let diagnosticReads = 0;
 const api = async (route) => {
-  const path = new URL(route.request().url()).pathname;
+  const url = new URL(route.request().url());
+  const path = url.pathname;
   let value = snapshot;
   if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity"))
     value = { session, debugDiscardEnabled: true };
-  else if (path.endsWith("/changes"))
+  else if (path.endsWith("/changes/diagnostics")) {
+    diagnosticReads++;
+    assert.equal(route.request().method(), "GET");
+    value = { nextCursor: "1", hasMore: false, ownerEvidence: "PRIVATE_OWNER_DIAGNOSTIC" };
+  } else if (path.endsWith("/changes"))
     value = {
       changes: [],
-      notices: notices.filter((n) => !dismissed.has(n.id)),
+      notices: notices.filter((n) => !dismissed.has(n.id) && !hiddenWishes.has(n.id)),
       dismissedNoticeIds: [...dismissed],
+      hiddenWishNoticeIds: (url.searchParams.get("shownWishes") ?? "").split(",").filter((id) => hiddenWishes.has(id)),
       processingSummary: { pending: pending ? 1 : 0, failed: failed ? 1 : 0, rejected: 0 },
       unresolved: failed
         ? [
             {
               submissionId: "turn",
-              domain: failedDomain,
-              status: "failed",
-              reason: "A citation is unavailable or was not witnessed by every affected resident.",
+              status: "held",
+              at: now,
+              reason: "The saved reply needs review.",
             },
           ]
         : [],
-      nextCursor: String(++polls) + ":0:0",
+      nextCursor: String(++polls),
       hasMore: false,
     };
   else if (path.endsWith("/dismiss")) {
@@ -117,9 +122,7 @@ const api = async (route) => {
     value = { dismissed: true };
   } else if (path.endsWith("/interpret")) {
     interpretations++;
-    interpretedDomains.push(route.request().postDataJSON().domain);
-    failed = false;
-    value = {};
+    return fulfill(route, { status: 404, contentType: "application/json", body: '{"error":"Retired Scene route"}' });
   } else if (path.endsWith("/changes/replay")) {
     replays++;
     value = {};
@@ -179,7 +182,7 @@ await withBrowser(browser, async () => {
   await expect(detail).toHaveCount(0);
   await expect(trigger).toBeFocused();
   notices.push({
-    id: "wish-progress",
+    id: progressId,
     kind: "wish",
     text: "Wish progressed · Bob",
     detail: "Plant a garden together. A planting day remains undecided.",
@@ -221,6 +224,10 @@ await withBrowser(browser, async () => {
   await refresh(second);
   await expect(second.locator("[aria-label='World changes']")).not.toContainText(fulfilled.text);
   await second.close();
+  hiddenWishes.add(progressId);
+  await refresh();
+  await expect(stack).not.toContainText("Wish progressed");
+  await expect(stack).toContainText("A memory was forged.");
   const arrival = {
     id: "attendance",
     role: "assistant",
@@ -245,7 +252,7 @@ await withBrowser(browser, async () => {
   await expect(tray.locator('[data-icon="presence"]')).toHaveCount(1);
   await expect(stack.locator('[data-icon="presence"]')).toHaveCount(1);
   await expect(tray.locator('[data-icon="presence"] path')).toHaveCSS("stroke", "none");
-  await expect(tray.locator('[data-icon="presence"]')).toHaveCSS("color", "rgb(217, 70, 168)");
+  await expect(tray.locator('[data-icon="presence"]')).toHaveCSS("color", "rgb(229, 177, 62)");
   const countAlignment = await tray.evaluate((button) => {
     const icon = button.querySelector("svg").getBoundingClientRect();
     const count = document.createRange();
@@ -260,7 +267,7 @@ await withBrowser(browser, async () => {
     .screenshot({ path: "artifacts/attendance-notice-detail.png" });
   await expect(stack).toContainText("★");
   await expect(page.locator(".marinara-capability-villages-chat-vn-reading")).not.toContainText(arrival.content);
-  await expect(page.locator(".marinara-capability-villages-chat-vn-counter")).toHaveText(/1\s*\/\s*1$/u);
+  await expect(page.locator(".marinara-capability-villages-chat-vn-counter")).toHaveCount(0);
   await expect(page.locator('[data-character-id="jimmy"]')).toBeVisible();
   await expect(page.locator('[data-character-id="bob"]')).toHaveCount(0);
   await expect(composer).toBeEnabled();
@@ -281,8 +288,7 @@ await withBrowser(browser, async () => {
   await mount(empty);
   await expect(empty.getByRole("textbox", { name: "Message at The Park" })).toBeEnabled();
   await expect(empty.locator('[data-character-id="jimmy"]')).toBeVisible();
-  await expect(empty.locator(".marinara-capability-villages-chat-vn-counter")).toHaveCount(0);
-  await expect(empty.getByRole("button", { name: "Next paragraph", exact: true })).toBeDisabled();
+  await expect(empty.getByRole("button", { name: "Next paragraph", exact: true })).toBeHidden();
   await empty.close();
   session.lines = history;
   assert.equal(interpretations, 0, "Wish display, polling, refresh and dismissal add no interpretation requests");
@@ -296,33 +302,31 @@ await withBrowser(browser, async () => {
   const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
   await chip.click();
   const status = page.getByRole("region", { name: "Scene errors" });
-  await status.locator("summary").filter({ hasText: "World change failed · memories" }).click();
-  await expect(status).toContainText(
-    "The game could not confirm this world change from what the residents saw or heard.",
-  );
-  await expect(status.getByRole("button", { name: "Retry memories" })).toBeVisible();
+  await expect(status.getByRole("group", { name: "Saved reply needs review", exact: true })).toBeVisible();
+  await expect(status.getByRole("button", { name: /Retry/ })).toHaveCount(0);
   await page.setViewportSize({ width: 375, height: 740 });
   await page.screenshot({ path: "artifacts/memory-cause-phone.png" });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.screenshot({ path: "artifacts/memory-cause-desktop.png" });
-  await status.getByRole("button", { name: "Replay" }).click();
-  await expect.poll(() => replays).toBe(1);
+  await expect(status.getByRole("button", { name: "Replay" })).toHaveCount(0);
+  assert.equal(replays, 0);
   assert.equal(interpretations, 0);
-  await status.getByRole("button", { name: "Retry memories" }).click();
-  await expect.poll(() => interpretations).toBe(1);
-  failedDomain = "projects";
-  failed = true;
+  failed = false;
   await refresh();
-  await expect(chip).toBeVisible();
-  if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
-  await status.locator("summary").filter({ hasText: "World change failed · projects" }).click();
-  await page.setViewportSize({ width: 375, height: 740 });
-  await page.screenshot({ path: "artifacts/project-recovery-phone.png" });
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.screenshot({ path: "artifacts/project-recovery-desktop.png" });
-  await status.getByRole("button", { name: "Retry projects" }).click();
-  await expect.poll(() => interpretations).toBe(2);
-  assert.deepEqual(interpretedDomains, ["memories", "projects"]);
+  await expect(chip).toHaveCount(0);
+  assert.equal(diagnosticReads, 0, "Ordinary feed polling never requests owner diagnostics");
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+    await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
+    await expect(page.getByRole("menuitem", { name: "Scene settings", exact: true })).toHaveCount(0);
+    await expect(page.getByText("World change diagnostics · includes private evidence", { exact: true })).toHaveCount(
+      0,
+    );
+    assert.equal(diagnosticReads, 0, "Opening Scene actions never reads private change diagnostics");
+    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+  }
+
   assert.deepEqual(errors, []);
   console.log(
     "villages-room-notices: live Wish chips, stars/hearts, focus, details, duplicate receipts, refresh, two-tab dismissal, and explicit recovery passed",

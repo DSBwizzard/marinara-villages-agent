@@ -1,18 +1,18 @@
 import type { SetupMapRequest, VillageVenue, VillageVenueImage } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
+import { requestNotice, supportReason } from "../../shared/support-report.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { readFileAsDataUrl } from "../../shared/presentation.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import type { SetupVenueDraft } from "../../shared/types.js";
 
 import type { useFoundingSetupDraftData } from "./controller-hooks.js";
-import { requestSetupMapReceipt } from "./FoundingPanels.js";
+import { FOUNDING_MAP_DETAILS_REQUIRED, requestSetupMapReceipt } from "./FoundingPanels.js";
 import type { FoundingState } from "./useFoundingState.js";
 import { personalSpaceDraft } from "./villages-founding-editor";
 import { useCallback } from "react";
 
 export function useFoundingGenerateSetupTownMap(ports: {
-  readonly mapVisualLore: FoundingState["mapVisualLore"];
   readonly persistSetupDraft: (data: import("./draft-model").SetupDraftData) => Promise<void>;
   readonly sceneryStyle: FoundingState["sceneryStyle"];
   readonly sceneryStyleProfileId: FoundingState["sceneryStyleProfileId"];
@@ -29,11 +29,9 @@ export function useFoundingGenerateSetupTownMap(ports: {
   readonly setupWorldName?: string;
   readonly setupSetting: FoundingState["setupSetting"];
   readonly setupContext: FoundingState["setupContext"];
-  readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
   readonly updateSetupMapRequest: (value: import("../../../shared/contracts/village").SetupMapRequest) => void;
 }) {
   const {
-    mapVisualLore,
     persistSetupDraft,
     sceneryStyle,
     sceneryStyleProfileId,
@@ -49,7 +47,6 @@ export function useFoundingGenerateSetupTownMap(ports: {
     setupMapRequestRef,
     setupSetting,
     setupContext,
-    snapshot,
     updateSetupMapRequest,
   } = ports;
   const { setupWorldName } = ports;
@@ -57,7 +54,11 @@ export function useFoundingGenerateSetupTownMap(ports: {
   return useCallback(async () => {
     if (setupMapRequestRef.current?.phase === "starting" || setupMapRequestRef.current?.phase === "waiting") return;
     if (setupSetting.trim().length === 0) {
-      setSetupMapProblem("Describe what the village is like before generating its map.");
+      setSetupMapProblem("Describe the starting location before generating its map.");
+      return;
+    }
+    if (!setupMapPrompt.trim()) {
+      setSetupMapProblem(FOUNDING_MAP_DETAILS_REQUIRED);
       return;
     }
     setSetupMapBusy(true);
@@ -81,16 +82,14 @@ export function useFoundingGenerateSetupTownMap(ports: {
           actionId: pending.id,
           targetId: "founding-map",
           sourceKey: pending.sourceKey,
-          structure: setupMapPrompt === snapshot?.settings.townMapLayoutPrompt ? undefined : setupMapPrompt,
-          negative:
-            setupMapNegativePrompt === snapshot?.settings.townMapNegativePrompt ? undefined : setupMapNegativePrompt,
+          structure: setupMapPrompt,
+          negative: setupMapNegativePrompt,
           setting: setupSetting,
           worldName: setupWorldName,
           selectedLorebookIds: setupLorebookDraft,
           loreTokenBudget: setupLoreTokenBudgetDraft,
           sceneryArtStyle: sceneryStyle,
           sceneryStyleProfileId,
-          useVisualLore: mapVisualLore,
           worldRules: setupContext.rules,
         }),
       });
@@ -100,9 +99,9 @@ export function useFoundingGenerateSetupTownMap(ports: {
         startedAt: receipt.startedAt,
         phase: "waiting",
       });
-    } catch (cause) {
+    } catch {
       setSetupMapProblem(
-        `${messageFrom(cause, "The village map could not be requested.")}${dispatched ? " Check map status before starting another attempt." : ""}`,
+        dispatched ? "Couldn’t confirm the map request." : "Save your draft before generating the map.",
       );
       updateSetupMapRequest(dispatched ? { ...pending, phase: "paused" } : null);
       setSetupMapBusy(false);
@@ -118,15 +117,12 @@ export function useFoundingGenerateSetupTownMap(ports: {
     persistSetupDraft,
     setupDraftData,
     setupMapPrompt,
-    snapshot?.settings?.townMapLayoutPrompt,
-    snapshot?.settings?.townMapNegativePrompt,
     setupMapNegativePrompt,
     setupWorldName,
     setupLorebookDraft,
     setupLoreTokenBudgetDraft,
     sceneryStyle,
     sceneryStyleProfileId,
-    mapVisualLore,
     setupContext,
   ]);
 }
@@ -145,9 +141,7 @@ export function createFoundingSetupDraftRow() {
         id: area.id,
         name: "name" in area ? area.name : "Common Space",
         purpose: "purpose" in area ? area.purpose : "",
-        venueClass: area.venueClass,
       })),
-      venueClass: venue.classes?.[0] ?? "other",
       residentIds: venue.residentIds ?? [],
       playerHome: venue.occupancy.playerHome,
     };
@@ -164,6 +158,7 @@ export function createFoundingGenerateSetupImage(ports: {
   };
   readonly setSelectedSetupVenueId: FoundingState["setSelectedSetupVenueId"];
   readonly setSetupImageTarget: FoundingState["setSetupImageTarget"];
+  readonly setSetupArtworkFailure: FoundingState["setSetupArtworkFailure"];
   readonly setSetupProblem: FoundingState["setSetupProblem"];
   readonly setSetupVenueBusy: FoundingState["setSetupVenueBusy"];
   readonly setSetupVenues: FoundingState["setSetupVenues"];
@@ -182,7 +177,6 @@ export function createFoundingGenerateSetupImage(ports: {
   readonly setupVenuesRef: React.RefObject<import("../../../shared/contracts/village").VillageVenue[]>;
   readonly setupContext: FoundingState["setupContext"];
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
-  readonly visualLoreDefault: FoundingState["visualLoreDefault"];
   readonly withSetupImage: (
     venue: import("../../../shared/contracts/village").VillageVenue,
     area: "exterior" | "private" | "interior",
@@ -199,6 +193,7 @@ export function createFoundingGenerateSetupImage(ports: {
       selectedResidentAdmissions,
       setSelectedSetupVenueId,
       setSetupImageTarget,
+      setSetupArtworkFailure,
       setSetupProblem,
       setSetupVenueBusy,
       setSetupVenues,
@@ -230,10 +225,11 @@ export function createFoundingGenerateSetupImage(ports: {
     if (!description.trim()) {
       setSelectedSetupVenueId(venue.id);
       setSetupProblem(`Add an ${area} description before generating its image.`);
-      window.setTimeout(
-        () => element.querySelector<HTMLElement>(`#${ELEMENT_TAG}-setup-${area}-description`)?.focus(),
-        0,
-      );
+      if (!window.matchMedia("(max-width:727px)").matches)
+        window.setTimeout(
+          () => element.querySelector<HTMLElement>(`#${ELEMENT_TAG}-setup-${area}-description`)?.focus(),
+          0,
+        );
       return;
     }
     const sourceKey = setupImageContextKey;
@@ -246,9 +242,16 @@ export function createFoundingGenerateSetupImage(ports: {
         description: row.description,
         occupancy: row.occupancy,
         imageContext: row.imageContext,
+        reference: row.pictureReference?.id,
         zone: [...(row.spaces ?? []), ...(row.privateSpaces ?? [])]
           .filter((zone) => zone.id === zoneId)
-          .map(({ id, name, purpose, description, state }) => ({ id, name, purpose, description, state })),
+          .map(({ id, name, purpose, description, pictureReference }) => ({
+            id,
+            name,
+            purpose,
+            description,
+            reference: pictureReference?.id,
+          })),
       });
     const venueKey = physicalImageKey(venue);
     setupImageClaim.current = true;
@@ -266,6 +269,7 @@ export function createFoundingGenerateSetupImage(ports: {
           zoneName: selectedArea?.name,
           zonePurpose: selectedArea?.purpose,
           zoneAppearance: selectedArea?.description,
+          reference: selectedArea?.pictureReference ?? (area === "exterior" ? venue.pictureReference : undefined),
           privateOwnerId: area === "private" ? selectedArea?.ownerId : undefined,
           privateDescription: description,
           foundingResidentAdmissions: Object.fromEntries(
@@ -275,7 +279,6 @@ export function createFoundingGenerateSetupImage(ports: {
           sceneryArtStyle: sceneryStyle,
           sceneryStyleProfileId,
           useAssignedVillagerContext: true,
-          useVisualLore: true,
           villageName: setupName,
           setting: setupSetting,
           context: setupContext,
@@ -296,7 +299,25 @@ export function createFoundingGenerateSetupImage(ports: {
         ),
       );
     } catch (cause) {
-      setSetupProblem(messageFrom(cause, "Venue art could not be generated."));
+      if (
+        setupImageContextKeyRef.current !== sourceKey ||
+        physicalImageKey(setupVenuesRef.current.find((row) => row.id === venue.id)) !== venueKey
+      )
+        return;
+      const notice = requestNotice(
+        cause,
+        area === "exterior" ? "foundingArt" : "artwork",
+        "Couldn’t generate the artwork.",
+      );
+      const message =
+        supportReason(notice.diagnostic) ??
+        (area === "exterior" ? "Couldn’t generate the Entrance artwork." : notice.message);
+      setSetupProblem(message);
+      setSetupArtworkFailure({
+        ...notice,
+        message,
+        diagnostic: notice.diagnostic ?? { code: "UNCLASSIFIED_IMAGE_FAILURE" },
+      });
     } finally {
       setSetupVenueBusy(false);
       setupImageClaim.current = false;
@@ -321,12 +342,6 @@ export function createFoundingUploadSetupImage(ports: {
   readonly setupImageTargetRef: FoundingState["setupImageTargetRef"];
   readonly setupVenuesRef: React.RefObject<import("../../../shared/contracts/village").VillageVenue[]>;
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
-  readonly withSetupImage: (
-    venue: import("../../../shared/contracts/village").VillageVenue,
-    area: "exterior" | "private" | "interior",
-    image: import("../../../shared/contracts/village").VillageVenueImage,
-    zoneId?: string,
-  ) => import("../../../shared/contracts/village").VillageVenue;
 }) {
   return async (venue: SetupVenueDraft, area: "exterior" | "interior" | "private", file?: File, zoneId?: string) => {
     const {
@@ -340,7 +355,6 @@ export function createFoundingUploadSetupImage(ports: {
       setupImageTargetRef,
       setupVenuesRef,
       snapshot,
-      withSetupImage,
     } = ports;
 
     if (!file || setupImageClaim.current) return;
@@ -368,7 +382,37 @@ export function createFoundingUploadSetupImage(ports: {
         )
       )
         return;
-      patchSetupVenue(venue.id, (row) => withSetupImage(row, area, image, zoneId));
+      patchSetupVenue(venue.id, (row) =>
+        area === "exterior"
+          ? {
+              ...createFoundingWithSetupImage()(row, area, image, zoneId),
+              pictureReference: undefined,
+              referenceAppliedId: undefined,
+              freezePicture: true,
+            }
+          : {
+              ...row,
+              [area === "private" ? "privateSpaces" : "spaces"]: (area === "private"
+                ? row.privateSpaces
+                : row.spaces
+              )?.map((room, index) =>
+                (zoneId ? room.id === zoneId : index === 0)
+                  ? {
+                      ...room,
+                      image,
+                      pictureReference: undefined,
+                      referenceAppliedId: undefined,
+                      freezePicture: true,
+                      daylightReady: false,
+                      pictureContext: JSON.stringify({
+                        description: room.description,
+                        ...(row.form ? { form: row.form } : {}),
+                      }),
+                    }
+                  : room,
+              ),
+            },
+      );
     } catch (cause) {
       setSetupProblem(messageFrom(cause, "That venue image could not be uploaded."));
     } finally {
@@ -387,18 +431,49 @@ export function createFoundingWithSetupImage() {
     zoneId?: string,
   ): SetupVenueDraft => {
     return area === "exterior"
-      ? { ...venue, presentation: { ...venue.presentation, image } }
+      ? {
+          ...venue,
+          referenceAppliedId: venue.pictureReference?.id,
+          daylightReady: true,
+          pictureContext: JSON.stringify({
+            description: venue.description,
+            ...(venue.form ? { form: venue.form } : {}),
+          }),
+          presentation: { ...venue.presentation, image },
+        }
       : area === "private"
         ? {
             ...venue,
             privateSpaces: (venue.privateSpaces ?? [personalSpaceDraft()]).map((room) =>
-              (zoneId ? room.id === zoneId : room.ownerId === "player") ? { ...room, image } : room,
+              (zoneId ? room.id === zoneId : room.ownerId === "player")
+                ? {
+                    ...room,
+                    image,
+                    daylightReady: true,
+                    pictureContext: JSON.stringify({
+                      description: room.description,
+                      ...(venue.form ? { form: venue.form } : {}),
+                    }),
+                    referenceAppliedId: room.pictureReference?.id,
+                  }
+                : room,
             ),
           }
         : {
             ...venue,
             spaces: venue.spaces?.map((space, index) =>
-              (zoneId ? space.id === zoneId : index === 0) ? { ...space, image } : space,
+              (zoneId ? space.id === zoneId : index === 0)
+                ? {
+                    ...space,
+                    image,
+                    daylightReady: true,
+                    pictureContext: JSON.stringify({
+                      description: space.description,
+                      ...(venue.form ? { form: venue.form } : {}),
+                    }),
+                    referenceAppliedId: space.pictureReference?.id,
+                  }
+                : space,
             ),
           };
   };

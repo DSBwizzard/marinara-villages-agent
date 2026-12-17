@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { snapshot, residents, now } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { snapshot, residents, now, venueSnapshotFixture } from "./fixtures/villages-scene-browser.fixture.mjs";
 
 const tag = "marinara-capability-villages";
 const browser = await chromium.launch({
@@ -37,18 +37,17 @@ await withBrowser(browser, async () => {
       { id: "exterior", name: "Outside", kind: "exterior", seen: true },
       { id: "hall", name: "Hall", kind: "public", seen: true },
     ];
+    fixture.settings.venues[0] = venueSnapshotFixture(fixture.settings.venues[0]);
     const session = {
-      version: 2,
+      version: 1,
       id: "send-recovery",
       placeId: "mill",
       placeName: "The Mill",
       zoneId: "exterior",
-      spaceClass: "workplace",
       area: "public",
       startedAt: now,
       lastActivityAt: now,
       status: "active",
-      memoryMode: "live",
       sceneRevision: 0,
       activeIds: ["mara"],
       initialActiveIds: ["mara"],
@@ -76,32 +75,18 @@ await withBrowser(browser, async () => {
     let hideReads = false;
     let loseOperationRead = false;
     let staleRecovery = null;
-    let semanticRecovery = null;
-    let occupancyUnavailable = false;
-    let heldOutcome = "occupancy-unavailable";
-    let loseUnavailableResponse = false;
-    let delayUnavailableResponse = false;
-    let changeFailureReason = "The suggested memory had no witnessed evidence.";
-    let continuations = 0;
+    let dropTurn = false;
+    let savedChangeRecovery = null;
+    let replays = 0;
     const turns = [];
+    const reports = [];
     const settingsWrites = [];
     await page.route("**/api/villages**", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       let value = fixture;
-      if (path.endsWith("/continue")) {
-        assert.equal(request.method(), "POST");
-        assert.deepEqual(request.postDataJSON(), { domain: "memories" });
-        continuations++;
-        semanticRecovery = null;
-        value = {
-          processingSummary: { pending: 0, failed: 0, rejected: 1 },
-          unresolved: [],
-          notices: [],
-          changes: [],
-          hasMore: false,
-          nextCursor: "0:0",
-        };
+      if (path.endsWith("/changes/replay")) {
+        replays++;
       } else if (path.endsWith("/playback")) {
         const query = new URL(request.url()).searchParams;
         value = fixturePlaybackPage(
@@ -110,6 +95,18 @@ await withBrowser(browser, async () => {
           query.get("cursor") || undefined,
           query.get("first") === "1",
         );
+      } else if (path.endsWith("/turn-report")) {
+        const { searchParams } = new URL(request.url());
+        assert.equal(searchParams.get("scope"), snapshot.worldScope);
+        reports.push(searchParams.get("line"));
+        value = {
+          reference: "c0ffee".repeat(4),
+          outcome: "partial",
+          lines: 1,
+          diagnostic: { rejected: 0, checks: [], parseStatus: "salvaged", replyIssue: "invalid_action_option" },
+        };
+      } else if (path.endsWith("/history")) {
+        value = { scope: snapshot.worldScope, sceneId: session.id, version: "fixture", lines: session.lines };
       } else if (path.endsWith("/connections"))
         value = { systemConnectionId: "", narrationConnectionId: "", imageConnectionId: "" };
       else if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity")) {
@@ -119,6 +116,12 @@ await withBrowser(browser, async () => {
           await held;
         }
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
+        if (
+          path.endsWith("/rooms/active") &&
+          session.operation?.attemptId === "failed-attempt" &&
+          session.operation.input?.mode === "chat"
+        )
+          Object.assign(session.operation, { status: "complete", stage: "draft", error: "" });
         value = { session: active ? session : null };
         if (path.endsWith("/rooms/active") && staleRecovery) {
           value = { session: staleRecovery };
@@ -129,34 +132,40 @@ await withBrowser(browser, async () => {
           changes: [],
           notices: [],
           dismissedNoticeIds: [],
-          processingSummary: { pending: 0, failed: 0, rejected: 1 },
-          unresolved: [
-            {
-              submissionId: "opening",
-              domain: "memories",
-              status: "rejected",
-              at: now,
-              reason: changeFailureReason,
-            },
-          ],
-          nextCursor: "0:0",
+          processingSummary: { pending: 0, failed: 0, rejected: 0 },
+          unresolved: [],
+          nextCursor: "0",
           hasMore: false,
         };
-        if (semanticRecovery) {
+        if (savedChangeRecovery) {
           value.processingSummary = { pending: 0, failed: 1, rejected: 0 };
-          value.unresolved = [semanticRecovery];
+          value.unresolved = [savedChangeRecovery];
         }
       } else if (/\/rooms\/[^/]+\/operations?/.test(path)) {
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
         if (loseOperationRead) return fulfill(route, { status: 404, json: { error: "Operation unavailable" } });
-        value = { operation: session.operation };
+        const requested = path.includes("/operations/") ? path.split("/").at(-1) : undefined;
+        const published = requested && session.submissions.some(({ id }) => id === requested);
+        const original = published ? turns.findLast(({ submissionId }) => submissionId === requested) : undefined;
+        value = {
+          operation: original
+            ? {
+                id: requested,
+                status: "complete",
+                input: null,
+                committed: true,
+                replyReady: true,
+                submittedMessage: original.message,
+                submittedComposition: original.composition,
+              }
+            : !requested || session.operation?.id === requested
+              ? session.operation
+              : null,
+        };
       } else if (/\/rooms\/[^/]+\/recovery$/.test(path)) {
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
         value = { visit: session };
-      } else if (path.endsWith("/interpretation-settings")) {
-        value = { settings: { decisionsEnabled: false, compareSystem: true }, status: { available: false } };
-      } else if (path.includes("/interpretation-diagnostics/")) value = { checks: [] };
-      else if (path.endsWith("/settings") && request.method() === "PATCH") {
+      } else if (path.endsWith("/settings") && request.method() === "PATCH") {
         const input = request.postDataJSON();
         settingsWrites.push(input);
         Object.assign(fixture.settings, input);
@@ -167,6 +176,10 @@ await withBrowser(browser, async () => {
       } else if (path.endsWith("/rooms/turn") || path.endsWith("/rooms/leave")) {
         const input = request.postDataJSON();
         turns.push(input);
+        if (dropTurn) {
+          dropTurn = false;
+          return abort(route, "failed");
+        }
         if (liveStale) {
           liveStale = false;
           session.activeIds = ["eli"];
@@ -190,36 +203,29 @@ await withBrowser(browser, async () => {
             },
           });
         }
-        if (occupancyUnavailable) {
-          session.operation = {
-            id: input.submissionId,
-            kind: "turn",
-            status: "complete",
-            error: "",
-            turnOutcome: heldOutcome,
-            input: { message: input.message, mode: input.mode, targetId: input.targetId },
-          };
-          const result = { session: structuredClone(session), turnOutcome: heldOutcome, recordEvents: [] };
-          if (loseUnavailableResponse) {
-            loseUnavailableResponse = false;
-            return abort(route, "failed");
-          }
-          if (delayUnavailableResponse) await new Promise((resolve) => setTimeout(resolve, 800));
-          return fulfill(route, { status: 200, json: authorSceneResponse(result, snapshot.worldScope) });
-        }
         if (failure) {
           const message =
-            failure === "sound"
-              ? "The reply used an invalid narrated sound. Your draft is preserved."
-              : "Invalid request details";
+            failure === "native-hold"
+              ? "The reply would overcrowd a Zone. Your draft is preserved."
+              : failure === "sound"
+                ? "The reply used an invalid narrated sound. Your draft is preserved."
+                : "Invalid request details";
           session.operation = {
             id: input.submissionId,
             kind: "turn",
             status: "interrupted",
             attemptId: "failed-attempt",
             stage: "turn-reply",
+            failureCause: "missing_result",
             error: message,
-            input: { message: input.message, mode: input.mode, targetId: input.targetId },
+            input: {
+              message: input.message,
+              mode: input.mode,
+              targetId: input.targetId,
+              ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
+              ...(input.composition ? { composition: input.composition } : {}),
+              ...(input.contact ? { contact: input.contact } : {}),
+            },
           };
           const detail = failure;
           failure = null;
@@ -229,16 +235,18 @@ await withBrowser(browser, async () => {
               hideReads = false;
             }, 1000);
           }
-          return fulfill(route, { status: 400, json: { error: "Bad Request", message } });
+          return fulfill(route, { status: 400, json: { error: message } });
         }
         const beforeSuccess = structuredClone(session);
         session.lines.push(
           {
             id: "player-" + input.submissionId,
             role: "user",
-            speakerId: "",
-            name: "",
+            speakerId: "player",
+            name: "You",
+            kind: "input",
             content: input.message,
+            inputOf: input.submissionId,
             at: now,
           },
           {
@@ -251,7 +259,7 @@ await withBrowser(browser, async () => {
             at: now,
           },
         );
-        session.submissions.push({ id: input.submissionId });
+        session.submissions.push({ mode: "chat", id: input.submissionId });
         session.sceneRevision++;
         session.operation = null;
         if (loseSuccessResponse) {
@@ -295,7 +303,8 @@ await withBrowser(browser, async () => {
     };
     const composer = page.getByRole("textbox", { name: "Message at The Mill" });
     const send = page.getByRole("button", { name: "Send", exact: true });
-    for (const mode of ["contact", "fulfill"]) {
+    {
+      const mode = "contact";
       for (const edit of [false, true]) {
         for (const status of ["interrupted", "complete"]) {
           const message = `Saved ${mode} action`;
@@ -308,8 +317,6 @@ await withBrowser(browser, async () => {
                   contact: {
                     kind: "call",
                     boundaryZoneId: "interior",
-                    delivery: "device",
-                    deviceFeatureId: "old-intercom",
                   },
                 }
               : {}),
@@ -324,15 +331,13 @@ await withBrowser(browser, async () => {
           };
           const before = turns.length;
           await load();
-          await expect(composer).toHaveValue(message);
-          await expect(
-            page.getByText(new RegExp(`Saved ${mode === "contact" ? "Contact" : "Fulfill"} action`)),
-          ).toBeVisible();
+          await expect(composer).toHaveText(message);
+          await expect(page.getByText(/Saved Contact action/)).toBeVisible();
           assert.equal(turns.length, before, "restoration never sends a request");
           if (edit) await composer.fill(message + " changed");
           await expect(send).toBeDisabled();
           await page
-            .getByRole("button", { name: edit ? "Replace with Say / Do" : "Retry original action", exact: true })
+            .getByRole("button", { name: edit ? "Replace with draft" : "Retry original action", exact: true })
             .click();
           await expect.poll(() => turns.length).toBe(before + 1);
           const sent = turns.at(-1);
@@ -352,19 +357,28 @@ await withBrowser(browser, async () => {
           await expect
             .poll(
               async () =>
-                (await next.isEnabled()) || ((await composer.isVisible()) && (await composer.inputValue()) === ""),
+                ((await next.count()) > 0 && (await next.isEnabled())) ||
+                ((await composer.isVisible()) && (await composer.textContent()).trim() === ""),
             )
             .toBe(true);
-          while (await next.isEnabled()) await next.click();
-          await expect(composer).toHaveValue("");
+          while ((await next.count()) > 0 && (await next.isEnabled())) await next.click();
+          await expect(composer).toHaveText("");
         }
       }
     }
     session.operation = null;
     await load();
-    await page.getByRole("button", { name: "Mode: Say / Do. Choose mode", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Move", exact: true }).click();
-    const zoneSelect = page.getByLabel("Move to Zone", { exact: true });
+    const callsBeforeReport = turns.length;
+    await expect(page.getByRole("button", { name: "Report this turn" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const earliestInput = session.lines.find(({ inputOf }) => inputOf);
+    await expect(page.locator(`[data-line-id="${earliestInput.id}"]`)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Report this turn" })).toHaveCount(0);
+    assert.deepEqual(reports, []);
+    assert.equal(turns.length, callsBeforeReport);
+    await page.getByRole("button", { name: "Close Transcript" }).click();
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const zoneSelect = page.getByRole("dialog", { name: "Move to Zone" });
     session.operation = {
       id: "held-before-move",
       kind: "turn",
@@ -377,18 +391,19 @@ await withBrowser(browser, async () => {
         contact: { kind: "call", boundaryZoneId: "hall" },
       },
     };
-    await zoneSelect.selectOption("hall");
+    await zoneSelect.getByRole("button", { name: "Hall", exact: true }).click();
+    await zoneSelect.getByRole("button", { name: "Move", exact: true }).click();
     await expectSceneError(page, "Review the saved action before moving");
-    assert.equal(zonePosts, 0, "movement does not replace an unbound legacy hold");
+    assert.equal(zonePosts, 0, "movement does not replace an unresolved Contact action");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByText(/Saved Contact action/)).toBeVisible();
     await expect(zoneSelect).toHaveCount(0);
     await expect(composer).toBeVisible();
     session.operation = null;
     await page.getByRole("button", { name: "Review latest saved action", exact: true }).click();
-    await expect(zoneSelect).toBeEnabled();
-    await page.getByRole("button", { name: "Mode: Move. Choose mode", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Say / Do", exact: true }).click();
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(zoneSelect).toBeVisible();
+    await page.keyboard.press("Escape");
     await composer.fill("My newer unsent draft");
     session.operation = {
       id: "held-old",
@@ -405,17 +420,15 @@ await withBrowser(browser, async () => {
     };
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByText(/Saved Contact action/)).toBeVisible();
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     const beforeConflict = turns.length;
     session.operation = {
       ...session.operation,
       attemptId: "attempt-two",
       input: { ...session.operation.input, message: "A newer saved call" },
     };
-    const legacyErrors = await openSceneErrors(page);
-    await legacyErrors.getByRole("button", { name: "Retry original message", exact: true }).click();
-    await closeSceneErrors(page);
-    await expectSceneError(page, "saved request changed");
+    await page.getByRole("button", { name: "Retry original action", exact: true }).click();
+    await expectSceneError(page, "The Scene changed during the request.");
     assert.equal(turns.length, beforeConflict, "a newer attempt is never retried silently");
     let releaseReview;
     holdReview = new Promise((resolve) => {
@@ -424,21 +437,21 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Review latest saved action", exact: true }).click();
     await expect(page.getByRole("button", { name: "Review latest saved action", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Retry original action", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Replace with Say / Do", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Replace with draft", exact: true })).toHaveCount(0);
     const blockedErrors = await openSceneErrors(page);
-    await expect(blockedErrors.getByRole("button", { name: "Retry original message", exact: true })).toBeDisabled();
+    await expect(blockedErrors.getByRole("button", { name: "Retry original message", exact: true })).toHaveCount(0);
     await closeSceneErrors(page);
     releaseReview();
     await expect(page.getByText("A newer saved call", { exact: true })).toBeVisible();
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     session.operation = { ...session.operation, attemptId: "attempt-three" };
-    await page.getByRole("button", { name: "Replace with Say / Do", exact: true }).click();
-    await expectSceneError(page, "saved action changed");
+    await page.getByRole("button", { name: "Replace with draft", exact: true }).click();
+    await expectSceneError(page, "The Scene changed during the request.");
     assert.equal(turns.length, beforeConflict, "replacement never adopts a newer attempt");
     session.operation = null;
     await page.getByRole("button", { name: "Review latest saved action", exact: true }).click();
     await expect(page.getByRole("button", { name: "Retry original action", exact: true })).toHaveCount(0);
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     assert.equal(turns.length, beforeConflict, "reviewing a completed action does not send");
     session.operation = {
       id: "held-outcome",
@@ -446,105 +459,130 @@ await withBrowser(browser, async () => {
       status: "interrupted",
       attemptId: "outcome-attempt",
       error: "Interrupted",
-      input: { message: "Older saved request", mode: "fulfill", targetId: "mara" },
+      input: {
+        message: "Older saved request",
+        mode: "contact",
+        targetId: "mara",
+        contact: { kind: "call", boundaryZoneId: "interior" },
+      },
     };
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.getByText(/Saved Fulfill action/)).toBeVisible();
-    occupancyUnavailable = true;
+    await expect(page.getByText(/Saved Contact action/)).toBeVisible();
+    failure = "native-hold";
     await page.getByRole("button", { name: "Retry original action", exact: true }).click();
     await expect.poll(() => turns.length).toBe(beforeConflict + 1);
-    await expect(composer).toHaveValue("My newer unsent draft");
-    occupancyUnavailable = false;
+    await expect(composer).toHaveText("My newer unsent draft");
     session.operation = null;
     turns.length = 0;
+    session.currentTime = "Tuesday, 17 November · 15:52";
     await load();
     await expect(composer).toBeVisible();
     await composer.fill("First line");
     await composer.press("Enter");
-    await expect(composer).toHaveValue("First line\n");
+    await expect(composer).toHaveText("First line\n");
     assert.equal(turns.length, 0, "Enter is disabled by default");
 
     failure = "sound";
-    changeFailureReason = "The reply used an invalid narrated sound. Your draft is preserved.";
     await composer.fill("Original draft");
     await send.click();
     await expect(composer).toBeEnabled();
-    await expect(composer).toHaveValue("Original draft");
+    await expect(composer).toHaveText("Original draft");
     const failurePanel = await openSceneErrors(page);
-    await expect(page.getByRole("button", { name: "2 Scene errors", exact: true })).toBeVisible();
-    await expect(failurePanel.locator("details")).toHaveCount(2);
+    const errorChip = page.getByRole("button", { name: "1 Scene error", exact: true });
+    await expect(errorChip).toBeVisible();
+    const placeBox = await page.locator("." + tag + "-room-place").boundingBox();
+    const chipBox = await errorChip.boundingBox();
+    const actionsBox = await page.getByRole("button", { name: "Venue actions", exact: true }).boundingBox();
+    const panelBox = await failurePanel.boundingBox();
+    assert(chipBox.y >= placeBox.y + placeBox.height, "the chip sits below the place and time");
+    assert(Math.abs(chipBox.x - placeBox.x) < 1, "the chip stays aligned to the left of the place badge");
+    assert(chipBox.x + chipBox.width <= actionsBox.x, "the chip does not cover Venue actions");
+    assert(
+      panelBox.y > Math.max(placeBox.y + placeBox.height, chipBox.y + chipBox.height),
+      "the report opens below the controls",
+    );
+    assert(panelBox.x >= 0 && panelBox.x + panelBox.width <= page.viewportSize().width, "the report fits the viewport");
+    await expect(failurePanel.getByRole("group")).toHaveCount(1);
     await expect(
-      failurePanel.getByText(
-        "The reply described a sound that the game could not place in the Scene. Your draft is still here.",
-        { exact: true },
-      ),
-    ).toHaveCount(2);
-    const failedMessage = failurePanel.locator("details").filter({ hasText: "Message failed" });
-    await expect(failedMessage.getByRole("button", { name: "Retry original message", exact: true })).toHaveCount(1);
-    await expect(failedMessage).toContainText(
-      "The reply described a sound that the game could not place in the Scene. Your draft is still here.",
-    );
+      failurePanel.getByText("The AI described a sound the game couldn’t place in the Scene.", { exact: true }),
+    ).toHaveCount(1);
+    const failedMessage = failurePanel.getByRole("group", { name: "Message failed", exact: true });
+    await expect(failedMessage.getByRole("button", { name: "Retry original message", exact: true })).toHaveCount(0);
+    await expect(failedMessage).toContainText("The AI described a sound the game couldn’t place in the Scene.");
     await expect(failedMessage).not.toContainText("invalid narrated sound");
-    await failedMessage.getByRole("button", { name: "Copy details", exact: true }).click();
+    await expect(failurePanel).not.toContainText("send-recovery");
+    await failurePanel.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(failurePanel.getByText("Error report copied.")).toBeVisible();
     const copied = await page.evaluate(() => window.copiedSceneError);
-    assert.match(copied, /Original error: The reply used an invalid narrated sound/u);
-    assert.ok(copied.includes("Request: " + turns[0].submissionId));
-    assert.match(
-      copied,
-      /Scene ID: send-recovery\nRequest: [^\n]+\nAttempt: failed-attempt\nStage: turn-reply\nStatus: interrupted/u,
-    );
+    assert.match(copied, /Send message\nRequest: POST \/api\/villages\/rooms\/turn\nResult: HTTP 400/u);
+    assert.match(copied, /Cause: missing_result/u);
+    assert.match(copied, /Saved request: unpublished, draft restored/u);
+    assert(!copied.includes(turns[0].submissionId));
+    assert.doesNotMatch(copied, /send-recovery|failed-attempt|The Mill|Original draft|Original error/u);
     await page.screenshot({ path: `.build-tmp/scene-status/friendly-error-${mobile ? "mobile" : "desktop"}.png` });
     await closeSceneErrors(page);
-    changeFailureReason = "The suggested memory had no witnessed evidence.";
     assert.equal(turns.length, 1, "no automatic resend");
-    await expect(page.getByText("Original draft", { exact: true }).and(page.locator(":not(textarea)"))).toHaveCount(0);
+    await expect(
+      page
+        .getByText("Original draft", { exact: true })
+        .and(page.locator(":not([data-villages-scene-composer], [data-villages-scene-composer] *)")),
+    ).toHaveCount(0);
     await composer.fill("Revised draft");
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.length, 2);
-    assert.equal(turns[1].replaceOfOperationId, turns[0].submissionId);
-    assert.equal(turns[1].retryOfAttemptId, "failed-attempt");
+    assert.equal(turns[1].replaceOfOperationId, undefined);
+    assert.equal(turns[1].retryOfAttemptId, undefined);
     assert.notEqual(turns[1].submissionId, turns[0].submissionId);
 
     failure = "normal";
     await composer.fill("Same draft");
     await send.click();
-    await expect(composer).toHaveValue("Same draft");
+    await expect(composer).toHaveText("Same draft");
     await expect(composer).toBeEnabled();
     await page.waitForTimeout(1700);
     assert.equal(turns.length, 3, "recovery waits do not send");
-    const informationalRetryPanel = await openSceneErrors(page);
-    await informationalRetryPanel.getByRole("button", { name: "Retry original message", exact: true }).click();
-    await closeSceneErrors(page);
+    await send.click();
     const retryNext = page.getByRole("button", { name: "Next paragraph", exact: true });
     await expect
       .poll(
         async () =>
-          (await retryNext.isEnabled()) || ((await composer.isVisible()) && (await composer.inputValue()) === ""),
+          ((await retryNext.count()) > 0 && (await retryNext.isEnabled())) ||
+          ((await composer.isVisible()) && (await composer.textContent()).trim() === ""),
       )
       .toBe(true);
-    while (await retryNext.isEnabled()) await retryNext.click();
-    await expect(composer).toHaveValue("");
+    while ((await retryNext.count()) > 0 && (await retryNext.isEnabled())) await retryNext.click();
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns[3].message, "Same draft");
-    assert.equal(turns[3].submissionId, turns[2].submissionId);
-    assert.equal(turns[3].retryOfAttemptId, "failed-attempt");
+    assert.notEqual(turns[3].submissionId, turns[2].submissionId);
+    assert.equal(turns[3].retryOfAttemptId, undefined);
 
     // Reload restores the failed input, but later edits remain in the box.
     failure = "normal";
     await composer.fill("Reload draft");
+    await page.getByRole("button", { name: "Do", exact: true }).click();
+    await composer.focus();
+    await page.keyboard.insertText("I lift the cup.");
     await send.click();
-    await expectSceneError(page, "Invalid request details");
-    await expect(composer).toHaveValue("Reload draft");
+    await expectSceneError(page, "The request contains invalid details.");
+    await expect(composer).toContainText("I lift the cup.");
     await expect(composer).toBeEnabled();
+    const beforeReload = turns.length;
+    await page.evaluate(() => {
+      for (const key of Object.keys(sessionStorage))
+        if (key.startsWith("villages:scene:")) sessionStorage.removeItem(key);
+    });
     await load();
-    await expect(composer).toHaveValue("Reload draft");
+    await expect(composer.locator('[data-scene-mode="say"]')).toHaveText("Reload draft");
+    await expect(composer.locator('[data-scene-mode="do"]')).toHaveText("I lift the cup.");
+    assert.equal(turns.length, beforeReload);
     await composer.fill("Edited after reload");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(composer).toHaveValue("Edited after reload");
+    await expect(composer).toHaveText("Edited after reload");
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
 
     failure = "reads";
@@ -554,17 +592,19 @@ await withBrowser(browser, async () => {
     // The preflight is async while the composer still looks enabled. Wait for
     // the failed POST and its recovery UI before testing an explicit resend.
     await expect.poll(() => turns.length).toBe(beforeUnreadable + 1);
-    await expectSceneError(page, "Invalid request details");
+    await expectSceneError(page, "The request contains invalid details.");
     await expect(composer).toBeEnabled();
-    await expect(composer).toHaveValue("Unreadable recovery draft");
+    await expect(composer).toHaveText("Unreadable recovery draft");
     await expect(
-      page.getByText("Unreadable recovery draft", { exact: true }).and(page.locator(":not(textarea)")),
+      page
+        .getByText("Unreadable recovery draft", { exact: true })
+        .and(page.locator(":not([data-villages-scene-composer], [data-villages-scene-composer] *)")),
     ).toHaveCount(0);
     await expect.poll(() => hideReads).toBe(false);
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
-    assert.equal(turns.at(-1).retryOfAttemptId, "failed-attempt");
+    assert.equal(turns.at(-1).retryOfAttemptId, undefined);
 
     for (const lost of [true, "late", "operation", "delayed"]) {
       loseSuccessResponse = lost;
@@ -578,10 +618,7 @@ await withBrowser(browser, async () => {
         await expect(chip).toBeVisible();
         await expect(page.getByRole("button", { name: "Check saved reply", exact: true })).toHaveCount(0);
         const panel = await openSceneErrors(page);
-        await expect(panel).toContainText("Reply connection interrupted");
-        await expect(panel).toContainText(
-          "The game could not confirm this world change from what the residents saw or heard.",
-        );
+        await expect(panel.getByRole("group", { name: "Reply connection interrupted", exact: true })).toBeVisible();
         const canvas = page.locator(`.${tag}-chat`);
         const screen = page.locator(`.${tag}-room-screen`);
         const canvasBox = await canvas.boundingBox();
@@ -593,122 +630,33 @@ await withBrowser(browser, async () => {
           "dialogue dock stays inside the visible Scene",
         );
         await page.screenshot({ path: `.build-tmp/scene-status/recovery-${mobile ? "mobile" : "desktop"}.png` });
-        await expect(page.getByRole("button", { name: "Check saved reply", exact: true })).toHaveCount(0, {
-          timeout: 12000,
-        });
-        await closeSceneErrors(page);
-        const next = page.getByRole("button", { name: "Next paragraph", exact: true });
-        if (await next.isEnabled()) await next.click();
+        await expect(chip).toHaveCount(0, { timeout: 12_000 });
+        await page.keyboard.press("Escape");
       }
+      // The composer can be idle before read-only recovery joins the saved reply.
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              Object.keys(sessionStorage).some((key) => key.startsWith("villages:scene:") && key.endsWith(":send")),
+            ),
+          { message: "Recover the dropped reply (" + lost + ")", timeout: 12_000 },
+        )
+        .toBe(false);
+      const next = page.getByRole("button", { name: "Next paragraph", exact: true });
+      while ((await next.count()) > 0 && (await next.isEnabled())) await next.click();
       await expect(composer).toBeEnabled();
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
       await expect(page.locator("." + tag + "-room-error")).toHaveCount(0);
-      assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       assert.equal(turns.length, beforeLost + 1, "recovery never resends a completed turn");
+      assert.notEqual(
+        turns.at(-1).submissionId,
+        turns.at(-2).submissionId,
+        "a fresh Send after recovery has a fresh identity (" + (mobile ? "phone" : "desktop") + ", " + lost + ")",
+      );
+      assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       loseOperationRead = false;
     }
-
-    // An unavailable request is informational, editable, and absent from the story.
-    const savedStory = structuredClone({
-      lines: session.lines,
-      submissions: session.submissions,
-      revision: session.sceneRevision,
-    });
-    const info = page.getByRole("button", { name: "Scene information", exact: true });
-    const infoPanel = page.getByRole("region", { name: "Information", exact: true });
-    const occupancyMessage = "The requested change in Zone occupancy could not be completed.";
-    failure = "sound";
-    await composer.fill("Saved request that resolves as unavailable");
-    await send.click();
-    await expectSceneError(page, "Message failed");
-    occupancyUnavailable = true;
-    const retryPanel = await openSceneErrors(page);
-    await retryPanel.getByRole("button", { name: "Retry original message", exact: true }).click();
-    await expect(info).toBeVisible();
-    await expect(composer).toHaveValue("Saved request that resolves as unavailable");
-    await expect(composer).toBeEnabled();
-    await composer.fill("Edit after saved retry");
-    await expect(info).toHaveCount(0);
-    for (const lost of [false, true]) {
-      loseUnavailableResponse = lost;
-      const beforeBlocked = turns.length;
-      await composer.fill("Everyone, come here now. *folds the cloth*");
-      await send.click();
-      await expect(info).toBeVisible();
-      await expect(composer).toBeEnabled();
-      await expect(composer).toHaveValue("Everyone, come here now. *folds the cloth*");
-      assert.equal(turns.length, beforeBlocked + 1, "lost informational responses never resend");
-      await info.click();
-      await expect(infoPanel).toContainText(occupancyMessage);
-      await expect(infoPanel.locator("details")).toHaveCount(0);
-      await expect(infoPanel.getByRole("button", { name: /retry/i })).toHaveCount(0);
-      const icon = info.locator("span").first();
-      await expect(icon).toHaveText("i");
-      assert.deepEqual(
-        await icon.evaluate((node) => [getComputedStyle(node).backgroundColor, getComputedStyle(node).color]),
-        ["rgb(117, 183, 245)", "rgb(16, 42, 67)"],
-      );
-      await page.screenshot({
-        path: `.build-tmp/scene-status/information-${lost ? "lost-" : ""}${mobile ? "mobile" : "desktop"}.png`,
-      });
-      await infoPanel.getByRole("button", { name: "Close Information", exact: true }).click();
-      await composer.fill("Edited request");
-      await expect(info).toHaveCount(0);
-    }
-    assert.deepEqual(
-      { lines: session.lines, submissions: session.submissions, revision: session.sceneRevision },
-      savedStory,
-    );
-    await composer.fill("Reload unavailable draft");
-    await send.click();
-    await expect(info).toBeVisible();
-    await load();
-    await expect(info).toBeVisible();
-    await expect(composer).toHaveValue("Reload unavailable draft");
-    await composer.fill("Newer draft before blocked response");
-    delayUnavailableResponse = true;
-    const beforeDelayed = turns.length;
-    const delayedResponse = page.waitForResponse((response) => response.url().endsWith("/rooms/turn"));
-    await send.click();
-    await expect.poll(() => turns.length).toBe(beforeDelayed + 1);
-    await composer.fill("Newer edit while processing");
-    await delayedResponse;
-    await expect(send).toBeEnabled();
-    await expect(composer).toBeEnabled();
-    await expect(composer).toHaveValue("Newer edit while processing");
-    await expect(info).toHaveCount(0);
-    delayUnavailableResponse = false;
-    for (const [outcome, notice] of [
-      ["halt-time", "HALT: This turn would skip or change Village time."],
-      ["halt-appointment", "HALT: That appointment's time has passed in the Village."],
-      ["halt-state", "HALT: This turn requires an activity or condition Villages cannot support."],
-      ["halt-world", "HALT: This change conflicts with the current Village."],
-    ]) {
-      heldOutcome = outcome;
-      await page.getByRole("button", { name: /Mode: .*Choose mode/ }).click();
-      await page.getByRole("menuitemradio", { name: "Conclude", exact: true }).click();
-      loseUnavailableResponse = true;
-      const draft = '"Hello." *I sleep for two months*';
-      await composer.fill(draft);
-      await send.click();
-      await expect(info).toBeVisible();
-      await expect(composer).toHaveValue(draft);
-      await info.click();
-      await expect(infoPanel).toContainText(notice);
-      await infoPanel.getByRole("button", { name: "Close Information", exact: true }).click();
-      await load();
-      await expect(composer).toHaveValue(draft);
-      await expect(info).toBeVisible();
-      await composer.fill("I sit down beside the bike.");
-      await expect(info).toHaveCount(0);
-      assert.deepEqual(
-        { lines: session.lines, submissions: session.submissions, revision: session.sceneRevision },
-        savedStory,
-      );
-    }
-    await page.getByRole("button", { name: /Mode: .*Choose mode/ }).click();
-    await page.getByRole("menuitemradio", { name: "Say / Do", exact: true }).click();
-    occupancyUnavailable = false;
 
     // Reach General settings with no active Scene, then verify persistence.
     active = false;
@@ -728,44 +676,39 @@ await withBrowser(browser, async () => {
     await composer.fill("Enabled Enter");
     const beforeEnter = turns.length;
     await composer.press("Shift+Enter");
-    await expect(composer).toHaveValue("Enabled Enter\n");
+    await expect(composer).toHaveText("Enabled Enter\n");
     assert.equal(turns.length, beforeEnter);
     await composer.evaluate((input) =>
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })),
     );
     assert.equal(turns.length, beforeEnter, "IME composition does not send");
     await composer.press("Enter");
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.length, beforeEnter + 1);
-    session.semanticVersion = 2;
-    semanticRecovery = {
+    savedChangeRecovery = {
       submissionId: "semantic-failure",
-      domain: "memories",
-      status: "failed",
-      canContinue: true,
+      status: "held",
       at: now,
-      reason: "System update metadata is missing.",
+      reason: "The saved reply needs review.",
     };
     await load();
     await expect(composer).toBeVisible();
     await composer.fill("Keep this draft during recovery");
-    await expect(send).toBeDisabled();
     const recoveryPanel = await openSceneErrors(page);
-    await expect(recoveryPanel.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
-    await page.screenshot({ path: `.build-tmp/scene-status/semantic-continue-${mobile ? "mobile" : "desktop"}.png` });
-    await recoveryPanel.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(recoveryPanel.getByRole("button", { name: "Replay", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: `.build-tmp/scene-status/held-reply-${mobile ? "mobile" : "desktop"}.png` });
     await closeSceneErrors(page);
     await expect(send).toBeEnabled();
-    await expect(composer).toHaveValue("Keep this draft during recovery");
-    assert.equal(continuations, 1, "Continue is an explicit local request, never an automatic model retry");
+    await expect(composer).toHaveText("Keep this draft during recovery");
+    assert.equal(replays, 0, "Viewing a held reply does not replay it");
+    savedChangeRecovery = null;
     session.operation = null;
-    session.liveSceneVersion = 1;
     session.currentTime = "Monday, 2 November · 09:57";
     await load();
     await expect(page.locator(`.${tag}-room-time`)).toHaveText(session.currentTime);
     const liveNext = page.getByRole("button", { name: "Next paragraph", exact: true });
-    while (await liveNext.isEnabled()) await liveNext.click();
+    while ((await liveNext.count()) > 0 && (await liveNext.isEnabled())) await liveNext.click();
     await page.screenshot({ path: `.build-tmp/scene-status/live-initial-${mobile ? "mobile" : "desktop"}.png` });
     await composer.fill("Mara, dinner tomorrow sounds good.");
     const beforeLiveSend = turns.length;
@@ -773,8 +716,8 @@ await withBrowser(browser, async () => {
     liveStale = true;
     await send.click();
     await expect(page.locator(`.${tag}-room-time`)).toHaveText("Monday, 2 November · 11:57");
-    while (await liveNext.isEnabled()) await liveNext.click();
-    await expect(composer).toHaveValue("Mara, dinner tomorrow sounds good.");
+    while ((await liveNext.count()) > 0 && (await liveNext.isEnabled())) await liveNext.click();
+    await expect(composer).toHaveText("Mara, dinner tomorrow sounds good.");
     await expect(send).toBeEnabled();
     await expect(page.locator(`.${tag}-room-time`)).toHaveText("Monday, 2 November · 11:57");
     assert.equal(turns.length, beforeLiveSend + 1, "an audience change never automatically resends");
@@ -782,8 +725,64 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: `.build-tmp/scene-status/live-stale-${mobile ? "mobile" : "desktop"}.png` });
     await composer.fill("Hello Eli.");
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     assert.equal(turns.at(-1).expectedSceneRevision, session.sceneRevision - 1);
+    const beforePreflight = turns.length;
+    const preflight = Promise.withResolvers();
+    await page.route(
+      "**/rooms/send-recovery/operation",
+      async (route) => {
+        await preflight.promise;
+        await route.fallback().catch(() => {});
+      },
+      { times: 1 },
+    );
+    await composer.fill("Draft with a stalled status read");
+    await send.click();
+    await expect(composer).toBeHidden();
+    await expect(send).toBeEnabled({ timeout: 12_000 });
+    await expect(composer).toBeEditable();
+    assert.equal(turns.length, beforePreflight, "a timed-out preflight never posts a turn");
+    await expect(composer).toHaveText("Draft with a stalled status read");
+    preflight.resolve();
+    for (const edit of [false, true]) {
+      const original = "Unadmitted draft " + edit;
+      const beforeDrop = turns.length;
+      dropTurn = true;
+      await composer.fill(original);
+      const staleStatus = Promise.withResolvers();
+      if (!edit)
+        await page.route(
+          "**/rooms/send-recovery/operations/*",
+          async (route) => {
+            await staleStatus.promise;
+            await route.fallback().catch(() => {});
+          },
+          { times: 1 },
+        );
+      await send.click();
+      await expect.poll(() => turns.length).toBe(beforeDrop + 1);
+      const dropped = turns.at(-1).submissionId;
+      if (!edit) staleStatus.resolve();
+      await expect(composer).toBeEditable({ timeout: 12_000 });
+      if (edit) {
+        await expect(composer).toHaveText(original);
+        await composer.press("End");
+        await composer.pressSequentially(" with edits");
+        await expect(composer).toHaveText(original + " with edits");
+        await load();
+      }
+      const message = edit ? original + " with edits" : original;
+      await expect(composer).toHaveText(message);
+      await expect(send).toBeEnabled({ timeout: 12_000 });
+      await expect(page.getByRole("button", { name: "Resend", exact: true })).toHaveCount(0);
+      await send.click();
+      await expect.poll(() => turns.length).toBe(beforeDrop + 2);
+      assert.equal(turns.at(-1).submissionId, dropped, "a delayed original can only claim the same submission");
+      assert.equal(turns.at(-1).message, message);
+      await expect(composer).toHaveText("");
+      assert.equal(session.submissions.filter((item) => item.id === dropped).length, 1);
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }

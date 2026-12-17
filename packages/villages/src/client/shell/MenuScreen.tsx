@@ -1,35 +1,28 @@
+import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { useConfirmation } from "../shared/confirmation.js";
 import { useCallback, useState } from "react";
 import { renderProgressDebugPage } from "../features/background/ProgressDebugPage.js";
 import { ReturnCatchupDebug } from "../features/background/ReturnCatchupDebug.js";
-import { renderProjectsPage } from "../features/projects/ProjectsPage.js";
 import { RepairPage } from "../features/repair/RepairPage.js";
 import { renderGeneralSettingsPage } from "../features/settings/GeneralSettingsPage.js";
 import type { LocalDraftStatus, ReportLocalDraftStatus } from "../features/settings/local-draft-status.js";
 import { VillagesRuntimeDebug } from "../features/settings/RuntimeDebug.js";
 import { VillageTimeControl } from "../features/settings/TimeControl.js";
 import { renderVillageSettingsPage } from "../features/settings/VillageSettingsPage.js";
-import { renderVenueRequestsPage } from "../features/venues/VenueRequestsPage.js";
 import { ELEMENT_TAG } from "../shared/constants.js";
 import type { MenuPage } from "../shared/types.js";
-import { WorkspaceShell, type WorkspaceDestination } from "../shared/WorkspaceShell.js";
+import { WorkspaceShell } from "../shared/WorkspaceShell.js";
+import { StorybookHeading } from "../shared/StorybookHeading.js";
 import type { MenuScreenController } from "./menu-contracts.js";
 import { MENU_PAGE_TITLES } from "./navigation.js";
 
-export function MenuScreen({ controller }: { controller: MenuScreenController }) {
+export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenController; onExitMenu(): void }) {
   const confirmVillages = useConfirmation(controller.menuPage);
   const {
-    backgroundPanel,
     connections,
     busy,
     debugDiscardEnabled,
-    decideVenueRequest,
-    generateRequestDescription,
-    completeResidenceMove,
-    decideResidenceMove,
     error,
-    projectsController,
-    goHome: rawGoHome,
     loreTokenBudgetDraft,
     lorebookDraft,
     lorebooks,
@@ -37,45 +30,31 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
     menuPage,
     menuSection,
     mobile,
-    nameOfCharacter,
     openMenu: rawOpenMenu,
-    openPlace: rawOpenPlace,
-    housingVenueId,
-    setHousingVenueId,
-    personalizeHomes,
     preparationProblem,
     progressDebug,
-    requestEdits,
     resetArmed,
     retryPreparation,
     room,
-    saveScenerySettings,
+    scenerySettings,
     spriteVisualSettings,
     saveSendOnEnter,
+    saveSpontaneousEvents,
     saveSettings,
     saveBackgroundPace,
     sceneryStyle,
     sceneryStyleProfileId,
     screen,
-    setFocusedProjectId,
     setLoreTokenBudgetDraft,
     setLorebookDraft,
-    setPersonalizeHomes,
-    setPlacingProjectId,
     loadProgressDebug,
-    setRequestEdits,
     setResetArmed,
     setSceneryStyle,
     setSceneryStyleProfileId,
-    setScreen,
-    setSiteProjectId,
     setSnapshot,
-    setVisualLoreDefault,
     settingsError,
-    siteProjectId,
     snapshot,
     startOver,
-    visualLoreDefault,
   } = controller;
   const [localDrafts, setLocalDrafts] = useState<Partial<Record<"world" | "map", NonNullable<LocalDraftStatus>>>>({});
   const reportLocalDraftStatus = useCallback<ReportLocalDraftStatus>((key, status) => {
@@ -93,37 +72,6 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
   const canLeave = async () =>
     !navigationBusy &&
     (!pendingDrafts.some((entry) => entry.dirty) || (await confirmVillages("Leave with unsaved changes?")));
-  const goHome: typeof rawGoHome = async () => {
-    if (await canLeave()) rawGoHome();
-  };
-  const openMenu: typeof rawOpenMenu = async (page) => {
-    if (await canLeave()) rawOpenMenu(page);
-  };
-  const openPlace: typeof rawOpenPlace = async (place) => {
-    if (await canLeave()) rawOpenPlace(place);
-  };
-
-  if (screen === "menu" && menuPage === "projects" && snapshot) {
-    return (
-      <div className={ELEMENT_TAG + "-root " + ELEMENT_TAG + "-project-root"} data-page="projects" data-mobile={mobile}>
-        {renderProjectsPage({
-          debugDiscardEnabled,
-          projectsController,
-          openMenu,
-          openVenue: openPlace,
-          goHome,
-          mobile,
-          room,
-          setFocusedProjectId,
-          setPlacingProjectId,
-          setScreen,
-          setSiteProjectId,
-          siteProjectId,
-          snapshot,
-        })}
-      </div>
-    );
-  }
 
   if (screen === "menu" && menuPage === "repair") {
     return (
@@ -132,28 +80,32 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
         preparation={snapshot?.foundingPreparation}
         preparationProblem={preparationProblem}
         onRetryPreparation={retryPreparation}
-        onBack={() => rawOpenMenu("index")}
-        onScene={room && room.status !== "closed" ? () => setScreen("room") : undefined}
+        jobs={snapshot?.backgroundWork}
+        onRetryWork={controller.retryWork}
+        artwork={{
+          drawPlaceImage: controller.drawPlaceImage,
+          keepPlaceImage: controller.keepPlaceImage,
+          dropPlaceImage: controller.dropPlaceImage,
+          placeBusyId: controller.placeBusyId,
+          problem:
+            controller.placeProblem?.id === controller.repairController.selected?.artwork?.locationId
+              ? controller.placeProblem?.text
+              : undefined,
+        }}
+        onCharacterTools={(id) => controller.openPerson({ actorId: id, section: "tools", returnTo: "menu" })}
+        onBack={onExitMenu}
+        inScene={!!room && room.status !== "closed"}
       />
     );
   }
 
   if (screen === "menu") {
-    const navigate = (destination: WorkspaceDestination) => {
-      if (destination === "map") goHome();
-      else if (destination === "places") {
-        const first = snapshot?.settings.venues[0];
-        if (first) openPlace(first);
-        else goHome();
-      } else openMenu(destination === "people" ? "villagers" : destination === "projects" ? "projects" : "index");
-    };
     const selected = menuPage === "index" ? "general" : menuPage;
     const sections: { page: MenuPage; label: string }[] = [
       { page: "general", label: "General Preferences" },
       { page: "village", label: "World Configuration" },
       { page: "visual", label: "Visual Settings" },
       { page: "advanced", label: "Advanced" },
-      { page: "venueRequests", label: "Venue Requests" },
       { page: "repair", label: "REPAIR" },
       { page: "progress", label: "Debug" },
     ];
@@ -165,8 +117,8 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
     };
     const sidebar = (
       <>
-        <h2>More</h2>
-        <nav className={ELEMENT_TAG + "-workspace-sections"} aria-label="More sections">
+        <StorybookHeading as="h2">Settings</StorybookHeading>
+        <nav className={ELEMENT_TAG + "-workspace-sections"} aria-label="Settings sections">
           {sections.map(({ page, label }) => (
             <button
               key={page}
@@ -180,7 +132,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
           ))}
         </nav>
         <label className={ELEMENT_TAG + "-workspace-section-picker"}>
-          Section
+          <span className={ELEMENT_TAG + "-sr-only"}>Section</span>
           <select
             value={selected}
             disabled={navigationBusy}
@@ -201,7 +153,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
       </>
     );
     return (
-      <WorkspaceShell active="more" onNavigate={navigate} sidebar={sidebar} disabled={navigationBusy}>
+      <WorkspaceShell sidebar={sidebar} beforeLeave={canLeave} disabled={navigationBusy}>
         <div
           className={`${ELEMENT_TAG}-root ${ELEMENT_TAG}-sectioned-menu`}
           data-section={menuSection}
@@ -212,23 +164,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
             <div>
               <h1 className={`${ELEMENT_TAG}-title`}>{MENU_PAGE_TITLES[menuPage]}</h1>
             </div>
-            {room && room.status !== "closed" ? (
-              <button
-                type="button"
-                className={`${ELEMENT_TAG}-button`}
-                disabled={navigationBusy}
-                onClick={async () => {
-                  if (await canLeave()) setScreen("room");
-                }}
-              >
-                Back to Scene
-              </button>
-            ) : null}
-            {error ? (
-              <p className={`${ELEMENT_TAG}-error`} role="alert">
-                {error}
-              </p>
-            ) : null}
+            {error ? <ErrorNotice action="open" message={error} className={`${ELEMENT_TAG}-error`} /> : null}
           </header>
 
           {!snapshot && !["index", "general", "advanced"].includes(menuPage) ? (
@@ -245,6 +181,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
               busy: busy || navigationBusy,
               resetArmed,
               saveSendOnEnter,
+              saveSpontaneousEvents,
               saveBackgroundPace,
               setResetArmed,
               settingsError,
@@ -262,21 +199,17 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
               lorebooks,
               lorebooksError,
               mobile,
-              personalizeHomes,
-              saveScenerySettings,
+              scenerySettings,
               spriteVisualSettings,
               saveSettings,
               sceneryStyle,
               sceneryStyleProfileId,
               setLoreTokenBudgetDraft,
               setLorebookDraft,
-              setPersonalizeHomes,
               setSceneryStyle,
               setSceneryStyleProfileId,
-              setVisualLoreDefault,
               settingsError,
               snapshot,
-              visualLoreDefault,
             })
           ) : (
             // The four panels that used to be stacked beside the map. They are
@@ -284,36 +217,16 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
             // reads the village afresh, so a panel is never stale by the time it
             // is opened.
             <div className={`${ELEMENT_TAG}-menu-body ${ELEMENT_TAG}-menu-content`} role="main">
-              {menuSection === "debug" ? backgroundPanel : null}
               {menuSection === "debug" ? <VillagesRuntimeDebug /> : null}
               {menuSection === "debug" ? <VillageTimeControl snapshot={snapshot} onAdvanced={setSnapshot} /> : null}
               {menuSection === "debug" ? <ReturnCatchupDebug snapshot={snapshot} /> : null}
-              {menuPage === "venueRequests" && snapshot
-                ? renderVenueRequestsPage({
-                    housingVenueId,
-                    setHousingVenueId,
-                    openPlace,
-                    busy: busy,
-                    decideVenueRequest,
-                    generateRequestDescription,
-                    completeResidenceMove,
-                    decideResidenceMove,
-                    nameOfCharacter,
-                    requestEdits,
-                    setRequestEdits,
-                    settingsError,
-                    snapshot,
-                  })
-                : null}
 
               {menuPage === "progress" && debugDiscardEnabled
                 ? renderProgressDebugPage({ error, progressDebug, loadProgressDebug })
                 : null}
 
               {settingsError ? (
-                <p className={`${ELEMENT_TAG}-error`} role="alert">
-                  {settingsError}
-                </p>
+                <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
               ) : null}
             </div>
           )}

@@ -1,3 +1,4 @@
+import { captureZoneObservation } from "../packages/villages/src/server/domain/rules/zone-observation.js";
 import { applyAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
@@ -11,14 +12,18 @@ import {
   coerceVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { readVillageState, mutateVillageState } from "../packages/villages/src/server/features/world/village-store.js";
-import { defaultRelationshipState } from "../packages/villages/src/server/domain/rules/relationship-rules.js";
+import { mutateDocument } from "../packages/villages/src/server/adapters/storage/document-store.js";
+import {
+  initializeRoomContinuity,
+  retainNativeFact,
+} from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import {
   canOccupyZone,
   canInviteToZone,
   zoneControllerIds,
   resolveVenueZone,
-  privateTarget,
   zoneClosed,
 } from "../packages/villages/src/server/domain/rules/venue-zones.js";
 
@@ -42,12 +47,11 @@ import { villageSettings } from "../packages/villages/src/server/domain/rules/wo
 import { generateFirstZoneImage } from "../packages/villages/src/server/features/media/location-image.js";
 import type { VillageVenue, VillageState } from "../packages/villages/src/server/domain/models/world.js";
 const stamp = new Date().toISOString();
-function venue(id: string, classes: NonNullable<VillageVenue["classes"]>): VillageVenue {
+function venue(id: string, classes: string[]): VillageVenue {
   return venueFixture({
     id,
     name: id,
     form: "A bank built inside a tent",
-    classes,
     description: "Canvas and a bank sign",
     presentation: { image: null, x: 0.2, y: 0.3 },
     category: "",
@@ -59,8 +63,13 @@ function venue(id: string, classes: NonNullable<VillageVenue["classes"]>): Villa
   });
 }
 const state = defaultVillageState();
+state.seed = "private-spaces";
+state.setupAt = stamp;
+state.foundedAt = stamp;
 state.villagers = ["a", "b"].map((id) => ({
+  letterFontId: "caveat",
   characterId: id,
+  incarnation: "resident-" + id,
   addedAt: stamp,
   cardSnapshot: {
     id,
@@ -80,11 +89,16 @@ state.villagers = ["a", "b"].map((id) => ({
     tags: [],
   },
 })) as VillageState["villagers"];
+state.startingHistory.reviewed = Object.fromEntries(
+  state.villagers.map(({ characterId, incarnation }) => [characterId, incarnation]),
+);
 const home = venue("home", ["residence"]);
 home.residentIds = ["a"];
+
 home.occupancy.residentCharacterId = "a";
 const own = venue("own", ["residence"]);
 own.occupancy.playerHome = true;
+
 own.privateSpaces = [
   {
     ...defaultVenueSpace("residence", "My journal and hammock"),
@@ -98,6 +112,7 @@ work.workerIds = ["a", "b"];
 work.access = undefined;
 const combined = venue("combined", ["residence", "workplace"]);
 combined.residentIds = ["b"];
+
 const park = venue("park", ["community"]);
 park.zones!.push({
   ...defaultVenueSpace("community", "A greenhouse"),
@@ -114,17 +129,26 @@ const personal = (ownerId: string) => ({
   id: "private:" + ownerId,
   name: "Bedroom",
   purpose: "Rest",
-  kind: "private-residence" as const,
+  kind: "personal" as const,
   ownerId,
   connectedTo: ["exterior"],
   preparation: { status: "pending" as const },
 });
 const staffRoom = () => ({
   ...defaultVenueSpace("workplace", "An existing staff room"),
-  id: "staff",
+  id: "restricted",
   name: "Staff room",
   purpose: "Work",
-  kind: "staff" as const,
+  kind: "restricted" as const,
+  access: {
+    mode: "permission-required" as const,
+    managerIds: null,
+    memberIds: [],
+    memberRoles: ["workers" as const],
+    inviterIds: [],
+    visitorHours: "always" as const,
+    accompanied: false,
+  },
   connectedTo: ["exterior"],
   preparation: { status: "pending" as const },
 });
@@ -136,35 +160,39 @@ combined.zones!.push(personal("b"), staffRoom());
 state.venues = [home, own, work, combined, park, venue("other", ["other"])].map(venueFixture);
 state.venues[2].access!.managerIds = ["a", "b"];
 state.venues[3].access!.managerIds = ["b"];
-const migrated = coerceVillageState(state);
+const authored = coerceVillageState(state);
 assert.deepEqual(
-  coerceVillageState(structuredClone(migrated)).venues,
-  migrated.venues,
+  coerceVillageState(structuredClone(authored)).venues,
+  authored.venues,
   "Fresh layouts round-trip without repair",
 );
-assert.equal(resolveVenueZone(migrated.venues[1]!, "private:player")!.description, "My journal and hammock");
-assert.equal(resolveVenueZone(migrated.venues[1]!, "private:player")!.image!.id, "art");
-assert.equal(migrated.venues[2]!.zones!.filter((z) => z.kind === "staff").length, 1);
-assert.equal(migrated.venues[3]!.zones!.filter((z) => z.kind === "private-residence").length, 1);
-assert.equal(migrated.venues[3]!.zones!.filter((z) => z.kind === "staff").length, 1);
+for (const place of authored.venues)
+  for (const room of place.zones!)
+    if (!room.preparation && room.description) {
+      initializeRoomContinuity(authored, place.id, room.id, room.description, "authored", stamp);
+      if (room.seen) room.observed = captureZoneObservation(place, room, room.description);
+    }
+assert.equal(resolveVenueZone(authored.venues[1]!, "private:player")!.description, "My journal and hammock");
+assert.equal(resolveVenueZone(authored.venues[1]!, "private:player")!.image!.id, "art");
+assert.equal(authored.venues[2]!.zones!.filter((z) => z.kind === "restricted").length, 1);
+assert.equal(authored.venues[3]!.zones!.filter((z) => z.kind === "personal").length, 1);
+assert.equal(authored.venues[3]!.zones!.filter((z) => z.kind === "restricted").length, 1);
 assert.equal(
-  migrated.venues[5]!.zones!.filter((z) => ["staff", "restricted", "private-residence"].includes(z.kind)).length,
+  authored.venues[5]!.zones!.filter((z) => ["restricted", "restricted", "personal"].includes(z.kind)).length,
   0,
 );
-const staff = resolveVenueZone(migrated.venues[2]!, "staff")!;
-assert.equal(zoneClosed(migrated, migrated.venues[2]!, staff), true);
-assert.deepEqual(zoneControllerIds(migrated.venues[2]!, staff), ["a", "b"]);
-assert.equal(canOccupyZone(migrated.venues[2]!, staff, "a"), true);
-assert.equal(canOccupyZone(migrated.venues[2]!, staff, "player"), false);
-assert.equal(canInviteToZone(migrated.venues[2]!, staff, "b"), true);
-migrated.venues[2]!.workerIds = [];
-migrated.venues[2]!.access!.managerIds = [];
-assert.equal(canInviteToZone(migrated.venues[2]!, staff, "b"), false);
-assert.deepEqual(zoneControllerIds(migrated.venues[2]!, staff), []);
-migrated.venues[2]!.workerIds = ["a", "b"];
-migrated.venues[2]!.access!.managerIds = ["a", "b"];
-assert.equal(privateTarget(migrated.venues[0]!, undefined, "private:a", "a"), "private:a");
-assert.throws(() => privateTarget(migrated.venues[2]!, "staff", "private:a"), /Conflicting/);
+const staff = resolveVenueZone(authored.venues[2]!, "restricted")!;
+assert.equal(zoneClosed(staff), true);
+assert.deepEqual(zoneControllerIds(authored.venues[2]!, staff), ["a", "b"]);
+assert.equal(canOccupyZone(authored.venues[2]!, staff, "a"), true);
+assert.equal(canOccupyZone(authored.venues[2]!, staff, "player"), false);
+assert.equal(canInviteToZone(authored.venues[2]!, staff, "b"), true);
+authored.venues[2]!.workerIds = [];
+authored.venues[2]!.access!.managerIds = [];
+assert.equal(canInviteToZone(authored.venues[2]!, staff, "b"), false);
+assert.deepEqual(zoneControllerIds(authored.venues[2]!, staff), []);
+authored.venues[2]!.workerIds = ["a", "b"];
+authored.venues[2]!.access!.managerIds = ["a", "b"];
 assert.throws(() => readSceneryStyle("x".repeat(601)), /600/);
 const prompt = sceneryPrompt(
   ["Area " + "D".repeat(1000)],
@@ -196,10 +224,10 @@ assert.equal(
   sceneryPrompt(["Entrance"], ["Short lore"], "Pixel art"),
   sceneryPrompt(["Entrance"], [], "Pixel art") + "\nShort lore",
 );
-migrated.venues[0]!.imageContext = { useAssignedVillagerContext: false, useVisualLore: false };
-assert.equal(sceneryCharacterContext(migrated, migrated.venues[0]!), "");
-assert.match(sceneryCharacterContext(migrated, migrated.venues[0]!, "a"), /Careful/);
-let fail = false,
+authored.venues[0]!.imageContext = { useAssignedVillagerContext: false, useVisualLore: false };
+assert.equal(sceneryCharacterContext(authored, authored.venues[0]!), "");
+assert.match(sceneryCharacterContext(authored, authored.venues[0]!, "a"), /Careful/);
+let fail = true,
   calls = 0,
   lastInput: any;
 const inputs: any[] = [];
@@ -216,12 +244,6 @@ const restore = configureVillagesRuntime({
   persistence: {
     documents: villageFixtureDocuments({
       async getById(_p: string, id: string) {
-        if (id.startsWith("villages-relationships-") && !records.has(id)) {
-          const world = records.get("villages-village").data;
-          const social = defaultRelationshipState(world.seed);
-          social.reviewedActorIds = world.villagers.map((person: any) => person.characterId);
-          records.set(id, { id, kind: "relationships", data: social, revision: 1 });
-        }
         return records.get(id) ?? null;
       },
       async list(_p: string, kind: string) {
@@ -254,19 +276,16 @@ const restore = configureVillagesRuntime({
         },
         async chatComplete(messages: any[]) {
           calls++;
-          if (fail) throw Error("Offline");
           lastInput = JSON.parse(messages[1].content);
           inputs.push(lastInput);
+          if (fail && lastInput.rooms[0].id === "restricted:greenhouse") throw Error("Offline");
           return {
             content: JSON.stringify({
               rooms: lastInput.rooms.map((r: any) => ({
                 venueId: r.venueId,
                 id: r.id,
-                name: r.id === "staff" ? "Bank vault" : r.name,
+                name: r.id === "restricted" ? "Bank vault" : r.name,
                 description: "Secret shell collection in a canvas corner",
-                condition: "Dry",
-                items: ["Shells"],
-                facts: ["Canvas wall"],
               })),
             }),
           };
@@ -277,29 +296,42 @@ const restore = configureVillagesRuntime({
 } as any);
 async function main() {
   try {
-    await mutateVillageState((current) => Object.assign(current, migrated));
+    await mutateVillageState((current) => Object.assign(current, authored));
     const before = await readVillageState({ memories: true });
-    const key = sceneryImageKey(before, before.venues[1]!);
+    const key = sceneryImageKey(before, before.venues[1]!, before.setupAt);
     await mutateVillageState((current) => {
       current.sceneryArtStyle = "Pixel art";
     });
-    await assert.rejects(
-      () => setVillageVenueImage("own", null, undefined, "", false, undefined, key),
-      /scenery changed/,
+    await assert.rejects(() => setVillageVenueImage("own", "exterior", null, false, key), /scenery changed/);
+    assert.equal(
+      resolveVenueZone((await readVillageState({ memories: true })).venues[1]!, "private:player").image.id,
+      "art",
     );
-    assert.equal((await readVillageState({ memories: true })).venues[1]!.privateSpaces![0]!.image!.id, "art");
-    await Promise.all([preparePrivateSpaces(), preparePrivateSpaces()]);
+    await Promise.all([
+      assert.rejects(preparePrivateSpaces(), /Offline/),
+      assert.rejects(preparePrivateSpaces(), /Offline/),
+    ]);
     assert.equal(calls, 5, "concurrent preparation coalesces; one request per private space");
+    assert.equal(
+      resolveVenueZone((await readVillageState({ memories: true })).venues[4]!, "restricted:greenhouse").preparation
+        ?.status,
+      "failed",
+    );
+    await preparePrivateSpaces();
+    assert.equal(calls, 5, "failed text never automatically retries");
+    fail = false;
+    await retryPrivateSpaces();
+    assert.equal(calls, 6, "deliberate retry prepares only the failed Room");
     assert.ok(inputs.every((input) => input.rooms.length === 1));
     let saved = await readVillageState({ memories: true });
     assert.ok(saved.venues.every((v) => v.zones!.every((z) => !z.preparation || z.preparation.status === "ready")));
     assert.equal(
-      resolveVenueZone(saved.venues[2]!, "staff")!.name,
+      resolveVenueZone(saved.venues[2]!, "restricted")!.name,
       "Staff room",
       "Preparation preserves the authored Zone name",
     );
     assert.equal(
-      resolveVenueZone(saved.venues[0], "private:a").description,
+      observableRoomDescription(saved, "home", "private:a", new Date().toISOString()),
       "Secret shell collection in a canvas corner",
     );
     assert.ok(
@@ -309,11 +341,11 @@ async function main() {
         .characters.some((c: any) => c.personality.includes("Careful")),
     );
     const view = villageSettings(saved, { name: "Player", description: "", personaId: "" } as any);
-    const hidden = view.venues.find((v) => v.id === "bank")!.zones!.find((z) => z.id === "staff")!;
-    assert.equal(hidden.description, "Secret shell collection in a canvas corner");
-    assert.equal(hidden.state.recent, null);
+    const hidden = view.venues.find((v) => v.id === "bank")!.zones!.find((z) => z.id === "restricted")!;
+    assert.equal(hidden.description, "");
+    assert.equal(hidden.observed, undefined);
     assert.equal(hidden.image, null);
-    assert.equal(hidden.preparation!.status, "ready");
+    assert.deepEqual(hidden.preparation, { status: "ready", error: undefined });
     await mutateVillageState((current) => {
       const place = current.venues[4]!;
       applyAccessCommand(
@@ -340,26 +372,6 @@ async function main() {
     );
     const owner = view.venues.find((v) => v.id === "own")!.zones!.find((z) => z.id === "private:player")!;
     assert.equal(owner.description, "My journal and hammock");
-    fail = true;
-    await mutateVillageState((current) => {
-      resolveVenueZone(current.venues[4]!, "restricted:greenhouse")!.preparation = { status: "pending" };
-    });
-    await assert.rejects(() => preparePrivateSpaces(), /Offline/);
-    assert.equal(
-      resolveVenueZone((await readVillageState({ memories: true })).venues[4]!, "restricted:greenhouse")!.preparation!
-        .status,
-      "failed",
-    );
-    const oldCalls = calls;
-    await preparePrivateSpaces();
-    assert.equal(calls, oldCalls, "failed text never automatically retries");
-    fail = false;
-    await retryPrivateSpaces();
-    assert.equal(
-      resolveVenueZone((await readVillageState({ memories: true })).venues[4]!, "restricted:greenhouse")!.preparation!
-        .status,
-      "ready",
-    );
     const originalFetch = globalThis.fetch;
     let draws = 0;
     globalThis.fetch = async () => {
@@ -383,7 +395,7 @@ async function main() {
             action: "invite",
             operationId: "visit-vault",
             expectedRevision: place.access!.revision,
-            zoneId: "staff",
+            zoneId: "restricted",
             visitorId: "player",
             duration: "visit",
             accompanied: false,
@@ -396,15 +408,21 @@ async function main() {
       });
       const { enterVenue } = await import("../packages/villages/src/server/features/scenes/venue-session.js");
       const { activeVenueSession } = await import("../packages/villages/src/server/features/scenes/live-session.js");
-      const visit = await enterVenue("bank", undefined, "", undefined, "staff");
-      assert.equal(visit.privateSpaceId, "staff");
-      await Promise.all([generateFirstZoneImage("bank", "staff"), generateFirstZoneImage("bank", "staff")]);
+      const visit = await enterVenue("bank", "restricted");
+      assert.equal(visit.zoneId, "restricted");
+      assert.equal(visit.pendingAccessClaim, undefined);
+      assert.equal(
+        visit.continuity!.facts.venues.find((place) => place.id === "bank")!.access!.permissions[0].sceneId,
+        visit.id,
+      );
+      await Promise.all([generateFirstZoneImage("bank", "restricted"), generateFirstZoneImage("bank", "restricted")]);
       saved = await readVillageState({ memories: true });
-      assert.ok(resolveVenueZone(saved.venues[2]!, "staff")!.initialImageAttemptedAt);
+      assert.equal(saved.venues[2].access!.permissions[0].sceneId, visit.id);
+      assert.ok(resolveVenueZone(saved.venues[2]!, "restricted")!.initialImageAttemptedAt);
       for (let retry = 0; draws === 0 && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 10));
       assert.ok(draws > 0, "first invited entry reaches the image service");
       const attempted = draws;
-      await generateFirstZoneImage("bank", "staff");
+      await generateFirstZoneImage("bank", "restricted");
       assert.equal(draws, attempted, "failed first image is never retried");
       await mutateVillageState((current) => {
         current.venues[2].workerIds = [];
@@ -415,24 +433,25 @@ async function main() {
         "exterior",
         "live access follows current worker authority while preserving safe egress",
       );
-      await assertVenueImageAccess("bank", undefined, "", "staff");
+      await assertVenueImageAccess("bank", "restricted");
       assert.equal(
-        resolveVenueZone((await readVillageState({ memories: true })).venues[2], "staff").seen,
+        resolveVenueZone((await readVillageState({ memories: true })).venues[2], "restricted").seen,
         true,
         "previous discovery remains known",
       );
     } finally {
       globalThis.fetch = originalFetch;
     }
-    console.log(
-      "Villages private spaces and scenery: defaults, migration, disclosure, dynamic workers, approval, preparation and image deduplication passed.",
-    );
+    console.log("Private Rooms, access disclosure, scenery and image deduplication passed.");
   } finally {
     restore();
   }
 }
 async function privateInteriorLifecycle() {
   const village = defaultVillageState();
+  village.seed = "vacant-private-room";
+  village.setupAt = stamp;
+  village.foundedAt = stamp;
   const home = venue("bungalow", ["residence"]);
   home.layoutVersion = 1;
   home.zones = readBaseVenueLayout(
@@ -445,19 +464,35 @@ async function privateInteriorLifecycle() {
           id: "bedroom",
           name: "Bedroom",
           purpose: "Sleeping",
-          venueClass: "residence",
           roomSpecification: "A small room with a garden-facing window",
         },
       ],
     },
-    ["residence"],
     "",
     () => null,
   );
   Object.assign(home, venueFixture(home));
   village.venues = [home];
+  const room = { kind: "room" as const, placeId: home.id, zoneId: "bedroom" };
+  const appearance = (state = village) =>
+    observableRoomDescription(state, home.id, room.zoneId, new Date().toISOString());
+  const addDetail = (id: string, text: string) =>
+    retainNativeFact(
+      village,
+      {
+        id,
+        kind: "structure",
+        targetId: JSON.stringify([room.placeId, room.zoneId]),
+        revision: 1,
+        text,
+        witnesses: [],
+      },
+      new Date().toISOString(),
+      { room },
+    );
   let calls = 0;
   const preparation = createPrivateSpacePreparation({
+    mutateDocument,
     readVillageState: async () => structuredClone(village),
     mutateVillageState: async (update: any) => {
       update(village);
@@ -486,9 +521,10 @@ async function privateInteriorLifecycle() {
               venueId: "bungalow",
               id: "bedroom",
               name: "Bedroom",
-              description: input.existingInterior?.description
-                ? input.existingInterior.description + "\nThe garden-facing window is renewed."
-                : "A neutral bedroom with a garden-facing window and plain bed.",
+              dayNight: true,
+              ...(input.existingInterior
+                ? { edits: [{ text: "The garden-facing window is renewed." }] }
+                : { description: "A neutral bedroom with a garden-facing window and plain bed." }),
             },
           ],
         }),
@@ -501,35 +537,38 @@ async function privateInteriorLifecycle() {
   assert.equal(calls, 1, "reading ready interiors never regenerates them");
   const bedroom = resolveVenueZone(home, "bedroom")!;
   assert.equal(bedroom.preparation?.status, "ready");
+  assert.equal(bedroom.dayNight, true, "normal room preparation includes its daylight decision");
   assert.equal(bedroom.roomSpecification, "A small room with a garden-facing window");
   const player = { name: "Player", description: "", personaId: "" } as any;
   let view = villageSettings(village, player);
-  assert.equal(view.venues[0].zones!.find((zone) => zone.id === "bedroom")!.description, bedroom.description);
+  assert.equal(view.venues[0].zones!.find((zone) => zone.id === "bedroom")!.description, "");
   assert.equal(bedroom.seen, false, "viewing details does not record a gameplay visit");
   bedroom.image = { ref: "global-gallery:before", id: "before", url: "https://example.test/before.png" };
-  bedroom.description = "A personalized interior with a keepsake.";
+  addDetail("keepsake", "A personalized interior with a keepsake.");
   view = villageSettings(village, player);
   const shown = view.venues[0].zones!.find((zone) => zone.id === "bedroom")!;
-  assert.equal(
-    shown.description,
-    bedroom.description,
-    "private details use the same current projection as other Zones",
-  );
-  assert.equal(shown.image?.id, "before", "saved artwork is visible before a visit");
+  assert.equal(shown.description, "", "unvisited private details remain undisclosed");
+  assert.equal(shown.image, null, "unvisited artwork is not exposed through settings");
   assert.equal(bedroom.seen, false);
   const reloaded = coerceVillageState(structuredClone(village));
-  assert.equal(resolveVenueZone(reloaded.venues[0], "bedroom")!.description, bedroom.description);
-  assert.equal(sceneryImageKey(village, home, "bedroom"), sceneryImageKey(village, structuredClone(home), "bedroom"));
+  assert.equal(appearance(reloaded), appearance());
+  assert.equal(
+    sceneryImageKey(village, home, village.setupAt, "bedroom"),
+    sceneryImageKey(village, structuredClone(home), village.setupAt, "bedroom"),
+  );
   bedroom.image = null;
   let draws = 0;
   const images = createLocationImages({
+    canGenerateZonePicture: async (_placeId: string, _zoneId: string, guard?: (state: VillageState) => boolean) =>
+      bedroom.seen && (!guard || guard(village)),
+    resolveVillageImageConnectionId: async () => "synthetic",
     readVillageState: async () => structuredClone(village),
     mutateVillageState: async (update: any) => {
       update(village);
       return structuredClone(village);
     },
     assertVenueImageAccess: async () => {},
-    readVillageVisualLore: async () => "",
+    readVillageImageLore: async () => "",
     generateVillageImage: async (input: any) => {
       draws++;
       assert.ok(input.prompt.length <= 8000);
@@ -539,12 +578,13 @@ async function privateInteriorLifecycle() {
         assert.match(input.prompt, /garden-facing window/);
       } else assert.match(input.prompt, /Large established physical detail/);
       assert.match(input.prompt, /Shared architecture/);
-      assert.match(input.prompt, /no people, no animals, no text/);
+      assert.match(input.negativePrompt, /people.*animals.*text/);
       throw new Error("Synthetic image failure");
     },
     villagesLogger: () => ({ warn() {} }),
   } as any);
   bedroom.seen = true;
+  bedroom.observed = captureZoneObservation(home, bedroom, appearance());
   await Promise.all([
     images.generateFirstZoneImage("bungalow", "bedroom"),
     images.generateFirstZoneImage("bungalow", "bedroom"),
@@ -558,31 +598,34 @@ async function privateInteriorLifecycle() {
     resolveVenueZone(persisted.venues[0], "bedroom")!.initialImageAttemptedAt,
     bedroom.initialImageAttemptedAt,
   );
-  bedroom.description += "\n" + "Large established physical detail. ".repeat(70);
+  addDetail("physical-detail", "Large established physical detail. ".repeat(70).trim());
+  bedroom.observed = captureZoneObservation(home, bedroom, appearance());
   await assert.rejects(
-    () => images.generateVillageLocationImage("bungalow", undefined, undefined, "", false, "bedroom"),
+    () => images.generateVillageLocationImage("bungalow", "bedroom", undefined),
     /Synthetic image failure/,
     "a long bounded physical account fits completely before requesting an image",
   );
   assert.equal(draws, 2);
-  bedroom.description += "\nExisting damage.";
+  addDetail("room-damage", "Existing damage.");
+  const priorAppearance = appearance();
   const priorRoom = structuredClone(bedroom);
   bedroom.roomSpecification = "A new garden-facing window";
   prepareRenovatedPrivateInterior(bedroom, priorRoom);
   assert.equal(bedroom.preparation?.mode, "renovation");
-  assert.equal(bedroom.description, priorRoom.description, "approved specification waits for reconciled preparation");
+  assert.equal(appearance(), priorAppearance, "approved specification waits for reconciled preparation");
   assert.equal(bedroom.initialImageAttemptedAt, priorRoom.initialImageAttemptedAt);
   await preparation.preparePrivateSpaces();
   assert.equal(calls, 2, "an approved Renovation prepares exactly once");
-  assert.match(bedroom.description, /Large established physical detail/);
-  assert.match(bedroom.description, /Existing damage/);
+  assert.match(appearance(), /Large established physical detail/);
+  assert.match(appearance(), /Existing damage/);
+  assert.match(appearance(), /window is renewed/);
   await preparation.preparePrivateSpaces();
   assert.equal(calls, 2);
   const ownRoom = { ...structuredClone(bedroom), ownerId: "player", description: "My authored interior" };
   prepareRenovatedPrivateInterior(ownRoom);
   assert.equal(ownRoom.description, "My authored interior", "player-owned Renovation keeps its authored appearance");
 }
-void (async () => {
+await (async () => {
   await privateInteriorLifecycle();
   await main();
 })();

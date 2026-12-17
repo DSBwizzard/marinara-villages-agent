@@ -1,7 +1,7 @@
 import type { SpeechDelivery, SpeechPresentation } from "../helpers/scene-speech.js";
 import type { StagingCue } from "../helpers/scene-staging.js";
 import type { PlayerBackground } from "./player-background.js";
-import type { VillagesWalkBeat } from "./scene-beat.js";
+import type { ScenePartEnd } from "../helpers/scene-composer.js";
 
 /** Client-visible wire data. Private saved-world and Scene records stay on the server. */
 
@@ -52,14 +52,35 @@ export type VillageVillagerView = {
   place: VillagePlaceView | null;
 };
 
+export type VillageVisitorView = VillageVillagerView & {
+  met: boolean;
+  firstMetAt?: string;
+  visitsEnabled: boolean;
+  visit?: { arrivedAt: string; leavesAt: string; offerHome: boolean; stayingWithPlayer: boolean; introductory?: true };
+};
+
+export type VillageNpcView = {
+  characterId: string;
+  name: string;
+  role: string;
+  appearance: string;
+  personality: string;
+  at: string;
+  placeName: string;
+};
+export type NpcPage = { scope: string; revision: string; items: VillageNpcView[]; nextCursor: string | null };
+
 export type ResidentSprite = {
   assetId: string;
+  named?: true;
+  defaultView?: "front" | "side";
   expressions: Array<{ view: "front" | "side"; label: string; filename: string }>;
   images: Array<{
     view: "front" | "side";
     label: string;
     url: string;
     expressionId?: string;
+    variantGroup?: string;
     isDefault?: boolean;
   }>;
   framing: { mode: "full" | "half" };
@@ -99,12 +120,11 @@ export type BackgroundWork = {
     | "resident-planning"
     | "world-development"
     | "agenda"
-    | "translation"
     | "wish"
     | "personal-mail"
-    | "social-recovery"
     | "starting-ties"
-    | "schedule-influence";
+    | "schedule-influence"
+    | "weekly-agenda";
   subjectId: string;
   label: string;
   status: "queued" | "running" | "paused" | "failed" | "interrupted" | "completed" | "obsolete";
@@ -114,6 +134,10 @@ export type BackgroundWork = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  foundingTask?: true;
+  savedHistoryDigest?: string;
+  supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
+  savedWork?: true;
   updatedAt?: string;
   failedAt?: string;
   failure?: {
@@ -127,20 +151,45 @@ export type BackgroundWork = {
 
 export type ReturnCatchupView = {
   id: string;
-  status: "queued" | "running" | "failed" | "recovering" | "completed" | "cancelled";
+  status: "queued" | "running" | "failed" | "completed" | "cancelled";
   from?: string;
   until?: string;
   completed: number;
   total: number;
-  settlementRequired: boolean;
-  issue: "generation" | "interpretation" | "settlement" | "authority" | null;
+  issue: "preparation" | "generation" | "authority" | "review" | null;
+  activity?: "world" | "residents" | "relationships" | "followup";
+  automaticRetryReason?: string;
+  failureMessage?: string;
+  diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
+  savedWork?: true;
+  retryGeneration?: { instanceId: string; attempt: number };
+  savedApplication?: { instanceId: string; attempt: number; savedReply: string };
+  retryPreparation?: { opportunityId: string };
+};
+
+export type AgendaCatchupView = {
+  expired: boolean;
+  completed: number;
+  total: number;
+  admissionPending?: true;
+  working?: true;
+  automaticRetryReason?: string;
+  failure?: {
+    name: string;
+    message: string;
+    id: string;
+    expectedAttempt: number;
+    expectedInstanceId: string;
+    diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
+  };
 };
 
 export type VillageSnapshot = {
   worldScope: string;
+  todayAgendasPending?: true;
+  mailboxUnread?: boolean;
   sceneChanges?: { sceneId: string; revision: string };
   sceneVenue?: { sceneId: string; venue: VillageSettings["venues"][number] };
-  opening?: import("./opening.js").OpeningView;
   clock?: import("./clock.js").VillageClockView;
   backgroundWork?: BackgroundWork[];
   status: string;
@@ -161,29 +210,21 @@ export type VillageSnapshot = {
     dayIndex: number;
     nextTransitionAt: string;
   };
-  venueRequests: VenueRequest[];
-  projects: BuildProject[];
-  residences: {
-    agreement?: ResidenceAgreement;
-    holdReason?: string;
-    characterId: string;
-    venueId: string;
-    proposedVenueId: string;
-    proposedPrivateZoneId?: string;
-    status: "current" | "pending" | "moving";
-    requestedBy?: "player" | "villager";
-    completesAt?: string;
-  }[];
   villagers: VillageVillagerView[];
-  relationshipStartingPending?: boolean;
+  visitors?: VillageVisitorView[];
+  visitorNotice?: { venueId: string; venueName: string; name?: string };
   /**
    * Whether the village has been founded yet. Not part of the settings: it is a
    * fact about the village, not something the player can edit.
    */
   isFounded: boolean;
-  progressEngineVersion: 1;
+  arrivalHistory?: { people: string[]; conflict?: true; loreReview?: import("./relationships.js").StartingLoreReview };
   foundingPreparation: {
     canPlay: boolean;
+    basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
+    startingHistoryReady?: boolean;
+    historyConflict?: true;
+    startingLoreReview?: import("./relationships.js").StartingLoreReview;
     status: "pending" | "failed" | "ready";
     completedIds: string[];
     tasksVersion?: 1;
@@ -207,129 +248,8 @@ export type VillageSnapshot = {
   settings: VillageSettings;
 };
 
-export type VenueRequest = {
-  id: string;
-  requesterCharacterId?: string;
-  requesterName?: string;
-  requestQuote?: string;
-  source?: "chat" | "background";
-  proposedAt: string;
-  venueDraft?: { name: string; classes: Array<"residence" | "workplace" | "community" | "other">; description: string };
-};
-
-export type BuildProject = {
-  actorNames?: Record<string, string>;
-  id: string;
-  kind: "new-venue" | "renovation" | "establishment";
-  establishment?: import("./places.js").Establishment;
-  place?: VillageVenue;
-  title: string;
-  venueId: string;
-  updatedAt: string;
-  requesterCharacterId?: string;
-  participantIds?: string[];
-  status: "planning" | "working" | "paused" | "complete" | "cancelled";
-  progress: number;
-  venueDraft?: {
-    name: string;
-    description: string;
-    classes: VenueClass[];
-    position?: { mapId?: string; x: number | null; y: number | null };
-  };
-  plan?: {
-    capacity: number;
-    form: string;
-    venueType: string;
-    exteriorDescription: string;
-    imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
-    layoutVersion: 1;
-    layout: "exterior" | "common" | "private" | "both";
-    spaces: NonNullable<VillageVenue["zones"]>;
-    privateSpaces: NonNullable<VillageVenue["zones"]>;
-    exteriorImage: VillageVenueImage | null;
-  };
-  opening?: { established: boolean; provenance: string; work: string; firstUse: string };
-  lifecycle?: {
-    phase: BuildProject["status"];
-    revision: number;
-    targetVenueId: string;
-    change: {
-      form?: string;
-      exteriorDescription?: string;
-      classes?: VenueClass[];
-      capacity?: number;
-      zones?: VillageZoneDraft[];
-      detail: string;
-    } | null;
-    affectedIds: string[];
-    approvals: { residentId: string; source: "conversation" }[];
-    candidates: { residentId: string }[];
-    builderId: string;
-    workOrder: {
-      startsAt: string;
-      completesAt: string;
-      pausedAt: string;
-      remainingMs: number;
-      focus?: { minutes: number; nextPeriod: { startsAt: string; endsAt: string } | null };
-    } | null;
-    blockedReason: string;
-    completedAt: string;
-  };
-};
-
 export type ProgressDebugView = {
-  engineVersion: 0 | 1;
-  tasks: Array<{
-    definition: {
-      id: string;
-      revision: number;
-      owner: { kind: string; id: string };
-      phases: Array<{ id: string; title: string; requirements: Array<{ id: string; title: string }> }>;
-    };
-    revisionHistory: Array<{
-      definition: { revision: number; phases: Array<{ id: string; title: string }> };
-      receipts: Array<{
-        requirementId: string;
-        evidence: {
-          sourceId: string;
-          excerpt?: string;
-          grade?: string;
-          citations?: { lineId: string; quote: string }[];
-        };
-      }>;
-      transitions: Array<{ phaseId: string; at: string }>;
-    }>;
-    visibleAt: string;
-    requirementVisibleAt: Record<string, string>;
-    phaseIndex: number;
-    receipts: Array<{
-      id: string;
-      phaseId: string;
-      requirementId: string;
-      routeId: string;
-      definitionRevision: number;
-      evidence: {
-        sourceId: string;
-        lineId?: string;
-        excerpt?: string;
-        at: string;
-        grade?: string;
-        citations?: { lineId: string; quote: string }[];
-      };
-    }>;
-    attempts: Array<{ phaseId: string; requirementId: string; status: string; reason: string; evidenceId: string }>;
-    transitions: Array<{ phaseId: string; at: string; evidenceId: string }>;
-    resolvedAt: string;
-    resolutionKey: string;
-  }>;
   backlog: Array<{ sessionId: string; submissionId: string; at: string; error: string }>;
-  speechProofs?: Array<{
-    projectId: string;
-    lineId: string;
-    quote: string;
-    grade?: string;
-    citations?: { lineId: string; quote: string }[];
-  }>;
 };
 
 /** What a home can be, and the class it belongs to, as the village's own catalogue states it. */
@@ -337,12 +257,6 @@ export type VillageBuildingOption = {
   kind: string;
   name: string;
   category: string;
-};
-export /** One insertable prompt token, with the wording the server also renders from. */
-type PresetMacro = {
-  token: string;
-  label: string;
-  help: string;
 };
 
 /**
@@ -357,6 +271,7 @@ type PresetMacro = {
  * village is still showing.
  */
 export type VillageVenueImage = {
+  lore?: import("./lore.js").LoreUse[];
   /** `global-gallery:<id>` — the reference the Engine's own deletion guard reads. */
   ref: string;
   /** Where it is served from, so a row can draw it without asking anything first. */
@@ -382,6 +297,14 @@ export type VillageVenueImage = {
  * somewhere somebody lives.
  */
 export type VillageVenue = {
+  /** Founding draft input only; live snapshots use accessView. */
+  access?: import("../helpers/venue-access.js").VenueAccessState;
+  pictureReference?: VillageVenueImage;
+  referenceAppliedId?: string;
+  pictureContext?: string;
+  daylightReady?: boolean;
+  freezePicture?: boolean;
+  dayNight?: boolean;
   zoneLayout?: import("../helpers/zone-layout.js").ZoneLayout;
   venueType?: string;
   accessView?: import("../helpers/venue-access.js").VenueAccessView;
@@ -390,16 +313,12 @@ export type VillageVenue = {
   layout?: "exterior" | "common" | "private" | "both";
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
   id: string;
-  constructionStatus?: "worksite" | "complete";
-  buildProjectId?: string;
   name: string;
   form?: string;
-  classes?: Array<"residence" | "workplace" | "community" | "other">;
   zones?: Array<
     NonNullable<VillageVenue["spaces"]>[number] & {
       name: string;
-      relationshipAccess?: boolean;
-      kind: "exterior" | "public" | "shared-residence" | "private-residence" | "staff" | "restricted";
+      kind: "exterior" | "public" | "personal" | "restricted";
       closed?: boolean;
       ownerId?: string;
       purpose?: string;
@@ -420,27 +339,24 @@ export type VillageVenue = {
     access?: import("../helpers/venue-access.js").ZoneAccessPolicy;
     accessView?: import("../helpers/venue-access.js").ZoneAccessView;
     controllerIds?: string[];
-    venueClass: "residence" | "workplace" | "community" | "other";
     description: string;
+    dayNight?: boolean;
+    daylightReady?: boolean;
+    nightImage?: VillageVenueImage;
+    nightPending?: boolean;
     freezePicture?: boolean;
     pictureRetryAvailable?: boolean;
-    pictureUpdateAvailable?: boolean;
+    pictureGenerateAvailable?: boolean;
+    pictureOutdated?: boolean;
+    pictureReference?: VillageVenueImage;
+    referenceAppliedId?: string;
+    referencePending?: boolean;
     pictureProblem?: string;
     pictureUpdating?: boolean;
     image: VillageVenueImage | null;
-    state: import("./place-continuity.js").PlaceContinuity;
   }>;
-  residenceCapacity?: number;
+
   residentIds?: string[];
-  playerInvitations?: {
-    privateSpaceId?: string;
-    zoneId?: string;
-    residentId: string;
-    recordedAt: string;
-    scope?: "shared" | "private";
-    ownerId?: string;
-  }[];
-  exteriorState?: NonNullable<VillageVenue["spaces"]>[number]["state"];
   privateSpaces?: Array<
     NonNullable<VillageVenue["spaces"]>[number] & {
       ownerId: string;
@@ -470,7 +386,6 @@ export type VillageVenue = {
   };
   capabilities: string[];
   workerIds?: string[];
-  state: import("./place-continuity.js").PlaceContinuity;
 };
 
 /**
@@ -482,18 +397,9 @@ export type VillageVenue = {
 export type TownMapFit = "cover" | "stretch" | "contain";
 
 /** Reviewed zone terms; artwork and discovered state are not part of a layout draft. */
-export type VillageZoneDraft = { preserveDescription?: boolean } & Pick<
+export type VillageZoneDraft = Pick<
   NonNullable<VillageVenue["zones"]>[number],
-  | "id"
-  | "name"
-  | "kind"
-  | "description"
-  | "roomSpecification"
-  | "venueClass"
-  | "purpose"
-  | "controllerIds"
-  | "ownerId"
-  | "connectedTo"
+  "id" | "name" | "kind" | "description" | "roomSpecification" | "purpose" | "controllerIds" | "ownerId" | "connectedTo"
 >;
 
 /**
@@ -531,14 +437,14 @@ export type TownMapView = {
  * `/narration`. The knowledge box below remains separate from writing style.
  */
 export type VillageSettings = {
+  foundingLore?: { label: string; entries: import("./lore.js").LoreUse[] }[];
   characterSpeechColors: boolean;
+  menuAppearance?: "auto" | "day" | "night";
+  lorebookChipsEnabled?: boolean;
   sendOnEnter: boolean;
+  spontaneousEvents?: boolean;
   spriteCardFlipEnabled: boolean;
   spriteVariantsEnabled: boolean;
-  promptKnowledge: string;
-  defaultPromptKnowledge: string;
-  promptBoxMaxLength: number;
-  macros: readonly PresetMacro[];
   backgroundPace: VillageBackgroundPace;
   narrativeConsequence?: VillageNarrativeConsequence;
   backgroundPaces: readonly VillageBackgroundPace[];
@@ -553,16 +459,13 @@ export type VillageSettings = {
   setting: string;
   settingMaxLength: number;
   worldRules: string;
-  communityVenueId: string;
   worldName: string | null;
   playerBackground: PlayerBackground | null;
-  circumstances: VillageCircumstance[];
   selectedLorebookIds: string[];
   sceneryArtStyle: string;
   sceneryStyleProfileId: string | null;
   automaticZonePictures: boolean;
   personalizeVenueImagesByDefault: boolean;
-  useVisualLoreByDefault: boolean;
   loreTokenBudget: number;
   loreTokenBudgetMin: number;
   loreTokenBudgetMax: number;
@@ -660,40 +563,6 @@ export type PersonaResponse = {
   personas: PersonaEntry[];
 };
 export /**
- * One register-bearing line of a villager's answer, as the SERVER read it.
- *
- * The whole of this type is a mirror of `VillagesTurnBeat` in the package's own
- * server service, and it is mirrored rather than imported for the reason every
- * other shared shape in this tab is: the two ends are two bundles and the server
- * half is not on the client's side of the boundary at all. It is a type and not a
- * value, so the one thing that keeps the mirror honest is that the walk on the
- * other side of it is written against the SAME declaration — see below.
- *
- * It is presentation and never content. `content` on the same message is the same
- * words with the tags taken off — the server writes it that way, which is what
- * keeps a tag out of the six other readers of a transcript — so a tab that has
- * never heard of this field loses the register and nothing else.
- *
- * `side` is a remark said out loud but not offered to whoever is in front of
- * them, `whisper` is something said to one named listener, and `untagged` is an
- * ordinary turn: still read by SHAPE, because most of what a villager writes
- * carries no tag at all. The two tagged names are the Engine's own — Game Mode's
- * party agent writes them and its parser reads them — so the word is the same
- * word in both places.
- *
- * `thought` is deliberately not here. The Engine has one and Game Mode draws it
- * as italic purple prose, and an inner monologue the player is SHOWN is a
- * different decision from something said out of the side of somebody's mouth. The
- * name is free when somebody makes that decision.
- *
- * It is an ALIAS rather than a second three-field copy, and that is the whole of
- * this release's structural change: the walk lives beside the splitter in
- * `villages-chat-paragraphs.ts` and takes this type, so a field that appears on
- * one side and not the other is a compile error rather than a list that quietly
- * stops lining up.
- */
-type ChatBeat = VillagesWalkBeat;
-export /**
  * Where the villager is standing, as the drawer draws it.
  *
  * The server resolves the whole join and sends the answer: which place an hour
@@ -740,6 +609,12 @@ type VillagePlaceView = {
  * villager is gone from the village.
  */
 export type RoomLine = {
+  /** Live reading hint for a visible action immediately following the performer's speech. */
+  continuesSpeechId?: string;
+  readingBeat?: string;
+  agendaDetail?: string;
+  correction?: string;
+  inputOf?: string;
   /** A character id, or `""` for the player's own line — the same rule `asTranscriptMessage` writes by. */
   speakerId: string;
   /** What to print over the paragraph. Empty on the player's own lines. */
@@ -752,14 +627,10 @@ export type RoomLine = {
   /** Local cast after this line's completed movement; never unseen Zone attendance. */
   physicalIdsAfter?: string[];
   presenceChange?: true;
-  remoteDelivery?: "loud";
   /** The registers of this line's own paragraphs, on the same terms as a message's. */
-  beats?: ChatBeat[];
-  kind?: "narration" | "dialogue" | "side" | "whisper";
+  kind?: "narration" | "dialogue" | "side" | "whisper" | "input";
   delivery?: SpeechDelivery;
   presentation?: SpeechPresentation;
-  expression?: string;
-  gazeAt?: string;
   staging?: StagingCue[];
   targetId?: string;
   asideFor?: string;
@@ -772,14 +643,46 @@ type RoomParticipant = {
   /** What they were doing at that hour, in this village's terms, or `""`. */
   doing: string;
 };
-export type RoomOperation = {
+export type SceneAction =
+  | { kind: "availability"; actorId: string; date: string }
+  | { kind: "offer"; actorId: string; token: string }
+  | { kind: "room"; operation: "change" | "repair"; target?: string }
+  | { kind: "approach" }
+  | { kind: "whisper"; actorId: string; proposal?: import("./relationships.js").PersonalChoice }
+  | { kind: "call"; zoneId: string }
+  | { kind: "address"; actorId: string };
+
+export type SceneMoveWith = { actorId: string; zoneId: string };
+export type SceneAccessRequest = {
+  actorId: string;
+  venueId: string;
+  zoneId: string;
+  duration: "visit" | "standing";
+};
+export type SceneAccessDestination = {
+  venueId: string;
+  zoneId: string;
+  label: string;
+  durations: SceneAccessRequest["duration"][];
+};
+export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailureMetadata & {
+  freshReply?: true;
+  acceptance?: "pending" | "held" | "applied" | "abandoned";
   committed?: boolean;
   replyReady?: boolean;
   /** The Scene has ended and its completed transcript is no longer retained. */
   terminal?: boolean;
   recordEvents?: RoomRecordEvent[];
-  turnOutcome?: import("./scene-turn-outcome.js").SceneTurnOutcome;
   recoverable?: boolean;
+  /** Player input from an exact, published turn whose operation has since changed. */
+  submittedMessage?: string;
+  submittedRememberFor?: string;
+  submittedPlan?: import("./agenda.js").ScenePlan;
+  submittedMoveWith?: SceneMoveWith;
+  submittedAccessRequest?: SceneAccessRequest;
+  submittedSceneAction?: SceneAction;
+  submittedSayLength?: number;
+  submittedComposition?: ScenePartEnd[];
   id: string;
   kind: string;
   attemptId: string;
@@ -788,34 +691,44 @@ export type RoomOperation = {
   error?: string;
   input?: {
     zoneId?: string;
+    trespass?: true;
+    companions?: string[];
+    follow?: true;
+    trespassReaction?: string;
     message?: string;
     mode?: string;
     targetId?: string;
+    rememberFor?: string;
+    plan?: import("./agenda.js").ScenePlan;
+    moveWithZoneId?: string;
+    accessRequest?: SceneAccessRequest;
+    sceneAction?: SceneAction;
+    sayLength?: number;
+    composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
-    attentionChoice?: { id: string; zoneId: string };
   };
 };
 
 export type SceneChangeIssue = {
-  canContinue?: boolean;
-  continued?: boolean;
+  diagnosticId?: string;
   submissionId: string;
-  domain: string;
-  status?: "pending" | "failed" | "rejected";
+  status: "pending" | "held";
   at?: string;
   reason?: string;
+  diagnostic?: import("./scene-failure-diagnostic.js").SceneFailureDiagnostic;
 };
 
 export type SceneView = {
-  liveSceneVersion?: 1;
+  visitorIntroduction?: true;
+  visitEventOpening?: true;
+  lore?: import("./lore.js").LoreUse[];
   currentTime?: string;
+  lighting?: "day" | "night";
   capturedContext?: true;
   playerName?: string;
   /** An existing handoff needs return/recovery controls; private context stays server-side. */
   semanticVersion?: 2;
   connectionMap?: { id: string; connectedTo?: string[] }[];
-  attentionClarification?: { id: string; message: string; question: string; choices: { id: string; label: string }[] };
-  memoryMode?: "live";
   version: 1;
   sceneRevision?: number;
   operation?: RoomOperation | null;
@@ -823,13 +736,25 @@ export type SceneView = {
   placeId: string;
   /** The name that place had when the room opened, for the plate. */
   placeName: string;
-  spaceClass?: VenueClass;
   zoneId?: string;
-  grantedZoneIds?: string[];
-  privateSpaceId?: string;
-  zoneGrants?: { zoneId: string; controllerId: string }[];
+  trespassing?: true;
+  /** Latest player-visible arrival; earlier dialogue remains in History. */
+  zoneArrivalId?: string;
+  trespassReactionId?: string;
+  whisperRecipientIds?: string[];
+  moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
+  relationshipResidentIds?: string[];
+  planningResidentIds?: string[];
+  accessDestinations?: { actorId: string; destinations: SceneAccessDestination[] }[];
+  movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
+  outingVenues?: {
+    id: string;
+    name: string;
+    allowed: boolean;
+    maxCompanions: number;
+    companions: { id: string; name: string; available: boolean; reason?: string }[];
+  }[];
   doorwayContacts?: { characterId: string; playerZoneId: string }[];
-  entryOffers?: { zoneId: string; label: string; controllerId: string; accompanies: boolean }[];
   area?: "outside" | "shared" | "private" | "public";
   privateOwnerId?: string;
   privateAccessOwnerId?: string;
@@ -842,48 +767,32 @@ export type SceneView = {
   /** Residents encountered during this Scene; activeIds identifies the current Zone audience. */
   participants: RoomParticipant[];
   lines: RoomLine[];
+  /** Active lines contain one complete published reply, or the latest arrival. */
+  historyVersion?: string;
+  liveReplyId?: string;
+  replyWarning?: "expression" | "detail";
+  replyWarningDiagnostic?: import("./scene-failure-diagnostic.js").SceneFailureDiagnostic;
   playback: Omit<import("./scene-playback.js").ScenePlaybackWindow, "lines" | "participants">;
   latestTurn?: { id: string; at: string; published: boolean };
+  retryReply?: { token: string; resumeRequestId?: string };
+  retryStart?: Pick<import("./scene-playback.js").ScenePlaybackMoment, "id" | "index" | "anchorCursor">;
+  travel?: { id: string; label: string; alternatives?: { id: string; label: string }[] };
 };
 
 export type RoomRecordEvent = {
   wishUpdate?: { actorId?: string; wishId: string; state: "revealed" | "progress" | "fulfilled" };
   id: string;
-  kind: "memory" | "wish" | "venue" | "request" | "project" | "relationship-up" | "relationship-down";
+  kind: "memory" | "wish" | "venue" | "request" | "relationship-up" | "relationship-down";
   text: string;
   detail?: string;
-};
-
-export type ArchiveVisitSummary = Pick<
-  SceneView,
-  "id" | "placeId" | "placeName" | "startedAt" | "endedAt" | "endReason" | "participants"
-> & {
-  lineCount: number;
-  memoryUnits: number;
-  recollectionCount: number;
-};
-
-/**
- * What the village decided about a claim the player made.
- *
- * `fulfilled` is shown nowhere and is the flag the styling hangs off; `reason`
- * is the judge's own sentence and is the thing the player is actually owed,
- * because the villager's reply deliberately does not contain it. A player told
- * no with no reason would be told nothing at all.
- */
-export type WishVerdict = {
-  fulfilled: boolean;
-  reason: string;
 };
 
 export type MemoryPerson = { id: string; name: string };
 export type MemoryCursor = { revision: number; afterId: string };
 export type MemoryListEntry = {
   id: string;
-  rootId: string;
   revision: number;
-  rootRevision: number;
-  kind: "experience" | "information" | "open-matter";
+  kind: "experience" | "information" | "open-matter" | "perspective" | "desire" | "motivation" | "commitment";
   text: string;
   occurredAt: string;
   recordedAt: string;
@@ -907,238 +816,33 @@ export type MemoryInspection = {
   seed: string;
   revision: number;
   entry: MemoryListEntry;
+  target?: { id: string; recordRevision: number; heads: Record<string, number> };
   knowers: {
     person: MemoryPerson;
-    basis: "observation" | "report" | "interpretation" | "validated-event";
-    attributedTo?: string;
-    learnedAt: string;
-    reinforcedAt: string;
     forgotten: boolean;
     playerCorrection: boolean;
     text: string;
-    support: { sourceId: string; sceneId?: string; lineId: string; excerpt: string }[];
+    support: {
+      sourceId: string;
+      sceneId?: string;
+      lineId: string;
+      excerpt: string;
+      kind: string;
+      speaker?: MemoryPerson;
+    }[];
   }[];
 };
 export type MemoryForgetRequest = {
   operationId: string;
   seed: string;
-  expectedCollectionRevision: number;
-  target: { id: string; revision: number; rootRevision: number };
+  target: { id: string; recordRevision: number; heads: Record<string, number> };
   knowers: string[];
 };
 export type MemoryCorrectRequest = MemoryForgetRequest & { text: string };
 
-export /**
- * What one villager is after, or null when the village has not written for them.
- *
- * Null and empty are two different things here and the panel says so: null is a
- * villager waiting to be written for, and an empty agenda is the village having
- * asked and had nothing to say. `source` records where the agenda overview came
- * from, and `generatedAt` is shown and never read.
- */
-type VillagerAgenda = {
-  routineSummary: string;
-  day: { startMinute: number; endMinute: number; venueId: string; activity: string }[];
-  week?: Record<string, AgendaBlock[]>;
-  scheduleInfluenceSnapshot?: { adopted: string[]; unresolved: string[]; available: boolean };
-  scheduleWeek?: Record<string, AgendaBlock[]> | null;
-  activeDay?: { dateKey: string; weekday: string; blocks: AgendaBlock[]; scheduleInformed: boolean };
-  personalizationPending?: boolean;
-  personalizationFailure?: string;
-  source: "native" | "village";
-  generatedAt: string;
-};
-export type AgendaBlock = {
-  startMinute: number;
-  endMinute: number;
-  venueId: string;
-  activity: string;
-};
-export /**
- * How this villager's week happens here.
- *
- * `activity` is the Engine's own string, kept exactly, and `here` is the village's
- * answer for it. The pair is the whole idea, so the panel draws it as one — and
- * the panel draws the `day` and `time` beside it too, because the lookup is by
- * that SLOT and nothing else, and a player reading this is reading the table the
- * village actually uses.
- */
-type VillageRemapMove = {
-  /** The Engine's weekday this entry was written for, exactly as the Engine names it. */
-  day?: string;
-  /** The hour range this entry was written for, exactly as the Engine wrote it. */
-  time?: string;
-  activity?: string;
-  here: string;
-  /**
-   * The place this happens at, as the venue's own id, or "" for none.
-   *
-   * Optional here because this list is written for a person to read and the
-   * panel draws the pair above — but it is on the wire, and the panel does show
-   * it, because a translation whose place resolves to nothing is the one part
-   * of this table that fails invisibly: the sentence still reads correctly, and
-   * the drawer's stage quietly falls back to the village's name.
-   */
-  venueId?: string;
-};
-export type VillageRemap = {
-  weekStart: string;
-  moves: VillageRemapMove[];
-  routine: string;
-  /**
-   * What the translation was asked at the time it was written, stored beside it.
-   *
-   * Shown next to the live signature below, because "translation out of date" is a
-   * comparison between two strings and a player shown only the verdict has no way
-   * to tell a translation made from a different week from one made from a
-   * different list of places.
-   */
-  signature?: string;
-  generatedAt: string;
-};
-export /**
- * One block of somebody's day, translated into this village's own terms.
- *
- * The panel's copy of the server's `VillageDayBlock`, and the one type on this
- * side that exists to prove something rather than to draw something. A
- * translation is a lookup table keyed by `day|time`, so it has no hours of its
- * own: the hours live only in the Engine's raw week. A day view is the join of
- * the two, which means every row here is a claim the table alone cannot make —
- * this block, at these hours, reads as this — and the whole of what the player
- * needs in order to tell a bad translation from an hour the village never had
- * words for.
- *
- * `translated` is carried rather than derived from `here`, because "at home" is a
- * legitimate translation as well as the fallback, and the two mean opposite
- * things: one says the village understood this hour, and the other says it did
- * not.
- */
-type VillageDayBlock = {
-  time: string;
-  activity: string;
-  here: string;
-  translated: boolean;
-  venueId: string;
-  current: boolean;
-};
-export /**
- * One day of somebody's week, as the panel shows it.
- *
- * The village's window onto a week the Engine keeps as a PATTERN: the Engine's
- * week is keyed by weekday name and holds no dates at all, so a day here is a
- * weekday plus the village's own date for the occurrence of it the panel is
- * showing, and the two are joined nowhere but on the server. Walking the weekday
- * names forward from the present one is what makes "today" and "the rest of this
- * week" answerable at all: Sunday's tomorrow is Monday, whose hours are whatever
- * the Engine wrote for a Monday.
- *
- * The whole week is carried — seven days, one per weekday, starting at the
- * present one — because this half of the panel is a timetable, and a timetable
- * with three of its days missing is a different claim about somebody's life than
- * the one the Engine is keeping. `weekday` is the Engine's own day, `dateLabel`
- * is the village's date for it, and `isToday` marks the day the clock is actually
- * on — exactly one entry of the seven has it.
- *
- * `blocks` is empty for a villager whose card carries no schedule at all, which
- * is the ordinary shape of "the Engine is keeping nothing" and is drawn as an
- * absence rather than as a busy day.
- */
-type VillageDayView = {
-  weekday: string;
-  dateLabel: string;
-  isToday: boolean;
-  blocks: VillageDayBlock[];
-};
-export /**
- * One message of the translation prompt, as the panel prints it.
- *
- * Only the role and the text — the real call builds its messages with the
- * Engine's own type and this exists so the package type never has to cross to the
- * client.
- */
-type VillagePromptMessage = {
-  role: "system" | "user";
-  content: string;
-};
-
-/** Owned resolved Agenda and optional influence controls. Legacy remap fields are inert compatibility data. */
 export type VillagerAgendaView = {
-  canInterpretSchedule?: boolean;
-  effectiveDays?: Record<string, AgendaBlock[]>;
   characterId: string;
-  name: string;
-  missing: boolean;
-  /**
-   * The character library could not be read, so this villager's week is unknown
-   * rather than absent.
-   *
-   * The server already keeps `missing` false in that case, and this is here
-   * because the two produce the same empty `days` and need different sentences
-   * underneath them: one is the player's to fix on the Engine's own schedule
-   * screen and the other is not theirs to fix at all.
-   */
-  weekUnreadable: boolean;
-  addedAt: string;
-  agenda: VillagerAgenda | null;
-  scheduleInfluence?: { version: 1; enabled: boolean; categories: Record<string, boolean> };
-  ingestSchedule: boolean;
-  nativeSchedule: {
-    weekStart: string;
-    days: Record<string, { time: string; activity: string }[]>;
-  } | null;
-  remap: VillageRemap | null;
-  weekStart: string;
-  stale: boolean;
-  /**
-   * How many hours of the window the stored translation cannot explain: the size
-   * of the gap between the week and the village's reading of it.
-   *
-   * A whole translation leaves this at zero, and so does a villager with no week
-   * at all — there is nothing to explain. Anything between the two is the one
-   * failure this tab could not previously show: the village asked, the model
-   * answered badly, and the retry budget ran out before the week was covered. The
-   * rows it leaves read as `at home` forever, and before this was on the view
-   * there was no way to tell that from a translation that had never been
-   * attempted.
-   */
-  missingMoves: number;
-  /**
-   * The last attempt to write a translation that was refused, or null if the last
-   * attempt succeeded and if there has never been one.
-   *
-   * Kept beside `missingMoves` because the two are the two halves of the same
-   * question. This one says the village was told no and roughly why; that one says
-   * how much of the week the answer it settled for actually covers. A villager
-   * with neither is working.
-   */
-  remapFailure: { at: string; message: string } | null;
-  /** What an hour with no translation reads as, in the village's own words. */
-  fallback: string;
-  remapPrompt: VillagePromptMessage[] | null;
-  /**
-   * The signature the village is asking this villager's translation to answer
-   * for right now, recomputed on the server from the live week, setting and
-   * places.
-   *
-   * Printed so the `translation out of date` badge can be argued with rather than
-   * trusted:
-   * a badge is a comparison between this and the signature stored inside the
-   * translation, and a comparison the player cannot see is one they cannot check
-   * when it disagrees with what they remember changing.
-   */
-  signature: string;
-  /**
-   * The Engine's whole week, beginning at today, each block by block, joined on
-   * the server against the stored translation.
-   *
-   * Always seven entries, one per weekday, and each one's `blocks` list is empty
-   * when the Engine is keeping nothing for that weekday — which is an ordinary
-   * answer rather than a missing day. The window is computed on the server because
-   * the Engine's week holds no dates: walking the weekday names forward from the
-   * present one is a decision about the CLOCK, and the panel should not be making
-   * its own.
-   */
-  days: VillageDayView[];
+  agenda: { personalizationPending?: boolean; personalizationFailure?: string } | null;
 };
 
 export type AgendaListResponse = {
@@ -1150,8 +854,6 @@ export type VillageWritingView = {
   tense: "present" | "past";
   person: "first" | "second" | "third";
   rating: "sfw" | "nsfw";
-  writingGuidance: string;
-  writingGuidanceMaxLength: number;
 };
 
 export type VillageConnectionSettings = {
@@ -1159,8 +861,6 @@ export type VillageConnectionSettings = {
   narrationConnectionId: string;
   imageConnectionId: string;
 };
-
-export type VenueClass = NonNullable<VillageVenue["classes"]>[number];
 
 export type SetupMapRequest = {
   id: string;
@@ -1175,7 +875,7 @@ export type SetupMapReceipt = {
   startedAt: string;
   status: "running" | "complete" | "failed" | "interrupted";
   error: string;
-  result: { image: string; width: number; height: number } | null;
+  result: { image: string; width: number; height: number; lore?: import("./lore.js").LoreUse[] } | null;
 };
 
 /**

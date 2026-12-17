@@ -1,13 +1,21 @@
+import {
+  narrationContinuityContext,
+  fittedNarrationReadset,
+} from "../packages/villages/src/server/domain/rules/narration-context.js";
+import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
+import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { mutableSceneSubmission } from "../packages/villages/src/server/domain/rules/scene-submissions.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
+import { captureZoneObservation } from "../packages/villages/src/server/domain/rules/zone-observation.js";
 import assert from "node:assert/strict";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
-import {
-  captureMissingVillagerCardColors,
-  villagerCardFromSnapshot,
-} from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { villagerCardFromSnapshot } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import {
   coerceVillageState,
@@ -36,10 +44,11 @@ function fixture(label: string, missingColors = false) {
     name: label,
     foundedAt: stamp,
     setupAt: stamp,
-    visitMemoryBackfilled: true,
     villagers: [
       {
+        letterFontId: "caveat",
         characterId: "resident",
+        incarnation: "founding-resident",
         cardSnapshot: {
           id: "resident",
           name: label + " adopted",
@@ -52,7 +61,6 @@ function fixture(label: string, missingColors = false) {
       },
     ],
   });
-  world.visitMemoryBackfilled = true;
   const adopted = world.villagers[0]!.cardSnapshot;
   const card = {
     ...villagerCardFromSnapshot(adopted),
@@ -66,7 +74,7 @@ function fixture(label: string, missingColors = false) {
     delete adopted.dialogueColor;
   }
   const calls: string[] = [],
-    owners: ReturnType<typeof scopedActivation>[] = [];
+    owners: ReturnType<typeof activationScope>[] = [];
   const entered = deferred(),
     gate = deferred();
   let paused = "",
@@ -75,14 +83,14 @@ function fixture(label: string, missingColors = false) {
   const exact = new Error(label + " exact failure");
   async function touch(stage: string) {
     calls.push(stage);
-    const owner = scopedActivation();
+    const owner = activationScope();
     owners.push(owner);
     if (stage === paused) {
       entered.resolve();
       await gate.promise;
     }
     if (owner && !owner.active) throw new Error("Original snapshot connection unavailable");
-    assert.equal(scopedActivation(), owner);
+    assert.equal(activationScope(), owner);
     if (stage === failure) throw exact;
   }
   let activeScene: VenueScene | null = null;
@@ -91,18 +99,11 @@ function fixture(label: string, missingColors = false) {
       await touch("world");
       return world;
     },
-    mutateVillageState: async (update) => {
-      await touch("mutation");
-      update(world);
-      update(world);
-      return world;
-    },
     listVillagerCards: async (ids) => {
       await touch("catalog");
-      assert.deepEqual(ids, ["resident"]);
+      assert.deepEqual(ids, ["resident", ...(world.visitors ?? []).map((person) => person.characterId)]);
       return [card];
     },
-    captureMissingVillagerCardColors,
     rollActiveAgendas: async (date, supplied) => {
       await touch("roll");
       assert.equal(date, now);
@@ -127,6 +128,7 @@ function fixture(label: string, missingColors = false) {
   const service = createVillageSnapshot(ports);
   return {
     world,
+    ports,
     setScene: (scene: VenueScene) => {
       activeScene = scene;
     },
@@ -151,39 +153,151 @@ function fixture(label: string, missingColors = false) {
 
 async function main() {
   await assert.rejects(buildVillageSnapshot(now), /not configured/);
+  const history = fixture("history");
+  history.world.foundingPreparation = { status: "ready", completedIds: ["resident"], currentId: "", error: "" };
+  let admission = await history.service.buildVillageSnapshot(now);
+  assert.equal(admission.foundingPreparation?.startingHistoryReady, false);
+  assert.equal(
+    admission.foundingPreparation?.canPlay,
+    false,
+    "Optional founding completion cannot hide an unprepared starting history",
+  );
+  assert(
+    !JSON.stringify(admission).includes("initializationConflicts"),
+    "Ordinary snapshots do not disclose Inspect history",
+  );
+  history.world.startingHistory.reviewed.resident = "founding-resident";
+  admission = await history.service.buildVillageSnapshot(now);
+  assert.equal(admission.foundingPreparation?.startingHistoryReady, true);
+  assert.equal(admission.foundingPreparation?.canPlay, true);
+  const visitor = {
+    ...history.world.villagers[0]!,
+    characterId: "arrival",
+    incarnation: "arrival-one",
+    visitsEnabled: true,
+  };
+  history.world.visitors = [visitor];
+  history.world.startingHistory.reviewed.arrival = "";
+  admission = await history.service.buildVillageSnapshot(now);
+  assert.equal(admission.foundingPreparation?.canPlay, true, "A pending Visitor cannot reopen Founding.");
+  assert.equal(admission.foundingPreparation?.startingHistoryReady, true);
+  assert.deepEqual(admission.arrivalHistory?.people, ["arrival"]);
   const marker = fixture("marker");
-  const scene = coerceSession({
-    version: 3,
-    id: "active",
-    villageSeed: marker.world.seed,
-    status: "active",
-    startedAt: stamp,
-    placeId: "square",
-    participants: [],
-    activeIds: [],
-    lines: [],
-    submissions: [],
+  const venue = venueFixture({ id: "square", name: "Square" });
+  marker.world.venues.push(venue);
+  const scene = zoneEventScene(
+    coerceSession({
+      version: 5,
+      id: "active",
+      villageSeed: marker.world.seed,
+      status: "active",
+      startedAt: stamp,
+      placeId: venue.id,
+      zoneId: "exterior",
+      participants: [],
+      activeIds: [],
+      lines: [],
+      submissions: [],
+      sceneAttendance: { capturedAt: stamp, layout: captureSceneLayout(venue), occupants: [] },
+    }),
+    venue,
+  );
+  const context = narrationContinuityContext(marker.world, scene, venue, "wait", "I wait.", stamp);
+  const readset = fittedNarrationReadset(
+    marker.world,
+    context,
+    context.parts.flatMap((part) => (part.block.evidenceId ? [part.block.evidenceId] : [])),
+  );
+  const raw = { segments: [{ id: "wait", kind: "narration", text: "The player waits." }] };
+  scene.submissions.push({
+    mode: "chat",
+    id: "late",
+    targetId: "",
+    message: readset.source.input,
+    requestFingerprint: memoryHash("wait"),
+    at: stamp,
+    changeSequence: 1,
+    acceptance: { status: "pending", rejected: [] },
+    narration: { raw, readset, responseDigest: memoryHash(raw) },
   });
-  scene.submissions.push({ id: "late", changeSequence: 1, semanticReady: false } as any);
   marker.setScene(scene);
+  marker.world.foundingPreparation = { status: "ready", completedIds: [], currentId: "", error: "" };
+  assert.equal(
+    (await marker.service.buildVillageSnapshot(now)).foundingPreparation?.canPlay,
+    true,
+    "An existing Scene retains its captured contract while starting history is pending",
+  );
   const revision = (await marker.service.buildVillageSnapshot(now)).sceneChanges!.revision;
   assert.equal(
     (await marker.service.buildVillageSnapshot(now)).sceneChanges!.revision,
     revision,
     "idle snapshots do not restart the feed",
   );
-  scene.submissions[0]!.semanticReady = true;
+  const turn = mutableSceneSubmission(scene, "late")!;
+  const accepted = acceptNarration(marker.world, turn.narration!, turn.id, stamp);
+  assert.equal(accepted.held, false);
+  turn.acceptance = { status: "applied", rejected: [] };
+  turn.episodeId = accepted.episode!.id;
+  turn.progressProcessedAt = stamp;
+  turn.replyLineIds = accepted.episode!.segments.map((row) => row.id);
+  delete turn.narration;
+  scene.lines = accepted.episode!.segments;
   const ready = (await marker.service.buildVillageSnapshot(now)).sceneChanges!;
-  assert.equal(ready.sceneId, scene.id);
-  assert.notEqual(ready.revision, revision, "late readiness reopens delivery without a processing sequence change");
-  marker.world.exchangeReceipts.foreign = { id: "foreign", sceneId: "elsewhere", noticeSequence: 1 } as any;
+  assert.notEqual(ready.revision, revision, "native acceptance reopens delivery without a processing sequence change");
+  retainNativeFact(
+    marker.world,
+    {
+      id: "unrelated",
+      kind: "initialization",
+      targetId: "player",
+      revision: 1,
+      text: "An unrelated native fact.",
+      witnesses: ["player"],
+    },
+    stamp,
+  );
   assert.equal((await marker.service.buildVillageSnapshot(now)).sceneChanges!.revision, ready.revision);
-  marker.world.exchangeReceipts.own = { id: "own", sceneId: scene.id, noticeSequence: 2 } as any;
+  turn.recordEvents = [{ id: "own", kind: "memory", text: "Work is ready." }];
   assert.notEqual(
     (await marker.service.buildVillageSnapshot(now)).sceneChanges!.revision,
     ready.revision,
     "late own-Scene notice is delivered through shared refresh",
   );
+  {
+    const f = fixture("observed");
+    const venue = venueFixture({ id: "square", name: "Square", description: "Old approach" });
+    f.world.venues.push(venue);
+    const zone = venue.zones![0];
+    zone.observed = captureZoneObservation(venue, zone, zone.description);
+    zone.description = "Newly observed approach";
+    const current = coerceSession({
+      version: 5,
+      id: "observed",
+      villageSeed: f.world.seed,
+      placeId: venue.id,
+      zoneId: zone.id,
+      status: "active",
+      startedAt: stamp,
+    });
+    const service = createVillageSnapshot({
+      ...f.ports,
+      readVillageState: async () => structuredClone(f.world),
+      rollActiveAgendas: async () => false,
+      sceneQueries: () => ({
+        activeVenueSession: async () => {
+          zone.observed = captureZoneObservation(venue, zone, zone.description);
+          return structuredClone(current);
+        },
+      }),
+    });
+    const first = await service.buildVillageSnapshot(now);
+    assert.equal(
+      first.settings.venues[0].zones![0].description,
+      "Newly observed approach",
+      "the first snapshot projects the reconciled observation",
+    );
+    assert.equal(first.settings.venues[0].zones![0].pictureGenerateAvailable, true);
+  }
   const plain = fixture("plain");
   assert.deepEqual(plain.calls, [], "construction must not read, mutate, load a catalog or start background work");
   const snapshot = await plain.service.buildVillageSnapshot(now);
@@ -209,36 +323,23 @@ async function main() {
   await rolled.service.buildVillageSnapshot(now);
   assert.deepEqual(rolled.calls, ["world", "roll", "world", "catalog", "query-connection", "scene", "background"]);
   const oldRead = fixture("double-read");
-  oldRead.world.visitMemoryBackfilled = false;
   await oldRead.service.buildVillageSnapshot(now);
-  assert.deepEqual(
-    oldRead.calls.slice(0, 2),
-    ["world", "roll"],
-    "Snapshot reads do not backfill retired memory stores",
-  );
+  assert.deepEqual(oldRead.calls.slice(0, 2), ["world", "roll"], "Snapshot reads remain inert");
   const colors = fixture("colors", true);
+  const capturedColors = JSON.stringify(colors.world);
   const painted = await colors.service.buildVillageSnapshot(now);
-  assert.deepEqual(colors.calls, [
-    "world",
-    "roll",
-    "catalog",
-    "mutation",
-    "world",
-    "query-connection",
-    "scene",
-    "background",
-  ]);
-  assert.equal(painted.villagers[0]!.nameColor, "colors color");
+  assert.deepEqual(colors.calls, ["world", "roll", "catalog", "query-connection", "scene", "background"]);
+  assert.equal(painted.villagers[0]!.nameColor, "");
+  assert.equal(painted.villagers[0]!.dialogueColor, "");
   assert.equal(
-    colors.world.villagers[0]!.cardSnapshot.name,
-    "colors adopted",
-    "missing paint capture must not apply other library edits",
+    JSON.stringify(colors.world),
+    capturedColors,
+    "A snapshot never backfills paint from a changed library card",
   );
-  const writes = colors.calls.filter((stage) => stage === "mutation").length;
   await colors.service.buildVillageSnapshot(now);
-  assert.equal(colors.calls.filter((stage) => stage === "mutation").length, writes);
-  for (const stage of ["world", "roll", "catalog", "scene", "background", "mutation"]) {
-    const failed = fixture(stage, stage === "mutation");
+  assert.equal(JSON.stringify(colors.world), capturedColors);
+  for (const stage of ["world", "roll", "catalog", "scene", "background"]) {
+    const failed = fixture(stage);
     failed.fail(stage);
     await assert.rejects(failed.service.buildVillageSnapshot(now), (error) => error === failed.exact);
     assert.equal(
@@ -248,56 +349,57 @@ async function main() {
     );
   }
 
-  for (const stage of ["world", "roll", "catalog", "scene", "background", "mutation"]) {
+  for (const stage of ["world", "roll", "catalog", "scene", "background"]) {
     const a = createActivationScope(),
       b = createActivationScope();
-    const fa = fixture("A", stage === "mutation"),
+    const fa = fixture("A"),
       fb = fixture("B");
     const releaseA = a.run(() => configureVillageSnapshot(fa.service)),
       releaseB = b.run(() => configureVillageSnapshot(fb.service));
-    const clearA = installDefaultActivation(a, () => {});
+
     fa.pause(stage);
-    const pending = buildVillageSnapshot(now);
+    const pending = a.run(() => buildVillageSnapshot(now));
     await fa.entered.promise;
-    const clearB = installDefaultActivation(b, () => {});
-    releaseA();
-    clearA();
-    const current = await buildVillageSnapshot(now);
+
+    b.run(() => releaseA());
+
+    const current = await b.run(() => buildVillageSnapshot(now));
     assert.equal(current.villagers[0]!.name, "B live");
     fa.gate.resolve();
     const prior = await pending;
     assert.equal(prior.villagers[0]!.name, "A live");
-    assert.equal(prior.villagers[0]!.nameColor, stage === "mutation" ? "A color" : "adopted-name");
+    assert.equal(prior.villagers[0]!.nameColor, "adopted-name");
     assert(fa.owners.every((owner) => owner === a));
     assert(fb.owners.every((owner) => owner === b));
-    assert.equal(
-      (await buildVillageSnapshot(now)).villagers[0]!.name,
-      "B live",
-      "old cleanup must not remove B's snapshot service",
+    await b.run(async () =>
+      assert.equal(
+        (await buildVillageSnapshot(now)).villagers[0]!.name,
+        "B live",
+        "old cleanup must not remove B's snapshot service",
+      ),
     );
-    releaseB();
-    clearB();
+    b.run(() => releaseB());
+
     a.dispose();
     b.dispose();
   }
   const retired = createActivationScope(),
     f = fixture("retired");
-  const release = retired.run(() => configureVillageSnapshot(f.service)),
-    clear = installDefaultActivation(retired, () => {});
+  const release = retired.run(() => configureVillageSnapshot(f.service));
   f.pause("catalog");
-  const pending = buildVillageSnapshot(now);
+  const pending = retired.run(() => buildVillageSnapshot(now));
   await f.entered.promise;
   retired.dispose();
   f.gate.resolve();
   await assert.rejects(pending, /Original snapshot connection unavailable/);
-  release();
-  clear();
+  retired.run(() => release());
+
   await assert.rejects(buildVillageSnapshot(now), /not configured/);
   console.log(
     "PASS owned Village snapshot connections, read ordering, adopted paint, exact failures and paused activation replacement",
   );
 }
-void main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

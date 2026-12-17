@@ -1,5 +1,7 @@
 # Wish-check prevention — 0.6.146
 
+This note records measurements for 0.6.146. See [current Scene cost guidance](../../docs/scene-cost.md) for current measurements and validation.
+
 ## Behavior and safety
 
 The versioned Wish response contract replaces wire check/evidence IDs with request-local `cN`/`eN` aliases. Canonical persisted IDs and routes remain unchanged. Aliases decode before per-check witness, current-citation, receipt and Wish-identity validation. Reasons are bounded; no provider-enforced schema is assumed for the inspected custom connection.

@@ -3,11 +3,10 @@ import {
   fail,
   readCharacterId,
   readVenueId,
-  readVenueSpaceClass,
+  readPlaceId,
   SETTINGS_BODY_LIMIT,
   VENUE_IMAGE_BODY_LIMIT,
 } from "../../adapters/http/route-support.js";
-import { imageTarget } from "../venues/services.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import { createVillageMap, updateVillageMap } from "./town-map-review.js";
 import { setVillageVenueImage } from "../venues/services.js";
@@ -16,7 +15,6 @@ import {
   storeVillageVenueImage,
   setZonePictureFrozen,
   retryZonePicture,
-  updateZonePicture,
 } from "./location-image.js";
 import {
   adoptSpriteArtwork,
@@ -35,44 +33,39 @@ import { spriteSetup } from "./sprite-setup.js";
 
 export function registerSpriteManagerRoutes(engine: FastifyInstance) {
   const app = engine;
-  app.get<{ Params: CharacterParams }>("/characters/:characterId/sprites/setup/settled", async (request, reply) => {
-    try {
-      return await spriteSetup().settled(readCharacterId(request.params.characterId));
-    } catch (error) {
-      return fail(reply, error, "reading settled sprite setup");
-    }
-  });
-  app.get<{ Params: CharacterParams }>("/characters/:characterId/sprites/setup", async (request, reply) => {
-    try {
-      return await spriteSetup().read(readCharacterId(request.params.characterId));
-    } catch (error) {
-      return fail(reply, error, "reading sprite setup");
-    }
-  });
-  for (const action of ["prepare", "save", "frame", "apply"] as const) {
-    app.post<{ Params: CharacterParams; Body: unknown }>(
-      "/characters/:characterId/sprites/setup/" + action,
-      async (request, reply) => {
-        const controller = new AbortController();
-        const abort = () => {
-          if (!reply.raw.writableEnded) controller.abort();
-        };
-        reply.raw.on("close", abort);
-        try {
-          const service = spriteSetup(),
-            id = readCharacterId(request.params.characterId);
-          if (action === "prepare") return await service.prepare(id, controller.signal, request.body);
-          if (action === "save") return await service.save(id, request.body);
-          if (action === "frame") return await service.frame(id, request.body);
-          return await service.applyResident(id, request.body);
-        } catch (error) {
-          return fail(reply, error, "preparing sprites");
-        } finally {
-          reply.raw.off("close", abort);
-        }
-      },
-    );
-  }
+  app.get<{ Params: CharacterParams; Querystring: { resident?: string; automatic?: string } }>(
+    "/characters/:characterId/sprites/setup/settled",
+    async (request, reply) => {
+      try {
+        return await spriteSetup().settled(
+          readCharacterId(request.params.characterId),
+          request.query.resident === "true",
+          request.query.automatic === "true",
+        );
+      } catch (error) {
+        return fail(reply, error, "reading settled sprite setup");
+      }
+    },
+  );
+  app.post<{ Params: CharacterParams; Body: unknown }>(
+    "/characters/:characterId/sprites/setup/save",
+    async (request, reply) => {
+      const controller = new AbortController();
+      const abort = () => {
+        if (!reply.raw.writableEnded) controller.abort();
+      };
+      reply.raw.on("close", abort);
+      try {
+        const service = spriteSetup(),
+          id = readCharacterId(request.params.characterId);
+        return await service.save(id, request.body, controller.signal);
+      } catch (error) {
+        return fail(reply, error, "saving Appearance");
+      } finally {
+        reply.raw.off("close", abort);
+      }
+    },
+  );
   app.get<{ Params: CharacterParams }>("/villagers/:characterId/sprites/manager", async (request, reply) => {
     try {
       return await readSpriteManager(readCharacterId(request.params.characterId));
@@ -142,16 +135,6 @@ export function registerVenueImageRoutes(engine: FastifyInstance) {
       return fail(reply, error, "retrying artwork");
     }
   });
-  app.post<{ Body: { venueId: string; zoneId: string } }>("/locations/venue/image/update", async (request, reply) => {
-    try {
-      if (typeof request.body?.zoneId !== "string") return reply.code(400).send({ error: "Choose a Zone." });
-      const target = await imageTarget(request.body);
-      if (!target) return reply.code(400).send({ error: "Choose a Zone." });
-      return await updateZonePicture(readVenueId(request.body.venueId), target);
-    } catch (error) {
-      return fail(reply, error, "updating artwork");
-    }
-  });
   app.patch<{ Body: { venueId: string; zoneId: string; frozen: boolean } }>(
     "/locations/venue/image/freeze",
     async (request, reply) => {
@@ -168,24 +151,14 @@ export function registerVenueImageRoutes(engine: FastifyInstance) {
     Body: {
       venueId?: unknown;
       connectionId?: unknown;
-      spaceClass?: unknown;
-      privateSpaceId?: unknown;
-      privateOwnerId?: unknown;
       zoneId?: unknown;
     };
   }>("/locations/venue/image", async (request, reply) => {
     try {
       return await generateVillageLocationImage(
         readVenueId(request.body?.venueId),
-        // A connection the tab named wins; anything else is left to the
-        // package's own choice. The value is not validated here because
-        // whether it draws images is a question only the Engine can answer,
-        // and it already answers it with a better message than this could.
+        readPlaceId(request.body?.zoneId),
         typeof request.body?.connectionId === "string" ? request.body.connectionId : undefined,
-        readVenueSpaceClass(request.body?.spaceClass),
-        typeof request.body?.privateOwnerId === "string" ? request.body.privateOwnerId : "",
-        false,
-        await imageTarget(request.body),
       );
     } catch (error) {
       return fail(reply, error, "drawing a place");
@@ -195,19 +168,14 @@ export function registerVenueImageRoutes(engine: FastifyInstance) {
     Body: {
       venueId?: unknown;
       image?: unknown;
-      spaceClass?: unknown;
-      privateSpaceId?: unknown;
-      privateOwnerId?: unknown;
       zoneId?: unknown;
     };
   }>("/locations/venue/image", { bodyLimit: VENUE_IMAGE_BODY_LIMIT }, async (request, reply) => {
     try {
       return await storeVillageVenueImage(
         readVenueId(request.body?.venueId),
+        readPlaceId(request.body?.zoneId),
         request.body?.image,
-        readVenueSpaceClass(request.body?.spaceClass),
-        typeof request.body?.privateOwnerId === "string" ? request.body.privateOwnerId : "",
-        await imageTarget(request.body),
       );
     } catch (error) {
       return fail(reply, error, "keeping a place's picture");
@@ -216,20 +184,19 @@ export function registerVenueImageRoutes(engine: FastifyInstance) {
   app.delete<{
     Body: {
       venueId?: unknown;
-      spaceClass?: unknown;
-      privateSpaceId?: unknown;
-      privateOwnerId?: unknown;
       zoneId?: unknown;
     };
   }>("/locations/venue/image", async (request, reply) => {
     try {
       await setVillageVenueImage(
         readVenueId(request.body?.venueId),
+        readPlaceId(request.body?.zoneId),
         null,
-        readVenueSpaceClass(request.body?.spaceClass),
-        typeof request.body?.privateOwnerId === "string" ? request.body.privateOwnerId : "",
         false,
-        await imageTarget(request.body),
+        undefined,
+        false,
+        undefined,
+        true,
       );
       return await buildVillageSnapshot();
     } catch (error) {

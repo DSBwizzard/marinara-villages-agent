@@ -1,8 +1,8 @@
-import type { VillageVenueClass } from "../../domain/models/world.js";
-import { badRequest, statusCodeOf } from "../../domain/rules/errors.js";
+import { badRequest, EngineRefusal, statusCodeOf, VillagesRequestError } from "../../domain/rules/errors.js";
+import { readSupportDiagnostic } from "../../../shared/contracts/support-diagnostic.js";
+import { coerceWorkFailure, sceneFailureMetadata, supportWorkDiagnostic } from "../../domain/rules/work-failure.js";
 import { MAX_LOCATION_IMAGE_BASE64_LENGTH } from "../../domain/rules/image-limits.js";
 import { MAX_SUBMISSION_ID_LENGTH, MAX_TOWN_MAP_IMAGE_LENGTH } from "../../domain/rules/prompt-preset.js";
-import { VENUE_CLASSES } from "../../domain/rules/venue-model.js";
 import { villagesLogger } from "../engine/runtime-host.js";
 import { runtimeDebug } from "../observability/runtime-debug.js";
 import { venueRefusal } from "../operations/operation-context.js";
@@ -18,22 +18,17 @@ export function readVenueId(value: unknown): string {
   if (venueId.length === 0) throw badRequest("A place id is required.");
   return venueId;
 }
-export function readVenueSpaceClass(value: unknown): VillageVenueClass | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !VENUE_CLASSES.includes(value as VillageVenueClass))
-    throw badRequest("Choose a valid Venue Class space.");
-  return value as VillageVenueClass;
-}
+
 export function readChatId(value: unknown): string {
   const chatId = typeof value === "string" ? value.trim() : "";
   if (chatId.length === 0) throw badRequest("A chat id is required.");
   return chatId;
 }
 export function readMessage(value: unknown): string {
-  const message = typeof value === "string" ? value.trim() : "";
-  if (message.length === 0) throw badRequest("Write something before sending it.");
+  const message = typeof value === "string" ? value : "";
+  if (message.trim().length === 0) throw badRequest("Write something before sending it.");
   if (message.length > 4000) {
-    throw badRequest("A line can be at most 4000 characters.");
+    throw badRequest("A line can be at most 4000 characters.", "SCENE_MESSAGE_TOO_LONG");
   }
   return message;
 }
@@ -63,7 +58,18 @@ export function fail(reply: FastifyReply, error: unknown, context: string) {
   const statusCode = statusCodeOf(error);
   const message = error instanceof Error ? error.message : "The village could not do that.";
   if (statusCode >= 500) villagesLogger().error(error, "[villages] %s failed", context);
-  return reply.code(statusCode).send({ error: message, code: (error as { code?: string })?.code });
+  const workFailure = coerceWorkFailure((error as { failure?: unknown })?.failure);
+  const sceneFailure = sceneFailureMetadata(workFailure);
+  const supportDiagnostic =
+    readSupportDiagnostic({
+      code: error instanceof VillagesRequestError ? error.code : undefined,
+      engineStatus: error instanceof EngineRefusal ? error.engineStatus : undefined,
+    }) ??
+    supportWorkDiagnostic(workFailure) ??
+    (statusCode === 500 ? { code: "UNEXPECTED_SERVER_ERROR" } : undefined);
+  return reply
+    .code(statusCode)
+    .send({ error: message, code: (error as { code?: string })?.code, sceneFailure, supportDiagnostic });
 }
 export type CharacterParams = { characterId: string };
 export type VenueTurnBody = {
@@ -72,9 +78,15 @@ export type VenueTurnBody = {
   mode?: unknown;
   targetId?: unknown;
   contact?: { kind?: unknown; boundaryZoneId?: unknown; delivery?: unknown };
-  attentionChoice?: { id?: unknown; zoneId?: unknown };
   submissionId?: unknown;
   expectedSceneRevision?: unknown;
+  rememberFor?: unknown;
+  plan?: unknown;
+  moveWithZoneId?: unknown;
+  accessRequest?: unknown;
+  sceneAction?: unknown;
+  sayLength?: unknown;
+  composition?: unknown;
   retryOfAttemptId?: string;
   replaceOfOperationId?: string;
 };

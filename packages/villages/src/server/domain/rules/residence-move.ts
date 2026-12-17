@@ -1,10 +1,12 @@
+import { accessibleVenueRoute } from "./venue-path.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VillageState } from "../models/world.js";
-import { badRequest, conflict } from "./errors.js";
+import { badRequest, conflict, notFound } from "./errors.js";
 import { keepAgendaPlaces } from "./resident-agenda.js";
 import { personalDestinationSpace } from "./venue-authoring.js";
-import { hasVenueClass, venueAssignedCount, venueCapacity, venueResidentIds } from "./venue-model.js";
+import { venueResidentIds, venueSleepers } from "./venue-model.js";
 import { venueZones } from "./venue-zones.js";
-import { assertResidenceAgreement } from "./residence-agreement.js";
+import { assertResidenceAgreement, matchesResidenceScope, residenceProposal } from "./residence-agreement.js";
 import { initializeVenueAccess } from "./venue-access.js";
 
 /** Pure atomic occupancy transition shared by clock catch-up and resident development. */
@@ -22,29 +24,42 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
     return false;
   }
   const destination = state.venues.find((venue) => venue.id === residence.proposedVenueId);
-  if (
-    !destination ||
-    !hasVenueClass(destination, "residence") ||
-    venueAssignedCount(destination) >= venueCapacity(destination)
-  )
-    throw conflict("The new venue is no longer available for this move.");
+  if (!destination) throw conflict("The new venue is no longer available for this move.");
   const old = state.venues.find((venue) =>
     characterId === "player" ? venue.occupancy.playerHome : venueResidentIds(venue).includes(characterId),
   );
+  if (old === destination) {
+    destination.destinations ??= {};
+    destination.destinations[characterId] = {
+      ...destination.destinations[characterId],
+      sleep: residence.agreement!.sleepZoneId,
+    };
+    initializeVenueAccess(destination);
+    const homeZone = destination.destinations[characterId].home;
+    if (
+      homeZone &&
+      !accessibleVenueRoute(
+        state,
+        destination,
+        characterId,
+        homeZone,
+        new ZonedDate(now.toISOString(), state.timeZone || "UTC"),
+      )
+    )
+      destination.destinations[characterId].home = residence.agreement!.sleepZoneId;
+    destination.access!.revision++;
+    residence.proposedVenueId = "";
+    residence.status = "current";
+    residence.completesAt = "";
+    keepAgendaPlaces(state);
+    return true;
+  }
   destination.layoutVersion = 1;
   destination.zones ??= venueZones(destination);
   if (old) {
     old.zones ??= venueZones(old);
     old.layoutVersion = 1;
   }
-  const previousHouseholds = new Map(
-    [old, destination]
-      .filter((venue) => !!venue)
-      .map((venue) => [
-        venue.id,
-        [...venueResidentIds(venue), ...(venue.occupancy.playerHome ? ["player"] : [])].sort(),
-      ]),
-  );
   const archivedAt = new Date(now).toISOString();
   const oldPrivate = old && personalDestinationSpace(old, characterId);
   if (old) {
@@ -54,6 +69,7 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
         ...(old.archivedPrivateSpaces ?? []),
         ...allOwned
           .sort((a, b) => Number(b.id === oldPrivate?.id) - Number(a.id === oldPrivate?.id))
+          .filter((space) => !venueSleepers(old, space.id).some((id) => id !== characterId))
           .map((space) => ({
             ownerId: characterId,
             archivedAt,
@@ -64,14 +80,14 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
       if (old.layoutVersion === 1) {
         for (const zone of old.zones?.filter((zone) => zone.ownerId === characterId) ?? [])
           changeRoomOwner(old, zone, undefined);
-        const ownedIds = new Set(allOwned.map((space) => space.id));
-        old.playerInvitations = old.playerInvitations?.filter((invitation) => !ownedIds.has(invitation.zoneId ?? ""));
       }
     }
     old.residentIds = venueResidentIds(old).filter((id) => id !== characterId);
     old.playerSeenPrivateIds = (old.playerSeenPrivateIds ?? []).filter((id) => id !== characterId);
     old.occupancy.residentCharacterId = old.residentIds[0] ?? null;
-    if (old.destinations) delete old.destinations[characterId];
+    if (old.destinations?.[characterId]?.work)
+      old.destinations[characterId] = { work: old.destinations[characterId].work };
+    else if (old.destinations) delete old.destinations[characterId];
   }
   if (characterId === "player") {
     for (const venue of state.venues)
@@ -84,7 +100,11 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   } else destination.residentIds = [...venueResidentIds(destination), characterId];
   destination.playerSeenPrivateIds = (destination.playerSeenPrivateIds ?? []).filter((id) => id !== characterId);
   const zone = destination.zones!.find((zone) => zone.id === residence.agreement!.sleepZoneId)!;
-  if (zone.kind === "private-residence") {
+  if (
+    zone.kind === "personal" &&
+    !zone.ownerId &&
+    !venueSleepers(destination, zone.id).some((id) => id !== characterId)
+  ) {
     if (zone.image || zone.seen)
       destination.archivedZones = [
         ...(destination.archivedZones ?? []),
@@ -92,14 +112,12 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
       ].slice(-64);
     changeRoomOwner(destination, zone, characterId);
     destination.destinations ??= {};
-    destination.destinations[characterId] = { sleep: zone.id };
+    destination.destinations[characterId] = { ...destination.destinations[characterId], sleep: zone.id };
   }
   destination.destinations ??= {};
-  destination.destinations[characterId] = { sleep: zone.id };
+  destination.destinations[characterId] = { ...destination.destinations[characterId], sleep: zone.id };
   for (const venue of [old, destination].filter((venue) => !!venue)) {
     initializeVenueAccess(venue);
-    if (JSON.stringify([...venue.access!.managerIds].sort()) === JSON.stringify(previousHouseholds.get(venue.id)))
-      venue.access!.managerIds = [...venueResidentIds(venue), ...(venue.occupancy.playerHome ? ["player"] : [])];
     venue.access!.revision++;
   }
   destination.occupancy.residentCharacterId = destination.residentIds[0] ?? null;
@@ -111,12 +129,22 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   return true;
 }
 
-function changeRoomOwner(
+export function changeRoomOwner(
   venue: import("../models/world.js").VillageVenue,
   zone: import("../models/world.js").VillageVenueZone,
   ownerId: string | undefined,
 ): void {
+  const previousOwner = zone.ownerId;
   zone.ownerId = ownerId;
+  const roommates = venueSleepers(venue, zone.id).filter((id) => id !== previousOwner);
+  if (!ownerId && roommates.length) {
+    if (zone.access) {
+      zone.access.managerIds = zone.access.managerIds?.filter((id) => id !== previousOwner) ?? null;
+      zone.access.memberIds = zone.access.memberIds.filter((id) => id !== previousOwner);
+      zone.access.inviterIds = zone.access.inviterIds.filter((id) => id !== previousOwner);
+    }
+    return;
+  }
   zone.access = {
     mode: "permission-required",
     managerIds: ownerId ? [ownerId] : null,
@@ -128,5 +156,99 @@ function changeRoomOwner(
   };
   for (const permission of venue.access?.permissions ?? [])
     if (permission.zoneId === zone.id) permission.revoked = true;
-  venue.playerInvitations = venue.playerInvitations?.filter((invite) => invite.zoneId !== zone.id);
+}
+
+export function requestResidenceMove(
+  state: VillageState,
+  characterId: string,
+  proposedVenueId: string,
+  requestedBy: "player" | "villager",
+  privateZoneId: string,
+  requestId: string,
+  now: Date,
+  proposerId = requestedBy === "player" ? "player" : characterId,
+) {
+  if (characterId !== "player" && !state.villagers.some((villager) => villager.characterId === characterId)) {
+    throw notFound("That villager is not in this village.");
+  }
+  const destination = state.venues.find((venue) => venue.id === proposedVenueId);
+  if (!destination) throw notFound("That place is no longer in the village.");
+  const current = state.residences.find((residence) => residence.characterId === characterId);
+  if (current && current.status !== "current" && !current.holdReason) {
+    let stale = false;
+    try {
+      assertResidenceAgreement(state, current, false, now.toISOString());
+    } catch {
+      stale = true;
+    }
+    if (!stale) throw conflict("That person already has a move request in progress.");
+  }
+  const next = residenceProposal(
+    state,
+    characterId,
+    destination,
+    requestedBy,
+    now.toISOString(),
+    privateZoneId,
+    requestId,
+    proposerId,
+  );
+  if (venueSleepers(destination, next.agreement!.sleepZoneId).includes(characterId))
+    throw conflict("This is already the person's home and sleeping Zone.");
+  const index = state.residences.findIndex((residence) => residence.characterId === characterId);
+  if (index < 0) state.residences.push(next);
+  else state.residences[index] = next;
+  if (next.agreement!.requiredIds.every((id) => next.agreement!.approvals[id]))
+    decideResidenceMove(
+      state,
+      characterId,
+      true,
+      proposerId === "player" ? "player" : "villager",
+      proposerId,
+      next.agreement!.scope,
+      now,
+    );
+}
+
+export function decideResidenceMove(
+  state: VillageState,
+  characterId: string,
+  approved: boolean,
+  actor: "player" | "villager",
+  approverId: string | undefined,
+  expectedScope: string | undefined,
+  now: Date,
+) {
+  const residence = state.residences.find((entry) => entry.characterId === characterId);
+  if (!residence || !["pending", "moving"].includes(residence.status) || residence.proposedVenueId.length === 0) {
+    throw badRequest("That villager has no pending residence change.");
+  }
+  const approver = actor === "player" ? "player" : approverId || characterId;
+  const allowed = [
+    ...(residence.agreement?.requiredIds ?? []),
+    ...(residence.requestedBy === "player" ? ["player"] : []),
+  ];
+  if (!allowed.includes(approver))
+    throw conflict("Only the incoming person, housemates and destination managers may decide this move.");
+  if (!expectedScope || !matchesResidenceScope(state, residence, expectedScope))
+    throw conflict("This decision does not match the reviewed move. Review the current request.");
+  if (!approved) {
+    if (actor === "villager") residence.villagerDecision = "denied";
+    state.residences = state.residences.filter((entry) => entry.characterId !== characterId);
+    return;
+  }
+  assertResidenceAgreement(state, residence, false, now.toISOString());
+  if (residence.status === "moving") return;
+  residence.agreement!.approvals[approver] = true;
+  try {
+    assertResidenceAgreement(state, residence, true, now.toISOString());
+  } catch {
+    return;
+  }
+
+  residence.status = "moving";
+  residence.villagerDecision = "approved";
+  residence.approvedAt = now.toISOString();
+  residence.completesAt = new Date(now.getTime() + (characterId === "player" ? 0 : 24 * 60 * 60_000)).toISOString();
+  if (characterId === "player") completeResidenceMove(state, characterId, true, now);
 }

@@ -31,34 +31,24 @@ function isVillageVenue(value: unknown): boolean {
     typeof value.category !== "string" ||
     !isStringArray(value.capabilities) ||
     !isRecord(value.presentation) ||
-    !isRecord(value.occupancy) ||
-    !isRecord(value.state)
+    !isRecord(value.occupancy)
   ) {
     return false;
   }
 
-  const { presentation, occupancy, state } = value;
+  const { presentation, occupancy } = value;
   return (
     isVenueImage(presentation.image) &&
     isNullableFiniteNumber(presentation.x) &&
     isNullableFiniteNumber(presentation.y) &&
     typeof occupancy.playerHome === "boolean" &&
     isNullableString(occupancy.residentCharacterId) &&
-    isNullableString(occupancy.homeKind) &&
-    Number.isSafeInteger(state.revision) &&
-    Number(state.revision) >= 0 &&
-    (state.recent === null ||
-      (isRecord(state.recent) &&
-        typeof state.recent.text === "string" &&
-        state.recent.text.length <= 600 &&
-        typeof state.recent.occurredAt === "string" &&
-        typeof state.recent.expiresAt === "string")) &&
-    typeof state.updatedAt === "string"
+    isNullableString(occupancy.homeKind)
   );
 }
 
 /**
- * Drops malformed venue and request records from API snapshots before render
+ * Drops malformed Venue records from API snapshots before render
  * code can read their required nested objects. Valid records are retained.
  */
 export function normalizeVillageSnapshot<T>(snapshot: T): T {
@@ -66,25 +56,9 @@ export function normalizeVillageSnapshot<T>(snapshot: T): T {
 
   const venues = snapshot.settings.venues;
   const normalizedVenues = venues.filter(isVillageVenue);
-  const requests = Array.isArray(snapshot.venueRequests) ? snapshot.venueRequests : [];
-  const normalizedRequests = requests.filter(
-    (entry) =>
-      isRecord(entry) &&
-      typeof entry.id === "string" &&
-      isRecord(entry.venueDraft) &&
-      typeof entry.venueDraft.name === "string" &&
-      typeof entry.venueDraft.category === "string",
-  );
-  if (
-    normalizedVenues.length === venues.length &&
-    normalizedRequests.length === requests.length &&
-    requests === snapshot.venueRequests
-  )
-    return snapshot;
-
+  if (normalizedVenues.length === venues.length) return snapshot;
   return {
     ...snapshot,
-    venueRequests: normalizedRequests,
     settings: {
       ...snapshot.settings,
       venues: normalizedVenues,

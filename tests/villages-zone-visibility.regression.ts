@@ -14,10 +14,11 @@ import { createVenueCommands } from "../packages/villages/src/server/features/ve
 
 const at = "2026-10-29T12:00:00.000Z";
 const source = defaultVillageState();
-const home = venueDraft({ name: "Home", description: "A blue door", classes: ["residence"] }, null);
+const home = venueDraft({ name: "Home", description: "A blue door" }, null);
 home.id = "home";
 home.layoutVersion = 1;
 home.residentIds = ["resident"];
+
 home.zones = [
   {
     ...defaultVenueSpace("residence", "A blue door"),
@@ -30,7 +31,7 @@ home.zones = [
     ...defaultVenueSpace("residence", "An oak desk beside a green bed."),
     id: "room",
     name: "Bedroom",
-    kind: "private-residence",
+    kind: "personal",
     ownerId: "resident",
     seen: false,
     connectedTo: ["exterior"],
@@ -41,7 +42,7 @@ home.zones = [
 ];
 initializeVenueAccess(home);
 source.venues = [home];
-// A saved pre-change observation must neither mask current details nor require conversion.
+// Retired observation fields are ignored; a new visit records the current observation.
 const legacy = {
   ...home.zones[1],
   lastObserved: { description: "Old remembered room", state: home.zones[1].state, observedAt: at },
@@ -57,8 +58,8 @@ assert.equal(access().allowed, false);
 const before = JSON.stringify(state);
 const view = villageSettings(state, player, null, undefined, new Date(at));
 const shown = view.venues[0].zones!.find((zone) => zone.id === "room")!;
-assert.equal(shown.description, "An oak desk beside a green bed.");
-assert.equal(shown.image?.id, "room-art");
+assert.equal(shown.description, "");
+assert.equal(shown.image, null);
 assert.equal(shown.seen, false);
 assert.equal(shown.accessView!.decision.allowed, false);
 assert.equal(JSON.stringify(state), before, "reading a Zone neither visits nor changes it");
@@ -82,18 +83,16 @@ const commands = createVenueCommands({
 });
 await commands.setVillageVenueImage(
   "home",
-  { id: "replacement", ref: "global-gallery:replacement", url: "/replacement.webp" },
-  undefined,
-  "",
-  false,
   "room",
+  { id: "replacement", ref: "global-gallery:replacement", url: "/replacement.webp" },
+  false,
 );
-assert.equal(room().image?.id, "replacement", "artwork can be replaced without visiting or receiving entry permission");
+assert.equal(room().image?.id, "replacement", "an internal artwork commit grants no entry permission");
 assert.equal(room().seen, false);
 assert.equal(room().freezePicture, true);
 assert.equal(access().allowed, false, "editing art grants no gameplay access");
 assert.equal(sceneReads, 0, "artwork does not require or reconcile a private Scene");
-await commands.setVillageVenueImage("home", null, undefined, "", false, "room");
+await commands.setVillageVenueImage("home", "room", null, false);
 state = coerceVillageState(JSON.parse(JSON.stringify(state)));
 assert.equal(room().image, null);
 assert.equal(room().picture?.removed, true, "explicit removal survives saved-world reload");

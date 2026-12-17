@@ -1,87 +1,196 @@
-import { useLayoutEffect, useRef } from "react";
+import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
+import { request } from "../../shared/api.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { ELEMENT_TAG } from "../../shared/constants.js";
+import { StorybookHeading } from "../../shared/StorybookHeading.js";
 import { PeopleBook } from "./PeopleBook.js";
-import { AvatarFace } from "./ResidentPanels.js";
+import { PersonDirectoryCard } from "./PersonDirectoryCard.js";
 import type { RosterScreenController } from "./screen-contracts.js";
+import { AddVisitorDialog } from "./VisitorControls.js";
+import { visitorVisitLabel } from "./calculations.js";
+import { NpcEncounters } from "./NpcEncounters.js";
 
 export function RosterScreen({
   controller,
-  onClose,
-  readingPosition,
+  selectedId,
+  onDirectory,
+  warmPortraits,
 }: {
   controller: RosterScreenController;
-  onClose?: () => void;
-  readingPosition?: { current: number };
+  selectedId?: string;
+  onDirectory?: () => Promise<boolean>;
+  warmPortraits?: boolean;
 }) {
-  const content = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (content.current) content.current.scrollTop = readingPosition?.current ?? 0;
-  }, [readingPosition]);
-  const { error, menuPage, openPerson, portraits, screen, setMenuPage, snapshot } = controller;
+  const [npcSearch, setNpcSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [tab, setTab] = useState<"Villagers" | "Visitors" | "NPCs">("Villagers");
+  const [addingVisitor, setAddingVisitor] = useState<HTMLElement | null>(null);
+  const { error, menuPage, openPerson, portraits, screen, snapshot } = controller;
   if (screen !== "menu" || menuPage !== "villagers") return null;
-  const villagers = snapshot?.villagers ?? [];
+  const selectedTab = selectedId
+    ? selectedId.startsWith("npc:")
+      ? "NPCs"
+      : snapshot?.visitors?.some((visitor) => visitor.characterId === selectedId)
+        ? "Visitors"
+        : "Villagers"
+    : tab;
+  const showVisitors = selectedTab === "Visitors";
+  const showNpcs = selectedTab === "NPCs";
+  if (selectedId && tab !== selectedTab) {
+    setTab(selectedTab);
+    setNpcSearch("");
+    setPage(0);
+  }
+  const chooseTab = async (next: typeof tab) => {
+    if (next === selectedTab || (selectedId && onDirectory && !(await onDirectory()))) return;
+    setTab(next);
+    setNpcSearch("");
+    setPage(0);
+  };
+  const notice = snapshot?.visitorNotice;
+  const visitVenue = notice && snapshot.settings.venues.find((venue) => venue.id === notice.venueId);
+  const people = (showVisitors ? snapshot?.visitors : snapshot?.villagers) ?? [];
+  const pageCount = Math.max(1, Math.ceil(people.length / 4));
+  const currentPage = Math.min(page, pageCount - 1);
+  if (page !== currentPage) setPage(currentPage);
   return (
     <div className={`${ELEMENT_TAG}-root ${ELEMENT_TAG}-directory-root`} data-page="villagers">
-      <PeopleBook
-        label="People notebook"
-        toolbar={
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-notebook-close`}
-            onClick={onClose ?? (() => setMenuPage("index"))}
-          >
-            Close ×
-          </button>
-        }
-      >
-        <main className={`${ELEMENT_TAG}-directory-paper`} aria-label="Villagers directory">
+      <PeopleBook label="People notebook">
+        <main className={`${ELEMENT_TAG}-directory-paper`} aria-label={`${selectedTab} directory`}>
           <header className={`${ELEMENT_TAG}-directory-head`}>
-            <h1>Villagers</h1>
+            <StorybookHeading>People</StorybookHeading>
+            {showVisitors && snapshot ? (
+              <button
+                type="button"
+                aria-label="Add Visitor"
+                title="Add Visitor"
+                onClick={(event) =>
+                  setAddingVisitor(event.currentTarget.closest<HTMLElement>(`.${ELEMENT_TAG}-desk-workspace`))
+                }
+              >
+                <span aria-hidden="true">+</span>
+              </button>
+            ) : selectedTab === "Villagers" && visitVenue && notice ? (
+              <button
+                type="button"
+                className={`${ELEMENT_TAG}-directory-find-visitor`}
+                title={notice.venueName}
+                onClick={() => controller.openVenue(visitVenue)}
+              >
+                Find visitor
+              </button>
+            ) : null}
           </header>
-          {error ? (
-            <p role="alert" className={`${ELEMENT_TAG}-dossier-warning`}>
-              {error}
-            </p>
+          <nav className={`${ELEMENT_TAG}-people-sections`} aria-label="People sections">
+            {(["Villagers", "Visitors", "NPCs"] as const).map((entry) => (
+              <button
+                key={entry}
+                type="button"
+                aria-pressed={selectedTab === entry}
+                onClick={() => void chooseTab(entry)}
+              >
+                {entry}
+              </button>
+            ))}
+          </nav>
+          {error ? <ErrorNotice action="person" message={error} className={`${ELEMENT_TAG}-dossier-warning`} /> : null}
+          {!showNpcs && snapshot?.arrivalHistory ? (
+            <StartingHistoryPreparation
+              people={[...snapshot.villagers, ...(snapshot.visitors ?? [])]
+                .filter((p) => snapshot.arrivalHistory!.people.includes(p.characterId))
+                .map((p) => p.name)}
+              retryMissing={async () =>
+                controller.setSnapshot(
+                  await request("/setup/preparation/retry", {
+                    method: "POST",
+                    body: JSON.stringify({ actionId: createVillagesClientId() }),
+                  }),
+                )
+              }
+              jobs={snapshot.backgroundWork}
+              conflict={snapshot.arrivalHistory.conflict}
+              loreReview={snapshot.arrivalHistory.loreReview}
+              onChange={async () => controller.setSnapshot(await request("/setup/preparation"))}
+            />
           ) : null}
-          <div
-            className={`${ELEMENT_TAG}-directory-reading`}
-            ref={content}
-            onScroll={() => {
-              if (readingPosition && content.current) readingPosition.current = content.current.scrollTop;
-            }}
-          >
-            <div className={`${ELEMENT_TAG}-directory-grid`}>
-              {[
-                villagers.slice(0, Math.ceil(villagers.length / 2)),
-                villagers.slice(Math.ceil(villagers.length / 2)),
-              ].map((page, index) => (
-                <div className={`${ELEMENT_TAG}-directory-page`} key={index}>
-                  {page.map((person) => (
-                    <button
-                      type="button"
+          <div className={`${ELEMENT_TAG}-directory-reading`}>
+            {showNpcs ? (
+              <NpcEncounters
+                key={snapshot?.worldScope}
+                scope={snapshot?.worldScope ?? ""}
+                search={npcSearch}
+                onSearch={setNpcSearch}
+                selectedId={selectedId}
+                timeZone={snapshot?.clock?.timeZone}
+              />
+            ) : people.length ? (
+              <div className={`${ELEMENT_TAG}-directory-grid`}>
+                {people.slice(currentPage * 4, currentPage * 4 + 4).map((person) => {
+                  const visitor = showVisitors
+                    ? snapshot?.visitors?.find((entry) => entry.characterId === person.characterId)
+                    : undefined;
+                  return (
+                    <PersonDirectoryCard
                       key={person.characterId}
-                      className={`${ELEMENT_TAG}-directory-card`}
-                      aria-label={`Open ${person.name} profile`}
-                      onClick={() => openPerson({ actorId: person.characterId, returnTo: "menu" })}
-                    >
-                      <AvatarFace
-                        portrait={portraits[person.characterId]}
-                        name={person.name}
-                        className={`${ELEMENT_TAG}-avatar`}
-                      />
-                      <span className={`${ELEMENT_TAG}-directory-text`}>
-                        <strong>{person.name}</strong>
-                        {person.summary ? <small>{person.summary}</small> : null}
-                        {person.missing ? <small>Card missing</small> : null}
-                      </span>
-                      <span aria-hidden="true">›</span>
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-            {!snapshot ? <p role="status">Reading villagers…</p> : !villagers.length ? <p>No villagers yet.</p> : null}
+                      name={person.name}
+                      portrait={portraits[person.characterId]}
+                      warmPortrait={warmPortraits}
+                      selected={selectedId === person.characterId}
+                      label={`Open ${person.name} profile`}
+                      onOpen={() => openPerson({ actorId: person.characterId, returnTo: "menu" })}
+                      detail={
+                        <>
+                          {visitor ? <small>{visitorVisitLabel(visitor, snapshot?.clock?.timeZone)}</small> : null}
+                          {"missing" in person && person.missing ? <small>Card missing</small> : null}
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              <p role={!snapshot ? "status" : undefined}>
+                {!snapshot ? "Reading people…" : showVisitors ? "No visitors yet." : "No villagers yet."}
+              </p>
+            )}
           </div>
+          {!showNpcs && pageCount > 1 ? (
+            <nav className={`${ELEMENT_TAG}-directory-pagination`} aria-label="People pages">
+              <button
+                type="button"
+                aria-label="Previous people page"
+                disabled={currentPage === 0}
+                onClick={() => setPage(currentPage - 1)}
+              >
+                ←
+              </button>
+              <span role="status">
+                {currentPage + 1} / {pageCount}
+              </span>
+              <button
+                type="button"
+                aria-label="Next people page"
+                disabled={currentPage + 1 === pageCount}
+                onClick={() => setPage(currentPage + 1)}
+              >
+                →
+              </button>
+            </nav>
+          ) : null}
+          {addingVisitor && snapshot
+            ? createPortal(
+                <AddVisitorDialog
+                  snapshot={snapshot}
+                  setSnapshot={controller.setSnapshot}
+                  scope={addingVisitor}
+                  onClose={() => setAddingVisitor(null)}
+                />,
+                addingVisitor,
+              )
+            : null}
         </main>
       </PeopleBook>
     </div>

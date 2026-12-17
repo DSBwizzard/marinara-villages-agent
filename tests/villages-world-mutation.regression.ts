@@ -1,103 +1,105 @@
-import { venueFixture } from "./helpers/venues.fixture.js";
+// Test cases: world-mutation/identity, world-mutation/capacity, world-mutation/native-ledger
 import assert from "node:assert/strict";
+import { runCase } from "../scripts/test-cases.mjs";
+import { venueFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import type { VillageVenue } from "../packages/villages/src/server/domain/models/world.js";
-import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { normalizeVillageMutation } from "../packages/villages/src/server/domain/rules/world-mutation.js";
 
-// Domain-only aggregate rules with deterministic clocks/IDs; no Engine, storage or providers.
-const fresh = defaultVillageState();
-const events: string[] = [];
-let clock = 0;
-const sources = {
-  now() {
-    events.push("clock");
-    return new Date(Date.UTC(2026, 9, 6, 12, clock++));
-  },
-  seed() {
-    events.push("seed");
-    return "stable-world-seed";
-  },
-};
-normalizeVillageMutation(
-  fresh,
-  fresh.seed,
-  (state) => {
-    events.push("mutation");
-    for (const id of ["first", "second"])
-      state.exchangeReceipts[id] = {
-        id,
-        sceneId: "scene",
-        submissionId: id,
-        domain: "memories",
-        at: "",
-        evidenceIds: [],
-        reason: "Recorded evidence",
-        notice: { id, kind: "memory", text: "A recorded memory" },
-      };
-  },
-  sources,
-);
-assert.deepEqual(events, ["mutation", "clock", "clock", "clock", "seed"]);
-assert.equal(fresh.exchangeReceipts.first.noticeSequence, 1);
-assert.equal(fresh.exchangeReceipts.second.noticeSequence, 2);
-assert.equal(fresh.exchangeReceipts.first.committedAt, "2026-10-06T12:00:00.000Z");
-assert.equal(fresh.exchangeReceipts.second.committedAt, "2026-10-06T12:01:00.000Z");
-assert.equal(fresh.foundedAt, "2026-10-06T12:02:00.000Z");
-assert.equal(fresh.seed, "stable-world-seed");
-events.length = 0;
-normalizeVillageMutation(fresh, fresh.seed, () => {}, sources);
-assert.deepEqual(events, [], "existing notice order, founding stamp and seed are never regenerated");
-assert.equal(fresh.noticeSequence, 2);
-assert.equal(fresh.foundedAt, "2026-10-06T12:02:00.000Z");
-
-function venue(index: number): VillageVenue {
-  return venueFixture({
-    residentIds: [null].filter((id) => typeof id === "string" && !!id),
-    id: `venue-${index}`,
-    name: `Venue ${index}`,
-    classes: ["residence"],
-    description: "A usable room",
-    category: "",
-    spaces: [defaultVenueSpace("residence", "A usable room")],
-    presentation: { image: null, x: null, y: null },
-    occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-    capabilities: [],
-    state: { condition: "standing", furniture: [], publicFacts: [], updatedAt: "" },
+const at = "2026-11-10T12:00:00.000Z";
+const venue = (index: number) =>
+  venueFixture({
+    spaces: [{ id: "residence", description: "A usable room.", image: null }],
+    id: "venue-" + index,
+    name: "Venue " + index,
+    description: "A usable room.",
   });
-}
-const oversizedSave = {
-  ...defaultVillageState(),
-  foundedAt: fresh.foundedAt,
-  seed: fresh.seed,
-  venues: Array.from({ length: 17 }, (_, index) => venue(index)),
-};
-assert.doesNotThrow(
-  () =>
-    normalizeVillageMutation(
-      oversizedSave,
-      oversizedSave.seed,
-      (state) => {
-        state.name = "Renamed";
+
+await runCase("world-mutation/identity", () => {
+  const world = defaultVillageState(),
+    events: string[] = [],
+    sources = {
+      now() {
+        events.push("clock");
+        return new Date(at);
       },
-      sources,
-    ),
-  "an existing over-capacity save still accepts unrelated edits",
-);
-events.length = 0;
-assert.throws(
-  () =>
-    normalizeVillageMutation(
-      oversizedSave,
-      oversizedSave.seed,
-      (state) => {
-        state.venues.push(venue(18));
+      seed() {
+        events.push("seed");
+        return "stable-world-seed";
       },
-      sources,
-    ),
-  /maximum 16 total/,
-);
-assert.deepEqual(events, [], "rejected capacity growth never stamps notices or generates identities");
-console.log(
-  "Village mutation domain passed: deterministic stamp/ID admission, notice order/replay, and existing-save capacity compatibility; no Engine or providers.",
-);
+    };
+  normalizeVillageMutation(
+    world,
+    (state) => {
+      events.push("mutation");
+      state.name = "Founded village";
+    },
+    sources,
+  );
+  assert.equal(events[0], "mutation", "the admitted change precedes generated identities");
+  assert.equal(world.name, "Founded village");
+  assert.equal(world.foundedAt, at);
+  assert.equal(world.seed, "stable-world-seed");
+  normalizeVillageMutation(
+    world,
+    (state) => {
+      state.name = "Renamed village";
+    },
+    sources,
+  );
+  assert.equal(world.foundedAt, at, "ordinary edits preserve founding time");
+  assert.equal(world.seed, "stable-world-seed");
+  assert.equal(events.filter((event) => event === "seed").length, 1, "ordinary edits never regenerate world identity");
+});
+
+await runCase("world-mutation/capacity", () => {
+  const world = defaultVillageState();
+  world.foundedAt = at;
+  world.seed = "at-capacity";
+  world.venues = Array.from({ length: 16 }, (_, index) => venue(index));
+  normalizeVillageMutation(world, (state) => {
+    state.name = "At the current Venue limit";
+  });
+  assert.equal(world.name, "At the current Venue limit");
+  let generated = 0;
+  assert.throws(
+    () =>
+      normalizeVillageMutation(
+        world,
+        (state) => {
+          state.venues.push(venue(16));
+        },
+        {
+          now() {
+            generated++;
+            return new Date(at);
+          },
+          seed() {
+            generated++;
+            return "unexpected";
+          },
+        },
+      ),
+    /maximum 16 total/,
+  );
+  assert.equal(generated, 0, "rejected capacity growth generates no time or identity effects");
+});
+
+await runCase("world-mutation/native-ledger", () => {
+  const world = defaultVillageState(),
+    fresh = venue(0);
+  delete fresh.access;
+  normalizeVillageMutation(world, (state) => {
+    state.venues.push(fresh);
+  });
+  assert(world.venues[0].access, "newly authored Venues receive native policy");
+  const missing = structuredClone(world);
+  delete missing.venues[0].access;
+  const before = structuredClone(missing);
+  assert.throws(() => normalizeVillageMutation(missing, () => {}), /native access ledger/);
+  assert.deepEqual(missing, before, "a damaged current ledger is rejected without reconstructing authority");
+  const ledger = structuredClone(world.venues[0].access);
+  normalizeVillageMutation(world, (state) => {
+    state.name = "Renamed native village";
+  });
+  assert.deepEqual(world.venues[0].access, ledger, "unrelated edits preserve access evidence and receipts");
+});

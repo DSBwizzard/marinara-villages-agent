@@ -1,74 +1,40 @@
-import { currentVillageCircumstances } from "../../domain/rules/prompt-preset.js";
 import type { FastifyInstance } from "fastify";
-import { decisionAdapterStatus } from "../../adapters/engine/decisions-adapter.js";
 import { listVillageLorebooks, readVillageLore } from "../../adapters/engine/lorebooks.js";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { fail, readCharacterId, SETTINGS_BODY_LIMIT } from "../../adapters/http/route-support.js";
-import { readRuntimeDebug, saveRuntimeDebug, readLoreInspections } from "../../adapters/observability/runtime-debug.js";
+import {
+  readRuntimeDebug,
+  saveRuntimeDebug,
+  readLoreInspections,
+  readLoreTrigger,
+  readLoreActivity,
+  readLoreEntry,
+} from "../../adapters/observability/runtime-debug.js";
 import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
-import { readInterpretationDiagnostics } from "../generation/interpretation-diagnostics.js";
 import { readVillageAuthority } from "../world/village-store.js";
 import { setVillageHomeBuildingNames } from "../venues/services.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import { readVillageConnectionSettings, saveVillageConnections } from "./connections.js";
-import { readInterpretationSettings, saveInterpretationSettings } from "./interpretation-settings.js";
 import { readVillageWriting, saveVillageWriting } from "./narration-settings.js";
 import { refreshPlayerPersona } from "./persona-cache.js";
 import { buildVillagePersonaCatalog, readVillagePersonaPreview } from "./personas.js";
 import { readUsageMeter, resetUsagePeriod, saveLinkApiGroup, saveUsageRate } from "./usage-meter.js";
 import { previewVillageBurst } from "./usage-preview.js";
+import { readVillageBackgroundPace } from "./village-settings-service.js";
 import {
   setScenerySettings,
+  villageSettings,
   setVillageBackgroundPace,
   setVillageNarrativeConsequence,
   setVillageCharacterSpeechColors,
   setVillageLoreSettings,
   setVillageName,
   setVillagePlayer,
-  setVillagePromptKnowledge,
   setVillageSendOnEnter,
   setVillageSpriteCardFlipEnabled,
   setVillageSpriteVariantsEnabled,
   setVillageWorldName,
 } from "./village-settings.js";
-
-export function registerInterpretationRoutes(engine: FastifyInstance) {
-  engine.get("/interpretation-settings", async (_request, reply) => {
-    try {
-      const settings = await readInterpretationSettings();
-      return {
-        settings,
-        status: settings.decisionsEnabled
-          ? await decisionAdapterStatus()
-          : { available: false, reason: "Decisions is off" },
-      };
-    } catch (error) {
-      return fail(reply, error, "reading interpretation settings");
-    }
-  });
-  engine.patch("/interpretation-settings", { bodyLimit: 1024 }, async (request, reply) => {
-    try {
-      const settings = await saveInterpretationSettings(request.body);
-      return {
-        settings,
-        status: settings.decisionsEnabled
-          ? await decisionAdapterStatus()
-          : { available: false, reason: "Decisions is off" },
-      };
-    } catch (error) {
-      return fail(reply, error, "saving interpretation settings");
-    }
-  });
-  engine.get<{ Params: { sceneId: string } }>("/interpretation-diagnostics/:sceneId", async (request, reply) => {
-    try {
-      const id = request.params.sceneId;
-      if (!/^[a-zA-Z0-9:_-]{1,128}$/u.test(id)) throw badRequest("Invalid Scene ID.");
-      return await readInterpretationDiagnostics(id);
-    } catch (error) {
-      return fail(reply, error, "reading interpretation diagnostics");
-    }
-  });
-}
 export function registerPersonaRoutes(engine: FastifyInstance) {
   const app = engine;
   app.get("/personas", async (_request, reply) => {
@@ -142,15 +108,49 @@ export function registerUsageRoutes(engine: FastifyInstance) {
 }
 export function registerRuntimeDiagnosticsRoutes(engine: FastifyInstance) {
   const app = engine;
-  app.get("/debug/lore", async (_request, reply) => {
+  app.get<{ Querystring: { activity?: unknown } }>("/debug/lore", async (request, reply) => {
     try {
+      if (request.query?.activity === "summary") return await readLoreActivity(true);
+      if (request.query?.activity !== undefined) throw badRequest("Choose a Lore activity query.");
       return await readLoreInspections();
     } catch (error) {
       return fail(reply, error, "inspecting lorebooks");
     }
   });
-  app.post<{ Body: { query?: unknown } }>("/debug/lore", { bodyLimit: 12000 }, async (request, reply) => {
+  app.post<{
+    Body: {
+      action?: unknown;
+      scope?: unknown;
+      query?: unknown;
+      inspectionId?: unknown;
+      bookId?: unknown;
+      entryId?: unknown;
+      target?: unknown;
+    };
+  }>("/debug/lore", { bodyLimit: 12000 }, async (request, reply) => {
     try {
+      if (request.body?.action === "summary" || request.body?.action === "activity")
+        return await readLoreActivity(request.body.action === "summary");
+      if (request.body?.action === "entry")
+        return await readLoreEntry(
+          request.body.scope,
+          request.body.inspectionId,
+          request.body.bookId,
+          request.body.entryId,
+          request.body.target,
+        );
+      if (request.body?.action !== undefined) throw badRequest("Choose a Lore activity action.");
+      if (
+        request.body &&
+        typeof request.body === "object" &&
+        ["inspectionId", "bookId", "entryId"].some((key) => key in request.body)
+      )
+        return await readLoreTrigger(
+          request.body.inspectionId,
+          request.body.bookId,
+          request.body.entryId,
+          request.body.target,
+        );
       await readLoreInspections(); // Explicit creator switch; no ordinary Scene endpoint exposes these records.
       const query = request.body?.query;
       if (typeof query !== "string" || query.length > 2000) throw badRequest("Use a query within 2,000 characters.");
@@ -158,7 +158,7 @@ export function registerRuntimeDiagnosticsRoutes(engine: FastifyInstance) {
       let report: LoreInspection | undefined;
       await readVillageLore(
         state.selectedLorebookIds,
-        [state.setting, state.worldName, ...currentVillageCircumstances(state)].join("\n"),
+        [state.setting, state.worldName, state.worldRules].join("\n"),
         undefined,
         state.loreTokenBudget,
         {
@@ -202,7 +202,6 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
   app.patch<{
     Body: {
       name?: unknown;
-      promptKnowledge?: unknown;
       selectedLorebookIds?: unknown;
       sceneryArtStyle?: unknown;
       sceneryStyleProfileId?: unknown;
@@ -221,9 +220,11 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       homeBuildingNames?: unknown;
       backgroundPace?: unknown;
       narrativeConsequence?: unknown;
-      storyPace?: unknown; // Compatibility with an already-open older client.
       characterSpeechColors?: unknown;
+      menuAppearance?: unknown;
+      lorebookChipsEnabled?: unknown;
       sendOnEnter?: unknown;
+      spontaneousEvents?: unknown;
       spriteCardFlipEnabled?: unknown;
       spriteVariantsEnabled?: unknown;
     };
@@ -232,10 +233,11 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       const body = request.body ?? {};
       if (body.venues !== undefined || body.setting !== undefined)
         throw badRequest(
-          "Use Founding to define the starting community, Projects for physical changes, or REPAIR to correct saved facts.",
+          "Use Founding to define the starting community, gameplay for physical changes, or REPAIR to correct saved facts.",
         );
       if (body.townMapImage !== undefined || body.townMapView !== undefined)
         throw conflict("Edit the village map in World Configuration.");
+      const pace = body.backgroundPace === undefined ? undefined : readVillageBackgroundPace(body.backgroundPace);
       let snapshot = await buildVillageSnapshot();
       if (
         body.sceneryArtStyle !== undefined ||
@@ -246,9 +248,6 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       )
         snapshot = await setScenerySettings(body);
       if (body.name !== undefined) snapshot = await setVillageName(body.name);
-      if (body.promptKnowledge !== undefined) {
-        snapshot = await setVillagePromptKnowledge(body.promptKnowledge);
-      }
       if (body.selectedLorebookIds !== undefined || body.loreTokenBudget !== undefined)
         snapshot = await setVillageLoreSettings(body.selectedLorebookIds, body.loreTokenBudget);
       // Choosing who the player is. There used to be a typed name and
@@ -259,20 +258,22 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       }
       if (body.worldName !== undefined) snapshot = await setVillageWorldName(body.worldName);
       if (body.setting !== undefined)
-        throw badRequest(
-          "Use REPAIR to correct the local geography. Physical changes belong to gameplay and Projects.",
-        );
-      if (body.backgroundPace !== undefined || body.storyPace !== undefined)
-        snapshot = await setVillageBackgroundPace(body.backgroundPace ?? body.storyPace);
+        throw badRequest("Use REPAIR to correct the local geography. Physical changes belong to gameplay.");
+      if (pace !== undefined) snapshot = await setVillageBackgroundPace(pace);
       if (body.narrativeConsequence !== undefined)
         snapshot = await setVillageNarrativeConsequence(body.narrativeConsequence);
       if (body.sendOnEnter !== undefined) snapshot = await setVillageSendOnEnter(body.sendOnEnter);
+      if (body.spontaneousEvents !== undefined)
+        snapshot = await villageSettings().setSpontaneousEvents(body.spontaneousEvents);
       if (body.spriteVariantsEnabled !== undefined)
         snapshot = await setVillageSpriteVariantsEnabled(body.spriteVariantsEnabled);
       if (body.spriteCardFlipEnabled !== undefined)
         snapshot = await setVillageSpriteCardFlipEnabled(body.spriteCardFlipEnabled);
       if (body.characterSpeechColors !== undefined)
         snapshot = await setVillageCharacterSpeechColors(body.characterSpeechColors);
+      if (body.menuAppearance !== undefined) snapshot = await villageSettings().setMenuAppearance(body.menuAppearance);
+      if (body.lorebookChipsEnabled !== undefined)
+        snapshot = await villageSettings().setLorebookChipsEnabled(body.lorebookChipsEnabled);
       if (body.homeBuildingNames !== undefined) snapshot = await setVillageHomeBuildingNames(body.homeBuildingNames);
       return snapshot;
     } catch (error) {
@@ -287,7 +288,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
     }
   });
   app.put<{
-    Body: { tense?: unknown; person?: unknown; rating?: unknown; writingGuidance?: unknown };
+    Body: { tense?: unknown; person?: unknown; rating?: unknown };
   }>("/narration", async (request, reply) => {
     try {
       await saveVillageWriting(request.body ?? {});

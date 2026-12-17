@@ -1,19 +1,21 @@
-import type { ResidentDirectory, VillagerCard } from "../../domain/models/catalog-model.js";
-import type {
-  VillageCatalogEntry,
-  VillagePersona,
-  VillageVillager,
-  VillageVillagerCardSnapshot,
-} from "../../domain/models/world.js";
-import { asRecord, asString, asStringArray, asTrimmedString, condense } from "../../domain/rules/coerce.js";
-import { villagesResources } from "./runtime-host.js";
 import type {
   CapabilityCharacterRecord,
   CapabilityPersonaRecord,
   CapabilityResourceHost,
 } from "@marinara-engine/shared";
+import type { VillagerCard } from "../../domain/models/catalog-model.js";
+import type {
+  VillageCatalogEntry,
+  VillagePersona,
+  VillageCardCharacter,
+  VillageVillagerCardSnapshot,
+} from "../../domain/models/world.js";
+import { asRecord, asString, asStringArray, asTrimmedString, condense } from "../../domain/rules/coerce.js";
+import { villagesResources } from "./runtime-host.js";
+import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
+import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
 
-export type { VillagerCard, ResidentDirectory } from "../../domain/models/catalog-model.js";
+export type { VillagerCard } from "../../domain/models/catalog-model.js";
 
 // Villages — reading library cards.
 //
@@ -45,8 +47,17 @@ export function villagerCardFromSnapshot(snapshot: VillageVillagerCardSnapshot):
 }
 
 /** Runtime reads use the adopted snapshot. Live cards are only read by refresh/capture flows. */
-export function readEffectiveVillagerCard(villager: VillageVillager): VillagerCard {
-  return { ...villagerCardFromSnapshot(villager.cardSnapshot), admission: villager.admission };
+export function readEffectiveVillagerCard(
+  villager: VillageCardCharacter & { admission?: VillagerCard["admission"] },
+): VillagerCard {
+  const card = villagerCardFromSnapshot(villager.cardSnapshot);
+  return {
+    ...card,
+    admission: villager.admission,
+    ...(villager.characterId === PROFESSOR_MARI_ID
+      ? { scenario: [card.scenario, MARI_VILLAGES_CONTEXT].filter(Boolean).join("\n\n") }
+      : {}),
+  };
 }
 
 /**
@@ -118,18 +129,6 @@ export function readVillagerCard(record: CapabilityCharacterRecord): VillagerCar
   };
 }
 
-/** Fill only legacy missing paint fields; a later card edit waits for explicit refresh. */
-export function captureMissingVillagerCardColors(
-  snapshot: VillageVillagerCardSnapshot,
-  card: VillagerCard | null,
-): VillageVillagerCardSnapshot {
-  return {
-    ...snapshot,
-    nameColor: snapshot.nameColor ?? card?.nameColor ?? "",
-    dialogueColor: snapshot.dialogueColor ?? card?.dialogueColor ?? "",
-  };
-}
-
 /** Every card in the library, name-ordered for the picker. */
 export async function listVillagerCards(characterIds?: string[]): Promise<VillagerCard[]> {
   if (characterIds?.length === 0) return [];
@@ -144,48 +143,6 @@ export async function findVillagerCard(characterId: string): Promise<VillagerCar
   const records = await villagesResources().listCharacters([characterId]);
   const record = records.find((entry) => entry.id === characterId);
   return record ? readVillagerCard(record) : null;
-}
-
-/**
- * Who lives here, as the prompt needs them: a short label for the roster and
- * the plain name for anywhere someone is described as living.
- */
-
-/** Names used during village runtime come from the card adopted at move-in. */
-export function residentsFromSnapshots(villagers: readonly VillageVillager[]): ResidentDirectory {
-  const labels = new Map<string, string>();
-  const names = new Map<string, string>();
-  for (const villager of villagers) {
-    const card = villager.cardSnapshot;
-    labels.set(card.id, card.comment ? `${card.name} — ${card.comment}` : card.name);
-    names.set(card.id, card.name);
-  }
-  return { labels, names };
-}
-
-/**
- * Who lives here, keyed by card id: a short label for the roster, e.g.
- * "Hana — apiarist", and the plain name for anywhere someone is described as
- * living.
- *
- * Both maps come out of ONE read of the library, so the name a villager hears
- * in the roster is the same name they hear attached to a house. The user-only
- * note is worth including in the label when it exists: it is usually the
- * player's own hint about who the character is. A card that is missing from the
- * library is simply absent from both maps, so a deleted resident drops out of
- * the roster instead of appearing as a nameless line.
- */
-export async function listResidents(characterIds: string[]): Promise<ResidentDirectory> {
-  const labels = new Map<string, string>();
-  const names = new Map<string, string>();
-  if (characterIds.length === 0) return { labels, names };
-  const records = await villagesResources().listCharacters(characterIds);
-  for (const record of records) {
-    const card = readVillagerCard(record);
-    labels.set(card.id, card.comment.length > 0 ? `${card.name} — ${card.comment}` : card.name);
-    names.set(card.id, card.name);
-  }
-  return { labels, names };
 }
 
 export function toCatalogEntry(card: VillagerCard, inVillage: boolean): VillageCatalogEntry {

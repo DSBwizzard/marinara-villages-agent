@@ -1,6 +1,8 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { contactNeighborIds, materializeConnections, type ConnectedSpace } from "../../shared/helpers/zone-contact.js";
 import { resolveZoneLayout, zonePositionFits, ZONE_TILE, type ZoneLayout } from "../../shared/helpers/zone-layout.js";
+import { ArtworkImage } from "./ArtworkImage.js";
+import { zoneConnectionPath } from "./zone-connection-path.js";
 
 export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
   zones,
@@ -8,25 +10,30 @@ export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
   onPositions,
   onConnections,
   selectedId,
+  currentId,
   onSelect,
   disabled = false,
   labels,
   toolbar,
   modifyConnections = false,
-  compact = false,
+  angular = false,
+  artwork,
 }: {
   zones: T[];
   positions?: ZoneLayout;
   onPositions?(layout: ZoneLayout): void;
   onConnections?(zones: T[]): void;
   selectedId?: string;
+  currentId?: string;
   onSelect?(id: string): void;
   disabled?: boolean;
   labels?(zone: T): ReactNode;
   toolbar?: ReactNode;
   modifyConnections?: boolean;
-  compact?: boolean;
+  angular?: boolean;
+  artwork?(zone: T): string | undefined;
 }) {
+  const descriptionId = useId();
   const [connecting, setConnecting] = useState(false),
     [first, setFirst] = useState<string | null>(null);
   const [preview, setPreview] = useState<ZoneLayout | null>(null);
@@ -47,11 +54,6 @@ export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
       positions,
     );
   const rows = materializeConnections(zones);
-  // Trim unused canvas without changing the 320px coordinate scale or hit targets.
-  const pixelsPerUnit = 320 / 100;
-  const compactHeight = compact
-    ? Math.max(180, ...Object.values(layout).map(({ y }) => (y + ZONE_TILE.height) * pixelsPerUnit))
-    : undefined;
   const name = (id: string) => (id === "exterior" ? "Entrance" : zones.find((z) => z.id === id)?.name || "Zone");
   const pairs = rows.flatMap((z) =>
     contactNeighborIds(rows, z.id)
@@ -111,26 +113,23 @@ export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
           ) : null}
         </div>
       ) : null}
-      <div
-        className="villages-zone-map-canvas"
-        style={compactHeight ? { height: compactHeight + 2, minHeight: compactHeight + 2 } : undefined}
-      >
-        <svg
-          viewBox={`0 0 100 ${compactHeight ? compactHeight / pixelsPerUnit : 100}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          {pairs.map(([a, b]) => (
-            <line
-              key={JSON.stringify([a, b])}
-              x1={layout[a].x + ZONE_TILE.width / 2}
-              y1={layout[a].y + ZONE_TILE.height / 2}
-              x2={layout[b].x + ZONE_TILE.width / 2}
-              y2={layout[b].y + ZONE_TILE.height / 2}
-            />
-          ))}
+      <div className="villages-zone-map-canvas">
+        <svg className="mari-rgb-static-icon" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {pairs.map(([a, b]) =>
+            angular ? (
+              <polyline key={JSON.stringify([a, b])} points={zoneConnectionPath(layout, a, b)} />
+            ) : (
+              <line
+                key={JSON.stringify([a, b])}
+                x1={layout[a].x + ZONE_TILE.width / 2}
+                y1={layout[a].y + ZONE_TILE.height / 2}
+                x2={layout[b].x + ZONE_TILE.width / 2}
+                y2={layout[b].y + ZONE_TILE.height / 2}
+              />
+            ),
+          )}
         </svg>
-        {zones.map((zone) => (
+        {zones.map((zone, index) => (
           <button
             type="button"
             key={zone.id}
@@ -140,19 +139,21 @@ export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
             className="villages-zone-map-tile"
             style={{
               left: `${layout[zone.id].x + ZONE_TILE.width / 2}%`,
-              top: compact ? `${layout[zone.id].y * pixelsPerUnit}px` : `${layout[zone.id].y}%`,
-              width: `min(${ZONE_TILE.width}%, 12rem)`,
+              top: `${layout[zone.id].y}%`,
+              width: `${ZONE_TILE.width}%`,
               transform: "translateX(-50%)",
-              height: compact ? `${ZONE_TILE.height * pixelsPerUnit}px` : `${ZONE_TILE.height}%`,
+              height: `${ZONE_TILE.height}%`,
             }}
             aria-pressed={connecting ? first === zone.id : selectedId === zone.id}
+            aria-current={currentId === zone.id ? "location" : undefined}
             aria-label={name(zone.id)}
+            aria-describedby={labels ? `${descriptionId}-${index}` : undefined}
             title={name(zone.id)}
             onClick={(event) => {
-              if (event.detail === 0) select(zone.id);
+              if (!onPositions || event.detail === 0) select(zone.id);
             }}
             onPointerDown={(event) => {
-              if (disabled || event.button !== 0) return;
+              if (disabled || !onPositions || event.button !== 0) return;
               event.currentTarget.setPointerCapture(event.pointerId);
               drag.current = {
                 id: zone.id,
@@ -175,9 +176,7 @@ export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
               const bounds = event.currentTarget.parentElement!.getBoundingClientRect();
               const position = {
                 x: Math.round(Math.max(0, Math.min(68, current.x + (dx / bounds.width) * 100)) * 10) / 10,
-                y:
-                  Math.round(Math.max(0, Math.min(86, current.y + (dy / (compact ? 320 : bounds.height)) * 100)) * 10) /
-                  10,
+                y: Math.round(Math.max(0, Math.min(86, current.y + (dy / bounds.height) * 100)) * 10) / 10,
               };
               if (!zonePositionFits(current.layout, zone.id, position)) return;
               current.layout = { ...current.layout, [zone.id]: position };
@@ -228,8 +227,13 @@ export function ZoneMap<T extends ConnectedSpace & { name?: string }>({
               }
             }}
           >
+            {artwork?.(zone) && <ArtworkImage src={artwork(zone)!} alt="" tile className="villages-zone-map-art" />}
             <strong>{name(zone.id)}</strong>
-            {labels?.(zone)}
+            {labels && (
+              <span className="villages-zone-map-label" id={`${descriptionId}-${index}`}>
+                {labels(zone)}
+              </span>
+            )}
           </button>
         ))}
       </div>

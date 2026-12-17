@@ -1,30 +1,28 @@
+import { rememberZoneArtwork, observedPictureKey } from "../../domain/rules/zone-observation.js";
 import { sceneActorIds } from "../../domain/rules/places.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
-import type { VillageSnapshot, VillageState, VillageVenueClass, VillageVenueImage } from "../../domain/models/world.js";
+import type { VillageSnapshot, VillageState, VillageVenueImage } from "../../domain/models/world.js";
 import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
 import { boundText, MAX_VENUE_NAME_LENGTH } from "../../domain/rules/prompt-preset.js";
 import { keepAgendaPlaces } from "../../domain/rules/resident-agenda.js";
 import { sceneryImageKey } from "../../domain/rules/scenery-context.js";
-import { applyAccessCommand, readAccessCommand } from "../../domain/rules/venue-access.js";
-import { hasVenueClass, venueAssignedCount, venueResidentIds } from "../../domain/rules/venue-model.js";
-import { legacyZoneId, privateTarget, resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
+import { applyAccessCommand, assertAccessManagerChoice, readAccessCommand } from "../../domain/rules/venue-access.js";
+import { venueAssignedCount, venueResidentIds } from "../../domain/rules/venue-model.js";
+import { resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { readVenueImageContext } from "../../domain/rules/village-projections.js";
 import { readHomeBuildingNames } from "../../domain/rules/world-input.js";
 import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
 import { zonePictureBaseline, zonePictureContext } from "../../domain/rules/zone-picture.js";
 import { applyVenueZoneLayout } from "../../domain/rules/venue-layout.js";
-import { designateCommunityVenue } from "../../domain/rules/community-venue.js";
 export type VillageVenueDeletionDependencies = {
   venueId: string;
   venueName: string;
   residentCharacterIds: string[];
   playerHome: boolean;
   workerCharacterIds: string[];
-  pendingResidenceCharacterIds: string[];
-  remapCount: number;
+  pendingResidenceCount: number;
   roomPresent: boolean;
-  eventCount: number;
 };
 
 /** Effectful reads remain explicit: Scene queries can reconcile an existing visit. */
@@ -34,7 +32,7 @@ export interface VenueCommandPorts {
   mutateVillageState: typeof import("../world/village-store.js").mutateVillageState;
   buildVillageSnapshot(): Promise<VillageSnapshot>;
   sceneQueries(): {
-    activeVenueSession(): Promise<Pick<VenueScene, "id" | "placeId" | "zoneId" | "zoneGrants"> | null>;
+    activeVenueSession(): Promise<Pick<VenueScene, "id" | "placeId" | "zoneId"> | null>;
   };
 }
 
@@ -46,117 +44,71 @@ export function createVenueCommands({
   sceneQueries,
   withSceneNavigation,
 }: VenueCommandPorts) {
-  async function imageTarget(
-    body: { venueId?: unknown; zoneId?: unknown; privateSpaceId?: unknown; privateOwnerId?: unknown } | undefined,
-  ): Promise<string | undefined> {
-    for (const key of ["zoneId", "privateSpaceId", "privateOwnerId"] as const)
-      if (body?.[key] !== undefined && body[key] !== null && typeof body[key] !== "string")
-        throw badRequest("Room targets must be text IDs.");
-    if (!body?.privateSpaceId && !body?.zoneId && !body?.privateOwnerId) return undefined;
-    const state = await readVillageState(),
-      venue = state.venues.find((entry) => entry.id === body.venueId);
-    if (!venue) throw badRequest("That Venue no longer exists.");
-    return privateTarget(
-      venue,
-      typeof body.zoneId === "string" ? body.zoneId : undefined,
-      typeof body.privateSpaceId === "string" ? body.privateSpaceId : undefined,
-      typeof body.privateOwnerId === "string" ? body.privateOwnerId : "",
-    );
-  }
-
-  /**
-   * Give one place its picture, or take it away again with null.
-   *
-   * Deliberately not part of `setVillageVenues`. The list is typed into the
-   * settings panel and saved as a whole in one gesture, while a picture arrives
-   * from an upload or from a generation that took twenty seconds and may land
-   * long after the panel was closed. Folding the two together would mean any edit
-   * made while a generation was running threw the generation away.
-   *
-   * A place that has since been deleted is refused rather than ignored, and it is
-   * refused INSIDE the write so there is no window between checking and saving.
-   * By the time this runs the picture is already in the gallery, so quietly doing
-   * nothing would leave the player holding an image they never asked to keep with
-   * no hint of where it came from.
-   */
+  /** Artwork rechecks its Zone and generation context inside the mutation. */
   async function setVillageVenueImage(
     venueId: string,
+    zoneId: string,
     image: VillageVenueImage | null,
-    spaceClass?: VillageVenueClass,
-    privateOwnerId = "",
     onlyIfEmpty = false,
-    zoneId?: string,
     expectedContext?: string,
+    daylight = false,
+    guard?: (state: VillageState) => boolean,
+    fromObservation = false,
   ): Promise<VillageSnapshot> {
-    await assertVenueImageAccess(venueId, spaceClass, privateOwnerId, zoneId);
-    await mutateVillageState((state) => {
-      const venue = state.venues.find((entry) => entry.id === venueId);
-      if (!venue) throw notFound("That place is no longer in the village.");
-      if (
-        expectedContext &&
-        expectedContext !==
-          sceneryImageKey(
-            state,
-            venue,
-            zoneId ??
-              legacyZoneId(
-                venue,
-                privateOwnerId ? "private" : spaceClass === "residence" ? "shared" : spaceClass ? "public" : "outside",
-                spaceClass,
-                privateOwnerId,
-              ),
-          )
-      )
-        throw conflict("The scenery changed while its image was generated. Generate again.");
-      const targetId =
-        zoneId ??
-        legacyZoneId(
-          venue,
-          privateOwnerId ? "private" : spaceClass === "residence" ? "shared" : spaceClass ? "public" : "outside",
-          spaceClass,
-          privateOwnerId,
-        );
-      const zone = resolveVenueZone(venue, targetId);
-      if (!zone) throw notFound("That zone no longer exists.");
-      if (onlyIfEmpty && (state.automaticZonePictures === false || zone.freezePicture || zone.picture?.removed)) return;
-      if (onlyIfEmpty && zone.image) return;
-      zone.image = image;
-      zone.pictureRevision = (zone.pictureRevision ?? 0) + 1;
-      zone.picture = {
-        base: image,
-        removed: !image,
-        baseline: image ? zonePictureBaseline(zonePictureContext(state, venue, zone)) : undefined,
-        context: image ? zonePictureContext(state, venue, zone) : undefined,
-        lastAutomaticAt: zone.picture?.lastAutomaticAt,
-        dirty: false,
-      };
-      if (!image) zone.initialImageAttemptedAt = new Date().toISOString();
-      if (zone.kind === "exterior") venue.presentation.image = image;
-    });
+    await assertVenueImageAccess(venueId, zoneId, fromObservation);
+    await mutateVillageState(
+      (state) => {
+        const at = villageNow().toISOString();
+        const venue = state.venues.find((entry) => entry.id === venueId);
+        if (!venue) throw notFound("That place is no longer in the village.");
+        if (guard && !guard(state))
+          throw conflict("The scenery changed while its image was generated. Generate again.");
+        if (!fromObservation && expectedContext && expectedContext !== sceneryImageKey(state, venue, at, zoneId))
+          throw conflict("The scenery changed while its image was generated. Generate again.");
+
+        const zone = resolveVenueZone(venue, zoneId);
+        if (!zone) throw notFound("That zone no longer exists.");
+        if (
+          fromObservation &&
+          (!zone.observed || (expectedContext && observedPictureKey(state, venueId, zone) !== expectedContext))
+        )
+          throw conflict("The remembered artwork changed. Generate again.");
+        const renderedContext = fromObservation ? zone.observed!.context : zonePictureContext(state, venue, zone, at);
+        if (onlyIfEmpty && (state.automaticZonePictures === false || zone.freezePicture || zone.picture?.removed))
+          return;
+        if (onlyIfEmpty && zone.image) return;
+        zone.image = image;
+        zone.pictureRevision = (zone.pictureRevision ?? 0) + 1;
+        zone.picture = {
+          reference: image ? zone.picture?.reference : undefined,
+          referenceAppliedId: image ? zone.picture?.reference?.id : undefined,
+          base: image,
+          daylight: !!image && daylight,
+          removed: !image,
+          baseline: image ? zonePictureBaseline(renderedContext) : undefined,
+          context: image ? renderedContext : undefined,
+          lastAutomaticAt: zone.picture?.lastAutomaticAt,
+          dirty: fromObservation && renderedContext !== zonePictureContext(state, venue, zone, at),
+        };
+        rememberZoneArtwork(zone, fromObservation);
+        if (!image) zone.initialImageAttemptedAt = new Date().toISOString();
+        if (zone.kind === "exterior") venue.presentation.image = image;
+      },
+      { memories: true },
+    );
     return buildVillageSnapshot();
   }
 
-  async function assertVenueImageAccess(
-    venueId: string,
-    spaceClass?: VillageVenueClass,
-    privateOwnerId = "",
-    zoneId?: string,
-  ): Promise<void> {
+  async function assertVenueImageAccess(venueId: string, zoneId: string, fromObservation = false): Promise<void> {
     const village = await readVillageState();
     const venue = village.venues.find((entry) => entry.id === venueId);
     if (!venue) throw notFound("That Venue is no longer here.");
-    if (spaceClass && !hasVenueClass(venue, spaceClass)) throw notFound("That Venue space no longer exists.");
-    const targetId =
-      zoneId ??
-      legacyZoneId(
-        venue,
-        privateOwnerId ? "private" : spaceClass === "residence" ? "shared" : spaceClass ? "public" : "outside",
-        spaceClass,
-        privateOwnerId,
-      );
-    const zone = resolveVenueZone(venue, targetId);
+
+    const zone = resolveVenueZone(venue, zoneId);
     if (!zone) throw notFound("That Zone no longer exists.");
-    if (zoneClosed(village, venue, zone)) throw conflict("This Zone is not physically available yet.");
+    if (fromObservation) {
+      if (!zone.observed) throw conflict("Reload this Zone before generating its artwork.");
+    } else if (zoneClosed(zone)) throw conflict("This Zone is not physically available yet.");
   }
 
   async function setVillageHomeBuildingNames(value: unknown): Promise<VillageSnapshot> {
@@ -177,15 +129,10 @@ export function createVenueCommands({
       residentCharacterIds: venueResidentIds(venue),
       playerHome: venue.occupancy.playerHome,
       workerCharacterIds: venue.workerIds ?? [],
-      pendingResidenceCharacterIds: village.residences
-        .filter((residence) => residence.status === "pending" && residence.proposedVenueId === venueId)
-        .map((residence) => residence.characterId),
-      remapCount: village.villagers.reduce(
-        (count, villager) => count + (villager.remap?.moves.filter((move) => move.venueId === venueId).length ?? 0),
-        0,
-      ),
+      pendingResidenceCount: village.residences.filter(
+        (residence) => residence.status === "pending" && residence.proposedVenueId === venueId,
+      ).length,
       roomPresent: (await activeVisitAtVenue(venueId)) === true,
-      eventCount: village.venueEvents.filter((event) => event.venueId === venueId).length,
     };
   }
 
@@ -197,6 +144,8 @@ export function createVenueCommands({
   /** Host authentication identifies the player; the request cannot impersonate an NPC. */
   async function changeVenueAccess(venueId: string, value: unknown): Promise<VillageSnapshot> {
     const command = readAccessCommand(value);
+    if (command.action === "destinations" || command.action === "work-propose" || command.action === "work-decide")
+      throw badRequest("This control cannot change housing or work assignments.");
     if ("sceneId" in command && command.sceneId) throw badRequest("The server resolves the active Scene.");
     const { activeVenueSession } = sceneQueries();
     const scene = await activeVenueSession();
@@ -210,10 +159,7 @@ export function createVenueCommands({
       (state) => {
         const venue = state.venues.find((row) => row.id === venueId);
         if (!venue) throw notFound("That Venue is no longer here.");
-        if (command.action === "community-venue") {
-          designateCommunityVenue(state, venue, command, villageNow().toISOString());
-          return;
-        }
+        assertAccessManagerChoice(state, venue, command);
         applyAccessCommand(
           venue,
           command,
@@ -221,7 +167,7 @@ export function createVenueCommands({
           villageNow().toISOString(),
           ["player", ...sceneActorIds(state)],
           [],
-          state.communityVenueId,
+          state.villagers.map((row) => row.characterId),
         );
       },
       { memories: true },
@@ -239,22 +185,12 @@ export function createVenueCommands({
       const disallowed = Object.keys(posted).filter(
         (key) => !["id", "name", "venueType", "imageContext"].includes(key),
       );
-      if (disallowed.length) throw badRequest("Physical changes need a Project, natural gameplay, or REPAIR.");
+      if (disallowed.length) throw badRequest("Physical changes use gameplay or REPAIR.");
       const current = state.venues[index]!;
-      if (current.constructionStatus === "worksite") throw conflict("The worksite is governed by its build project.");
       const name = boundText(posted.name ?? current.name, MAX_VENUE_NAME_LENGTH);
       if (!name) throw badRequest("A venue needs a name.");
       if (state.venues.some((venue) => venue.id !== venueId && venue.name.toLowerCase() === name.toLowerCase()))
         throw conflict("A venue with that name already exists.");
-      if (
-        state.projects.some(
-          (project) =>
-            project.kind === "new-venue" &&
-            project.status !== "complete" &&
-            project.venueDraft?.name.toLowerCase() === name.toLowerCase(),
-        )
-      )
-        throw conflict("That name is reserved by a build project.");
       current.name = name;
       current.venueType = boundText(posted.venueType ?? current.venueType, 100);
       if (posted.imageContext !== undefined) current.imageContext = readVenueImageContext(posted.imageContext);
@@ -264,12 +200,11 @@ export function createVenueCommands({
 
   async function updateVenueZoneLayout(venueId: string, value: unknown): Promise<VillageSnapshot> {
     return withSceneNavigation(async () => {
-      if (await sceneQueries().activeVenueSession())
-        throw conflict("End the active Scene before editing Zone positions or connections.");
+      const sceneActive = !!(await sceneQueries().activeVenueSession());
       await mutateVillageState((state) => {
         const venue = state.venues.find((entry) => entry.id === venueId);
         if (!venue) throw notFound("That Venue no longer exists.");
-        applyVenueZoneLayout(state, venue, value);
+        applyVenueZoneLayout(state, venue, value, sceneActive);
       });
       return buildVillageSnapshot();
     });
@@ -288,8 +223,8 @@ export function createVenueCommands({
       const venue = state.venues.find((entry) => entry.id === venueId);
       const zone = venue && resolveVenueZone(venue, zoneId);
       if (!zone) throw notFound("That Zone is no longer here.");
-      if (zone.kind === "exterior") throw badRequest("Exterior is always named Exterior.");
       zone.name = (row.name as string).trim();
+      if (zone.observed) zone.observed.name = zone.name;
     });
     return buildVillageSnapshot();
   }
@@ -300,27 +235,19 @@ export function createVenueCommands({
       throw conflict("Move every resident, including yourself, before deleting this Residence.");
     if (dependencies.roomPresent) throw conflict("End the active Scene before deleting this venue.");
     await mutateVillageState((state) => {
-      if (isVillageFounded(state)) throw conflict("Removing a founded Venue requires a Project.");
+      if (isVillageFounded(state)) throw conflict("Use REPAIR to correct a founded Venue.");
       const current = state.venues.find((venue) => venue.id === venueId);
       if (!current) throw notFound("That Venue no longer exists.");
-      if (current.buildProjectId)
-        throw conflict("A project-built venue requires an explicit future demolition project.");
-      if (hasVenueClass(current, "residence") && venueAssignedCount(current) > 0)
-        throw conflict("Move every resident before deleting this Residence.");
+      if (venueAssignedCount(current) > 0) throw conflict("Move every resident before deleting this Residence.");
       state.venues = state.venues.filter((venue) => venue.id !== venueId);
       keepAgendaPlaces(state);
       state.residences = state.residences.filter(
         (residence) => residence.venueId !== venueId && residence.proposedVenueId !== venueId,
       );
-      for (const villager of state.villagers) {
-        if (!villager.remap) continue;
-        villager.remap.moves = villager.remap.moves.filter((move) => move.venueId !== venueId);
-      }
     });
     return buildVillageSnapshot();
   }
   return {
-    imageTarget,
     setVillageVenueImage,
     assertVenueImageAccess,
     setVillageHomeBuildingNames,

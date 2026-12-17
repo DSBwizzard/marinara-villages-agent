@@ -1,299 +1,322 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
+import { selectSpriteImage } from "../packages/villages/src/client/features/scenes/villages-sprite-stage.js";
+import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { readNarrationSubmission } from "../packages/villages/src/server/domain/decoding/narration-submission.js";
+import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import {
   coerceVillageState,
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
-import { readStagingCues } from "../packages/villages/src/shared/helpers/scene-staging.js";
-import {
-  readSceneSpritePresentation,
-  sceneSpriteSelection,
-} from "../packages/villages/src/server/domain/rules/sprite-expressions.js";
-import {
-  createSemanticService,
-  type SemanticPorts,
-} from "../packages/villages/src/server/features/generation/semantic-service.js";
-import { currentScenePrompt } from "./fixtures/villages-scene-writing.fixture.js";
-import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
+import { publicSceneResponse } from "../packages/villages/src/server/domain/rules/scene-public.js";
+import { projectVillager } from "../packages/villages/src/server/domain/rules/world-snapshot.js";
+import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import {
   createSceneWriting,
   type SceneWritingPorts,
 } from "../packages/villages/src/server/features/scenes/writing-service.js";
+import { scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
 
-const world = defaultVillageState();
-world.seed = "sprite-system";
-const frame = { x: 0, y: 0, width: 64, height: 96, scale: 1, offsetX: 0, offsetY: 0 };
-const assetId = "villages-" + randomUUID();
-const artworkId = "a-" + randomUUID(),
-  expressionId = "e-" + randomUUID();
-world.villagers = [
-  {
-    characterId: "a",
-    addedAt: "2026-11-01T00:00:00Z",
-    wishes: [],
+const at = "2026-11-01T12:00:00.000Z";
+const participants = ["a", "b", "remote"].map((characterId) => ({
+  characterId,
+  name: characterId,
+  doing: "Listening",
+}));
+const artwork = ["front_a", "front_b", "side_a"].map((name, index) => {
+  const id = "00000000-0000-4000-8000-00000000000" + (index + 1);
+  const assetId = "villages-" + id;
+  return {
+    id: "a-" + id,
+    assetId,
+    origin: "upload",
+    name,
+    frame: { x: 0, y: 0, width: 64, height: 96, scale: 1, offsetX: 0, offsetY: 0 },
+    warnings: [],
+    source: {
+      filename: "original.png",
+      url: `/api/sprites/${assetId}/file/original.png`,
+      width: 64,
+      height: 96,
+      sha256: "0".repeat(64),
+    },
+    rendered: { filename: "render.png", url: `/api/sprites/${assetId}/file/render.png` },
+  };
+});
+const [first, second, side] = artwork.map(({ id }) => "e-" + id.slice(2));
+const group = "g-" + first;
+const world = coerceVillageState({
+  ...defaultVillageState(),
+  seed: "sprite-system",
+  setupAt: at,
+  foundedAt: at,
+  venues: [
+    venueFixture({
+      spaces: [{ id: "community", description: "A place in the community.", image: null }],
+      id: "studio",
+      name: "Studio",
+    }),
+  ],
+  villagers: participants.map(({ characterId, name }) => ({
+    characterId,
+    incarnation: "resident-" + characterId,
+    letterFontId: "caveat",
+    addedAt: at,
     cardSnapshot: {
-      id: "a",
-      name: "A",
-      description: "A quiet resident.",
+      id: characterId,
+      name,
+      description: "A resident.",
       revision: 1,
       sourceStatus: "available",
-      capturedAt: "2026-11-01T00:00:00Z",
+      capturedAt: at,
     },
-    spriteManager: {
-      version: 1,
-      framing: { mode: "full" },
-      defaultExpressionId: expressionId,
-      artwork: [
-        {
-          id: artworkId,
-          assetId,
-          origin: "upload",
-          name: "special-sprite-label",
-          frame,
-          warnings: [],
-          source: {
-            filename: "original.png",
-            url: `/api/sprites/${assetId}/file/original.png`,
-            width: 64,
-            height: 96,
-            sha256: "0".repeat(64),
+    ...(characterId === "a"
+      ? {
+          spriteManager: {
+            version: 1,
+            folders: { front: "front", side: "side" },
+            framing: { mode: "full" },
+            defaultExpressionId: first,
+            artwork,
+            expressions: [first, second, side].map((id, index) => ({
+              id,
+              name: ["Smile_01", "Smile_pajamas_02", "Smile_pajamas_04"][index],
+            })),
+            assignments: artwork.map(({ id }, index) => ({
+              artworkId: id,
+              expressionId: [first, second, side][index],
+              view: index === 2 ? "side" : "front",
+            })),
           },
-          rendered: { filename: "render.png", url: `/api/sprites/${assetId}/file/render.png` },
-        },
-      ],
-      expressions: [{ id: expressionId, name: "special-sprite-label" }],
-      assignments: [{ artworkId, expressionId, view: "front" }],
-    },
-  },
-] as any;
-world.villagers = coerceVillageState(world).villagers;
-assert.equal(world.villagers[0].sprite?.expressions[0].name, "special-sprite-label");
-const prompt = await currentScenePrompt(world, { id: "a", name: "A", description: "A quiet resident." } as any);
-assert.doesNotMatch(prompt, /special-sprite-label|Filled expressions|Current presentation state|staging:\[/);
-
-const sprite = {
-  assetId,
-  defaultExpressionId: "e-neutral",
-  framing: { mode: "full" },
-  expressions: [
-    { expressionId: "e-neutral", name: "Neutral", spriteName: "neutral", view: "front" },
-    { expressionId: "e-first", name: "Smile", spriteName: "happy_01", view: "front" },
-    { expressionId: "e-second", name: "Smile", spriteName: "happy_blush", view: "front" },
-    { expressionId: "e-side", name: "Smile", spriteName: "happy_side", view: "side" },
-  ],
-};
-world.villagers[0].sprite = sprite as any;
-const scene = coerceSession({
-  version: 3,
-  semanticVersion: 2,
-  id: "sprite-scene",
-  placeId: "none",
-  status: "active",
-  startedAt: "2026-11-01T00:00:00Z",
-  villageSeed: world.seed,
-  participants: [
-    { characterId: "a", name: "A" },
-    { characterId: "b", name: "B" },
-  ],
-  activeIds: ["a", "b"],
-  lines: [],
-  submissions: [],
+        }
+      : {}),
+  })),
 });
-const lines = [
-  { kind: "dialogue", speakerId: "a", content: "Hello, B.", heardBy: ["a", "b"] },
-  { kind: "dialogue", speakerId: "a", content: "Hello again.", heardBy: ["a", "b"] },
-] as any;
-const checkpoints = new Map<string, unknown>();
-let calls = 0,
-  malformed = false;
-const model = {
-  connectionId: "system",
-  model: "fixture",
-  maxOutputTokens: 8192,
-  fitContext: (messages: unknown, options: unknown) => ({ messages, ...(options as object), trimmed: false }),
+const venue = world.venues[0]!;
+assert.equal(world.villagers[0].sprite?.expressions.length, 3, "Current Sprite Manager assignments supply the catalog");
+const spriteImages = [
+  { view: "front" as const, label: "neutral", url: "/neutral", isDefault: true },
+  ...projectVillager(world.villagers[0], "A", "", [], "", "", null).sprite!.images.map((image) => ({
+    ...image,
+    isDefault: false,
+  })),
+];
+assert.equal(selectSpriteImage(spriteImages, side)?.image.expressionId, side);
+assert.equal(selectSpriteImage(spriteImages, second)?.image.expressionId, second);
+assert.equal(
+  selectSpriteImage(spriteImages, second)?.image.expressionId,
+  second,
+  "Attention does not change the sprite",
+);
+assert.equal(
+  selectSpriteImage(
+    spriteImages.filter((image) => image.expressionId !== side),
+    second,
+  )?.image.expressionId,
+  second,
+  "An unavailable Side falls back to the selected Front",
+);
+assert.equal(selectSpriteImage(spriteImages, side)?.image.expressionId, side);
+const initialImages = projectVillager(world.villagers[0], "A", "", [], "", "", null).sprite!.images;
+assert.equal(selectSpriteImage(initialImages, "")?.image.expressionId, first);
+const scene = zoneEventScene(
+  coerceSession({
+    version: 5,
+    id: "sprite-scene",
+    sceneRevision: 1,
+    villageSeed: world.seed,
+    placeId: venue.id,
+    placeName: venue.name,
+    zoneId: "exterior",
+    status: "active",
+    startedAt: at,
+    participants,
+    activeIds: ["a", "b"],
+    sceneAttendance: {
+      capturedAt: at,
+      layout: captureSceneLayout(venue),
+      occupants: participants.map((person) => ({
+        ...person,
+        zoneId: person.characterId === "remote" ? "community" : "exterior",
+      })),
+    },
+    lines: [
+      {
+        id: "prior",
+        role: "assistant",
+        kind: "narration",
+        speakerId: "__venue_scene__",
+        name: "Narration",
+        content: "A looks towards B.",
+        at,
+        zoneId: "exterior",
+        heardBy: ["a", "b", "player"],
+        staging: [{ characterId: "a", expression: side, look: { target: "villager", characterId: "b" } }],
+      },
+    ],
+  }),
+  venue,
+  { targetId: "remote", contactKind: "call" },
+);
+assert(scene.contactGeneration?.actorIds?.includes("remote"), "The offstage actor is in the writer's scope");
+const raw = {
+  segments: [
+    {
+      id: "gesture",
+      kind: "narration",
+      text: "A smiles.",
+      actors: ["a"],
+      staging: [{ characterId: "a", expression: "smile_pajamas_wounded", sideExpression: first, position: "right" }],
+    },
+    {
+      id: "quiet",
+      kind: "dialogue",
+      delivery: "whisper",
+      speakerId: "a",
+      targetId: "b",
+      text: "Keep this quiet.",
+      staging: [{ characterId: "a", look: { target: "player" } }],
+    },
+    {
+      id: "greeting",
+      kind: "dialogue",
+      speakerId: "a",
+      text: "Hello.",
+      staging: [
+        { characterId: "a", expression: "smile_pajamas_wounded" },
+        { characterId: "b", expression: first, look: { target: "villager", characterId: "remote" } },
+        { characterId: "remote", look: { target: "player" } },
+      ],
+    },
+    {
+      id: "turn",
+      kind: "dialogue",
+      speakerId: "a",
+      text: "How are you?",
+      staging: [{ characterId: "a", expression: "smile" }],
+    },
+    { id: "malformed", kind: "dialogue", speakerId: "a", text: "Fine.", staging: { invalid: true } },
+    { id: "cross", kind: "narration", text: "B steps into the adjoining room.", requires: ["move-b"] },
+  ],
+  commands: [
+    {
+      id: "move-b",
+      type: "move",
+      who: "b",
+      to: "community",
+      at: "cross",
+      source: [{ segment: "cross", perceive: { kind: "seen", by: ["player"] } }],
+    },
+  ],
 };
-const ports = {
-  readVillageState: async () => world,
-  villagesConnectionIdFor: async (purpose: string) => {
-    assert.equal(purpose, "system");
-    return "system";
+const input = "Hello, both of you.";
+const checkpoints = new Map<string, unknown>();
+let calls = 0;
+let unavailable = false;
+const model = {
+  connectionId: "narration",
+  model: "fixture",
+  maxOutputTokens: 4096,
+  fitContext: (messages: unknown, options: object) => ({ messages, ...options, trimmed: false }),
+};
+const writer = createSceneWriting({
+  readVillageState: async () => {
+    assert(!unavailable, "Recovery must use the saved request instead of the current catalog");
+    return world;
   },
+  readEffectiveVillagerCard,
+  readVillageLore: async () => [],
+  villagesConnectionIdFor: async () => "narration",
   villagesLanguageModels: () => ({ resolveForRequest: async () => model }),
-  venueOperationSignal: () => undefined,
-  rejectVenueCompletion: async () => {},
-  venueSavedCheckpoint: (key: string) => checkpoints.get(key),
+  venueOperationId: () => "sprite-request",
+  venueSavedCheckpoint: (key: string) => structuredClone(checkpoints.get(key)),
   venueCheckpoint: async (key: string, work: () => Promise<unknown>) => {
     if (checkpoints.has(key)) return structuredClone(checkpoints.get(key));
-    const result = await work();
-    checkpoints.set(key, structuredClone(result));
-    return result;
+    const value = await work();
+    checkpoints.set(key, structuredClone(value));
+    if (key.startsWith("writing-completion:")) throw Error("Completion acknowledgement lost");
+    return value;
   },
   completeWithRoom: async (_model: unknown, messages: { content: string }[]) => {
     calls++;
-    const packet = JSON.parse(messages[1].content);
-    assert.match(messages[0].content, /in this same response: presentation/);
-    assert.equal(packet.input._presentation, undefined, "private concrete choices stay out of model context");
-    assert.doesNotMatch(messages[1].content, /original\.png|\/render/);
-    assert.match(packet.input.presentation.sprites[0].expressions, /g-e-first/);
-    const response = {
-      sourceHash: packet.sourceHash,
-      consistent: true,
-      authority: { physical: false, access: false, projects: false, standing: false, social: false },
-      action: null,
-      memoryChanges: [],
-      relationshipChanges: { changes: [], permissions: [], disclosures: [] },
-      wishChanges: [],
-      projectSpeech: [],
-      access: [],
-      events: { moves: [], departures: [], contactEnd: [] },
-      presentation: malformed
-        ? [{ segment: 99, staging: [] }, null]
-        : [
-            { segment: 1, staging: [{ characterId: "a", expression: "g-e-first" }] },
-            {
-              segment: 0,
-              staging: [
-                {
-                  characterId: "a",
-                  expression: "g-e-first",
-                  position: "right",
-                  look: { target: "villager", characterId: "b" },
-                },
-                { characterId: "outsider", expression: "e-neutral" },
-              ],
-            },
-          ],
-    };
-    if (packet.input.pipelineVersion === 3)
-      Object.assign(response, {
-        intent: { status: "resolved", instructions: "", action: null, movement: null, timeline: [] },
-      });
-    if (packet.input.residentActions)
-      Object.assign(response, {
-        residentActionReview: {
-          version: 1,
-          additionalActions: [],
-          decisions: [],
-          coverage: packet.input.evidence.map((_line: unknown, segment: number) => ({
-            segment,
-            status: "none",
-            actionIds: [],
-            reason: "No access action",
-          })),
-        },
-      });
-    return { finishReason: "stop", content: JSON.stringify(response) };
+    const prompt = messages.map(({ content }) => content).join("\n");
+    assert.match(prompt, /Leave their next choice open/u);
+    assert.doesNotMatch(prompt, /about 2,000 characters|several substantial exchanges/u);
+    assert(!prompt.includes("inside a speech entry: cue:{expression,look:{target}}"));
+    assert.doesNotMatch(prompt, /commands array|Native changes use commands|roomKeeps:\[/u);
+    assert.equal(scenePromptPacket(prompt, "calendar").presentation, undefined);
+    return { finishReason: "stop", content: sceneFixtureText(messages, JSON.stringify(raw)) };
   },
-} as unknown as SemanticPorts;
-const service = createSemanticService(ports);
-const original = JSON.stringify(lines);
-const result = await service.exchange(scene, "I listen.", lines, null);
-assert.equal(calls, 1, "presentation uses the existing System exchange only");
-assert.equal(result.presentation?.length, 2);
-assert.equal(result.presentation?.[0].segment, 0, "cues follow playback order, regardless of output ordering");
-for (const row of result.presentation!)
-  assert.equal(row.staging[0].expression, "e-side", "attention selects an eligible side variant");
-assert.equal(result.presentation![0].staging[0].position, undefined, "screen movement stays in code");
-assert.equal(JSON.stringify(lines), original, "presentation cannot rewrite speech or witnesses");
-world.villagers[0].sprite = null;
-const replay = await service.exchange(scene, "I listen.", lines, null);
-assert.deepEqual(replay.presentation, result.presentation, "replay retains the concrete choice after library changes");
-assert.equal(calls, 1, "recovery never buys a sprite request");
-world.villagers[0].sprite = sprite as any;
-malformed = true;
-const invalid = await service.exchange(scene, "Other turn.", lines, null);
-assert.deepEqual(invalid.presentation, [], "bad optional cues do not invalidate prose");
-const context = sceneSpriteSelection(scene, world);
-assert.deepEqual(
-  readSceneSpritePresentation(undefined, context, lines.length),
-  [],
-  "missing optional presentation preserves the prose",
-);
-const valid = readSceneSpritePresentation(
-  [
-    {
-      segment: 0,
-      staging: [
-        { characterId: "a", expression: "another-residents-id", look: { target: "villager", characterId: "outsider" } },
-        { characterId: "outsider", expression: "e-first" },
-      ],
-    },
-  ],
-  context,
-  2,
-);
-assert.deepEqual(valid, []);
-const local = readStagingCues(result.presentation![0].staging, ["a"]);
-assert.equal(local[0].look, undefined, "offstage attention targets cannot survive the visibility filter");
-assert.equal(local[0].expression, "e-side");
-
-// Exercise the actual writer/System connection, including unsolicited Narration cues.
-malformed = false;
-const admission = {
-  interactionScopeVersion: 6,
-  writingContractVersion: 3,
-  semanticPipelineVersion: 3,
-  residentActionsVersion: 2,
-  writingCapabilities: { management: false, movement: false, residences: false, residenceDecision: false },
-};
-const writingScene = {
-  ...scene,
-  activeIds: ["a"],
-  participants: scene.participants.slice(0, 1),
-  operation: { input: admission },
-} as typeof scene;
-let narrationCalls = 0;
-const writer = createSceneWriting({
-  ...ports,
-  semantic: service,
-  villagesConnectionIdFor: async () => "narration",
-  villagesLanguageModels: () => ({ resolveForRequest: async () => ({ ...model, connectionId: "narration" }) }),
-  readEffectiveVillagerCard,
-  readVillageLore: async () => [],
-  villagesLogger: () => ({ warn: () => assert.fail("Unexpected warning") }),
+  rejectVenueCompletion: () => assert.fail("Optional presentation cannot reject purchased Scene prose"),
   measurePipeline: async (_label: string, _metadata: unknown, work: () => Promise<unknown>) => work(),
   runtimeDebug() {},
-  venueOperationId: () => "sprite-operation",
-  venueOperationInput: () => admission,
-  refreshZoneParticipants: async (current: unknown) => current,
-  rejectVenueCompletion: () => assert.fail("Optional presentation cannot reject a Scene"),
-  completeWithRoom: async (_model: unknown, messages: { content: string }[]) => {
-    narrationCalls++;
-    assert.doesNotMatch(JSON.stringify(messages), /e-first|e-neutral|happy_01|staging:\[/);
-    return {
-      finishReason: "stop",
-      content: JSON.stringify({
-        playerSpeechCapture: { status: "silent", utterances: [] },
-        residentActions: [],
-        heardPlayerBy: [],
-        segments: [
-          {
-            kind: "dialogue",
-            speakerId: "a",
-            text: "Hello.",
-            expression: "narration-forgery",
-            gazeAt: "player",
-            staging: [
-              { characterId: "a", expression: "narration-forgery", look: { target: "direction", direction: "right" } },
-            ],
-          },
-        ],
-      }),
-    };
-  },
 } as unknown as SceneWritingPorts);
-const beforeWriting = calls;
-const written = await writer.generate(writingScene, "", "chat", "", null);
-assert.equal(narrationCalls, 1);
-assert.equal(calls, beforeWriting + 1, "one Narration request and one existing System request complete the turn");
-assert.equal(written.lines[0].expression, undefined);
-assert.equal(written.lines[0].gazeAt, undefined);
-assert.ok(["e-first", "e-second"].includes(written.lines[0].staging![0].expression!));
-const replayed = await writer.generate(writingScene, "", "chat", "", null);
-assert.deepEqual(replayed.lines, written.lines);
-assert.equal(narrationCalls, 1);
-assert.equal(calls, beforeWriting + 1, "replaying the complete turn buys no requests");
-console.log(
-  "System sprite selection: single request, Narration isolation, optional cues, visibility and saved variants passed.",
+
+await assert.rejects(writer.generate(scene, input, "chat"), /acknowledgement lost/);
+unavailable = true;
+world.villagers[0].sprite = null;
+world.villagers[0].spriteManager = null;
+world.spriteVariantsEnabled = false;
+const purchase = await writer.generate(scene, input, "chat");
+assert.equal(calls, 1);
+const pending = readNarrationSubmission(
+  JSON.parse(
+    JSON.stringify({
+      id: "turn",
+      mode: "chat",
+      message: input,
+      targetId: "",
+      requestFingerprint: memoryHash(["chat", "", null, input]),
+      at,
+      acceptance: { status: "pending", rejected: [] },
+      narration: { raw: purchase.raw, readset: purchase.readset, responseDigest: purchase.responseDigest },
+    }),
+  ),
 );
+const cold = coerceVillageState(JSON.parse(JSON.stringify(world)));
+const acceptedAt = pending.narration!.readset.capturedAt;
+const accepted = acceptNarration(cold, pending.narration!, pending.id, acceptedAt);
+assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
+const lines = accepted.episode!.segments;
+assert.deepEqual(
+  lines.slice(0, -1).map(({ content }) => content),
+  raw.segments.slice(0, -1).map(({ text }) => text),
+);
+assert.match(lines.at(-1)!.content, /steps into/);
+assert.deepEqual(
+  lines[0].staging,
+  [{ characterId: "a", expression: second }],
+  "The captured expression survives cold recovery without a separate facing choice",
+);
+assert.deepEqual(lines[1].staging, [], "Hidden cues cannot affect public playback");
+assert.deepEqual(
+  lines[2].staging,
+  [{ characterId: "a", expression: side }],
+  "Offstage or foreign cues cannot select outside the assigned expression pool",
+);
+assert.deepEqual(lines[2].heardBy, ["a", "b", "player"]);
+assert.deepEqual(lines[5].physicalIdsAfter, ["a"]);
+assert(
+  [first, second, side].includes(lines[3].staging![0].expression!),
+  "The last exchange before departure retains one concrete choice from the assigned sprite pool",
+);
+assert.equal(lines[3].staging![0].sideExpression, undefined);
+assert.deepEqual(lines[4].staging, []);
+const visible = publicSceneResponse({ lines });
+assert(!JSON.stringify(visible).includes(group), "Playback receives concrete artwork only");
+assert(!JSON.stringify(visible).includes("Keep this quiet."));
+const restarted = coerceVillageState(JSON.parse(JSON.stringify(cold)));
+const replayed = acceptNarration(restarted, pending.narration!, pending.id, acceptedAt);
+assert(replayed.replayed);
+assert.deepEqual(replayed.episode!.segments, lines);
+const sameRequest = acceptNarration(world, pending.narration!, pending.id, acceptedAt);
+assert.deepEqual(
+  sameRequest.episode!.segments,
+  lines,
+  "The admitted request selects the same pose across fresh acceptance attempts",
+);
+assert.equal(calls, 1);

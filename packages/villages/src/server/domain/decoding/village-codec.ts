@@ -1,7 +1,15 @@
-import { readResidenceAgreement } from "../rules/residence-agreement.js";
-import { emptyPlaceRegistry, readPlaceRegistry } from "../rules/places.js";
+import {
+  DEFAULT_VILLAGE_BACKGROUND_PACE,
+  isVillageBackgroundPace,
+  VILLAGE_ACTIVITY_POLICY,
+} from "../../../shared/helpers/activity-policy.js";
+import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
+import { VillagesRequestError } from "../rules/errors.js";
+import { readResidenceAgreement, restoreResidenceRequests } from "../rules/residence-agreement.js";
+import { readLoreUse } from "../../../shared/helpers/lore.js";
+import { emptyPlaceRegistry, findLocation, readPlaceRegistry } from "../rules/places.js";
 import { MAX_IDENTITY_DESCRIPTION_LENGTH } from "../../../shared/contracts/resident-description.js";
-import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/project-design.js";
+import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/venue-design.js";
 import {
   EMPTY_RESIDENT_ADMISSION,
   readResidentAdmission,
@@ -11,44 +19,38 @@ import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import { readZoneLayout } from "../../../shared/helpers/zone-layout.js";
 import { validTimeZone, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT } from "../models/world.js";
-import { cloneReturnCapture, copyExchangeReceipts } from "../rules/world-context-copy.js";
-import { readEstablishment } from "../rules/establishment.js";
+import { returnCaptureRevision } from "../rules/return-capture-revision.js";
+import { cloneReturnCapture } from "../rules/world-context-copy.js";
 import type {
   VillageAgenda,
-  VillageBackgroundPace,
-  VillagePendingDecision,
-  VillageProject,
-  VillageRemap,
-  VillageRemapFailure,
-  VillageRemapMove,
+  VillageCardCharacter,
   VillageResidence,
   VillageState,
   VillageTownMapView,
   VillageVenue,
-  VillageVenueClass,
-  VillageVenueEvent,
   VillageVenueImage,
   VillageVenueZone,
   VillageVillager,
   VillageVillagerCardSnapshot,
-  VillageZoneDraft,
+  VillageVisitor,
 } from "../models/world.js";
-import { unwrittenVillageAgenda, VILLAGE_AGENDA_WINDOWS } from "../rules/agenda-plan.js";
-import { completeAgendaWeek, legacyAgendaWeek, workingAgendaWeek } from "../rules/agenda-week.js";
-import { projectAgendaReservations, readProjectFocus } from "../rules/project-focus.js";
-import { decodeVillageClock } from "../rules/clock-recovery.js";
+import { bookedAgendaDays, completeAgendaWeek, workingAgendaWeek } from "../rules/agenda-week.js";
+import { retainWorkingAgendas } from "../rules/founding-tasks.js";
+import { refreshAgendaReservations } from "../rules/agenda-reservations.js";
+import { decodeVillageClock } from "../rules/clock-state.js";
 import { asFraction, asIsoString, asRecord, asString, asStringArray, asTrimmedString } from "../rules/coerce.js";
 import { coerceFoundingTasks } from "../rules/founding-tasks.js";
 import { coerceLoreTokenBudget, coerceSelectedLorebookIds, DEFAULT_LORE_TOKEN_BUDGET } from "../rules/lore-policy.js";
-import { memoryRequire, readMemoryCollection } from "../rules/memory-integrity.js";
-import { readPlaceContinuity, readPlaceDescription } from "../rules/zone-continuity.js";
+import { memoryRequire } from "../rules/memory-integrity.js";
+import { removedEpisodeRoom } from "../rules/episode-sources.js";
+import { readContinuity } from "./continuity-codec.js";
+import { readEpisodes } from "./episode-codec.js";
+import { emptyContinuity } from "../rules/continuity.js";
+import { emptyEpisodes } from "../rules/episodes.js";
 import { coerceVillageNarrationStyle, defaultVillageNarrationStyle } from "../rules/narration-style.js";
-import { MAX_REMAP_ATTEMPTS, MAX_REMAP_FAILURE_LENGTH, remapBlockKey } from "../rules/native-remap.js";
-import { readOpening } from "../rules/opening-project.js";
-import { adoptedProfile, coerceRoutineProfile, influenceSettings } from "../rules/owned-routine.js";
+import { readOpening } from "../rules/opening-gathering.js";
+import { coerceRoutineProfile, influenceSettings } from "../rules/owned-routine.js";
 import { coercePlayerBackground } from "../rules/player-background.js";
-import { coerceProgressTasks } from "../rules/progress-engine.js";
-import { readProjectPlan } from "../rules/project-completion.js";
 import {
   boundText,
   DEFAULT_TOWN_MAP_VIEW,
@@ -57,21 +59,15 @@ import {
   isGlobalGalleryRef,
   isHomeBuildingKind,
   isTownMapFit,
-  MAX_REQUESTER_NAME_LENGTH,
-  MAX_EVENT_TEXT_LENGTH,
-  MAX_PHYSICAL_NARRATION_LENGTH,
+  readPlaceDescription,
   MAX_PLACES,
   MAX_PLAYER_PERSONA_ID_LENGTH,
   MAX_PLAYER_PERSONA_IDENTITY_LENGTH,
   MAX_PLAYER_PERSONA_NAME_LENGTH,
-  MAX_REMAP_ACTIVITY_LENGTH,
-  MAX_REMAP_HERE_LENGTH,
-  MAX_REMAP_MOVES,
-  MAX_REMAP_SLOT_LENGTH,
+  MAX_AGENDA_ACTIVITY_LENGTH,
   MAX_ROUTINE_SUMMARY_LENGTH,
   MAX_SETTING_LENGTH,
-  MAX_VENUE_DESCRIPTION_LENGTH,
-  MAX_VENUE_EVENTS,
+  MAX_VENUE_IMAGE_ID_LENGTH,
   MAX_VENUE_IMAGE_URL_LENGTH,
   MAX_VENUE_NAME_LENGTH,
   MAX_VENUE_NOTE_LENGTH,
@@ -79,36 +75,45 @@ import {
   TOWN_MAP_FOCUS_MIN,
   TOWN_MAP_ZOOM_MAX,
   TOWN_MAP_ZOOM_MIN,
-  VILLAGES_PROMPT_BOX_MAX_LENGTH,
 } from "../rules/prompt-preset.js";
-import { localDateKey } from "../rules/resident-planning.js";
 
-import { coerceSocialActivities } from "../rules/social-activity.js";
-import { copySocialWishes } from "../rules/social-wishes.js";
 import { coerceSpriteManager, managerResidentSprite } from "../rules/sprite-manager-model.js";
+import { withMariSpriteDefaults } from "../rules/professor-mari.js";
 import { readVenueAccess, readZonePolicy } from "../rules/venue-access.js";
 import { readNarrativeState } from "./narrative-codec.js";
-import { defaultVenueSpace, validVenueClasses, venueResidentIds } from "../rules/venue-model.js";
-import { canInviteToZone, chooseAgendaZone, synchronizeVenueZones, ZONE_KINDS } from "../rules/venue-zones.js";
-import { randomVillageSeed, VILLAGE_CLOCKS, VILLAGE_WEEKDAYS, villageClockIndex } from "../rules/village-clock.js";
-import { readMemorySceneStates, readMemoryReceipts } from "../rules/village-memories.js";
-import { zonePictureBaseline, zonePicturePhysicalRecord } from "../rules/zone-picture.js";
+import { defaultVenueSpace, venueResidentIds } from "../rules/venue-model.js";
+import { chooseAgendaZone, synchronizeVenueZones, ZONE_KINDS } from "../rules/venue-zones.js";
+import { agendaChange } from "./agenda-codec.js";
+import { MAX_AGENDA_CHANGES } from "../rules/agenda-changes.js";
+import { VILLAGE_WEEKDAYS } from "../rules/village-clock.js";
+import { emptyStartingHistory } from "../rules/starting-history.js";
+import { readStartingHistory } from "./starting-history-codec.js";
+import { emptyMailbox, readMailboxState } from "./mailbox-codec.js";
+import { emptyResidentPlans, readResidentPlans } from "./resident-plans-codec.js";
 
-import { routineRevision } from "../rules/wish-policy.js";
+function readVisitorIntroduction(value: unknown): NonNullable<VillageState["visitorIntroduction"]> {
+  const raw = asRecord(value);
+  memoryRequire(
+    typeof raw.sceneId === "string" &&
+      raw.sceneId.length <= 160 &&
+      typeof raw.completedAt === "string" &&
+      (!raw.completedAt || (raw.sceneId && asIsoString(raw.completedAt))),
+    "invalid saved Visitor introduction",
+  );
+  return { sceneId: raw.sceneId as string, completedAt: raw.completedAt as string };
+}
 
 export function defaultVillageState(): VillageState {
   return {
     worldPlaces: emptyPlaceRegistry(),
-    version: 15,
-    memories: { format: 1, revision: 0, records: [] },
-    memoryScenes: {},
-    memoryReceipts: {},
+    version: 20,
+    continuity: emptyContinuity(),
+    episodes: emptyEpisodes(),
+    mailbox: emptyMailbox(),
+    residentPlans: emptyResidentPlans(),
+    startingHistory: emptyStartingHistory(),
     backgroundReceipts: {},
-    exchangeReceipts: {},
-    noticeSequence: 0,
     dismissedNoticeIds: [],
-    socialContractVersion: 2,
-    progressEngineVersion: 1,
     name: "",
     narrationStyle: defaultVillageNarrationStyle(),
     characterSpeechColors: true,
@@ -120,7 +125,6 @@ export function defaultVillageState(): VillageState {
     setting: "",
     worldRules: "",
     worldName: "",
-    communityVenueId: "",
     playerBackground: "",
     selectedLorebookIds: [],
     sceneryArtStyle: "",
@@ -137,7 +141,6 @@ export function defaultVillageState(): VillageState {
       "large-home": HOME_BUILDINGS["large-home"].name,
       "huge-home": HOME_BUILDINGS["huge-home"].name,
     },
-    venueEvents: [],
     visitRetention: { mode: "forever", value: 0 },
     residences: [],
     // Empty means "not founded yet", which is what opens the setup wizard. It
@@ -153,20 +156,16 @@ export function defaultVillageState(): VillageState {
     lastKnownTimeZone: "",
     timeZone: "",
     clock: null,
-    backgroundPace: "balanced",
+    backgroundPace: DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: "gentle",
     lastPlanningDate: "",
     planningUsage: { dateKey: "", count: 0 },
     processedActionIds: [],
-    projects: [],
-    progressTasks: [],
-    pendingDecisions: [],
     villagers: [],
     // Empty rather than the default text: the default lives in `prompt-preset.ts`
     // and is applied at render time, so improving it reaches villages that never
     // touched the setting. An empty box is what the renderer reads as "this
     // village has written nothing" and answers with the shipped text.
-    promptKnowledge: "",
     // The resolved pair: written by nothing here, filled from the Persona's
     // cached copy by whatever code is about to build a prompt. Empty is a
     // village with nothing linked, and the renderer answers it with "the
@@ -187,20 +186,45 @@ export function defaultVillageState(): VillageState {
     maps: [],
   };
 }
-function coerceVillager(value: unknown, venues: readonly VillageVenue[]): VillageVillager | null {
+function coerceCardCharacter(value: unknown, applySpriteDefaults: boolean): VillageCardCharacter | null {
   const raw = asRecord(value);
-  if (Object.hasOwn(raw, "wishHead")) throw new Error("Wish history was not loaded for this operation.");
   const characterId = asTrimmedString(raw.characterId);
   if (characterId.length === 0) return null;
+  memoryRequire(
+    typeof raw.incarnation === "string" && raw.incarnation.length > 0 && raw.incarnation.length <= 160,
+    "missing resident incarnation",
+  );
   const cardSnapshot = coerceVillagerCardSnapshot(raw.cardSnapshot);
   if (!cardSnapshot || cardSnapshot.id !== characterId) return null;
+  if (typeof raw.letterFontId !== "string" || raw.letterFontId.length > 120)
+    throw new Error("This saved resident needs a current writing-style assignment.");
+  const relationshipScene = asRecord(raw.relationshipScene);
+  const relationshipSceneEndedAt = asIsoString(relationshipScene.endedAt);
+  const perceptionDue = asRecord(raw.perceptionDue);
+  const perceptionAt = asIsoString(perceptionDue.at);
+  const savedSprites = coerceSpriteManager(raw.spriteManager);
+  const spriteManager = applySpriteDefaults ? withMariSpriteDefaults(characterId, savedSprites) : savedSprites;
   return {
-    characterId,
-    ...(typeof raw.letterFontId === "string" && raw.letterFontId.length <= 120
-      ? { letterFontId: raw.letterFontId }
+    incarnation: raw.incarnation,
+    ...(perceptionAt && typeof perceptionDue.id === "string" && /^[a-f0-9]{64}$/.test(perceptionDue.id)
+      ? { perceptionDue: { id: perceptionDue.id, at: perceptionAt } }
       : {}),
-    agendaGeneration: asString(raw.agendaGeneration),
-    translationGeneration: asString(raw.translationGeneration),
+    ...(typeof raw.perceptionAssessed === "string" && /^[a-f0-9]{64}$/.test(raw.perceptionAssessed)
+      ? { perceptionAssessed: raw.perceptionAssessed }
+      : {}),
+    ...(relationshipSceneEndedAt && typeof relationshipScene.id === "string" && relationshipScene.id.length <= 180
+      ? {
+          relationshipScene: {
+            id: relationshipScene.id,
+            endedAt: relationshipSceneEndedAt,
+            ...(typeof relationshipScene.answerSceneId === "string" && relationshipScene.answerSceneId.length <= 180
+              ? { answerSceneId: relationshipScene.answerSceneId }
+              : {}),
+          },
+        }
+      : {}),
+    characterId,
+    letterFontId: raw.letterFontId,
     cardSnapshot,
     ...(typeof asRecord(raw.identityDescription).revision === "string"
       ? {
@@ -212,27 +236,106 @@ function coerceVillager(value: unknown, venues: readonly VillageVenue[]): Villag
         }
       : {}),
     ...(coerceResidentSignature(raw.signature) ? { signature: coerceResidentSignature(raw.signature)! } : {}),
-    admission: readResidentAdmission(raw.admission) ?? { ...EMPTY_RESIDENT_ADMISSION },
-    spriteManager: coerceSpriteManager(raw.spriteManager),
-    sprite: managerResidentSprite(coerceSpriteManager(raw.spriteManager)),
+    spriteManager,
+    sprite: managerResidentSprite(spriteManager, characterId),
     addedAt: asIsoString(raw.addedAt) ?? new Date().toISOString(),
+  };
+}
+function coerceVillager(
+  value: unknown,
+  applySpriteDefaults: boolean,
+  preserveCapturedAgenda: boolean,
+): VillageVillager | null {
+  const person = coerceCardCharacter(value, applySpriteDefaults);
+  if (!person) return null;
+  const raw = asRecord(value);
+  return {
+    ...person,
+    agendaGeneration: asString(raw.agendaGeneration),
+    admission: readResidentAdmission(raw.admission) ?? { ...EMPTY_RESIDENT_ADMISSION },
     // Absent reads as null rather than as an empty agenda, and the difference
     // matters: null means "not written for yet", which is what makes the
     // village write one. An empty agenda is a positive statement that asking
     // produced nothing, and it must only ever come from actually asking.
-    agenda: coerceAgenda(raw.agenda, venues, cardSnapshot.name, raw.ingestSchedule !== false),
-    wishes: copySocialWishes(raw.wishes),
-    ingestSchedule: influenceSettings(raw.scheduleInfluence, raw.ingestSchedule !== false).enabled,
-    scheduleInfluence: influenceSettings(raw.scheduleInfluence, raw.ingestSchedule !== false),
-    // Read on the same terms as the agenda, and for the same reason — but null
-    // here is a settled state rather than a pending one. A translation carries
-    // the week it was written for, and without that week it cannot be
-    // recognised as stale, so it is dropped rather than stored: a record nothing
-    // can invalidate is worse than no record. The village reads the Engine's own
-    // words until the Engine hands it a week to key on.
-    remap: coerceRemap(raw.remap),
-    remapFailure: coerceRemapFailure(raw.remapFailure),
+    agenda: coerceAgenda(raw.agenda, preserveCapturedAgenda),
+    scheduleInfluence: influenceSettings(raw.scheduleInfluence),
   };
+}
+function coerceVisitors(value: unknown, residentIds: Set<string>, applySpriteDefaults: boolean): VillageVisitor[] {
+  memoryRequire(Array.isArray(value), "invalid saved Visitor list");
+  return value.map((entry) => {
+    const raw = asRecord(entry);
+    const person = coerceCardCharacter(entry, applySpriteDefaults);
+    const firstMetAt = asIsoString(raw.firstMetAt);
+    const trip = asRecord(raw.trip);
+    const arrivedAt = asIsoString(trip.arrivedAt);
+    const leavesAt = asIsoString(trip.leavesAt);
+    const visitVenueId = asTrimmedString(trip.venueId);
+    const lodging = asRecord(trip.lodging);
+    const venueId = asString(lodging.venueId);
+    const zoneId = asString(lodging.zoneId);
+    const hostId = asString(lodging.hostId);
+    const preference = asRecord(raw.visitPreference);
+    const sentAt = asIsoString(preference.sentAt);
+    const from = asIsoString(preference.from);
+    const until = asIsoString(preference.until);
+    const kind = preference.kind;
+    const sourceId = asString(preference.sourceId);
+    const latestSourceId = asString(preference.latestSourceId);
+    memoryRequire(
+      person &&
+        asIsoString(raw.addedAt) &&
+        !residentIds.has(person.characterId) &&
+        typeof raw.visitsEnabled === "boolean" &&
+        typeof raw.visitsRevision === "string" &&
+        raw.visitsRevision.length > 0 &&
+        raw.visitsRevision.length <= 160 &&
+        (raw.firstMetAt === undefined || firstMetAt) &&
+        (raw.trip === undefined ||
+          (arrivedAt &&
+            leavesAt &&
+            arrivedAt < leavesAt &&
+            (trip.venueId === undefined || (visitVenueId && visitVenueId.length <= 200)) &&
+            (trip.lodging === undefined ||
+              (venueId &&
+                venueId.length <= 200 &&
+                zoneId &&
+                zoneId.length <= 200 &&
+                (lodging.hostId === undefined || (hostId && hostId.length <= 200)))))) &&
+        (raw.visitPreference === undefined ||
+          ((kind === "invite" || kind === "space") &&
+            sentAt &&
+            from &&
+            until &&
+            sentAt < until &&
+            from < until &&
+            sourceId.length > 0 &&
+            sourceId.length <= 400 &&
+            latestSourceId.length > 0 &&
+            latestSourceId.length <= 400)),
+      "invalid saved Visitor",
+    );
+    residentIds.add(person.characterId);
+    return {
+      ...person,
+      visitsEnabled: raw.visitsEnabled,
+      visitsRevision: raw.visitsRevision,
+      ...(firstMetAt ? { firstMetAt } : {}),
+      ...(arrivedAt && leavesAt
+        ? {
+            trip: {
+              arrivedAt,
+              leavesAt,
+              ...(visitVenueId ? { venueId: visitVenueId } : {}),
+              ...(venueId && zoneId ? { lodging: { venueId, zoneId, ...(hostId ? { hostId } : {}) } } : {}),
+            },
+          }
+        : {}),
+      ...(sentAt && from && until && (kind === "invite" || kind === "space")
+        ? { visitPreference: { kind, sentAt, from, until, sourceId, latestSourceId } }
+        : {}),
+    };
+  });
 }
 function coerceVillagerCardSnapshot(value: unknown): VillageVillagerCardSnapshot | null {
   const raw = asRecord(value);
@@ -264,40 +367,23 @@ function coerceVillagerCardSnapshot(value: unknown): VillageVillagerCardSnapshot
     capturedAt,
   };
 }
-function coerceRemapFailure(value: unknown): VillageRemapFailure | null {
-  const raw = asRecord(value);
-  const at = asIsoString(raw.at);
-  const message = boundText(raw.message, MAX_REMAP_FAILURE_LENGTH);
-  if (!at || message.length === 0) return null;
-  return { at, message };
-}
-function coerceAgenda(
-  value: unknown,
-  venues: readonly VillageVenue[],
-  name: string,
-  legacyEnabled = false,
-): VillageAgenda | null {
+function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageAgenda | null {
   if (value === null || value === undefined) return null;
   const raw = asRecord(value);
   if (Object.keys(raw).length === 0) return null;
   const agenda: VillageAgenda = {
-    socialActivities: coerceSocialActivities(raw.socialActivities),
     routineSummary: boundText(raw.routineSummary, MAX_ROUTINE_SUMMARY_LENGTH),
     day: Array.isArray(raw.day)
       ? raw.day.flatMap((entry) => {
           const item = asRecord(entry);
-          const legacy =
-            typeof item.clock === "string"
-              ? VILLAGE_AGENDA_WINDOWS.find((window) => window.legacyClock === item.clock)
-              : undefined;
           const startMinute =
             typeof item.startMinute === "number" && Number.isInteger(item.startMinute)
               ? Math.max(0, Math.min(1439, item.startMinute))
-              : legacy?.startMinute;
+              : undefined;
           const endMinute =
             typeof item.endMinute === "number" && Number.isInteger(item.endMinute)
               ? Math.max(1, Math.min(1440, item.endMinute))
-              : legacy?.endMinute;
+              : undefined;
           if (startMinute === undefined || endMinute === undefined || endMinute <= startMinute) return [];
           return [
             {
@@ -305,33 +391,73 @@ function coerceAgenda(
               endMinute,
               venueId: asTrimmedString(item.venueId),
               zoneId: asTrimmedString(item.zoneId) || undefined,
-              activity: boundText(item.activity, MAX_REMAP_HERE_LENGTH),
+              activity: boundText(item.activity, MAX_AGENDA_ACTIVITY_LENGTH),
+              purpose: readAgendaPurpose(item.purpose),
             },
           ];
         })
       : [],
-    source: raw.source === "native" ? "native" : "village",
     // Left empty rather than stamped with "now": a record that predates agendas
     // has no answer to when this was written, and inventing one would put a
     // time on it that the debug tab would then show as fact.
     generatedAt: asIsoString(raw.generatedAt) ?? "",
   };
-  const fallback = workingAgendaWeek(venues, name);
-  agenda.week = legacyAgendaWeek({ ...agenda, week: raw.week as VillageAgenda["week"] }, fallback);
-  agenda.scheduleWeek = raw.scheduleWeek ? completeAgendaWeek(raw.scheduleWeek, agenda.week) : null;
+  const fallback = workingAgendaWeek();
+  if (raw.calendarVersion === 1) agenda.calendarVersion = 1;
+  agenda.week = completeAgendaWeek(raw.week, fallback);
+  if (raw.repairedWeek)
+    agenda.repairedWeek = Object.fromEntries(
+      Object.keys(agenda.week)
+        .filter((day) => Array.isArray(asRecord(raw.repairedWeek)[day]))
+        .map((day) => [day, completeAgendaWeek(raw.repairedWeek, agenda.week!)[day]!]),
+    );
+  const datedFallback = agenda.calendarVersion && !preserveCapturedAgenda ? fallback : agenda.week;
   agenda.plannedDays = Object.fromEntries(
     Object.entries(asRecord(raw.plannedDays))
       .filter(([key]) => /^\d{4}-\d{2}-\d{2}$/.test(key))
-      .slice(-14)
-      .map(([key, blocks]) => [key, completeAgendaWeek({ Monday: blocks }, agenda.week!).Monday!]),
+      .slice(-96)
+      .map(([key, blocks]) => [key, completeAgendaWeek({ Monday: blocks }, datedFallback).Monday!]),
   );
+  const manualWeek = asRecord(raw.manualWeek);
+  if (typeof raw.starterWeekFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.starterWeekFrom))
+    agenda.starterWeekFrom = raw.starterWeekFrom;
+  if (typeof raw.starterWeekThrough === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.starterWeekThrough))
+    agenda.starterWeekThrough = raw.starterWeekThrough;
+  if (typeof raw.weeklyThrough === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.weeklyThrough))
+    agenda.weeklyThrough = raw.weeklyThrough;
+  if (typeof raw.weeklyFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.weeklyFrom))
+    agenda.weeklyFrom = raw.weeklyFrom;
+  if (
+    typeof manualWeek.actionId === "string" &&
+    /^[a-zA-Z0-9-]{1,100}$/.test(manualWeek.actionId) &&
+    typeof manualWeek.through === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(manualWeek.through)
+  ) {
+    agenda.manualWeek = {
+      actionId: manualWeek.actionId,
+      through: manualWeek.through,
+      ...(typeof manualWeek.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(manualWeek.from)
+        ? { from: manualWeek.from }
+        : {}),
+    };
+  }
+  if (Array.isArray(raw.repairedDays)) {
+    const dates = [
+      ...new Set(
+        raw.repairedDays.filter(
+          (key): key is string => typeof key === "string" && Object.hasOwn(agenda.plannedDays!, key),
+        ),
+      ),
+    ];
+    if (dates.length) agenda.repairedDays = dates;
+  }
   const active = asRecord(raw.activeDay);
   if (
     typeof active.dateKey === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(active.dateKey) &&
     typeof active.weekday === "string"
   ) {
-    const rows = completeAgendaWeek({ [active.weekday]: active.blocks }, agenda.week)[active.weekday];
+    const rows = completeAgendaWeek({ [active.weekday]: active.blocks }, datedFallback)[active.weekday];
     if (rows)
       agenda.activeDay = {
         dateKey: active.dateKey,
@@ -341,15 +467,19 @@ function coerceAgenda(
       };
   }
   agenda.routineProfile = coerceRoutineProfile(raw.routineProfile);
-  if (agenda.routineProfile && asRecord(raw.routineProfile).seedWeek)
-    agenda.routineProfile.seedWeek = completeAgendaWeek(asRecord(raw.routineProfile).seedWeek, agenda.week!);
-  if (!agenda.routineProfile) {
-    if (legacyEnabled && agenda.scheduleWeek) agenda.week = agenda.scheduleWeek;
-    agenda.routineProfile = adoptedProfile(agenda.week!);
-    agenda.personalizationPending = false;
-  } else agenda.personalizationPending = raw.personalizationPending === true;
-  agenda.scheduleWeek = null;
-  agenda.source = "village";
+  if (!agenda.routineProfile) throw new Error("Invalid saved routine profile. Start a fresh Village.");
+  if (asRecord(raw.routineProfile).baseWeek) {
+    agenda.routineProfile.baseWeek = completeAgendaWeek(asRecord(raw.routineProfile).baseWeek, agenda.week!);
+    if (!preserveCapturedAgenda && raw.week == null) agenda.week = agenda.routineProfile.baseWeek;
+  }
+  if (Array.isArray(raw.recentChanges)) {
+    const changes = raw.recentChanges.slice(0, MAX_AGENDA_CHANGES).flatMap((row) => {
+      const parsed = agendaChange.safeParse(row);
+      return parsed.success ? [parsed.data] : [];
+    });
+    if (changes.length) agenda.recentChanges = changes;
+  }
+  agenda.personalizationPending = raw.personalizationPending === true;
   const influence = asRecord(raw.scheduleInfluenceSnapshot);
   if (
     influence.version === 1 &&
@@ -393,80 +523,15 @@ function coerceAgenda(
   agenda.personalizationAttemptDate = /^\d{4}-\d{2}-\d{2}$/.test(asString(raw.personalizationAttemptDate))
     ? asString(raw.personalizationAttemptDate)
     : undefined;
-  // Keep one exact compatibility digest; never bless an already stale continuation.
-  const current = routineRevision(agenda);
-  const previous = routineRevision({ week: raw.week, scheduleWeek: raw.scheduleWeek } as VillageAgenda);
-  const alias = asRecord(raw.legacyRoutineRevision);
-  const hasObsoleteFields = /"(?:status|reason)"\s*:/.test(JSON.stringify([raw.week, raw.scheduleWeek]));
-  if (hasObsoleteFields && previous !== current) agenda.legacyRoutineRevision = { previous, current };
-  else if (alias.current === current && typeof alias.previous === "string" && /^[a-f0-9]{64}$/.test(alias.previous))
-    agenda.legacyRoutineRevision = { previous: alias.previous, current };
   return agenda;
-}
-export function coerceRemap(value: unknown): VillageRemap | null {
-  if (value === null || value === undefined) return null;
-  const raw = asRecord(value);
-  if (Object.keys(raw).length === 0) return null;
-  const weekStart = asTrimmedString(raw.weekStart);
-  if (weekStart.length === 0) return null;
-  const moves: VillageRemapMove[] = [];
-  const seen = new Set<string>();
-  if (Array.isArray(raw.moves)) {
-    for (const entry of raw.moves) {
-      if (moves.length >= MAX_REMAP_MOVES) break;
-      const move = coerceRemapMove(entry);
-      if (!move || seen.has(move.key)) continue;
-      seen.add(move.key);
-      moves.push(move.move);
-    }
-  }
-  const attempts = typeof raw.attempts === "number" && Number.isFinite(raw.attempts) ? raw.attempts : 0;
-  return {
-    weekStart,
-    moves,
-    routine: boundText(raw.routine, MAX_ROUTINE_SUMMARY_LENGTH),
-    signature: asTrimmedString(raw.signature),
-    ...(typeof raw.foundingLens === "string" ? { foundingLens: raw.foundingLens.slice(0, 100) } : {}),
-    attempts: Math.max(0, Math.min(MAX_REMAP_ATTEMPTS, Math.floor(attempts))),
-    // Left empty rather than stamped with "now", exactly as the agenda is: a
-    // record read off disk has no answer to when it was written.
-    generatedAt: asIsoString(raw.generatedAt) ?? "",
-  };
-}
-function coerceRemapMove(value: unknown): { key: string; move: VillageRemapMove } | null {
-  const raw = asRecord(value);
-  const day = boundText(raw.day, MAX_REMAP_SLOT_LENGTH);
-  const time = boundText(raw.time, MAX_REMAP_SLOT_LENGTH);
-  const activity = boundText(raw.activity, MAX_REMAP_ACTIVITY_LENGTH);
-  const here = boundText(raw.here, MAX_REMAP_HERE_LENGTH);
-  if (day.length === 0 || time.length === 0 || here.length === 0) return null;
-  return {
-    key: remapBlockKey(day, time),
-    move: {
-      day,
-      time,
-      activity,
-      here,
-      venueId: asTrimmedString(raw.venueId),
-      ...(asTrimmedString(raw.zoneId) ? { zoneId: asTrimmedString(raw.zoneId) } : {}),
-      wishId: asTrimmedString(raw.wishId),
-      ...(raw.flexible === true ? { flexible: true } : {}),
-    },
-  };
 }
 function coerceVenue(value: unknown): VillageVenue | null {
   const original = asRecord(value);
   if (Array.isArray(original.zones) && original.zones.filter((value) => asRecord(value).id !== "exterior").length > 6)
     throw new Error("A Venue may have at most six Zones besides Entrance.");
   const raw = original;
-  if (
-    raw.layoutVersion !== 1 ||
-    !Array.isArray(raw.zones) ||
-    !Array.isArray(raw.residentIds) ||
-    !validVenueClasses(raw.classes) ||
-    !raw.access
-  )
-    throw new Error("Saved Venues need explicit fresh-format Zones, classes, residents and access policies.");
+  if (raw.layoutVersion !== 1 || !Array.isArray(raw.zones) || !Array.isArray(raw.residentIds) || !raw.access)
+    throw new Error("Saved Venues need explicit fresh-format Zones, residents and access policies.");
   const name = boundText(raw.name, MAX_VENUE_NAME_LENGTH);
   const description = readPlaceDescription(raw.description);
   const category = boundText(raw.category, MAX_VENUE_NOTE_LENGTH);
@@ -482,18 +547,9 @@ function coerceVenue(value: unknown): VillageVenue | null {
   const y = asFraction(presentation.y);
   const playerHome = occupancy.playerHome === true;
   const homeKind = isHomeBuildingKind(occupancy.homeKind) ? occupancy.homeKind : null;
-  const classes: VillageVenueClass[] = raw.classes as VillageVenueClass[];
   const residentIds = coerceVenueIds(raw.residentIds);
   if (residentIds.length !== raw.residentIds.length || residentIds.includes("player"))
     throw new Error("Saved resident IDs must be distinct non-player people.");
-  if (
-    !Number.isInteger(raw.residenceCapacity) ||
-    Number(raw.residenceCapacity) < 1 ||
-    Number(raw.residenceCapacity) > 4 ||
-    residentIds.length + Number(playerHome) > Number(raw.residenceCapacity)
-  )
-    throw new Error("Saved household membership must fit explicit residential capacity.");
-  const coerceSpaceState = readPlaceContinuity;
   const privateSpaceFor = (ownerId: string, value: unknown) => {
     const row = asRecord(value);
     return {
@@ -514,19 +570,32 @@ function coerceVenue(value: unknown): VillageVenue | null {
         ? readPlaceDescription(row.description) || `A private space for this resident at ${name}.`
         : "",
       image: coerceVenueImage(row.image),
-      state: coerceSpaceState(row.state),
+      dayNight: row.dayNight !== false,
       freezePicture: row.freezePicture === true,
       pictureRevision: Number.isSafeInteger(row.pictureRevision) ? Number(row.pictureRevision) : 0,
       picture: {
         base: coerceVenueImage(asRecord(row.picture).base) ?? coerceVenueImage(row.image),
+        reference: coerceVenueImage(asRecord(row.picture).reference) ?? undefined,
+        referenceAppliedId: boundText(asRecord(row.picture).referenceAppliedId, MAX_VENUE_IMAGE_ID_LENGTH) || undefined,
         removed: asRecord(row.picture).removed === true,
         failed: asRecord(row.picture).failed === true,
         dirty: asRecord(row.picture).dirty === true,
-        operation: asRecord(row.picture).operation === "replace" ? ("replace" as const) : ("update" as const),
+        daylight: asRecord(row.picture).daylight === true,
+        night: (() => {
+          const night = asRecord(asRecord(row.picture).night);
+          const image = coerceVenueImage(night.image);
+          return image && typeof night.sourceId === "string" ? { sourceId: night.sourceId, image } : undefined;
+        })(),
+        operation:
+          asRecord(row.picture).operation === "night"
+            ? ("night" as const)
+            : asRecord(row.picture).operation === "replace"
+              ? ("replace" as const)
+              : ("update" as const),
         problem: boundText(asRecord(row.picture).problem, 300) || undefined,
         lastAutomaticAt: asIsoString(asRecord(row.picture).lastAutomaticAt) ?? undefined,
-        context: boundText(asRecord(row.picture).context, 24000) || undefined,
-        baseline: boundText(asRecord(row.picture).baseline, 24000) || undefined,
+        context: asString(asRecord(row.picture).context) || undefined,
+        baseline: asString(asRecord(row.picture).baseline) || undefined,
         attempted: boundText(asRecord(row.picture).attempted, 128) || undefined,
         claim: boundText(asRecord(row.picture).claim, 128) || undefined,
       },
@@ -557,25 +626,13 @@ function coerceVenue(value: unknown): VillageVenue | null {
       useVisualLore: asRecord(raw.imageContext).useVisualLore !== false,
     },
     id: asTrimmedString(raw.id),
-    buildProjectId: asTrimmedString(raw.buildProjectId) || undefined,
-    constructionStatus:
-      raw.constructionStatus === "worksite" || raw.constructionStatus === "complete"
-        ? raw.constructionStatus
-        : undefined,
     name,
     form: boundText(raw.form, MAX_PHYSICAL_DESIGN_LENGTH),
-    classes,
     discovered: raw.discovered === true,
     layoutVersion: 1,
     spaces,
-    residenceCapacity:
-      Number.isInteger(raw.residenceCapacity) &&
-      Number(raw.residenceCapacity) >= 1 &&
-      Number(raw.residenceCapacity) <= 4
-        ? Number(raw.residenceCapacity)
-        : 1,
+
     residentIds,
-    exteriorState: coerceSpaceState(raw.exteriorState),
     privateSpaces,
     playerSeenShared: raw.playerSeenShared === true,
     playerSeenPublic: raw.playerSeenPublic === true,
@@ -590,34 +647,6 @@ function coerceVenue(value: unknown): VillageVenue | null {
           })
           .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
           .slice(-32)
-      : [],
-    usedInvitationIds: Array.isArray(raw.usedInvitationIds)
-      ? [
-          ...new Set(
-            raw.usedInvitationIds.filter(
-              (id): id is string => typeof id === "string" && id.length > 0 && id.length <= 200,
-            ),
-          ),
-        ]
-      : [],
-    playerInvitations: Array.isArray(raw.playerInvitations)
-      ? raw.playerInvitations
-          .map((entry) => ({
-            residentId: asTrimmedString(asRecord(entry).residentId),
-            zoneId: asTrimmedString(asRecord(entry).privateSpaceId ?? asRecord(entry).zoneId) || undefined,
-            privateSpaceId: asTrimmedString(asRecord(entry).privateSpaceId) || undefined,
-            recordedAt: asIsoString(asRecord(entry).recordedAt) ?? "",
-            scope: asRecord(entry).scope === "private" ? ("private" as const) : ("shared" as const),
-            ownerId: asTrimmedString(asRecord(entry).ownerId),
-            sourceLineId: asTrimmedString(asRecord(entry).sourceLineId),
-            quote: boundText(asRecord(entry).quote, MAX_VENUE_NOTE_LENGTH),
-          }))
-          .filter(
-            (entry) =>
-              (!!entry.zoneId || residentIds.includes(entry.residentId)) &&
-              (entry.scope === "shared" || entry.ownerId === entry.residentId),
-          )
-          .slice(-16)
       : [],
     description,
     category,
@@ -634,7 +663,6 @@ function coerceVenue(value: unknown): VillageVenue | null {
     },
     capabilities,
     workerIds: coerceVenueIds(raw.workerIds),
-    state: readPlaceContinuity(raw.state),
   };
   const readZone = (value: unknown, archived = false): VillageVenueZone | null => {
     const row = asRecord(value);
@@ -645,69 +673,92 @@ function coerceVenue(value: unknown): VillageVenue | null {
     const ownerId = asTrimmedString(row.ownerId);
     if (
       !archived &&
-      row.kind === "private-residence" &&
+      row.kind === "personal" &&
       !!ownerId &&
       !(residentIds.includes(ownerId) || (ownerId === "player" && playerHome))
     )
       return null;
+    const preparation = asRecord(row.preparation);
+    const { status, mode, claimId, basis, startedAt, attempt } = preparation;
+    if (
+      row.preparation !== undefined &&
+      ((status !== "pending" && status !== "failed" && status !== "ready") ||
+        (mode !== undefined && mode !== "renovation") ||
+        (basis !== undefined && (typeof basis !== "string" || !/^[a-f0-9]{64}$/u.test(basis))) ||
+        (attempt !== undefined && (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 0)) ||
+        (claimId !== undefined &&
+          (typeof claimId !== "string" ||
+            !claimId ||
+            claimId.trim() !== claimId ||
+            claimId.length > 100 ||
+            status === "ready" ||
+            !basis ||
+            !attempt ||
+            typeof startedAt !== "string" ||
+            !Number.isFinite(Date.parse(startedAt)))) ||
+        (startedAt !== undefined && claimId === undefined))
+    )
+      throw new Error("Invalid saved private Room preparation scope.");
     const zone: VillageVenueZone = {
       id,
       connectedTo: Array.isArray(row.connectedTo) ? (row.connectedTo as string[]) : undefined,
       name: boundText(row.name, MAX_VENUE_NAME_LENGTH) || "Zone",
       kind: row.kind as VillageVenueZone["kind"],
-      venueClass: validVenueClasses([row.venueClass]) ? (row.venueClass as VillageVenueClass) : "other",
       description: readPlaceDescription(row.description),
       ...(typeof row.roomSpecification === "string"
         ? { roomSpecification: readPlaceDescription(row.roomSpecification) }
         : {}),
       image: coerceVenueImage(row.image),
-      state: coerceSpaceState(row.state),
       ownerId: ownerId || undefined,
       purpose: boundText(row.purpose, 240),
       ...(row.access === undefined ? {} : { access: readZonePolicy(row.access) }),
       controllerIds: coerceVenueIds(row.controllerIds),
-      preparation: ["pending", "ready", "failed"].includes(String(asRecord(row.preparation).status))
-        ? {
-            status: asRecord(row.preparation).status as "pending" | "ready" | "failed",
-            ...(asRecord(row.preparation).mode === "renovation" ? { mode: "renovation" as const } : {}),
-            error: boundText(asRecord(row.preparation).error, 300),
-            ...(asTrimmedString(asRecord(row.preparation).claimId)
-              ? { claimId: asTrimmedString(asRecord(row.preparation).claimId).slice(0, 100) }
-              : {}),
-            ...(asIsoString(asRecord(row.preparation).startedAt)
-              ? { startedAt: asIsoString(asRecord(row.preparation).startedAt)! }
-              : {}),
-            ...(typeof asRecord(row.preparation).attempt === "number" &&
-            Number.isFinite(asRecord(row.preparation).attempt)
-              ? { attempt: Math.max(0, Math.floor(asRecord(row.preparation).attempt as number)) }
-              : {}),
-          }
-        : undefined,
+      preparation:
+        status === "pending" || status === "ready" || status === "failed"
+          ? {
+              status,
+              ...(preparation.lore !== undefined ? { lore: readLoreUse(preparation.lore) } : {}),
+              ...(mode === "renovation" ? { mode } : {}),
+              error: boundText(preparation.error, 300),
+              ...(typeof claimId === "string" ? { claimId } : {}),
+              ...(typeof basis === "string" ? { basis } : {}),
+              ...(typeof startedAt === "string" ? { startedAt } : {}),
+              ...(typeof attempt === "number" ? { attempt } : {}),
+            }
+          : undefined,
       seen: row.seen === true,
+      observed: readZoneObservation(row.observed),
+      dayNight: row.dayNight !== false,
       freezePicture: row.freezePicture === true,
       pictureRevision: Number.isSafeInteger(row.pictureRevision) ? Number(row.pictureRevision) : 0,
       picture: {
         base: coerceVenueImage(asRecord(row.picture).base) ?? coerceVenueImage(row.image),
+        reference: coerceVenueImage(asRecord(row.picture).reference) ?? undefined,
+        referenceAppliedId: boundText(asRecord(row.picture).referenceAppliedId, MAX_VENUE_IMAGE_ID_LENGTH) || undefined,
         removed: asRecord(row.picture).removed === true,
         failed: asRecord(row.picture).failed === true,
         dirty: asRecord(row.picture).dirty === true,
-        operation: asRecord(row.picture).operation === "replace" ? ("replace" as const) : ("update" as const),
+        daylight: asRecord(row.picture).daylight === true,
+        night: (() => {
+          const night = asRecord(asRecord(row.picture).night);
+          const image = coerceVenueImage(night.image);
+          return image && typeof night.sourceId === "string" ? { sourceId: night.sourceId, image } : undefined;
+        })(),
+        operation:
+          asRecord(row.picture).operation === "night"
+            ? ("night" as const)
+            : asRecord(row.picture).operation === "replace"
+              ? ("replace" as const)
+              : ("update" as const),
         problem: boundText(asRecord(row.picture).problem, 300) || undefined,
         lastAutomaticAt: asIsoString(asRecord(row.picture).lastAutomaticAt) ?? undefined,
-        context: boundText(asRecord(row.picture).context, 24000) || undefined,
-        baseline: boundText(asRecord(row.picture).baseline, 24000) || undefined,
+        context: asString(asRecord(row.picture).context) || undefined,
+        baseline: asString(asRecord(row.picture).baseline) || undefined,
         attempted: boundText(asRecord(row.picture).attempted, 128) || undefined,
         claim: boundText(asRecord(row.picture).claim, 128) || undefined,
       },
       initialImageAttemptedAt: asIsoString(row.initialImageAttemptedAt) ?? "",
     };
-    if (zone.image && !zone.picture?.baseline) {
-      zone.picture = {
-        ...zone.picture,
-        base: zone.picture?.base ?? zone.image,
-        baseline: zone.picture?.context ?? zonePictureBaseline(JSON.stringify(zonePicturePhysicalRecord(zone))),
-      };
-    }
     return zone;
   };
   if (Array.isArray(raw.zones)) {
@@ -722,13 +773,12 @@ function coerceVenue(value: unknown): VillageVenue | null {
       throw new Error("A saved Venue needs its Entrance.");
     const exterior = venue.zones.find((zone) => zone.kind === "exterior");
     if (exterior) {
-      venue.exteriorState = exterior.state;
       venue.presentation.image = exterior.image;
       venue.description = exterior.description;
     }
-    venue.spaces = venue.zones.filter((zone) => ["public", "shared-residence"].includes(zone.kind));
+    venue.spaces = venue.zones.filter((zone) => ["public"].includes(zone.kind));
     venue.privateSpaces = venue.zones
-      .filter((zone) => zone.kind === "private-residence")
+      .filter((zone) => zone.kind === "personal")
       .map((zone) => ({ ...zone, ownerId: zone.ownerId! }));
   }
   if (raw.zoneLayout !== undefined) {
@@ -754,57 +804,7 @@ function coerceVenue(value: unknown): VillageVenue | null {
   const graphProblem = connectionProblem(venue.zones ?? []);
   if (graphProblem) throw new Error(graphProblem);
   synchronizeVenueZones(venue, structuredClone(venue));
-  venue.playerInvitations = venue.playerInvitations?.filter((invitation) => {
-    invitation.zoneId ??=
-      invitation.scope === "private"
-        ? (venue.zones?.find((zone) => zone.kind === "private-residence" && zone.ownerId === invitation.ownerId)?.id ??
-          "private:" + invitation.ownerId)
-        : venue.zones?.find((zone) => zone.kind === "shared-residence")?.id;
-    const zone = venue.zones?.find((zone) => zone.id === invitation.zoneId);
-    return (
-      !!zone &&
-      !venue.usedInvitationIds?.includes(invitation.sourceLineId) &&
-      canInviteToZone(venue, zone, invitation.residentId)
-    );
-  });
   return venue;
-}
-function coerceZoneDrafts(value: unknown): VillageZoneDraft[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.flatMap((entry) => {
-    const row = asRecord(entry),
-      id = asTrimmedString(row.id),
-      name = boundText(row.name, MAX_VENUE_NAME_LENGTH),
-      description = readPlaceDescription(row.description);
-    if (
-      !id ||
-      !name ||
-      (!description &&
-        !row.preserveDescription &&
-        !["private-residence", "staff", "restricted"].includes(String(row.kind))) ||
-      !["public", "shared-residence", "private-residence", "staff", "restricted"].includes(String(row.kind))
-    )
-      return [];
-    return [
-      {
-        id,
-        name,
-        description,
-        ...(typeof row.roomSpecification === "string"
-          ? { roomSpecification: readPlaceDescription(row.roomSpecification) }
-          : {}),
-        purpose: boundText(row.purpose, 240),
-        controllerIds: coerceVenueIds(row.controllerIds),
-        ownerId: asTrimmedString(row.ownerId) || undefined,
-        connectedTo: Array.isArray(row.connectedTo)
-          ? row.connectedTo.filter((id): id is string => typeof id === "string")
-          : undefined,
-        preserveDescription: row.preserveDescription === true,
-        kind: row.kind as VillageZoneDraft["kind"],
-        venueClass: validVenueClasses([row.venueClass]) ? (row.venueClass as VillageVenueClass) : "other",
-      },
-    ];
-  });
 }
 function coerceVenueIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -828,6 +828,7 @@ function coerceVenueImage(value: unknown): VillageVenueImage | null {
     ref,
     url,
     id: asTrimmedString(raw.id) || ref.slice(GLOBAL_GALLERY_REF_PREFIX.length),
+    ...(raw.lore !== undefined ? { lore: readLoreUse(raw.lore) } : {}),
   };
 }
 function coerceVenues(value: unknown): VillageVenue[] {
@@ -837,6 +838,7 @@ function coerceVenues(value: unknown): VillageVenue[] {
   const seenOccupants = new Set<string>();
   let sawPlayerHome = false;
   for (const entry of value) {
+    if (asRecord(entry).constructionStatus === "worksite") continue;
     const venue = coerceVenue(entry);
     if (!venue || seenIds.has(venue.id) || venues.length >= MAX_PLACES)
       throw new Error("Saved Venues must have distinct valid identities within the Village limit.");
@@ -852,52 +854,6 @@ function coerceVenues(value: unknown): VillageVenue[] {
     venues.push(venue);
   }
   return venues;
-}
-function coerceVenueEvent(value: unknown): VillageVenueEvent | null {
-  const raw = asRecord(value),
-    receipt = asRecord(raw.actionReceipt),
-    after = asRecord(receipt.after);
-  const venueId = asTrimmedString(raw.venueId),
-    text = boundText(raw.text, MAX_EVENT_TEXT_LENGTH);
-  if (!venueId || !text) return null;
-  let actionReceipt: VillageVenueEvent["actionReceipt"];
-  if (raw.actionReceipt !== undefined) {
-    const state = readPlaceContinuity(after.state);
-    if (
-      typeof after.description !== "string" ||
-      after.description.length > MAX_VENUE_DESCRIPTION_LENGTH ||
-      !Number.isSafeInteger(receipt.expectedRevision) ||
-      Number(receipt.expectedRevision) < 0 ||
-      state.revision !== Number(receipt.expectedRevision) + 1 ||
-      receipt.happened !== true ||
-      !asTrimmedString(receipt.submissionId)
-    )
-      throw new Error("Invalid saved physical outcome; its bytes are preserved.");
-    actionReceipt = {
-      submissionId: asTrimmedString(receipt.submissionId),
-      happened: true,
-      expectedRevision: Number(receipt.expectedRevision),
-      narration: boundText(receipt.narration, MAX_PHYSICAL_NARRATION_LENGTH),
-      witnessIds: coerceVenueIds(receipt.witnessIds),
-      after: { description: after.description, state },
-    };
-  }
-  return {
-    id: asTrimmedString(raw.id) || randomVillageSeed(),
-    venueId,
-    text,
-    venueName: boundText(raw.venueName, MAX_VENUE_NAME_LENGTH),
-    zoneId: asTrimmedString(raw.zoneId) || undefined,
-    at: asIsoString(raw.at) ?? "",
-    ...(actionReceipt ? { actionReceipt } : {}),
-  };
-}
-function coerceVenueEvents(value: unknown): VillageVenueEvent[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map(coerceVenueEvent)
-    .filter((entry): entry is VillageVenueEvent => entry !== null)
-    .slice(0, MAX_VENUE_EVENTS);
 }
 function coerceResidence(value: unknown): VillageResidence | null {
   const raw = asRecord(value);
@@ -934,17 +890,6 @@ function coerceResidences(value: unknown): VillageResidence[] {
   }
   return residences.slice(0, MAX_PLACES);
 }
-function coerceRefreshClocks(value: unknown): string[] {
-  if (!Array.isArray(value)) return [...VILLAGE_CLOCKS];
-  const wanted = new Set<string>();
-  for (const entry of value) {
-    if (typeof entry === "string" && villageClockIndex(entry) >= 0) wanted.add(entry);
-  }
-  // Filtered through the canonical list rather than mapped from the input, so
-  // the result is deduplicated and always in the order the day runs, whatever
-  // order the stored list happened to be in.
-  return VILLAGE_CLOCKS.filter((clock) => wanted.has(clock));
-}
 function asFocus(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return value >= TOWN_MAP_FOCUS_MIN && value <= TOWN_MAP_FOCUS_MAX ? value : null;
@@ -962,358 +907,175 @@ export function coerceTownMapView(value: unknown): VillageTownMapView {
     zoom: asZoom(raw.zoom) ?? DEFAULT_TOWN_MAP_VIEW.zoom,
   };
 }
-const BACKGROUND_PACES: readonly VillageBackgroundPace[] = ["off", "quiet", "balanced", "lively"];
 const MAX_SIMULATION_RECORDS = 256;
-function coerceBackgroundPace(raw: Record<string, unknown>): VillageBackgroundPace {
-  const pace = raw.backgroundPace ?? raw.storyPace;
-  if (typeof pace === "string" && BACKGROUND_PACES.includes(pace as VillageBackgroundPace))
-    return pace as VillageBackgroundPace;
-  const clocks = coerceRefreshClocks(raw.refreshClocks);
-  if (raw.backgroundRefreshesEnabled === false || clocks.length === 0) return "off";
-  return clocks.length === 1 ? "quiet" : "balanced";
+function coercePlanningUsage(value: unknown): VillageState["planningUsage"] {
+  if (value === undefined) return { dateKey: "", count: 0 };
+  const usage = asRecord(value);
+  if (
+    typeof usage.dateKey !== "string" ||
+    (usage.dateKey !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(usage.dateKey)) ||
+    typeof usage.count !== "number" ||
+    !Number.isSafeInteger(usage.count) ||
+    usage.count < 0
+  )
+    throw new Error("Invalid saved planning allowance.");
+  return { dateKey: usage.dateKey, count: usage.count };
 }
-function legacySimulatedThrough(foundedAt: string, key: unknown): string {
-  const [dayText, clock] = asTrimmedString(key).split(":");
-  const dayIndex = Number(dayText);
-  const window = VILLAGE_AGENDA_WINDOWS.find((entry) => entry.legacyClock === clock);
-  const founded = new Date(foundedAt);
-  if (!Number.isFinite(dayIndex) || !window || Number.isNaN(founded.getTime())) return "";
-  const at = new Date(founded.getFullYear(), founded.getMonth(), founded.getDate() + Math.max(0, dayIndex), 0, 0, 0, 0);
-  at.setMinutes(window.endMinute);
-  return at.toISOString();
-}
-/** Preserve the spent daily allowance when removing the legacy visual feed. */
-function coercePlanningUsage(raw: Record<string, unknown>): VillageState["planningUsage"] {
-  const usage = asRecord(raw.planningUsage),
-    dateKey = boundText(usage.dateKey ?? raw.lastPlanningDate ?? raw.lastCreativeDate, 10);
-  if (raw.planningUsage && typeof usage.count === "number" && Number.isSafeInteger(usage.count) && usage.count >= 0)
-    return { dateKey, count: usage.count };
-  const timeZone = validTimeZone(raw.timeZone)
-    ? raw.timeZone
-    : validTimeZone(raw.lastKnownTimeZone)
-      ? raw.lastKnownTimeZone
-      : Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const count = (Array.isArray(raw.happenings) ? raw.happenings : []).filter((row) => {
-    const at = asIsoString(asRecord(row).occurredAt);
-    return !!at && localDateKey(new ZonedDate(at, timeZone)) === dateKey;
-  }).length;
-  return { dateKey, count: dateKey ? Math.max(1, count) : 0 };
-}
-function coerceProjects(value: unknown): VillageProject[] {
-  if (!Array.isArray(value)) throw new Error("Invalid Project records.");
-  return value.map((value) => {
-    const raw = asRecord(value),
-      flow = asRecord(raw.lifecycle),
-      draft = asRecord(raw.venueDraft);
-    if (
-      !asTrimmedString(raw.id) ||
-      !asTrimmedString(raw.title) ||
-      !["new-venue", "renovation", "establishment"].includes(String(raw.kind)) ||
-      !["planning", "working", "paused", "complete", "cancelled"].includes(String(raw.status)) ||
-      flow.phase !== raw.status ||
-      !Number.isInteger(flow.revision) ||
-      Number(flow.revision) < 1 ||
-      !Array.isArray(flow.approvals) ||
-      !Array.isArray(flow.candidates) ||
-      !Array.isArray(flow.spokenProofs) ||
-      !Array.isArray(flow.evidenceIds)
-    )
-      throw new Error("Invalid Project record.");
-    const approvals = flow.approvals.filter((value) => asRecord(value).source !== "mailbox");
-    const rows = [...approvals, ...flow.candidates];
-    if (
-      rows.some((value) => {
-        const row = asRecord(value);
-        return (
-          !asTrimmedString(row.residentId) ||
-          !asTrimmedString(row.evidenceId) ||
-          typeof row.scope !== "string" ||
-          !asIsoString(row.at)
-        );
-      }) ||
-      approvals.some((value) => asRecord(value).source !== "conversation") ||
-      flow.spokenProofs.some((value) => {
-        const row = asRecord(value);
-        return (
-          !asTrimmedString(row.lineId) ||
-          !asTrimmedString(row.sessionId) ||
-          !asTrimmedString(row.submissionId) ||
-          !asTrimmedString(row.speakerId) ||
-          !asIsoString(row.at)
-        );
-      })
-    )
-      throw new Error("Invalid Project agreement records.");
-    const order = flow.workOrder === null ? null : asRecord(flow.workOrder);
-    if (
-      order &&
-      (!asIsoString(order.startsAt) ||
-        !asIsoString(order.completesAt) ||
-        !Number.isFinite(order.remainingMs) ||
-        Number(order.remainingMs) < 0)
-    )
-      throw new Error("Invalid Project deadline.");
-    if (
-      ["working", "paused"].includes(String(raw.status)) &&
-      !order &&
-      !(raw.kind === "establishment" && asRecord(raw.establishment).physical === false)
-    )
-      throw new Error("Missing Project deadline.");
-    const position = asRecord(draft.position);
-    if (raw.kind === "new-venue" && (!validVenueClasses(draft.classes) || !asTrimmedString(draft.name)))
-      throw new Error("Invalid Project Venue.");
-    const change = asRecord(flow.change),
-      zones = flow.change === null ? undefined : coerceZoneDrafts(change.zones);
-    if (
-      ["renovation", "establishment"].includes(String(raw.kind)) &&
-      (!validVenueClasses(change.classes) ||
-        (change.form !== undefined && (typeof change.form !== "string" || change.form.length > 2000)) ||
-        (change.exteriorDescription !== undefined &&
-          (typeof change.exteriorDescription !== "string" ||
-            !change.exteriorDescription.trim() ||
-            change.exteriorDescription.length > 4000)) ||
-        !Number.isInteger(change.capacity) ||
-        Number(change.capacity) < 1 ||
-        Number(change.capacity) > 4 ||
-        !Array.isArray(change.zones) ||
-        !zones ||
-        zones.length !== change.zones.length ||
-        zones.length > 6 ||
-        new Set(zones.map((zone) => zone.id)).size !== zones.length ||
-        typeof flow.baseDesignHash !== "string" ||
-        !/^[a-f0-9]{64}$/.test(flow.baseDesignHash))
-    )
-      throw new Error("Invalid Renovation design.");
-    const opening = asRecord(raw.opening);
-    const project: VillageProject = {
-      id: String(raw.id),
-      title: String(raw.title),
-      kind: raw.kind as VillageProject["kind"],
-      ...(raw.kind === "establishment" ? { establishment: readEstablishment(raw.establishment) } : {}),
-      venueId: asTrimmedString(raw.venueId),
-      participantIds: asStringArray(raw.participantIds),
-      status: raw.status as VillageProject["status"],
-      progress: raw.status === "complete" ? 100 : 0,
-      updatedAt: asIsoString(raw.updatedAt) ?? "",
-      requesterCharacterId: asTrimmedString(raw.requesterCharacterId),
-      ...(raw.kind === "new-venue"
-        ? {
-            venueDraft: {
-              name: String(draft.name),
-              classes: draft.classes as VillageVenueClass[],
-              description: asTrimmedString(draft.description),
-              position: {
-                ...(asTrimmedString(asRecord(draft.position).mapId)
-                  ? { mapId: asTrimmedString(asRecord(draft.position).mapId) }
-                  : {}),
-                x: typeof position.x === "number" ? position.x : null,
-                y: typeof position.y === "number" ? position.y : null,
-              },
-            },
-          }
-        : {}),
-      ...(raw.opening
-        ? {
-            opening: {
-              established: opening.established === true,
-              provenance: asTrimmedString(opening.provenance),
-              work: asTrimmedString(opening.work),
-              firstUse: asTrimmedString(opening.firstUse),
-            },
-          }
-        : {}),
-    };
-    project.lifecycle = {
-      phase: raw.status as NonNullable<VillageProject["lifecycle"]>["phase"],
-      revision: Number(flow.revision),
-      targetVenueId: asTrimmedString(flow.targetVenueId),
-      change:
-        flow.change === null
-          ? null
-          : {
-              classes: validVenueClasses(asRecord(flow.change).classes)
-                ? (asRecord(flow.change).classes as VillageVenue["classes"])
-                : undefined,
-              capacity: Number(asRecord(flow.change).capacity),
-              zones,
-              detail: asTrimmedString(asRecord(flow.change).detail),
-              ...(asRecord(flow.change).form !== undefined
-                ? { form: asTrimmedString(asRecord(flow.change).form) }
-                : {}),
-              ...(asRecord(flow.change).exteriorDescription !== undefined
-                ? { exteriorDescription: asTrimmedString(asRecord(flow.change).exteriorDescription) }
-                : {}),
-            },
-      affectedIds: asStringArray(flow.affectedIds),
-      approvals: structuredClone(approvals) as NonNullable<VillageProject["lifecycle"]>["approvals"],
-      candidates: structuredClone(flow.candidates) as NonNullable<VillageProject["lifecycle"]>["candidates"],
-      baseDesignHash: asTrimmedString(flow.baseDesignHash),
-      changedZoneIds: asStringArray(flow.changedZoneIds),
-      builderId: asTrimmedString(flow.builderId),
-      spokenProofs: structuredClone(flow.spokenProofs) as NonNullable<VillageProject["lifecycle"]>["spokenProofs"],
-      evidenceIds: asStringArray(flow.evidenceIds),
-      commandReceipts: Object.fromEntries(
-        Object.entries(asRecord(flow.commandReceipts)).filter(
-          (row): row is [string, string] => typeof row[1] === "string",
-        ),
-      ),
-      workOrder: order
-        ? {
-            startsAt: String(order.startsAt),
-            completesAt: String(order.completesAt),
-            remainingMs: Number(order.remainingMs),
-            pausedAt: asTrimmedString(order.pausedAt),
-            ...(order.focus !== undefined ? { focus: readProjectFocus(order.focus) } : {}),
-          }
-        : null,
-      blockedReason: asTrimmedString(flow.blockedReason),
-      completedAt: asTrimmedString(flow.completedAt),
-    };
-    if (raw.plan) {
-      const plan = asRecord(raw.plan);
-      const interiors = [
-        ...(Array.isArray(plan.spaces) ? plan.spaces : []),
-        ...(Array.isArray(plan.privateSpaces) ? plan.privateSpaces : []),
-      ].map((entry) => {
-        const zone = asRecord(entry);
-        if (typeof zone.id !== "string" || !zone.id || zone.id !== zone.id.trim() || zone.id === "exterior")
-          throw new Error("The saved Project plan needs explicit Zone identities.");
-        return { id: zone.id, connectedTo: zone.connectedTo as string[] };
-      });
-      const problem = connectionProblem([{ id: "exterior", connectedTo: [] }, ...interiors]);
-      if (problem) throw new Error(`The saved Project plan needs explicit connections: ${problem}`);
-      project.plan = readProjectPlan(raw.plan, {
-        classes: validVenueClasses(draft.classes) ? draft.classes : ["other"],
-      } as VillageVenue);
-    }
-    return project;
-  });
+function hasRetiredEntries(record: Record<string, unknown>, key: "projects" | "pendingDecisions"): boolean {
+  const entries = record[key];
+  return Object.hasOwn(record, key) && (!Array.isArray(entries) || entries.length !== 0);
 }
 
-function coercePendingDecisions(value: unknown): VillagePendingDecision[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .flatMap((entry) => {
-      const raw = asRecord(entry);
-      const id = asTrimmedString(raw.id);
-      const title = boundText(raw.title, MAX_EVENT_TEXT_LENGTH);
-      const proposedAt = asIsoString(raw.proposedAt);
-      if (!id || !title || !proposedAt) return [];
-      const kinds = ["residence", "project", "venue", "departure", "other"] as const;
-      const draft = asRecord(raw.venueDraft);
-      const requestName = boundText(draft.name, MAX_VENUE_NAME_LENGTH);
-      const requestClasses = validVenueClasses(draft.classes) ? draft.classes : [];
-      return [
-        {
-          id,
-          kind: kinds.includes(raw.kind as (typeof kinds)[number])
-            ? (raw.kind as VillagePendingDecision["kind"])
-            : "other",
-          title,
-          detail: boundText(raw.detail, MAX_PHYSICAL_NARRATION_LENGTH),
-          proposedAt,
-          sourceOpportunityId: asTrimmedString(raw.sourceOpportunityId),
-          status:
-            raw.status === "approved" || raw.status === "denied" || raw.status === "countered"
-              ? raw.status
-              : ("pending" as const),
-          ...(requestName && requestClasses.length
-            ? {
-                venueDraft: {
-                  name: requestName,
-                  classes: requestClasses,
-                  description: readPlaceDescription(draft.description),
-                  category: "",
-                  position: { x: null, y: null },
-                  occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-                  capabilities: [],
-                  state: readPlaceContinuity(draft.state),
-                },
-              }
-            : {}),
-          requesterCharacterId: asTrimmedString(raw.requesterCharacterId),
-          venueId: asTrimmedString(raw.venueId),
-          requesterName: boundText(raw.requesterName, MAX_REQUESTER_NAME_LENGTH),
-          requestQuote: boundText(raw.requestQuote, MAX_VENUE_NOTE_LENGTH),
-          source: raw.source === "chat" ? ("chat" as const) : ("background" as const),
-          sourceKey: asTrimmedString(raw.sourceKey),
-        } satisfies VillagePendingDecision,
-      ];
-    })
-    .slice(-MAX_SIMULATION_RECORDS);
+function hasIncompatibleProjects(record: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(record, "projects")) return false;
+  return (
+    hasRetiredEntries(record, "projects") ||
+    (Array.isArray(record.venues) && record.venues.some((venue) => asRecord(venue).constructionStatus === "worksite"))
+  );
 }
-/** Native runtime values and their exact JSON storage representation share one strict schema. */
-function memoryField(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error("Invalid saved Memories JSON.");
-  }
+
+export function assertSupportedVillageFormat(raw: Record<string, unknown>): void {
+  if (
+    raw.version !== 20 ||
+    hasIncompatibleProjects(raw) ||
+    (Object.hasOwn(raw, "projects") && (hasRetiredEntries(raw, "pendingDecisions") || raw.backgroundPace === "off"))
+  )
+    throw new VillagesRequestError(
+      500,
+      "Unsupported Village format. Start a fresh Village.",
+      "VILLAGE_FORMAT_UNSUPPORTED",
+    );
 }
-function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
+
+export function decodeReturnCatchup(
+  value: unknown,
+  holdDamagedDeparture = false,
+  owner?: { seed: string; setupAt: string },
+): VillageState["returnCatchup"] {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value))
     throw new Error("The saved Village catch-up could not be read.");
   const record = value as Record<string, unknown>;
-  if (record.capture !== undefined) {
-    if (!record.capture || typeof record.capture !== "object" || Array.isArray(record.capture))
-      throw new Error("The saved Village departure capture could not be read.");
-    const capture = record.capture as Record<string, unknown>;
-    if (!capture.world || typeof capture.world !== "object" || Array.isArray(capture.world))
-      throw new Error("The saved Village departure capture could not be read.");
-    const world = capture.world as Record<string, unknown>;
-    if (Object.hasOwn(world, "relationshipHead"))
-      throw new Error("Departure history was not loaded for this operation.");
-    if (
-      typeof capture.at !== "string" ||
-      !Number.isFinite(Date.parse(capture.at)) ||
-      !Number.isSafeInteger(capture.memoryRevision) ||
-      Number(capture.memoryRevision) < 0 ||
-      ![
-        "seed",
-        "setupAt",
-        "foundedAt",
-        "timeZone",
-        "name",
-        "setting",
-        "worldName",
-        "playerPersonaId",
-        "playerPersonaName",
-        "playerPersonaIdentity",
-      ].every((key) => typeof world[key] === "string") ||
-      typeof world.playerPersonaMissing !== "boolean" ||
-      !["villagers", "venues", "residences", "projects"].every((key) => Array.isArray(world[key])) ||
-      (world.timeZone !== "" && !validTimeZone(world.timeZone)) ||
-      !(world.villagers as unknown[]).every((value) => {
-        const resident = asRecord(value),
-          card = asRecord(resident.cardSnapshot);
-        return (
-          typeof resident.characterId === "string" &&
-          typeof resident.addedAt === "string" &&
-          typeof card.capturedAt === "string" &&
-          (resident.agenda == null || (typeof resident.agenda === "object" && !Array.isArray(resident.agenda)))
-        );
-      }) ||
-      !(world.venues as unknown[]).every((value) => {
-        const venue = asRecord(value);
-        return (
-          typeof venue.id === "string" &&
-          !!venue.occupancy &&
-          typeof venue.occupancy === "object" &&
-          !!venue.state &&
-          typeof venue.state === "object" &&
-          (venue.zones === undefined || Array.isArray(venue.zones))
-        );
-      }) ||
-      (world.opening !== undefined &&
-        world.opening !== null &&
-        (typeof world.opening !== "object" ||
-          Array.isArray(world.opening) ||
-          (asRecord(world.opening).stage === "conversations" &&
-            (!Array.isArray(asRecord(world.opening).residentIds) || !Array.isArray(asRecord(world.opening).reveals)))))
-    )
-      throw new Error("The saved Village departure capture could not be read.");
+  if (
+    record.lastPresenceWallTime !== undefined &&
+    (!Number.isSafeInteger(record.lastPresenceWallTime) || Number(record.lastPresenceWallTime) <= 0)
+  )
+    throw new Error("The saved Village presence time could not be read.");
+  function validateDeparture() {
+    if (record.capture !== undefined) {
+      if (!record.capture || typeof record.capture !== "object" || Array.isArray(record.capture))
+        throw new Error("The saved Village departure capture could not be read.");
+      const capture = record.capture as Record<string, unknown>;
+      if (!capture.world || typeof capture.world !== "object" || Array.isArray(capture.world))
+        throw new Error("The saved Village departure capture could not be read.");
+      const world = capture.world as Record<string, unknown>;
+      if (owner?.seed && owner.setupAt && (world.seed !== owner.seed || world.setupAt !== owner.setupAt))
+        throw new Error("The saved Village departure belongs to a different Village.");
+      readResidentPlans(world.residentPlans);
+      readPlaceRegistry(world.worldPlaces);
+      if (
+        typeof capture.at !== "string" ||
+        !Number.isFinite(Date.parse(capture.at)) ||
+        // Preserve the empty list in historical captures so saved work keeps its comparison identity.
+        hasIncompatibleProjects(world) ||
+        Object.keys(capture).some(
+          (key) => !["at", "continuityRevision", "episodeRevision", "evidence", "world"].includes(key),
+        ) ||
+        Object.keys(world).some(
+          (key) =>
+            ![
+              "seed",
+              "setupAt",
+              "foundedAt",
+              "timeZone",
+              "name",
+              "setting",
+              "worldName",
+              "worldRules",
+              "narrative",
+              "narrativeConsequence",
+              "eventAttempts",
+              "playerBackground",
+              "playerPersonaId",
+              "playerPersonaName",
+              "playerPersonaIdentity",
+              "playerIdentityRepair",
+              "playerPersonaMissing",
+              "villagers",
+              "venues",
+              "residences",
+              "projects",
+              "residentPlans",
+              "worldPlaces",
+              "opening",
+            ].includes(key),
+        ) ||
+        !Number.isSafeInteger(capture.continuityRevision) ||
+        Number(capture.continuityRevision) < 0 ||
+        !Number.isSafeInteger(capture.episodeRevision) ||
+        Number(capture.episodeRevision) < 0 ||
+        (capture.evidence !== undefined &&
+          (!capture.evidence ||
+            typeof capture.evidence !== "object" ||
+            Array.isArray(capture.evidence) ||
+            Object.entries(capture.evidence).some(([key, value]) => {
+              try {
+                const parts: unknown = JSON.parse(key);
+                return (
+                  !Array.isArray(parts) ||
+                  !parts.every((part) => typeof part === "string" && part.length > 0) ||
+                  !((parts[0] === "resident" && parts.length === 2) || (parts[0] === "room" && parts.length === 3)) ||
+                  typeof value !== "string" ||
+                  !/^[a-f0-9]{64}$/.test(value)
+                );
+              } catch {
+                return true;
+              }
+            }))) ||
+        ![
+          "seed",
+          "setupAt",
+          "foundedAt",
+          "timeZone",
+          "name",
+          "setting",
+          "worldName",
+          "playerPersonaId",
+          "playerPersonaName",
+          "playerPersonaIdentity",
+        ].every((key) => typeof world[key] === "string") ||
+        typeof world.playerPersonaMissing !== "boolean" ||
+        !["villagers", "venues", "residences"].every((key) => Array.isArray(world[key])) ||
+        (world.timeZone !== "" && !validTimeZone(world.timeZone)) ||
+        !(world.villagers as unknown[]).every((value) => {
+          const resident = asRecord(value),
+            card = asRecord(resident.cardSnapshot);
+          return (
+            typeof resident.characterId === "string" &&
+            typeof resident.addedAt === "string" &&
+            typeof card.capturedAt === "string" &&
+            (resident.agenda == null || (typeof resident.agenda === "object" && !Array.isArray(resident.agenda)))
+          );
+        }) ||
+        !(world.venues as unknown[]).every((value) => {
+          const venue = asRecord(value);
+          return (
+            typeof venue.id === "string" &&
+            !!venue.occupancy &&
+            typeof venue.occupancy === "object" &&
+            (venue.zones === undefined || Array.isArray(venue.zones))
+          );
+        }) ||
+        (world.opening !== undefined &&
+          world.opening !== null &&
+          (typeof world.opening !== "object" ||
+            Array.isArray(world.opening) ||
+            (asRecord(world.opening).stage === "conversations" &&
+              (!Array.isArray(asRecord(world.opening).residentIds) ||
+                !Array.isArray(asRecord(world.opening).reveals)))))
+      )
+        throw new Error("The saved Village departure capture could not be read.");
+    }
   }
   function validateBatch(value: unknown, historical = false) {
     if (!value || typeof value !== "object" || Array.isArray(value))
@@ -1322,19 +1084,23 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
     if (
       typeof batch.id !== "string" ||
       !/^[a-zA-Z0-9-]{1,100}$/.test(batch.id) ||
-      !["queued", "running", "failed", "recovering", "completed", "cancelled"].includes(String(batch.status))
+      !["queued", "running", "failed", "completed", "cancelled"].includes(String(batch.status))
     )
       throw new Error("The saved Village catch-up batch could not be read.");
     if (historical && !["completed", "cancelled"].includes(String(batch.status)))
       throw new Error("The saved Village catch-up history contains unfinished work.");
+    if (batch.relationshipRefresh !== undefined && batch.relationshipRefresh !== true)
+      throw new Error("The saved Village relationship refresh could not be read.");
     if (
-      (batch.budgetDate !== undefined &&
-        (typeof batch.budgetDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(batch.budgetDate))) ||
-      (batch.opportunityLimit !== undefined &&
-        (!Number.isSafeInteger(batch.opportunityLimit) ||
-          Number(batch.opportunityLimit) < 0 ||
-          Number(batch.opportunityLimit) > 6)) ||
-      (batch.budgetDate === undefined) !== (batch.opportunityLimit === undefined)
+      typeof batch.budgetDate !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(batch.budgetDate) ||
+      !Number.isSafeInteger(batch.opportunityLimit) ||
+      Number(batch.opportunityLimit) < 0 ||
+      Number(batch.opportunityLimit) > 6 ||
+      (batch.dailyReviewLimit !== undefined &&
+        (!Number.isSafeInteger(batch.dailyReviewLimit) ||
+          Number(batch.dailyReviewLimit) < Number(batch.opportunityLimit) ||
+          Number(batch.dailyReviewLimit) > VILLAGE_ACTIVITY_POLICY.lively.reviews))
     )
       throw new Error("The saved Village catch-up allowance could not be read.");
     if (batch.labels !== undefined) {
@@ -1364,7 +1130,7 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
       if (
         !Array.isArray(batch.opportunities) ||
         batch.opportunities.length > 6 ||
-        (batch.opportunityLimit !== undefined && batch.opportunities.length > Number(batch.opportunityLimit)) ||
+        batch.opportunities.length > Number(batch.opportunityLimit) ||
         typeof batch.from !== "string" ||
         typeof batch.until !== "string"
       )
@@ -1374,7 +1140,7 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
         if (
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
-          !["encounter", "routine", "world"].includes(String(row.kind)) ||
+          !["encounter", "routine", "world", "relationship", "activity"].includes(String(row.kind)) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||
@@ -1388,13 +1154,18 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
           typeof row.venueId !== "string" ||
           (row.kind === "encounter" &&
             (row.actorIds.length < 2 || !row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
-          (row.kind === "routine" && (row.actorIds.length !== 1 || !!row.venueId)) ||
+          ((row.kind === "routine" || row.kind === "activity") && (row.actorIds.length !== 1 || !!row.venueId)) ||
+          (row.kind === "activity" && row.endsAt !== batch.until) ||
+          (row.kind === "relationship" &&
+            (row.startsAt !== batch.until || !!row.venueId || row.zoneId !== undefined)) ||
           (row.kind === "world" && (!row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
           !Array.isArray(row.facts) ||
           row.facts.some((fact) => typeof fact !== "string")
         )
           throw new Error("The saved Village catch-up opportunities could not be read.");
       }
+      if (batch.opportunities.slice(0, -1).some((row) => asRecord(row).kind === "relationship"))
+        throw new Error("The saved Village relationship refresh must follow catch-up history.");
     }
     if (batch.records !== undefined) {
       if (
@@ -1411,8 +1182,9 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
           typeof row.opportunityId !== "string" ||
           !ids.has(row.opportunityId) ||
           recorded.has(row.opportunityId) ||
-          !["pending", "queued", "settling", "settled", "rejected", "held"].includes(String(row.status)) ||
-          (row.heldStage !== undefined && !["queued", "settling"].includes(String(row.heldStage))) ||
+          !["pending", "queued", "settled", "rejected", "held"].includes(String(row.status)) ||
+          (row.heldStage !== undefined && row.heldStage !== "queued") ||
+          (row.automaticRetryUsed !== undefined && row.automaticRetryUsed !== true) ||
           (row.error !== undefined && typeof row.error !== "string")
         )
           throw new Error("The saved Village catch-up records could not be read.");
@@ -1433,95 +1205,155 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
       ids.add(id);
     }
   }
-  const { capture, ...tracking } = record;
+  const {
+    capture,
+    deferredCapture,
+    deferredReturnAt,
+    captureDamaged: _savedDamage,
+    deferredCaptureDamaged: _savedDeferredDamage,
+    ...tracking
+  } = record;
   const result = structuredClone(tracking) as NonNullable<VillageState["returnCatchup"]>;
-  if (capture) result.capture = cloneReturnCapture(capture as import("../models/world.js").ReturnCatchupCapture);
+  let captureDamaged = false;
+  try {
+    validateDeparture();
+    if (
+      capture &&
+      result.batch &&
+      !["completed", "cancelled"].includes(result.batch.status) &&
+      result.batch.from !== undefined &&
+      asRecord(capture).at !== result.batch.from
+    )
+      throw new Error("The saved Village departure does not match its catch-up.");
+  } catch (error) {
+    if (!holdDamagedDeparture) throw error;
+    captureDamaged = true;
+  }
+  if (captureDamaged) {
+    if (!result.batch || ["completed", "cancelled"].includes(result.batch.status))
+      throw new Error("The saved Village departure capture could not be read.");
+    result.captureDamaged = true;
+  } else if (capture) result.capture = cloneReturnCapture(capture as import("../models/world.js").ReturnCatchupCapture);
+  try {
+    if (deferredCapture !== undefined)
+      result.deferredCapture = decodeReturnCatchup({ capture: deferredCapture }, false, owner)!.capture;
+    if (
+      record.deferredCaptureRevision !== undefined &&
+      (!result.deferredCapture || record.deferredCaptureRevision !== returnCaptureRevision(result.deferredCapture))
+    )
+      throw new Error("The saved second Village departure has changed.");
+    if (deferredReturnAt !== undefined) {
+      if (
+        typeof deferredReturnAt !== "string" ||
+        !Number.isFinite(Date.parse(deferredReturnAt)) ||
+        !result.deferredCapture ||
+        Date.parse(deferredReturnAt) <= Date.parse(result.deferredCapture.at)
+      )
+        throw new Error("The saved second Village absence could not be read.");
+      result.deferredReturnAt = deferredReturnAt;
+    }
+  } catch (error) {
+    if (!holdDamagedDeparture || !result.batch || ["completed", "cancelled"].includes(result.batch.status)) throw error;
+    delete result.deferredCapture;
+    result.deferredCaptureDamaged = true;
+  }
   return result;
 }
-export function coerceVillageState(value: unknown): VillageState {
+function readZoneObservation(value: unknown): import("../models/world.js").ZoneObservation | undefined {
+  const row = asRecord(value);
+  if (typeof row.context !== "string" || typeof row.description !== "string") return undefined;
+  const night = asRecord(row.night),
+    image = coerceVenueImage(night.image);
+  return {
+    context: row.context,
+    ...(Array.isArray(row.roomVersions)
+      ? {
+          roomVersions: row.roomVersions.filter(
+            (id): id is string => typeof id === "string" && /^continuity-version-[a-f0-9]{32}$/u.test(id),
+          ),
+        }
+      : {}),
+    name: boundText(row.name, 100),
+    description: row.description,
+    purpose: boundText(row.purpose, 240),
+    roomSpecification:
+      typeof row.roomSpecification === "string" ? readPlaceDescription(row.roomSpecification) : undefined,
+    form: typeof row.form === "string" ? boundText(row.form, 4000) : undefined,
+    image: coerceVenueImage(row.image),
+    dayNight: row.dayNight !== false,
+    daylight: row.daylight === true,
+    pictureContext: asString(row.pictureContext) || undefined,
+    night: image && typeof night.sourceId === "string" ? { sourceId: night.sourceId, image } : undefined,
+  };
+}
+
+export function coerceVillageState(
+  value: unknown,
+  { applySpriteDefaults = true, preserveCapturedAgenda = false, holdDamagedDeparture = false } = {},
+): VillageState {
   const raw = asRecord(value);
-  if (value != null && raw.version !== 15) throw new Error("Unsupported Village format. Start a fresh Village.");
-  if (value != null) memoryRequire(raw.memories && raw.memoryScenes, "current Village memory data is missing");
-  if (raw.foundedAt && raw.socialContractVersion !== 2)
-    throw new Error(
-      "This Village uses an unsupported relationship contract. Create an independent new Village; its saved data has not been changed.",
+  if (value != null) {
+    assertSupportedVillageFormat(raw);
+    memoryRequire(
+      raw.continuity && raw.episodes && raw.startingHistory && raw.mailbox && raw.residentPlans,
+      "current Village continuity data is missing",
     );
+  }
   const fallback = defaultVillageState();
   const venues = coerceVenues(raw.venues);
   const villagers = Array.isArray(raw.villagers)
     ? raw.villagers
-        .map((entry) => coerceVillager(entry, venues))
+        .map((entry) => coerceVillager(entry, applySpriteDefaults, preserveCapturedAgenda))
         .filter((entry): entry is VillageVillager => entry !== null)
     : [];
   const seen = new Set<string>();
 
   const foundedAt = asIsoString(raw.foundedAt) ?? "";
-  const memories = readMemoryCollection(memoryField(raw.memories ?? fallback.memories));
-  const memoryReceipts = readMemoryReceipts(raw.memoryReceipts === undefined ? {} : memoryField(raw.memoryReceipts));
-  for (const id of Object.keys(memoryReceipts)) {
-    memoryRequire(!Object.hasOwn(asRecord(raw.exchangeReceipts), id), "duplicate memory receipt");
-  }
-  const exchangeReceipts = copyExchangeReceipts(asRecord(raw.exchangeReceipts) as VillageState["exchangeReceipts"]);
-  for (const [id, receipt] of Object.entries(exchangeReceipts)) {
-    if (receipt?.domain !== "physical") continue;
-    if (
-      receipt.id !== id ||
-      !receipt.sceneId ||
-      !receipt.submissionId ||
-      !["applied", "rejected"].includes(String(receipt.status)) ||
-      !asIsoString(receipt.at) ||
-      !asIsoString(receipt.committedAt)
-    )
-      throw new Error("Invalid saved physical receipt; its bytes are preserved.");
-    if (receipt.physicalOutcome !== undefined) {
-      if (receipt.status !== "applied")
-        throw new Error("Rejected physical outcome cannot carry applied proof; its bytes are preserved.");
-      const outcome = coerceVenueEvent(receipt.physicalOutcome);
-      if (!outcome?.actionReceipt || outcome.id !== id || outcome.actionReceipt.submissionId !== receipt.submissionId)
-        throw new Error("Invalid saved physical proof; its bytes are preserved.");
-      receipt.physicalOutcome = outcome;
-    }
-  }
+  const continuity = readContinuity(raw.continuity ?? fallback.continuity, asString(raw.seed));
+  const episodes = readEpisodes(raw.episodes ?? fallback.episodes, asString(raw.seed));
   const state: VillageState = {
     worldPlaces: readPlaceRegistry(raw.worldPlaces),
-    version: 15,
-    memories,
-    memoryScenes: readMemorySceneStates(memoryField(raw.memoryScenes ?? {}), memories),
+    version: 20,
+    continuity,
+    episodes,
+    mailbox: value == null ? fallback.mailbox : readMailboxState(raw.mailbox, asString(raw.seed)),
+    residentPlans: value == null ? fallback.residentPlans : readResidentPlans(raw.residentPlans),
+    startingHistory: value == null ? fallback.startingHistory : readStartingHistory(raw.startingHistory),
     backgroundReceipts: Object.fromEntries(
       Object.entries(asRecord(raw.backgroundReceipts)).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     ),
-    memoryReceipts,
-    exchangeReceipts,
-    noticeSequence: Math.max(0, Math.floor(Number(raw.noticeSequence) || 0)),
     dismissedNoticeIds: [...new Set(asStringArray(raw.dismissedNoticeIds))],
-    socialContractVersion: 2,
-    socialMailOutbox: Array.isArray(raw.socialMailOutbox)
-      ? (structuredClone(raw.socialMailOutbox) as VillageState["socialMailOutbox"])
-      : [],
-    socialClarifications: Array.isArray(raw.socialClarifications)
-      ? (raw.socialClarifications as VillageState["socialClarifications"])
-      : [],
-    socialPublications: raw.socialPublications
-      ? (structuredClone(raw.socialPublications) as VillageState["socialPublications"])
-      : {},
     eventAttempts: raw.eventAttempts
       ? (structuredClone(raw.eventAttempts) as VillageState["eventAttempts"])
       : undefined,
-    returnCatchup: decodeReturnCatchup(raw.returnCatchup),
+    returnCatchup: decodeReturnCatchup(raw.returnCatchup, holdDamagedDeparture, {
+      seed: asTrimmedString(raw.seed),
+      setupAt: asIsoString(raw.setupAt) ?? "",
+    }),
     narrative: readNarrativeState(raw.narrative),
-    progressEngineVersion: 1,
     name: asTrimmedString(raw.name) || fallback.name,
     narrationStyle: coerceVillageNarrationStyle(raw.narrationStyle),
     characterSpeechColors: raw.characterSpeechColors !== false,
+    menuAppearance: raw.menuAppearance === "day" || raw.menuAppearance === "night" ? raw.menuAppearance : "auto",
+    lorebookChipsEnabled: raw.lorebookChipsEnabled !== false,
     sendOnEnter: raw.sendOnEnter === true,
+    ...(raw.spontaneousEvents === true ? { spontaneousEvents: true as const } : {}),
+    ...(raw.recentVisitRolls === undefined
+      ? {}
+      : {
+          recentVisitRolls: Object.fromEntries(
+            Object.entries(asRecord(raw.recentVisitRolls)).flatMap(([placeId, at]) =>
+              typeof at === "number" && Number.isSafeInteger(at) && at >= 0 ? [[placeId, at]] : [],
+            ),
+          ),
+        }),
     spriteCardFlipEnabled: raw.spriteCardFlipEnabled !== false,
     spriteVariantsEnabled: raw.spriteVariantsEnabled !== false,
     setting: boundText(raw.setting, MAX_SETTING_LENGTH),
     worldRules: boundText(raw.worldRules, MAX_SETTING_LENGTH),
     worldName: readWorldName(raw.worldName) ?? "",
-    communityVenueId: asTrimmedString(raw.communityVenueId),
     playerBackground: coercePlayerBackground(raw.playerBackground),
     selectedLorebookIds: coerceSelectedLorebookIds(raw.selectedLorebookIds),
     sceneryArtStyle: boundText(raw.sceneryArtStyle, 600),
@@ -1545,7 +1377,6 @@ export function coerceVillageState(value: unknown): VillageState {
         boundText(asRecord(raw.homeBuildingNames)[kind], 60) || building.name,
       ]),
     ) as VillageState["homeBuildingNames"],
-    venueEvents: coerceVenueEvents(raw.venueEvents),
     visitRetention: (() => {
       const retention = asRecord(raw.visitRetention);
       const value = Number(retention.value);
@@ -1561,6 +1392,9 @@ export function coerceVillageState(value: unknown): VillageState {
     residences: coerceResidences(raw.residences),
     // Left empty rather than stamped with "now": a record that predates the
     // setup flow should open the wizard, not claim it has been set up.
+    ...(Array.isArray(raw.founderIncarnations) && {
+      founderIncarnations: asStringArray(raw.founderIncarnations).slice(0, 12),
+    }),
     opening: readOpening(raw.opening),
     setupAt: asIsoString(raw.setupAt) ?? "",
     foundingPreparation: (() => {
@@ -1575,6 +1409,9 @@ export function coerceVillageState(value: unknown): VillageState {
               tasks: coerceFoundingTasks(preparation.tasks),
               retryActions: asStringArray(preparation.retryActions).slice(-32),
               selectedTasks: asStringArray(preparation.selectedTasks),
+              ...(preparation.retryingOptionalRoutines === true && preparation.status === "pending"
+                ? { retryingOptionalRoutines: true as const }
+                : {}),
               ...(preparation.currentTask === "routine" || preparation.currentTask === "wish"
                 ? { currentTask: preparation.currentTask }
                 : {}),
@@ -1619,50 +1456,20 @@ export function coerceVillageState(value: unknown): VillageState {
     // pretend it has been running since the upgrade.
     foundedAt,
     seed: asTrimmedString(raw.seed),
-    simulatedThrough: asIsoString(raw.simulatedThrough) ?? legacySimulatedThrough(foundedAt, raw.lastHappeningKey),
+    simulatedThrough: asIsoString(raw.simulatedThrough) ?? "",
     lastKnownTimeZone: boundText(raw.lastKnownTimeZone, 100),
     timeZone: validTimeZone(raw.timeZone) ? raw.timeZone : "",
     clock: decodeVillageClock(raw.clock),
-    backgroundPace: coerceBackgroundPace(raw),
+    backgroundPace: isVillageBackgroundPace(raw.backgroundPace) ? raw.backgroundPace : DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: ["gentle", "moderate", "dramatic"].includes(String(raw.narrativeConsequence))
       ? (raw.narrativeConsequence as "gentle" | "moderate" | "dramatic")
       : "gentle",
-    lastPlanningDate: boundText(raw.lastPlanningDate ?? raw.lastCreativeDate, 10),
-    planningUsage: coercePlanningUsage(raw),
-    processedActionIds: asStringArray(raw.processedActionIds ?? raw.processedOpportunityIds)
+    lastPlanningDate: boundText(raw.lastPlanningDate, 10),
+    planningUsage: coercePlanningUsage(raw.planningUsage),
+    processedActionIds: asStringArray(raw.processedActionIds)
       .map((id) => id.trim())
       .filter(Boolean)
       .slice(-MAX_SIMULATION_RECORDS),
-    ...(raw.semanticRequestReceipts
-      ? {
-          semanticRequestReceipts: Object.fromEntries(
-            Object.entries(asRecord(raw.semanticRequestReceipts)).filter(([, value]) => typeof value === "string"),
-          ) as Record<string, string>,
-        }
-      : {}),
-    ...(asRecord(raw.semanticStartingTies).sourceHash
-      ? { semanticStartingTies: structuredClone(raw.semanticStartingTies) as VillageState["semanticStartingTies"] }
-      : {}),
-    ...(raw.semanticContinuations
-      ? {
-          semanticContinuations: Object.fromEntries(
-            Object.entries(asRecord(raw.semanticContinuations)).filter(
-              ([, value]) =>
-                Array.isArray(value) &&
-                value.every((domain) => ["memories", "relationships", "wishes", "projects"].includes(String(domain))),
-            ),
-          ) as VillageState["semanticContinuations"],
-        }
-      : {}),
-    socialOutbox: Array.isArray(raw.socialOutbox)
-      ? (structuredClone(raw.socialOutbox) as VillageState["socialOutbox"])
-      : [],
-    projects: coerceProjects(raw.projects ?? []),
-    wishFollowing: Object.fromEntries(
-      Object.entries(asRecord(raw.wishFollowing)).filter(([, v]) => typeof v === "boolean"),
-    ) as Record<string, boolean>,
-    progressTasks: coerceProgressTasks(raw.progressTasks),
-    pendingDecisions: coercePendingDecisions(raw.pendingDecisions),
     ...(raw.formerLetterFonts
       ? {
           formerLetterFonts: Object.fromEntries(
@@ -1672,27 +1479,21 @@ export function coerceVillageState(value: unknown): VillageState {
           ),
         }
       : {}),
-    villagers: villagers
-      .filter((entry) => {
-        if (seen.has(entry.characterId)) return false;
-        seen.add(entry.characterId);
-        return true;
-      })
-      .map((entry) =>
-        entry.agenda
-          ? entry
-          : {
-              ...entry,
-              agenda: { ...unwrittenVillageAgenda(venues, entry.cardSnapshot.name), personalizationPending: false },
-            },
-      ),
+    villagers: villagers.filter((entry) => {
+      if (seen.has(entry.characterId)) return false;
+      seen.add(entry.characterId);
+      return true;
+    }),
+    ...(raw.visitors === undefined ? {} : { visitors: coerceVisitors(raw.visitors, seen, applySpriteDefaults) }),
+    ...(raw.visitorIntroduction === undefined
+      ? {}
+      : { visitorIntroduction: readVisitorIntroduction(raw.visitorIntroduction) }),
     // A stored box keeps its internal formatting, so it is bounded but not
     // trimmed to nothing; an empty box means "this village wrote nothing", which
     // is what the renderer answers with the shipped text.
     //
     // The old `promptVoice` and `promptPreset` keys remain unread. Live venue
     // writing now reads the per-village narrationStyle above.
-    promptKnowledge: asString(raw.promptKnowledge).slice(0, VILLAGES_PROMPT_BOX_MAX_LENGTH),
     // Read as empty, always. These two used to be the player's own typed name and
     // description, and a record that still carries them keeps them as unread
     // keys until its next write drops them: the coercer returns a fresh object,
@@ -1700,6 +1501,32 @@ export function coerceVillageState(value: unknown): VillageState {
     // player" with something other than the Persona.
     playerName: "",
     playerDescription: "",
+    ...(raw.playerIdentityRepair === undefined
+      ? {}
+      : (() => {
+          const value = asRecord(raw.playerIdentityRepair);
+          memoryRequire(
+            typeof value.personaId === "string" &&
+              value.personaId.length <= 200 &&
+              typeof value.name === "string" &&
+              value.name.length <= 100 &&
+              typeof value.identity === "string" &&
+              value.identity.length <= 4000 &&
+              typeof value.revision === "string" &&
+              value.revision.length > 0 &&
+              value.revision.length <= 160,
+            "invalid Village Persona correction",
+          );
+          return {
+            playerIdentityRepair: {
+              personaId: value.personaId,
+              name: value.name,
+              identity: value.identity,
+              revision: value.revision,
+            },
+          };
+        })()),
+
     // Bounded but never validated here: whether the Persona still exists is a
     // question about the library, which storage cannot answer. An id into a
     // deleted Persona is kept and its copy survives it, so a library that is
@@ -1738,29 +1565,48 @@ export function coerceVillageState(value: unknown): VillageState {
         })
       : [],
   };
+  restoreResidenceRequests(state);
+  for (const episode of episodes.records) {
+    const removed = removedEpisodeRoom(episode);
+    if (removed)
+      memoryRequire(
+        !findLocation(state, removed.placeId)?.zones?.some((zone) => zone.id === removed.zoneId),
+        "removed Room is still in the live layout",
+      );
+  }
   for (const villager of state.villagers) {
-    for (const move of villager.remap?.moves ?? []) {
-      const venue = state.venues.find((entry) => entry.id === move.venueId);
-      if (venue && !venue.access)
-        move.zoneId = chooseAgendaZone(venue, villager.characterId, move.here, move.zoneId, state).id;
-    }
     const agenda = villager.agenda;
     if (!agenda) continue;
-    const blocks = [
-      ...agenda.day,
-      ...Object.values(agenda.week ?? {}).flat(),
-      ...Object.values(agenda.scheduleWeek ?? {}).flat(),
-      ...(agenda.activeDay?.blocks ?? []),
-    ];
+    const blocks = [...agenda.day, ...Object.values(agenda.week ?? {}).flat(), ...(agenda.activeDay?.blocks ?? [])];
     for (const block of blocks) {
       const venue =
         state.venues.find((entry) => entry.id === block.venueId) ??
         state.venues.find((entry) => venueResidentIds(entry).includes(villager.characterId));
       if (venue && !venue.access)
-        block.zoneId = chooseAgendaZone(venue, villager.characterId, block.activity, block.zoneId, state).id;
+        block.zoneId = chooseAgendaZone(venue, villager.characterId, block, block.zoneId, state).id;
     }
   }
 
-  projectAgendaReservations(state);
+  // Bind unfinished legacy rosters before the first edit can replace a resident.
+  // Keep the original record intact for captured requests and Repair.
+  const legacy = state.opening;
+  if (!state.founderIncarnations && legacy?.stage === "gathering")
+    state.founderIncarnations = state.villagers
+      .filter((person) => legacy.residentIds.includes(person.characterId))
+      .map((person) => person.incarnation);
+  refreshAgendaReservations(state);
+  if (!preserveCapturedAgenda) {
+    retainWorkingAgendas(state);
+    const instant = Date.parse(state.simulatedThrough || state.setupAt || state.foundedAt);
+    for (const { agenda } of state.villagers) {
+      if (!agenda || agenda.calendarVersion) continue;
+      // Future bookings already checked against the legacy calendar keep that dated base.
+      if (Number.isFinite(instant)) {
+        const at = new ZonedDate(instant, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+        agenda.plannedDays = { ...agenda.plannedDays, ...bookedAgendaDays(agenda, at) };
+      }
+      agenda.calendarVersion = 1;
+    }
+  }
   return state;
 }

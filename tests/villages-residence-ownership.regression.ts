@@ -1,14 +1,19 @@
-import { residenceProposal } from "../packages/villages/src/server/domain/rules/residence-agreement.js";
+import {
+  residenceProposal,
+  restoreResidenceRequests,
+} from "../packages/villages/src/server/domain/rules/residence-agreement.js";
+import {
+  requestResidenceMove,
+  decideResidenceMove,
+} from "../packages/villages/src/server/domain/rules/residence-move.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
-import { MAX_VENUE_DESCRIPTION_LENGTH } from "../packages/villages/src/server/domain/rules/prompt-preset.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import {
@@ -17,7 +22,7 @@ import {
 } from "../packages/villages/src/server/features/venues/residence-service.js";
 import {
   configureResidences,
-  proposeVillageResidence,
+  completeVillageResidence,
 } from "../packages/villages/src/server/features/venues/residences.js";
 
 function deferred() {
@@ -29,52 +34,45 @@ function fixture(name: string) {
   state.seed = `seed-${name}`;
   state.villagers = [
     {
+      letterFontId: "caveat",
       characterId: "same",
+      incarnation: "resident-" + name,
       cardSnapshot: { id: "same", name, capturedAt: "captured" },
       addedAt: "added",
       agenda: null,
-      remap: null,
-      remapFailure: null,
-      wishes: [],
     } as any,
   ];
   const destination = venueDraft(
     venueFixture({
+      spaces: [{ id: "residence", description: "A small home", image: null }],
       residentIds: [null].filter((id) => typeof id === "string" && !!id),
       id: "destination",
+
       name: `${name} home`,
       description: "A small home",
-      classes: ["residence"],
     }),
     null,
   );
   state.venues = [destination];
   const calls: string[] = [],
     owners: unknown[] = [],
-    jobs: any[] = [],
-    options: any[] = [];
+    snapshots: (Date | undefined)[] = [];
   const gate = deferred(),
     entered = deferred();
   let pauseWrite = false,
-    pauseCompletion = false,
-    retry: ((state: VillageState) => void) | undefined,
-    preparations = 0;
+    retry: ((state: VillageState) => void) | undefined;
   const note = (operation: string) => {
     calls.push(operation);
-    owners.push(scopedActivation());
+    owners.push(activationScope());
   };
   const ports: ResidencePorts = {
-    async readVillageState() {
-      note("read");
-      return structuredClone(state);
-    },
     async mutateVillageState(update) {
       note("mutate");
       if (pauseWrite) {
         pauseWrite = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       const first = structuredClone(state);
       update(first);
@@ -89,155 +87,96 @@ function fixture(name: string) {
     },
     async buildVillageSnapshot(now) {
       note("snapshot");
-      options.push(now);
+      snapshots.push(now);
       return { village: { name } } as VillageSnapshot;
-    },
-    queueSharedMoveConsent() {
-      note("consent");
-    },
-    outsideVenueOperation(work) {
-      note("outside");
-      return work();
-    },
-    async preparePrivateSpaces() {
-      note("prepare");
-      preparations++;
-    },
-    async readVillageLore() {
-      note("lore");
-      return [`Lore ${name}`];
-    },
-    async queueBackgroundJob(work) {
-      note("queue");
-      jobs.push(structuredClone(work));
-    },
-    villagesLanguageModels() {
-      note("models");
-      return {
-        async resolveForRequest(request: any) {
-          note("resolve");
-          options.push(request);
-          return {
-            maxOutputTokens: 6000,
-            fitContext(messages: any, settings: any) {
-              note("fit");
-              options.push(settings);
-              return { messages, ...settings };
-            },
-          };
-        },
-      } as any;
-    },
-    async villagesConnectionIdFor(role) {
-      note(`connection:${role}`);
-      return `system-${name}`;
-    },
-    async completeWithRoom(_model, _messages, maxTokens, settings) {
-      note("complete");
-      options.push({ maxTokens, settings });
-      if (pauseCompletion) {
-        pauseCompletion = false;
-        entered.resolve();
-        await gate.promise;
-        owners.push(scopedActivation());
-      }
-      return {
-        content: JSON.stringify({
-          description: "x".repeat(MAX_VENUE_DESCRIPTION_LENGTH + 20),
-          items: ["Scarf", "Invented piano"],
-          featureIds: ["portable", "invented"],
-        }),
-      } as any;
     },
   };
   const service = createResidences(ports);
-  const decide = service.decideVillageResidence;
-  service.decideVillageResidence = (id, approved, actor, operationId, approverId, scope) =>
-    decide(
-      id,
-      approved,
-      actor,
-      operationId,
-      approverId,
-      scope ?? state.residences.find((row) => row.characterId === id)?.agreement?.scope,
-    );
   assert.deepEqual(calls, [], "Construction starts no storage, preparation or model work.");
   return {
     state,
     destination,
     service,
+    ports,
     calls,
     owners,
-    jobs,
-    options,
+    snapshots,
     gate,
     entered,
     pauseWrite() {
       pauseWrite = true;
     },
-    pauseCompletion() {
-      pauseCompletion = true;
-    },
     retryWith(work: (state: VillageState) => void) {
       retry = work;
     },
-    get preparations() {
-      return preparations;
-    },
   };
+}
+const clock = new Date("2026-10-05T12:00:00Z");
+let serial = 0;
+function propose(f: ReturnType<typeof fixture>, zone = "", actor = "same") {
+  const id = "owned-" + ++serial;
+  return f.ports.mutateVillageState((state) =>
+    requestResidenceMove(state, actor, "destination", "player", zone, id, clock),
+  );
+}
+function decide(f: ReturnType<typeof fixture>, yes: boolean, scope: string) {
+  return f.ports.mutateVillageState((state) =>
+    decideResidenceMove(state, "same", yes, "player", undefined, scope, clock),
+  );
 }
 const a = fixture("A"),
   b = fixture("B");
-await a.service.proposeVillageResidence("same", "destination");
-await b.service.proposeVillageResidence("same", "destination");
+await propose(a);
+await propose(b);
 assert.equal(a.state.residences[0]!.status, "pending");
 assert.equal(b.state.residences[0]!.status, "pending");
-await assert.rejects(
-  a.service.decideVillageResidence("same", true, "player", undefined, undefined, "stale-scope"),
-  /reviewed move/,
-);
-await a.service.decideVillageResidence("same", true, "villager");
+await assert.rejects(decide(a, true, "stale-scope"), /reviewed move/);
+const scope = a.state.residences[0]!.agreement!.scope;
+decideResidenceMove(a.state, "same", true, "villager", "same", scope, new Date(a.state.residences[0]!.requestedAt));
 assert.equal(a.state.residences[0]!.status, "moving");
 assert.equal(b.state.residences[0]!.status, "pending");
 const completion = Date.parse(a.state.residences[0]!.completesAt!);
 const before = new Date(completion - 1),
   after = new Date(completion + 1);
-await a.service.completeVillageResidence("same", false, before, false);
+await a.service.completeVillageResidence("same", false, before);
 assert.equal(a.state.residences[0]!.status, "moving");
-await a.service.completeVillageResidence("same", false, after, false);
+await a.service.completeVillageResidence("same", false, after);
 assert.equal(a.state.residences[0]!.status, "current");
 assert.deepEqual(a.state.venues[0]!.residentIds, ["same"]);
-assert.equal(a.options.at(-1), after, "The final snapshot retains the caller's clock.");
-assert.equal(a.jobs.length, 0);
-assert.equal(a.preparations, 0);
-assert(!a.calls.includes("complete"));
-
+assert.equal(a.snapshots.at(-1), after, "The final snapshot retains the caller's clock.");
+const home = a.state.venues[0]!;
+const previousAssignment = home.destinations!.same.sleep!;
+const currentZone = home.zones!.find((zone) => zone.id === previousAssignment)!;
+home.zones!.push({ ...structuredClone(currentZone), id: "loft", name: "Loft" });
+currentZone.connectedTo = [...(currentZone.connectedTo ?? []), "loft"];
+home.zones!.at(-1)!.connectedTo = [currentZone.id];
+await propose(a, "loft");
+const loftRequest = structuredClone(a.state.residences[0]);
+restoreResidenceRequests(a.state);
+assert.deepEqual(a.state.residences[0], loftRequest, "A different room in the same home still needs consent.");
+await assert.rejects(propose(a, previousAssignment));
+assert.deepEqual(a.state.residences[0], loftRequest, "An unchanged assignment cannot replace a genuine offer.");
 const changed = fixture("CAS");
 const recordedDecision = fixture("Recorded decision");
-await recordedDecision.service.proposeVillageResidence("same", "destination");
-await recordedDecision.service.decideVillageResidence("same", true, "villager", "semantic-decision");
+await propose(recordedDecision);
+const reviewed = recordedDecision.state.residences[0]!.agreement!.scope;
+await decide(recordedDecision, false, reviewed);
+await propose(recordedDecision);
 const recordedMove = structuredClone(recordedDecision.state.residences);
-await recordedDecision.service.decideVillageResidence("same", true, "villager", "semantic-decision");
+await assert.rejects(decide(recordedDecision, true, reviewed), /reviewed move/);
 assert.deepEqual(
   recordedDecision.state.residences,
   recordedMove,
-  "Replay after a lost response must not decide a later move or fail because the first move advanced",
-);
-await assert.rejects(
-  recordedDecision.service.decideVillageResidence("same", false, "villager", "semantic-decision"),
-  /another request/,
+  "A stale approval cannot decide the replacement move.",
 );
 changed.retryWith((state) => {
   state.venues[0]!.residentIds = ["other"];
   state.venues[0]!.occupancy.residentCharacterId = "other";
 });
-await assert.rejects(changed.service.proposeVillageResidence("same", "destination"), /unreserved resident place/);
-assert.equal(
-  changed.state.residences.length,
-  0,
-  "A destination occupied during retry cannot commit an earlier proposal.",
-);
-assert(!changed.calls.includes("snapshot"));
+await assert.doesNotReject(propose(changed));
+assert.equal(changed.state.residences.length, 1, "A retry can propose sharing with the current household.");
+assert(changed.state.residences[0].agreement!.requiredIds.includes("other"));
+assert.equal(changed.state.residences[0].agreement!.approvals.other, undefined, "A new housemate must agree");
 const postponed = fixture("Postponed"),
   attemptClock = new Date("2026-10-06T12:00:00Z");
 const proposed = residenceProposal(
@@ -257,11 +196,6 @@ postponed.retryWith((state) => {
 await postponed.service.completeVillageResidence("same", false, attemptClock);
 assert.equal(postponed.state.residences[0]!.status, "moving");
 assert.equal(postponed.state.venues[0]!.occupancy.residentCharacterId, null);
-assert.equal(
-  postponed.preparations,
-  0,
-  "A losing completion attempt cannot authorize private preparation after its winning retry postpones the move.",
-);
 assert.deepEqual(postponed.calls, ["mutate", "snapshot"]);
 const completedRetry = fixture("Completed retry");
 completedRetry.state.residences = [{ ...postponed.state.residences[0]!, completesAt: "2026-10-06T11:00:00Z" }];
@@ -271,18 +205,17 @@ completedRetry.retryWith((state) => {
 await completedRetry.service.completeVillageResidence("same", false, attemptClock);
 assert.equal(completedRetry.state.residences[0]!.status, "current");
 assert.equal(completedRetry.state.name, "Concurrent metadata");
-assert.equal(completedRetry.preparations, 0, "Moving never rewrites physical rooms.");
-assert.equal(completedRetry.calls.filter((operation) => operation === "outside").length, 0);
+assert.deepEqual(completedRetry.calls, ["mutate", "snapshot"]);
 const invalid = fixture("Invalid");
-await assert.rejects(invalid.service.proposeVillageResidence("absent", "destination"), /not in this village/);
-assert(!invalid.calls.includes("models"));
+await assert.rejects(propose(invalid, "", "absent"), /not in this village/);
+assert.deepEqual(invalid.calls, ["mutate"]);
 
 const roomMove = fixture("Room move");
 const neutralRoom = {
   ...defaultVenueSpace("residence", "Neutral room"),
   id: "vacant",
   name: "Bedroom",
-  kind: "private-residence" as const,
+  kind: "personal" as const,
   roomSpecification: "A garden-facing window",
   preparation: { status: "ready" as const },
   seen: true,
@@ -302,7 +235,7 @@ const roomProposal = residenceProposal(
 );
 roomProposal.agreement!.approvals = Object.fromEntries(roomProposal.agreement!.requiredIds.map((id) => [id, true]));
 roomMove.state.residences = [{ ...roomProposal, status: "moving" }];
-await roomMove.service.completeVillageResidence("same", true, attemptClock, false);
+await roomMove.service.completeVillageResidence("same", true, attemptClock);
 const occupiedRoom = roomMove.state.venues[0].zones!.find((zone) => zone.id === "vacant")!;
 assert.equal(occupiedRoom.ownerId, "same");
 assert.equal(occupiedRoom.roomSpecification, "A garden-facing window");
@@ -322,33 +255,40 @@ const first = fixture("First"),
   second = fixture("Second");
 const releaseFirst = one.run(() => configureResidences(first.service));
 const releaseSecond = two.run(() => configureResidences(second.service));
-const clearFirst = installDefaultActivation(one, () => {});
-first.pauseWrite();
-const pending = proposeVillageResidence("same", "destination");
+
+for (const f of [first, second]) {
+  await propose(f);
+  decideResidenceMove(f.state, "same", true, "villager", "same", f.state.residences[0].agreement!.scope, clock);
+  f.owners.length = 0;
+}
+one.run(() => first.pauseWrite());
+const pending = one.run(() => completeVillageResidence("same", false, clock));
 await first.entered.promise;
-const clearSecond = installDefaultActivation(two, () => {});
-assert.equal((await proposeVillageResidence("same", "destination")).village.name, "Second");
+
+await two.run(async () => assert.equal((await completeVillageResidence("same", false, clock)).village.name, "Second"));
 first.gate.resolve();
 assert.equal((await pending).village.name, "First");
 assert(first.owners.every((owner) => owner === one));
 assert(second.owners.every((owner) => owner === two));
-one.run(releaseFirst);
+two.run(() => one.run(releaseFirst));
 one.dispose();
-clearFirst();
+
 const missing = createActivationScope();
-await assert.rejects(
-  missing.run(() => proposeVillageResidence("same", "destination")),
-  /not configured/,
+await two.run(() =>
+  assert.rejects(
+    missing.run(() => completeVillageResidence("same", false, clock)),
+    /not configured/,
+  ),
 );
-two.run(releaseSecond);
+two.run(() => two.run(releaseSecond));
 two.dispose();
-clearSecond();
+
 missing.dispose();
 await assert.rejects(
-  two.run(() => proposeVillageResidence("same", "destination")),
+  two.run(() => completeVillageResidence("same", false, clock)),
   /not configured/,
 );
 
 console.log(
-  "Residence ownership: independent transitions, approval/capacity/CAS checks, caller clock, preserved physical rooms and scoped cleanup passed (mocked storage/models).",
+  "Residence ownership: independent transitions, approval/capacity/CAS checks, caller clock, preserved physical rooms and scoped cleanup passed.",
 );

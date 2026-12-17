@@ -5,8 +5,7 @@ import { createSceneArchive } from "../packages/villages/src/server/features/sce
 import { configureSceneArchive, resetVenueSessions } from "../packages/villages/src/server/features/scenes/archive.js";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import {
   ACTIVE_ID,
@@ -31,14 +30,14 @@ function fixture(name: string) {
     gate = deferred();
   const note = (call: string) => {
     calls.push(call);
-    owners.push(scopedActivation());
-    if (scopedActivation()?.active === false) throw Error("Original archive connection unavailable.");
+    owners.push(activationScope());
+    if (activationScope()?.active === false) throw Error("Original archive connection unavailable.");
   };
-  const put = (id: string, revision = 1) =>
+  const put = (id: string, revision = 1, kind = id === ACTIVE_ID ? "venue-active" : SESSION_KIND) =>
     records.set(id, {
       id,
       packageId: "villages",
-      kind: id === ACTIVE_ID ? "venue-active" : SESSION_KIND,
+      kind,
       name,
       description: name,
       data: { owner: name },
@@ -67,7 +66,7 @@ function fixture(name: string) {
         async list(packageId, kind) {
           note("list");
           assert.equal(packageId, "villages");
-          assert.ok([SESSION_KIND, "scene-terminal", "project-scene-evidence"].includes(kind));
+          assert.ok([SESSION_KIND, "scene-terminal", "keepsake-art"].includes(kind));
           if (listFailure) throw listFailure;
           return structuredClone([...records.values()].filter((record) => record.kind === kind));
         },
@@ -121,9 +120,11 @@ async function main() {
   const complete = fixture("complete");
   complete.put(SESSION_PREFIX + "first", 3);
   complete.put(SESSION_PREFIX + "second", 7);
+  complete.put("keepsake", 2, "keepsake-art");
+  complete.put("portrait", 4, "resident-art");
   complete.put(ACTIVE_ID, 5);
   await complete.service.resetVenueSessions();
-  assert.equal(complete.records.size, 0);
+  assert.deepEqual([...complete.records.keys()], ["portrait"]);
   assert.deepEqual(
     complete.calls.filter((call) => call !== "list"),
     [
@@ -131,6 +132,7 @@ async function main() {
       "documents",
       "remove:" + SESSION_PREFIX + "first:3",
       "remove:" + SESSION_PREFIX + "second:7",
+      "remove:keepsake:2",
       "get:" + ACTIVE_ID,
       "remove:" + ACTIVE_ID + ":5",
     ],
@@ -181,58 +183,60 @@ async function main() {
     f.put(SESSION_PREFIX + "same", 2);
     f.put(ACTIVE_ID, 4);
   }
-  const releaseA = a.run(() => configureSceneArchive(first.service)),
-    clearA = installDefaultActivation(a, () => {});
+  const releaseA = a.run(() => configureSceneArchive(first.service));
   first.pause();
-  const pending = resetVenueSessions();
+  const pending = a.run(() => resetVenueSessions());
   await first.entered.promise;
-  const releaseB = b.run(() => configureSceneArchive(second.service)),
-    clearB = installDefaultActivation(b, () => {});
+  const releaseB = a.run(() => b.run(() => configureSceneArchive(second.service)));
   first.gate.resolve();
   await pending;
   assert.equal(first.records.size, 0);
   assert.equal(second.records.size, 2, "A reset does not delete same-ID B documents");
   assert(first.owners.every((owner) => owner === a));
   assert.deepEqual(second.calls, []);
-  a.run(releaseA);
+  b.run(() => a.run(releaseA));
   a.dispose();
-  clearA();
-  await resetVenueSessions();
+
+  await b.run(() => resetVenueSessions());
   assert.equal(second.records.size, 0);
   assert(second.owners.every((owner) => owner === b));
-  await assert.rejects(
-    a.run(() => resetVenueSessions()),
-    /not configured/,
+  await b.run(() =>
+    assert.rejects(
+      a.run(() => resetVenueSessions()),
+      /not configured/,
+    ),
   );
   const missing = createActivationScope();
-  await assert.rejects(
-    missing.run(() => resetVenueSessions()),
-    /not configured/,
+  await b.run(() =>
+    assert.rejects(
+      missing.run(() => resetVenueSessions()),
+      /not configured/,
+    ),
   );
   missing.dispose();
-  b.run(releaseB);
+  b.run(() => b.run(releaseB));
   b.dispose();
-  clearB();
+
   await assert.rejects(resetVenueSessions(), /not configured/);
   const retired = createActivationScope(),
     old = fixture("retired");
   old.put(SESSION_PREFIX + "same");
   retired.run(() => configureSceneArchive(old.service));
-  const clearRetired = installDefaultActivation(retired, () => {});
+
   old.pause();
-  const abandoned = resetVenueSessions();
+  const abandoned = retired.run(() => resetVenueSessions());
   await old.entered.promise;
   retired.dispose();
   old.gate.resolve();
   await assert.rejects(abandoned, /Original archive connection unavailable/);
   assert.equal(old.records.size, 1);
   assert(!old.calls.includes("documents"));
-  clearRetired();
+
   console.log(
     "Scene archive reset active refusal, serial revision removals/partial failure, exact errors and originating activation cleanup passed with provider-free documents.",
   );
 }
-main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

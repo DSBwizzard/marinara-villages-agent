@@ -1,29 +1,30 @@
-import { activationScope, bindActivationService, createActivationBinding } from "../engine/activation-scope.js";
-import { createBackgroundContext, type BackgroundContext } from "./background-context-service.js";
+import { bindActivationService, createActivationBinding } from "../engine/activation-scope.js";
+import { type BackgroundContext } from "./background-context-service.js";
 import type { BackgroundCompletion } from "../../domain/models/background-completion-model.js";
 export type { BackgroundCompletion, BackgroundContext } from "./background-context-service.js";
 const binding = createActivationBinding<BackgroundContext>("Villages background context is not configured.");
-const standalone = createBackgroundContext();
+
 function backgroundContext(): BackgroundContext {
-  if (activationScope()) return binding.get();
-  return binding.maybe() ?? standalone;
+  return binding.get();
 }
 export function configureBackgroundContext(service: BackgroundContext): () => void {
   return binding.configure(bindActivationService(service));
+}
+export function backgroundProviderDispatch(): (() => void) | undefined {
+  return binding.maybe()?.backgroundCalls.getStore()?.beforeProviderDispatch;
+}
+/** Replay one completed step of the already admitted job. */
+export function readSavedBackgroundCheckpoint(key: string) {
+  return binding.maybe()?.backgroundCalls.getStore()?.readSavedCheckpoint?.(key);
 }
 export const backgroundCalls = {
   getStore(): BackgroundCompletion | undefined {
     return backgroundContext().backgroundCalls.getStore();
   },
   run<T>(store: BackgroundCompletion, work: () => T): T {
-    const owner = activationScope();
-    const calls = backgroundContext().backgroundCalls;
-    return owner ? owner.run(() => calls.run(store, work)) : calls.run(store, work);
+    return backgroundContext().backgroundCalls.run(store, work);
   },
 };
 export function requireBackgroundSuccess(error: unknown): void {
   return backgroundContext().requireBackgroundSuccess(error);
-}
-export async function backgroundSetting<T>(key: string, create: () => T | Promise<T>): Promise<T> {
-  return backgroundContext().backgroundSetting<T>(key, create);
 }

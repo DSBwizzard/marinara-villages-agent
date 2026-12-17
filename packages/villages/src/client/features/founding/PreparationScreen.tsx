@@ -1,180 +1,182 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { useEffect, useRef, useState } from "react";
+import { request } from "../../shared/api.js";
+import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import type { PreparationScreenController } from "./screen-contracts.js";
+import { useLetterFont } from "../../shared/letter-font-css.js";
 import { AgentConnections } from "../settings/AgentConnections.js";
+import { FoundingGuide, foundingMariSprite } from "./FoundingGuide.js";
+import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
+import type { PreparationScreenController } from "./screen-contracts.js";
 
-export function PreparationScreen({ controller }: { controller: PreparationScreenController }) {
-  const { preparationProblem, retryPreparation, screen, snapshot } = controller;
-  if (screen === "preparing") {
-    const preparation = snapshot?.foundingPreparation;
-    const residents = (snapshot?.villagers ?? []).filter(
-      (resident) => preparation?.tasksVersion !== 1 || !!preparation.tasks?.[resident.characterId],
-    );
-    const total = residents.length;
-    const done = preparation?.completedIds.length ?? 0;
-    const current = snapshot?.villagers.find((villager) => villager.characterId === preparation?.currentId)?.name;
-    const currentVenue = snapshot?.settings.venues.find((venue) => venue.id === preparation?.currentVenueId);
-    const currentSpace = currentVenue?.zones?.find((zone) => zone.id === preparation?.currentZoneId)?.name;
-    const phase = preparation?.phase ?? (current ? "residents" : "private-spaces");
-    const subject =
-      phase === "private-spaces" ? [currentSpace, currentVenue?.name].filter(Boolean).join(" · ") : current;
-    const task =
-      phase === "venues"
-        ? "starting venue details"
-        : phase === "private-spaces"
-          ? "this private space"
-          : preparation?.currentTask === "wish"
-            ? "an Initial Wish"
-            : "a Routine";
-    const stageText =
-      preparation?.stage === "reading"
-        ? "Reading the character card"
-        : preparation?.stage === "lore"
-          ? "Selecting relevant entries from the founding lorebooks"
-          : preparation?.stage === "resolving"
-            ? "Connecting to the System model"
-            : preparation?.stage === "model"
-              ? `Waiting for ${preparation.modelName || "the System model"} to write ${task}`
-              : preparation?.stage === "queued"
-                ? "Waiting for preparation to start"
-                : preparation?.stage === "validating"
-                  ? "Checking the generated result"
-                  : preparation?.stage === "applying"
-                    ? "Building varied days locally"
-                    : preparation?.stage === "saving"
-                      ? phase === "residents"
-                        ? "Saving preparation"
-                        : "Saving prepared details"
-                      : phase === "venues"
-                        ? "Preparing starting venue details"
-                        : phase === "private-spaces"
-                          ? "Preparing private spaces"
-                          : "Preparing residents";
-    const started = preparation?.stageStartedAt ? Date.parse(preparation.stageStartedAt) : NaN;
-    const stageSeconds =
-      preparation?.status === "pending" && Number.isFinite(started)
-        ? Math.max(0, Math.floor((Date.now() - started) / 1000))
-        : null;
-    return (
-      <div
-        className={`${ELEMENT_TAG}-root ${ELEMENT_TAG}-preparing villages-forging-preparing`}
-        role="status"
-        aria-live="polite"
-      >
-        <div>
-          <div className={`${ELEMENT_TAG}-preparing-house`} aria-hidden="true">
-            🏡
+export function PreparationScreen({
+  controller,
+  onEnter,
+  storybookDaylight,
+}: {
+  controller: PreparationScreenController;
+  onEnter: () => void;
+  storybookDaylight: boolean;
+}) {
+  const { snapshot } = controller;
+  const preparation = snapshot?.foundingPreparation;
+  const ready = !!snapshot?.isFounded && (preparation?.canPlay ?? true);
+  const [farewell, setFarewell] = useState(false);
+  const lineRef = useRef<HTMLParagraphElement>(null);
+  useLetterFont("lora");
+  useEffect(() => {
+    if (ready) lineRef.current?.focus({ preventScroll: true });
+  }, [ready, farewell]);
+
+  const pose = farewell ? "playful" : "happy";
+  return (
+    <div
+      className={`${ELEMENT_TAG}-root villages-forging-v2 villages-forging-preparing`}
+      data-step="preparation"
+      data-lighting={storybookDaylight ? "day" : "night"}
+      data-review-scene={ready || undefined}
+    >
+      {ready ? (
+        <>
+          <div className="villages-setting-stage" aria-hidden="true">
+            <CardFlipSprite
+              url={foundingMariSprite(pose)}
+              facing="front"
+              mirrored={false}
+              view="front"
+              framing="full"
+              enabled={snapshot.settings.spriteCardFlipEnabled !== false}
+              animate
+              stepKey={pose}
+              transformOrigin="var(--shoe-center, 50%) bottom"
+            />
           </div>
-          <h1>Preparing Village</h1>
-          <p>{`${done} of ${total} residents complete`}</p>
-          <progress aria-label="Residents complete" max={Math.max(1, total)} value={done} />
-          {preparation?.privateSpacesTotal !== undefined ? (
-            <>
-              <p>{`${preparation.privateSpacesReady ?? 0} of ${preparation.privateSpacesTotal} private spaces ready`}</p>
-              <progress
-                aria-label="Private spaces ready"
-                max={Math.max(1, preparation.privateSpacesTotal)}
-                value={preparation.privateSpacesReady ?? 0}
-              />
-            </>
-          ) : null}
-          <ul className="villages-forging-preparation-list">
-            {residents.map((villager) => (
-              <li key={villager.characterId}>
-                <strong>{villager.name}</strong>
-                {(["routine", "wish"] as const).map((kind) => {
-                  const entry = preparation?.tasks?.[villager.characterId]?.[kind];
-                  const active =
-                    preparation?.status === "pending" &&
-                    preparation.currentId === villager.characterId &&
-                    preparation.currentTask === kind;
-                  const label = kind === "routine" ? "Personal routine" : "Initial Wish";
-                  const status =
-                    entry?.status === "completed" ||
-                    (!entry && preparation?.completedIds.includes(villager.characterId))
-                      ? "Ready"
-                      : active
-                        ? "Preparing"
-                        : entry?.status === "failed"
-                          ? "Failed"
-                          : "Waiting";
-                  return (
-                    <div key={kind}>
-                      {label} · {status}
-                      {active && preparation?.attempt ? ` · Attempt ${preparation.attempt}` : ""}
-                      {entry?.error ? <p className={`${ELEMENT_TAG}-error`}>{entry.error}</p> : null}
-                      {preparation?.status === "failed" && entry && entry.status !== "completed" ? (
-                        <button
-                          type="button"
-                          className={`${ELEMENT_TAG}-button`}
-                          onClick={() =>
-                            void retryPreparation({
-                              characterId: villager.characterId,
-                              task: kind,
-                              expectedAttempt: entry.attempt,
-                            })
-                          }
-                        >
-                          {kind === "routine" ? "Retry routine" : "Retry Wish"}
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </li>
-            ))}
-          </ul>
-          <section aria-label="Preparation details">
-            <p>
-              {phase === "venues"
-                ? "Starting venue details"
-                : phase === "private-spaces"
-                  ? "Private-space preparation"
-                  : "Resident preparation"}
-            </p>
-            {subject ? <p>{subject}</p> : null}
-            {preparation?.status === "failed" ? null : (
-              <p>
-                {stageText}
-                {subject ? ` for ${subject}` : ""}.
-              </p>
-            )}
-            {preparation?.attempt ? <p>{`Attempt ${preparation.attempt}`}</p> : null}
-            {stageSeconds !== null ? <p>{`${stageSeconds}s in this stage`}</p> : null}
-            {preparation?.stage === "resolving" ||
-            preparation?.stage === "model" ||
-            preparation?.stage === "applying" ||
-            preparation?.stage === "saving" ? (
-              preparation.loreEntryCount !== undefined ? (
-                <p>{`${preparation.loreEntryCount} relevant lorebook entries included`}</p>
-              ) : null
-            ) : null}
-            {preparation?.status === "pending" && preparation.error ? (
-              <p className={`${ELEMENT_TAG}-hint`}>{`Previous attempt: ${preparation.error}`}</p>
-            ) : null}
-          </section>
-          {preparation?.status === "failed" ? (
-            <div className={`${ELEMENT_TAG}-overlay`}>
-              <p className={`${ELEMENT_TAG}-error`} role="alert">
-                {preparation.error}
-              </p>
+          <div className="villages-founding-chapter" data-guided data-explanation>
+            <FoundingGuide
+              scene
+              lineRef={lineRef}
+              replies={
+                <>
+                  {farewell ? (
+                    <button type="button" data-reader-direction="back" onClick={() => setFarewell(false)}>
+                      Back
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="villages-forging-primary villages-founding-next-reply"
+                    data-reader-direction="next"
+                    onClick={farewell ? onEnter : () => setFarewell(true)}
+                  >
+                    {farewell ? "Enter village" : "Next"}
+                  </button>
+                </>
+              }
+            >
+              {farewell
+                ? "Maybe I'll see you there!"
+                : `Look at that. ${snapshot.village.name} is ready for you. Have fun! Professor’s orders.`}
+            </FoundingGuide>
+          </div>
+        </>
+      ) : (
+        <PreparationProgress controller={controller} />
+      )}
+    </div>
+  );
+}
 
-              <button type="button" className={`${ELEMENT_TAG}-button`} onClick={() => void retryPreparation()}>
-                Retry failed
-              </button>
-              <details>
-                <summary>Change connections</summary>
-                <AgentConnections />
-              </details>
-            </div>
-          ) : null}
-          {preparationProblem ? (
-            <p className={`${ELEMENT_TAG}-error`} role="alert">
-              {preparationProblem}
-            </p>
-          ) : null}
-        </div>
-      </div>
-    );
+function PreparationProgress({ controller }: { controller: PreparationScreenController }) {
+  const { preparationProblem, retryPreparation, snapshot } = controller;
+  const preparation = snapshot.foundingPreparation;
+  const [retrying, setRetrying] = useState(false);
+  if (!preparation) return null;
+  const { tasks, currentId, currentTask, startingHistoryReady, startingLoreReview, historyConflict } = preparation;
+  const residents = snapshot.villagers.filter(
+    ({ characterId }) => preparation.tasksVersion !== 1 || tasks?.[characterId],
+  );
+  const current = residents.find(({ characterId }) => characterId === currentId);
+  const jobs = snapshot.backgroundWork;
+  const history = jobs?.some((job) => job.kind === "starting-ties" && !["completed", "obsolete"].includes(job.status));
+  const showHistory =
+    preparation.status !== "pending" &&
+    startingHistoryReady === false &&
+    (history || startingLoreReview || historyConflict || preparation.status === "ready");
+  const failed = !showHistory && preparation.status === "failed";
+  const rooms = preparation.privateSpacesTotal ?? 0;
+  const roomsReady = preparation.privateSpacesReady ?? 0;
+  const total = rooms + 2 * residents.length + Number(startingHistoryReady !== undefined);
+  let done = roomsReady + Number(!!startingHistoryReady);
+  const problems: string[] = [];
+  let unfinished = "";
+  for (const { characterId, name } of residents) {
+    for (const kind of ["routine", "wish"] as const) {
+      const task = tasks?.[characterId]?.[kind];
+      if (task?.status === "completed" || (!task && preparation.completedIds.includes(characterId))) done++;
+      if (task?.status === "failed") {
+        const label = `${name}’s ${kind === "wish" ? "Wish" : "Agenda"}`;
+        unfinished ||= label;
+        if (task.error) problems.push(`${label}. ${task.error}`);
+      }
+    }
   }
-  return null;
+  const status = current
+    ? currentTask === "wish"
+      ? `Choosing ${current.name}’s first Wish…`
+      : `Planning ${current.name}’s week…`
+    : preparation.phase === "venues"
+      ? "Setting up venues…"
+      : roomsReady < rooms
+        ? `Furnishing private spaces (${roomsReady + 1} of ${rooms})…`
+        : startingHistoryReady === false && history
+          ? "Reading starting history…"
+          : "Getting everyone settled…";
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await retryPreparation();
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  return (
+    <section className="villages-setting-dialogue villages-founding-progress" aria-labelledby="founding-progress-title">
+      <h1 id="founding-progress-title">{failed ? "Founding paused" : "Preparing your village"}</h1>
+      {showHistory ? (
+        <StartingHistoryPreparation
+          loreReview={startingLoreReview}
+          conflict={historyConflict}
+          connections={<AgentConnections />}
+          jobs={jobs}
+          onChange={async () => controller.setSnapshot(await request("/setup/preparation"))}
+          retryMissing={() => retryPreparation()}
+        />
+      ) : failed ? (
+        <>
+          <p role="alert">
+            We couldn’t finish {roomsReady < rooms ? "the private spaces" : unfinished || "preparing your village"}.
+          </p>
+          <p>Retry keeps finished work. Your provider may charge for both attempts.</p>
+          <button type="button" className="villages-forging-primary" disabled={retrying} onClick={() => void retry()}>
+            {retrying ? "Resuming…" : "Retry"}
+          </button>
+          <details>
+            <summary>Details and connections</summary>
+            <ErrorNotice action="preparation" message={[preparation.error, ...problems].filter(Boolean).join("\n")} />
+            <AgentConnections />
+          </details>
+        </>
+      ) : (
+        <>
+          <p role="status">{status}</p>
+          <progress aria-label="Founding progress" max={total || 1} value={total ? done : undefined} />
+        </>
+      )}
+      {preparationProblem ? (
+        <ErrorNotice action="preparation" message={preparationProblem} className={`${ELEMENT_TAG}-error`} />
+      ) : null}
+    </section>
+  );
 }

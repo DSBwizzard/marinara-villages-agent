@@ -1,22 +1,21 @@
+import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { readPrivateDiagnostics } from "../packages/villages/src/server/adapters/observability/private-diagnostics.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
   boundedRejectedText,
   privateRejectedText,
   REJECTED_RESPONSE_TEXT_LIMIT,
 } from "../packages/villages/src/server/domain/rules/rejected-response.js";
-import {
-  responseDiagnostics,
-  sceneMissingFields,
-} from "../packages/villages/src/server/domain/rules/response-diagnostics.js";
-import { extractSceneReply } from "../packages/villages/src/server/domain/rules/scene-reply-json.js";
-import { buildVenueTextContract } from "../packages/villages/src/server/domain/rules/venue-response-contract.js";
-import { deriveVillageMoment } from "../packages/villages/src/server/domain/rules/village-clock.js";
+import { responseDiagnostics } from "../packages/villages/src/server/domain/rules/response-diagnostics.js";
+import { completeSceneObject } from "../packages/villages/src/server/domain/rules/scene-writing-contract.js";
+import { buildResidentPlanningMessages } from "../packages/villages/src/server/domain/rules/resident-planning.js";
 import { WorkFailureError } from "../packages/villages/src/server/domain/rules/work-failure.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import { completeWithRoom } from "../packages/villages/src/server/features/generation/model-requests.js";
+import { createResidentPlanning } from "../packages/villages/src/server/features/residents/resident-planning-service.js";
 import {
   backgroundWorkSummaries,
   backgroundJobSnapshot,
@@ -31,13 +30,29 @@ import {
   readVenueOperation,
   rejectVenueCompletion,
 } from "../packages/villages/src/server/jobs/venue-coordinator.js";
-import { buildResidentPlanningMessages, proposeResidentChoices } from "./fixtures/resident-planning.fixture.js";
+import { residentPlanningInput } from "./fixtures/resident-planning.fixture.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
 async function main() {
-  const state = defaultVillageState();
-  state.seed = "response-format-fixture";
-  state.setupAt = state.foundedAt = new Date().toISOString();
+  const at = new Date().toISOString();
+  const state = coerceVillageState({
+    ...defaultVillageState(),
+    seed: "response-format-fixture",
+    name: "QA",
+    setting: "A village",
+    timeZone: "UTC",
+    setupAt: at,
+    foundedAt: at,
+    villagers: [
+      {
+        characterId: "a",
+        incarnation: "ada-one",
+        letterFontId: "caveat",
+        addedAt: at,
+        cardSnapshot: { id: "a", name: "Ada", capturedAt: at, revision: 1, sourceStatus: "available" },
+      },
+    ],
+  });
   const rows = new Map<string, any>([
     ["villages-village", { id: "villages-village", packageId: "villages", kind: "village", data: state, revision: 1 }],
   ]);
@@ -81,6 +96,7 @@ async function main() {
   const model = {
     model: "fixture",
     connectionId: "fixture",
+    maxContext: 16000,
     maxOutputTokens: 4096,
     fitContext(messages: any[], options: any) {
       return { messages, ...options };
@@ -99,47 +115,27 @@ async function main() {
     getAgentConfig: async () => null,
     logger: { debug() {}, debugOverride() {}, info() {}, warn() {}, error() {} },
   } as any);
-  const context: any = {
-    village: "QA",
-    setting: "A village",
-    moment: deriveVillageMoment({ foundedAt: state.foundedAt, seed: state.seed, now: new Date() }),
-    residents: [
-      { characterId: "a", name: "Ada", summary: "Ada", doing: "Resting", profile: "Ada", wishes: [], agenda: {} },
-    ],
-    venues: [],
-    opportunities: [{ id: "opportunity", kind: "wish", actorIds: ["a"], venueId: "park", facts: ["A quiet morning"] }],
-    recent: [],
-  };
-  const jsonOptions = { temperature: 0, debugMode: false, retryEmpty: false, responseFormat: { type: "json_object" } };
-  const examples = buildVenueTextContract("a", ["a"], true)
-    .split("\n")
-    .filter((line) => line.startsWith("{"));
-  assert.equal(examples.length, 2);
-  for (const example of examples) {
-    const raw = JSON.parse(example);
-    assert.deepEqual(sceneMissingFields(raw), []);
-    assert.deepEqual(raw.heardPlayerBy, []);
-  }
-  const truncated =
-    '{"heardPlayerBy":[],"segments":[{"kind":"narration","text":"The gate creaks.","heardBy":[]}],"memoryChanges":[{"text":"cut';
-  const salvaged = extractSceneReply(truncated);
-  assert.ok(salvaged?.segments);
-  assert.equal(salvaged.memoryChanges, undefined);
+  const planningInput = residentPlanningInput(state, "a", at, "routine-a");
+  const planning = createResidentPlanning({
+    activeVenueSession: async () => null,
+    readVillageState: async () => state,
+    readEffectiveVillagerCard,
+    queueBackgroundJob,
+    backgroundJobSnapshot,
+    villagesLanguageModels: () => ({ resolveForRequest: async () => model }) as any,
+    villagesConnectionIdFor: async () => "fixture",
+    completeWithRoom,
+  }).handler;
+  const jsonOptions = { temperature: 0, debugMode: false, responseFormat: { type: "json_object" } };
+  const truncated = '{"segments":[{"kind":"narration","text":"The gate creaks."}],"keep":[{"text":"cut';
+  assert.equal(completeSceneObject(truncated, "length"), null);
   assert.equal(
-    responseDiagnostics(
-      model,
-      { content: truncated, finishReason: "length" },
-      1600,
-      salvaged,
-      true,
-      sceneMissingFields(salvaged),
-    ).parseStatus,
-    "salvaged",
+    responseDiagnostics(model, { content: truncated, finishReason: "length" }, 1600, null).parseStatus,
+    "invalid",
   );
-  const prompt = buildResidentPlanningMessages(context);
-  assert.match(prompt[1].content, /Review the supplied resident choices/);
-  assert.ok(!prompt[1].content.includes("What appears in Events?"));
-  assert.match(prompt[0].content, /"id":"opportunity"/);
+  const prompt = buildResidentPlanningMessages(planningInput.context);
+  assert.match(String(prompt[0].content), /A quiet result \{\} is valid/);
+  assert.deepEqual(JSON.parse(String(prompt[1].content)).opportunity, planningInput.context.narration.opportunity);
   const stop = startBackgroundWork();
   try {
     await completeWithRoom(model as any, [{ role: "user", content: "JSON" }], 3000, jsonOptions);
@@ -147,25 +143,29 @@ async function main() {
     await completeWithRoom(model as any, [{ role: "user", content: "Plain" }], 3000, {
       temperature: 0,
       debugMode: false,
-      retryEmpty: false,
     });
     assert.equal(optionsSeen.at(-1).responseFormat, undefined, "unrelated request formats are unchanged");
-    const legacyMessages: any[] = [{ role: "user", content: "JSON" }];
-    const legacyHash = createHash("sha256")
-      .update(JSON.stringify(["fixture", "fixture", legacyMessages, 3000, 0, undefined, undefined]))
+    const messages: any[] = [{ role: "user", content: "JSON" }];
+    const priorHash = createHash("sha256")
+      .update(JSON.stringify(["fixture", "fixture", messages, 3000, 0, undefined, undefined]))
       .digest("hex");
-    const makeLegacy = (id: string, status: string) => {
+    const formatHash = createHash("sha256")
+      .update(JSON.stringify(["fixture", "fixture", messages, 3000, 0, undefined, undefined, { type: "json_object" }]))
+      .digest("hex");
+    const makeSaved = (id: string, status: string, fingerprint = formatHash) => {
       rows.set("villages-venue-visit-" + id, {
         id: "villages-venue-visit-" + id,
         packageId: "villages",
         kind: "venue-visit",
         revision: 1,
         data: {
-          version: 3,
+          version: 5,
+          villageSeed: state.seed,
           id,
           status: "active",
           sceneRevision: 0,
-          lastActivityAt: new Date().toISOString(),
+          startedAt: at,
+          lastActivityAt: at,
           lines: [],
           submissions: [],
           operation: {
@@ -181,88 +181,82 @@ async function main() {
             snapshot: null,
             checkpoints: {},
             attempts: {
-              ["turn:0:" + legacyHash]: { status, result: { content: '{"saved":true}', finishReason: "stop" } },
+              ["turn:0:" + fingerprint]: { status, result: { content: '{"saved":true}', finishReason: "stop" } },
             },
             error: "interrupted",
           },
         },
       });
     };
-    makeLegacy("legacy-complete", "complete");
-    const beforeLegacy = calls;
-    const legacy = await coordinateVenue(
-      "legacy-complete",
-      "legacy-complete",
+    makeSaved("saved-complete", "complete");
+    const beforeReplay = calls;
+    const replayed = await coordinateVenue(
+      "saved-complete",
+      "saved-complete",
       "turn",
       {},
       0,
       undefined,
-      () => completeWithRoom(model as any, legacyMessages, 3000, jsonOptions),
+      () => completeWithRoom(model as any, messages, 3000, jsonOptions),
       { recovery: true },
     );
-    assert.equal(legacy.content, '{"saved":true}');
-    assert.equal(calls, beforeLegacy, "completed purchased legacy JSON survives the new format option");
-    makeLegacy("legacy-unknown", "dispatching");
+    assert.equal(replayed.content, '{"saved":true}');
+    assert.equal(calls, beforeReplay, "completed exact JSON request replays without another purchase");
+    makeSaved("saved-unknown", "dispatching");
     await assert.rejects(
       coordinateVenue(
-        "legacy-unknown",
-        "legacy-unknown",
+        "saved-unknown",
+        "saved-unknown",
         "turn",
         {},
         0,
         undefined,
-        () => completeWithRoom(model as any, legacyMessages, 3000, jsonOptions),
+        () => completeWithRoom(model as any, messages, 3000, jsonOptions),
         { recovery: true },
       ),
       (error: any) => error.code === "OPERATION_INTERRUPTED" && error.statusCode === 409,
     );
-    assert.equal(calls, beforeLegacy, "unknown requests keep their explicit-retry refusal code and never dispatch");
-    makeLegacy("legacy-rejected", "rejected");
+    assert.equal(calls, beforeReplay, "unknown requests keep their explicit-retry refusal code and never dispatch");
+    makeSaved("saved-rejected", "rejected");
     await assert.rejects(
       coordinateVenue(
-        "legacy-rejected",
-        "legacy-rejected",
+        "saved-rejected",
+        "saved-rejected",
         "turn",
         {},
         0,
         undefined,
-        () => completeWithRoom(model as any, legacyMessages, 3000, jsonOptions),
+        () => completeWithRoom(model as any, messages, 3000, jsonOptions),
         { recovery: true },
       ),
       (error: any) => error.code === "OPERATION_INTERRUPTED",
     );
-    makeLegacy("legacy-superseded", "complete");
-    const formatHash = createHash("sha256")
-      .update(
-        JSON.stringify(["fixture", "fixture", legacyMessages, 3000, 0, undefined, undefined, { type: "json_object" }]),
-      )
-      .digest("hex");
-    rows.get("villages-venue-visit-legacy-superseded").data.operation.attempts["turn:0:" + formatHash] = {
+    makeSaved("saved-superseded", "complete", priorHash);
+    rows.get("villages-venue-visit-saved-superseded").data.operation.attempts["turn:0:" + formatHash] = {
       status: "rejected",
     };
     await assert.rejects(
       coordinateVenue(
-        "legacy-superseded",
-        "legacy-superseded",
+        "saved-superseded",
+        "saved-superseded",
         "turn",
         {},
         0,
         undefined,
-        () => completeWithRoom(model as any, legacyMessages, 3000, jsonOptions),
+        () => completeWithRoom(model as any, messages, 3000, jsonOptions),
         { recovery: true },
       ),
       (error: any) => error.code === "OPERATION_INTERRUPTED",
     );
-    assert.equal(calls, beforeLegacy, "rejected or superseded replies cannot resurrect an older completed response");
-    makeLegacy("legacy-paid", "complete");
-    const paidScene = rows.get("villages-venue-visit-legacy-paid").data;
+    assert.equal(calls, beforeReplay, "rejected or superseded replies cannot resurrect an older completed response");
+    makeSaved("saved-paid", "complete", priorHash);
+    const paidScene = rows.get("villages-venue-visit-saved-paid").data;
     paidScene.operation.attempts["turn:0:" + formatHash] = { status: "rejected" };
-    paidScene.submissions = [{ id: "legacy-paid" }];
     output = "not JSON";
     const beforePaid = calls;
     await assert.rejects(
-      coordinateVenue("legacy-paid", "legacy-paid", "turn", {}, 0, "old", async () => {
-        await completeWithRoom(model as any, legacyMessages, 3000, jsonOptions);
+      coordinateVenue("saved-paid", "saved-paid", "turn", {}, 0, "old", async () => {
+        await completeWithRoom(model as any, messages, 3000, jsonOptions);
         await rejectVenueCompletion({ model: "fixture", connectionId: "fixture", reason: "invalid-json" });
         throw Error("fixture validation rejection");
       }),
@@ -272,7 +266,7 @@ async function main() {
     assert.equal(diagnostic.content, "not JSON");
     assert.equal(diagnostic.reason, "invalid-json");
     assert.equal(diagnostic.model, "fixture");
-    assert.equal(diagnostic.sceneId, "legacy-paid");
+    assert.equal(diagnostic.sceneId, "saved-paid");
     assert.equal(diagnostic.syntaxError, "No JSON object found");
     assert.equal(diagnostic.finishReason, "stop");
     assert.equal(diagnostic.responseLength, 8);
@@ -281,15 +275,15 @@ async function main() {
     assert.ok(!privateRejectedText("Bearer abc.def api_key=private-secret").includes("private-secret"));
     assert.ok(!privateRejectedText("Bearer abc.def").includes("abc.def"));
     assert.ok(
-      !JSON.stringify(await readVenueOperation("legacy-paid")).includes("not JSON"),
+      !JSON.stringify(await readVenueOperation("saved-paid")).includes("not JSON"),
       "public recovery summary never exposes rejected text",
     );
     for (let index = 0; index < 107; index++) {
       const id = "diagnostic-bound-" + index;
-      makeLegacy(id, "rejected");
+      makeSaved(id, "rejected");
       await assert.rejects(
         coordinateVenue(id, id, "turn", {}, 0, "old", async () => {
-          await completeWithRoom(model as any, legacyMessages, 3000, jsonOptions);
+          await completeWithRoom(model as any, messages, 3000, jsonOptions);
           await rejectVenueCompletion({ model: "fixture", connectionId: "fixture", reason: "invalid-json" });
           throw Error("diagnostic fixture");
         }),
@@ -306,10 +300,10 @@ async function main() {
       "diagnostic-bound-7",
     );
     const capture = async (id: string) => {
-      makeLegacy(id, "rejected");
+      makeSaved(id, "rejected");
       await assert.rejects(
         coordinateVenue(id, id, "turn", {}, 0, "old", async () => {
-          await completeWithRoom(model as any, legacyMessages, 3000, jsonOptions);
+          await completeWithRoom(model as any, messages, 3000, jsonOptions);
           await rejectVenueCompletion({ model: "fixture", connectionId: "fixture", reason: "invalid-json" });
           throw Error("diagnostic fixture");
         }),
@@ -331,23 +325,23 @@ async function main() {
     );
     assert.equal(readPrivateDiagnostics(rows.get("villages-private-diagnostics").data).entries.length, 100);
     const afterDiagnosticFixtures = calls;
-    const paidAttempts = rows.get("villages-venue-visit-legacy-paid").data.operation.attempts;
+    const paidAttempts = rows.get("villages-venue-visit-saved-paid").data.operation.attempts;
     assert.equal(paidAttempts["turn:0:" + formatHash].status, "rejected", "rejection targets the exact paid retry");
     assert.equal(
-      paidAttempts["turn:0:" + legacyHash].status,
+      paidAttempts["turn:0:" + priorHash].status,
       "complete",
-      "legacy response is not incorrectly rejected",
+      "unrelated fingerprint response is not incorrectly rejected",
     );
     assert.equal(afterDiagnosticFixtures - beforePaid, 111);
     await assert.rejects(
       coordinateVenue(
-        "legacy-paid",
-        "legacy-paid",
+        "saved-paid",
+        "saved-paid",
         "turn",
         {},
         0,
         undefined,
-        () => completeWithRoom(model as any, legacyMessages, 3000, jsonOptions),
+        () => completeWithRoom(model as any, messages, 3000, jsonOptions),
         { recovery: true },
       ),
       (error: any) => error.code === "OPERATION_INTERRUPTED",
@@ -361,12 +355,12 @@ async function main() {
       ["No entries yet — Events is empty.", "stop", "invalid_json"],
       ["", "stop", "empty_output"],
       ["{", "length", "output_limit"],
-      ["{}", "stop", "missing_result"],
+      ['{"encounter":{},"reflection":{}}', "stop", "missing_result"],
     ]) {
       output = content;
       finishReason = finish;
       const before = calls;
-      await assert.rejects(proposeResidentChoices(context), (error: any) => {
+      await assert.rejects(planning.generate(planningInput), (error: any) => {
         assert.ok(error instanceof WorkFailureError, String(error.stack));
         assert.equal(error.failure.cause, cause);
         assert.equal(error.failure.responseDiagnostics.responseLength, content.trim().length);
@@ -378,7 +372,7 @@ async function main() {
     output = "No entries yet — Events is empty.";
     finishReason = "stop";
     registerBackgroundHandler("agenda", {
-      generate: () => proposeResidentChoices(context),
+      generate: () => planning.generate(planningInput),
       valid: () => true,
       apply() {
         throw Error("Invalid output cannot apply");
@@ -412,53 +406,65 @@ async function main() {
       zoneId: "exterior",
       flexible: true,
     };
-    const social = { planId: "offered-plan" };
-    const supportedContext = {
-      ...context,
-      venues: [
-        {
-          id: "destination",
-          name: "Open home",
-          classes: ["residence"],
-          residentIds: [],
-          occupancy: { playerHome: false, residentCharacterId: null },
-        },
-      ],
-      social: { candidates: [{ id: "offered-plan" }], relationships: [] },
+    const supportedInput = {
+      ...planningInput,
+      context: {
+        ...planningInput.context,
+        housing: [{ characterId: "a", destinations: [{ id: "destination", name: "Open home" }] }],
+        plans: [
+          {
+            id: "offered-plan",
+            dateKey: planningInput.dateKey,
+            actors: [{ id: "a", incarnation: "ada-one" }],
+            venueId: "park",
+            zoneId: "exterior",
+            startMinute: 480,
+            endMinute: 510,
+            revisions: { a: "0".repeat(64) },
+            kind: "avoidance",
+            status: "planned",
+          },
+        ],
+      },
     };
-    output = JSON.stringify({
-      happenings: [
-        {
-          opportunityId: "opportunity",
-          kind: "wish",
-          actorIds: ["a"],
-          venueId: "park",
-          narration: "Ada rests beside the gate.",
-        },
-      ],
-      housingRequests: [{ who: "a", kind: "move", venueId: "destination" }],
+    const supported = {
+      housingRequests: [{ characterId: "a", venueId: "destination" }],
       routineIdea,
-      social,
-      memory: [{ text: "A private fact was invented", who: ["Ada"], private: true }],
-      notices: [{ author: "Ada", text: "A notice was invented" }],
-      venueRequests: [{ who: "Ada", name: "Unrequested hall", classes: ["community"] }],
-      featureEdits: [{ who: "Ada", venueId: "park", featureId: "wall", text: "An invented change" }],
-      lapsed: [{ who: "Ada", wish: "An invented loss" }],
-    });
+      planId: "offered-plan",
+    };
+    for (const unsupported of ["happenings", "memory", "notices", "venueRequests", "featureEdits", "lapsed"]) {
+      output = JSON.stringify({ ...supported, [unsupported]: [] });
+      const before = calls;
+      await assert.rejects(
+        planning.generate(supportedInput),
+        (error: any) => error.failure?.cause === "missing_result",
+      );
+      assert.equal(calls - before, 1);
+    }
+    output = JSON.stringify(supported);
     const beforeValid = calls;
-    const valid = await proposeResidentChoices(supportedContext);
-    assert.equal(Object.hasOwn(valid, "happenings"), false);
+    const valid = await planning.generate(supportedInput);
     assert.equal(calls - beforeValid, 1, "supported Events use one completion without repair");
-    assert.deepEqual(valid.housingRequests, [{ characterId: "a", kind: "move", venueId: "destination" }]);
-    assert.deepEqual(valid.routineIdea, routineIdea);
-    assert.deepEqual(valid.social, social);
-    for (const key of ["memory", "notices", "venueRequests", "featureEdits", "lapsed"])
-      assert.equal(Object.hasOwn(valid, key), false, `Events never admit the unsupported ${key} effect channel`);
+    assert.deepEqual(valid.proposal, { ...supported, keep: [], requires: [], commands: [] });
+    output = "{}";
+    assert.deepEqual((await planning.generate(planningInput)).proposal, {
+      keep: [],
+      requires: [],
+      commands: [],
+      housingRequests: [],
+    });
     providerError = true;
     const beforeError = calls;
     await assert.rejects(
       completeWithRoom(model as any, [{ role: "user", content: "JSON" }], 3000, jsonOptions),
-      (error: any) => error.failure?.cause === "provider_exception" && /rejected JSON mode/.test(error.message),
+      (error: any) => {
+        assert.equal(error.failure.cause, "provider_exception");
+        assert.equal(error.failure.model, model.model);
+        assert.equal(error.failure.connectionId, model.connectionId);
+        assert.equal(error.failure.detail, "response_format json_object is unsupported");
+        assert.match(error.message, /rejected JSON mode/);
+        return true;
+      },
     );
     assert.equal(calls - beforeError, 1);
     await queueBackgroundJob({ ...input, subjectId: "unsupported", revision: "2" });
@@ -477,7 +483,7 @@ async function main() {
     release();
   }
 }
-main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

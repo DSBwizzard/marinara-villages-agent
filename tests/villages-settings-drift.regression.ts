@@ -5,10 +5,7 @@ import type { VillageVenueZone } from "../packages/villages/src/server/domain/mo
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
-import {
-  createActivationScope,
-  installDefaultActivation,
-} from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { createVillageSnapshot } from "../packages/villages/src/server/features/world/snapshot-service.js";
 import { configureVillageSnapshot } from "../packages/villages/src/server/features/world/snapshot.js";
 import { registerSnapshotCatalogRoutes } from "../packages/villages/src/server/features/world/routes.js";
@@ -21,7 +18,7 @@ state.playerPersonaId = "persona";
 state.playerPersonaName = "Robin Hale";
 state.playerPersonaIdentity = "PRIVATE-PERSONA-IDENTITY";
 state.zonePictureEpoch = 73;
-const venue = venueDraft({ name: "Hall", description: "A public hall", classes: ["community"] }, null);
+const venue = venueDraft({ name: "Hall", description: "A public hall" }, null);
 venue.access = {
   version: 1,
   revision: 1,
@@ -48,7 +45,7 @@ const hidden: VillageVenueZone = {
   ...defaultVenueSpace("residence", "A resident room before the first visit"),
   id: "private",
   name: "Private room",
-  kind: "private-residence" as const,
+  kind: "personal" as const,
   ownerId: "resident",
   seen: false,
   image: { ref: "global-gallery:hidden", url: "/hidden.png", id: "hidden" },
@@ -63,11 +60,7 @@ async function mutateVillageState(update: (world: typeof state) => void) {
 }
 const snapshot = createVillageSnapshot({
   readVillageState: async () => state,
-  mutateVillageState,
   listVillagerCards: async () => [],
-  captureMissingVillagerCardColors: () => {
-    throw new Error("No resident cards in this fixture");
-  },
   rollActiveAgendas: async () => false,
   sceneQueries: () => ({ activeVenueSession: async () => null }),
   backgroundWorkSummaries: async () => [],
@@ -87,21 +80,21 @@ const settings = createVillageSettings({
 const scope = createActivationScope();
 const releaseSnapshot = scope.run(() => configureVillageSnapshot(snapshot));
 const releaseSettings = scope.run(() => configureVillageSettings(settings));
-const clear = installDefaultActivation(scope, () => {});
-const app = Fastify();
+
+const app = scope.run(() => Fastify());
 
 // The public HTTP surface is explicit: adding a saved-world field must not expose it.
 const publicFields = [
   "automaticZonePictures",
   "characterSpeechColors",
+  "menuAppearance",
+  "lorebookChipsEnabled",
   "defaultHomeBuilding",
-  "defaultPromptKnowledge",
   "homeBuildingNames",
   "homeBuildings",
   "loreTokenBudget",
   "loreTokenBudgetMax",
   "loreTokenBudgetMin",
-  "macros",
   "maxPlaces",
   "maxVenueImageBytes",
   "maxVenueImageIdLength",
@@ -113,10 +106,6 @@ const publicFields = [
   "playerPersonaId",
   "playerPersonaMissing",
   "playerPersonaName",
-  "promptBoxMaxLength",
-  "promptKnowledge",
-  "communityVenueId",
-  "circumstances",
   "sceneryArtStyle",
   "sceneryStyleProfileId",
   "selectedLorebookIds",
@@ -127,6 +116,7 @@ const publicFields = [
   "setupMaxVillagerCount",
   "setupMinVillagerCount",
   "setupPlaceCount",
+  "spontaneousEvents",
   "spriteCardFlipEnabled",
   "spriteVariantsEnabled",
   "backgroundPace",
@@ -143,7 +133,7 @@ const publicFields = [
   "townMapZoomMax",
   "townMapZoomMin",
   "townMapZoomStep",
-  "useVisualLoreByDefault",
+  "foundingLore",
   "venues",
   "villageGalleryFolderName",
   "villageNameMaxLength",
@@ -164,18 +154,22 @@ async function request(method: "GET" | "PATCH", payload?: Record<string, unknown
 }
 
 try {
-  registerSnapshotCatalogRoutes(app);
-  registerVillageSettingsRoutes(app);
-  const initial = await request("GET");
+  scope.run(() => registerSnapshotCatalogRoutes(app));
+  scope.run(() => registerVillageSettingsRoutes(app));
+  const initial = await scope.run(() => request("GET"));
   assert.equal(initial.worldName, "");
   assert.equal(initial.playerBackground, "");
-  assert.equal(initial.communityVenueId, "");
   assert.equal(initial.sceneryStyleProfileId, null);
   assert.equal(initial.narrativeConsequence, "gentle");
+  assert.equal(initial.spontaneousEvents, false);
+  assert.equal(initial.lorebookChipsEnabled, true);
+  assert.equal((await scope.run(() => request("PATCH", { lorebookChipsEnabled: false }))).lorebookChipsEnabled, false);
+  assert.equal((await scope.run(() => request("GET"))).lorebookChipsEnabled, false);
+  assert.equal((await scope.run(() => request("PATCH", { lorebookChipsEnabled: true }))).lorebookChipsEnabled, true);
   assert.equal(initial.playerPersonaName, "Robin Hale");
   assert.equal(initial.townMapExpectedWidth, 2560);
   assert.equal(initial.townMapExpectedHeight, 1440);
-  for (const field of ["automaticZonePictures", "personalizeVenueImagesByDefault", "useVisualLoreByDefault"] as const)
+  for (const field of ["automaticZonePictures", "personalizeVenueImagesByDefault"] as const)
     assert.equal(typeof initial[field], "boolean", field);
   assert.equal(typeof initial.sceneryArtStyle, "string");
   const projected = initial.venues[0];
@@ -183,8 +177,8 @@ try {
   assert.equal(projected.accessView?.canManage, false);
   const publicZone = projected.zones!.find((zone) => zone.id === "public")!;
   assert.equal(publicZone.description, "A visible room");
-  assert.equal(publicZone.pictureRetryAvailable, true);
-  assert.deepEqual(publicZone.preparation, { status: "ready" }, "Undefined optional error is omitted");
+  assert.equal(publicZone.pictureRetryAvailable, false);
+  assert.deepEqual(publicZone.preparation, { status: "ready" }, "authoring retains preparation status");
   for (const field of ["lastObserved", "picture", "pictureRevision", "imageInteriorKey", "access", "controllerIds"])
     assert.equal(Object.hasOwn(publicZone, field), false, field);
   const privateZone = projected.zones!.find((zone) => zone.id === "private")!;
@@ -192,41 +186,46 @@ try {
   assert.equal(privateZone.image?.id, "hidden");
   assert.deepEqual(privateZone.state, hidden.state);
 
-  // Older stored data can lack these fields; explicit response fallbacks remain present.
-  Reflect.deleteProperty(state, "worldName");
   state.playerBackground = null;
-  Reflect.deleteProperty(state, "sceneryStyleProfileId");
-  Reflect.deleteProperty(state, "automaticZonePictures");
   state.playerPersonaMissing = true;
-  const legacy = await request("GET");
-  assert.equal(legacy.worldName, null);
-  assert.equal(legacy.playerBackground, null);
-  assert.equal(legacy.sceneryStyleProfileId, null);
-  assert.equal(legacy.automaticZonePictures, true);
-  assert.equal(legacy.playerPersonaName, "Robin Hale");
-  assert.equal(legacy.playerPersonaMissing, true);
+  const missingPersona = await scope.run(() => request("GET"));
+  assert.equal(missingPersona.playerBackground, null);
+  assert.equal(missingPersona.playerPersonaName, "Robin Hale");
+  assert.equal(missingPersona.playerPersonaMissing, true);
 
   state.playerBackground = "A cartographer";
   state.worldRules = "Standing rules";
   visible.preparation = { status: "failed", error: "Drawing unavailable", claimId: "PRIVATE-FAILED-CLAIM", attempt: 3 };
-  const updated = await request("PATCH", {
-    worldName: "Harbor",
-    sendOnEnter: false,
-    backgroundPace: "quiet",
-    sceneryArtStyle: "Watercolor",
-    sceneryStyleProfileId: "watercolor",
-    automaticZonePictures: false,
-    personalizeVenueImagesByDefault: false,
-    useVisualLoreByDefault: false,
-  });
+  const updated = await scope.run(() =>
+    request("PATCH", {
+      worldName: "Harbor",
+      sendOnEnter: false,
+      menuAppearance: "night",
+      spontaneousEvents: true,
+      backgroundPace: "quiet",
+      sceneryArtStyle: "Watercolor",
+      sceneryStyleProfileId: "watercolor",
+      automaticZonePictures: false,
+      personalizeVenueImagesByDefault: false,
+      useVisualLoreByDefault: false,
+    }),
+  );
   assert.equal(updated.worldName, "Harbor");
+  assert.equal(updated.menuAppearance, "night");
+  const beforeInvalidAppearance = structuredClone(state);
+  const invalidAppearance = await scope.run(
+    async () => await app.inject({ method: "PATCH", url: "/settings", payload: { menuAppearance: "dusk" } }),
+  );
+  assert.equal(invalidAppearance.statusCode, 400);
+  assert.deepEqual(state, beforeInvalidAppearance);
   assert.equal(updated.sendOnEnter, false);
+  assert.equal(updated.spontaneousEvents, true);
   assert.equal(updated.backgroundPace, "quiet");
   assert.equal(updated.sceneryArtStyle, "Watercolor");
   assert.equal(updated.sceneryStyleProfileId, "watercolor");
   assert.equal(updated.automaticZonePictures, false);
   assert.equal(updated.personalizeVenueImagesByDefault, false);
-  assert.equal(updated.useVisualLoreByDefault, false);
+  assert.equal(Object.hasOwn(updated, "useVisualLoreByDefault"), false, "Retired image Lorebook preference is ignored");
   assert.equal(updated.playerBackground, "A cartographer");
   assert.equal(updated.worldRules, state.worldRules);
   assert.deepEqual(
@@ -238,9 +237,9 @@ try {
   assert.equal(state.zonePictureEpoch > 0, true, "Internal picture generation state remains persisted");
 } finally {
   await app.close();
-  releaseSettings();
-  releaseSnapshot();
-  clear();
+  scope.run(() => releaseSettings());
+  scope.run(() => releaseSnapshot());
+
   scope.dispose();
 }
 console.log("Settings HTTP contract: serialized values, nullability, optional fields and privacy passed");

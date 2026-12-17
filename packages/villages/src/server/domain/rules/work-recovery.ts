@@ -1,5 +1,7 @@
 import type { BackgroundInput, Job } from "../models/background-model.js";
 import { isBackgroundInstance } from "./background-revision.js";
+import { memoryHash } from "./memory-integrity.js";
+import { isResidentSourceFailure } from "./work-failure.js";
 
 export type WorkRecoveryState = "pending" | "recoverable" | "uncertain" | "completed" | "failed" | "abandoned";
 
@@ -24,14 +26,12 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const kinds: Record<Job["kind"], true> = {
   "schedule-influence": true,
   "starting-ties": true,
-  story: true,
   "resident-planning": true,
   "world-development": true,
   agenda: true,
-  translation: true,
+  "weekly-agenda": true,
   wish: true,
   "personal-mail": true,
-  "social-recovery": true,
 };
 export const isBackgroundKind = (value: unknown): value is Job["kind"] =>
   typeof value === "string" && Object.hasOwn(kinds, value);
@@ -45,7 +45,7 @@ export function isBackgroundInput(value: unknown): value is BackgroundInput {
   );
 }
 
-/** Minimum evidence/identity shape required for retention and summary projection, not a legacy decoder. */
+/** Minimum evidence and identity required to retain and summarize an owned operation. */
 export function isBackgroundRecoveryRecord(value: unknown): value is Job {
   if (!record(value)) return false;
   if (value.automaticRetryUsed !== undefined && value.automaticRetryUsed !== true) return false;
@@ -76,17 +76,6 @@ export function isBackgroundRecoveryRecord(value: unknown): value is Job {
     )
   )
     return false;
-  if (
-    value.optionalAttempts !== undefined &&
-    (!record(value.optionalAttempts) ||
-      !Object.values(value.optionalAttempts).every(
-        (attempt) =>
-          record(attempt) &&
-          typeof attempt.status === "string" &&
-          ["dispatching", "complete", "unknown"].includes(attempt.status),
-      ))
-  )
-    return false;
   if (value.partialResult !== undefined && typeof value.partialResult !== "boolean") return false;
   if (value.failure !== undefined && (!record(value.failure) || typeof value.failure.cause !== "string")) return false;
   if (value.replacement !== undefined && !isBackgroundInput(value.replacement)) return false;
@@ -99,7 +88,6 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   const job = value;
   const scheduled = ["queued", "running", "paused"].includes(job.status);
   const steps = job.steps ?? [];
-  const optional = Object.values(job.optionalAttempts ?? {});
   return workRecoveryState({
     pending: scheduled || !!job.replacement,
     uncertain:
@@ -108,7 +96,6 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
         (step) =>
           step.status === "running" || (step.timing?.outcome === "unknown" && !step.response && !step.responseRef),
       ) ||
-        optional.some((attempt) => ["dispatching", "unknown"].includes(attempt.status)) ||
         (job.failure?.cause === "unknown_request" &&
           !job.hasResult &&
           !steps.some((step) => step.response || step.responseRef))),
@@ -116,18 +103,122 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
       !!job.hasResult ||
       !!job.partialResult ||
       job.result !== undefined ||
-      steps.some((step) => step.response != null || step.responseRef != null) ||
-      optional.some((attempt) => attempt.status === "complete"),
+      steps.some((step) => step.response != null || step.responseRef != null),
     completed: job.status === "completed",
     // Obsolete is a scheduling label, not proof that every external callback/effect was reconciled.
     abandonmentFenced: false,
   });
 }
 
+export function rejectedResidentSourceStep(job: Job): number | undefined {
+  const input = record(job.input) ? job.input : undefined;
+  const result = record(job.result) ? job.result : undefined;
+  const proposal = record(result?.proposal) ? result.proposal : undefined;
+  const step = job.steps[0];
+  if (
+    job.kind === "resident-planning" &&
+    job.status === "failed" &&
+    record(input?.catchup) &&
+    job.failure?.cause === "storage_application" &&
+    job.failure.stage === "application" &&
+    isResidentSourceFailure(job.failure) &&
+    job.hasResult &&
+    job.failedStep === null &&
+    !job.partialResult &&
+    !job.replacement &&
+    proposal &&
+    !proposal.encounter &&
+    !proposal.reflection &&
+    !proposal.mail &&
+    Array.isArray(proposal.keep) &&
+    proposal.keep.length > 0 &&
+    job.steps.length === 1 &&
+    step?.status === "completed" &&
+    step.timing?.outcome === "complete" &&
+    step.responseRef &&
+    typeof step.response?.content === "string" &&
+    result?.responseDigest === memoryHash(step.response.content) &&
+    job.usageComplete
+  )
+    return 0;
+}
+
+/** A finished encounter may be applied again from its purchased reply, without calling the provider. */
+export function savedCatchupApplication(job: Job | null) {
+  if (
+    !job ||
+    job.kind !== "resident-planning" ||
+    job.status !== "failed" ||
+    job.failure?.cause !== "storage_application" ||
+    job.failure.stage !== "application" ||
+    !record(job.input) ||
+    !record(job.input.catchup) ||
+    !job.hasResult ||
+    job.failedStep !== null ||
+    job.partialResult ||
+    job.replacement ||
+    !job.usageComplete ||
+    job.steps.length !== 1 ||
+    !record(job.result) ||
+    !record(job.result.proposal) ||
+    !record(job.result.proposal.encounter)
+  )
+    return;
+  const step = job.steps[0];
+  if (
+    step.status !== "completed" ||
+    step.timing?.outcome !== "complete" ||
+    !step.responseRef ||
+    step.responseClaim?.instanceId !== job.instanceId ||
+    step.responseClaim.attempt !== job.attempt ||
+    step.responseClaim.id !== step.responseRef.id ||
+    typeof step.response?.content !== "string" ||
+    memoryHash(step.response.content) !== job.result.responseDigest
+  )
+    return;
+  return { instanceId: job.instanceId, attempt: job.attempt, savedReply: step.responseRef.digest };
+}
+
+export function catchupGenerationRetry(job: Job | null): { instanceId: string; attempt: number } | undefined {
+  if (job?.kind !== "resident-planning" || job.status !== "failed") return;
+  const sourceFailure = isResidentSourceFailure(job.failure);
+  if (sourceFailure && isResidentSourceFailure(job.attemptHistory?.at(-1)?.failure)) return;
+  if (rejectedResidentSourceStep(job) !== undefined) return { instanceId: job.instanceId, attempt: job.attempt };
+  if (!sourceFailure && job.failure?.cause !== "output_limit") return;
+  const step = job.failedStep == null ? undefined : job.steps[job.failedStep];
+  if (
+    step?.status === "completed" &&
+    step.timing?.outcome === "complete" &&
+    step.responseRef &&
+    job.usageComplete &&
+    !job.hasResult &&
+    !job.partialResult &&
+    !job.replacement
+  )
+    return { instanceId: job.instanceId, attempt: job.attempt };
+}
+
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  const guardedCatchupRetry =
+    job.kind === "resident-planning" &&
+    job.retrying &&
+    (job.attemptHistory?.at(-1)?.failure?.cause === "output_limit" ||
+      isResidentSourceFailure(job.attemptHistory?.at(-1)?.failure)) &&
+    record(job.input) &&
+    record(job.input.catchup);
   return (
+    job.kind !== "personal-mail" &&
+    job.kind !== "weekly-agenda" &&
+    job.kind !== "starting-ties" &&
+    !(
+      job.kind === "agenda" &&
+      record(job.input) &&
+      (typeof job.input.weekActionId === "string" || record(job.input.weekPlan))
+    ) &&
     job.status === "failed" &&
+    !guardedCatchupRetry &&
+    !isResidentSourceFailure(job.failure) &&
     !job.automaticRetryUsed &&
     !job.connectionPaused &&
     !job.replacement &&

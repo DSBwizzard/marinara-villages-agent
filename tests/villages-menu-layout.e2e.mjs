@@ -1,5 +1,6 @@
 import { mockEngineLookups, fulfill } from "./fixtures/browser-diagnostics.mjs";
 import assert from "node:assert/strict";
+import { PNG } from "pngjs";
 import { join, resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
 import { mapImage } from "./fixtures/villages-scene-browser.fixture.mjs";
@@ -37,11 +38,7 @@ const snapshot = {
   settings: {
     characterSpeechColors: false,
     visitRetention: { mode: "forever", value: 0 },
-    promptKnowledge: "",
-    defaultPromptKnowledge: "",
-    promptBoxMaxLength: 2000,
-    macros: [],
-    backgroundPace: "off",
+    backgroundPace: "balanced",
     backgroundPaces: ["off", "quiet", "balanced", "lively"],
     villageNameMaxLength: 80,
     playerPersonaId: "",
@@ -101,7 +98,6 @@ const pages = [
   ["World Configuration", "village"],
   ["Visual Settings", "visual"],
   ["Advanced", "advanced"],
-  ["Venue Requests", "venueRequests"],
   ["Debug", "progress"],
 ];
 
@@ -119,6 +115,12 @@ await withBrowser(browser, async () => {
     let progressReads = 0;
     let consequence = "gentle";
     let progressFails = false;
+    let connectionSettings = {
+      systemConnectionId: "talk",
+      narrationConnectionId: "missing",
+      imageConnectionId: "__villages_image_disabled__",
+    };
+    const connectionPatches = [];
     let holdWorldSave = false,
       heldWorldSave,
       holdMapSave = false,
@@ -126,6 +128,8 @@ await withBrowser(browser, async () => {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/api/villages**", (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/repair"))
+        return fulfill(route, { json: { identity: "test-village", people: [], sceneOpen: false } });
       if (holdWorldSave && path.endsWith("/settings") && route.request().method() === "PATCH") {
         heldWorldSave = route;
         return;
@@ -143,10 +147,8 @@ await withBrowser(browser, async () => {
             progressFails
               ? { error: "Diagnostics are offline." }
               : {
-                  engineVersion: `synthetic-${progressReads}`,
-                  backlog: [],
+                  backlog: [{ sessionId: "scene", submissionId: `synthetic-${progressReads}`, at: "Now", error: "" }],
                   speechProofs: [],
-                  tasks: [],
                 },
           ),
         });
@@ -155,15 +157,18 @@ await withBrowser(browser, async () => {
         const body = route.request().postDataJSON();
         if (body.narrativeConsequence) consequence = body.narrativeConsequence;
       }
+      if (path.endsWith("/connections") && route.request().method() === "PUT") {
+        const patch = route.request().postDataJSON();
+        connectionPatches.push(patch);
+        connectionSettings = { ...connectionSettings, ...patch };
+      }
       const response = path.endsWith("/connections")
-        ? { systemConnectionId: "talk", narrationConnectionId: "talk", imageConnectionId: "image" }
+        ? connectionSettings
         : path.endsWith("/narration")
           ? {
               tense: "present",
               person: "second",
               rating: "sfw",
-              writingGuidance: "",
-              writingGuidanceMaxLength: 4000,
             }
           : path.endsWith("/catalog")
             ? { characters: [] }
@@ -195,7 +200,12 @@ await withBrowser(browser, async () => {
       fulfill(route, {
         status: 200,
         contentType: "application/json",
-        body: "[]",
+        json: [
+          { id: "talk", name: "Village Planner", provider: "openrouter", model: "fixture/planner" },
+          { id: "story", name: "Story Writer", provider: "anthropic", model: "fixture/story" },
+          { id: "image", name: "Paintbrush", provider: "image_generation" },
+          { id: "voice", name: "Voice Model", provider: "audio" },
+        ],
       }),
     );
     await page.route("http://villages.test/", (route) =>
@@ -208,13 +218,14 @@ await withBrowser(browser, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
 
-    const root = page.locator(`.${tag}-sectioned-menu`);
+    const root = page.locator(`.${tag}-sectioned-menu:visible`);
     await page.getByRole("button", { name: "More" }).click();
     await expect(root).toBeVisible();
-    await expect(root.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
+    if (mobile) await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue("general");
+    else await expect(root.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
     await expect(root.getByRole("button", { name: "Events", exact: true })).toHaveCount(0);
     await expect(root.getByRole("button", { name: "Force Village Update", exact: true })).toHaveCount(0);
-    const nav = page.getByRole("navigation", { name: "More sections" });
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
     const picker = page.getByRole("combobox", { name: "Section" });
     const selectSection = async (key) => {
       if (mobile) await picker.selectOption(key);
@@ -224,6 +235,39 @@ await withBrowser(browser, async () => {
     if (mobile) await expect(picker).toBeVisible();
     else await expect(nav).toBeVisible();
     await expect(main).toBeVisible();
+    const models = main.getByRole("region", { name: "Model Connections" });
+    await expect(models.getByRole("button", { name: /^System .*Village Planner/ })).toBeEnabled();
+    const gm = models.getByRole("button", { name: /^GM / });
+    await expect(gm).toContainText("Missing connection");
+    await gm.click();
+    const gmPicker = page.getByRole("dialog", { name: "GM", exact: true });
+    await expect(gmPicker.getByText("Saved connection is missing")).toBeVisible();
+    await expect(gmPicker.getByRole("button", { name: /Paintbrush|Voice Model/ })).toHaveCount(0);
+    const search = gmPicker.getByRole("searchbox", { name: "Search language models" });
+    await search.fill("FIXTURE/STORY");
+    await expect(gmPicker.getByRole("button", { name: /Village Planner/ })).toHaveCount(0);
+    if (process.env.VILLAGES_MENU_SCREENSHOTS) {
+      await page.screenshot({
+        path: join(process.env.VILLAGES_MENU_SCREENSHOTS, `model-picker-${width}-${height}.png`),
+      });
+    }
+    await gmPicker.getByRole("button", { name: /^Story Writer/ }).click();
+    await expect(gmPicker).toHaveCount(0);
+    await expect(gm).toContainText("Story Writer");
+    await expect(gm).toBeFocused();
+    const imageJob = models.getByRole("button", { name: /^Images / });
+    await expect(imageJob).toContainText("Disabled");
+    await imageJob.click();
+    const imagePicker = page.getByRole("dialog", { name: "Images", exact: true });
+    await expect(imagePicker.getByRole("button", { name: "Disabled", exact: true })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(imagePicker.getByRole("button", { name: "Paintbrush", exact: true })).toBeVisible();
+    await expect(imagePicker.getByRole("button", { name: /^Story Writer/ })).toHaveCount(0);
+    await imagePicker.getByRole("button", { name: "Use Engine default", exact: true }).click();
+    await expect(imageJob).toContainText("Engine default");
+    assert.deepEqual(connectionPatches, [{ narrationConnectionId: "story" }, { imageConnectionId: "" }]);
     if (process.env.VILLAGES_MENU_SCREENSHOTS) {
       await page.screenshot({ path: join(process.env.VILLAGES_MENU_SCREENSHOTS, `menu-index-${width}-${height}.png`) });
     }
@@ -235,6 +279,7 @@ await withBrowser(browser, async () => {
         const pace = main.getByRole("combobox", { name: "Pace", exact: true });
         await expect(pace).toBeVisible();
         assert.deepEqual(await pace.locator("option").allTextContents(), ["Off", "Quiet", "Average", "Busy"]);
+        await expect(pace).toHaveValue("balanced");
         const consequenceControl = main.getByRole("combobox", { name: "Consequence", exact: true });
         assert.deepEqual(await consequenceControl.locator("option").allTextContents(), [
           "Gentle",
@@ -245,6 +290,7 @@ await withBrowser(browser, async () => {
         await consequenceControl.selectOption("moderate");
         await expect(consequenceControl).toHaveValue("moderate");
       }
+      if (key === "advanced") await expect(models).toHaveCount(0);
       if (key === "village") {
         await expect(main.getByRole("textbox", { name: "Additional writing guidance" })).toHaveCount(0);
         await expect(nav.getByRole("button", { name: "DEBUG: Villager reply guidance" })).toHaveCount(0);
@@ -258,10 +304,7 @@ await withBrowser(browser, async () => {
           .click();
         await expect(worldName).toHaveValue("An unsaved world name");
         if (mobile) await expect(picker).toHaveValue("village");
-        await page
-          .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Map", exact: true })
-          .click();
+        await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
         await page
           .getByRole("dialog", { name: "Confirm", exact: true })
           .getByRole("button", { name: "Cancel", exact: true })
@@ -272,11 +315,7 @@ await withBrowser(browser, async () => {
         await expect.poll(() => !!heldWorldSave).toBe(true);
         if (mobile) await expect(picker).toBeDisabled();
         else await expect(nav.getByRole("button", { name: "Visual Settings", exact: true })).toBeDisabled();
-        await expect(
-          page
-            .getByRole("navigation", { name: "Village navigation" })
-            .getByRole("button", { name: "Map", exact: true }),
-        ).toBeDisabled();
+        await expect(page.getByRole("button", { name: /Return to village|← Village/, exact: true })).toBeDisabled();
         await fulfill(heldWorldSave, { json: snapshot });
         holdWorldSave = false;
         await expect(worldName).toBeEnabled();
@@ -294,7 +333,7 @@ await withBrowser(browser, async () => {
         if (mobile) await expect(picker).toHaveValue("village");
         await page
           .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Projects", exact: true })
+          .getByRole("button", { name: "People", exact: true })
           .click();
         await page
           .getByRole("dialog", { name: "Confirm", exact: true })
@@ -307,39 +346,39 @@ await withBrowser(browser, async () => {
         await expect(
           page
             .getByRole("navigation", { name: "Village navigation" })
-            .getByRole("button", { name: "Projects", exact: true }),
+            .getByRole("button", { name: "People", exact: true }),
         ).toBeDisabled();
         await fulfill(heldMapSave, { json: snapshot });
         holdMapSave = false;
         await expect(mapName).toHaveCount(0);
       }
       if (key === "progress") {
-        await expect(main.getByText("Engine version: synthetic-1", { exact: true })).toBeVisible();
+        await expect(main.getByText(/scene\/synthetic-1/)).toBeVisible();
         assert.equal(progressReads, 1, "opening diagnostics starts one read");
         await main.getByRole("button", { name: "Refresh diagnostics", exact: true }).click();
-        await expect(main.getByText("Engine version: synthetic-2", { exact: true })).toBeVisible();
+        await expect(main.getByText(/scene\/synthetic-2/)).toBeVisible();
         assert.equal(progressReads, 2, "refresh starts one independent read");
         progressFails = true;
         await main.getByRole("button", { name: "Refresh diagnostics", exact: true }).click();
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
-        await expect(main.getByText("Engine version: loading", { exact: true })).toBeVisible();
+        await expect(main.getByRole("heading", { name: "Unprocessed saved turns" })).toHaveCount(0);
         assert.equal(progressReads, 3, "failed refresh is not automatically retried");
         progressFails = false;
         await main.getByRole("button", { name: "Refresh diagnostics", exact: true }).click();
-        await expect(main.getByText("Engine version: synthetic-4", { exact: true })).toBeVisible();
+        await expect(main.getByText(/scene\/synthetic-4/)).toBeVisible();
         assert.equal(progressReads, 4, "explicit refresh recovers with one read");
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
         progressFails = true;
         await page
           .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Projects" })
+          .getByRole("button", { name: "People" })
           .click();
         await page
-          .getByRole("main", { name: "Projects" })
-          .getByRole("button", { name: /^Close/ })
+          .getByRole("navigation", { name: mobile ? "Village exploration" : "Village navigation" })
+          .getByRole("button", { name: mobile ? "More" : "Settings", exact: true })
           .click();
         await selectSection("progress");
-        await expect(main.getByText("Engine version: loading", { exact: true })).toBeVisible();
+        await expect(main.getByRole("heading", { name: "Unprocessed saved turns" })).toHaveCount(0);
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
         assert.equal(progressReads, 5, "navigation retains its single-read error policy");
       }
@@ -351,36 +390,79 @@ await withBrowser(browser, async () => {
       assert.ok((await main.innerText()).trim().length > 10, `${key} has visible content`);
       if (mobile) await expect(picker).toHaveValue(key);
       else await expect(nav.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
-      const { contrast, area } = await main.evaluate((element) => {
+      const { ink, area } = await main.evaluate((element) => {
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
-        const surface = getComputedStyle(element.closest(".marinara-capability-villages-sectioned-menu"));
-        const luminance = (value) =>
-          value
+        return {
+          ink: style.color
             .match(/[\d.]+/g)
             .slice(0, 3)
-            .map(Number)
-            .map((channel) => {
-              const v = channel / 255;
-              return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-            })
-            .reduce((total, channel, i) => total + channel * [0.2126, 0.7152, 0.0722][i], 0);
-        const a = luminance(style.color),
-          b = luminance(surface.backgroundColor);
-        return {
-          contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+            .map(Number),
           area: rect.width * rect.height,
         };
       });
+      // Long phone pages extend beyond the clipped reading area; sample only its visible background.
+      const readingArea = await main.evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        const stage = node.closest(".marinara-capability-villages-desk-stage").getBoundingClientRect();
+        const x = Math.max(0, bounds.left, stage.left);
+        const y = Math.max(0, bounds.top, stage.top);
+        return {
+          x,
+          y,
+          width: Math.min(innerWidth, bounds.right, stage.right) - x,
+          height: Math.min(innerHeight, bounds.bottom, stage.bottom) - y,
+        };
+      });
+      const opacity = await main.evaluate((node) => {
+        const previous = node.style.opacity;
+        node.style.opacity = "0";
+        return previous;
+      });
+      let paper;
+      try {
+        paper = PNG.sync.read(await page.screenshot({ clip: readingArea, animations: "disabled" }));
+      } finally {
+        await main.evaluate((node, value) => {
+          node.style.opacity = value;
+        }, opacity);
+      }
+      const luminance = (rgb) =>
+        rgb
+          .map((channel) => {
+            const value = channel / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          })
+          .reduce((total, channel, i) => total + channel * [0.2126, 0.7152, 0.0722][i], 0);
+      const pixel = (Math.floor(paper.height / 2) * paper.width + Math.floor(paper.width / 2)) * 4;
+      const a = luminance(ink),
+        b = luminance([...paper.data.slice(pixel, pixel + 3)]);
+      const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
       assert.ok(contrast >= 4.5, `${key} has readable menu text`);
       assert.ok(area > 1000, `${key} occupies a visible area`);
     }
     await selectSection("general");
-    await expect(root.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
-    await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "Map" }).click();
+    if (mobile) await expect(picker).toHaveValue("general");
+    else await expect(root.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
+    if (mobile) await picker.selectOption("repair");
+    else await nav.getByRole("button", { name: "REPAIR", exact: true }).click();
+    const repair = page.locator(".villages-repair:visible");
+    const heading = repair.getByRole("heading", { name: "People", exact: true });
+    await expect(heading).toHaveCSS("color", "rgb(236, 234, 227)");
+    await expect(page.getByRole("navigation", { name: "Village navigation" })).toBeHidden();
+    assert.deepEqual(
+      await repair.boundingBox(),
+      await page.locator(tag).boundingBox(),
+      "REPAIR fills the Villages tab",
+    );
+    if (process.env.VILLAGES_MENU_SCREENSHOTS) {
+      await page.screenshot({ path: join(process.env.VILLAGES_MENU_SCREENSHOTS, `repair-${width}-${height}.png`) });
+    }
+    await repair.getByRole("button", { name: "← Return to village", exact: true }).click();
     await expect(page.getByRole("button", { name: /^Notices \(/ })).toHaveCount(0);
     await page.getByRole("button", { name: "More", exact: true }).click();
-    await expect(root.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
+    if (mobile) await expect(picker).toHaveValue("general");
+    else await expect(root.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
     assert.deepEqual(errors, [], `no browser errors at ${width}×${height}`);
     await page.close();
   }

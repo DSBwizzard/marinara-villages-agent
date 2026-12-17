@@ -1,18 +1,28 @@
 import {
   currentStaging,
-  readStagingCues,
   stagingTranscriptEvents,
-  type StagingCue,
   type StagingLine,
   type StagingState,
 } from "../../../shared/helpers/scene-staging.js";
-import type { VenueScene } from "../models/scene-model.js";
+import {
+  groupNumberedSpritePairs,
+  matchingSpriteLabels,
+  spriteLook,
+  spriteMood,
+} from "../../../shared/helpers/sprite-variants.js";
+import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
 import type { VillageResidentSprite } from "../models/world.js";
+import { memoryHash } from "./memory-integrity.js";
+import { findCardCharacter } from "./visitors.js";
+
+export const SCENE_EXPRESSION_REJECTION =
+  "Villages couldn’t find the requested expression in the captured sprite catalog.";
 
 type SpriteEntry = VillageResidentSprite["expressions"][number];
 type SpriteCatalog = {
   defaultExpressionId?: string;
+  named?: true;
   expressions: Pick<SpriteEntry, "expressionId" | "name" | "spriteName" | "view">[];
 };
 export type SpriteSelectionContext = {
@@ -20,87 +30,110 @@ export type SpriteSelectionContext = {
   variants: boolean;
   sprites: Record<string, SpriteCatalog>;
 };
-export type SceneSpritePresentation = { segment: number; staging: StagingCue[] }[];
-
-/** Freeze selection inputs with the existing System request, without artwork or descriptive notes. */
+/** Freeze selection inputs with the Narration request, without artwork or descriptive notes. */
 export function sceneSpriteSelection(scene: VenueScene, village: VillageState): SpriteSelectionContext {
   const ids = scene.activeIds;
+  const sprites = Object.fromEntries(
+    ids.flatMap((id) => {
+      const sprite = findCardCharacter(village, id)?.sprite;
+      if (!sprite) return [];
+      const { defaultExpressionId, expressions, named } = sprite;
+      return [
+        [
+          id,
+          {
+            defaultExpressionId,
+            ...(named ? { named } : {}),
+            expressions: expressions.map(({ expressionId, name, spriteName, view }) => ({
+              expressionId,
+              name,
+              spriteName,
+              view,
+            })),
+          },
+        ] as const,
+      ];
+    }),
+  );
   return {
-    state: currentStaging(
-      ids,
-      stagingTranscriptEvents(
-        (scene.lines ?? []).filter((line) => !scene.zoneId || !line.zoneId || line.zoneId === scene.zoneId),
-        scene.submissions ?? [],
-      ),
-    ),
+    state: Object.keys(sprites).length
+      ? currentStaging(ids, [
+          ...stagingTranscriptEvents(
+            (scene.lines ?? []).filter(
+              (line) =>
+                !line.contactHidden &&
+                !line.contactReport &&
+                (!scene.zoneId || !line.zoneId || line.zoneId === scene.zoneId),
+            ),
+            scene.submissions ?? [],
+          ),
+          { afterIds: ids },
+        ])
+      : {},
     variants: village.spriteVariantsEnabled !== false,
-    sprites: Object.fromEntries(
-      ids.flatMap((id) => {
-        const sprite = village.villagers.find((person) => person.characterId === id)?.sprite;
-        return sprite
-          ? [
-              [
-                id,
-                {
-                  defaultExpressionId: sprite.defaultExpressionId,
-                  expressions: sprite.expressions.map(({ expressionId, name, spriteName, view }) => ({
-                    expressionId,
-                    name,
-                    spriteName,
-                    view,
-                  })),
-                },
-              ],
-            ]
-          : [];
-      }),
-    ),
+    sprites,
   };
 }
 
-/** Presentation is optional; malformed cues never invalidate purchased Scene prose. */
-export function readSceneSpritePresentation(
-  value: unknown,
-  context: SpriteSelectionContext,
-  segments: number,
-): SceneSpritePresentation {
-  if (!Array.isArray(value)) return [];
-  const rows = new Map<number, StagingCue[]>();
-  for (const row of value.slice(0, 24)) {
-    if (!row || !Number.isSafeInteger(row.segment) || row.segment < 0 || row.segment >= segments) continue;
-    const cues = readStagingCues(row.staging, Object.keys(context.state), (id, requested) =>
-      validateSpriteExpression(context.sprites[id], requested, context.variants),
-    ).flatMap(({ position: _position, ...cue }) => (cue.expression || cue.look ? [cue] : []));
-    rows.set(row.segment, readStagingCues([...(rows.get(row.segment) ?? []), ...cues], Object.keys(context.state)));
-  }
-  const ordered = [...rows].sort(([a], [b]) => a - b).map(([segment, staging]) => ({ segment, staging }));
+/** Only visible cues can change playback. The admitted Episode gives each choice a stable roll. */
+export function settleSceneSpriteCues(
+  lines: VenueReplyLine[],
+  context: SpriteSelectionContext | undefined,
+  episodeId: string,
+) {
+  const visible = lines.map((line) => {
+    if (line.contactHidden || line.contactReport) {
+      line.staging = [];
+      return { speakerId: "", physicalIdsAfter: line.physicalIdsAfter };
+    }
+    line.staging = (line.staging ?? []).flatMap(({ position: _position, ...cue }) =>
+      cue.expression || cue.look ? [cue] : [],
+    );
+    return line;
+  });
+  const expressions = visible
+    .flatMap((line) => ("staging" in line ? (line.staging ?? []) : []))
+    .filter((cue) => cue.expression);
   resolveSceneSpriteExpressions(
-    ordered.map((row) => ({ speakerId: "", staging: row.staging })),
-    structuredClone(context.state),
-    (id) => context.sprites[id],
-    context.variants,
-    Math.random,
+    visible,
+    structuredClone(context?.state ?? {}),
+    (id) => (context && Object.hasOwn(context.sprites, id) ? context.sprites[id] : undefined),
+    context?.variants === true,
+    (index, id, expression) =>
+      Number.parseInt(memoryHash([episodeId, index, id, expression]).slice(0, 8), 16) / 0x1_0000_0000,
   );
-  return ordered.filter((row) => row.staging.length);
+  return expressions.some((cue) => !cue.expression);
 }
 
-/** Engine convention: two or more suffixed names share the prefix before the first underscore.
- * Names have already had the structural full_ prefix and file extension removed by the media owner.
- * Mirrors Engine sprite.service / expression-agent-utils; no private Engine imports. */
 function expressionChoices(sprite: SpriteCatalog | null | undefined, variants: boolean) {
-  const entries = [...new Map((sprite?.expressions ?? []).map((entry) => [entry.expressionId, entry])).values()];
+  const byExpression = new Map<string, SpriteCatalog["expressions"][number]>();
+  for (const entry of sprite?.expressions ?? [])
+    if (entry.view === "front" || !byExpression.has(entry.expressionId)) byExpression.set(entry.expressionId, entry);
+  const entries = [...byExpression.values()];
+  if (!variants) return entries.map((entry) => ({ id: entry.expressionId, name: entry.name, members: [entry] }));
+  const numbered = new Map(
+    groupNumberedSpritePairs(entries).flatMap(({ name, members }) => {
+      if (members.length < 2) return [];
+      const group = { id: "g-" + members[0]!.expressionId, name, members };
+      return members.map((entry) => [entry.expressionId, group] as const);
+    }),
+  );
+  // Existing filename groups also support descriptive suffixes.
+  const remaining = entries.filter((entry) => !numbered.has(entry.expressionId));
   const name = (entry: SpriteCatalog["expressions"][number]) => (entry.spriteName ?? entry.name).trim().toLowerCase();
   const prefixes = new Map<string, number>();
-  for (const entry of entries) {
+  for (const entry of remaining) {
     const key = name(entry).split("_")[0];
-    if (variants && name(entry).indexOf("_") > 0) prefixes.set(key, (prefixes.get(key) ?? 0) + 1);
+    if (name(entry).indexOf("_") > 0) prefixes.set(key, (prefixes.get(key) ?? 0) + 1);
   }
   const emitted = new Set<string>();
   return entries.flatMap((entry) => {
+    const group = numbered.get(entry.expressionId);
+    if (group) return group.members[0] === entry ? [group] : [];
     const key = name(entry).split("_")[0];
     const grouped = (prefixes.get(key) ?? 0) > 1;
     const members = grouped
-      ? entries.filter((item) => name(item) === key || name(item).startsWith(key + "_"))
+      ? remaining.filter((item) => name(item) === key || name(item).startsWith(key + "_"))
       : [entry];
     const id = grouped ? "g-" + members[0].expressionId : entry.expressionId;
     if (emitted.has(id)) return [];
@@ -110,6 +143,18 @@ function expressionChoices(sprite: SpriteCatalog | null | undefined, variants: b
 }
 
 export function describeSpriteExpressions(sprite: SpriteCatalog | null | undefined, variants = false): string {
+  if (sprite?.named) {
+    const names = new Map<string, { isDefault: boolean }>();
+    for (const entry of sprite.expressions) {
+      for (const name of new Set([spriteMood(entry.name), spriteLook(entry.name)])) {
+        if (!name) continue;
+        const choice = names.get(name) ?? { isDefault: false };
+        choice.isDefault ||= sprite.defaultExpressionId === entry.expressionId;
+        names.set(name, choice);
+      }
+    }
+    return [...names].map(([name, { isDefault }]) => JSON.stringify({ id: name, name, isDefault })).join("; ");
+  }
   const seen = new Set<string>();
   const defaultEntry = sprite?.expressions[0];
   const defaultId = sprite?.defaultExpressionId ?? defaultEntry?.expressionId;
@@ -121,13 +166,6 @@ export function describeSpriteExpressions(sprite: SpriteCatalog | null | undefin
         JSON.stringify({
           id,
           name,
-          views: [
-            ...new Set(
-              (sprite?.expressions ?? [])
-                .filter((item) => members.some((member) => member.expressionId === item.expressionId))
-                .map((item) => item.view),
-            ),
-          ],
           isDefault: members.some((member) => member.expressionId === defaultId),
         }),
       ];
@@ -135,23 +173,29 @@ export function describeSpriteExpressions(sprite: SpriteCatalog | null | undefin
     .join("; ");
 }
 
+function pickSprite(pool: readonly SpriteCatalog["expressions"][number][], random: number) {
+  return pool[Math.min(pool.length - 1, Math.max(0, Math.floor(random * pool.length)))]?.expressionId ?? "";
+}
+
 /** Resolve a model-visible group once to a concrete saved ID. Existing concrete IDs never reroll. */
 export function resolveSpriteExpression(
   sprite: SpriteCatalog | null | undefined,
   requested: string,
   variants: boolean,
-  view: "front" | "side" | undefined,
   random: number,
 ): string {
   const exact = validateSpriteExpression(sprite, requested);
   if (exact) return exact;
+  if (sprite?.named) {
+    const pool = matchingSpriteLabels(
+      [...new Map(sprite.expressions.map((entry) => [entry.expressionId, entry])).values()],
+      requested,
+    );
+    return pickSprite(pool, variants ? random : 0);
+  }
   const choice = expressionChoices(sprite, variants).find((entry) => entry.id === requested);
   if (!choice) return "";
-  const matching = choice.members.filter((member) =>
-    sprite?.expressions.some((entry) => entry.expressionId === member.expressionId && entry.view === view),
-  );
-  const pool = matching.length ? matching : choice.members;
-  return pool[Math.min(pool.length - 1, Math.max(0, Math.floor(random * pool.length)))]?.expressionId ?? "";
+  return pickSprite(choice.members, random);
 }
 
 /** Replies may select only this resident's assigned expression IDs. */
@@ -168,49 +212,30 @@ export function validateSpriteExpression(
 
 /** Resolve new cues in playback order; the caller persists only concrete expression IDs. */
 export function resolveSceneSpriteExpressions(
-  lines: StagingLine[],
-  currentStage: StagingState,
+  lines: (StagingLine & { physicalIdsAfter?: readonly string[] })[],
+  _currentStage: StagingState,
   spriteFor: (characterId: string) => SpriteCatalog | null | undefined,
   variants: boolean,
-  random: () => number,
+  random: (index: number, characterId: string, expression: string) => number,
 ) {
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const cues = line.staging ?? [];
-    for (const cue of cues)
-      if (cue.look && currentStage[cue.characterId]) currentStage[cue.characterId].look = cue.look;
-    if (
-      line.gazeAt &&
-      currentStage[line.speakerId] &&
-      !cues.some((cue) => cue.characterId === line.speakerId && cue.look)
-    ) {
-      currentStage[line.speakerId].look =
-        line.gazeAt === "player" ? { target: "player" } : { target: "villager", characterId: line.gazeAt };
-    }
     const choices = new Map<string, string>();
     const resolveExpression = (characterId: string, requested: string) => {
       const key = characterId + ":" + requested;
       if (!choices.has(key))
         choices.set(
           key,
-          resolveSpriteExpression(
-            spriteFor(characterId),
-            requested,
-            variants,
-            (currentStage[characterId]?.look.target ?? "player") === "player" ? "front" : "side",
-            random(),
-          ),
+          resolveSpriteExpression(spriteFor(characterId), requested, variants, random(index, characterId, requested)),
         );
       return choices.get(key)!;
     };
     for (const cue of cues) {
       if (!cue.expression) continue;
+      delete cue.sideExpression;
       const expression = resolveExpression(cue.characterId, cue.expression);
       if (expression) cue.expression = expression;
       else delete cue.expression;
     }
-    if (!line.expression) continue;
-    const expression = resolveExpression(line.speakerId, line.expression);
-    if (expression) line.expression = expression;
-    else delete line.expression;
   }
 }

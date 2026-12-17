@@ -21,17 +21,18 @@ status:'active',startedAt:'2026-10-07T00:00:00Z',lastActivityAt:'2026-10-07T00:0
 function Harness(){
  const [room,setRoom]=useSceneRecord();
  const [draft,setDraft]=useState('A draft'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ended,setEnded]=useState(false);
- const [screen,setScreen]=useState('room'),[mode,setMode]=useState('chat'),[target,setTarget]=useState(''),[snapshot,setSnapshot]=useState(window.snapshot);
- const inFlight=useRef(false),submission=useRef(null),completion=useRef(null),events=useRef(new Set());
- const {sendRoom:send}=useSendRoom({room,roomBusy:busy,roomDraft:draft,roomEnded:ended,roomMode:mode,roomTargetId:target,roomContactBoundary:'',roomContactKind:'knock',
+ const [screen,setScreen]=useState('room'),[snapshot,setSnapshot]=useState(window.snapshot);
+ const [contactRecovery,setContactRecovery]=useState(null);
+ const inFlight=useRef(false),submission=useRef(null),completion=useRef(null),events=useRef(new Set()),editVersion=useRef(0),draftParts=useRef(null);
+ const {sendRoom:send,replyPending}=useSendRoom({room,roomBusy:busy,roomDraft:draft,roomDraftParts:draftParts,roomEnded:ended,contactRecovery,setContactRecovery,composerEditVersionRef:editVersion,
  snapshot,roomCompletionRef:completion,roomSendInFlightRef:inFlight,roomSubmissionIdRef:submission,seenRoomEventIdsRef:events,
- loadSnapshot:async()=>{window.loads++},receiveRoomRecordEvents:noop,setLastSceneEnding:noop,setRoom,setRoomBusy:setBusy,setRoomContactKind:noop,
- setRoomDraft:setDraft,setRoomEnded:setEnded,setRoomError:setError,setRoomGreetingNotice:noop,setRoomMode:setMode,setRoomNotices:noop,
- setRoomOpen:noop,setRoomRuling:noop,setRoomTargetId:setTarget,setScreen});
+ loadSnapshot:async()=>{window.loads++},receiveRoomRecordEvents:noop,setLastSceneEnding:noop,setRoom,setRoomBusy:setBusy,
+ setRoomDraft:setDraft,setRoomEnded:setEnded,setRoomError:setError,setRoomGreetingNotice:noop,setRoomNotices:noop,
+ setRoomOpen:noop,setScreen});
  useEffect(()=>setRoom(scene('A')),[]);
- window.h={send:()=>{const promise=send();(window.promises??=[]).push(promise);return promise},setRoom,setDraft,setBusy,setSnapshot,scene,inFlight,submission,completion,
- select:(id='B',newOwner=false)=>{setRoom(scene(id));setDraft(id+' draft');if(newOwner){setBusy(true);inFlight.current=true;submission.current=id+' submission';completion.current={roomId:id,submissionId:id+' submission'}}},setMode};
- return <pre id='state'>{JSON.stringify({id:room?.id,revision:room?.sceneRevision,draft,busy,error,screen,mode,target,founded:snapshot?.isFounded,ended})}</pre>;
+ window.h={send:()=>{const promise=send();(window.promises??=[]).push(promise);return promise},setRoom,setDraft:value=>{editVersion.current++;submission.current=null;setDraft(value)},setBusy,setSnapshot,scene,inFlight,submission,completion,
+ select:(id='B',newOwner=false)=>{setRoom(scene(id));setDraft(id+' draft');if(newOwner){setBusy(true);inFlight.current=true;submission.current=id+' submission';completion.current={roomId:id,submissionId:id+' submission'}}}};
+ return <pre id='state'>{JSON.stringify({id:room?.id,revision:room?.sceneRevision,operation:room?.operation,draft,busy,error,screen,founded:snapshot?.isFounded,ended,replyPending})}</pre>;
 }
 const root=createRoot(document.getElementById('root'));window.loads=0;window.unmount=()=>root.render(null);root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
 `,
@@ -184,7 +185,7 @@ async function mount({
     return index;
   };
   const settle = (index) => page.evaluate((index) => window.promises[index], index);
-  const release = async (id = "A", status = 200) => {
+  const release = async (id = "A", status = 200, operation) => {
     const at = held.findIndex((item) => item.id === id);
     assert(at >= 0);
     const item = held.splice(at, 1)[0],
@@ -199,7 +200,7 @@ async function mount({
             ? { session: archive ? null : saved }
             : item.kind === "archive"
               ? { visit: missingClosed ? { ...saved, status: "closed" } : saved }
-              : {};
+              : { operation };
     await fulfill(item.route, { status, contentType: "application/json", body: encode(body) });
   };
   return {
@@ -221,6 +222,27 @@ await withBrowser(browser, async () => {
   // Hook state is viewport-independent; packaged layout suites retain desktop/phone coverage.
   for (const width of [1366])
     for (const strict of [false, true]) {
+      const exact = await mount({ width, strict, hold: "none" });
+      try {
+        const draft = "  *A private thought.* I ask, ‘Why?’\n  🪑  ";
+        await exact.page.evaluate((value) => window.h.setDraft(value), draft);
+        await expect.poll(async () => (await exact.state()).draft).toBe(draft);
+        await exact.settle(await exact.send());
+        assert.equal(
+          exact.requests.find((row) => row.path.endsWith("/turn")).body.message,
+          draft,
+          "the mounted composer sends the exact original submission",
+        );
+        assert.equal((await exact.state()).draft, "");
+        const count = exact.requests.length;
+        await exact.page.evaluate(() => window.h.setDraft(" \n\t "));
+        await expect.poll(async () => (await exact.state()).draft).toBe(" \n\t ");
+        await exact.settle(await exact.send());
+        assert.equal(exact.requests.length, count, "a blank draft cannot start preflight or a provider request");
+        assert.deepEqual(exact.errors, []);
+      } finally {
+        await exact.page.close();
+      }
       for (const stage of ["operation", "turn", "recovery-operation", "active", "archive"]) {
         const f = await mount({
           width,
@@ -278,6 +300,41 @@ await withBrowser(browser, async () => {
           assert.deepEqual(f.errors, []);
         } finally {
           await f.page.close();
+        }
+      }
+      for (const revision of [0, 17]) {
+        const refreshed = await mount({ width, strict, hold: "operation" });
+        try {
+          const pending = await refreshed.send();
+          await expect.poll(() => refreshed.held.length).toBe(1);
+          await refreshed.page.evaluate(
+            (revision) =>
+              window.h.setRoom({
+                ...window.h.scene("A"),
+                sceneRevision: revision,
+                operation: { id: "newer", kind: "turn", attemptId: "newer-attempt", status: "complete" },
+              }),
+            revision,
+          );
+          await expect(refreshed.page.locator("#state")).toContainText('"id":"newer"');
+          await refreshed.release("A", 200, {
+            id: "older",
+            kind: "turn",
+            attemptId: "older-attempt",
+            status: "running",
+            input: { message: "Other tab message", mode: "chat", targetId: "" },
+          });
+          await refreshed.settle(pending);
+          const state = await refreshed.state();
+          assert.equal(state.revision, revision);
+          assert.equal(state.operation.id, "newer", "a delayed preflight cannot replace refreshed authority");
+          assert.equal(state.operation.status, "complete");
+          assert.equal(state.draft, "A draft");
+          assert.equal(state.busy, false);
+          assert.equal(refreshed.requests.filter((row) => row.path.endsWith("/turn")).length, 0);
+          assert.deepEqual(refreshed.errors, []);
+        } finally {
+          await refreshed.page.close();
         }
       }
       const callback = await mount({ width, strict, hold: "unused" });
@@ -356,9 +413,11 @@ await withBrowser(browser, async () => {
       try {
         const pending = await closedRecovery.send();
         await expect.poll(() => closedRecovery.held.length).toBe(1);
-        assert.equal((await closedRecovery.state()).busy, true);
-        await closedRecovery.release();
         await closedRecovery.settle(pending);
+        assert.equal((await closedRecovery.state()).replyPending, true);
+        assert.equal((await closedRecovery.refs()).completion.roomId, "A");
+        await closedRecovery.release();
+        await expect.poll(async () => (await closedRecovery.state()).ended).toBe(true);
         assert.equal((await closedRecovery.state()).id, "A");
         assert.equal(
           (await closedRecovery.state()).ended,
@@ -392,10 +451,15 @@ await withBrowser(browser, async () => {
         try {
           const pending = await learned.send();
           await learned.settle(pending);
+          await expect.poll(async () => (await learned.state()).revision).toBe(10);
+          const activeReads = () => learned.requests.filter((row) => row.path.endsWith("/active")).length;
+          const previousReads = activeReads();
+          await learned.page.evaluate(() => window.dispatchEvent(new Event("online")));
+          await expect.poll(activeReads).toBeGreaterThan(previousReads);
           assert.equal((await learned.state()).revision, 10, "recovery retains its highest observed Scene revision");
           assert.equal((await learned.state()).busy, false);
           assert.equal((await learned.refs()).flight, false);
-          assert.equal((await learned.state()).draft, learnedRecovery === "recovered-older" ? "" : "A draft");
+          assert.equal((await learned.state()).draft, "A draft", "an unconfirmed outcome restores the sent text");
           assert.equal(learned.requests.filter((row) => row.path.endsWith("/turn")).length, 1);
           assert.deepEqual(learned.errors, []);
         } finally {

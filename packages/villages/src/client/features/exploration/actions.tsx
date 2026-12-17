@@ -1,9 +1,9 @@
-import type { VenueClass, VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
+import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { readFileAsDataUrl } from "../../shared/presentation.js";
 
 import type { ExplorationSheet, ExplorationTab } from "./villages-exploration.js";
-import { type SetStateAction, useCallback } from "react";
+import { type SetStateAction, useCallback, useRef } from "react";
 
 export function useCloseExploration(ports: {
   element: HTMLElement;
@@ -28,42 +28,27 @@ export function useCloseExploration(ports: {
 }
 
 export function useOpenPlace(ports: {
+  venueId?: string | null;
+  worldScope?: string;
   screen?: string;
   setVenueReturnTo?: React.Dispatch<SetStateAction<"home" | "menu" | "room" | "person">>;
-  setVenueSection?: React.Dispatch<SetStateAction<"about" | "zones" | "manage">>;
+  setVenueSection?: React.Dispatch<SetStateAction<"about" | "zones" | "arrangements">>;
   setVenueEditError?: (error: string) => void;
   setVenueEditNotice?: (notice: string) => void;
   setExploreSheet: React.Dispatch<SetStateAction<ExplorationSheet>>;
   setOpenPlaceId: React.Dispatch<SetStateAction<string>>;
-  setScreen: React.Dispatch<
-    SetStateAction<"menu" | "venue" | "home" | "setup" | "resume" | "preparing" | "room" | "person">
-  >;
+  setScreen: React.Dispatch<SetStateAction<"menu" | "venue" | "home" | "setup" | "preparing" | "room" | "person">>;
   setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>>;
   setVenueId: React.Dispatch<SetStateAction<string>>;
   setVenuePage: React.Dispatch<SetStateAction<"view" | "edit" | "proposal">>;
-  setVenueProposalDraft: React.Dispatch<
-    SetStateAction<{
-      classes: VenueClass[];
-      capacity: number;
-
-      title: string;
-      description: string;
-    }>
-  >;
   setVenueZoneKey: React.Dispatch<SetStateAction<string>>;
 }) {
   const { screen, setVenueReturnTo, setVenueSection, setVenueEditError, setVenueEditNotice } = ports;
+  const { venueId, worldScope } = ports;
+  const lastScope = useRef(worldScope);
 
-  const {
-    setExploreSheet,
-    setOpenPlaceId,
-    setScreen,
-    setVenueEditDraft,
-    setVenueId,
-    setVenuePage,
-    setVenueProposalDraft,
-    setVenueZoneKey,
-  } = ports;
+  const { setExploreSheet, setOpenPlaceId, setScreen, setVenueEditDraft, setVenueId, setVenuePage, setVenueZoneKey } =
+    ports;
   return useCallback(
     (place: VillageVenue) => {
       if (screen === "menu" || screen === "room" || screen === "person" || screen === "home")
@@ -72,16 +57,20 @@ export function useOpenPlace(ports: {
       setOpenPlaceId(null);
       setVenueId(place.id);
       setVenuePage("view");
-      setVenueSection?.("about");
-      setVenueZoneKey("exterior");
+      if (venueId !== place.id || lastScope.current !== worldScope) {
+        setVenueSection?.("about");
+        setVenueZoneKey("exterior");
+      }
+      lastScope.current = worldScope;
       setVenueEditDraft((current) => (current?.id === place.id ? current : null));
       setVenueEditError?.("");
       setVenueEditNotice?.("");
-      setVenueProposalDraft(null);
       setScreen("venue");
     },
     [
       screen,
+      venueId,
+      worldScope,
       setExploreSheet,
       setOpenPlaceId,
       setScreen,
@@ -90,7 +79,6 @@ export function useOpenPlace(ports: {
       setVenueEditNotice,
       setVenueId,
       setVenuePage,
-      setVenueProposalDraft,
       setVenueReturnTo,
       setVenueSection,
       setVenueZoneKey,
@@ -107,7 +95,7 @@ export function useDrawPlaceImage(ports: {
 }) {
   const { placeBusyId, setPlaceBusyId, setPlaceProblem, setSettingsError, setSnapshot } = ports;
   return useCallback(
-    async (venueId: string, spaceClass?: VenueClass, privateOwnerId = "", zoneId?: string) => {
+    async (venueId: string, zoneId: string) => {
       if (placeBusyId) return;
       setPlaceBusyId(venueId);
       setPlaceProblem(null);
@@ -116,7 +104,7 @@ export function useDrawPlaceImage(ports: {
         setSnapshot(
           await request<VillageSnapshot>("/locations/venue/image", {
             method: "POST",
-            body: JSON.stringify({ venueId, spaceClass, privateOwnerId, zoneId }),
+            body: JSON.stringify({ venueId, zoneId }),
           }),
         );
       } catch (cause) {
@@ -139,7 +127,7 @@ export function useKeepPlaceImage(ports: {
 }) {
   const { placeBusyId, setPlaceBusyId, setPlaceProblem, setSettingsError, setSnapshot, snapshot } = ports;
   return useCallback(
-    async (venueId: string, file: File | undefined, spaceClass?: VenueClass, privateOwnerId = "", zoneId?: string) => {
+    async (venueId: string, zoneId: string, file: File | undefined) => {
       if (!file || !snapshot || placeBusyId) return;
       setPlaceBusyId(venueId);
       setPlaceProblem(null);
@@ -159,7 +147,7 @@ export function useKeepPlaceImage(ports: {
         setSnapshot(
           await request<VillageSnapshot>("/locations/venue/image", {
             method: "PUT",
-            body: JSON.stringify({ venueId, image, spaceClass, privateOwnerId, zoneId }),
+            body: JSON.stringify({ venueId, zoneId, image }),
           }),
         );
       } catch (cause) {
@@ -181,7 +169,7 @@ export function useDropPlaceImage(ports: {
 }) {
   const { placeBusyId, setPlaceBusyId, setPlaceProblem, setSettingsError, setSnapshot } = ports;
   return useCallback(
-    async (venueId: string, spaceClass?: VenueClass, privateOwnerId = "", zoneId?: string) => {
+    async (venueId: string, zoneId: string) => {
       if (placeBusyId) return;
       setPlaceBusyId(venueId);
       setPlaceProblem(null);
@@ -190,7 +178,7 @@ export function useDropPlaceImage(ports: {
         setSnapshot(
           await request<VillageSnapshot>("/locations/venue/image", {
             method: "DELETE",
-            body: JSON.stringify({ venueId, spaceClass, privateOwnerId, zoneId }),
+            body: JSON.stringify({ venueId, zoneId }),
           }),
         );
       } catch (cause) {

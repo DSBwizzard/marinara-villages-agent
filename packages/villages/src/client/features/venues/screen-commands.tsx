@@ -3,13 +3,8 @@ import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/vi
 import type { AccessCommand } from "../../../shared/helpers/venue-access.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
-import { createVillagesClientId } from "../../shared/request-id.js";
 import { useVenueLayoutDraft } from "./layout-draft.js";
 import type { VenuesState } from "./useVenuesState.js";
-
-function proposalDraftKey(draft: NonNullable<VenuesState["venueProposalDraft"]>) {
-  return JSON.stringify([draft.classes, draft.capacity, draft.title, draft.description]);
-}
 
 /** Always mounted by the shell; the Venue screen supplies explicit current inputs. */
 export function useVenueScreenCommands(ports: {
@@ -25,7 +20,6 @@ export function useVenueScreenCommands(ports: {
   setVenueEditError: VenuesState["setVenueEditError"];
   setVenueEditNotice: VenuesState["setVenueEditNotice"];
   setVenueEditDraft: VenuesState["setVenueEditDraft"];
-  setVenueProposalDraft: VenuesState["setVenueProposalDraft"];
   setPlaceProblem: VenuesState["setPlaceProblem"];
 }) {
   const {
@@ -36,7 +30,6 @@ export function useVenueScreenCommands(ports: {
     setVenueEditError,
     setVenueEditNotice,
     setVenueEditDraft,
-    setVenueProposalDraft,
     setPlaceProblem,
   } = ports;
   const unfounded = ports.snapshot?.isFounded === false;
@@ -50,14 +43,17 @@ export function useVenueScreenCommands(ports: {
     selectedVenue?.zones?.find((entry) => entry.id === ports.venueZoneKey)?.id ??
     selectedVenue?.zones?.[0]?.id ??
     ports.venueZoneKey;
-  const venueSelection = useMemo(() => ({ activeVenueId, page: ports.venuePage }), [activeVenueId, ports.venuePage]);
+  const worldScope = ports.snapshot?.worldScope;
+  const venueSelection = useMemo(
+    () => ({ activeVenueId, page: ports.venuePage, worldScope }),
+    [activeVenueId, ports.venuePage, worldScope],
+  );
   const zoneSelection = useMemo(() => ({ venueSelection, key: selectedZoneId }), [venueSelection, selectedZoneId]);
   // Access already remounts its panel when the authoritative access revision changes.
   const accessRevision = selectedVenue?.accessView?.revision;
   const accessSelection = useMemo(() => ({ zoneSelection, accessRevision }), [zoneSelection, accessRevision]);
   const global = useVillageMutationLifetime(ports.snapshot?.isFounded, setBusy, venueSelection);
   const editor = useVillageMutationLifetime(ports.snapshot?.isFounded, setVenueEditBusy, venueSelection);
-  const player = useVillageMutationLifetime(ports.snapshot?.isFounded, undefined, venueSelection);
   const access = useVillageMutationLifetime(ports.snapshot?.isFounded, undefined, accessSelection);
   const zone = useVillageMutationLifetime(ports.snapshot?.isFounded, undefined, zoneSelection);
   const isCurrentVenue = (id: string) => !!activeVenueId && activeVenueId === id;
@@ -87,27 +83,28 @@ export function useVenueScreenCommands(ports: {
       if (global.finish(claim)) setBusy(false);
     }
   };
-  const updateZonePicture = async (place: VillageVenue, zoneId: string, retry = false) => {
+  const retryZonePicture = async (place: VillageVenue, zoneId: string) => {
     if (!isCurrentVenue(place.id)) return;
     const claim = beginGlobal();
     if (!claim) return;
     setBusy(true);
     try {
-      const next = await request<VillageSnapshot>(
-        retry ? "/locations/venue/image/retry" : "/locations/venue/image/update",
-        {
-          method: "POST",
-          body: JSON.stringify({ venueId: place.id, zoneId }),
-        },
-      );
+      const next = await request<VillageSnapshot>("/locations/venue/image/retry", {
+        method: "POST",
+        body: JSON.stringify({ venueId: place.id, zoneId }),
+      });
       if (global.owns(claim)) setSnapshot(next);
     } catch (cause) {
-      if (global.owns(claim)) setSettingsError(messageFrom(cause, "Artwork could not be updated."));
+      if (global.owns(claim)) {
+        setSettingsError(messageFrom(cause, "Artwork could not be updated."));
+        // Day may have committed before its night companion failed.
+        const saved = await request<VillageSnapshot>("").catch(() => null);
+        if (saved && global.owns(claim)) setSnapshot(saved);
+      }
     } finally {
       if (global.finish(claim)) setBusy(false);
     }
   };
-  const retryZonePicture = (place: VillageVenue, zoneId: string) => updateZonePicture(place, zoneId, true);
   const saveVenueImageContext = async (
     place: VillageVenue,
     imageContext: NonNullable<VillageVenue["imageContext"]>,
@@ -144,7 +141,6 @@ export function useVenueScreenCommands(ports: {
       if (!editor.owns(claim)) return;
       setSnapshot(next);
       setVenueEditDraft((current) => (current?.id === place.id && current.name === name ? null : current));
-      setVenueEditNotice("Venue name saved.");
     } catch (cause) {
       if (editor.owns(claim)) setVenueEditError(messageFrom(cause, "The Venue name could not be saved."));
     } finally {
@@ -152,23 +148,6 @@ export function useVenueScreenCommands(ports: {
     }
   };
   const layoutDraft = useVenueLayoutDraft({ snapshot: ports.snapshot, setSnapshot });
-  const requestPlayerMove = async (placeId: string, playerMovePrivateZoneId: string) => {
-    if (!isCurrentVenue(placeId)) return;
-    const claim = player.begin();
-    if (!claim) return;
-    setVenueEditError("");
-    try {
-      const next = await request<VillageSnapshot>(`/locations/venue/${encodeURIComponent(placeId)}/player-move`, {
-        method: "POST",
-        body: JSON.stringify({ privateZoneId: playerMovePrivateZoneId }),
-      });
-      if (player.owns(claim)) setSnapshot(next);
-    } catch (cause) {
-      if (player.owns(claim)) setVenueEditError(messageFrom(cause, "The move could not be completed."));
-    } finally {
-      player.finish(claim);
-    }
-  };
   const changeVenueAccess = async (placeId: string, command: AccessCommand) => {
     if (!isCurrentVenue(placeId) || (command.zoneId !== null && command.zoneId !== selectedZoneId)) return false;
     const claim = access.begin();
@@ -224,72 +203,14 @@ export function useVenueScreenCommands(ports: {
       zone.finish(claim);
     }
   };
-  const proposeResidenceMove = async (residentId: string, moveTargetId: string, movePrivateZoneId: string) => {
-    if (!activeVenueId) return;
-    const claim = editor.begin();
-    if (!claim) return;
-    claim.onRetire = () => setVenueEditBusy(false);
-    setVenueEditBusy(true);
-    try {
-      const next = await request<VillageSnapshot>("/residences/proposals", {
-        method: "POST",
-        body: JSON.stringify({
-          characterId: residentId,
-          venueId: moveTargetId,
-          privateZoneId: movePrivateZoneId,
-        }),
-      });
-      if (editor.owns(claim)) setSnapshot(next);
-    } catch (cause) {
-      if (editor.owns(claim)) setVenueEditError(messageFrom(cause, "The move could not be completed."));
-    } finally {
-      if (editor.finish(claim)) setVenueEditBusy(false);
-    }
-  };
-  const submitVenueProposal = async (
-    place: VillageVenue,
-    venueProposalDraft: NonNullable<VenuesState["venueProposalDraft"]>,
-  ) => {
-    if (!isCurrentVenue(place.id)) return;
-    const claim = editor.begin();
-    if (!claim) return;
-    claim.onRetire = () => setVenueEditBusy(false);
-    const submitted = proposalDraftKey(venueProposalDraft);
-    setVenueEditBusy(true);
-    setVenueEditError("");
-    try {
-      const next = await request<VillageSnapshot>(`/locations/venue/${encodeURIComponent(place.id)}/proposals`, {
-        method: "POST",
-        body: JSON.stringify({
-          requestId: createVillagesClientId(),
-          classes: venueProposalDraft.classes,
-          capacity: venueProposalDraft.capacity,
-          title: venueProposalDraft.title || `Change ${place.name}`,
-          detail: venueProposalDraft.description || `Change Venue Classes or capacity at ${place.name}.`,
-        }),
-      });
-      if (!editor.owns(claim)) return;
-      setSnapshot(next);
-      setVenueProposalDraft((current) => (current && proposalDraftKey(current) === submitted ? null : current));
-      setVenueEditNotice("Proposal submitted.");
-    } catch (cause) {
-      if (editor.owns(claim)) setVenueEditError(messageFrom(cause, "The proposal could not be saved."));
-    } finally {
-      if (editor.finish(claim)) setVenueEditBusy(false);
-    }
-  };
   return {
     ...layoutDraft,
     saveVenueName,
     saveVenueImageContext,
     setZonePictureFrozen,
     retryZonePicture,
-    updateZonePicture,
-    requestPlayerMove,
     changeVenueAccess,
     retryPrivateSpacePreparation,
     saveVenueZone,
-    proposeResidenceMove,
-    submitVenueProposal,
   };
 }

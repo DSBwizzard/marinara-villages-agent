@@ -2,6 +2,7 @@ import { CapabilityFrame } from "./CapabilityFrame.js";
 import { ELEMENT_TAG } from "../shared/constants.js";
 import { syncVillagesStyles } from "./styles.js";
 import { VillagesView } from "../shell/VillagesApp.js";
+import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { Component, type ReactNode, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
@@ -22,7 +23,7 @@ class VillagesClientErrorBoundary extends Component<
   }
 
   componentDidCatch(error: Error) {
-    const message = error.message || "Villages could not open.";
+    const message = "Couldn’t display this screen.";
     this.props.element.capabilityRuntimeError = message;
     this.props.element.dispatchEvent(
       new CustomEvent("marinara-capability-runtime-error", {
@@ -36,10 +37,15 @@ class VillagesClientErrorBoundary extends Component<
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div className={`${ELEMENT_TAG}-root`} role="alert">
+      <div className={`${ELEMENT_TAG}-root`}>
         <section className={`${ELEMENT_TAG}-panel`}>
-          <h1 className={`${ELEMENT_TAG}-panel-title`}>Villages could not open</h1>
-          <p className={`${ELEMENT_TAG}-error`}>{this.state.error.message || "An unexpected client error occurred."}</p>
+          <ErrorNotice
+            action="render"
+            className={`${ELEMENT_TAG}-error`}
+            message="Couldn’t display this screen. Reload the page or try again."
+            diagnostic={{ code: "UNEXPECTED_CLIENT_ERROR" }}
+            outcome="renderFailed"
+          />
           <button
             type="button"
             className={`${ELEMENT_TAG}-button`}

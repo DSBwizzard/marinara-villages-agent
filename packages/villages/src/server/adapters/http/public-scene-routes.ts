@@ -9,6 +9,7 @@ export function publicSceneRoutes(
   projectScene: (scene: Record<string, unknown>) => Promise<unknown>,
   guard?: (method: string, path: string, body: unknown) => Promise<string | null>,
   clockIndependentRoutes: readonly string[] = [],
+  repairIndependentRoutes: readonly string[] = [],
 ): FastifyInstance {
   const owner = activationScope();
   const surface = Object.create(engine) as FastifyInstance;
@@ -18,10 +19,15 @@ export function publicSceneRoutes(
       const wrapped: VillageRouteHandler = async (request, reply) => {
         const work = async () => {
           const blocked = await guard?.(method, path, request.body);
-          if (blocked) return reply.code(409).send({ error: blocked });
+          if (blocked)
+            return reply.code(409).send({ error: blocked, supportDiagnostic: { code: "WORLD_ACTION_BLOCKED" } });
           const result = await handler(request, reply);
           if (result && typeof result === "object") {
             const payload = result as Record<string, unknown>;
+            for (const container of [payload, payload.operation as Record<string, unknown> | undefined]) {
+              if (Array.isArray(container?.recordEvents))
+                container.recordEvents = container.recordEvents.map(({ travel: _travel, ...event }) => event);
+            }
             for (const key of ["session", "visit"]) {
               const saved = payload[key] as Record<string, unknown> | undefined;
               if (saved) {
@@ -35,9 +41,13 @@ export function publicSceneRoutes(
           }
           return result;
         };
-        return withRepairWork(() =>
-          clockIndependentRoutes.includes(`${method} ${path}`) ? work() : withVillageClockWork(work),
-        );
+        const key = `${method} ${path}`;
+        const run = () => (clockIndependentRoutes.includes(key) ? work() : withVillageClockWork(work));
+        try {
+          return await (repairIndependentRoutes.includes(key) ? run() : withRepairWork(run));
+        } catch (error) {
+          return fail(reply, error, `${method} ${path}`);
+        }
       };
       return owner ? owner.bind(wrapped) : wrapped;
     };

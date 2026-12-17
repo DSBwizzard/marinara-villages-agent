@@ -4,12 +4,62 @@ import { chromium as browserType, expect } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
 export { expect };
+
+export async function openCharacterTools(page) {
+  const tools = page.getByRole("region", { name: "Character Tools", exact: true });
+  if (!(await tools.isVisible())) await page.getByRole("button", { name: "Character Tools", exact: true }).click();
+  return tools;
+}
+
+export async function clickCharacterTool(page, name) {
+  const tools = await openCharacterTools(page);
+  if (
+    name === "Inspect" ||
+    (name === "Inspect Agenda" && !(await tools.getByRole("button", { name: "View private Agenda" }).isVisible()))
+  )
+    await tools.getByRole("button", { name: "REPAIR", exact: true }).click();
+  const label =
+    { Inspect: "View private records", "Inspect Agenda": "View private Agenda", "Leave Inspect": "Leave REPAIR" }[
+      name
+    ] ?? name;
+  await tools.getByRole("button", { name: label, exact: true }).click();
+}
 const expectations = new WeakMap();
-const deskAsset = fileURLToPath(new URL("../../packages/villages/menu-desk.jpg", import.meta.url));
-const mockDeskAsset = (context) =>
-  context.route("**/api/capability-packages/villages/assets/menu-desk.jpg", (route) =>
-    route.fulfill({ path: deskAsset, contentType: "image/jpeg" }),
+const deskAssets = {
+  "storybook-background-wide.webp": "image/webp",
+  "storybook-background-day.webp": "image/webp",
+  "storybook-scenery-matte.webp": "image/webp",
+  "venue-fallback.webp": "image/webp",
+  "venue-fallback-day.webp": "image/webp",
+  "npc-silhouette.webp": "image/webp",
+  "mari-founding-overlook.webp": "image/webp",
+  "mari-founding-overlook-day.webp": "image/webp",
+  "mari-founding-neutral.webp": "image/webp",
+  "mari-founding-happy.webp": "image/webp",
+  "mari-founding-looking-up.webp": "image/webp",
+  "mari-founding-playful.webp": "image/webp",
+  "mari-founding-presenting.webp": "image/webp",
+  "mari-founding-wave.webp": "image/webp",
+  "mari-founding-thoughtful.webp": "image/webp",
+  "mari-founding-happy-side.webp": "image/webp",
+  "mari-founding-proud.webp": "image/webp",
+  "villages-icon.png": "image/png",
+  "repair-icon.png": "image/png",
+  "letter-fonts/assistant.json": "application/json",
+  "letter-fonts/lora.json": "application/json",
+};
+const mockDeskAsset = async (context) => {
+  await context.route("**/sprites/mari/basic/pose-wave.webp", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("../../packages/villages/villages-icon.png", import.meta.url)),
+      contentType: "image/png",
+    }),
   );
+  for (const [asset, contentType] of Object.entries(deskAssets))
+    await context.route("**/api/capability-packages/villages/assets/" + asset, (route) =>
+      route.fulfill({ path: fileURLToPath(new URL("../../packages/villages/" + asset, import.meta.url)), contentType }),
+    );
+};
 
 /** Register a bounded diagnostic for a deliberate negative fixture response. */
 export function allowConsole(page, { type, text, url, count = 1 }) {

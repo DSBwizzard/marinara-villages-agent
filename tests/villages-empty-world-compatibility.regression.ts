@@ -5,12 +5,20 @@ import {
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 
-// Fresh-world contract: neither an empty setup nor a played old world is converted.
-for (const version of [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
+// Reject unsupported storage even when the Village has no progress.
+const unsupportedFormats = [
+  ...[0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((version) => ({ version })),
+  { version: 20, projects: [{ id: "old-project" }] },
+  { version: 20, projects: null },
+  { version: 20, projects: [], pendingDecisions: [{ id: "old-request" }] },
+  { version: 20, projects: [], venues: [{ id: "legacy-worksite", constructionStatus: "worksite" }] },
+  { version: 20, projects: [], backgroundPace: "off" },
+];
+for (const format of unsupportedFormats) {
   for (const played of [false, true]) {
     const state = {
       ...defaultVillageState(),
-      version,
+      ...format,
       name: "Saved draft",
       seed: "original",
       selectedLorebookIds: ["test-book"],
@@ -19,13 +27,7 @@ for (const version of [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
     const before = structuredClone(state);
     assert.throws(() => coerceVillageState(state), /Unsupported Village format/);
     assert.deepEqual(state, before);
-    const {
-      memories: _memories,
-      memoryScenes: _scenes,
-      memoryReceipts: _receipts,
-      worldPlaces: _places,
-      ...root
-    } = state;
+    const { continuity: _continuity, episodes: _episodes, mailbox: _mailbox, worldPlaces: _places, ...root } = state;
     const record = {
       id: "villages-village",
       packageId: "villages",
@@ -51,7 +53,7 @@ for (const version of [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
     assert.deepEqual(record, saved);
   }
 }
-assert.equal(coerceVillageState(undefined).version, 15);
+assert.equal(coerceVillageState(undefined).version, 20);
 const fresh = coerceVillageState(defaultVillageState());
 assert.deepEqual(coerceVillageState(JSON.parse(JSON.stringify(fresh))), fresh);
 console.log("Fresh worlds reload; incompatible setup and played worlds remain untouched.");

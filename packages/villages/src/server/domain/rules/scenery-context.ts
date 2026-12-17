@@ -1,10 +1,12 @@
-import { currentVillageCircumstances } from "./prompt-preset.js";
+import { readPlayerIdentity } from "./player-identity.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { badRequest } from "./errors.js";
 import { MAX_IMAGE_PROMPT_LENGTH } from "./image-generation-rules.js";
 import { VILLAGE_SHARED_SETTING_RULE } from "./narrative-grounding.js";
 import { RESIDENT_CONTINUITY_RULE } from "./resident-admission.js";
 import { resolveVenueZone } from "./venue-zones.js";
+import { observableRoomDescription } from "./zone-picture.js";
+import { usableRoomObservation } from "./zone-observation.js";
 
 export const DEFAULT_SCENERY_STYLE =
   "Painted storybook illustration, coherent brushwork, soft lighting, and a consistent color palette.";
@@ -13,10 +15,14 @@ export function readSceneryStyle(value: unknown): string {
     throw badRequest("Scenery art style must be at most 600 characters.");
   return value.trim();
 }
-export function sceneryPrompt(required: string[], optional: string[], style = "", essential: string[] = []): string {
-  const framing = [VILLAGE_SHARED_SETTING_RULE, style ? `Art style for this scenery: ${style}.` : ""]
-    .filter(Boolean)
-    .join("\n");
+export function sceneryPrompt(
+  required: string[],
+  optional: string[],
+  style = "",
+  essential: string[] = [],
+  settingRule = VILLAGE_SHARED_SETTING_RULE,
+): string {
+  const framing = [settingRule, style ? `Art style for this scenery: ${style}.` : ""].filter(Boolean).join("\n");
   const preserved = essential.filter(Boolean).join("\n");
   const parts = required.filter(Boolean);
   const budget = MAX_IMAGE_PROMPT_LENGTH - framing.length - preserved.length - parts.length - 2;
@@ -74,7 +80,9 @@ export function sceneryCharacterContext(village: VillageState, venue: VillageVen
   if (!ownerId && !(venue.imageContext?.useAssignedVillagerContext ?? village.personalizeVenueImagesByDefault))
     return "";
   if (ownerId === "player")
-    return [village.playerName, village.playerDescription.slice(0, 900)].filter(Boolean).join("; ");
+    return [readPlayerIdentity(village).name, readPlayerIdentity(village).description.slice(0, 900)]
+      .filter(Boolean)
+      .join("; ");
   const ids = ownerId ? [ownerId] : [...(venue.residentIds ?? []), ...(venue.workerIds ?? [])];
   return sceneryCardsContext(
     village.villagers
@@ -83,9 +91,14 @@ export function sceneryCharacterContext(village: VillageState, venue: VillageVen
   );
 }
 
-export function sceneryImageKey(village: VillageState, venue: VillageVenue, zoneId = "exterior"): string {
+export function knownExteriorDescription(state: VillageState, venue: VillageVenue) {
+  const exterior = resolveVenueZone(venue, "exterior");
+  return exterior && usableRoomObservation(state, venue.id, exterior) ? exterior.observed?.description : undefined;
+}
+
+export function sceneryImageKey(village: VillageState, venue: VillageVenue, at: string, zoneId = "exterior"): string {
   const zone = resolveVenueZone(venue, zoneId);
-  const ownerId = zone?.kind === "private-residence" ? zone.ownerId : "";
+  const ownerId = zone?.kind === "personal" ? zone.ownerId : "";
   const personality =
     !!ownerId || (venue.imageContext?.useAssignedVillagerContext ?? village.personalizeVenueImagesByDefault);
   const ids = ownerId ? [ownerId] : [...(venue.residentIds ?? []), ...(venue.workerIds ?? [])];
@@ -96,14 +109,16 @@ export function sceneryImageKey(village: VillageState, venue: VillageVenue, zone
     village.zonePictureEpoch ?? 0,
     zone?.pictureRevision ?? 0,
     zone?.freezePicture ?? false,
+    zone?.dayNight ?? false,
     village.sceneryArtStyle,
     village.sceneryStyleProfileId ?? null,
     village.setting,
     village.worldRules,
     village.worldName,
-    currentVillageCircumstances(village, venue.id, zoneId),
-    (venue.imageContext?.useVisualLore ?? village.useVisualLoreByDefault) ? village.selectedLorebookIds : [],
-    personality && ownerId === "player" ? [village.playerPersonaId, village.playerName, village.playerDescription] : [],
+    village.selectedLorebookIds,
+    personality && ownerId === "player"
+      ? [village.playerPersonaId, readPlayerIdentity(village).name, readPlayerIdentity(village).description]
+      : [],
     personality
       ? village.villagers
           .filter((person) => ids.includes(person.characterId))
@@ -115,11 +130,20 @@ export function sceneryImageKey(village: VillageState, venue: VillageVenue, zone
     venue.venueType,
     venue.form,
     venue.layoutVersion,
-    venue.zones?.map((area) => [area.id, area.kind, area.venueClass]),
+    venue.zones?.map((area) => [area.id, area.kind]),
     venue.residentIds,
     venue.workerIds,
     venue.imageContext,
-    zone ? [zone.name, zone.purpose, zone.roomSpecification, zone.description, zone.image] : null,
+    zoneId !== "exterior" ? knownExteriorDescription(village, venue) : undefined,
+    zone
+      ? [
+          zone.name,
+          zone.purpose,
+          zone.roomSpecification,
+          observableRoomDescription(village, venue.id, zoneId, at),
+          zone.image,
+        ]
+      : null,
   ]);
 }
 

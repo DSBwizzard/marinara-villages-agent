@@ -1,3 +1,4 @@
+import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
 import assert from "node:assert/strict";
@@ -6,6 +7,7 @@ import { resolve } from "node:path";
 import { PNG } from "pngjs";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
 import { snapshot as base, image, now } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { DEFAULT_TOWN_MAP_LAYOUT_PROMPT } from "../packages/villages/src/server/domain/rules/town-map-prompts.ts";
 
 const P = "marinara-capability-villages";
 const browser = await chromium.launch({ headless: true });
@@ -14,12 +16,17 @@ const html =
   "<style>:root{--background:#171b25;--foreground:#f4f0e8;--popover:#252b38;--border:#78859a;--primary:#a7c7ff;--muted-foreground:#c4cbd7;--secondary:#384253}html,body{margin:0;width:100%;height:100%;background:var(--background);color:var(--foreground);font-family:Arial,sans-serif}marinara-capability-villages{display:block;width:100%;height:100%}</style><marinara-capability-villages></marinara-capability-villages>";
 await withBrowser(browser, async () => {
   for (const width of [1440, 390, 320]) {
+    const mobile = width < 600;
     const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width < 600 });
     await mockEngineLookups(page);
     const state = structuredClone(base);
+    state.mailboxUnread = true;
+    state.settings.menuAppearance = width === 320 ? "night" : "day";
+    state.village.weather = "Light rain";
     state.village.name = "Maple House";
     state.settings.setting = "An apartment building and its neighborhood.";
     state.settings.townMapImageMaxLength = 8000000;
+    state.settings.townMapLayoutPrompt = DEFAULT_TOWN_MAP_LAYOUT_PROMPT;
     state.settings.maps[0].name = "Maple House";
     state.settings.maps.push({
       ...state.settings.maps[0],
@@ -30,7 +37,7 @@ await withBrowser(browser, async () => {
     state.settings.venues = state.settings.venues.slice(0, 2);
     state.settings.venues[0].name = "Lobby";
     state.settings.venues[1].name = "Corner Café";
-    state.settings.venues[1].presentation.mapId = "map-street";
+    Object.assign(state.settings.venues[1].presentation, { mapId: "map-street", x: 0.5, y: 0.5 });
     const writes = [];
     let generation = null;
     let holdMapSave = false,
@@ -44,6 +51,17 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = state;
+      if (path.endsWith("/places"))
+        return fulfill(route, {
+          json: placesPage(state, new URL(route.request().url()).searchParams.get("query") ?? ""),
+        });
+      if (path.endsWith("/mailbox")) {
+        await fulfill(route, {
+          status: 200,
+          json: { scope: state.worldScope, folder: "inbox", letters: [], total: 0, recovery: [], recoveryTotal: 0 },
+        });
+        return;
+      }
       if (route.request().method() !== "GET" && !path.endsWith("/background/presence"))
         writes.push({ path, body: route.request().postDataJSON() });
       if (path.endsWith("/maps/generate")) {
@@ -100,6 +118,7 @@ await withBrowser(browser, async () => {
           processingSummary: { pending: 0, failed: 0, rejected: 0 },
           unresolved: [],
         };
+      else if (path.endsWith("/repair")) value = { identity: state.worldScope, people: [], sceneOpen: !!session };
       else if (path.endsWith("/operation")) value = { operation: null };
       else if (path.endsWith("/connections"))
         value = { systemConnectionId: "", narrationConnectionId: "", imageConnectionId: "" };
@@ -115,71 +134,189 @@ await withBrowser(browser, async () => {
       await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     };
     await mount();
+    const switchMap = page.getByRole("button", { name: /^Switch map(?:, |$)/ });
     const mapImage = (name) => page.getByRole("img", { name: "A map of " + name + ".", exact: true });
-    const places = page.getByRole("complementary", { name: "Places navigator" });
+    const places = page.getByRole("region", { name: "Locations directory" });
     await expect(page.getByRole("combobox", { name: "Displayed map" })).toHaveCount(0);
     await expect(places).toHaveCount(0);
     await expect(mapImage("Maple House")).toBeVisible();
-    const originalMarker = { ...state.settings.venues[0].presentation };
-    await page.getByRole("button", { name: "Move markers", exact: true }).click();
-    await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
-    const navigationMap = page.locator("." + P + "-home-map-viewport ." + P + "-canvas");
-    const mapBox = await navigationMap.boundingBox();
-    await navigationMap.click({ position: { x: mapBox.width * 0.6, y: mapBox.height * 0.6 } });
-    assert.equal(writes.length, 0, "marker changes are a draft until saved");
-    assert.equal(
-      await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))),
-      true,
-    );
-    const draftKey = "villages-marker-draft:map-house:map-house";
-    const editedPlacement = await page.evaluate(
-      ([key, id]) => JSON.parse(sessionStorage.getItem(key)).placements[id],
-      [draftKey, state.settings.venues[0].id],
-    );
+    const streetPresentation = state.settings.venues[1].presentation;
+    const housePresentation = state.settings.venues[0].presentation;
+    state.settings.venues[0].presentation = { ...housePresentation, x: 0.5, y: 0.5 };
+    state.settings.venues[1].presentation = { ...state.settings.venues[0].presentation };
     await mount();
-    await page.getByRole("button", { name: "Resume marker edits", exact: true }).click();
-    assert.deepEqual(
-      await page.evaluate(
+    const sharedPin = page.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
+    await sharedPin.press("Enter");
+    const chooser = page.getByRole("dialog", { name: "Choose a location" });
+    await expect(chooser.getByRole("button", { name: "Lobby", exact: true })).toBeVisible();
+    await chooser.getByRole("button", { name: "Corner Café", exact: true }).click();
+    await expect(
+      page.locator("." + P + "-venue-profile").getByRole("heading", { name: "Corner Café", exact: true }),
+    ).toBeVisible();
+    state.settings.venues[0].presentation = housePresentation;
+    state.settings.venues[1].presentation = streetPresentation;
+    await mount();
+    if (!mobile) {
+      await expect(switchMap).toHaveAccessibleName("Switch map, Maple House");
+      await expect(page.getByRole("button", { name: "Map options" })).toBeInViewport({ ratio: 1 });
+      await expect(switchMap.getByText("Switch map", { exact: true })).toBeVisible();
+    } else {
+      const home = page.locator("." + P + "-home-full");
+      const bar = home.locator("." + P + "-home-bar");
+      const weather = bar.getByText("Date and weather,", { exact: true }).locator("..");
+      await expect(home).toHaveAttribute("data-theme", width === 320 ? "night" : "day");
+      await expect(bar).toHaveCSS("background-color", width === 320 ? "rgb(57, 48, 71)" : "rgb(210, 224, 200)");
+      await expect(switchMap).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Map options" })).toHaveCount(0);
+      const [status, art] = await Promise.all(
+        [bar, home.locator("." + P + "-home-map-viewport")].map((node) => node.boundingBox()),
+      );
+      assert(status && art);
+      assert.ok(status.height < 50, "The village status stays compact");
+      assert.ok(Math.abs(status.y + status.height - art.y) < 2, "The artwork starts directly below the status bar");
+      await expect(bar.getByText("Light rain", { exact: true })).toBeHidden();
+      await weather.click();
+      await expect(bar.getByText("Light rain", { exact: true })).toBeVisible();
+      await weather.press("Escape");
+      await expect(bar.getByText("Light rain", { exact: true })).toBeHidden();
+      await expect(weather).toBeFocused();
+
+      const imageBounds = await mapImage("Maple House").boundingBox();
+      assert(imageBounds);
+      for (const [index, x] of [
+        [0, art.x + 7],
+        [1, art.x + art.width - 7],
+      ]) {
+        state.settings.venues[index].presentation = {
+          ...housePresentation,
+          x: (x - imageBounds.x) / imageBounds.width,
+          y: (art.y + art.height / 2 - imageBounds.y) / imageBounds.height,
+        };
+      }
+      await mount();
+      for (const name of ["Lobby", "Corner Café"]) {
+        const label = home.locator("." + P + "-map-label").filter({ hasText: name });
+        await expect(label).toBeInViewport({ ratio: 1 });
+      }
+      state.settings.venues[0].presentation = housePresentation;
+      state.settings.venues[1].presentation = streetPresentation;
+      await mount();
+    }
+    await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Lore activity/ })).toHaveCount(0);
+    await expect(page.locator("." + P + "-maps-toolbar")).toHaveCount(0);
+    mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
+    await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/controls-${width}.png`) });
+    state.mailboxUnread = false;
+    await page.getByRole("button", { name: "Mailbox, unread mail", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Mailbox", exact: true })
+      .getByRole("button", { name: "Close Mailbox", exact: true })
+      .click();
+    await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toHaveCount(0);
+    if (!mobile) {
+      const originalMarker = { ...state.settings.venues[0].presentation };
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      const options = page.locator("." + P + "-map-options");
+      await expect(options).toBeInViewport({ ratio: 1 });
+      await expect(options.getByRole("checkbox", { name: "Places layer" })).toHaveCount(0);
+      await page.getByRole("button", { name: "Move markers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
+      const navigationMap = page.locator("." + P + "-home-map-viewport ." + P + "-canvas");
+      const mapBox = await navigationMap.boundingBox();
+      await navigationMap.click({ position: { x: mapBox.width * 0.6, y: mapBox.height * 0.6 } });
+      assert.equal(writes.length, 0, "marker changes are a draft until saved");
+      assert.equal(
+        await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))),
+        true,
+      );
+      const draftKey = "villages-marker-draft:map-house:map-house";
+      const editedPlacement = await page.evaluate(
         ([key, id]) => JSON.parse(sessionStorage.getItem(key)).placements[id],
         [draftKey, state.settings.venues[0].id],
-      ),
-      editedPlacement,
-      "draft survives leaving the map",
-    );
-    await expect(page.getByRole("combobox", { name: "Move Venue" })).toHaveValue(state.settings.venues[0].id);
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    assert.deepEqual(state.settings.venues[0].presentation, originalMarker, "cancel leaves the saved marker alone");
-    await page.getByRole("button", { name: "Move markers", exact: true }).click();
-    await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
-    await navigationMap.click({ position: { x: mapBox.width * 0.5, y: mapBox.height * 0.5 } });
-    const markerButton = navigationMap.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
-    await markerButton.focus();
-    await page.keyboard.press("ArrowRight");
-    mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
-    await page.screenshot({ path: resolve(".build-tmp/multiple-maps/move-" + width + ".png") });
-    await page.getByRole("button", { name: "Save markers", exact: true }).click();
-    const markerWrite = writes.at(-1);
-    assert.equal(markerWrite.body.expectedRevision, 1);
-    assert.notEqual(markerWrite.body.placements[0].x, originalMarker.x);
-    assert.equal(state.settings.venues[0].presentation.x, markerWrite.body.placements[0].x);
-    await expect(page.getByRole("button", { name: "Move markers", exact: true })).toBeVisible();
-    Object.assign(state.settings.venues[0].presentation, { x: null, y: null });
-    await mount();
-    await page.getByRole("button", { name: "Move markers", exact: true }).click();
-    await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
-    await navigationMap.focus();
-    await page.keyboard.press("ArrowRight");
-    await page.getByRole("button", { name: "Save markers", exact: true }).click();
-    assert.equal(state.settings.venues[0].presentation.x, 0.51, "keyboard places an unplaced Venue");
-    assert.equal(state.settings.venues[0].presentation.y, 0.5);
-    writes.length = 0;
-    await page.getByRole("button", { name: "All maps", exact: true }).click();
-    await expect(page.locator("." + P + "-maps-grid button")).toHaveCount(2);
-    await page.getByRole("button", { name: "Maple Street 1 Venues", exact: true }).click();
-    await expect(mapImage("Maple Street")).toBeVisible();
-    await expect(places).toHaveCount(0);
-    await page.getByRole("button", { name: "Show places", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Corner Café.*Venue/ })).toBeVisible();
+      );
+      await mount();
+      await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      await page.getByRole("button", { name: "Resume marker edits", exact: true }).click();
+      assert.deepEqual(
+        await page.evaluate(
+          ([key, id]) => JSON.parse(sessionStorage.getItem(key)).placements[id],
+          [draftKey, state.settings.venues[0].id],
+        ),
+        editedPlacement,
+        "draft survives leaving the map",
+      );
+      await expect(page.getByRole("combobox", { name: "Move Venue" })).toHaveValue(state.settings.venues[0].id);
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      assert.deepEqual(state.settings.venues[0].presentation, originalMarker, "cancel leaves the saved marker alone");
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      await page.getByRole("button", { name: "Move markers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
+      await navigationMap.click({ position: { x: mapBox.width * 0.5, y: mapBox.height * 0.5 } });
+      const markerButton = navigationMap.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
+      await markerButton.focus();
+      await page.keyboard.press("ArrowRight");
+      mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
+      await page.screenshot({ path: resolve(".build-tmp/multiple-maps/move-" + width + ".png") });
+      await page.getByRole("button", { name: "Save markers", exact: true }).click();
+      const markerWrite = writes.at(-1);
+      assert.equal(markerWrite.body.expectedRevision, 1);
+      assert.notEqual(markerWrite.body.placements[0].x, originalMarker.x);
+      assert.equal(state.settings.venues[0].presentation.x, markerWrite.body.placements[0].x);
+      await expect(page.getByRole("button", { name: "Map options", exact: true })).toBeVisible();
+      Object.assign(state.settings.venues[0].presentation, { x: null, y: null });
+      await mount();
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      await page.getByRole("button", { name: "Move markers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
+      await navigationMap.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.getByRole("button", { name: "Save markers", exact: true }).click();
+      assert.equal(state.settings.venues[0].presentation.x, 0.51, "keyboard places an unplaced Venue");
+      assert.equal(state.settings.venues[0].presentation.y, 0.5);
+      writes.length = 0;
+      await switchMap.click();
+      await expect(page.getByRole("heading", { name: "Maps", exact: true })).toBeFocused();
+      await expect(page.locator("." + P + "-maps-grid button")).toHaveCount(2);
+      await page.screenshot({ path: resolve(".build-tmp/multiple-maps/overview-" + width + ".png") });
+      assert.ok((await page.locator("." + P + "-maps-overview").boundingBox()).width <= width);
+      await page.getByRole("button", { name: "Maple Street 1 Venues", exact: true }).click();
+      await expect(mapImage("Maple Street")).toBeVisible();
+      await expect(switchMap).toBeFocused();
+      await expect(switchMap).toHaveAccessibleName("Switch map, Maple Street");
+      await expect(places).toHaveCount(0);
+    }
+    await page
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "Locations", exact: true })
+      .click();
+    const cafe = places.getByRole("button", { name: /Corner Café.*Venue/ });
+    if (mobile) {
+      await expect(places.getByRole("heading", { name: "Maple House", exact: true })).toBeVisible();
+      await expect(places.getByRole("button", { name: "Lobby, Venue", exact: true })).toBeVisible();
+      await expect(cafe).toHaveCount(0);
+      const placement = (heading) =>
+        heading.evaluate(async (node) => {
+          await document.fonts.ready;
+          const { x, y, height } = node.getBoundingClientRect();
+          const { fontSize, fontWeight, letterSpacing } = getComputedStyle(node);
+          return { x, y, height, fontSize, fontWeight, letterSpacing };
+        });
+      const locationsHeading = places.getByRole("heading", { name: "Locations", exact: true });
+      await expect(locationsHeading.locator("..")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const locationsPlacement = await placement(locationsHeading);
+      const navigation = page.getByRole("navigation", { name: "Village exploration" });
+      await expect(navigation).toHaveCSS("border-top-width", "1px");
+      const navigationBounds = await navigation.boundingBox();
+      await navigation.getByRole("button", { name: "People", exact: true }).click();
+      const peopleHeading = page.getByRole("heading", { name: "People", exact: true });
+      await expect(peopleHeading).toBeVisible();
+      assert.deepEqual(locationsPlacement, await placement(peopleHeading));
+      await expect(navigation).toHaveCSS("border-top-width", "1px");
+      assert.deepEqual(await navigation.boundingBox(), navigationBounds);
+    } else await expect(cafe).toBeVisible();
     await expect(page.getByRole("button", { name: /Lobby.*Workplace/ })).toHaveCount(0);
     assert.equal(
       writes.length,
@@ -187,11 +324,25 @@ await withBrowser(browser, async () => {
       "browsing does not create a Scene or change the world: " + JSON.stringify(writes.map((write) => write.path)),
     );
     await mount();
-    await expect(mapImage("Maple Street")).toBeVisible();
+    await expect(mapImage(mobile ? "Maple House" : "Maple Street")).toBeVisible();
     await expect(places).toHaveCount(0);
-    await page.getByRole("button", { name: "All maps", exact: true }).click();
-    await page.getByRole("button", { name: "Manage maps", exact: true }).click();
+    const openMapsSettings = async () => {
+      if (mobile) {
+        await page
+          .getByRole("navigation", { name: "Village exploration" })
+          .getByRole("button", { name: "More" })
+          .click();
+        await page.getByRole("combobox", { name: "Section" }).selectOption("village");
+      } else {
+        await switchMap.click();
+        await page.getByRole("button", { name: "Manage maps", exact: true }).click();
+      }
+    };
+    await openMapsSettings();
     await page.getByRole("button", { name: "Add map", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "Map details", exact: true })).toHaveValue(
+      DEFAULT_TOWN_MAP_LAYOUT_PROMPT,
+    );
     await page.getByRole("textbox", { name: "Map name", exact: true }).fill("Riverside");
     await expect(page.getByRole("button", { name: "Save map", exact: true })).toBeDisabled();
     await page.getByRole("button", { name: "Generate artwork", exact: true }).click();
@@ -201,11 +352,39 @@ await withBrowser(browser, async () => {
     releaseStatus();
     await expect(page.getByRole("button", { name: "Save map", exact: true })).toBeEnabled();
     const requestId = generation.id;
+    // Pre-change drafts stored blank details while the server supplied the map instructions.
+    await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("villages-drafts-v4", 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("drafts", "readwrite");
+        const store = transaction.objectStore("drafts");
+        const cursor = store.openCursor();
+        cursor.onsuccess = () => {
+          const item = cursor.result;
+          if (!item) return;
+          if (String(item.key).endsWith(":new")) {
+            const saved = item.value;
+            saved.data.details = "";
+            item.update(saved);
+          }
+          item.continue();
+        };
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+      });
+      db.close();
+    });
     await mount();
-    await page.getByRole("button", { name: "All maps", exact: true }).click();
-    await page.getByRole("button", { name: "Manage maps", exact: true }).click();
+    await openMapsSettings();
     await page.getByRole("button", { name: "Add map", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Map name", exact: true })).toHaveValue("Riverside");
+    await expect(page.getByRole("textbox", { name: "Map details", exact: true })).toHaveValue(
+      DEFAULT_TOWN_MAP_LAYOUT_PROMPT,
+    );
     await expect(page.getByRole("button", { name: "Save map", exact: true })).toBeEnabled();
     assert.equal(generation.id, requestId, "reload recovers the candidate without another generation");
     await page.getByRole("button", { name: "Save map", exact: true }).click();
@@ -219,10 +398,7 @@ await withBrowser(browser, async () => {
     const stageBox = await editStage.boundingBox();
     await editStage.click({ position: { x: stageBox.width * 0.2, y: stageBox.height * 0.6 } });
     await expect(marker).toHaveValue("");
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "Map", exact: true })
-      .click();
+    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await page
       .getByRole("dialog", { name: "Confirm", exact: true })
       .getByRole("button", { name: "Cancel", exact: true })
@@ -254,7 +430,6 @@ await withBrowser(browser, async () => {
     session = {
       version: 2,
       id: "scene-map",
-      memoryMode: "live",
       sceneRevision: 1,
       placeId: "mill",
       placeName: "Lobby",
@@ -287,21 +462,90 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Map", exact: true }).click();
     await expect(places).toHaveCount(0);
-    await page.getByRole("button", { name: "All maps", exact: true }).click();
-    await page.getByRole("button", { name: "Maple Street 1 Venues", exact: true }).click();
-    await expect(mapImage("Maple Street")).toBeVisible();
+    const mapReturn = page
+      .locator("." + P + "-home-map-paper")
+      .getByRole("button", { name: "Return to Scene", exact: true });
+    const returnToScene = page.getByRole("button", { name: "Return to Scene", exact: true });
+    await expect(mapReturn).toBeInViewport({ ratio: 1 });
+    await page
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "Locations" })
+      .click();
+    if (mobile) {
+      await places.getByRole("button", { name: "Lobby, Venue", exact: true }).click();
+      await page.getByRole("button", { name: "← Locations", exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "Map", exact: true })
+        .click();
+    } else {
+      await places.getByRole("button", { name: "Filters", exact: true }).click();
+      await places.getByRole("combobox", { name: "Filter by map" }).selectOption("map-street");
+      await places.getByRole("button", { name: "Map", exact: true }).click();
+    }
+    await expect(mapImage(mobile ? "Maple House Interior" : "Maple Street")).toBeVisible();
     await expect(places).toHaveCount(0);
-    await page.getByRole("button", { name: "Show places", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Visit", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-    await expect(composer).toHaveValue("An unfinished thought");
-    assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
+    await expect(returnToScene).toHaveCount(1);
+    await expect(mapReturn).toBeInViewport({ ratio: 1 });
+    await expect(switchMap).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Map options" })).toHaveCount(0);
+    if (process.env.VILLAGES_MENU_SCREENSHOTS)
+      await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-map-${width}.png`) });
+    await mapReturn.press("Enter");
+    await expect(composer).toHaveText("An unfinished thought");
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Map", exact: true }).click();
-    await page.getByRole("button", { name: "All maps", exact: true }).click();
-    mkdirSync(".build-tmp/multiple-maps", { recursive: true });
-    await page.screenshot({ path: resolve(".build-tmp/multiple-maps/overview-" + width + ".png") });
-    assert.ok((await page.locator("." + P + "-maps-overview").boundingBox()).width <= width);
+    await page.locator(`[data-pin-id="${state.settings.venues[mobile ? 0 : 1].id}"]`).click();
+    const arrival = page.locator("." + P + "-venue-profile");
+    await arrival.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveText("An unfinished thought");
+    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Map", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "Locations", exact: true })
+      .click();
+    await expect(page.getByRole("button", { name: "Visit", exact: true })).toHaveCount(0);
+    await expect(page.locator("[data-desk]")).toHaveAttribute("data-desk", "places");
+    await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
+    const menuNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
+    const openSettings = async () => {
+      await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+      await expect(returnToScene).toBeEnabled();
+    };
+    await expect(returnToScene).toBeInViewport();
+    await expect(page.getByRole("button", { name: /Return to village|Back to Scene|← Village/ })).toHaveCount(0);
+    if (mobile) await places.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    else await page.getByRole("searchbox", { name: "Search locations" }).press("Escape");
+    await expect(composer).toHaveText("An unfinished thought");
+    await openSettings();
+    if (process.env.VILLAGES_MENU_SCREENSHOTS)
+      await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-settings-${width}.png`) });
+    await menuNav.getByRole("button", { name: "People" }).click();
+    await expect(returnToScene).toBeEnabled();
+    await page
+      .getByRole("navigation", { name: mobile ? "Village exploration" : "Village navigation", exact: true })
+      .getByRole("button", { name: "People", exact: true })
+      .press("Escape");
+    await expect(composer).toHaveText("An unfinished thought");
+    await openSettings();
+    await menuNav.getByRole("button", { name: "Mailbox" }).click();
+    await page.getByRole("button", { name: "Close Mailbox" }).click();
+    await expect(composer).toHaveText("An unfinished thought");
+    await openSettings();
+    if (width < 600) await page.getByRole("combobox", { name: "Section" }).selectOption("repair");
+    else await page.getByRole("button", { name: "REPAIR", exact: true }).click();
+    const repair = page.locator(".villages-repair");
+    await expect(repair).toBeVisible();
+    await expect(page.getByRole("button", { name: /Return to village|Back to Scene|← Village/ })).toHaveCount(0);
+    await repair.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveText("An unfinished thought");
+    if (process.env.VILLAGES_MENU_SCREENSHOTS)
+      await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-return-${width}.png`) });
+    assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
     await page.close();
   }
 });

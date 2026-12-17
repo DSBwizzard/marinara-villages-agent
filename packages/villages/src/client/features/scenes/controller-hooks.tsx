@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { recoverRequest } from "./turn-recovery.js";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { RoomOperation, RoomRecordEvent, SceneChangeIssue, SceneView } from "../../../shared/contracts/village.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { useFocusRevision } from "../../shared/activity.js";
-import { request } from "../../shared/api.js";
+import { messageFrom, request, VillageApiError } from "../../shared/api.js";
+import type { SceneFailure, SceneGreetingFailure } from "./scene-error-report.js";
 import { useSceneEntryLifetime } from "./entry-lifetime.js";
 import {
   completedGreetingAfterFailure,
   currentRoom,
-  openingFailureMessage,
+  openingFailure,
   refreshSceneAfterFailure,
   staleVenueReason,
 } from "./ScenePanel.js";
@@ -20,76 +23,74 @@ export function useSceneChangesPolling(ports: {
   dismissedRoomEventIdsRef: React.RefObject<Set<string>>;
   receiveRoomRecordEvents: (events: readonly import("../../../shared/contracts/village.js").RoomRecordEvent[]) => void;
   room: import("../../../shared/contracts/village.js").SceneView;
-  setRoomChangeStatus: React.Dispatch<React.SetStateAction<{ pending: number; failed: number; rejected: number }>>;
+  roomNotices: readonly RoomRecordEvent[];
   setRoomNotices: React.Dispatch<
     React.SetStateAction<import("../../../shared/contracts/village.js").RoomRecordEvent[]>
   >;
   setRoomUnresolvedChanges: React.Dispatch<React.SetStateAction<SceneChangeIssue[]>>;
 }) {
-  const {
-    dismissedRoomEventIdsRef,
-    receiveRoomRecordEvents,
-    room,
-    setRoomChangeStatus,
-    setRoomNotices,
-    setRoomUnresolvedChanges,
-  } = ports;
+  const { dismissedRoomEventIdsRef, receiveRoomRecordEvents, room, setRoomNotices, setRoomUnresolvedChanges } = ports;
   const cursorRef = useRef({ sceneId: "", cursor: "" });
+  const shownWishIds = useEffectEvent(() =>
+    ports.roomNotices
+      .filter((event) => event.kind === "wish" && /^notice:[a-f0-9]{64}$/u.test(event.id))
+      .map((event) => event.id),
+  );
   const focusRevision = useFocusRevision(ports.visible && ports.viewing);
   const sceneChanges = ports.snapshot?.sceneChanges;
   const revision = room?.id && sceneChanges?.sceneId === room.id ? sceneChanges.revision : "";
   useEffect(() => {
-    if (!room?.id || room.memoryMode !== "live" || !ports.visible || !ports.viewing || ports.busy) return;
+    if (!room?.id || !ports.visible || !ports.viewing || ports.busy) return;
     if (cursorRef.current.sceneId !== room.id) {
       cursorRef.current = { sceneId: room.id, cursor: "" };
-      setRoomChangeStatus({ pending: 0, failed: 0, rejected: 0 });
       setRoomUnresolvedChanges([]);
     }
     const controller = new AbortController();
     let retries = 0;
-    let wasActive = false;
-    let settling = false;
     let stopped = false,
       timer: ReturnType<typeof setTimeout>;
     let cursor = cursorRef.current.cursor;
+    const knownWishes = shownWishIds();
+    let reconcileWishes = true;
+    const readPage = (limit: number, wishes: string[]) => {
+      const query = new URLSearchParams({ cursor, limit: String(limit) });
+      if (wishes.length) query.set("shownWishes", wishes.join(","));
+      return request<{
+        activeRequest?: { status?: string };
+        changes: { notices: RoomRecordEvent[] }[];
+        notices: RoomRecordEvent[];
+        dismissedNoticeIds: string[];
+        hiddenWishNoticeIds?: string[];
+        nextCursor: string;
+        hasMore: boolean;
+        unresolved: SceneChangeIssue[];
+      }>(`/rooms/${encodeURIComponent(room.id)}/changes?${query}`, { signal: controller.signal });
+    };
     const poll = async () => {
       try {
-        const answer = await request<{
-          activeRequest?: { status?: string };
-          backgroundChecks?: { status: string }[];
-          changes: { notices: RoomRecordEvent[] }[];
-          notices: RoomRecordEvent[];
-          dismissedNoticeIds: string[];
-          processingSummary: { pending: number; failed: number; rejected: number };
-          nextCursor: string;
-          hasMore: boolean;
-          unresolved: SceneChangeIssue[];
-        }>(`/rooms/${encodeURIComponent(room.id)}/changes?cursor=${encodeURIComponent(cursor)}&limit=20`, {
-          signal: controller.signal,
-        });
+        const wishes = reconcileWishes ? knownWishes : [];
+        const answer = await readPage(20, wishes.slice(0, 50));
+        const hiddenWishes = new Set(answer.hiddenWishNoticeIds ?? []);
+        for (let offset = 50; offset < wishes.length; offset += 50) {
+          const result = await readPage(1, wishes.slice(offset, offset + 50));
+          for (const id of result.hiddenWishNoticeIds ?? []) hiddenWishes.add(id);
+        }
         if (stopped) return;
+        reconcileWishes = false;
         for (const id of answer.dismissedNoticeIds ?? []) dismissedRoomEventIdsRef.current.add(id);
-        setRoomNotices((current) => current.filter((event) => !dismissedRoomEventIdsRef.current.has(event.id)));
-        receiveRoomRecordEvents([
-          ...(answer.notices ?? []),
-          ...(answer.changes ?? []).flatMap((change) => change.notices ?? []),
-        ]);
-        setRoomChangeStatus(answer.processingSummary ?? { pending: 0, failed: 0, rejected: 0 });
+        setRoomNotices((current) =>
+          current.filter((event) => !dismissedRoomEventIdsRef.current.has(event.id) && !hiddenWishes.has(event.id)),
+        );
+        receiveRoomRecordEvents(
+          [...(answer.notices ?? []), ...(answer.changes ?? []).flatMap((change) => change.notices ?? [])].filter(
+            (event) => !hiddenWishes.has(event.id),
+          ),
+        );
         setRoomUnresolvedChanges(answer.unresolved ?? []);
         cursor = answer.nextCursor ?? cursor;
         cursorRef.current.cursor = cursor;
         retries = 0;
-        // The operation/recovery monitor owns a running turn. This loop owns only its asynchronous Wish checks.
-        const active = answer.backgroundChecks?.some((job) => ["queued", "running"].includes(job.status));
         if (answer.hasMore) timer = setTimeout(() => void poll(), 25);
-        else if (room.status !== "closed" && active) {
-          wasActive = true;
-          timer = setTimeout(() => void poll(), 1500);
-        } else if (room.status !== "closed" && wasActive && !settling) {
-          settling = true;
-          timer = setTimeout(() => void poll(), 1500);
-        }
-        // Late afterApply commits change the shared snapshot revision and reopen this read.
       } catch {
         if (!stopped && retries++ < 2) timer = setTimeout(() => void poll(), 3000);
       }
@@ -102,7 +103,6 @@ export function useSceneChangesPolling(ports: {
     };
   }, [
     room?.id,
-    room?.memoryMode,
     room?.status,
     room?.sceneRevision,
     room?.operation?.status,
@@ -112,7 +112,6 @@ export function useSceneChangesPolling(ports: {
     revision,
     focusRevision,
     receiveRoomRecordEvents,
-    setRoomChangeStatus,
     setRoomUnresolvedChanges,
     setRoomNotices,
     dismissedRoomEventIdsRef,
@@ -126,7 +125,7 @@ export function useSceneSelectionReset(ports: {
   room: import("../../../shared/contracts/village.js").SceneView;
   roomCompletionRef: React.RefObject<{ roomId: string; submissionId: string }>;
   roomMoveOperationIdRef: React.RefObject<string>;
-  screen: "home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person";
+  screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
   seenRoomEventIdsRef: React.RefObject<Set<string>>;
   setLastSceneEnding: React.Dispatch<React.SetStateAction<string>>;
   setRoom: React.ActionDispatch<[next: React.SetStateAction<import("../../../shared/contracts/village.js").SceneView>]>;
@@ -138,7 +137,7 @@ export function useSceneSelectionReset(ports: {
   setRoomOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setRoomTargetId: React.Dispatch<React.SetStateAction<string>>;
   setScreen: React.Dispatch<
-    React.SetStateAction<"home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person">
+    React.SetStateAction<"home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person">
   >;
 }) {
   const {
@@ -158,8 +157,15 @@ export function useSceneSelectionReset(ports: {
     setRoomTargetId,
     setScreen,
   } = ports;
+  const isFounded = ports.snapshot?.isFounded;
+  useLayoutEffect(() => {
+    if (isFounded === false && room) {
+      setRoom(null);
+      setRoomOpen(false);
+    }
+  }, [isFounded, room, setRoom, setRoomOpen]);
   useEffect(() => {
-    if (!room?.id || room.status === "closed" || screen !== "room") return;
+    if (isFounded !== true || !room?.id || room.status === "closed" || screen !== "room") return;
     if (observedRoomIdRef.current !== room.id) {
       observedRoomIdRef.current = room.id;
       setRoomContactBoundary("");
@@ -168,6 +174,7 @@ export function useSceneSelectionReset(ports: {
       roomMoveOperationIdRef.current = null;
     }
     let disposed = false;
+    let reading = false;
     const interrupted = (reason: "inactivity" | "elsewhere") => {
       if (disposed || isLocalRoomCompletion(room.id, roomCompletionRef.current)) return;
       setRoom(null);
@@ -181,12 +188,15 @@ export function useSceneSelectionReset(ports: {
       void loadSnapshot();
     };
     const validate = () => {
-      if (isLocalRoomCompletion(room.id, roomCompletionRef.current)) return;
+      if (reading || isLocalRoomCompletion(room.id, roomCompletionRef.current)) return;
+      reading = true;
       void request<{ session: SceneView | null }>("/rooms/active")
         .then(async ({ session }) => {
           if (disposed || isLocalRoomCompletion(room.id, roomCompletionRef.current)) return;
           if (session?.id === room.id) {
-            setRoom(currentRoom(session));
+            setRoom((old) =>
+              old?.id === session.id && old.sceneRevision > session.sceneRevision ? old : currentRoom(session),
+            );
             return;
           }
           const archived = await request<{ visit: SceneView }>(`/rooms/${encodeURIComponent(room.id)}/recovery`).catch(
@@ -198,12 +208,15 @@ export function useSceneSelectionReset(ports: {
         .catch((cause) => {
           const reason = staleVenueReason(cause);
           if (reason) interrupted(reason);
+        })
+        .finally(() => {
+          reading = false;
         });
     };
     const onFocus = () => {
       if (!document.hidden) validate();
     };
-    if (room.liveSceneVersion === 1 && !document.hidden) validate();
+    if (!document.hidden) validate();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
@@ -214,8 +227,8 @@ export function useSceneSelectionReset(ports: {
   }, [
     room?.id,
     room?.status,
+    isFounded,
     ports.snapshot?.village.instant,
-    room?.liveSceneVersion,
     screen,
     loadSnapshot,
     observedRoomIdRef,
@@ -235,8 +248,8 @@ export function useSceneSelectionReset(ports: {
 
 export function useSceneOpeningWarning(ports: {
   room: import("../../../shared/contracts/village.js").SceneView;
-  roomGreetingError: { sessionId: string; message: string };
-  setRoomGreetingError: React.Dispatch<React.SetStateAction<{ sessionId: string; message: string }>>;
+  roomGreetingError: SceneGreetingFailure;
+  setRoomGreetingError: React.Dispatch<React.SetStateAction<SceneGreetingFailure>>;
 }) {
   const { room, roomGreetingError, setRoomGreetingError } = ports;
   useEffect(() => {
@@ -253,12 +266,15 @@ export function useSceneOperationPolling(ports: {
   roomBusy: boolean;
   setRoom: React.ActionDispatch<[next: React.SetStateAction<import("../../../shared/contracts/village.js").SceneView>]>;
   setRoomEnded: React.Dispatch<React.SetStateAction<boolean>>;
-  setRoomError: React.Dispatch<React.SetStateAction<string>>;
+  setRoomError: React.Dispatch<React.SetStateAction<string | SceneFailure>>;
 }) {
   const { room, roomBusy, setRoom, setRoomEnded, setRoomError } = ports;
+  const operationId = room?.operation?.id;
+  const attemptId = room?.operation?.attemptId;
   useEffect(() => {
     if (
       !room?.id ||
+      !operationId ||
       room.operation?.status !== "running" ||
       roomBusy ||
       !ports.visible ||
@@ -271,7 +287,31 @@ export function useSceneOperationPolling(ports: {
     const poll = async () => {
       if (stopped || reading || document.hidden) return;
       reading = true;
-      const latest = await refreshSceneAfterFailure(room.id, room.operation?.id, () => !stopped);
+      let latest = await refreshSceneAfterFailure(room.id, operationId, () => !stopped);
+      if (!stopped && (!latest || latest.operation?.status === "running")) {
+        const expected = latest?.operation ?? { id: operationId, attemptId };
+        const { operation } = await request<{ operation: RoomOperation | null }>(
+          `/rooms/${encodeURIComponent(room.id)}/operations/${encodeURIComponent(expected.id)}`,
+          { signal: AbortSignal.timeout(5_000) },
+        ).catch(() => ({ operation: null }));
+        if (
+          !stopped &&
+          operation?.status === "interrupted" &&
+          operation.id === expected.id &&
+          operation.attemptId === expected.attemptId
+        ) {
+          if (latest) latest = { ...latest, operation };
+          else
+            setRoom((current) =>
+              current?.id === room.id &&
+              current.operation?.status === "running" &&
+              current.operation.id === operation.id &&
+              current.operation.attemptId === operation.attemptId
+                ? { ...current, operation }
+                : current,
+            );
+        }
+      }
       reading = false;
       if (!stopped && latest) {
         setRoom(currentRoom(latest));
@@ -290,7 +330,8 @@ export function useSceneOperationPolling(ports: {
     };
   }, [
     room?.id,
-    room?.operation?.id,
+    operationId,
+    attemptId,
     room?.operation?.status,
     roomBusy,
     ports.visible,
@@ -304,34 +345,38 @@ export function useSceneOperationPolling(ports: {
 
 export function useSceneInterruptedSubmission(ports: {
   composerEditVersionRef: React.RefObject<number>;
+  roomDraftParts: import("./useScenesState.js").ScenesState["roomDraftParts"];
   restoredSceneDraftRef: React.RefObject<string>;
   room: import("../../../shared/contracts/village.js").SceneView;
-  setLegacyRecovery: React.Dispatch<React.SetStateAction<import("./useScenesState.js").LegacySceneRecovery | null>>;
+  roomBusy: boolean;
+  recoveryPending: boolean;
+  setContactRecovery: React.Dispatch<React.SetStateAction<import("./useScenesState.js").ContactRecovery | null>>;
   roomMoveOperationIdRef: React.RefObject<string>;
   setRoomContactBoundary: React.Dispatch<React.SetStateAction<string>>;
-  setRoomContactKind: React.Dispatch<React.SetStateAction<"knock" | "call">>;
   setRoomDraft: React.Dispatch<React.SetStateAction<string>>;
-  setRoomMode: React.Dispatch<React.SetStateAction<import("../../shared/types.js").SceneComposerMode>>;
   setRoomMoveZoneId: React.Dispatch<React.SetStateAction<string>>;
   setRoomTargetId: React.Dispatch<React.SetStateAction<string>>;
 }) {
   const {
     composerEditVersionRef,
+    roomDraftParts,
     restoredSceneDraftRef,
     room,
-    setLegacyRecovery,
+    roomBusy,
+    recoveryPending,
+    setContactRecovery,
     roomMoveOperationIdRef,
     setRoomContactBoundary,
-    setRoomContactKind,
     setRoomDraft,
-    setRoomMode,
     setRoomMoveZoneId,
     setRoomTargetId,
   } = ports;
   useEffect(() => {
     if (
+      roomBusy ||
+      recoveryPending ||
       !room?.id ||
-      (room.operation?.status !== "interrupted" && !room.operation?.error) ||
+      (room.operation?.stage !== "draft" && room.operation?.status !== "interrupted" && !room.operation?.error) ||
       hasPublishedRoomSubmission(room, room.operation?.id)
     )
       return;
@@ -341,29 +386,58 @@ export function useSceneInterruptedSubmission(ports: {
     const editVersion = composerEditVersionRef.current;
     void request<{ operation: RoomOperation | null }>(
       `/rooms/${encodeURIComponent(room.id)}/operations/${encodeURIComponent(room.operation.id)}`,
+      { signal: AbortSignal.timeout(5_000) },
     )
       .then(({ operation }) => {
         if (disposed || !operation?.input) return;
         if (operation.kind === "move" && operation.input.zoneId) {
           restoredSceneDraftRef.current = restoreKey;
           if (composerEditVersionRef.current === editVersion && editVersion === 0) {
-            setRoomMode("chat");
             setRoomMoveZoneId(operation.input.zoneId);
             roomMoveOperationIdRef.current = operation.id;
           }
           return;
         }
-        const legacy = ["contact", "fulfill"].includes(operation.input.mode ?? "");
-        if (legacy) {
-          setLegacyRecovery((current) => (current?.sceneId === room.id ? current : { sceneId: room.id, operation }));
+        if (operation.input.mode === "contact") {
+          setContactRecovery((current) => (current?.sceneId === room.id ? current : { sceneId: room.id, operation }));
         }
         if (!operation.input.message) return;
+        // A restored portrait action must never become a public Say draft.
+        const { plan, moveWithZoneId, accessRequest, sceneAction } = operation.input;
+        if (
+          (sceneInputComposition(operation.input) === undefined &&
+            (sceneAction?.kind === "whisper" ||
+              plan ||
+              moveWithZoneId ||
+              accessRequest ||
+              sceneAction?.kind === "availability")) ||
+          sceneAction?.kind === "room" ||
+          sceneAction?.kind === "offer" ||
+          sceneAction?.kind === "approach"
+        )
+          return;
         restoredSceneDraftRef.current = restoreKey;
-        if (composerEditVersionRef.current !== editVersion) return;
-        setRoomDraft((current) => current || operation.input?.message || "");
-        if (editVersion !== 0) return;
-        if (operation.input.mode === "leave") setRoomMode("conclude");
-        else if (operation.input.mode === "chat") setRoomMode("chat");
+        // The live request owns restoration once the player has edited this composer.
+        if ((operation.input.mode !== "contact" && editVersion !== 0) || composerEditVersionRef.current !== editVersion)
+          return;
+        const text = operation.input.message;
+        const recipient = operation.input.sceneAction;
+        const composition = sceneInputComposition(operation.input);
+        const attachment = recoverRequest(room.id, room.zoneId, {
+          plan,
+          accessRequest,
+          sceneAction,
+          moveWith:
+            moveWithZoneId && operation.input.targetId
+              ? { zoneId: moveWithZoneId, actorId: operation.input.targetId }
+              : undefined,
+        });
+        setRoomDraft((current) => {
+          if (current) return current;
+          roomDraftParts.current =
+            composition === undefined ? null : { sceneId: room.id, text, composition, recipient, attachment };
+          return text;
+        });
       })
       .catch(() => {});
     return () => {
@@ -371,16 +445,17 @@ export function useSceneInterruptedSubmission(ports: {
     };
   }, [
     room,
+    roomBusy,
+    recoveryPending,
     restoredSceneDraftRef,
     composerEditVersionRef,
+    roomDraftParts,
     setRoomDraft,
-    setRoomMode,
     setRoomMoveZoneId,
     roomMoveOperationIdRef,
     setRoomTargetId,
-    setRoomContactKind,
     setRoomContactBoundary,
-    setLegacyRecovery,
+    setContactRecovery,
   ]);
 }
 
@@ -393,11 +468,10 @@ export function useActiveSceneRestoration(ports: {
   setDebugDiscardEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setRoom: React.ActionDispatch<[next: React.SetStateAction<import("../../../shared/contracts/village.js").SceneView>]>;
   setRoomBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  setRoomGreetingError: React.Dispatch<React.SetStateAction<{ sessionId: string; message: string }>>;
-  setRoomMode: React.Dispatch<React.SetStateAction<import("../../shared/types.js").SceneComposerMode>>;
+  setRoomGreetingError: React.Dispatch<React.SetStateAction<SceneGreetingFailure>>;
   setRoomOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setScreen: React.Dispatch<
-    React.SetStateAction<"home" | "menu" | "setup" | "resume" | "preparing" | "venue" | "room" | "person">
+    React.SetStateAction<"home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person">
   >;
 }) {
   const {
@@ -410,91 +484,132 @@ export function useActiveSceneRestoration(ports: {
     setRoom,
     setRoomBusy,
     setRoomGreetingError,
-    setRoomMode,
     setRoomOpen,
     setScreen,
   } = ports;
   const lifetime = useSceneEntryLifetime({
     room,
-    isFounded,
+    isFounded: isFounded === true,
     ended: roomEnded,
     inFlight: roomSendInFlightRef,
     completion: roomCompletionRef,
     setBusy: setRoomBusy,
   });
   const [status, setStatus] = useState<"checking" | "ready" | "error">("checking");
+  const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  // A restoration attempt starts only on mount or explicit retry. Its captured
-  // selection still retires through the entry lifetime, including after handoff.
+  const [world, setWorld] = useState({ isFounded, openingOnLoad: isFounded !== false });
+  if (world.isFounded !== isFounded) {
+    setWorld({
+      isFounded,
+      openingOnLoad: world.openingOnLoad && world.isFounded !== true && isFounded !== false,
+    });
+    setStatus("checking");
+    setError("");
+    setAttempt(0);
+  }
   const restore = useEffectEvent((attempt: number) => {
+    if (!world.openingOnLoad && room && attempt === 0) {
+      setStatus("ready");
+      return;
+    }
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
     let claim: ReturnType<typeof lifetime.begin> = null;
-    void request<{ session: SceneView | null; debugDiscardEnabled: boolean }>("/rooms/active", {
-      signal: controller.signal,
-    })
-      .then(async ({ session, debugDiscardEnabled: debugEnabled }) => {
-        if (controller.signal.aborted) return;
-        setStatus("ready");
-        if (!lifetime.isCurrent()) return;
-        setDebugDiscardEnabled(debugEnabled);
-        if (!session) return;
-        const owned = lifetime.begin();
-        if (!owned) return;
-        claim = owned;
-        const owns = () => !controller.signal.aborted && lifetime.owns(owned);
-        try {
-          const restored = currentRoom(session);
-          if (!lifetime.handoff(owned, restored, roomEnded)) return;
-          setRoom(restored);
-          setRoomMode("chat");
-          setRoomOpen(true);
-          setScreen("room");
-          // A retry only checks saved state; opening generation remains an explicit action.
-          if (session.status === "opening" && attempt === 0) {
-            owned.busy = true;
-            setRoomBusy(true);
-            try {
-              const { session: greeted } = await request<{ session: SceneView }>("/rooms/greet", {
-                method: "POST",
-                body: JSON.stringify({ sessionId: session.id }),
-              });
-              if (!owns()) return;
-              const next = currentRoom(greeted);
-              if (!lifetime.handoff(owned, next, roomEnded)) return;
-              setRoom((current) => (current?.id === session.id ? next : current));
-              setRoomGreetingError((current) => (current?.sessionId === session.id ? null : current));
-            } catch (cause) {
-              if (!owns()) return;
-              const recovered = await completedGreetingAfterFailure(session.id, owns);
-              if (!owns()) return;
-              if (recovered) {
-                if (!lifetime.handoff(owned, recovered, roomEnded)) return;
-                setRoom((current) => (current?.id === session.id ? recovered : current));
-                setRoomGreetingError((current) => (current?.sessionId === session.id ? null : current));
-              } else
-                setRoomGreetingError((current) =>
-                  current && current.sessionId !== session.id
-                    ? current
-                    : { sessionId: session.id, message: openingFailureMessage(cause) },
-                );
-            }
-          }
-        } finally {
-          if (!controller.signal.aborted && lifetime.finish(owned) && owned.busy) setRoomBusy(false);
-        }
+    const check = (retries = 0) => {
+      if (controller.signal.aborted) return;
+      const timeout = AbortSignal.timeout(10_000);
+      void request<{ session: SceneView | null; debugDiscardEnabled: boolean }>("/rooms/active", {
+        signal: AbortSignal.any([controller.signal, timeout]),
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("error");
-      });
+        .then(async ({ session, debugDiscardEnabled: debugEnabled }) => {
+          if (controller.signal.aborted) return;
+          setStatus("ready");
+          setError("");
+          if (!lifetime.isCurrent()) return;
+          setDebugDiscardEnabled(debugEnabled);
+          if (!session) return;
+          const owned = lifetime.begin();
+          if (!owned) return;
+          claim = owned;
+          const owns = () => !controller.signal.aborted && lifetime.owns(owned);
+          try {
+            const restored = currentRoom(session);
+            if (!lifetime.handoff(owned, restored, roomEnded)) return;
+            setRoom(restored);
+            setRoomOpen(true);
+            setScreen("room");
+            // Only startup of an existing village can resume its opening automatically.
+            if (
+              session.status === "opening" &&
+              !session.visitEventOpening &&
+              world.openingOnLoad &&
+              attempt === 0 &&
+              retries === 0
+            ) {
+              owned.busy = true;
+              setRoomBusy(true);
+              try {
+                const { session: greeted } = await request<{ session: SceneView }>("/rooms/greet", {
+                  method: "POST",
+                  body: JSON.stringify({ sessionId: session.id }),
+                });
+                if (!owns()) return;
+                const next = currentRoom(greeted);
+                if (!lifetime.handoff(owned, next, roomEnded)) return;
+                setRoom((current) => (current?.id === session.id ? next : current));
+                setRoomGreetingError((current) => (current?.sessionId === session.id ? null : current));
+              } catch (cause) {
+                if (!owns()) return;
+                const recovered = await completedGreetingAfterFailure(session.id, owns);
+                if (!owns()) return;
+                if (recovered) {
+                  if (!lifetime.handoff(owned, recovered, roomEnded)) return;
+                  setRoom((current) => (current?.id === session.id ? recovered : current));
+                  setRoomGreetingError((current) => (current?.sessionId === session.id ? null : current));
+                } else
+                  setRoomGreetingError((current) =>
+                    current && current.sessionId !== session.id
+                      ? current
+                      : { sessionId: session.id, ...openingFailure(cause) },
+                  );
+              }
+            }
+          } finally {
+            if (!controller.signal.aborted && lifetime.finish(owned) && owned.busy) setRoomBusy(false);
+          }
+        })
+        .catch((cause) => {
+          if (controller.signal.aborted) return;
+          let message = timeout.aborted
+            ? "Scene check timed out (GET /api/villages/rooms/active)."
+            : messageFrom(cause, "Scene check failed.");
+          if (cause instanceof VillageApiError && cause.status && !message.includes(`HTTP ${cause.status}`))
+            message += ` (HTTP ${cause.status}; GET /api/villages/rooms/active)`;
+          setError(message);
+          if (
+            retries < 2 &&
+            (timeout.aborted || (cause instanceof VillageApiError && [0, 502, 503, 504].includes(cause.status)))
+          )
+            timer = setTimeout(() => check(retries + 1), 1_000 * 2 ** retries);
+          else setStatus("error");
+        });
+    };
+    check();
     return () => {
       controller.abort();
+      clearTimeout(timer);
       if (claim) lifetime.cancel(claim);
     };
   });
-  useEffect(() => restore(attempt), [attempt]);
+  useEffect(() => {
+    if (isFounded === true) return restore(attempt);
+  }, [attempt, isFounded]);
   const retry = useCallback(() => {
+    if (isFounded !== true) return;
     setStatus("checking");
+    setError("");
     setAttempt((current) => current + 1);
-  }, []);
-  return { status, retry };
+  }, [isFounded]);
+  return { status, error, retry };
 }

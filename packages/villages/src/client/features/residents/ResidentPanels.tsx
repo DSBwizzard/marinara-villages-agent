@@ -170,12 +170,16 @@ export function AvatarFace({
   portrait,
   name,
   className,
+  fullResolution = false,
+  eager = false,
   glyph = "initial",
 }: {
   portrait: Portrait | undefined;
   name: string;
   /** The frame this face is drawn in: the list's circle, or the drawer's own box. */
   className: string;
+  fullResolution?: boolean;
+  eager?: boolean;
   /**
    * What to draw when there is no picture to draw.
    *
@@ -191,17 +195,30 @@ export function AvatarFace({
   glyph?: "initial" | "person";
 }) {
   const [failedUrl, setFailedUrl] = useState("");
+  let imageUrl = portrait?.url;
+  if (!fullResolution && imageUrl?.startsWith("/api/avatars/file/")) {
+    const thumbnail = new URL(imageUrl, window.location.origin);
+    thumbnail.searchParams.set("w", "320");
+    imageUrl = thumbnail.pathname + thumbnail.search + thumbnail.hash;
+  }
   return (
     <span aria-hidden="true" className={className}>
       {portrait && portrait.url !== failedUrl ? (
         <img
-          src={portrait.url}
+          src={imageUrl}
           alt=""
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
           style={avatarCropStyle(portrait.crop)}
           onError={() => setFailedUrl(portrait.url)}
         />
       ) : glyph === "person" ? (
-        <svg className={`${ELEMENT_TAG}-person`} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <svg
+          className={`${ELEMENT_TAG}-person mari-rgb-static-icon`}
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          focusable="false"
+        >
           <path
             d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"
             fill="none"

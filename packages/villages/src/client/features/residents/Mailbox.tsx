@@ -1,9 +1,16 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { useVillageActivity } from "../../shared/activity.js";
+import { useAgendaWaiting } from "../../shared/agenda-access.js";
+import { requestNotice, type SupportNotice } from "../../shared/support-report.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MailboxMutation, MailboxView, PersonalLetter } from "../../../shared/contracts/mailbox.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
-import { request, VillageApiError } from "../../shared/api.js";
+import { invalidatesRead, request, VillageApiError, VILLAGE_ACCESS_DENIED } from "../../shared/api.js";
+import type { Keepsake } from "../../../shared/contracts/mailbox.js";
+import { KeepsakeCard } from "./KeepsakeCard.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { useLetterFont, letterFontFamily } from "../../shared/letter-font-css.js";
+import { StorybookHeading } from "../../shared/StorybookHeading.js";
 import type { PortraitMap } from "../../shared/types.js";
 import { AvatarFace } from "./ResidentPanels.js";
 import { SignatureArt } from "./villages-signature.js";
@@ -18,6 +25,8 @@ function LetterPages({
   sender,
   portrait,
   portraitName,
+  page,
+  setPage,
 }: {
   text: string;
   fontId?: string;
@@ -26,11 +35,12 @@ function LetterPages({
   sender?: VillageSnapshot["villagers"][number];
   portrait?: PortraitMap[string];
   portraitName?: string;
+  page: number;
+  setPage: React.Dispatch<React.SetStateAction<number>>;
 }) {
   const paper = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLDivElement>(null);
   const dimensions = useRef<{ width: number; height: number } | null>(null);
-  const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
   const [keepEnding, setKeepEnding] = useState(false);
   const [imageRevision, setImageRevision] = useState(0);
@@ -44,9 +54,11 @@ function LetterPages({
     const measure = () => {
       const width = node.getBoundingClientRect().width;
       if (!width || !node.clientHeight) return;
+      // Pagination changes the paper height without resizing its container.
+      const height = node.parentElement?.clientHeight ?? node.clientHeight;
       const previousSize = dimensions.current;
-      dimensions.current = { width, height: node.clientHeight };
-      if (keepEnding && previousSize && (previousSize.width !== width || previousSize.height !== node.clientHeight)) {
+      dimensions.current = { width, height };
+      if (keepEnding && previousSize && (previousSize.width !== width || previousSize.height !== height)) {
         setKeepEnding(false);
         return;
       }
@@ -93,7 +105,7 @@ function LetterPages({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [text, simpleText, fontId, fontRevision, imageRevision, page, keepEnding, sender, ending]);
+  }, [text, simpleText, fontId, fontRevision, imageRevision, page, keepEnding, sender, ending, setPage]);
   const hand = !simpleText ? sender?.signatureFallback : undefined;
   const style = {
     fontFamily: fontId ? letterFontFamily(fontId) : simpleText ? "system-ui, sans-serif" : undefined,
@@ -181,15 +193,22 @@ export function Mailbox({
   });
   const [loadedView, setView] = useState<(MailboxView & { queryKey: string }) | null>(null);
   const [folder, setFolder] = useState<"inbox" | "sent">("inbox");
+  const [journal, setJournal] = useState(false);
+  const [gifts, setGifts] = useState<Keepsake[]>([]);
+  const [giftId, setGiftId] = useState("");
   const [selection, setSelection] = useState<Selection>(null);
+  const currentSelection = useRef(selection);
+  currentSelection.current = selection;
   const [loadedLetter, setLoadedLetter] = useState<PersonalLetter | null>(null);
+  const [letterPage, setLetterPage] = useState(0);
   const [cursors, setCursors] = useState<string[]>([]);
   const [recoveryCursors, setRecoveryCursors] = useState<string[]>([]);
   const [composing, setComposing] = useState(false);
   const [recipient, setRecipient] = useState("");
+  const [visitRequests, setVisitRequests] = useState<Record<string, "invite" | "space" | "">>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | SupportNotice>("");
   const [loadError, setLoadError] = useState("");
   const [readError, setReadError] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
@@ -202,9 +221,39 @@ export function Mailbox({
   const retryIdentity = useRef<Record<string, string>>({});
   const sendIdentities = useRef(new Map<string, string>());
   const scope = snapshot?.worldScope ?? "";
+  useEffect(() => {
+    if (!open || !journal || !scope) return;
+    const abort = new AbortController();
+    setGifts([]);
+    void request<{ keepsakes: Keepsake[] }>(`/keepsakes?scope=${scope}`, { signal: abort.signal }).then(
+      (result) => {
+        if (!abort.signal.aborted) setGifts(result.keepsakes);
+      },
+      (cause) => {
+        if (!abort.signal.aborted) setError(String(cause.message ?? cause));
+      },
+    );
+    return () => abort.abort();
+  }, [open, journal, scope]);
   const cursor = cursors.at(-1) ?? "";
   const recoveryCursor = recoveryCursors.at(-1) ?? "";
   const queryKey = JSON.stringify([scope, folder, cursor, recoveryCursor]);
+  useLayoutEffect(() => {
+    const denied = (event: Event) => {
+      uiEpoch.current++;
+      navigationEpoch.current++;
+      indexLane.current++;
+      detailLane.current++;
+      setView(null);
+      setLoadedLetter(null);
+      setLetterPage(0);
+      setSelection(null);
+      setBusy(false);
+      setLoadError(event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : "Access denied.");
+    };
+    window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
+    return () => window.removeEventListener(VILLAGE_ACCESS_DENIED, denied);
+  }, []);
   const currentQuery = useRef(queryKey);
   currentQuery.current = queryKey;
   useEffect(() => {
@@ -219,25 +268,44 @@ export function Mailbox({
   useLayoutEffect(() => {
     uiEpoch.current++;
     navigationEpoch.current++;
+    setBusy(false);
+  }, [open]);
+  useLayoutEffect(() => {
+    uiEpoch.current++;
+    navigationEpoch.current++;
     setView(null);
     setLoadedLetter(null);
+    setLetterPage(0);
     setSelection(null);
     setCursors([]);
     setRecoveryCursors([]);
     setBusy(false);
     setError("");
     setReadError("");
-    if (open) {
-      setFolder("inbox");
-      setRecipient(initialResidentId);
-      setComposing(!!initialResidentId);
-    }
-  }, [open, initialResidentId, scope]);
-  const choose = (next: Selection) => {
+    setFolder("inbox");
+    setRecipient("");
+    setComposing(false);
+  }, [scope]);
+  useLayoutEffect(() => {
+    if (!open || !initialResidentId) return;
     navigationEpoch.current++;
+    setRecipient(initialResidentId);
+    setComposing(true);
+  }, [open, initialResidentId]);
+  const choose = useCallback((next: Selection) => {
+    const selection = currentSelection.current;
+    if (
+      next?.threadId !== selection?.threadId ||
+      next?.messageId !== selection?.messageId ||
+      next?.token !== selection?.token
+    )
+      setLetterPage(0);
+    navigationEpoch.current++;
+    setError("");
+    setReadError("");
     setSelection(next);
     setLoadedLetter(null);
-  };
+  }, []);
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
       if (currentQuery.current !== queryKey) return;
@@ -268,6 +336,11 @@ export function Mailbox({
     void refresh(controller.signal).catch((cause) => {
       if (!controller.signal.aborted) {
         setLoadError(cause instanceof Error ? cause.message : "Mailbox unavailable.");
+        if (invalidatesRead(cause)) {
+          setView(null);
+          setLoadedLetter(null);
+          setSelection(null);
+        }
         if (cause instanceof VillageApiError && cause.status === 409) {
           navigationEpoch.current++;
           setCursors([]);
@@ -304,8 +377,10 @@ export function Mailbox({
       })
       .catch((cause) => {
         if (!controller.signal.aborted && epoch === uiEpoch.current && lane === detailLane.current) {
-          setLoadedLetter(null);
-          setSelection(null);
+          if (invalidatesRead(cause) || (cause instanceof VillageApiError && cause.status === 409)) {
+            setLoadedLetter(null);
+            setSelection(null);
+          }
           setError(cause instanceof Error ? cause.message : "Letter unavailable.");
         }
       });
@@ -325,16 +400,20 @@ export function Mailbox({
     selected &&
     selected.message.fromId !== "player" &&
     selected.message.status === "delivered" &&
+    !selected.message.withheld &&
     !selected.message.read
       ? selected.message.id
       : "";
+  const catchupHoldingPlay = useAgendaWaiting();
+  const { visible } = useVillageActivity();
   const selectedThreadId = selected?.thread.id ?? "";
   const selectedToken = selected?.message.token ?? "";
   useEffect(() => {
     setReadError("");
-    if (!open || !selectedThreadId || !unreadId || !selectedToken) return;
+    if (!open || !visible || catchupHoldingPlay || !selectedThreadId || !unreadId || !selectedToken) return;
     const controller = new AbortController(),
       epoch = uiEpoch.current;
+    let resume: ReturnType<typeof setTimeout> | undefined;
     void request<MailboxMutation>("/mailbox/threads/" + encodeURIComponent(selectedThreadId) + "/read", {
       method: "POST",
       body: JSON.stringify({ scope, token: selectedToken, messageId: unreadId }),
@@ -347,16 +426,21 @@ export function Mailbox({
           next.scope === scope &&
           next.token === selectedToken
         ) {
-          setLoadedLetter((current) =>
-            current?.message.id === next.messageId && current.message.token === selectedToken
-              ? { ...current, message: { ...current.message, read: true } }
-              : current,
-          );
+          setDetailAttempt((attempt) => attempt + 1);
           void refreshLatest.current().catch(() => {});
         }
       })
       .catch((cause) => {
         if (!controller.signal.aborted && epoch === uiEpoch.current) {
+          if (
+            cause instanceof VillageApiError &&
+            cause.status === 409 &&
+            cause.supportDiagnostic?.code === "WORLD_ACTION_BLOCKED"
+          ) {
+            // The server can hold a read between two catch-up status polls.
+            resume = setTimeout(() => setReadAttempt((attempt) => attempt + 1), 3000);
+            return;
+          }
           if (cause instanceof VillageApiError && [404, 409].includes(cause.status)) {
             setLoadedLetter(null);
             choose(null);
@@ -364,8 +448,11 @@ export function Mailbox({
           } else setReadError(cause instanceof Error ? cause.message : "Could not read letter.");
         }
       });
-    return () => controller.abort();
-  }, [open, selectedThreadId, unreadId, selectedToken, readAttempt, scope]);
+    return () => {
+      clearTimeout(resume);
+      controller.abort();
+    };
+  }, [open, visible, catchupHoldingPlay, selectedThreadId, unreadId, selectedToken, readAttempt, scope, choose]);
   const action = async (path: string, token: string) => {
     const epoch = uiEpoch.current,
       key = scope + ":" + path + ":" + token;
@@ -387,18 +474,30 @@ export function Mailbox({
       if (epoch === uiEpoch.current) setBusy(false);
     }
   };
-  const sender = selected && snapshot.villagers.find((person) => person.characterId === selected.message.fromId);
+  const correspondents = [
+    ...(snapshot?.villagers ?? []),
+    ...(snapshot?.visitors ?? []).filter((visitor) => visitor.met),
+  ];
+  const sender =
+    selected && !selected.thread.former
+      ? correspondents.find((person) => person.characterId === selected.message.fromId)
+      : undefined;
   const fontId =
     open && !simpleText && selected?.message.fromId !== "player"
       ? (selected?.thread.letterFontId ?? sender?.letterFontId)
       : undefined;
   const fontRevision = useLetterFont(fontId);
   if (!open || !snapshot) return null;
-  const people = snapshot.villagers.map((person) => ({ id: person.characterId, name: person.name }));
+  const people = correspondents.map((person) => ({ id: person.characterId, name: person.name }));
   const shown = letters;
   const draftKey = scope + ":" + recipient;
+  const visitor = snapshot.visitors?.find(
+    (person) => person.characterId === recipient && person.met && person.visitsEnabled,
+  );
+  const visitRequest = visitor ? visitRequests[draftKey] : undefined;
   const draft = drafts[draftKey] ?? "";
   const write = (id = "") => {
+    setJournal(false);
     choose(null);
     setRecipient(id);
     setComposing(true);
@@ -406,20 +505,31 @@ export function Mailbox({
   const send = async () => {
     const epoch = uiEpoch.current,
       navigation = navigationEpoch.current;
-    const key = JSON.stringify([scope, recipient, draft]);
+    const key = JSON.stringify([scope, recipient, draft, visitRequest || null]);
     const requestId = sendIdentities.current.get(key) ?? createVillagesClientId();
     sendIdentities.current.set(key, requestId);
-    const identity = { scope, residentId: recipient, text: draft, requestId },
+    const identity = {
+        scope,
+        residentId: recipient,
+        text: draft,
+        requestId,
+        ...(visitRequest ? { visitRequest } : {}),
+      },
       savedDraftKey = draftKey;
     setBusy(true);
     setError("");
+    let stored = false;
     try {
       const next = await request<MailboxMutation>("/mailbox/threads", {
         method: "POST",
         body: JSON.stringify(identity),
       });
       if (epoch !== uiEpoch.current || next.scope !== scope) return;
+      stored = true;
       if (sendIdentities.current.get(key) === requestId) sendIdentities.current.delete(key);
+      setVisitRequests((current) =>
+        current[savedDraftKey] === visitRequest ? { ...current, [savedDraftKey]: "" } : current,
+      );
       setDrafts((current) =>
         current[savedDraftKey] === identity.text ? { ...current, [savedDraftKey]: "" } : current,
       );
@@ -431,12 +541,19 @@ export function Mailbox({
         if (folder === "sent" && !cursor) await refreshLatest.current();
       }
     } catch (cause) {
-      if (epoch === uiEpoch.current) setError(cause instanceof Error ? cause.message : "Letter could not be saved.");
+      if (epoch === uiEpoch.current) {
+        const notice = requestNotice(
+          cause,
+          "sendLetter",
+          stored ? "Couldn’t refresh Sent." : "Couldn’t confirm the letter save. Check Sent before trying again.",
+        );
+        setError(stored ? { ...notice, outcome: "saved" } : notice);
+      }
     } finally {
       if (epoch === uiEpoch.current) setBusy(false);
     }
   };
-  const detail = !!selection || composing;
+  const detail = !!selection || composing || journal;
   const retryPath = (threadId: string, messageId: string) =>
     `/mailbox/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/retry`;
 
@@ -453,10 +570,20 @@ export function Mailbox({
         }
       }}
     >
-      <div className="villages-founding-dialog villages-mailbox-dialog" role="dialog" aria-label="Mailbox">
+      <div
+        className="villages-founding-dialog villages-mailbox-dialog"
+        role="dialog"
+        aria-label="Mailbox"
+        data-reading={!!selected && !composing}
+      >
         <header>
           <div className="villages-mailbox-title">
-            <h3>Mailbox</h3>
+            {selected && !composing && (
+              <button type="button" className="villages-letter-folder-back" onClick={() => choose(null)}>
+                ← {folder === "inbox" ? "Inbox" : "Sent"}
+              </button>
+            )}
+            <StorybookHeading>Mailbox</StorybookHeading>
             {selected && !composing ? (
               <button
                 type="button"
@@ -482,56 +609,62 @@ export function Mailbox({
         </header>
         <style>{`
         .villages-mailbox-overlay{position:absolute;inset:0;z-index:1000;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;overflow:hidden;background:#0009;padding:1rem;box-sizing:border-box}
-        .villages-founding-dialog:has(.villages-letter-layout){position:relative;width:min(76rem,100%);max-width:100%;height:min(46rem,100%);max-height:100%;margin:0;padding:0;background:#53341f url('/api/capability-packages/villages/assets/menu-desk.jpg') center/cover;color:#34271c;border:1px solid #806044;box-shadow:0 14px 50px #0009;font-family:Georgia,"Times New Roman",serif}
-        .villages-founding-dialog:has(.villages-letter-layout)>header{display:flex;align-items:center;justify-content:space-between;background:transparent;color:#fff7eb;border:0;padding:1.25rem 1.8rem .7rem}
-        .villages-founding-dialog:has(.villages-letter-layout)>header h3{font:700 clamp(1.8rem,3.2vw,2.8rem) Georgia,serif;color:#fff7eb;text-shadow:0 2px 3px #261407}
+        .villages-founding-dialog:has(.villages-letter-layout){position:relative;width:min(76rem,100%);max-width:100%;height:min(46rem,100%);max-height:100%;margin:0;padding:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:1px solid #a39b84;box-shadow:0 14px 50px #0009;font-family:var(--menu-font,Georgia,serif)}
+        .villages-founding-dialog:has(.villages-letter-layout)>header{display:flex;align-items:center;justify-content:space-between;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:0;padding:1.25rem 1.8rem .7rem}
+        .villages-letter-folder-back{display:none}
+        @container village-desk (max-width:700px){
+          .villages-mailbox-dialog[data-reading=true]>header>button,.villages-mailbox-dialog[data-reading=true] .villages-mailbox-title>.marinara-capability-villages-storybook-heading{display:none}
+          .villages-mailbox-dialog[data-reading=true] .villages-mailbox-title{width:100%;justify-content:space-between}
+          .villages-mailbox-dialog .villages-mailbox-title .villages-letter-folder-back{display:block;border:0;background:transparent;color:inherit;padding-inline:0}
+          .villages-mailbox-dialog[data-reading=true] .villages-letter-paper button.villages-letter-back{display:none}
+        }
         .villages-mailbox-title{display:flex;align-items:center;gap:.8rem;min-width:0}
-        .villages-founding-dialog .villages-mailbox-title .villages-letter-reading{min-height:44px;border:1px solid #b18f69;background:#efdbb9;color:#302116;border-radius:.35rem;padding:.45rem .7rem;font:1rem Georgia,serif;white-space:nowrap}
-        .villages-founding-dialog .villages-mailbox-title .villages-letter-reading[aria-pressed=true]{background:#57717a;color:#fff;border-color:#38535d;box-shadow:inset 0 0 0 1px #fff8}
-        .villages-founding-dialog .villages-mailbox-title .villages-letter-reading:focus-visible{outline:3px solid #c1acff;outline-offset:2px}
-        .villages-founding-dialog:has(.villages-letter-layout)>header>button{background:transparent;border:0;color:#fff7eb;font:1.4rem Georgia,serif;min-width:44px;min-height:44px}
+        .villages-founding-dialog .villages-mailbox-title .villages-letter-reading{min-height:44px;border:1px solid #a39b84;background:var(--menu-panel-primary,#969b7e);color:var(--menu-selected-ink,#292938);border-radius:.35rem;padding:.45rem .7rem;font:1rem var(--menu-font,Georgia,serif);white-space:nowrap}
+        .villages-founding-dialog .villages-mailbox-title .villages-letter-reading[aria-pressed=true]{background:var(--menu-selection-fill,#b97980);color:var(--menu-selected-ink,#fff);border-color:var(--menu-selected-border,#d39a9f);box-shadow:inset 0 0 0 1px #fff8}
+        .villages-founding-dialog .villages-mailbox-title .villages-letter-reading:focus-visible{outline:3px solid #dca5ab;outline-offset:2px}
+        .villages-founding-dialog:has(.villages-letter-layout)>header>button{background:transparent;border:0;color:var(--menu-dossier-ink,#f0dfbc);font:1.4rem var(--menu-font,Georgia,serif);min-width:44px;min-height:44px}
         .villages-letter-layout{display:grid;grid-template-columns:minmax(15rem,36%) minmax(0,1fr);gap:1rem;padding:.5rem 1.8rem 1.6rem;min-height:0;flex:1;overflow:hidden;box-sizing:border-box}
-        .villages-letter-list,.villages-letter-paper{min-width:0;min-height:0;color:#2c2118;background:radial-gradient(ellipse at 20% 10%,#fff7e6aa,transparent 60%),linear-gradient(120deg,#f5e6c8,#e9d4ad);border:1px solid #b99467;border-radius:.3rem;box-shadow:0 3px 9px #261407a0,inset 0 0 28px #a4763a22}
+        .villages-letter-list,.villages-letter-paper{min-width:0;min-height:0;color:var(--menu-dossier-ink,#f0dfbc);background:radial-gradient(ellipse at 20% 10%,#fff7e6aa,transparent 60%),linear-gradient(120deg,#514157,#514157);border:1px solid #a39b84;border-radius:.3rem;box-shadow:0 3px 9px #261407a0,inset 0 0 28px #a4763a22}
         .villages-letter-list{display:flex;flex-direction:column;overflow:hidden;padding:.75rem}
         .villages-letter-list-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.5rem}
-        .villages-letter-folders{display:flex;gap:.2rem}
-        .villages-founding-dialog .villages-letter-layout button{font-family:Georgia,"Times New Roman",serif;cursor:pointer}
-        .villages-founding-dialog .villages-letter-folders button{border:0;background:transparent;color:#614b37;padding:.45rem .55rem;font-size:1rem}
-        .villages-founding-dialog .villages-letter-folders button[aria-pressed=true]{color:#21170f;border-bottom:2px solid #936946;font-weight:bold}
-        .villages-founding-dialog .villages-letter-compose{border:1px solid #ae8960;border-radius:.25rem;background:#f3dfbc;color:#352315;padding:.55rem .8rem;white-space:nowrap;box-shadow:0 2px 3px #79512d38}
+        .villages-letter-folders{display:flex;gap:.35rem;border-bottom:1px solid var(--border,#a39b8460)}
+        .villages-founding-dialog .villages-letter-layout button{font-family:var(--menu-font,Georgia,serif);cursor:pointer}
+        .villages-founding-dialog .villages-letter-folders button{border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);padding:.45rem .55rem;font-size:1rem}
+        .villages-founding-dialog .villages-letter-folders button[aria-pressed=true]{color:var(--menu-selected-ink,#fff0d5);border-bottom-color:var(--menu-tab-line,#d29399)}
+        .villages-founding-dialog .villages-letter-compose{border:1px solid #a5ac8b;border-radius:7px;background:var(--menu-panel-primary,#969b7e);color:var(--menu-selected-ink,#292938);padding:.55rem .8rem;white-space:nowrap;box-shadow:none}
         .villages-letter-rows{min-height:0;overflow:auto}
-        .villages-founding-dialog .villages-letter-row{display:flex;align-items:center;gap:.75rem;width:100%;min-height:5.6rem;padding:.7rem;text-align:left;background:transparent;color:#2c2118;border:1px solid transparent;border-bottom-color:#ccb493;border-radius:.25rem}
-        .villages-founding-dialog .villages-letter-row[aria-pressed=true]{background:#c4d8df;border-color:#91afbc;box-shadow:inset 0 0 10px #a2b9bd55}
-        .villages-letter-face{position:relative;display:grid;place-items:center;flex:none;width:3.7rem;height:3.7rem;overflow:hidden;background:#d8c4a4;border-radius:50%;font-size:1.6rem}
+        .villages-founding-dialog .villages-letter-row{display:flex;align-items:center;gap:.75rem;width:100%;min-height:5.6rem;padding:.7rem;text-align:left;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:1px solid transparent;border-bottom-color:var(--menu-dossier-line,#a39b8460);border-radius:.25rem}
+        .villages-founding-dialog .villages-letter-row[aria-pressed=true]{background:#b979809e;border-color:#c78d93;box-shadow:inset 0 0 10px #a2b9bd55}
+        .villages-letter-face{position:relative;display:grid;place-items:center;flex:none;width:3.7rem;height:3.7rem;overflow:hidden;background:#969b7e;border-radius:7px;font-size:1.6rem}
         .villages-letter-face img{position:absolute;width:100%;height:100%;object-fit:cover}
         .villages-letter-row>span:last-child{min-width:0;flex:1}.villages-letter-row strong,.villages-letter-row small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.villages-letter-row strong{font-size:1.35rem}.villages-letter-row small{font-size:1rem;margin-top:.2rem}
-        .villages-letter-paper{position:relative;display:flex;flex-direction:column;overflow:auto;padding:clamp(1.2rem,3vw,2.5rem);box-shadow:4px 5px 0 #d1bb98,0 4px 12px #26140799,inset 0 0 35px #a4763a20}
+        .villages-letter-paper{position:relative;display:flex;flex-direction:column;overflow:auto;padding:clamp(1.2rem,3cqw,2.5rem);box-shadow:4px 5px 0 #d1bb98,0 4px 12px #26140799,inset 0 0 35px #a4763a20}
         .villages-letter-paper[data-reading=true]{overflow:hidden}
-        .villages-letter-heading{display:flex;align-items:flex-start;gap:1rem;border-bottom:1px solid #c7ad89;padding-bottom:1rem}.villages-letter-heading h2{margin:0;font-size:clamp(1.8rem,3vw,2.7rem);color:#241a13}.villages-letter-heading small{display:block;margin-top:.25rem;font-size:1rem;color:#6c5640}
+        .villages-letter-heading{display:flex;align-items:flex-start;gap:1rem;border-bottom:1px solid var(--menu-dossier-line,#a39b8460);padding-bottom:1rem}.villages-letter-heading h2{margin:0;font-size:clamp(1.8rem,3cqw,2.7rem);color:var(--menu-dossier-ink,#f0dfbc)}.villages-letter-heading small{display:block;margin-top:.25rem;font-size:1rem;color:var(--menu-dossier-muted,#d0c1b3)}
         .villages-letter-pages{flex:1;min-height:0;overflow:hidden;column-count:1;column-gap:0;column-fill:auto}
         .villages-letter-pages .villages-letter-portrait{float:right;width:5rem;height:5rem;margin:0 0 .65rem 1rem;border-radius:.2rem;background:transparent;font-size:2.5rem}
-        .villages-letter-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:clamp(1.05rem,1.6vw,1.4rem);line-height:1.55;margin:.5rem 0;orphans:1;widows:1}
+        .villages-letter-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:clamp(1.05rem,1.6cqw,1.4rem);line-height:1.55;margin:.5rem 0;orphans:1;widows:1}
         .villages-letter-ending{break-inside:avoid}.villages-letter-ending .villages-letter-text{margin:0}
-        .villages-letter-signature{clear:both;break-inside:avoid;width:min(14rem,60%);margin:.5rem 0 .5rem auto;color:#59434c;text-align:right}
+        .villages-letter-signature{clear:both;break-inside:avoid;width:min(14rem,60%);margin:.5rem 0 .5rem auto;color:var(--menu-dossier-muted,#d8b7c4);text-align:right}
         .villages-letter-pagination{display:flex;align-items:center;justify-content:center;gap:1rem;min-height:44px}
-        .villages-founding-dialog .villages-letter-pagination button{min-width:44px;min-height:44px;border:0;background:transparent;color:#493526;font-size:1.6rem}
+        .villages-founding-dialog .villages-letter-pagination button{min-width:44px;min-height:44px;border:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);font-size:1.6rem}
         .villages-letter-signature .marinara-capability-villages-signature-art{width:100%;max-width:100%}
         .villages-letter-signature .marinara-capability-villages-signature-image{display:block;margin-left:auto;max-width:100%;max-height:7rem;object-fit:contain;mix-blend-mode:multiply}
         .villages-letter-signature .marinara-capability-villages-signature-name{display:block;font:italic 2rem/1.4 var(--notebook-hand, cursive);overflow-wrap:anywhere}
         .villages-letter-signature .marinara-capability-villages-signature-name[data-hand="bold"]{font-weight:700}
         .villages-letter-signature .marinara-capability-villages-signature-flourish{display:block;width:100%;height:1rem;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
-        .villages-letter-actions{display:flex;gap:.65rem;flex-wrap:wrap;margin-top:auto}.villages-founding-dialog .villages-letter-actions button{min-height:44px;padding:.65rem 1.25rem;border:1px solid #b18f69;border-radius:.35rem;background:#efdbb9;color:#302116;box-shadow:0 2px 4px #7b56352e;font-size:1.05rem}
-        .villages-letter-compose-fields{display:grid;gap:1rem;flex:1;margin-top:1.2rem}.villages-letter-compose-fields label{display:grid;gap:.4rem;font-size:1.1rem}.villages-founding-dialog .villages-letter-compose-fields :is(select,textarea){width:100%;box-sizing:border-box;background:#fff9ed;color:#302116;border:1px solid #b99a72;border-radius:.25rem;padding:.65rem;font:1.05rem Georgia,serif}.villages-letter-compose-fields textarea{min-height:10rem;resize:vertical}
-        .villages-letter-empty{font-size:1.1rem;line-height:1.5}.villages-letter-back{display:none}.villages-letter-error{color:#6d261b;background:#f9e9d5;padding:.6rem 1rem;margin:0 1.8rem}
-        .villages-letter-layout :is(button,select,textarea):focus-visible{outline:3px solid #385c6b;outline-offset:2px}.villages-letter-layout button:disabled{opacity:.55;cursor:default}
+        .villages-letter-actions{display:flex;gap:.65rem;flex-wrap:wrap;margin-top:auto}.villages-founding-dialog .villages-letter-actions button{min-height:44px;padding:.65rem 1.25rem;border:1px solid #a39b84;border-radius:.35rem;background:var(--menu-panel-primary,#969b7e);color:var(--menu-selected-ink,#292938);box-shadow:0 2px 4px #7b56352e;font-size:1.05rem}
+        .villages-letter-compose-fields{display:grid;gap:1rem;flex:1;margin-top:1.2rem}.villages-letter-compose-fields label{display:grid;gap:.4rem;font-size:1.1rem}.villages-founding-dialog .villages-letter-compose-fields :is(select,textarea){width:100%;box-sizing:border-box;background:var(--menu-field-day,#514157);color:var(--menu-dossier-ink,#f0dfbc);border:1px solid #a39b84;border-radius:.25rem;padding:.65rem;font:1.05rem var(--menu-font,Georgia,serif)}.villages-letter-compose-fields textarea{min-height:10rem;resize:vertical}
+        .villages-letter-empty{font-size:1.1rem;line-height:1.5}.villages-letter-back{display:none}.villages-letter-error{color:var(--menu-warning-ink,#f3c2b8);background:var(--menu-warning-surface,#593947);padding:.6rem 1rem;margin:0 1.8rem}
+        .villages-letter-layout :is(button,select,textarea):focus-visible{outline:3px solid #dca5ab;outline-offset:2px}.villages-letter-layout button:disabled{opacity:.55;cursor:default}
         @media(max-height:700px){.villages-founding-dialog:has(.villages-letter-layout)>header{padding:.5rem 1.2rem .25rem}.villages-letter-layout{padding:.25rem 1rem .75rem}.villages-letter-paper{padding:1rem}.villages-letter-heading{padding-bottom:.4rem}}
-        @media(max-width:704px){.villages-mailbox-overlay{padding:0}.villages-founding-dialog:has(.villages-letter-layout){width:100%;max-width:100%;height:100%;max-height:100%;border:0;border-radius:0}.villages-founding-dialog:has(.villages-letter-layout)>header{padding:.7rem 1rem .35rem}.villages-letter-layout{display:flex;padding:.4rem .8rem .8rem;gap:0}.villages-letter-list,.villages-letter-paper{flex:1}.villages-letter-layout[data-detail=true] .villages-letter-list{display:none}.villages-letter-layout[data-detail=false] .villages-letter-paper{display:none}.villages-letter-paper{padding:1.2rem}.villages-letter-pages .villages-letter-portrait{width:4rem;height:4rem;font-size:2rem}.villages-founding-dialog .villages-letter-paper .villages-letter-back{display:block;align-self:flex-start;margin:0 0 .7rem;border:0;background:transparent;color:#59442f;padding:.4rem 0;font:1rem Georgia,serif;box-shadow:none}.villages-letter-error{margin:0 .8rem}}
-        @media(max-width:704px) and (max-height:700px){.villages-letter-paper{padding:.75rem}.villages-founding-dialog .villages-letter-paper .villages-letter-back{margin-bottom:.25rem}}
+        @container village-desk (max-width:700px){.villages-mailbox-overlay{padding:0}.villages-founding-dialog:has(.villages-letter-layout){width:100%;max-width:100%;height:100%;max-height:100%;border:0;border-radius:0}.villages-founding-dialog:has(.villages-letter-layout)>header{padding:.7rem 1rem .35rem}.villages-letter-layout{display:flex;padding:.4rem .8rem .8rem;gap:0}.villages-letter-list,.villages-letter-paper{flex:1}.villages-letter-layout[data-detail=true] .villages-letter-list{display:none}.villages-letter-layout[data-detail=false] .villages-letter-paper{display:none}.villages-letter-paper{padding:1.2rem}.villages-letter-pages .villages-letter-portrait{width:4rem;height:4rem;font-size:2rem}.villages-founding-dialog .villages-letter-paper .villages-letter-back{display:block;align-self:flex-start;margin:0 0 .7rem;border:0;background:transparent;color:var(--menu-dossier-muted,#d0c1b3);padding:.4rem 0;font:1rem var(--menu-font,Georgia,serif);box-shadow:none}.villages-letter-error{margin:0 .8rem}}
+        @media(max-height:700px){
+@container village-desk (max-width:700px){.villages-letter-paper{padding:.75rem}.villages-founding-dialog .villages-letter-paper .villages-letter-back{margin-bottom:.25rem}}}
+
       `}</style>
         {error || loadError ? (
-          <p className="villages-letter-error" role="alert">
-            {error || loadError}
-          </p>
+          <ErrorNotice action="mailbox" message={error || loadError} className="villages-letter-error" />
         ) : null}
         <div className="villages-letter-layout" data-detail={detail}>
           <nav className="villages-letter-list" aria-label="Letters">
@@ -539,8 +672,9 @@ export function Mailbox({
               <div className="villages-letter-folders" aria-label="Mailbox folders">
                 <button
                   type="button"
-                  aria-pressed={folder === "inbox"}
+                  aria-pressed={!journal && folder === "inbox"}
                   onClick={() => {
+                    setJournal(false);
                     setFolder("inbox");
                     setCursors([]);
                     choose(null);
@@ -551,8 +685,9 @@ export function Mailbox({
                 </button>
                 <button
                   type="button"
-                  aria-pressed={folder === "sent"}
+                  aria-pressed={!journal && folder === "sent"}
                   onClick={() => {
+                    setJournal(false);
                     setFolder("sent");
                     setCursors([]);
                     choose(null);
@@ -561,16 +696,32 @@ export function Mailbox({
                 >
                   Sent
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={journal}
+                  onClick={() => {
+                    setJournal(true);
+                    choose(null);
+                    setComposing(false);
+                  }}
+                >
+                  Keepsakes
+                </button>
               </div>
               <button className="villages-letter-compose" type="button" onClick={() => write()}>
                 Write a letter
               </button>
             </div>
-            <div className="villages-letter-rows">
+            <div className="villages-letter-rows" style={journal ? { display: "none" } : undefined}>
               {view?.recoveryTotal ? <h4>Recovery</h4> : null}
               {(view?.recovery ?? []).map((row) => (
                 <article key={row.messageId}>
-                  <p>{row.label}</p>
+                  <ErrorNotice
+                    action="processLetter"
+                    message={row.label}
+                    diagnostic={row.processingDiagnostic}
+                    outcome="letterKept"
+                  />
                   <div className="villages-letter-actions">
                     <button
                       type="button"
@@ -626,16 +777,18 @@ export function Mailbox({
                   }}
                 >
                   <AvatarFace
-                    portrait={portraits[thread.residentId]}
+                    portrait={thread.former ? undefined : portraits[thread.residentId]}
                     name={thread.residentName}
                     className="villages-letter-face"
                   />
                   <span>
                     <strong>{thread.residentName}</strong>
                     <small>
-                      {message.fromId !== "player" && !message.read
-                        ? `New · ${new Date(message.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
-                        : message.preview}
+                      {message.withheld
+                        ? "Unavailable"
+                        : message.fromId !== "player" && !message.read
+                          ? `New · ${new Date(message.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+                          : message.preview}
                     </small>
                   </span>
                 </button>
@@ -675,6 +828,7 @@ export function Mailbox({
               type="button"
               className="villages-letter-back"
               onClick={() => {
+                setJournal(false);
                 choose(null);
                 setComposing(false);
               }}
@@ -707,7 +861,7 @@ export function Mailbox({
                         setRecipient(event.target.value);
                       }}
                     >
-                      <option value="">Choose a resident</option>
+                      <option value="">Choose a correspondent</option>
                       {people.map((person) => (
                         <option key={person.id} value={person.id}>
                           {person.name}
@@ -715,6 +869,26 @@ export function Mailbox({
                       ))}
                     </select>
                   </label>
+                  {visitor && (
+                    <label>
+                      Visit preference
+                      <select
+                        value={visitRequest || ""}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const choice = event.currentTarget.value;
+                          setVisitRequests((current) => ({
+                            ...current,
+                            [draftKey]: choice === "invite" || choice === "space" ? choice : "",
+                          }));
+                        }}
+                      >
+                        <option value="">Letter only</option>
+                        <option value="invite">Invite for the next 3 days (visit optional)</option>
+                        <option value="space">Ask for 7 days without visits</option>
+                      </select>
+                    </label>
+                  )}
                   <label>
                     Message
                     <textarea
@@ -735,21 +909,66 @@ export function Mailbox({
                   </button>
                 </div>
               </>
+            ) : journal ? (
+              <section aria-label="Keepsakes Journal">
+                <h4>Keepsakes Journal</h4>
+                {gifts.length ? (
+                  gifts.map((gift) => (
+                    <div key={gift.id}>
+                      <button
+                        type="button"
+                        aria-expanded={gift.id === giftId}
+                        onClick={() => setGiftId(gift.id === giftId ? "" : gift.id)}
+                      >
+                        {gift.caption}
+                      </button>
+                      {gift.id === giftId ? <KeepsakeCard key={scope + gift.id} gift={gift} scope={scope} /> : null}
+                    </div>
+                  ))
+                ) : (
+                  <p>No Keepsakes yet.</p>
+                )}
+              </section>
             ) : selected ? (
               <>
-                <LetterPages
-                  key={selected.thread.id + ":" + selected.message.id}
-                  text={selected.message.text}
-                  fontId={fontId}
-                  simpleText={simpleText}
-                  fontRevision={fontRevision}
-                  sender={selected.message.fromId !== "player" ? sender : undefined}
-                  portrait={selected.message.fromId !== "player" ? portraits[selected.thread.residentId] : undefined}
-                  portraitName={selected.message.fromId !== "player" ? selected.thread.residentName : undefined}
+                {selected.message.withheld ? null : selected.message.fromId !== "player" && !selected.message.read ? (
+                  <p role="status">
+                    {catchupHoldingPlay ? "Catch-up must finish before you can open this letter." : "Opening letter…"}
+                  </p>
+                ) : (
+                  <LetterPages
+                    key={selected.thread.id + ":" + selected.message.id}
+                    page={letterPage}
+                    setPage={setLetterPage}
+                    text={selected.message.text}
+                    fontId={fontId}
+                    simpleText={simpleText}
+                    fontRevision={fontRevision}
+                    sender={selected.message.fromId !== "player" ? sender : undefined}
+                    portrait={
+                      selected.message.fromId !== "player" && !selected.thread.former
+                        ? portraits[selected.thread.residentId]
+                        : undefined
+                    }
+                    portraitName={selected.message.fromId !== "player" ? selected.thread.residentName : undefined}
+                  />
+                )}
+                {selected.message.visitRequest && (
+                  <p>{selected.message.visitRequest === "invite" ? "Invited to visit" : "Asked for space"}</p>
+                )}
+                {selected.keepsake ? (
+                  <KeepsakeCard key={scope + selected.keepsake.id} gift={selected.keepsake} scope={scope} />
+                ) : null}
+                <ErrorNotice
+                  action={selected.message.processingDiagnostic ? "processLetter" : "mailbox"}
+                  message={selected.message.error ?? ""}
+                  outcome={selected.message.processingDiagnostic ? "letterKept" : undefined}
+                  diagnostic={selected.message.processingDiagnostic}
                 />
-                {selected.message.error ? <p role="status">{selected.message.error}</p> : null}
                 <div className="villages-letter-actions">
                   {selected.message.fromId !== "player" &&
+                  selected.message.read &&
+                  !selected.thread.former &&
                   people.some((person) => person.id === selected.thread.residentId) ? (
                     <button type="button" onClick={() => write(selected.thread.residentId)}>
                       Write back
@@ -768,9 +987,9 @@ export function Mailbox({
                   ) : null}
                 </div>
               </>
-            ) : (
+            ) : shown.length ? (
               <p className="villages-letter-empty">Choose a letter to read.</p>
-            )}
+            ) : null}
           </section>
         </div>
       </div>

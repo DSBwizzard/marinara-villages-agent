@@ -1,47 +1,76 @@
-import { findLocation } from "../../domain/rules/places.js";
-import { findNpc } from "../../domain/rules/places.js";
+import { captureRoomObservation, zoneObservationKey } from "../../domain/rules/zone-observation.js";
+import { zonePictureContext } from "../../domain/rules/zone-picture.js";
+import { retainNativeFact } from "../../domain/rules/native-continuity.js";
+import { nativeEpisodeId } from "../../domain/rules/episode-sources.js";
+import { continuityActor } from "../../domain/rules/continuity-actors.js";
+import { findLocation, hasAssociatedNpc } from "../../domain/rules/places.js";
 import { randomUUID } from "node:crypto";
-import { observeVillageClock, villageClockShiftMs, villageNow } from "../../adapters/time/clock-gate.js";
+import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
+import type { VillageCardCharacter, VillageState } from "../../domain/models/world.js";
+import type { SpriteManagerState } from "../../../shared/contracts/sprites.js";
+import { managerResidentSprite } from "../../domain/rules/sprite-manager-model.js";
+import { villageWorldScope } from "../../domain/rules/village-identity.js";
+import { cardCharacters } from "../../domain/rules/visitors.js";
 import { conflict } from "../../domain/rules/errors.js";
+import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
+import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
+import { completeVisitorIntroduction, PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
+import { queueTrespassReaction } from "../../domain/rules/scene-trespass.js";
 
 import {
   accessExits,
   captureSceneAttendance,
   sceneZoneOccupants,
-  sameSceneRoutine,
+  projectLiveAttendance,
 } from "../../domain/rules/scene-attendance.js";
 import { captureSceneContinuity, sceneContinuityView } from "../../domain/rules/scene-continuity.js";
-import { captureSceneLayout } from "../../domain/rules/scene-layout.js";
+import { requireSceneZoneId, captureSceneLayout } from "../../domain/rules/scene-layout.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
-import { semanticBlocker } from "../../domain/rules/semantic-continuity.js";
+import { expirePlayerVisitsOnReturn, playerVisitAbsenceElapsed } from "../../domain/rules/return-catchup-state.js";
+import { narrationBlocker } from "../../domain/rules/scene-submissions.js";
 import { appendLine } from "../../domain/rules/scene-record.js";
 import { claimVisitPermission, evaluateZoneAccess } from "../../domain/rules/venue-access.js";
-import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import {
-  canInviteToZone,
-  legacyZoneId,
-  resolveVenueZone,
-  zoneArea,
-  zoneClosed,
-} from "../../domain/rules/venue-zones.js";
+  contactPath,
+  contactPosition,
+  retainsCompanyRefusal,
+  sceneAccessContext,
+} from "../../domain/rules/venue-contact.js";
+import { resolveVenueZone, zoneArea, zoneClosed } from "../../domain/rules/venue-zones.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 export interface LiveScenePorts {
+  releaseFailedDraft?(scene: VenueScene): Promise<void>;
   readActive: typeof import("../../adapters/storage/scene-store.js").readActive;
   readSession: typeof import("../../adapters/storage/scene-store.js").readSession;
   changeSession: typeof import("../../adapters/storage/scene-store.js").changeSession;
   clearActivePointer: typeof import("../../adapters/storage/scene-store.js").clearActivePointer;
   hasVenueOperation: typeof import("../../jobs/venue-coordinator.js").hasVenueOperation;
+  withSceneWork<T>(id: string, work: () => Promise<T>): Promise<T>;
+  withIdleSceneWork(id: string, work: () => Promise<void>): Promise<void>;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
   mutateVillageState: typeof import("../world/village-store.js").mutateVillageState;
+  activityChanged?(): void;
+  settleVisitorAttendance?(state: VillageState, at: Date): VillageState | Promise<VillageState>;
+  initializeCharacterSprites?(
+    scope: string,
+    character: VillageCardCharacter,
+  ): Promise<SpriteManagerState | null | undefined>;
 }
 const ACTIVITY_WRITE_MS = 15 * 1000;
 /** Inert active-Scene lifecycle and attendance coordination with originating connections. */
 export function createLiveScenes({
+  releaseFailedDraft,
+  activityChanged,
   readActive,
   readSession,
   changeSession,
   clearActivePointer,
   hasVenueOperation,
+  withSceneWork,
+  withIdleSceneWork,
+  initializeCharacterSprites,
+  settleVisitorAttendance,
   readVillageState: readVillageStateWithoutPlaces,
   mutateVillageState: mutateVillageStateWithoutPlaces,
 }: LiveScenePorts) {
@@ -49,48 +78,179 @@ export function createLiveScenes({
     readVillageStateWithoutPlaces({ ...options, memories: true });
   const mutateVillageState: typeof mutateVillageStateWithoutPlaces = (change, options) =>
     mutateVillageStateWithoutPlaces(change, { ...options, memories: true });
-  async function alignSceneClock(session: VenueScene): Promise<VenueScene> {
-    const total = villageClockShiftMs();
-    if (session.status === "closed" || (session.clockShiftMs ?? 0) === total) return session;
-    return changeSession(session.id, (current) => {
-      const delta = total - (current.clockShiftMs ?? 0);
-      const at = Date.parse(current.lastActivityAt || current.startedAt);
-      if (Number.isFinite(at)) current.lastActivityAt = new Date(at + delta).toISOString();
-      current.clockShiftMs = total;
-    });
+  async function canGenerateZonePicture(
+    venueId: string,
+    zoneId: string,
+    guard?: (state: import("../../domain/models/world.js").VillageState) => boolean,
+    fromObservation = false,
+  ): Promise<boolean> {
+    await observeVillageClock();
+    if (fromObservation) {
+      const state = await readVillageState();
+      const zone = state.venues.find((row) => row.id === venueId)?.zones?.find((row) => row.id === zoneId);
+      return !!zone?.observed && (!guard || guard(state));
+    }
+    const pointer = await readActive();
+    if (!pointer.sessionId) return false;
+    const scene = await readSession(pointer.sessionId),
+      state = await readVillageState();
+    const at = villageNow().toISOString();
+    const venue = state.venues.find((row) => row.id === venueId);
+    const zone = venue && resolveVenueZone(venue, zoneId);
+    if (
+      !venue ||
+      !venue.access ||
+      !zone ||
+      (guard && !guard(state)) ||
+      scene.status !== "active" ||
+      scene.placeId !== venueId ||
+      scene.zoneId !== zoneId ||
+      scene.villageSeed !== state.seed ||
+      (scene.continuity && scene.continuity.setupAt !== state.setupAt) ||
+      narrationBlocker(scene) ||
+      (scene.operation && (scene.operation.status !== "complete" || scene.operation.error)) ||
+      zoneClosed(zone) ||
+      zone.observed?.context !== zonePictureContext(state, venue, zone, at)
+    )
+      return false;
+    const captured = findLocation(scene.continuity?.facts, venueId);
+    const capturedZone = captured && resolveVenueZone(captured, zoneId);
+    if (captured && (!capturedZone || captured.form !== venue.form)) return false;
+    if (
+      !evaluateZoneAccess(venue, zone, "player", {
+        ...sceneAccessContext(scene, undefined, state.timeZone),
+        unavailable: zoneClosed(zone),
+        environment: state.narrative,
+      }).allowed
+    )
+      return false;
+    if ((await readActive()).sessionId !== scene.id) return false;
+    const latest = await readSession(scene.id);
+    return (
+      latest.placeId === scene.placeId &&
+      latest.zoneId === scene.zoneId &&
+      latest.status === "active" &&
+      !narrationBlocker(latest) &&
+      (!latest.operation || (latest.operation.status === "complete" && !latest.operation.error))
+    );
   }
-  async function completeGathering(session: VenueScene): Promise<void> {
-    if (!session.openingGatheringId) return;
-    await mutateVillageState((state) => {
-      if (
-        state.seed === session.villageSeed &&
-        state.opening?.stage === "gathering" &&
-        state.opening.gatheringSceneId === session.id &&
-        state.opening.id === session.openingGatheringId
-      )
-        state.opening.stage = "complete";
-    });
-  }
+
   async function activeVenueSession(): Promise<VenueScene | null> {
     const active = await readActive();
     if (!active.sessionId) return null;
     let session = await readSession(active.sessionId);
-    if ((await observeVillageClock())?.paused) return session;
-    session = await alignSceneClock(session);
+    await observeVillageClock();
+    if (session.arrival && !session.arrival.settled) {
+      const arrival = session.arrival;
+      await withSceneWork(arrival.sourceId, async () => {
+        session = await readSession(session.id);
+        if (session.arrival?.settled) return;
+        const source = await changeSession(arrival.sourceId, (state) => {
+          if (state.status === "closed") return;
+          state.status = "closed";
+          state.endedAt = session.startedAt;
+          state.endReason = "player";
+        });
+        if (arrival.outing) {
+          const { party, from, identities, playerName, departureWitnesses } = arrival.outing;
+          await mutateVillageState(
+            (world) => {
+              if (
+                world.seed !== source.villageSeed ||
+                (source.continuity && world.setupAt !== source.continuity.setupAt)
+              )
+                throw conflict("This journey belongs to a different Village.");
+              const receiptId = nativeEpisodeId(world.seed, arrival.offerId + "-journey");
+              if (world.episodes.records.some((episode) => episode.id === receiptId)) return false;
+              const sameIdentity = (id: string) =>
+                !!identities[id] && continuityActor(world, id)?.incarnation === identities[id];
+              const ids = Object.keys(party);
+              const names = ids.map(
+                (id) => source.participants.find((person) => person.characterId === id)?.name ?? id,
+              );
+              for (const [id, position] of Object.entries(party)) {
+                if (world.villagers.some((row) => row.characterId === id && row.incarnation === position.incarnation))
+                  (world.residentPlans.outings ??= {})[id] = position;
+              }
+              const who = [playerName, ...names].join(", ");
+              const travelers = ["player", ...ids];
+              const save = (kind: string, text: string, witnesses: string[]) => {
+                witnesses = witnesses.filter(sameIdentity);
+                if (witnesses.length)
+                  retainNativeFact(
+                    world,
+                    {
+                      kind: "meeting",
+                      id: arrival.offerId + "-" + kind,
+                      targetId: session.id,
+                      revision: 1,
+                      text,
+                      witnesses,
+                      observedBy: witnesses,
+                    },
+                    session.startedAt,
+                    { about: travelers.filter(sameIdentity), current: false },
+                  );
+              };
+              save(
+                "journey",
+                who + " traveled from " + from + " to " + session.placeName + (ids.length ? " together." : "."),
+                travelers,
+              );
+              save(
+                "departure",
+                who + " left " + from + ".",
+                departureWitnesses.filter((id) => !ids.includes(id)),
+              );
+              save(
+                "arrival",
+                who + " arrived at " + session.placeName + ".",
+                session.activeIds.filter((id) => !ids.includes(id)),
+              );
+            },
+            { memories: true },
+          );
+        }
+        await recordClosure(source);
+        // Publish the marker under the source fence so a concurrent refresh cannot redo the closure.
+        session = await changeSession(session.id, (state) => {
+          state.arrival = { ...arrival, settled: true };
+        });
+      });
+    }
     if (session.status === "closed") {
-      await completeGathering(session);
+      await recordClosure(session);
       await clearActivePointer(session.id, true);
       return null;
     }
-    if (hasVenueOperation(session.id)) return session;
-    return refreshZoneParticipants(session);
+    if (hasVenueOperation(session.id) && !session.pendingAccessClaim) return session;
+    const refreshed = await refreshZoneParticipants(session);
+    return refreshed.status === "closed" ? null : refreshed;
+  }
+
+  async function recordClosure(session: VenueScene) {
+    if (!["player", "scene"].includes(session.endReason)) return;
+    await mutateVillageState((state) => {
+      if (session.visitorIntroduction) {
+        completeVisitorIntroduction(state, session);
+        return;
+      }
+      if (state.seed === session.villageSeed && session.endedAt && ["player", "scene"].includes(session.endReason)) {
+        recordClosedRelationshipScene(state, session);
+        recordSceneFollowup(state, session);
+      }
+    });
+    activityChanged?.();
   }
 
   async function requireLiveVenueSession(id: string): Promise<VenueScene> {
-    const session = await alignSceneClock(await readSession(id));
+    const session = await readSession(id);
     if (session.status === "closed") throw conflict("That Scene has already ended.");
     if ((await readActive()).sessionId !== id) throw conflict("That Scene is not active.");
-    return refreshZoneParticipants(session);
+    if (session.arrival && !session.arrival.settled) throw conflict("Travel is settling. Refresh the Scene.");
+    const refreshed = await refreshZoneParticipants(session);
+    if (refreshed.status === "closed") throw conflict("That Scene has already ended.");
+    return refreshed;
   }
 
   /** Only a deliberate client action updates this server-owned clock. */
@@ -104,19 +264,74 @@ export function createLiveScenes({
     });
   }
 
-  async function refreshZoneParticipants(session: VenueScene, completing = false): Promise<VenueScene> {
-    if ((await observeVillageClock())?.paused) return session;
+  async function refreshZoneParticipants(
+    session: VenueScene,
+    completing = false,
+    firstAdmission = false,
+  ): Promise<VenueScene> {
+    await observeVillageClock();
+    if (session.status === "closed") return session;
+    if (session.visitorIntroduction) {
+      // This fixed introduction resumes its admitted cast instead of live routines.
+      const state = await readVillageState();
+      if (session.villageSeed !== state.seed || session.continuity?.setupAt !== state.setupAt)
+        throw conflict("That introduction belongs to another Village.");
+      if (
+        state.visitorIntroduction &&
+        (!state.visitorIntroduction.sceneId ||
+          (session.status === "active" &&
+            !state.visitors?.find((person) => person.characterId === PROFESSOR_MARI_ID)?.trip))
+      )
+        await mutateVillageState((current) => completeVisitorIntroduction(current, session));
+      return session;
+    }
+    if (!findLocation(await readVillageState(), session.placeId)) {
+      if (hasVenueOperation(session.id)) return session;
+      let ended = session;
+      await withIdleSceneWork(session.id, async () => {
+        ended = await changeSession(session.id, (saved) => {
+          if (saved.placeId !== session.placeId || saved.status === "closed") return;
+          saved.status = "closed";
+          saved.endedAt = villageNow().toISOString();
+          saved.endReason = "inactivity";
+        });
+        if (ended.status === "closed") await clearActivePointer(ended.id, true);
+      });
+      return ended;
+    }
+    if (session.pendingAccessClaim) {
+      const settled = await withSceneWork(session.id, () => settleEntryInvitation(session));
+      return refreshZoneParticipants(settled, completing, true);
+    }
     if (!completing && hasVenueOperation(session.id)) return session;
-    if (session.liveSceneVersion === 1 && !completing) {
+    const failed = session.operation;
+    if (
+      !completing &&
+      releaseFailedDraft &&
+      failed?.kind === "turn" &&
+      failed.input.mode === "chat" &&
+      !failed.input.trespassReaction &&
+      failed.status !== "running" &&
+      failed.error
+    ) {
+      await releaseFailedDraft(session);
+      session = await readSession(session.id);
+    }
+    if (!completing) {
       // Durable failed work owns its admitted context even after the in-memory operation has gone.
       if (session.operation && (session.operation.status !== "complete" || session.operation.error)) return session;
-      if (semanticBlocker(session)) return session;
-      session = await refreshLiveScene(session);
+      if (narrationBlocker(session)) return session;
+    }
+    if (!session.zoneId || !session.sceneAttendance) throw conflict("That Scene has no current live admission.");
+    if (!completing) {
+      session = await refreshLiveScene(session, firstAdmission);
+      await withIdleSceneWork(session.id, () => rememberCurrentZone(session));
       if (hasVenueOperation(session.id)) return session;
     }
     const village = sceneContinuityView(await readVillageState(), session),
       venue = findLocation(village, session.placeId);
-    if (!venue || session.status === "closed") return session;
+    if (session.status === "closed") return session;
+    if (!venue?.access) throw conflict("That Place has no native access record.");
     if (session.sceneAttendance && !session.sceneAttendance.layout) {
       const captured = await changeSession(session.id, (state) => {
         if (state.sceneAttendance && !state.sceneAttendance.layout)
@@ -124,37 +339,36 @@ export function createLiveScenes({
       });
       return refreshZoneParticipants(captured, completing);
     }
-    if (venue.access && session.pendingAccessClaim) {
-      await mutateVillageState((state) => {
-        const current = findLocation(state, venue.id);
-        const target = current && resolveVenueZone(current, session.zoneId ?? "exterior");
-        if (!current) return;
-        if (!target) return;
-        const decision = evaluateZoneAccess(current, target, "player", {
-          ...sceneAccessContext(session, state),
-          accepting: true,
-          unavailable: zoneClosed(state, current, target),
-          environment: state.narrative,
-        });
-        if (decision.allowed) claimVisitPermission(current, decision.permissionId, session.id);
+    const zoneId = requireSceneZoneId(session);
+    const trespassZone = session.trespass && resolveVenueZone(venue, session.trespass.zoneId);
+    if (
+      trespassZone &&
+      evaluateZoneAccess(venue, trespassZone, "player", {
+        ...sceneAccessContext(session, undefined, village.timeZone),
+        unavailable: zoneClosed(trespassZone),
+        environment: village.narrative,
+      }).allowed
+    ) {
+      session = await changeSession(session.id, (saved) => {
+        if (saved.zoneId === trespassZone.id) delete saved.trespass;
       });
-      const settled = await changeSession(session.id, (state) => {
-        const captured = findLocation(state.continuity?.facts, venue.id);
-        const target = captured && resolveVenueZone(captured, state.zoneId ?? "exterior");
-        if (captured && target) {
-          const decision = evaluateZoneAccess(captured, target, "player", {
-            ...sceneAccessContext(state, village),
-            accepting: true,
-          });
-          if (decision.allowed) claimVisitPermission(captured, decision.permissionId, state.id);
-        }
-        state.pendingAccessClaim = undefined;
-      });
-      return refreshZoneParticipants(settled, completing);
     }
-    const zoneId = session.zoneId ?? legacyZoneId(venue, session.area, session.spaceClass, session.privateOwnerId);
-    const zone = resolveVenueZone(venue, zoneId);
     if (venue.access && session.sceneAttendance) {
+      const retained = (session.actorTrespasses ?? []).filter((row) => {
+        const target = resolveVenueZone(venue, row.zoneId);
+        return (
+          target &&
+          contactPosition(session, row.actorId) === row.zoneId &&
+          !evaluateZoneAccess(venue, target, row.actorId, {
+            ...sceneAccessContext(session, undefined, village.timeZone),
+            environment: village.narrative,
+          }).allowed
+        );
+      });
+      if (retained.length !== (session.actorTrespasses ?? []).length)
+        session = await changeSession(session.id, (saved) => {
+          saved.actorTrespasses = retained;
+        });
       const exits = accessExits(session, village, venue);
       if (exits.length) {
         const displaced = await changeSession(session.id, (state) => {
@@ -162,34 +376,43 @@ export function createLiveScenes({
           for (const exit of accessExits(state, village, venue)) {
             const witnesses = [
               ...new Set(
-                Object.entries(sceneAccessContext(state, village).positions ?? {})
+                Object.entries(sceneAccessContext(state).positions ?? {})
                   .filter(([, position]) => position === exit.from || position === exit.to)
                   .map(([actor]) => actor),
               ),
             ].filter((actor) => actor !== "player");
-            const playerPosition = state.zoneId ?? "exterior";
+            const playerPosition = requireSceneZoneId(state);
             appendLine(state, {
-              id: randomUUID(),
+              id: (exit.actor === "player" ? "arrival-" : "") + randomUUID(),
               role: "assistant",
               speakerId: "__venue_scene__",
               name: "Narration",
               kind: "narration",
               content: `${exit.actor === "player" ? "You" : (state.sceneAttendance?.occupants.find((person) => person.characterId === exit.actor)?.name ?? "A visitor")} leave ${resolveVenueZone(venue, exit.from)?.name ?? "the Zone"}${exit.to ? ` and return to ${resolveVenueZone(venue, exit.to)?.name ?? "Entrance"}` : " and depart the Venue"} because access has ended.`,
               at: villageNow().toISOString(),
-              heardBy: witnesses,
-              zoneId: exit.from,
+              heardBy: exit.actor === "player" ? ["player", ...witnesses] : witnesses,
+              zoneId: exit.actor === "player" ? exit.to : exit.from,
+              ...(exit.actor === "player"
+                ? {
+                    physicalIdsAfter: sceneZoneOccupants(state, venue, exit.to).map((person) => person.characterId),
+                  }
+                : {}),
               contactHidden: exit.actor !== "player" && playerPosition !== exit.from && playerPosition !== exit.to,
             });
             state.accessPreviousZones ??= {};
             state.accessPreviousZones[exit.actor] = exit.from;
+            state.actorTrespasses = state.actorTrespasses?.filter((row) => row.actorId !== exit.actor);
+            state.companyRefusals = state.companyRefusals?.filter((row) => row.actorId !== exit.actor);
+            state.movementAgreements = state.movementAgreements?.filter((row) => row.actorId !== exit.actor);
             if (exit.actor === "player") {
+              state.movementAgreements = [];
+              delete state.companyRefusals;
               const destination = resolveVenueZone(venue, exit.to)!;
               state.enteredFromZoneId = exit.from;
               state.zoneId = exit.to;
+              delete state.trespass;
               state.area = zoneArea(destination);
-              state.spaceClass = destination.venueClass;
               state.privateOwnerId = destination.ownerId ?? "";
-              state.privateSpaceId = destination.kind === "private-residence" ? destination.id : undefined;
               state.recap = "";
               state.doorwayContacts = [];
             } else if (!exit.to) {
@@ -209,100 +432,8 @@ export function createLiveScenes({
         return refreshZoneParticipants(displaced, completing);
       }
     }
-    const revoked =
-      !venue.access &&
-      session.zoneGrants?.some(
-        (grant) => grant.zoneId === zoneId && (!zone || !canInviteToZone(venue, zone, grant.controllerId)),
-      );
-    if (!venue.access && (!zone || zoneClosed(village, venue, zone) || revoked)) {
-      const displaced = await changeSession(session.id, (state) => {
-        if (!completing && hasVenueOperation(session.id)) return;
-        state.zoneId = "exterior";
-        state.area = "outside";
-        state.privateOwnerId = "";
-        state.privateSpaceId = undefined;
-        state.recap = "";
-        state.legacyCast = false;
-        state.grantedZoneIds = state.grantedZoneIds?.filter(
-          (id) =>
-            !!resolveVenueZone(venue, id) &&
-            !session.zoneGrants?.some(
-              (grant) =>
-                grant.zoneId === id && !canInviteToZone(venue, resolveVenueZone(venue, id)!, grant.controllerId),
-            ),
-        );
-        state.zoneGrants = state.zoneGrants?.filter(
-          (grant) =>
-            !!resolveVenueZone(venue, grant.zoneId) &&
-            canInviteToZone(venue, resolveVenueZone(venue, grant.zoneId)!, grant.controllerId),
-        );
-        appendLine(state, {
-          id: randomUUID(),
-          kind: "narration",
-          content: "This zone is closed. You return to the exterior.",
-          speakerId: "",
-          name: "",
-          role: "assistant",
-          heardBy: [],
-          at: villageNow().toISOString(),
-        });
-      });
-      return refreshZoneParticipants(displaced, completing);
-    }
-    const invalidGrants =
-      (!venue.access
-        ? session.zoneGrants?.filter((grant) => {
-            const target = resolveVenueZone(venue, grant.zoneId);
-            return !target || !canInviteToZone(venue, target, grant.controllerId);
-          })
-        : []) ?? [];
-    if (invalidGrants.length) {
-      const refreshed = await changeSession(session.id, (state) => {
-        state.zoneGrants = state.zoneGrants?.filter(
-          (grant) => !invalidGrants.some((invalid) => invalid.zoneId === grant.zoneId),
-        );
-        state.grantedZoneIds = state.grantedZoneIds?.filter(
-          (id) => !invalidGrants.some((grant) => grant.zoneId === id),
-        );
-      });
-      return refreshZoneParticipants(refreshed, completing);
-    }
-    if (!session.zoneId) {
-      const migrated = await changeSession(session.id, (state) => {
-        if (!completing && hasVenueOperation(session.id)) return;
-        state.zoneId = zoneId;
-        state.legacyCast = true;
-        if (state.area !== "outside") state.grantedZoneIds = [...new Set([...(state.grantedZoneIds ?? []), zoneId])];
-      });
-      return refreshZoneParticipants(migrated, completing);
-    }
-    if (!session.sceneAttendance) {
-      // Older Scenes cannot reconstruct rewritten agendas. Preserve their current cast,
-      // and capture unencountered residents at the original Scene time once.
-      const captured = captureSceneAttendance(village, venue.id, new Date(session.startedAt));
-      // An older Scene already established its visible cast. Schedule reconstruction cannot add a witness there.
-      const known = new Set(session.participants.map((person) => person.characterId));
-      captured.occupants = captured.occupants.filter(
-        (person) => person.zoneId !== zoneId || known.has(person.characterId),
-      );
-      for (const person of session.participants) {
-        const original = captured.occupants.find((entry) => entry.characterId === person.characterId);
-        const lastZone =
-          session.lines.findLast((line) => line.heardBy.includes(person.characterId))?.zoneId ?? original?.zoneId;
-        captured.occupants = captured.occupants.filter((entry) => entry.characterId !== person.characterId);
-        if (session.activeIds.includes(person.characterId) || (lastZone && lastZone !== zoneId))
-          captured.occupants.push({
-            ...person,
-            zoneId: session.activeIds.includes(person.characterId) ? zoneId : lastZone!,
-          });
-      }
-      session = await changeSession(session.id, (state) => {
-        if (!state.sceneAttendance) state.sceneAttendance = captured;
-      });
-    }
     if (!session.continuity) {
-      // The document exists before its expiry hold. Interrupted setup can safely
-      // retry; an old Scene captures available facts once, without inventing history.
+      // The document exists before its expiry hold; interrupted setup can retry.
       const now = villageNow().getTime();
       if (!session.villageSeed)
         session = await changeSession(session.id, (state) => {
@@ -315,18 +446,27 @@ export function createLiveScenes({
           // mutation result intentionally strips that transient context.
           continuity = captureSceneContinuity(state, session, now);
         },
-        { wishes: true },
+        { memories: true },
       );
       session = await changeSession(session.id, (state) => {
         if (state.status === "closed" || (!completing && hasVenueOperation(session.id))) return;
         state.continuity ??= continuity;
       });
     }
-    const people = sceneZoneOccupants(session, village, venue, zoneId);
+    const people = sceneZoneOccupants(session, venue, zoneId);
     if (people.filter((person) => !person.characterId.startsWith("npc:")).length > 4)
       throw conflict("Five residents occupy this Zone in the Scene. Choose another Zone.");
     const activeIds = people.map((person) => person.characterId);
-    if (session.zoneId === zoneId && JSON.stringify(activeIds) === JSON.stringify(session.activeIds)) return session;
+    const projected = structuredClone(session);
+    queueTrespassReaction(projected);
+    if (
+      session.zoneId === zoneId &&
+      JSON.stringify(activeIds) === JSON.stringify(session.activeIds) &&
+      JSON.stringify(projected.unawareOccupants) === JSON.stringify(session.unawareOccupants) &&
+      JSON.stringify(projected.trespassReaction) === JSON.stringify(session.trespassReaction) &&
+      JSON.stringify(projected.trespassEncounterKeys) === JSON.stringify(session.trespassEncounterKeys)
+    )
+      return session;
     return changeSession(session.id, (state) => {
       if (!completing && hasVenueOperation(session.id)) return;
       state.zoneId = zoneId;
@@ -336,15 +476,168 @@ export function createLiveScenes({
       }
       if (activeIds.some((id) => !state.activeIds.includes(id))) state.recap = "";
       state.activeIds = activeIds;
+      queueTrespassReaction(state);
     });
   }
-  async function refreshLiveScene(session: VenueScene): Promise<VenueScene> {
+  async function settleEntryInvitation(admission: VenueScene): Promise<VenueScene> {
+    const scene = await readSession(admission.id);
+    if (scene.status === "closed" || !scene.pendingAccessClaim) return scene;
+    const permissionId = scene.pendingAccessClaim;
+    if (
+      permissionId !== admission.pendingAccessClaim ||
+      scene.villageSeed !== admission.villageSeed ||
+      scene.placeId !== admission.placeId ||
+      scene.zoneId !== admission.zoneId ||
+      scene.submissions.length ||
+      (await readActive()).sessionId !== scene.id
+    )
+      throw conflict("The saved invitation changed. Refresh the Scene.");
+    let claimed = false;
+    const wallTime = Date.now();
+    const authority = await mutateVillageState((state) => {
+      claimed = false;
+      if (state.seed !== scene.villageSeed || (scene.continuity && state.setupAt !== scene.continuity.setupAt))
+        throw conflict("That Village changed. Its saved Scene is preserved.");
+      expirePlayerVisitsOnReturn(state, wallTime);
+      const venue = findLocation(state, scene.placeId);
+      const target = venue && resolveVenueZone(venue, requireSceneZoneId(scene));
+      if (!venue) throw conflict("That Place is no longer available.");
+      if (!target) return;
+      const decision = evaluateZoneAccess(venue, target, "player", {
+        ...sceneAccessContext(scene, undefined, state.timeZone),
+        accepting: true,
+        permissionId,
+        unavailable: zoneClosed(target),
+        environment: state.narrative,
+      });
+      const stillReachable =
+        !scene.arrival ||
+        (contactPath(state, venue, "exterior", target.id, "player", scene) &&
+          (scene.accompanying ?? []).every(({ characterId }) =>
+            contactPath(state, venue, "exterior", target.id, characterId, scene),
+          ));
+      claimed = !!stillReachable && decision.allowed && decision.permissionId === permissionId;
+      if (claimed) claimVisitPermission(venue, permissionId, scene.id);
+    });
+    return changeSession(scene.id, (saved) => {
+      if (
+        saved.status === "closed" ||
+        saved.sceneRevision !== scene.sceneRevision ||
+        saved.pendingAccessClaim !== permissionId
+      )
+        return;
+      const venue = findLocation(authority, scene.placeId)!;
+      const now = villageNow();
+      if (!claimed) {
+        const entrance = resolveVenueZone(venue, "exterior")!;
+        saved.zoneId = entrance.id;
+        delete saved.trespass;
+        saved.area = zoneArea(entrance);
+        saved.privateOwnerId = "";
+        saved.privateAccessOwnerId = "";
+        if (saved.arrival) saved.accompanying = [];
+        saved.sceneAttendance = captureSceneAttendance(authority, venue.id, now);
+      } else if (saved.sceneAttendance) saved.sceneAttendance.layout = captureSceneLayout(venue);
+      const people = sceneZoneOccupants(saved, venue, requireSceneZoneId(saved));
+      saved.participants = people.map(({ characterId, name, doing }) => ({ characterId, name, doing }));
+      saved.activeIds = people.map((person) => person.characterId);
+      if (!claimed && saved.visitEvent === "opening") {
+        saved.visitEvent = "waiting";
+        saved.status = "active";
+      } else if (
+        !people.length &&
+        saved.status === "opening" &&
+        !saved.visitEvent &&
+        !hasAssociatedNpc(authority, venue.id)
+      )
+        saved.status = "active";
+      saved.continuity = captureSceneContinuity(authority, saved, now.getTime());
+      saved.pendingAccessClaim = undefined;
+    });
+  }
+  async function rememberCurrentZone(session: VenueScene): Promise<void> {
+    if (session.status === "closed" || narrationBlocker(session) || hasVenueOperation(session.id)) return;
+    const captured = findLocation(session.continuity?.facts, session.placeId);
+    const source = captured && resolveVenueZone(captured, requireSceneZoneId(session));
+    if (!source || !captured || (await readActive()).sessionId !== session.id) return;
+    const latest = await readSession(session.id);
+    if (
+      latest.sceneRevision !== session.sceneRevision ||
+      latest.zoneId !== session.zoneId ||
+      latest.status === "closed" ||
+      narrationBlocker(latest) ||
+      (latest.operation && (latest.operation.status !== "complete" || latest.operation.error))
+    )
+      return;
+    const village = await readVillageState({ memories: true }),
+      venue = findLocation(village, session.placeId);
+    const zone = venue && resolveVenueZone(venue, source.id);
+    const at = villageNow();
+    const access = (state: typeof village, location: NonNullable<typeof venue>, area: NonNullable<typeof zone>) =>
+      evaluateZoneAccess(location, area, "player", {
+        ...sceneAccessContext(latest, new ZonedDate(at, state.timeZone || "UTC")),
+        unavailable: zoneClosed(area),
+        environment: state.narrative,
+      }).allowed;
+    if (
+      !zone ||
+      !venue ||
+      village.seed !== session.villageSeed ||
+      village.setupAt !== session.continuity?.setupAt ||
+      captured.form !== venue.form ||
+      !access(village, venue, zone)
+    )
+      return;
+    const instant = at.toISOString();
+    const observed = captureRoomObservation(village, venue, zone, instant);
+    const place = village.worldPlaces.places[session.placeId];
+    if (zone.seen && JSON.stringify(zone.observed) === JSON.stringify(observed) && (!place || place.visited)) return;
+    await mutateVillageState(
+      (state) => {
+        const current = findLocation(state, session.placeId),
+          target = current && resolveVenueZone(current, source.id);
+        const currentObservation = current && target && captureRoomObservation(state, current, target, instant);
+        if (
+          state.seed === session.villageSeed &&
+          state.setupAt === village.setupAt &&
+          current &&
+          target &&
+          currentObservation &&
+          access(state, current, target) &&
+          zoneObservationKey(currentObservation) === zoneObservationKey(observed)
+        ) {
+          target.seen = true;
+          target.observed = currentObservation;
+          const place = state.worldPlaces.places[session.placeId];
+          if (place && !place.visited) {
+            place.visited = true;
+            place.report = false;
+            place.revision++;
+            state.worldPlaces.revision++;
+          }
+        }
+      },
+      { memories: true },
+    );
+  }
+
+  async function refreshLiveScene(session: VenueScene, firstAdmission: boolean): Promise<VenueScene> {
     if (session.status === "closed") return session;
-    const village = await readVillageState({ wishes: true });
+    let village = await readVillageState({ memories: true });
+    const wallTime = Date.now();
+    if (playerVisitAbsenceElapsed(village, wallTime)) {
+      await mutateVillageState((state) => {
+        if (state.seed !== session.villageSeed || state.setupAt !== village.setupAt) return false;
+        return expirePlayerVisitsOnReturn(state, wallTime);
+      });
+      village = await readVillageState({ memories: true });
+    }
+    const now = villageNow();
     if (village.seed !== session.villageSeed) throw conflict("That Village changed. Its saved Scene is preserved.");
+    village = (await settleVisitorAttendance?.(village, now)) ?? village;
     const venue = findLocation(village, session.placeId);
     if (!venue) return session;
-    const now = villageNow();
+    if (!venue.access) throw conflict("That Place has no native access record.");
     const moment = (at: Date) =>
       deriveVillageMoment({
         foundedAt: village.foundedAt,
@@ -354,43 +647,71 @@ export function createLiveScenes({
         now: at,
       });
     const currentMoment = moment(now);
+    // A staged cast in an unstarted legacy gathering was never witnessed.
+    // Clear it before deriving attendance, atomically with the first ordinary visit.
+    const retiredOpening =
+      !!session.openingGatheringId &&
+      session.status === "opening" &&
+      !session.operation &&
+      !session.submissions.length &&
+      !session.lines.length;
+    if (retiredOpening && session.sceneAttendance) {
+      session = {
+        ...session,
+        activeIds: [],
+        participants: [],
+        sceneAttendance: { ...session.sceneAttendance, occupants: [] },
+      };
+    }
     const previousAt = session.sceneAttendance?.capturedAt ?? session.startedAt;
     const previousMoment = moment(new Date(previousAt));
-    const sameRoutine = (id: string) => !!findNpc(village, id) || sameSceneRoutine(village, session, id, now);
-    const accompanying = (session.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
-    const positions = new Map(
-      accompanying.flatMap((row) => {
-        const zone = resolveVenueZone(venue, row.zoneId);
-        return zone
-          ? [
-              [
-                row.characterId,
-                {
-                  id: venue.id,
-                  name: venue.name,
-                  kind: "venue" as const,
-                  zoneId: zone.id,
-                  zoneName: zone.name,
-                  image: zone.image,
-                },
-              ] as const,
-            ]
-          : [];
-      }),
+    const { attendance, accompanying, departedIds, sameRoutine, doorwayContacts } = projectLiveAttendance(
+      village,
+      session,
+      venue,
+      now,
     );
-    const attendance = captureSceneAttendance(village, venue.id, now, positions);
-    attendance.occupants.push(
-      ...(session.sceneAttendance?.occupants ?? []).filter(
-        (person) => !!findNpc(village, person.characterId) && !session.departedIds?.includes(person.characterId),
+    const untouched = cardCharacters(village).filter(
+      (person) =>
+        !person.spriteManager &&
+        !person.sprite &&
+        attendance.occupants.some((row) => row.characterId === person.characterId) &&
+        (firstAdmission ||
+          !session.continuity ||
+          !session.sceneAttendance?.occupants.some((row) => row.characterId === person.characterId) ||
+          !sameRoutine(person.characterId)),
+    );
+    const managers = new Map(
+      await Promise.all(
+        untouched.map(
+          async (person) =>
+            [person.characterId, await initializeCharacterSprites?.(villageWorldScope(village), person)] as const,
+        ),
       ),
     );
-    const departedIds = (session.departedIds ?? []).filter(sameRoutine);
-    const continuity = captureSceneContinuity(village, session, now.getTime());
+    const initialize = <T extends VillageCardCharacter>(person: T): T => {
+      const manager = managers.get(person.characterId);
+      return manager
+        ? { ...person, spriteManager: manager, sprite: managerResidentSprite(manager, person.characterId) }
+        : person;
+    };
+    const appearance = managers.size
+      ? {
+          ...village,
+          villagers: village.villagers.map(initialize),
+          visitors: village.visitors?.map(initialize),
+        }
+      : village;
+    const continuity = captureSceneContinuity(appearance, { ...session, sceneAttendance: attendance }, now.getTime());
     if (
+      !retiredOpening &&
       session.continuity &&
       Math.floor(Date.parse(session.continuity.capturedAt) / 60_000) === Math.floor(now.getTime() / 60_000) &&
       JSON.stringify(session.continuity.facts) === JSON.stringify(continuity.facts) &&
-      JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants)
+      JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants) &&
+      JSON.stringify(session.accompanying ?? []) === JSON.stringify(accompanying) &&
+      JSON.stringify(session.departedIds ?? []) === JSON.stringify(departedIds) &&
+      JSON.stringify(session.doorwayContacts ?? []) === JSON.stringify(doorwayContacts)
     )
       return session;
     return changeSession(session.id, (state) => {
@@ -398,19 +719,37 @@ export function createLiveScenes({
         state.sceneRevision !== session.sceneRevision ||
         hasVenueOperation(state.id) ||
         (state.operation && (state.operation.status !== "complete" || state.operation.error)) ||
-        semanticBlocker(state)
+        narrationBlocker(state)
       )
         return;
+      if (retiredOpening) {
+        if (state.operation || state.status !== "opening" || state.submissions.length || state.lines.length) return;
+        state.status = "active";
+        state.activeIds = [];
+        state.participants = [];
+      }
       state.sceneAttendance = attendance;
       state.continuity = continuity;
       state.accompanying = accompanying;
       state.departedIds = departedIds;
+      state.companyRefusals = state.companyRefusals?.filter(
+        (row) => sameRoutine(row.actorId) && retainsCompanyRefusal(state, row),
+      );
+      state.movementAgreements = state.movementAgreements?.filter(
+        (row) =>
+          sameRoutine(row.actorId) &&
+          (row.outingVenue
+            ? !!contactPosition(state, row.actorId)
+            : contactPosition(state, row.actorId) === state.zoneId) &&
+          (row.following || row.from === state.zoneId),
+      );
       state.departureDestinations = Object.fromEntries(
         Object.entries(state.departureDestinations ?? {}).filter(([id]) => departedIds.includes(id)),
       );
-      state.doorwayContacts = (state.doorwayContacts ?? []).filter((row) => sameRoutine(row.characterId));
-      state.entryOffers = (state.entryOffers ?? []).filter((row) => sameRoutine(row.controllerId));
-      const people = sceneZoneOccupants(state, village, venue, state.zoneId ?? "exterior");
+      state.doorwayContacts = doorwayContacts;
+      // Let the access-exit path move the player before publishing any new occupancy.
+      if (accessExits(state, village, venue).some((exit) => exit.actor === "player")) return;
+      const people = sceneZoneOccupants(state, venue, requireSceneZoneId(state));
       if (
         people.filter((person) => village.villagers.some((resident) => resident.characterId === person.characterId))
           .length > 4
@@ -426,8 +765,17 @@ export function createLiveScenes({
         else state.participants[existing] = participant;
       }
       state.activeIds = activeIds;
-      if (state.status === "opening" && activeIds.length === 0) state.status = "active";
-      if (departed.length || arrived.length || currentMoment.dayIndex !== previousMoment.dayIndex) {
+      if (
+        state.status === "opening" &&
+        !state.visitEvent &&
+        activeIds.length === 0 &&
+        !hasAssociatedNpc(village, venue.id)
+      )
+        state.status = "active";
+      if (
+        !retiredOpening &&
+        (departed.length || arrived.length || currentMoment.dayIndex !== previousMoment.dayIndex)
+      ) {
         // Report current presence, never fabricate witnessed departures or player activity during an absence.
         appendLine(state, {
           id: randomUUID(),
@@ -436,7 +784,7 @@ export function createLiveScenes({
           speakerId: "__venue_scene__",
           name: "Narration",
           at: now.toISOString(),
-          heardBy: [],
+          heardBy: ["player"],
           physicalIdsAfter: activeIds,
           presenceChange: true,
           content: [
@@ -453,10 +801,15 @@ export function createLiveScenes({
             .join(" "),
         });
         state.recap = "";
-        state.pendingAttention = undefined;
       }
     });
   }
-  return { activeVenueSession, requireLiveVenueSession, touchVenueSession, refreshZoneParticipants };
+  return {
+    canGenerateZonePicture,
+    activeVenueSession,
+    requireLiveVenueSession,
+    touchVenueSession,
+    refreshZoneParticipants,
+  };
 }
 export type LiveScenes = ReturnType<typeof createLiveScenes>;

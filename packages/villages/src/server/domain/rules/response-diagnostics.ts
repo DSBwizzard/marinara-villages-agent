@@ -1,7 +1,12 @@
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { readModelJsonObject } from "./json-reply.js";
-
-export { extractJsonObject } from "./json-reply.js";
+import {
+  readSceneJsonIssue,
+  readSceneReplyIssue,
+  readResidentCrossingCounts,
+  type SceneJsonIssue,
+  type SceneReplyIssue,
+} from "../../../shared/contracts/scene-failure-diagnostic.js";
 
 /** Bounded metadata only; response text and private evidence remain in privileged saved records. */
 export type ResponseDiagnostics = {
@@ -11,24 +16,17 @@ export type ResponseDiagnostics = {
   requestedOutputTokens: number;
   responseLength: number;
   parseStatus: "complete" | "salvaged" | "invalid";
-  missingFields: string[];
+  jsonIssue?: SceneJsonIssue;
+  replyIssue?: SceneReplyIssue;
+  residentCrossings?: { offered: number; selected: number; committed?: number };
 };
 
-export function sceneMissingFields(raw: Record<string, unknown> | null): string[] {
-  return [
-    ...["wishChanges", "memoryChanges"].filter((key) => !Array.isArray(raw?.[key])),
-    ...["changes", "permissions", "disclosures"]
-      .filter((key) => !Array.isArray(asRecord(raw?.relationshipChanges)[key]))
-      .map((key) => "relationshipChanges." + key),
-  ];
-}
 export function responseDiagnostics(
   model: { model: string; connectionId: string },
   completion: { content: string | null; finishReason?: string },
   requestedOutputTokens: number,
-  raw = readModelJsonObject(completion).value,
-  salvaged = false,
-  missingFields: string[] = [],
+  raw?: Record<string, unknown> | null,
+  parsed = readModelJsonObject(completion),
 ): ResponseDiagnostics {
   return {
     model: asTrimmedString(model.model).slice(0, 160),
@@ -36,13 +34,19 @@ export function responseDiagnostics(
     finishReason: (completion.finishReason ?? "unknown").slice(0, 80),
     requestedOutputTokens,
     responseLength: (completion.content ?? "").trim().length,
-    parseStatus: raw ? (salvaged || readModelJsonObject(completion).repaired ? "salvaged" : "complete") : "invalid",
-    missingFields: missingFields.slice(0, 16),
+    parseStatus: (raw === undefined ? parsed.value : raw)
+      ? parsed.repaired || !parsed.value
+        ? "salvaged"
+        : "complete"
+      : "invalid",
   };
 }
 export function coerceResponseDiagnostics(value: unknown): ResponseDiagnostics | undefined {
   const raw = asRecord(value);
   if (!["complete", "salvaged", "invalid"].includes(String(raw.parseStatus))) return undefined;
+  const jsonIssue = raw.parseStatus === "invalid" ? readSceneJsonIssue(raw.jsonIssue) : undefined;
+  const replyIssue = raw.parseStatus !== "complete" ? readSceneReplyIssue(raw.replyIssue) : undefined;
+  const residentCrossings = readResidentCrossingCounts(raw.residentCrossings);
   return {
     model: asTrimmedString(raw.model).slice(0, 160),
     connectionId: asTrimmedString(raw.connectionId).slice(0, 160),
@@ -50,11 +54,8 @@ export function coerceResponseDiagnostics(value: unknown): ResponseDiagnostics |
     requestedOutputTokens: Math.max(0, Math.floor(Number(raw.requestedOutputTokens) || 0)),
     responseLength: Math.max(0, Math.floor(Number(raw.responseLength) || 0)),
     parseStatus: raw.parseStatus as ResponseDiagnostics["parseStatus"],
-    missingFields: Array.isArray(raw.missingFields)
-      ? raw.missingFields
-          .filter((key): key is string => typeof key === "string")
-          .slice(0, 16)
-          .map((key) => key.slice(0, 80))
-      : [],
+    ...(jsonIssue ? { jsonIssue } : {}),
+    ...(replyIssue ? { replyIssue } : {}),
+    ...(residentCrossings && { residentCrossings }),
   };
 }

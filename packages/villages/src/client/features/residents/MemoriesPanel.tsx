@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type {
   MemoryCursor,
@@ -6,12 +7,21 @@ import type {
   MemoryListEntry,
 } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
+import { useVillageActivity } from "../../shared/activity.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { stampTime, renderVillagesMarkdown } from "../../shared/presentation.js";
 import { MemoryCorrectionForm } from "./MemoryCorrectionForm.js";
 
 export type MemoryListQuery = { characterId: string; query?: string; cursor?: MemoryCursor };
-const kindLabel = { experience: "Experience", information: "Information", "open-matter": "Open matter" };
+const kindLabel = {
+  experience: "Experience",
+  information: "Information",
+  "open-matter": "Open matter",
+  perspective: "Perspective",
+  desire: "Desire",
+  motivation: "Motive",
+  commitment: "Commitment",
+};
 
 export function VillagerMemoriesPanel({
   library,
@@ -26,6 +36,7 @@ export function VillagerMemoriesPanel({
   onQuery(query: MemoryListQuery, signal?: AbortSignal): Promise<void>;
   onForget(entry: MemoryListEntry, knower: string): void;
 }) {
+  const { visible } = useVillageActivity();
   const [knower, setKnower] = useState(characterId);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState<MemoryCursor | undefined>();
@@ -38,18 +49,20 @@ export function VillagerMemoriesPanel({
   const evidenceRequest = useRef<AbortController | null>(null);
   const pageRequest = useRef<AbortController | null>(null);
   const queryReader = useRef(onQuery);
+  const submitted = useRef<MemoryListQuery>({ characterId });
   queryReader.current = onQuery;
   const people = useRef(library?.residents);
   if (library?.residents) people.current = library.residents;
   useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     pageRequest.current = controller;
-    void queryReader.current({ characterId }, controller.signal);
+    void queryReader.current(submitted.current, controller.signal);
     return () => {
       evidenceRequest.current?.abort();
       pageRequest.current?.abort();
     };
-  }, [characterId]);
+  }, [characterId, visible]);
   const load = (next: MemoryCursor | undefined, audience = knower) => {
     evidenceRequest.current?.abort();
     setEvidence(null);
@@ -59,7 +72,8 @@ export function VillagerMemoriesPanel({
     pageRequest.current?.abort();
     const controller = new AbortController();
     pageRequest.current = controller;
-    return onQuery({ characterId: audience, query, cursor: next }, controller.signal);
+    submitted.current = { characterId: audience, query, cursor: next };
+    return onQuery(submitted.current, controller.signal);
   };
   const refresh = () => {
     setPrevious([]);
@@ -159,7 +173,7 @@ export function VillagerMemoriesPanel({
                 Forget
               </button>
             </div>
-            {correction && (correction.entry.id === entry.id || correction.entry.rootId === entry.id) ? (
+            {correction && correction.entry.id === entry.id ? (
               <MemoryCorrectionForm
                 key={`${correction.entry.id}:${correction.revision}`}
                 inspection={correction}
@@ -198,7 +212,7 @@ export function VillagerMemoriesPanel({
           Next
         </button>
       </nav>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="memory" message={error} /> : null}
       {evidence ? (
         <section className={`${ELEMENT_TAG}-memory-evidence`}>
           <div className={`${ELEMENT_TAG}-memory-section-head`}>
@@ -216,24 +230,18 @@ export function VillagerMemoriesPanel({
               {known.playerCorrection ? (
                 <p>{renderVillagesMarkdown(known.text, `${evidence.entry.id}:${known.person.id}`)}</p>
               ) : null}
-              <p>
-                {
-                  {
-                    observation: "Observation",
-                    report: "Report",
-                    interpretation: "Interpretation",
-                    "validated-event": "Event",
-                  }[known.basis]
-                }
-                {known.attributedTo
-                  ? ` · ${library?.residents.find((row) => row.id === known.attributedTo)?.name ?? known.attributedTo}`
-                  : ""}
-              </p>
               {known.support.map((source, index) => (
                 <blockquote key={`${source.sourceId}:${source.lineId}:${index}`}>
                   <p>{renderVillagesMarkdown(source.excerpt, `${source.sourceId}:${source.lineId}`)}</p>
                   <small>
-                    {source.sourceId} · {source.lineId}
+                    {source.speaker ? source.speaker.name + " · " : ""}
+                    {{
+                      speech: "Dialogue",
+                      observation: "Observation",
+                      private: "Private",
+                      self: "Perspective",
+                      native: "Event",
+                    }[source.kind] ?? "Source"}
                   </small>
                 </blockquote>
               ))}

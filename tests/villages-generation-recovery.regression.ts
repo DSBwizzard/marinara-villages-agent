@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
-
-import { proposeRemap } from "../packages/villages/src/server/domain/rules/native-remap.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import { proposeCompactFounding } from "../packages/villages/src/server/features/founding/founding-compact.js";
+import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 let mode = "truncated",
   ceiling = 900,
   calls = 0;
@@ -24,8 +24,8 @@ const release = configureVillagesRuntime({
         },
         async chatComplete(_messages: any[], options: any) {
           calls++;
-          assert.ok(options.maxTokens <= 4000);
-          assert.equal(options.reasoningEffort, "none");
+          assert.ok(options.maxTokens <= 2048);
+          assert(!Object.hasOwn(options, "reasoningEffort"));
           return {
             finishReason: mode === "truncated" ? "length" : "stop",
             content: JSON.stringify({
@@ -34,12 +34,11 @@ const release = configureVillagesRuntime({
               palette: Array.from({ length: 6 }, (_, i) => ({
                 activity: "Reading " + i,
                 venue: 0,
-                status: "idle",
                 flexible: true,
+                essential: false,
                 duration: 180,
                 parts: [0, 1, 2, 3],
               })),
-              days: Array.from({ length: 7 }, () => [0, 1, 2, 3, 4, 5, 0, 1]),
               rhythm: [],
             }),
           };
@@ -51,6 +50,7 @@ const release = configureVillagesRuntime({
 async function main() {
   try {
     const context = {
+      continuity: continuityPreparationContext(defaultVillageState(), "a", "2026-11-10T12:00:00.000Z"),
       village: "Willow",
       setting: "Quiet",
       venues: [],
@@ -60,7 +60,6 @@ async function main() {
       activeWishes: [],
       wishes: [],
       schedule: null,
-      allowInitialWish: false,
     };
     await assert.rejects(
       proposeCompactFounding(context, async () => {}),
@@ -84,14 +83,12 @@ async function main() {
         (day) => day.length && day[0]!.startMinute === 0 && day.at(-1)!.endMinute === 1440,
       ),
     );
-    await assert.rejects(proposeRemap({} as any), /retired/i);
-    assert.equal(calls, 2, "retired translation never dispatches");
   } finally {
     release();
   }
-  console.log("Routine recovery: one request, no automatic repairs; translation deprecated.");
+  console.log("Routine recovery: one request, no automatic repairs.");
 }
-void main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

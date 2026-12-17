@@ -3,7 +3,9 @@ import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
 import type { CapabilityDocumentStore, CapabilityRuntimeLogger } from "@marinara-engine/shared";
 import type { DocumentSlot, createDocumentMutator } from "../../adapters/storage/document-store.js";
 import { asRecord, asTrimmedString } from "../../domain/rules/coerce.js";
-import { badRequest, notFound, safeFailureMessage } from "../../domain/rules/errors.js";
+import { badRequest, EngineRefusal, VillagesRequestError, safeFailureMessage } from "../../domain/rules/errors.js";
+import { readSupportDiagnostic } from "../../../shared/contracts/support-diagnostic.js";
+import { FOUNDING_DRAFT_UNAVAILABLE, MODEL_CONNECTION_UNAVAILABLE } from "../../../shared/contracts/founding.js";
 import type { suggestStartingVenues, generateFoundingVenueImage } from "./founding-drafts.js";
 
 const DOCUMENT = "villages-founding-suggestions";
@@ -15,6 +17,7 @@ export type FoundingSuggestions = {
   startedAt: string;
   status: "running" | "complete" | "failed" | "interrupted";
   error: string;
+  errorCode?: typeof MODEL_CONNECTION_UNAVAILABLE;
   result: Awaited<ReturnType<typeof suggestStartingVenues>> | null;
   imageRequested?: boolean;
 };
@@ -22,7 +25,7 @@ type State = { request: FoundingSuggestions | null; retiredIds: string[] };
 const slot: DocumentSlot<State> = {
   kind: "founding-suggestions",
   name: "Requested founding suggestions",
-  description: "One saved Venue suggestion attempt and its result, separate from the founded Village.",
+  description: "One saved Founding draft attempt and its result, separate from the founded Village.",
   label: () => "Requested founding suggestions",
   coerce(value) {
     const raw = asRecord(asRecord(value).request);
@@ -64,7 +67,7 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
   }
   function actionId(value: unknown): string {
     const id = asTrimmedString(value);
-    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(id)) throw badRequest("A Venue suggestion request ID is required.");
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(id)) throw badRequest("A Founding draft request ID is required.");
     return id;
   }
   async function read(): Promise<FoundingSuggestions | null> {
@@ -81,7 +84,7 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
       }
       state.request.status = "interrupted";
       state.request.error =
-        "The Venue suggestion request stopped before its result was saved. This attempt may have been billed. Generate again only when you choose.";
+        "The Founding draft stopped before its result was saved. This attempt may have been billed. Generate again only when you choose.";
       request = state.request;
     });
     return request;
@@ -98,14 +101,14 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
     if (input.draftEntranceImage && (input.mode !== "draft-venue" || !ports.generateFoundingVenueImage))
       throw badRequest("Entrance artwork requires a complete saved Venue draft.");
     if (!sourceKey || sourceKey.length > 20_000)
-      throw badRequest("The Venue suggestion request inputs are missing or too long.");
+      throw badRequest("The Founding draft request inputs are missing or too long.");
     return serialized(async () => {
       if (!enabled || token !== lifecycle)
         throw badRequest("Venue suggestion generation is restarting. Check status before trying again.");
       const previous = await recover(await read());
       if (previous?.id === id) return previous;
       if (previous?.status === "running")
-        throw badRequest("Another Venue suggestion attempt is still running. Check it before generating again.");
+        throw badRequest("Another Founding draft is still running. Check it before generating again.");
       const request: FoundingSuggestions = {
         id,
         sourceKey,
@@ -122,15 +125,11 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
           if (!enabled || token !== lifecycle)
             throw badRequest("Venue suggestion generation is restarting. Check status before trying again.");
           if (state.retiredIds.includes(id))
-            throw badRequest(
-              "This Venue suggestion request was already used. Its result was replaced by a newer attempt.",
-            );
+            throw badRequest("This Founding draft request ID was already used. A newer draft replaced its result.");
           if (state.request?.id === id)
-            throw badRequest(
-              "This Venue suggestion request was already admitted. Check its status before trying again.",
-            );
+            throw badRequest("This Founding draft was already admitted. Check its status before trying again.");
           if (state.request?.status === "running")
-            throw badRequest("Another Venue suggestion attempt is still running. Check it before generating again.");
+            throw badRequest("Another Founding draft is still running. Check it before generating again.");
           if (state.request) state.retiredIds.push(state.request.id);
           state.request = request;
         });
@@ -150,6 +149,7 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
   async function generate(id: string, input: Record<string, unknown>, token: number): Promise<void> {
     let result: FoundingSuggestions["result"] = null;
     let error = "";
+    let errorCode: FoundingSuggestions["errorCode"];
     try {
       result = await suggestStartingVenues(input);
       if (input.draftEntranceImage === true) {
@@ -157,8 +157,8 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
           owners!.delete(id);
           return;
         }
-        result.imageError =
-          "The Entrance image attempt was interrupted and may have been billed. The Venue draft is kept; request artwork again only when ready.";
+        result.imageError = "Couldn’t confirm whether Entrance artwork finished. Check the draft before trying again.";
+        result.imageDiagnostic = { code: "ARTWORK_INTERRUPTED" };
         await mutateDocument(DOCUMENT, slot, (state) => {
           if (!enabled || token !== lifecycle || state.request?.id !== id || state.request.status !== "running")
             throw badRequest("The Venue drafting attempt stopped before Entrance artwork.");
@@ -187,7 +187,6 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
             venue: {
               ...source,
               ...plan,
-              venueClass: Array.isArray(source.classes) ? source.classes[0] : "other",
               playerHome: asRecord(source.occupancy).playerHome,
               spaceDescription: plan.commonDescription,
             },
@@ -195,12 +194,18 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
             useVisualLore: true,
           });
           delete result.imageError;
+          delete result.imageDiagnostic;
         } catch (cause) {
-          result.imageError = "The Venue draft is ready, but Entrance artwork failed: " + safeFailureMessage(cause);
+          result.imageError = "Couldn’t generate the Entrance artwork.";
+          result.imageDiagnostic = readSupportDiagnostic({
+            code: cause instanceof VillagesRequestError ? cause.code : undefined,
+            engineStatus: cause instanceof EngineRefusal ? cause.engineStatus : undefined,
+          }) ?? { code: "UNCLASSIFIED_IMAGE_FAILURE" };
         }
       }
     } catch (cause) {
       error = safeFailureMessage(cause);
+      if (cause instanceof VillagesRequestError && cause.code === MODEL_CONNECTION_UNAVAILABLE) errorCode = cause.code;
     }
     if (token !== lifecycle) {
       owners!.delete(id);
@@ -211,6 +216,7 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
         if (token !== lifecycle || state.request?.id !== id || state.request.status !== "running") return false;
         state.request.result = result;
         state.request.error = error;
+        if (errorCode) state.request.errorCode = errorCode;
         state.request.status = result ? "complete" : "failed";
       });
     } catch (cause) {
@@ -227,9 +233,7 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
     return serialized(async () => {
       const request = await recover(await read());
       if (request?.id !== id)
-        throw notFound(
-          "This Venue suggestion attempt is no longer available. It may not have started, or a newer attempt replaced it. Generate again only when you choose.",
-        );
+        throw new VillagesRequestError(404, "Founding draft result unavailable.", FOUNDING_DRAFT_UNAVAILABLE);
       return request;
     });
   }

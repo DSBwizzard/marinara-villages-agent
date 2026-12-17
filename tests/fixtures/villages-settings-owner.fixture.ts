@@ -1,10 +1,10 @@
-import { villageFixtureDocuments } from "../helpers/village-storage.fixture.js";
+import { randomUUID } from "node:crypto";
+import { nativeBackgroundJob } from "../../packages/villages/src/server/adapters/storage/background-responses.js";
 import assert from "node:assert/strict";
 import type { CapabilityDocumentStore, CapabilityRuntimeHost } from "@marinara-engine/shared";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { defaultVillageState } from "../../packages/villages/src/server/domain/decoding/village-codec.js";
 import { configureVillagesRuntime } from "../../packages/villages/src/server/entry/runtime.js";
@@ -26,7 +26,7 @@ function unused<T extends object>(seed: Partial<T> = {}): T {
 
 /** Two actual, independently assembled runtime graphs with identical persisted identifiers. */
 export async function withSettingsOwners(
-  work: (a: ReturnType<typeof graph>, b: ReturnType<typeof graph>, selectB: () => void) => Promise<void>,
+  work: (a: ReturnType<typeof graph>, b: ReturnType<typeof graph>) => Promise<void>,
 ) {
   const originalFetch = globalThis.fetch;
   let networkMocks = 0;
@@ -36,18 +36,12 @@ export async function withSettingsOwners(
   };
   const a = graph("A"),
     b = graph("B");
-  const defaultA = installDefaultActivation(a.owner, () => {});
-  let defaultB: (() => void) | undefined;
   try {
-    await work(a, b, () => {
-      defaultB = installDefaultActivation(b.owner, () => {});
-    });
+    await work(a, b);
     assert.equal(a.providers + b.providers, 0, "settings tests dispatch no provider completion");
   } finally {
     a.unblock();
     b.unblock();
-    defaultB?.();
-    defaultA();
     a.owner.run(a.release);
     b.owner.run(b.release);
     a.owner.dispose();
@@ -90,28 +84,34 @@ function graph(label: "A" | "B") {
   const village = defaultVillageState();
   village.seed = "same-seed";
   village.name = label;
-  village.narrationStyle.writingGuidance = `${label} writing`;
-  seed("villages-village", "village", village);
+  village.narrationStyle.person = label === "A" ? "second" : "first";
+  const { continuity: _continuity, episodes: _episodes, worldPlaces: _places, mailbox: _mailbox, ...native } = village;
+  seed("villages-village", "village", { ...native, memoryHead: null });
   seed("villages-ai-usage", "settings", { since: `${label}-ledger`, requests: [] });
-  seed("villages-interpretation-settings", "settings", { decisionsEnabled: false, compareSystem: label === "A" });
   seed("villages-connections", "settings", {
     systemConnectionId: "same-connection",
     narrationConnectionId: "same-connection",
     imageConnectionId: "same-connection",
   });
-  seed(settingsJobId, "background-work", {
-    id: "same-job",
-    seed: "same-seed",
-    kind: "agenda",
-    subjectId: "same-resident",
-    status: "paused",
-    label: `${label} job`,
-    steps: [],
-    input: { privateScene: `${label} secret` },
-    finite: true,
-  });
+  seed(
+    settingsJobId,
+    "background-work",
+    nativeBackgroundJob({
+      id: "same-job",
+      seed: "same-seed",
+      kind: "agenda",
+      subjectId: "same-resident",
+      status: "paused",
+      label: `${label} job`,
+      steps: [],
+      input: { privateScene: `${label} secret` },
+      finite: true,
+      instanceId: randomUUID(),
+      attempt: 1,
+    } as any),
+  );
   async function touch(op: string, id: string) {
-    calls.push({ op, id, owner: scopedActivation() === owner });
+    calls.push({ op, id, owner: activationScope() === owner });
     const key = `${op}:${id}`,
       count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
@@ -180,7 +180,7 @@ function graph(label: "A" | "B") {
     };
   };
   const host: CapabilityRuntimeHost = {
-    persistence: unused<CapabilityRuntimeHost["persistence"]>({ documents: villageFixtureDocuments(documents) }),
+    persistence: unused<CapabilityRuntimeHost["persistence"]>({ documents }),
     resources: unused(),
     achievements: unused(),
     embeddings: unused(),

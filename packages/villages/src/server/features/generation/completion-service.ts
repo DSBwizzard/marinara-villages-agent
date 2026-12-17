@@ -1,6 +1,5 @@
 import { carryLateProviderResponse, retainLateProviderResponse } from "../../adapters/models/provider-deadline.js";
 import type { mutateDocument } from "../../adapters/storage/document-store.js";
-import { isVillageClockError } from "../../adapters/time/clock-gate.js";
 import type { inferredPurpose, withUsagePurpose } from "../../adapters/models/usage-ledger.js";
 import type { readRuntimeDebug, runtimeDebug } from "../../adapters/observability/runtime-debug.js";
 import type { BackgroundCompletion } from "../../domain/models/background-completion-model.js";
@@ -127,15 +126,18 @@ export function createModelCompletions(ports: ModelCompletionPorts) {
                     : (operationSignal ?? options.signal),
               })
               .catch((error) => {
-                if (isVillageClockError(error)) throw error;
                 if (!options.responseFormat || operationSignal?.aborted || options.signal?.aborted) throw error;
                 const message = safeFailureMessage(error);
                 const unsupported =
+                  !!options.responseFormat &&
                   /response[_ ]?format|json[_ ]?(?:object|mode|schema)/iu.test(message) &&
                   /unsupported|not support|invalid|unknown|not allowed|unrecognized/iu.test(message);
                 const failure = new WorkFailureError({
                   cause: "provider_exception",
                   stage: "dispatch",
+                  model: model.model,
+                  connectionId: model.connectionId,
+                  ...(unsupported ? { detail: message } : {}),
                   requestedOutputTokens: tokens,
                   message: unsupported
                     ? "The selected connection rejected JSON mode. Choose a connection supporting JSON responses, then explicitly retry. No fallback request was made."
@@ -146,29 +148,7 @@ export function createModelCompletions(ports: ModelCompletionPorts) {
               }),
           ),
         ),
-        options.responseFormat
-          ? createHash("sha256")
-              .update(
-                JSON.stringify([
-                  model.connectionId,
-                  model.model,
-                  messages,
-                  tokens,
-                  options.temperature,
-                  options.replayReasoningEffort ?? options.reasoningEffort,
-                  options.verbosity,
-                  ...(options.replayReasoningEffort ? [options.responseFormat] : []),
-                ]),
-              )
-              .digest("hex")
-          : undefined,
-        {
-          inputTokens:
-            (typeof model.fitContext === "function"
-              ? model.fitContext(messages, { maxTokens: tokens }).estimatedTokensBefore
-              : undefined) ?? Buffer.byteLength(JSON.stringify(messages), "utf8"),
-          outputTokens: tokens,
-        },
+        options.beforeSceneDispatch,
       ).catch((error) => {
         try {
           villagesLogger().warn(

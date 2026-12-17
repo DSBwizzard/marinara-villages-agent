@@ -1,4 +1,4 @@
-import type { VenueClass, VillageVenue, VillageVenueImage } from "../../shared/contracts/village.js";
+import type { VillageVenue } from "../../shared/contracts/village.js";
 import type { SpeechDelivery } from "../../shared/helpers/scene-speech.js";
 import type { StagingPresentation } from "../../shared/helpers/scene-staging.js";
 import type { VillagesWalkAside } from "../../shared/contracts/scene-beat.js";
@@ -6,36 +6,8 @@ import type { VillagesMarkdownNode } from "./villages-inline-markdown";
 
 export type SetupMapSource = "existing" | "simple" | "generate" | "upload";
 
-export type SetupVenueDraft = VillageVenue & {
-  /** null follows the household; absent retains an existing draft's capacity. */
-  foundingCapacity?: number | null;
-};
+export type SetupVenueDraft = VillageVenue & {};
 
-export type PersonaPreview = {
-  id: string;
-  name: string;
-  description: string;
-  appearance: string;
-  personality: string;
-  backstory: string;
-  avatarPath: string | null;
-  avatarCrop: unknown;
-};
-
-/**
- * One thing somebody said, already built into the walk the card reads.
- *
- * The split is the Engine's own rule for its Visual Novel presentation — see
- * `splitVillagesParagraphs` — and it is done once, in `villagesWalk`, so that the
- * arrows can count what they are walking: an index means nothing unless something
- * has already decided where the paragraphs are. That is also where the beats are
- * spent, and what comes back is the two lists the drawing needs rather than the
- * three the wire carried.
- *
- * `player` is there because the card walks the whole conversation rather than one
- * half of it, and a card that cannot tell the two voices apart would draw the
- * player's own sentence under the villager's face and name. See `turns`.
- */
 /**
  * The two registers the CARD can draw a step in, and there is one list of them.
  *
@@ -54,8 +26,6 @@ export type PersonaPreview = {
  */
 export type VillageBeatRegister = "speech" | "narration";
 
-export type SceneComposerMode = "chat" | "move" | "conclude";
-
 /**
  * What a connection is for, in the Engine's own terms.
  *
@@ -64,21 +34,24 @@ export type SceneComposerMode = "chat" | "move" | "conclude";
  * it can be offered for. A connection is an image connection because it was
  * set up as one, not because of its model name.
  */
-type VillageConnectionCategory = "language" | "image_generation" | "video_generation";
+type VillageConnectionCategory = "language" | "image_generation";
 
 export type VillageConnectionOption = {
   id: string;
   name: string;
   category: VillageConnectionCategory;
-  defaultForAgents: boolean;
+  detail: string;
+  needsReview: boolean;
 };
 
 /** One row of the Engine's own connection list, exactly as it arrives — untrusted. */
 export type EngineConnectionRow = {
   id?: unknown;
   name?: unknown;
+  model?: unknown;
   provider?: unknown;
-  defaultForAgents?: unknown;
+  imageService?: unknown;
+  profileImportReviewRequired?: unknown;
 };
 
 /**
@@ -156,23 +129,6 @@ export type EnginePersonaRow = {
 /** The one node kind that is a run of other nodes rather than a leaf. */
 export type VillagesStyledNode = Extract<VillagesMarkdownNode, { kind: "styled" }>;
 
-export type VenueViewZone = {
-  key: string;
-  zoneId?: string;
-  label: string;
-  subtitle: string;
-  purpose?: string;
-  area: "outside" | "shared" | "private" | "public";
-  spaceClass: VenueClass;
-  ownerId: string;
-  image: VillageVenueImage | null;
-  description: string;
-  state?: NonNullable<VillageVenue["spaces"]>[number]["state"];
-  locked: boolean;
-  canEnter: boolean;
-  accessLabel: string;
-};
-
 /** One pin drawn over the town map. */
 export type MapPin = {
   label?: string;
@@ -244,12 +200,6 @@ export type MapZoomRange = { min: number; max: number; step: number };
 /** Display data shared by identity choices, independent of their source. */
 export type IdentityChoice = { id: string; name: string; portrait?: Portrait; hint?: string };
 
-export type IdentityPreview = IdentityChoice & {
-  overview: string;
-  details: { label: string; text: string }[];
-  context: string;
-};
-
 /** One paragraph in a Scene, with its speaker and attached asides. */
 export type RoomStep = {
   /** World/Scene/line/paragraph identity survives window changes and reflow. */
@@ -261,23 +211,21 @@ export type RoomStep = {
   anchorCursor?: string;
   presentation: StagingPresentation;
   viaDoorway?: boolean;
-  remoteDelivery?: "loud";
   /** A character id, or `""` for the player's own paragraph. */
   speakerId: string;
   /** What is printed over the paragraph: their name, or the player's. */
   name: string;
   player: boolean;
   text: string;
-  asides: Array<VillagesWalkAside & { speakerId?: string; name?: string; expression?: string; gazeAt?: string }>;
+  correction?: string;
+  asides: Array<VillagesWalkAside & { speakerId?: string; name?: string; correction?: string }>;
   register?: VillageBeatRegister;
   delivery?: SpeechDelivery;
-  expression?: string;
-  gazeAt?: string;
 };
 
 /**
  * Pages reachable from the village menu.
  */
-type MenuTab = "villagers" | "venueRequests" | "projects" | "village" | "visual" | "general" | "advanced" | "progress";
+type MenuTab = "villagers" | "village" | "visual" | "general" | "advanced" | "progress";
 
 export type MenuPage = "index" | "repair" | MenuTab;

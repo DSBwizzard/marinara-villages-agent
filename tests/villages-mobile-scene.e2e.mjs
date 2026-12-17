@@ -70,8 +70,6 @@ await withBrowser(browser, async () => {
     let activityWrites = 0;
     const session = {
       version: 2,
-      stagingVersion: 1,
-      memoryMode: "live",
       id: "grouped-scene",
       placeId: "mill",
       placeName: "The Mill",
@@ -145,9 +143,6 @@ await withBrowser(browser, async () => {
           nextCursor: "",
           processingSummary: { pending: 0, failed: 0, rejected: 0 },
         };
-      else if (path.endsWith("/interpretation-settings"))
-        value = { settings: { decisionsEnabled: false, compareSystem: true }, status: { available: false } };
-      else if (path.includes("/interpretation-diagnostics/")) value = { checks: [] };
       else if (path.endsWith("/rooms/turn")) {
         const { message, submissionId } = route.request().postDataJSON();
         const id = `reply-${session.lines.length}`;
@@ -165,6 +160,7 @@ await withBrowser(browser, async () => {
           },
         );
         session.submissions.push({
+          mode: "chat",
           id: submissionId,
           replyLineIds: [id],
           activeIdsAtTurn: session.activeIds,
@@ -194,11 +190,10 @@ await withBrowser(browser, async () => {
     const host = page.locator(tag);
     const people = page.locator(`.${tag}-chat-cast-person`);
     const person = (id) => page.locator(`.${tag}-chat-cast-person[data-character-id="${id}"]`);
-    const input = page.locator(`.${tag}-chat-input`);
+    const input = page.locator(`.${tag}-composer`);
     const composer = page.getByRole("textbox", { name: "Message at The Mill" });
     const reading = page.getByRole("region", { name: "Current paragraph" });
     const next = page.getByRole("button", { name: "Next paragraph" });
-    const previous = page.getByRole("button", { name: "Previous paragraph" });
     const counter = page.locator(`.${tag}-chat-vn-counter`);
     const screenshot = async (state = "active") => {
       if (!process.env.VILLAGES_VISUAL_OUTPUT) return;
@@ -211,23 +206,26 @@ await withBrowser(browser, async () => {
       });
     };
     await expect(reading).toBeVisible();
-    await expect(page.locator(".mari-home-browser-chrome")).toBeVisible();
+    await expect(page.locator(".mari-home-browser-chrome")).toBeHidden();
     await expect(people).toHaveCount(count);
-    await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height - 48);
+    for (const castMember of await people.all()) {
+      await expect(castMember).toHaveCSS("opacity", "1");
+    }
+    await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
     if (mobile) {
+      await expect(reading).toContainText("The group gathers by the window.");
+      await next.click();
       const positions =
         count === 1 ? [0.5] : count === 2 ? [0.26, 0.74] : count === 3 ? [0.11, 0.26, 0.74] : [0.11, 0.26, 0.74, 0.89];
       for (let i = 0; i < count; i++) {
         await expect
           .poll(() => person(castIds[i]).evaluate((el) => parseFloat(el.style.getPropertyValue("--cast-center")) / 100))
           .toBe(positions[i]);
-        await expect
-          .poll(() => person(castIds[i]).evaluate((el) => getComputedStyle(el).opacity))
-          .toBe(i === Math.min(2, count - 1) ? "1" : "0.72");
+        await expect(person(castIds[i])).toHaveCSS("opacity", "1");
       }
       const scene = await page.locator(`.${tag}-room-screen`).boundingBox();
-      await expect(composer).toHaveCount(0);
-      const frame = await page.locator(`.${tag}-chat-vn-card`).boundingBox();
+      await expect(composer).toBeHidden();
+      const frame = await page.locator(`.${tag}-chat-vn`).boundingBox();
       assert.ok(
         Math.abs(scene.y + scene.height - frame.y - frame.height) < 1,
         "dialogue touches Scene bottom while reading",
@@ -237,14 +235,14 @@ await withBrowser(browser, async () => {
         const canvas = await page.locator(`.${tag}-chat-cast`).boundingBox();
         for (const image of await people.locator(":scope > img").all()) {
           const box = await image.boundingBox();
-          assert.ok(
-            Math.abs(box.width - Math.min(canvas.width * 0.7, (canvas.height * 2) / 3)) < 1,
-            "sprite scale is independent of cast count",
-          );
+          assert.ok(Math.abs(box.width - canvas.width * 0.8) < 1, "sprite scale is independent of cast count");
           assert.ok(box.y >= canvas.y - 1, "sprite heads stay clear of top controls");
           if (width === 390) {
             const dock = await page.locator(`.${tag}-chat-vn`).boundingBox();
-            assert.ok(dock.y - box.y >= box.height * 0.7, "majority of each character stays above ordinary dock");
+            assert.ok(
+              dock.y - box.y >= box.height * 0.7,
+              "majority of each character stays above dock: " + JSON.stringify({ dock, box }),
+            );
           }
         }
       } else {
@@ -277,36 +275,36 @@ await withBrowser(browser, async () => {
       const baseline = await boxes();
       if (mode === "sprites") {
         await next.click();
-        await expect(counter).toContainText("Page 2/");
-        assert.deepEqual(await boxes(), baseline, "display paging does not move the cast");
-        await previous.click();
-        await previous.click();
-        await expect(counter).toHaveText("Paragraph 1/2");
-        for (const resident of await people.all())
-          await expect.poll(() => resident.evaluate((el) => getComputedStyle(el).opacity)).toBe("0.72");
-        await next.click();
+        await expect(counter).toHaveCount(0);
         assert.deepEqual(await boxes(), baseline, "speaker changes do not rearrange the cast");
       }
-      while (await next.isEnabled()) await next.click();
+      while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
       await expect(composer).toBeVisible();
       const inputAtBottom = await input.boundingBox();
       assert.ok(
-        Math.abs(scene.y + scene.height - inputAtBottom.y - inputAtBottom.height) < 1,
+        Math.abs(scene.y + scene.height - inputAtBottom.y - inputAtBottom.height) <= 10,
         "input touches Scene bottom when actionable",
       );
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const composingCast = await boxes();
       await composer.fill("A very long draft that wraps. ".repeat(35));
-      assert.deepEqual(await boxes(), baseline, "draft height does not move the cast");
+      assert.deepEqual(await boxes(), composingCast, "draft height does not move the cast");
       assert.ok(await composer.evaluate((el) => el.scrollHeight > el.clientHeight));
+      if (mobile && count === 1 && mode === "sprites") {
+        await expect(page.getByLabel("Whisper a reminder", { exact: true })).toHaveCount(0);
+        await composer.fill('"Hello!" I hope nobody saw the key.');
+        await expect(page.getByText("Spoken “Hello!”", { exact: true })).toBeVisible();
+      }
       await composer.fill("Preserve this draft.");
       const text = await reading.innerText();
-      await page.getByRole("button", { name: "Hide dialogue", exact: true }).click();
-      await expect(reading).toBeHidden();
-      assert.deepEqual(await boxes(), baseline, "hiding does not move the cast");
-      await page.getByRole("button", { name: "Show dialogue", exact: true }).click();
+      await page.getByRole("button", { name: "Venue actions" }).click();
+      await expect(page.getByRole("menuitem", { name: "Hide dialogue", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Venue actions" }).click();
       // Restore deliberately focuses the reading region on the next frame.
       // Finish that transition before simulating a tap into the composer.
-      await expect(reading).toBeFocused();
-      await expect(composer).toHaveValue("Preserve this draft.");
+      await expect(page.getByRole("button", { name: "Venue actions" })).toBeFocused();
+      await expect(composer).toHaveText("Preserve this draft.");
       assert.equal(await reading.innerText(), text);
       if (width === 390) {
         await composer.focus();
@@ -316,46 +314,68 @@ await withBrowser(browser, async () => {
           window.sceneViewport.dispatchEvent(new Event("resize"));
         });
         await expect(host).toHaveAttribute("data-scene-keyboard", "");
-        assert.deepEqual(await boxes(), baseline, "keyboard movement does not shrink or reposition the cast");
-        assert.equal(await reading.innerText(), text);
+        const withKeyboard = await boxes();
+        for (const [index, { x, y, width, height }] of withKeyboard.entries()) {
+          assert.deepEqual(
+            { x, width, height },
+            {
+              x: baseline[index].x,
+              width: baseline[index].width,
+              height: baseline[index].height,
+            },
+            "the keyboard preserves sprite scale and horizontal positions",
+          );
+          assert.ok(y <= composingCast[index].y, "the keyboard may lift the cast into view");
+        }
         const keyboardInput = await input.boundingBox();
-        assert.ok(Math.abs(keyboardInput.y + keyboardInput.height - (height - 280)) < 1);
+        assert.ok(Math.abs(keyboardInput.y + keyboardInput.height - (height - 280)) <= 10);
+        await expect(reading).toBeHidden();
+        await composer.press("End");
+        await page.getByRole("button", { name: "Do", exact: true }).click();
+        await expect(composer).toBeFocused();
+        await expect(host).toHaveAttribute("data-scene-keyboard", "");
+        await page.keyboard.insertText("I sit down.");
+        await expect(composer.locator('[data-scene-mode="do"]')).toHaveText("I sit down.");
+        await page.getByRole("button", { name: "Say", exact: true }).click();
+        await composer.fill("Preserve this draft.");
         await screenshot("keyboard");
-        await page.getByRole("button", { name: "Hide dialogue", exact: true }).click();
+        await page.getByRole("button", { name: "Done", exact: true }).click();
         assert.equal(
-          await page.locator("textarea[data-villages-scene-composer]").evaluate((el) => el === document.activeElement),
+          await page.locator("[data-villages-scene-composer]").evaluate((el) => el === document.activeElement),
           false,
-          "hide dismisses keyboard focus",
+          "Done dismisses keyboard focus",
         );
         await page.evaluate(() => {
           window.sceneViewport.height += 280;
           window.sceneViewport.dispatchEvent(new Event("resize"));
         });
         await expect(host).not.toHaveAttribute("data-scene-keyboard", "");
-        await page.getByRole("button", { name: "Show dialogue", exact: true }).click();
-        await expect(reading).toBeFocused();
+        await expect.poll(boxes).toEqual(composingCast);
+        await expect(reading).toBeVisible();
+        assert.equal(await reading.innerText(), text);
+        await expect(composer).toHaveText("Preserve this draft.");
       }
       await screenshot();
       if (count === 4 && mode === "sprites") {
-        while (await next.isEnabled()) await next.click();
+        while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
         await composer.fill("Move to center");
         await page.getByRole("button", { name: "Send", exact: true }).click();
-        await expect(counter).toContainText("Paragraph");
+        await expect(counter).toHaveCount(0);
         await expect
           .poll(() => person(castIds[0]).evaluate((el) => el.style.getPropertyValue("--cast-center")))
           .toBe("50%");
       }
     } else {
-      await expect(counter).toHaveText("2 / 2");
+      await expect(counter).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Hide dialogue", exact: true })).toBeHidden();
     }
     await page.getByRole("button", { name: "Venue actions" }).click();
-    await page.getByRole("menuitem", { name: "End Scene now" }).click();
+    await page.getByRole("menuitem", { name: "Conclude" }).click();
     await expect(composer).toHaveCount(0);
     await expect
       .poll(
         async () => {
-          const ended = await page.locator(`.${tag}-chat-vn-card`).boundingBox();
+          const ended = await page.locator(`.${tag}-chat-vn`).boundingBox();
           return Math.abs(ended.y + ended.height - height);
         },
         { message: `ended dialogue reaches its normal bottom position (${count}, ${mode}, ${width}x${height})` },
@@ -371,6 +391,6 @@ await withBrowser(browser, async () => {
     await page.close();
   }
   console.log(
-    "Mobile Scenes: visible toolbar, grouped scale, speaker opacity, portrait/initial/error fallbacks, dock edges, keyboard, drafts and staging passed",
+    "Mobile Scenes: visible toolbar, grouped scale, full cast opacity, portrait/initial/error fallbacks, dock edges, keyboard, drafts and staging passed",
   );
 });

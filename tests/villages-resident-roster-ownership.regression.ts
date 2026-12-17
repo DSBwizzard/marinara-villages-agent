@@ -2,8 +2,7 @@ import { venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import {
@@ -45,7 +44,7 @@ function fixture(name: string) {
   let retry: ((state: VillageState) => void) | undefined;
   const note = (call: string) => {
     calls.push(call);
-    owners.push(scopedActivation());
+    owners.push(activationScope());
   };
   const service = createResidentRoster({
     async findVillagerCard(id) {
@@ -54,7 +53,7 @@ function fixture(name: string) {
         pause = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       if (libraryError) throw libraryError;
       return !missing && id === card.id ? card : null;
@@ -135,8 +134,7 @@ assert.equal(resident.cardSnapshot.capturedAt, resident.addedAt);
 assert.equal(resident.agendaGeneration, "arrival-" + resident.addedAt);
 assert(resident.agenda!.activeDay!.blocks.length > 0);
 assert.equal(resident.agenda!.personalizationPending, true);
-assert.equal(resident.ingestSchedule, false);
-assert.equal(resident.scheduleInfluence!.enabled, false);
+assert.equal(resident.agenda?.calendarVersion, 1);
 first.card.tags.push("Later library edit");
 assert.deepEqual(resident.cardSnapshot.tags, ["First"], "Arrival owns its captured tags.");
 const captured = structuredClone(first.state);
@@ -191,7 +189,6 @@ const home = coerceVillageState({
         layout: "private",
         name: "Home",
         form: "Cabin",
-        classes: ["residence"],
         description: "A cabin",
         occupancy: { playerHome: false, residentCharacterId: "same", homeKind: null },
         residentIds: ["same"],
@@ -231,10 +228,6 @@ zone.access = {
   visitorHours: "always",
   accompanied: false,
 };
-home.playerInvitations = [
-  { residentId: "same", recordedAt: "earlier", ownerId: "same" },
-  { residentId: "other", recordedAt: "earlier" },
-];
 departed.state.venues = [home];
 const receiptId = "villages-background-" + backgroundRevision(["agenda", "same"]);
 departed.state.backgroundReceipts[receiptId] = "receipt";
@@ -249,13 +242,15 @@ assert.deepEqual(vacant.preparation, { status: "ready" });
 assert.equal(vacant.seen, true);
 assert.equal(vacant.description, "Secret writing", "vacancy preserves established physical truth");
 assert.equal(vacant.image, null);
-assert.equal(vacant.state.recent, null);
-assert.deepEqual(vacant.access!.managerIds, null);
+assert.deepEqual(
+  vacant.access!.managerIds,
+  [],
+  "Departure requires explicit manager recovery instead of granting new private-room authority",
+);
 assert.deepEqual(vacant.access!.inviterIds, []);
-assert.deepEqual(vacant.access!.memberIds, []);
+assert.deepEqual(vacant.access!.memberIds, ["guest"], "Departure preserves other people’s explicit room access");
 assert.deepEqual(vacant.controllerIds, ["other"]);
 assert.deepEqual(emptied.workerIds, ["other"]);
-assert.equal(emptied.playerInvitations!.length, 1);
 assert(
   emptied.archivedPrivateSpaces!.some(
     (archive) => archive.ownerId === "same" && archive.space.description === "Secret writing",
@@ -290,32 +285,34 @@ const original = fixture("Original owner"),
   replacement = fixture("Replacement owner");
 const releaseA = a.run(() => configureResidentRoster(original.service)),
   releaseB = b.run(() => configureResidentRoster(replacement.service));
-const clearA = installDefaultActivation(a, () => {});
+
 original.pause();
-const pending = addVillager("same");
+const pending = a.run(() => addVillager("same"));
 await original.entered.promise;
-const clearB = installDefaultActivation(b, () => {});
-await addVillager("same");
+
+await b.run(() => addVillager("same"));
 original.gate.resolve();
 await pending;
 assert.equal(original.state.villagers[0]!.cardSnapshot.name, "Original owner");
 assert.equal(replacement.state.villagers[0]!.cardSnapshot.name, "Replacement owner");
 assert(original.owners.every((owner) => owner === a));
 assert(replacement.owners.every((owner) => owner === b));
-a.run(releaseA);
+b.run(() => a.run(releaseA));
 a.dispose();
-clearA();
-await removeVillager("same");
+
+await b.run(() => removeVillager("same"));
 assert.equal(replacement.state.villagers.length, 0);
 assert.equal(original.state.villagers.length, 1);
 const absent = createActivationScope();
-await assert.rejects(
-  absent.run(() => addVillager("same")),
-  /not configured/,
+await b.run(() =>
+  assert.rejects(
+    absent.run(() => addVillager("same")),
+    /not configured/,
+  ),
 );
-b.run(releaseB);
+b.run(() => b.run(releaseB));
 b.dispose();
-clearB();
+
 await assert.rejects(
   b.run(() => removeVillager("same")),
   /not configured/,

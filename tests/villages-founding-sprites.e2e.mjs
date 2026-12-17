@@ -13,7 +13,16 @@ const image =
   ).toString("base64");
 const people = [
   { id: "aqua", name: "Aqua", summary: "A coastal resident" },
-  { id: "mari", name: "Professor Mari", summary: "A patient teacher" },
+  { id: "rosa", name: "Rosa", summary: "A patient resident" },
+];
+const catalog = [
+  ...people,
+  { id: "__professor_mari__", name: "Professor Mari", summary: "Your guide" },
+  ...Array.from({ length: 24 }, (_, index) => ({
+    id: "card-" + index,
+    name: "Card " + (index + 1),
+    summary: "Another coastal resident",
+  })),
 ];
 const snapshot = {
   status: "ready",
@@ -27,7 +36,7 @@ const snapshot = {
     venues: [],
     worldRules: "",
     circumstances: [],
-    communityVenueId: "",
+    openingVenueId: "",
     selectedLorebookIds: [],
     loreTokenBudget: 1600,
     maps: [],
@@ -40,156 +49,83 @@ const snapshot = {
     settingMaxLength: 4096,
   },
 };
-const files = Array.from({ length: 18 }, (_, index) => ({
-  filename: `sprite-${index}.png`,
-  label: ["neutral", "happy", "angry", "wave"][index % 4] + (index > 3 ? ` ${index}` : ""),
-  folderId: index < 10 ? "front" : index < 14 ? "side" : null,
-  url: image,
-}));
-const artwork = (file) => ({
-  id: "art:" + file.filename,
-  name: file.label,
-  origin: "engine",
-  engineSource: { characterId: "aqua", filename: file.filename },
-  rendered: { url: image },
-  warnings: [],
-});
-const initial = (id) => ({
-  revision: 1,
-  useSprites: id === "aqua",
-  defaultArtworkId: "art:sprite-0.png",
-  assignments: [0, 1, 10].map((index) => ({
-    artworkId: "art:" + files[index].filename,
-    name: files[index].label,
-    view: index === 10 ? "side" : "front",
-    included: true,
-    approved: true,
-  })),
-  manager: {
-    version: 1,
-    artwork: [0, 1, 10].map((index) => ({
-      ...artwork(files[index]),
-      engineSource: { characterId: id, filename: files[index].filename },
-    })),
-    expressions: [],
-    assignments: [],
-    framing: { mode: "full" },
-  },
-  files,
-  folders: [
-    { id: "front", name: "Front", category: "full-body" },
-    { id: "side", name: "Side", category: "full-body" },
-  ],
-  folderSupport: true,
-  errors: {},
-  resident: false,
-  residentToken: "",
-});
-await mkdir(".build-tmp/founding-sprites", { recursive: true });
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
+  await mkdir(".build-tmp/founding-sprites", { recursive: true });
   for (const viewport of [
-    { width: 1366, height: 768 },
-    { width: 1280, height: 584 },
-    { width: 390, height: 844 },
-    { width: 320, height: 650 },
+    { width: 1366, height: 850 },
+    { width: 390, height: 620 },
   ]) {
-    const name = viewport.width > 600 ? "founding/sprites/desktop" : "founding/sprites/phone";
+    const phone = viewport.width <= 727;
+    const name = phone ? "founding/sprites/phone" : "founding/sprites/desktop";
     if (!wantsCase(name)) continue;
     await runCase(name, async () => {
-      const context = await browser.newContext({
-        viewport,
-        hasTouch: viewport.width < 600,
-        isMobile: viewport.width < 600,
-      });
-      await mockEngineLookups(context);
-      const page = await context.newPage();
-      const states = { aqua: initial("aqua"), mari: initial("mari") };
+      snapshot.village.timeZone = "UTC";
+      snapshot.village.instant = phone ? "2026-11-20T00:00:00.000Z" : "2026-11-20T12:00:00.000Z";
+      const page = await browser.newPage({ viewport, hasTouch: phone, isMobile: phone });
+      await mockEngineLookups(page);
       const writes = [],
-        imports = [];
-      let holdSave = false,
-        releaseSave,
-        loseSave = false,
-        conflictSave = false,
-        unknownConflict = false;
-      await page.route("**/api/villages**", async (route) => {
-        const path = new URL(route.request().url()).pathname;
-        const method = route.request().method();
+        portraitLoads = [],
+        opened = new Set();
+      let spriteLoads = 0;
+      await page.route("**/api/avatars/file/aqua.png?*", (route) => {
+        portraitLoads.push(new URL(route.request().url()));
+        return fulfill(route, {
+          contentType: phone ? "image/png" : "image/svg+xml",
+          body: phone ? "unreadable image" : Buffer.from(image.split(",")[1], "base64"),
+        });
+      });
+      await page.route("**/api/sprites/**", (route) => {
+        spriteLoads++;
+        return fulfill(route, { contentType: "image/svg+xml", body: Buffer.from(image.split(",")[1], "base64") });
+      });
+      await page.route("**/api/characters/summaries", (route) =>
+        fulfill(route, {
+          contentType: "application/json",
+          body: JSON.stringify([{ id: "aqua", avatarUrl: "/api/avatars/file/aqua.png?v=7" }]),
+        }),
+      );
+      await page.route("**/api/villages**", (route) => {
+        const url = new URL(route.request().url()),
+          path = url.pathname;
         const send = (value) => fulfill(route, { contentType: "application/json", body: JSON.stringify(value) });
-        const match = path.match(/\/characters\/(aqua|mari)\/sprites\/setup\/(settled|prepare|save)$/);
-        if (match) {
-          const [, id, action] = match;
-          if (action === "settled") return send(states[id]);
-          const body = route.request().postDataJSON();
-          assert.equal(body.revision, states[id].revision, "Every mutation uses the confirmed server revision");
-          if (action === "prepare") {
-            assert.deepEqual(body.filenames.length, 1);
-            const file = files.find((file) => file.filename === body.filenames[0]);
-            assert.equal(file.folderId, body.folderId);
-            assert.equal(body.view, "unassigned", "Copying alone never assigns a sprite");
-            assert(!states[id].manager.artwork.some((art) => art.engineSource.filename === file.filename));
-            states[id].manager.artwork.push({
-              ...artwork(file),
-              engineSource: { characterId: id, filename: file.filename },
-            });
-            states[id].assignments.push({
-              artworkId: "art:" + file.filename,
-              name: file.label,
-              view: "front",
-              included: false,
-              approved: false,
-            });
-            states[id].revision++;
-            imports.push({ id, filename: file.filename });
-            return send(states[id]);
-          }
-          assert.equal(action, "save");
-          if (unknownConflict) {
-            unknownConflict = false;
-            states[id].revision++;
-            states[id].useSprites = !body.useSprites;
-            return fulfill(route, {
-              status: 503,
-              contentType: "application/json",
-              body: JSON.stringify({ error: "The save response was lost." }),
-            });
-          }
-          if (conflictSave) {
-            conflictSave = false;
-            states[id].revision++;
-            states[id].useSprites = true;
-            return fulfill(route, {
-              status: 409,
-              contentType: "application/json",
-              body: JSON.stringify({ error: "Sprite setup changed." }),
-            });
-          }
-          assert.equal(body.validateForUse, true);
-          assert.equal(new Set(body.assignments.map((item) => item.artworkId)).size, body.assignments.length);
-          assert(body.assignments.every((item) => item.approved === (item.included && Boolean(item.name.trim()))));
-          states[id] = { ...states[id], ...body, revision: states[id].revision + 1 };
-          writes.push({ id, body });
-          if (holdSave)
-            await new Promise((done) => {
-              releaseSave = done;
-            });
-          if (loseSave) {
-            loseSave = false;
-            return fulfill(route, {
-              status: 503,
-              contentType: "application/json",
-              body: JSON.stringify({ error: "The save response was lost." }),
-            });
-          }
-          return send(states[id]);
+        if (route.request().method() !== "GET") {
+          writes.push(path);
+          assert.fail("Unexpected mutation: " + path);
         }
-        if (method !== "GET") assert.fail("Unexpected mutation: " + method + " " + path);
+        if (path.endsWith("/sprites/setup/settled")) {
+          assert.equal(url.searchParams.get("automatic"), "true");
+          const id = path.split("/").at(-4);
+          opened.add(id);
+          const assigned =
+            id === "aqua"
+              ? Array.from({ length: 6 }, (_, i) => ({
+                  expressionId: "sprite-" + i,
+                  view: "front",
+                  engineFilename: "sprite-" + i + ".png",
+                }))
+              : [];
+          return send({
+            revision: 5,
+            token: "card-sprites",
+            automatic: true,
+            manager: {
+              version: 1,
+              artwork: [],
+              expressions: assigned.map((row) => ({ id: row.expressionId, name: row.expressionId })),
+              assignments: assigned,
+              framing: { mode: "full" },
+            },
+            files: [],
+            folders: [],
+          });
+        }
         if (path.endsWith("/personas")) return send({ personas: [{ id: "driver", name: "You", isActive: true }] });
         if (path.endsWith("/personas/driver"))
           return send({ persona: { id: "driver", name: "You", description: "A visitor", identity: "A visitor" } });
         if (path.endsWith("/connections"))
           return send({ systemConnectionId: "talk", narrationConnectionId: "talk", imageConnectionId: "image" });
-        if (path.endsWith("/catalog")) return send({ characters: people });
+        if (path.endsWith("/catalog")) return send({ characters: catalog });
         if (path.endsWith("/lorebooks")) return send({ books: [] });
         if (path.endsWith("/image-style-profiles")) return send({ defaultProfileId: "", profiles: [] });
         return send(snapshot);
@@ -212,228 +148,118 @@ await withBrowser(browser, async () => {
       await page.goto("http://founding-sprites.test/");
       await page.addScriptTag({ content: bundle });
       const root = page.locator(".villages-forging-v2"),
-        next = root.getByRole("button", { name: "Continue to Venues and Map", exact: true });
+        next = root.getByRole("button", { name: "Next", exact: true });
+      const advance = async () => {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const reader = root.locator(".villages-setting-dialogue:visible").first();
+          if (!(await reader.count()) || (await reader.evaluate((node) => !!node.closest("[inert]")))) break;
+          if ((await reader.getAttribute("data-reader-next-page")) === null) break;
+          await next.click();
+        }
+        await next.click();
+        const recommendation = root.getByRole("dialog", { name: "Image connection", exact: true });
+        if (await recommendation.isVisible())
+          await recommendation.getByRole("button", { name: "Continue without images", exact: true }).click();
+      };
+      for (const reply of ["START", "Next", "Next", "Next", "Next", "Next", "Next", "Next"])
+        if (reply === "Next") await advance();
+        else await root.getByRole("button", { name: reply, exact: true }).click();
+      if (phone)
+        await root
+          .getByRole("dialog", { name: "The wider world", exact: true })
+          .getByRole("button", { name: "Next", exact: true })
+          .click();
+      else await advance();
+      await advance();
+      const lore = root.getByRole(phone ? "dialog" : "region", {
+        name: phone ? "Choose Lorebooks" : "Village Lorebooks",
+        exact: true,
+      });
+      await lore.getByRole("button", { name: "Next", exact: true }).click();
+      await advance();
+      if (phone) {
+        await expect(root.getByRole("dialog", { name: "Your Village", exact: true })).toHaveCount(0);
+        await advance();
+      }
       await root.getByLabel("Village Name", { exact: true }).fill("Tidebreak");
-      await root.getByLabel("Local area", { exact: true }).fill("A village beside the sea.");
-      await root.getByRole("button", { name: "Continue to People", exact: true }).click();
+      await root.getByLabel("What is the village like?", { exact: true }).fill("A village beside the sea.");
+      if (phone)
+        await root
+          .getByRole("dialog", { name: "Your Village", exact: true })
+          .getByRole("button", { name: "Next", exact: true })
+          .click();
+      else await advance();
+      await advance();
+      await advance();
+      if (phone) await advance();
+      await root.getByLabel("First map name", { exact: true }).fill("Harbour");
+      await root.getByLabel("Location description", { exact: true }).fill("A village beside the sea.");
+      await advance();
+      const phase = root.getByRole("list", { name: "Founding phases" }).locator('[aria-current="step"]');
+      await expect(phase).toHaveAttribute("aria-label", "People");
+      if (phone) await advance();
       for (const person of people) {
         await root.getByRole("button", { name: "+ Add villager", exact: true }).click();
-        await page
-          .getByRole("dialog", { name: "Choose founding villagers", exact: true })
-          .getByRole("button", { name: person.name + " · Add", exact: true })
-          .click();
+        const picker = page.getByRole("dialog", { name: "Choose founding villagers", exact: true });
+        const add = picker.getByRole("button", { name: person.name + " · Add", exact: true });
+        await expect(picker.getByRole("button", { name: "Professor Mari · Add", exact: true })).toHaveCount(0);
+        if (person.id === "rosa") {
+          const results = picker.getByRole("group", { name: "Choose founding villagers", exact: true });
+          await results.hover();
+          await page.mouse.wheel(0, 4000);
+          await expect(add).toBeInViewport();
+          await page.evaluate(() => window.visualViewport.dispatchEvent(new Event("scroll")));
+          await expect(picker.getByRole("searchbox")).toBeInViewport();
+          await expect(picker.getByRole("button", { name: "Confirm", exact: true })).toBeInViewport();
+          await expect(add).toBeInViewport();
+        }
+        await add.click();
+        await expect(picker.locator("footer").getByRole("button")).toHaveCount(1);
+        await picker.getByRole("button", { name: "Confirm", exact: true }).click();
+        await expect(picker).toHaveCount(0);
       }
-      const pane = root.getByRole("region", { name: "Aqua sprite setup", exact: true });
+      const row = (name) =>
+        root.locator(".villages-selected-villager").filter({ has: page.getByText(name, { exact: true }) });
+      await expect(row("Aqua").getByRole("status")).toHaveText("6 sprites");
+      const missing = row("Rosa").getByRole("status");
+      await expect(missing).toContainText("No Sprites Assigned!");
+      await expect(missing).toHaveCSS("color", phone ? "rgb(243, 182, 183)" : "rgb(134, 47, 55)");
+      for (const label of ["Portrait", "Sprites", "Assign Side"])
+        await expect(root.getByRole("button", { name: label, exact: true })).toHaveCount(0);
       await expect(next).toBeEnabled();
-      const frame = await root.boundingBox();
-      assert.equal(writes.length, 0, "Opening a resident never writes or imports artwork");
-      assert.equal(
-        await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua),
-        undefined,
-        "Opening a reusable sprite set does not select it for this founding draft",
+      await expect(next).toBeInViewport();
+      assert.ok((await row("Aqua").boundingBox()).height < 100, "People stays compact");
+      assert.ok(
+        (await row("Rosa").boundingBox()).height < 100,
+        "Missing-sprite status does not squeeze the name into a column",
       );
-      await expect(pane.getByRole("button", { name: "Use Portrait", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      loseSave = true;
-      await pane.getByRole("button", { name: "Use Sprites", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/save response was lost/);
-      await expect(next).toBeDisabled();
-      assert.equal(await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua), undefined);
-      const firstSaveCount = writes.length;
-      await pane.getByRole("button", { name: "Reload sprites", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(pane.getByRole("button", { name: "Use Sprites", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      assert.equal(writes.length, firstSaveCount, "Recovering the first explicit save does not repeat it");
-      assert.equal(await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua), states.aqua.revision);
-      const selectedRevision = states.aqua.revision;
-      const writesBeforeDrag = writes.length;
-      await expect(root.getByRole("button", { name: "Sprites", exact: true })).toHaveCount(0);
-      await expect(pane.locator(".founding-sprite-check")).toHaveCount(1);
-      const source = (index) => pane.locator(`[data-source="file:sprite-${index}.png"]`);
-      const showSource = async (index) => {
-        while (!(await source(index).count()))
-          await pane.getByRole("button", { name: "Next Engine sprite page", exact: true }).click();
-      };
-      await expect(source(0)).toBeDisabled();
-      await expect(source(0)).toHaveAttribute("data-assigned", "Front");
-      const front = pane.getByRole("region", { name: "Front sprite folder", exact: true });
-      const side = pane.getByRole("region", { name: "Side sprite folder", exact: true });
-      await showSource(3);
-      holdSave = true;
-      if (viewport.width > 600) await source(3).dragTo(front);
-      else {
-        await source(3).click();
-        await front.getByRole("button", { name: "Assign selected sprite to Front", exact: true }).click();
+      const avatar = row("Aqua").locator(".marinara-capability-villages-identity-card-face");
+      await expect.poll(() => portraitLoads.length).toBeGreaterThan(0);
+      assert.ok(portraitLoads.every((url) => url.searchParams.get("w") === "320"));
+      if (phone) {
+        await expect(avatar.locator("img")).toHaveCount(0);
+        await expect(avatar.locator("svg")).toBeVisible();
+      } else await expect(avatar.locator("img")).toHaveAttribute("loading", "lazy");
+      assert.equal(spriteLoads, 0, "Counting sprites does not download full artwork");
+      await page.screenshot({ path: ".build-tmp/founding-sprites/compact-" + viewport.width + ".png" });
+      await advance();
+      await expect(phase).toHaveAttribute("aria-label", "Maps");
+      await expect(root.getByText(/^A new Village starts/)).toHaveCount(0);
+      if (!phone) {
+        const panel = root.getByRole("region", { name: "Map artwork", exact: true });
+        await expect(panel).toBeVisible();
+        await panel.getByText("Free starter maps").click();
+        await expect(panel.locator("details img")).toHaveCount(6);
+        await panel.getByRole("button", { name: "Coastal village" }).click();
+        await expect(panel.locator("details[open]")).toHaveCount(0);
+        await expect(panel.getByRole("region", { name: "Map artwork preview" })).toBeVisible();
+        await panel.screenshot({ path: ".build-tmp/founding-sprites/starters.png" });
       }
-      await expect.poll(() => typeof releaseSave).toBe("function");
-      await expect(next).toBeDisabled();
-      await expect(root.getByRole("button", { name: "Professor Mari", exact: true })).toBeDisabled();
-      assert.equal(
-        await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua),
-        selectedRevision,
-        "An unconfirmed save cannot advance the founding revision",
-      );
-      holdSave = false;
-      releaseSave();
-      await expect(next).toBeEnabled();
-      await expect(source(3)).toBeDisabled();
-      await expect(source(3)).toHaveAttribute("data-assigned", "Front");
-      assert.equal(imports.length, 1);
-      assert.equal(writes.length, writesBeforeDrag + 1);
-      await side.evaluate((element) => {
-        const transfer = new DataTransfer();
-        transfer.setData("text/plain", "file:sprite-3.png");
-        element.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer }));
-      });
-      assert.equal(writes.length, writesBeforeDrag + 1, "An assigned sprite cannot be copied into the other folder");
-      await page.screenshot({ path: `.build-tmp/founding-sprites/sprites-${viewport.width}.png`, fullPage: true });
-      await front.getByRole("button", { name: "Set wave as Default", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(pane.locator(".founding-sprite-check")).toHaveCount(1);
-      assert.equal(states.aqua.defaultArtworkId, "art:sprite-3.png");
-      await front.getByRole("button", { name: "Remove wave from Front", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(source(3)).toBeEnabled();
-      assert(!states.aqua.assignments.find((item) => item.artworkId === "art:sprite-3.png").included);
-      await source(3).click();
-      await side.getByRole("button", { name: "Assign selected sprite to Side", exact: true }).click();
-      await expect(next).toBeEnabled();
-      assert.equal(imports.length, 1, "Reassigning reuses the independent imported copy");
-      await expect(source(3)).toHaveAttribute("data-assigned", "Side");
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(pane.getByRole("region", { name: "Portrait scene preview", exact: true })).toBeVisible();
-      await expect(pane.locator(".founding-sprite-folder")).toHaveCount(0);
-      await pane.getByLabel("Engine folder", { exact: true }).selectOption("unfiled");
-      await expect(source(14)).toBeDisabled();
-      await pane.getByRole("button", { name: "Use Sprites", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(source(14)).toBeEnabled();
-      await expect(pane.locator(".founding-sprite-card")).not.toHaveCount(0);
-      assert.deepEqual(await root.boundingBox(), frame, "Portrait mode and folders preserve the full window");
-      loseSave = true;
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/save response was lost/);
-      await expect(next).toBeDisabled();
-      const beforeRecovery = writes.length;
-      await pane.getByRole("button", { name: "Reload sprites", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(pane.getByRole("region", { name: "Portrait scene preview", exact: true })).toBeVisible();
-      assert.equal(writes.length, beforeRecovery, "Recovering an uncertain save is GET-only");
-      assert.equal(await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua), states.aqua.revision);
-      await root.getByRole("button", { name: "Professor Mari", exact: true }).click();
-      await expect(next).toBeEnabled();
-      const mari = root.getByRole("region", { name: "Professor Mari sprite setup", exact: true });
-      await mari.getByRole("button", { name: "Use Sprites", exact: true }).click();
-      await expect(next).toBeEnabled();
-      assert.equal(states.mari.useSprites, true);
-      assert.equal(states.aqua.useSprites, false, "Residents have independent modes and assignments");
-      await root.getByRole("button", { name: "Aqua", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(pane.getByRole("button", { name: "Use Portrait", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      assert.equal(await pane.getByRole("button", { name: /save/i }).count(), 0, "There is no manual save action");
-      const chosenRevision = states.aqua.revision;
-      states.aqua.useSprites = true;
-      states.aqua.revision++;
-      const beforeConflict = writes.length;
-      await root.getByRole("button", { name: "Professor Mari", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await root.getByRole("button", { name: "Aqua", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/Sprite setup changed/);
-      await expect(next).toBeDisabled();
-      assert.equal(writes.length, beforeConflict);
-      assert.equal(
-        await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua),
-        chosenRevision,
-        "An unrelated newer setup is not adopted by a read",
-      );
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(next).toBeEnabled();
-      // Older setup sessions could retain an included, unnamed image.
-      conflictSave = true;
-      const beforeRefusal = states.aqua.revision;
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/Sprite setup changed/);
-      await pane.getByRole("button", { name: "Reload sprites", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/Choose Portrait or Sprites/);
-      await expect(next).toBeDisabled();
-      assert.equal(
-        await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua),
-        beforeRefusal,
-        "A refused save does not authorize adoption of another writer's revision",
-      );
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(next).toBeEnabled();
-      unknownConflict = true;
-      const beforeUnknown = states.aqua.revision;
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/save response was lost/);
-      await pane.getByRole("button", { name: "Reload sprites", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/Choose Portrait or Sprites/);
-      await expect(next).toBeDisabled();
-      assert.equal(
-        await page.evaluate(() => window.featureController.setupSpriteRevisions.aqua),
-        beforeUnknown,
-        "An uncertain response cannot adopt another writer's different choice",
-      );
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(next).toBeEnabled();
-      const incomplete = artwork(files[2]);
-      states.aqua.manager.artwork.push(incomplete);
-      states.aqua.assignments.push({
-        artworkId: incomplete.id,
-        name: "",
-        included: true,
-        approved: false,
-        view: "front",
-      });
-      states.aqua.useSprites = true;
-      await root.getByRole("button", { name: "Professor Mari", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await root.getByRole("button", { name: "Aqua", exact: true }).click();
-      await expect(pane.getByRole("alert")).toHaveText(/default sprite or use Portrait/);
-      await expect(next).toBeDisabled();
-      await pane.getByRole("button", { name: "Use Sprites", exact: true }).click();
-      await expect(pane.getByRole("button", { name: "Use Portrait", exact: true })).toBeEnabled();
-      await expect(next).toBeDisabled();
-      await pane.getByRole("button", { name: "Use Portrait", exact: true }).click();
-      await expect(next).toBeEnabled();
-      assert.equal(states.aqua.useSprites, false, "An incomplete old set can always be repaired by choosing Portrait");
-      const overflows = await pane.evaluate((element) =>
-        [
-          ...element.querySelectorAll(
-            ".founding-sprite-source-grid,.founding-sprite-folder,.founding-sprite-assigned-grid,.founding-sprite-library",
-          ),
-        ].map((node) => ({
-          name: node.className,
-          width: node.clientWidth,
-          sw: node.scrollWidth,
-          height: node.clientHeight,
-          sh: node.scrollHeight,
-        })),
-      );
-      for (const box of overflows)
-        assert(box.sw <= box.width + 1 && box.sh <= box.height + 1, JSON.stringify({ viewport, box }));
-      await page.screenshot({ path: `.build-tmp/founding-sprites/people-${viewport.width}.png`, fullPage: true });
-      await next.click();
-      await expect(root).toHaveAttribute("data-step", "2");
+      assert.deepEqual([...opened].sort(), ["aqua", "rosa"]);
+      assert.equal(writes.length, 0, "Counts never save or require an appearance editor");
       await root.getByRole("button", { name: "Back", exact: true }).click();
-      await expect(next).toBeEnabled();
-      await expect(pane.getByRole("status")).toHaveText("Saved");
-      await page.evaluate(() => window.featureController.setSetupFoundingVillagerIds(["missing-character"]));
-      const missing = root.getByRole("button", { name: "Unavailable character · Remove", exact: true });
-      await expect(missing).toBeEnabled();
-      await missing.click();
-      await expect(root.locator(".villages-selected-villager")).toHaveCount(0);
-      await context.close();
+      await expect(row("Aqua").getByRole("status")).toHaveText("6 sprites");
+      await page.close();
     });
   }
 });

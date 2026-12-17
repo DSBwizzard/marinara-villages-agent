@@ -1,9 +1,11 @@
+import { agendaFixture } from "./helpers/agenda.fixture.js";
+import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
+import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import {
@@ -17,16 +19,37 @@ import { applySceneMutation } from "../packages/villages/src/server/domain/rules
 import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { resolveVenueZone } from "../packages/villages/src/server/domain/rules/venue-zones.js";
 import { createLiveScenes } from "../packages/villages/src/server/features/scenes/live-session-service.js";
+import { readNarrationSubmission } from "../packages/villages/src/server/domain/decoding/narration-submission.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import {
+  initializeRoomContinuity,
+  retainNativeFact,
+} from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { captureZoneObservation } from "../packages/villages/src/server/domain/rules/zone-observation.js";
+import { createSceneWorkFence } from "../packages/villages/src/server/jobs/scene-work-fence.js";
+import {
+  narrationContinuityContext,
+  fittedNarrationReadset,
+} from "../packages/villages/src/server/domain/rules/narration-context.js";
 import {
   activeVenueSession,
   configureLiveScenes,
   touchVenueSession,
 } from "../packages/villages/src/server/features/scenes/live-session.js";
+const now = new Date();
+let observations = 0;
+const releaseClock = configureVillageClock({
+  now: () => new Date(now),
+  observe: async () => {
+    observations++;
+    return { revision: 1 } as any;
+  },
+});
 function deferred() {
   return Promise.withResolvers<void>();
 }
 function fixture(name: string) {
-  const stamp = new Date().toISOString(),
+  const stamp = now.toISOString(),
     calls: string[] = [],
     owners: unknown[] = [],
     active: ActiveVenue = { sessionId: "same", placeId: "venue" },
@@ -35,19 +58,35 @@ function fixture(name: string) {
       ...defaultVillageState(),
       seed: name,
       foundedAt: stamp,
+      villagers: [
+        {
+          letterFontId: "caveat",
+          characterId: "mara",
+          incarnation: "one",
+          addedAt: stamp,
+          cardSnapshot: { id: "mara", name: name + " Mara", capturedAt: stamp, revision: 1, sourceStatus: "available" },
+          agenda: agendaFixture({
+            day: [{ startMinute: 0, endMinute: 1440, venueId: "venue", zoneId: "community", activity: "listening" }],
+          }),
+        },
+      ],
       venues: [
         venueFixture({
+          spaces: [{ id: "community", description: name, image: null }],
           residentIds: [null].filter((id) => typeof id === "string" && !!id),
           id: "venue",
           name,
-          classes: ["community"],
           description: name,
         }),
       ],
     });
   initializeVenueAccess(world.venues[0]!);
+  for (const zone of world.venues[0].zones!) {
+    initializeRoomContinuity(world, "venue", zone.id, zone.description, "founding", stamp);
+    zone.observed = captureZoneObservation(world.venues[0], zone, zone.description);
+  }
   const saved = coerceSession({
-    version: 3,
+    version: 5,
     id: "same",
     villageSeed: world.seed,
     placeId: "venue",
@@ -59,17 +98,13 @@ function fixture(name: string) {
     area: "public",
     participants: [{ characterId: "mara", name: name + " Mara", doing: "listening" }],
     activeIds: ["mara"],
-    sceneAttendance: {
-      capturedAt: stamp,
-      layout: captureSceneLayout(world.venues[0]!),
-      occupants: [
-        { characterId: "mara", name: name + " Mara", doing: "listening", availability: "online", zoneId: "community" },
-      ],
-    },
+    sceneAttendance: captureSceneAttendance(world, "venue", now),
     lines: [],
     submissions: [],
   });
-  saved.continuity = captureSceneContinuity(world, saved, Date.now());
+  saved.continuity = captureSceneContinuity(world, saved, now.getTime());
+  const capturedWorld = structuredClone(world),
+    capturedScene = structuredClone(saved);
   sessions.set(saved.id, saved);
   let busy = false,
     pauseAt = "",
@@ -81,8 +116,8 @@ function fixture(name: string) {
     gate = deferred();
   function note(call: string) {
     calls.push(call);
-    owners.push(scopedActivation());
-    if (scopedActivation()?.active === false) throw Error("Original live Scene connection unavailable.");
+    owners.push(activationScope());
+    if (activationScope()?.active === false) throw Error("Original live Scene connection unavailable.");
     if (call === failureAt) throw failure;
   }
   async function wait(call: string) {
@@ -92,7 +127,10 @@ function fixture(name: string) {
     await gate.promise;
     note(call + ":resumed");
   }
+  const fence = createSceneWorkFence();
   const service = createLiveScenes({
+    withSceneWork: fence.run,
+    withIdleSceneWork: (id, observe) => (fence.isBusy(id) ? Promise.resolve() : fence.run(id, observe)),
     async readActive() {
       note("active");
       await wait("active");
@@ -152,8 +190,30 @@ function fixture(name: string) {
     calls,
     owners,
     service,
+    fence,
     entered,
     gate,
+    submission(status: "held" | "applied", id = "accepted") {
+      const base = {
+        id,
+        message: "",
+        mode: "chat",
+        targetId: "",
+        at: stamp,
+        requestFingerprint: memoryHash(["chat", "", null, ""]),
+        acceptance: { status, rejected: [] },
+      };
+      if (status === "applied")
+        return readNarrationSubmission({ ...base, episodeId: "episode-" + id, progressProcessedAt: stamp });
+      const context = narrationContinuityContext(capturedWorld, capturedScene, capturedWorld.venues[0], id, "", stamp),
+        readset = fittedNarrationReadset(
+          capturedWorld,
+          context,
+          context.parts.flatMap((part) => (part.block.evidenceId ? [part.block.evidenceId] : [])),
+        ),
+        raw = { segments: [{ id: "reply", kind: "narration", text: "The hall is quiet." }] };
+      return readNarrationSubmission({ ...base, narration: { raw, readset, responseDigest: memoryHash(raw) } });
+    },
     pause(call: string) {
       pauseAt = call;
     },
@@ -173,6 +233,118 @@ function fixture(name: string) {
   };
 }
 async function main() {
+  {
+    const f = fixture("observation-fence");
+    const zone = f.world.venues[0].zones!.find((row) => row.id === "community")!;
+    const previous = structuredClone(zone.observed);
+    const queued = deferred(),
+      release = deferred();
+    const owner = f.fence.run(f.saved.id, async () => {
+      retainNativeFact(
+        f.world,
+        {
+          id: "room-edit",
+          kind: "structure",
+          targetId: JSON.stringify(["venue", "community"]),
+          revision: 1,
+          text: "A fresh lamp stands by the chair.",
+          witnesses: [],
+        },
+        now.toISOString(),
+        { room: { kind: "room", placeId: "venue", zoneId: "community" } },
+      );
+      queued.resolve();
+      await release.promise;
+    });
+    try {
+      await queued.promise;
+      await f.service.activeVenueSession();
+      assert.deepEqual(zone.observed, previous, "An admitted owner prevents a concurrent observation");
+    } finally {
+      release.resolve();
+      await owner;
+    }
+    await f.service.activeVenueSession();
+    assert.match(zone.observed!.description, /fresh lamp/);
+  }
+  {
+    const f = fixture("authored-unvisited");
+    const zone = f.world.venues[0].zones!.find((row) => row.id === "community")!;
+    zone.seen = false;
+    assert.ok(zone.observed);
+    await f.service.requireLiveVenueSession(f.saved.id);
+    assert.equal(zone.seen, true, "entering a Zone records the visit even when its authored appearance is unchanged");
+  }
+  for (const completing of [false, true]) {
+    const invalid = fixture("missing-native-access");
+    delete invalid.world.venues[0]!.access;
+    if (completing) {
+      invalid.saved.continuity = structuredClone(invalid.saved.continuity);
+      delete invalid.saved.continuity!.facts.venues[0]!.access;
+    }
+    const before = structuredClone({ scene: invalid.saved, world: invalid.world });
+    await assert.rejects(invalid.service.refreshZoneParticipants(invalid.saved, completing), /no native access record/);
+    assert.deepEqual({ scene: invalid.saved, world: invalid.world }, before);
+    assert(!invalid.calls.some((call) => call.startsWith("change:") || call === "world-change"));
+  }
+  for (const hold of ["busy", "failed", "held"] as const) {
+    const held = fixture("native-access-" + hold);
+    delete held.world.venues[0]!.access;
+    if (hold === "busy") held.setBusy(true);
+    if (hold === "failed")
+      held.saved.operation = {
+        id: "paid",
+        kind: "turn",
+        status: "interrupted",
+        error: "Unknown provider outcome",
+      } as any;
+    if (hold === "held") held.saved.submissions.push(held.submission("held"));
+    const before = structuredClone(held.saved);
+    assert.equal(await held.service.refreshZoneParticipants(held.saved), held.saved);
+    assert.deepEqual(held.saved, before);
+    assert(!held.calls.some((call) => call.startsWith("change:") || call === "world-change"));
+  }
+  const capturedAccess = fixture("captured-native-access");
+  delete capturedAccess.world.venues[0]!.access;
+  const admitted = structuredClone(capturedAccess.saved);
+  const completed = await capturedAccess.service.refreshZoneParticipants(capturedAccess.saved, true);
+  assert.deepEqual(completed, admitted, "completion uses its valid captured ledger and attendance");
+  for (const missing of ["zoneId", "sceneAttendance"] as const) {
+    const invalid = fixture("missing-" + missing);
+    delete invalid.saved[missing];
+    const before = structuredClone(invalid.saved);
+    await assert.rejects(invalid.service.refreshZoneParticipants(invalid.saved), /no current live admission/);
+    await assert.rejects(invalid.service.refreshZoneParticipants(invalid.saved, true), /no current live admission/);
+    assert.deepEqual(invalid.saved, before);
+    assert(!invalid.calls.some((call) => call.startsWith("change:") || call === "world-change"));
+    for (const hold of ["busy", "failed", "held"] as const) {
+      const held = fixture(missing + "-" + hold);
+      delete held.saved[missing];
+      if (hold === "busy") held.setBusy(true);
+      if (hold === "failed")
+        held.saved.operation = {
+          id: "paid",
+          kind: "turn",
+          status: "interrupted",
+          error: "Unknown provider outcome",
+        } as any;
+      if (hold === "held") held.saved.submissions.push(held.submission("held"));
+      const retained = structuredClone(held.saved);
+      const observed = observations;
+      assert.equal(await held.service.refreshZoneParticipants(held.saved), held.saved);
+      assert.equal(observations, observed + 1, "Held work still observes authoritative Village time");
+      assert.deepEqual(held.saved, retained);
+      assert(!held.calls.some((call) => call.startsWith("change:") || call === "world-change"));
+    }
+  }
+  const setup = fixture("interrupted-setup");
+  setup.saved.continuity = undefined;
+  setup.saved.sceneAttendance!.layout = undefined;
+  const sourceAt = setup.saved.sceneAttendance!.capturedAt;
+  const resumed = await setup.service.refreshZoneParticipants(setup.saved, true);
+  assert(resumed.continuity);
+  assert(resumed.sceneAttendance!.layout);
+  assert.equal(resumed.sceneAttendance!.capturedAt, sourceAt);
   const empty = fixture("empty");
   assert.deepEqual(empty.calls, [], "construction is inert");
   empty.active.sessionId = "";
@@ -218,7 +390,10 @@ async function main() {
         at: interrupted.saved.startedAt,
         heardBy: ["player"],
       });
-      interrupted.saved.submissions.push({ id: "greeting", replyLineIds: ["greeting-line"] } as any);
+      interrupted.saved.submissions.push({
+        ...interrupted.submission("applied", "greeting"),
+        replyLineIds: ["greeting-line"],
+      });
       interrupted.saved.operation = {
         id: "greeting",
         kind: "greet",
@@ -307,7 +482,7 @@ async function main() {
   const attendance = fixture("attendance");
   const captured = structuredClone(attendance.saved.sceneAttendance);
   attendance.world.villagers = [];
-  const continued = await attendance.service.refreshZoneParticipants(attendance.saved);
+  const continued = await attendance.service.refreshZoneParticipants(attendance.saved, true);
   assert.deepEqual(
     continued.sceneAttendance,
     captured,
@@ -323,7 +498,7 @@ async function main() {
     availability: "online",
     zoneId: "community",
   }));
-  await assert.rejects(crowded.service.refreshZoneParticipants(crowded.saved), /Five residents/);
+  await assert.rejects(crowded.service.refreshZoneParticipants(crowded.saved, true), /Five residents/);
   assert(!crowded.calls.includes("change:same"));
   const claim = fixture("claim"),
     venue = claim.world.venues[0]!,
@@ -344,23 +519,54 @@ async function main() {
     sourceLineIds: [],
   });
   claim.saved.pendingAccessClaim = "permission";
-  const settled = await claim.service.refreshZoneParticipants(claim.saved);
+  claim.fail("change:same", Error("Scene acknowledgement unavailable"));
+  await assert.rejects(claim.service.refreshZoneParticipants(claim.saved, true), /acknowledgement unavailable/);
+  assert.equal(venue.access!.permissions[0]!.sceneId, "same");
+  assert.equal(claim.sessions.get("same")!.pendingAccessClaim, "permission");
+  claim.fail("", Error("unused"));
+  const settled = await claim.service.refreshZoneParticipants(claim.saved, true);
   assert.equal(venue.access!.permissions[0]!.sceneId, "same");
   assert.equal(settled.pendingAccessClaim, undefined);
   assert(
     claim.calls.indexOf("world-change") < claim.calls.indexOf("change:same"),
     "claim is committed before the Scene flag is cleared",
   );
+  const revoked = fixture("revoked-before-entry");
+  const revokedPlace = revoked.world.venues[0]!;
+  const revokedZone = resolveVenueZone(revokedPlace, "community")!;
+  revokedZone.access!.mode = "permission-required";
+  revokedPlace.access!.managerIds = ["mara"];
+  const pendingGrant = { ...venue.access!.permissions[0]!, sceneId: null };
+  revokedPlace.access!.permissions.push(pendingGrant);
+  revoked.saved.continuity = captureSceneContinuity(revoked.world, revoked.saved, Date.parse(revoked.saved.startedAt));
+  revoked.saved.pendingAccessClaim = pendingGrant.id;
+  pendingGrant.revoked = true;
+  revokedPlace.access!.permissions.push({ ...pendingGrant, id: "alternate-permission", revoked: false });
+  const denied = await revoked.service.refreshZoneParticipants(revoked.saved, true);
+  assert.equal(denied.zoneId, "exterior");
+  assert.equal(denied.pendingAccessClaim, undefined);
+  assert(revokedPlace.access!.permissions.every((grant) => grant.sceneId === null));
+  assert(!denied.continuity!.facts.venues[0].access!.permissions.some((grant) => grant.sceneId));
+  assert.equal(denied.lines.length, 0, "Unadmitted entry never publishes a departure from the private Zone");
+  const removed = fixture("zone-removed-before-entry");
+  removed.saved.pendingAccessClaim = "removed-permission";
+  removed.world.venues[0].zones = removed.world.venues[0].zones!.filter((zone) => zone.id !== "community");
+  for (const zone of removed.world.venues[0].zones)
+    zone.connectedTo = zone.connectedTo?.filter((id) => id !== "community");
+  const redirected = await removed.service.refreshZoneParticipants(removed.saved, true);
+  assert.equal(redirected.zoneId, "exterior");
+  assert.equal(redirected.pendingAccessClaim, undefined);
   const privateExit = fixture("private-exit"),
     privateVenue = privateExit.world.venues[0]!,
     privateZone = resolveVenueZone(privateVenue, "community")!;
   privateZone.access!.mode = "permission-required";
   privateVenue.access!.managerIds = ["player"];
+  privateExit.saved.continuity = structuredClone(privateExit.saved.continuity);
   privateExit.saved.continuity!.facts.venues = structuredClone(privateExit.world.venues);
   privateExit.saved.zoneId = "exterior";
   privateExit.saved.activeIds = [];
   privateExit.retry();
-  const displaced = await privateExit.service.refreshZoneParticipants(privateExit.saved);
+  const displaced = await privateExit.service.refreshZoneParticipants(privateExit.saved, true);
   assert.deepEqual(displaced.accompanying, [{ characterId: "mara", zoneId: "exterior" }]);
   assert.equal(displaced.lines.length, 1, "abandoned retry narration is not persisted");
   assert.equal(displaced.lines[0]!.zoneId, "community");
@@ -375,6 +581,7 @@ async function main() {
   hiddenZone.access!.mode = "permission-required";
   hiddenZone.access!.managerIds = ["player"];
   unseenVenue.zones!.push(hiddenZone);
+  unseen.saved.continuity = structuredClone(unseen.saved.continuity);
   unseen.saved.continuity!.facts.venues = structuredClone(unseen.world.venues);
   unseen.saved.sceneAttendance!.layout = captureSceneLayout(unseenVenue);
   unseen.saved.sceneAttendance!.occupants[0]!.zoneId = hiddenZone.id;
@@ -387,7 +594,7 @@ async function main() {
   });
   unseen.saved.participants.push({ characterId: "unrelated", name: "Unrelated witness", doing: "reading" });
   unseen.saved.activeIds = ["unrelated"];
-  const hiddenExit = await unseen.service.refreshZoneParticipants(unseen.saved);
+  const hiddenExit = await unseen.service.refreshZoneParticipants(unseen.saved, true);
   assert.equal(hiddenExit.zoneId, "community");
   assert.equal(hiddenExit.lines.length, 1);
   assert.equal(hiddenExit.lines[0]!.contactHidden, true, "unseen third-Zone movement stays server-only");
@@ -398,13 +605,14 @@ async function main() {
     concurrentVenue = concurrent.world.venues[0]!;
   resolveVenueZone(concurrentVenue, "community")!.access!.mode = "permission-required";
   concurrentVenue.access!.managerIds = ["player"];
+  concurrent.saved.continuity = structuredClone(concurrent.saved.continuity);
   concurrent.saved.continuity!.facts.venues = structuredClone(concurrent.world.venues);
   concurrent.saved.zoneId = "exterior";
   concurrent.saved.activeIds = [];
   concurrent.onChange(() => {
     concurrent.saved.accompanying = [{ characterId: "mara", zoneId: "exterior" }];
   });
-  const alreadyMoved = await concurrent.service.refreshZoneParticipants(structuredClone(concurrent.saved));
+  const alreadyMoved = await concurrent.service.refreshZoneParticipants(structuredClone(concurrent.saved), true);
   assert.equal(alreadyMoved.lines.length, 0, "exits recomputed from winning CAS positions add no duplicate narration");
   assert.deepEqual(alreadyMoved.activeIds, ["mara"]);
   const failure = fixture("failure"),
@@ -418,36 +626,40 @@ async function main() {
       first = fixture("A"),
       second = fixture("B");
     if (command === "touch") first.saved.lastActivityAt = new Date(Date.now() - 20_000).toISOString();
-    const releaseA = a.run(() => configureLiveScenes(first.service)),
-      clearA = installDefaultActivation(a, () => {});
+    const releaseA = a.run(() => configureLiveScenes(first.service));
     first.pause(command === "active" ? "active" : "world");
-    const pending = command === "active" ? activeVenueSession() : touchVenueSession("same");
+    const pending = a.run(() => (command === "active" ? activeVenueSession() : touchVenueSession("same")));
     await first.entered.promise;
-    const releaseB = b.run(() => configureLiveScenes(second.service)),
-      clearB = installDefaultActivation(b, () => {});
+    const releaseB = a.run(() => b.run(() => configureLiveScenes(second.service)));
     first.gate.resolve();
     const result = await pending;
     assert.equal(result?.placeName, "A");
     assert.deepEqual(second.calls, []);
     assert(first.owners.every((owner) => owner === a));
-    a.run(releaseA);
+    b.run(() => a.run(releaseA));
     a.dispose();
-    clearA();
-    assert.equal((await activeVenueSession())?.placeName, "B", "older cleanup leaves B registration intact");
+
+    await b.run(async () =>
+      assert.equal((await activeVenueSession())?.placeName, "B", "older cleanup leaves B registration intact"),
+    );
     assert(second.owners.every((owner) => owner === b));
-    await assert.rejects(
-      a.run(() => activeVenueSession()),
-      /not configured/,
+    await b.run(() =>
+      assert.rejects(
+        a.run(() => activeVenueSession()),
+        /not configured/,
+      ),
     );
     const missing = createActivationScope();
-    await assert.rejects(
-      missing.run(() => activeVenueSession()),
-      /not configured/,
+    await b.run(() =>
+      assert.rejects(
+        missing.run(() => activeVenueSession()),
+        /not configured/,
+      ),
     );
     missing.dispose();
-    b.run(releaseB);
+    b.run(() => b.run(releaseB));
     b.dispose();
-    clearB();
+
     await assert.rejects(activeVenueSession(), /not configured/);
   }
   const retired = createActivationScope(),
@@ -455,25 +667,24 @@ async function main() {
     current = createActivationScope(),
     replacement = fixture("replacement");
   retired.run(() => configureLiveScenes(old.service));
-  const clearRetired = installDefaultActivation(retired, () => {});
+
   old.pause("active");
-  const pending = activeVenueSession();
+  const pending = retired.run(() => activeVenueSession());
   await old.entered.promise;
   retired.dispose();
-  const releaseCurrent = current.run(() => configureLiveScenes(replacement.service)),
-    clearCurrent = installDefaultActivation(current, () => {});
+  const releaseCurrent = retired.run(() => current.run(() => configureLiveScenes(replacement.service)));
   old.gate.resolve();
   await assert.rejects(pending, /Original live Scene connection unavailable/);
   assert.deepEqual(replacement.calls, [], "retired in-flight work cannot borrow replacement connections");
-  clearRetired();
-  current.run(releaseCurrent);
+
+  current.run(() => current.run(releaseCurrent));
   current.dispose();
-  clearCurrent();
-  console.log(
-    "PASS live Scene ownership, persistent absence, activity compatibility, captured attendance and access ordering",
-  );
+
+  console.log("PASS native Scene ownership, persistent absence, captured attendance and access ordering");
 }
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+await main()
+  .finally(releaseClock)
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

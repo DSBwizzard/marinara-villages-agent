@@ -1,79 +1,183 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { NpcFirstContact } from "../models/episode-model.js";
+import type { ContinuityEvidence } from "../models/continuity-model.js";
 import type { NpcIdentity } from "../models/places.js";
-import type { VenueScene, VenueReplyLine } from "../models/scene-model.js";
+import type { VenueLine, VenueScene, VenueReplyLine } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
 import { badGateway } from "./errors.js";
-import { capturePlaceContext, findNpc, readNpc } from "./places.js";
+import { findLocation, findNpc, readNpc } from "./places.js";
+import { npcNameKey } from "./npc-index.js";
+import { assertDistinctNpcName } from "./npc-cast.js";
+import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
-export type NpcAdmission = { npc: NpcIdentity; segment: number; zoneId: string; source: string };
-const introduction = z
-  .object({
-    ref: z.string().regex(/^new:[a-z0-9-]{1,60}$/),
-    existingId: z.string().max(200).optional(),
-    name: z.string().min(1).max(100),
-    label: z.string().max(100).default(""),
-    characterization: z.string().min(1).max(1000),
-    segment: z.number().int().nonnegative(),
-  })
-  .strict();
+export type NpcAdmission = {
+  localKey: string;
+  npc: NpcIdentity;
+  segment: number;
+  zoneId: string;
+  source: string;
+  firstContact?: NpcFirstContact;
+};
+/** Hearing a voice from another Zone does not place its speaker in the listener's Room. */
+export function firstSpeechArrivalWitnesses(source: ContinuityEvidence, id: string, zone: string, segment: number) {
+  if (
+    source.kind !== "speech" ||
+    source.actorId !== id ||
+    source.moment?.index !== segment ||
+    source.moment.side !== "after" ||
+    source.positions?.player !== zone ||
+    source.positions[id] !== zone ||
+    !source.perceptions.some((p) => p.actorId === "player" && p.channel === "words")
+  )
+    return [];
+  return [
+    ...new Set([
+      id,
+      ...source.perceptions
+        .filter((p) => p.channel === "words" && source.positions?.[p.actorId] === zone)
+        .map((p) => p.actorId),
+    ]),
+  ];
+}
+export const npcAdmissionFields = {
+  localKey: z.string().regex(/^new:[a-z0-9-]{1,60}$/),
+  existingId: z.string().min(1).max(160).optional(),
+  returning: z.literal(true).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
+  label: z.string().trim().min(1).max(100).optional(),
+  appearance: z.string().trim().min(1).max(1000).optional(),
+  characterization: z.string().trim().min(1).max(1000).optional(),
+};
+export type NpcAdmissionRequest = z.infer<z.ZodObject<typeof npcAdmissionFields>>;
+export const DEFAULT_NPC_LABEL = "Stranger";
+export const unfamiliarNpcLabel = (npc: Pick<NpcIdentity, "name" | "label">) =>
+  npc.label && npcNameKey(npc.label) !== npcNameKey(npc.name) ? npc.label : DEFAULT_NPC_LABEL;
+const escapeNpcName = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export const NPC_INTRODUCTION_WRITING = `Supporting characters may be introduced when grounded in this setting, including an otherwise empty Scene. Prefer a suitable known person, while respecting availability; an association alone does not place them here. For at most four observed arrivals/introductions return npcIntroductions:[{ref:"new:local-key",existingId?:"known NPC id",name,label,characterization,segment:zero-based narration index}]. Use that ref as speakerId in subsequent segments. The cited narration must visibly establish the person in the CURRENT Zone before their dialogue. Do not impersonate an absent Villager or reveal an unseen person. Background crowds remain narration. New arrivals cannot witness earlier speech, including the player's input. A supporting character may speak, act, refuse and remember, but receives no resident Agenda, Wishes or construction leadership. Never invent the player's past, consent, or relationship. Genuine pre-established history must be grounded in supplied authored context.`;
+export function npcNameInText(text: string, name: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeNpcName(name)}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+}
 
-/** Temporary writer references never become identities until the existing System exchange approves them. */
-export function prepareNpcIntroductions(
-  raw: Record<string, unknown>,
+export function playerHeardNpcSpeech(line: Pick<VenueLine, "kind" | "heardBy" | "contactHidden">): boolean {
+  return (
+    (line.kind === "dialogue" || line.kind === "whisper" || line.kind === "side") &&
+    !line.contactHidden &&
+    line.heardBy.includes("player")
+  );
+}
+
+export function revealsNpcName(
+  line: Pick<VenueLine, "kind" | "heardBy" | "contactHidden" | "content">,
+  name: string,
+  firstAtAdmission: boolean,
+  speakerLabel?: unknown,
+  allowSpokenName = true,
+): boolean {
+  if (!playerHeardNpcSpeech(line)) return false;
+  if (speakerLabel === name) return true;
+  if (!allowSpokenName) return false;
+  const namePattern = escapeNpcName(name);
+  const introduction = "(?:[Ii](?:['’]m| am)|[Mm]y name is|[Yy]ou can call me|[Cc]all me)\\s+";
+  const text = line.content.trim();
+  return (
+    new RegExp(`(?:^|[.!?]\\s+)${introduction}${namePattern}(?=[.!?](?:\\s|$)|[,–—]|$)`, "u").test(text) ||
+    (firstAtAdmission && new RegExp(`^${namePattern}(?:[.!](?:\\s|$)|$)`, "u").test(text))
+  );
+}
+
+export function witnessedNpcName(source: ContinuityEvidence, actorId: string, name: string): boolean {
+  if (!name.trim() || name !== name.trim() || name.length > 100 || /[\r\n]/.test(name)) return false;
+  return (
+    source.kind === "speech" &&
+    source.actorId === actorId &&
+    source.perceptions.some(
+      (row) => row.actorId === "player" && row.channel === "words" && npcNameInText(row.text, name),
+    )
+  );
+}
+
+/** Metadata is provisional until its current observed introduction passes native acceptance. */
+export function prepareNpcAdmission(
   state: VillageState,
   scene: VenueScene,
-  requestKey: string,
-) {
-  if (raw.npcIntroductions === undefined) return { scene, admissions: [] as NpcAdmission[] };
-  const proposals = z.array(introduction).max(4).safeParse(raw.npcIntroductions);
-  if (!proposals.success || !Array.isArray(raw.segments))
-    throw badGateway("Invalid supporting character introduction.");
-  const admissions: NpcAdmission[] = [],
-    refs = new Map<string, string>();
-  for (const proposal of proposals.data) {
-    const source = raw.segments[proposal.segment] as Record<string, unknown> | undefined;
-    if (
-      !source ||
-      source.kind !== "narration" ||
-      typeof source.text !== "string" ||
-      !source.text.trim() ||
-      refs.has(proposal.ref)
-    )
-      throw badGateway("A supporting character needs an exact observed introduction.");
-    const previous = proposal.existingId ? findNpc(state, proposal.existingId) : undefined;
-    if (proposal.existingId && !previous) throw badGateway("Unknown or unavailable supporting character.");
-    const id =
-      previous?.id ?? "npc:" + createHash("sha256").update(`${scene.id}:${requestKey}:${proposal.ref}`).digest("hex");
-    if (
-      scene.activeIds.includes(id) ||
-      scene.sceneAttendance?.occupants.some((person) => person.characterId === id) ||
-      scene.participants.some((person) => person.characterId === id) ||
-      admissions.some((row) => row.npc.id === id)
-    )
-      throw badGateway("This person is already captured in the Scene. Use movement to change Zones.");
-    const npc =
-      previous ??
-      readNpc({
-        id,
-        revision: 1,
-        name: proposal.name,
-        label: proposal.label || proposal.name,
-        characterization: proposal.characterization,
-        facts: [],
-        associations: [],
-        availability: "",
-        disabled: false,
-        source: `scene:${scene.id}:${requestKey}:${proposal.segment}`,
-        updatedAt: scene.continuity?.capturedAt ?? scene.startedAt,
-      });
-    refs.set(proposal.ref, id);
-    admissions.push({ npc, segment: proposal.segment, zoneId: scene.zoneId ?? "exterior", source: source.text.trim() });
+  request: NpcAdmissionRequest,
+  operationId: string,
+  segment: number,
+  zoneId: string,
+  source: string,
+  captured?: NpcIdentity,
+): NpcAdmission {
+  memoryRequire(
+    scene.sceneAttendance?.layout?.some((zone) => zone.id === zoneId) && source.trim(),
+    "NPC admission needs its captured Zone and exact introduction",
+  );
+  let npc: NpcIdentity;
+  if (request.existingId) {
+    const current = findNpc(state, request.existingId);
+    memoryRequire(
+      current &&
+        captured &&
+        captured.id === current.id &&
+        memoryHash(captured) === memoryHash(current) &&
+        !["name", "label", "characterization", "appearance", "playerIntroduction"].some((key) =>
+          Object.hasOwn(request, key),
+        ),
+      "existing NPC admission needs its exact fitted identity",
+    );
+    npc = structuredClone(captured);
+  } else {
+    memoryRequire(request.name, "a new NPC needs a name");
+    assertDistinctNpcName(state, request.name);
+    const id = "npc:" + memoryHash([state.seed, scene.id, operationId, request.localKey]);
+    memoryRequire(!state.worldPlaces.npcs[id], "replay the accepted NPC introduction");
+    npc = readNpc({
+      id,
+      revision: 1,
+      name: request.name,
+      label: request.label ?? DEFAULT_NPC_LABEL,
+      appearance: request.appearance,
+      characterization: request.characterization ?? "",
+      mapId: findLocation(state, scene.placeId)?.presentation.mapId,
+      listed: false,
+      facts: [],
+      associations: [{ placeId: scene.placeId, role: "Encountered here" }],
+      availability: "",
+      disabled: false,
+      source: "scene:" + scene.id + ":" + operationId + ":" + request.localKey,
+      updatedAt: scene.sceneAttendance!.capturedAt,
+    });
   }
+  memoryRequire(
+    !scene.participants.some((person) => person.characterId === npc.id) &&
+      !scene.sceneAttendance?.occupants.some((person) => person.characterId === npc.id),
+    "use movement for a person already captured in the Scene",
+  );
+  return { localKey: request.localKey, npc, segment, zoneId, source };
+}
+
+/** Translate structured character references on a clone; exact purchased text and citations stay untouched. */
+export function bindNpcReferences(
+  raw: Record<string, unknown>,
+  admissions: readonly NpcAdmission[],
+): Record<string, unknown> {
+  const refs = new Map(admissions.map((row) => [row.localKey, row.npc.id]));
+  return mapNpcReferences(raw, (id) => refs.get(id) ?? id);
+}
+
+export function mapNpcReferences(
+  raw: Record<string, unknown>,
+  resolve: (id: string) => string,
+): Record<string, unknown> {
+  const bound = structuredClone(raw);
   const actorFields = new Set([
     "sourceId",
+    "by",
+    "who",
+    "owner",
+    "visitor",
+    "person",
+    "proposer",
+    "existingId",
     "speakerId",
     "targetId",
     "characterId",
@@ -81,15 +185,25 @@ export function prepareNpcIntroductions(
     "ownerId",
     "visitorId",
     "controllerId",
+    "attributedTo",
   ]);
   const actorLists = new Set([
     "heardBy",
-    "heardPlayerBy",
+    "by",
+    "to",
+    "for",
+    "about",
+    "knownBy",
+    "actors",
+    "controllers",
     "characterIds",
     "managerIds",
     "memberIds",
     "inviterIds",
     "controllerIds",
+    "subjects",
+    "participants",
+    "targetIds",
   ]);
   const bind = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -99,79 +213,26 @@ export function prepareNpcIntroductions(
     if (!value || typeof value !== "object") return;
     for (const [key, field] of Object.entries(value)) {
       const row = value as Record<string, unknown>;
-      if (actorFields.has(key) && typeof field === "string") row[key] = refs.get(field) ?? field;
-      else if (actorLists.has(key) && Array.isArray(field)) row[key] = field.map((id) => refs.get(String(id)) ?? id);
-      else bind(field);
+      if (actorFields.has(key) && typeof field === "string") row[key] = resolve(field);
+      else if (actorLists.has(key) && Array.isArray(field))
+        row[key] = field.map((id) => (typeof id === "string" ? resolve(id) : id));
+      else if (key === "learners" && field && typeof field === "object" && !Array.isArray(field)) {
+        const learners: Record<string, unknown> = {};
+        for (const [id, learning] of Object.entries(field)) {
+          const bound = resolve(id);
+          if (Object.hasOwn(learners, bound)) throw badGateway("Duplicate supporting character learner.");
+          learners[bound] = learning;
+          bind(learning);
+        }
+        row[key] = learners;
+      } else bind(field);
     }
   };
-  bind(raw);
-  const context = capturePlaceContext(state, scene.placeId, scene.activeIds);
-  for (const admission of admissions) context.npcs[admission.npc.id] = admission.npc;
-  const ids = admissions.map((row) => row.npc.id);
-  const projected: VenueScene = {
-    ...scene,
-    pendingNpcAdmissions: admissions,
-    activeIds: [...scene.activeIds, ...ids],
-    participants: [
-      ...scene.participants,
-      ...admissions.map(({ npc }) => ({
-        characterId: npc.id,
-        name: npc.label || npc.name,
-        doing: "Joining this Scene",
-      })),
-    ],
-    sceneAttendance: {
-      capturedAt: scene.sceneAttendance?.capturedAt ?? scene.startedAt,
-      ...scene.sceneAttendance,
-      occupants: [
-        ...(scene.sceneAttendance?.occupants ?? []),
-        ...admissions.map(({ npc, zoneId }) => ({
-          characterId: npc.id,
-          name: npc.label || npc.name,
-          doing: "Joining this Scene",
-          zoneId,
-        })),
-      ],
-    },
-    ...(scene.continuity
-      ? { continuity: { ...scene.continuity, facts: { ...scene.continuity.facts, worldPlaces: context } } }
-      : {}),
-    ...(scene.contactGeneration
-      ? {
-          contactGeneration: {
-            ...scene.contactGeneration,
-            localIds: [...scene.contactGeneration.localIds, ...ids],
-            actorIds: [...(scene.contactGeneration.actorIds ?? scene.activeIds), ...ids],
-          },
-        }
-      : {}),
-  };
-  return { scene: projected, admissions };
+  bind(bound);
+  return bound;
 }
 
-export function validateNpcAdmissions(value: unknown, proposals: readonly NpcAdmission[]): NpcAdmission[] {
-  if (!proposals.length) return [];
-  if (
-    !Array.isArray(value) ||
-    value.length !== proposals.length ||
-    proposals.some(
-      (proposal) =>
-        !value.some(
-          (row) => row && row.id === proposal.npc.id && row.segment === proposal.segment && row.approved === true,
-        ),
-    )
-  )
-    throw badGateway("System could not validate the supporting character's identity, presence or availability.");
-  return [...proposals];
-}
-
-export function fenceIntroductionWitnesses(
-  lines: VenueReplyLine[],
-  heardPlayerBy: string[],
-  admissions: readonly NpcAdmission[],
-  localIds: readonly string[] = [],
-  emitBoundaries = true,
-) {
+export function fenceIntroductionWitnesses(lines: VenueReplyLine[], admissions: readonly NpcAdmission[]) {
   if (
     new Set(
       lines
@@ -201,28 +262,26 @@ export function fenceIntroductionWitnesses(
             ...cue,
             ...(cue.look?.target === "villager" && cue.look.characterId === id ? { look: undefined } : {}),
           }));
-      if (line.gazeAt === id) delete line.gazeAt;
     }
-    if (emitBoundaries) {
-      const boundary = lines[admission.segment];
-      const previous =
-        lines.slice(0, admission.segment + 1).findLast((line) => line.physicalIdsAfter)?.physicalIdsAfter ?? localIds;
-      const future = new Set(admissions.filter((row) => row.segment > admission.segment).map((row) => row.npc.id));
-      boundary.physicalIdsAfter = [
-        ...new Set([
-          ...previous,
-          ...admissions.filter((row) => row.segment === admission.segment).map((row) => row.npc.id),
-        ]),
-      ].filter((actor) => !future.has(actor));
-    }
-    const playerIndex = heardPlayerBy.indexOf(id);
-    if (playerIndex >= 0) heardPlayerBy.splice(playerIndex, 1);
   }
 }
 
-export function admitNpcParticipants(scene: VenueScene, admissions: readonly NpcAdmission[]) {
+export function admitNpcParticipants(scene: VenueScene, admissions: readonly Pick<NpcAdmission, "npc" | "zoneId">[]) {
   for (const { npc, zoneId } of admissions) {
-    if (scene.continuity?.facts.worldPlaces) scene.continuity.facts.worldPlaces.npcs[npc.id] = structuredClone(npc);
+    if (scene.continuity?.facts.worldPlaces) {
+      const context = scene.continuity,
+        places = context.facts.worldPlaces!;
+      scene.continuity = {
+        ...context,
+        facts: {
+          ...context.facts,
+          worldPlaces: {
+            ...places,
+            npcs: { ...places.npcs, [npc.id]: structuredClone(npc) },
+          },
+        },
+      };
+    }
     if (!scene.participants.some((person) => person.characterId === npc.id))
       scene.participants.push({ characterId: npc.id, name: npc.label || npc.name, doing: "Joining this Scene" });
     if (!scene.activeIds.includes(npc.id)) scene.activeIds.push(npc.id);

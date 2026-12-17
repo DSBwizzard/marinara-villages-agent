@@ -1,4 +1,6 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useVillageActivity } from "../../shared/activity.js";
 import type { TownMapView, VillageMap, VillageSnapshot } from "../../../shared/contracts/village.js";
 import { townMapImageProblem } from "../../../shared/helpers/town-map-upload.js";
 import { messageFrom, request, VillageApiError } from "../../shared/api.js";
@@ -10,6 +12,7 @@ import { defaultView, MapStage, TOWN_MAP_FITS } from "../exploration/MapStage.js
 import type { ReportLocalDraftStatus } from "./local-draft-status.js";
 
 type Draft = {
+  lore?: import("../../../shared/contracts/lore.js").LoreUse[];
   id: string;
   name: string;
   details: string;
@@ -25,7 +28,12 @@ type Draft = {
 type Receipt = {
   status: "running" | "complete" | "failed" | "interrupted";
   error: string;
-  result: { image: string; width: number; height: number } | null;
+  result: {
+    image: string;
+    width: number;
+    height: number;
+    lore?: import("../../../shared/contracts/lore.js").LoreUse[];
+  } | null;
 };
 
 export function MapsPanel({
@@ -53,6 +61,7 @@ export function MapsPanel({
           <img src={map.artwork.url} alt="" loading="lazy" />
           <span>
             <strong>{map.name}</strong>
+
             <small>
               {snapshot.settings.venues.filter((venue) => venue.presentation.mapId === map.id).length} Venues
             </small>
@@ -99,7 +108,7 @@ function MapEditor({
   const initial = (): Draft => ({
     id: map?.id ?? createVillagesClientId(),
     name: map?.name ?? "",
-    details: "",
+    details: snapshot.settings.townMapLayoutPrompt,
     image: "",
     width: map?.width ?? 2560,
     height: map?.height ?? 1440,
@@ -111,29 +120,15 @@ function MapEditor({
       ...snapshot.settings.venues
         .filter((venue) => venue.presentation.mapId === map?.id)
         .map((venue) => [venue.id, { x: venue.presentation.x, y: venue.presentation.y }]),
-      ...snapshot.projects
-        .filter(
-          (project) =>
-            project.kind === "new-venue" &&
-            !["complete", "cancelled"].includes(project.status) &&
-            !project.venueId &&
-            project.venueDraft?.position.mapId === map?.id,
-        )
-        .map((project) => [
-          "project:" + project.id,
-          { x: project.venueDraft!.position.x, y: project.venueDraft!.position.y },
-        ]),
     ]),
   });
+  const { visible } = useVillageActivity();
   const [draft, setDraft] = useState<Draft>(initial);
   const original = useRef(draft);
   const [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const label = (id: string) =>
-    id.startsWith("project:")
-      ? (snapshot.projects.find((project) => project.id === id.slice(8))?.title ?? "")
-      : (snapshot.settings.venues.find((venue) => venue.id === id)?.name ?? "");
+  const label = (id: string) => snapshot.settings.venues.find((venue) => venue.id === id)?.name ?? "";
   const [placing, setPlacing] = useState("");
   useLayoutEffect(() => {
     reportLocalDraftStatus("map", {
@@ -155,7 +150,10 @@ function MapEditor({
         if (!alive.current) return;
         if (saved) {
           revision.current = saved.revision;
-          setDraft(saved.data);
+          setDraft({
+            ...saved.data,
+            details: saved.data.details.trim() ? saved.data.details : snapshot.settings.townMapLayoutPrompt,
+          });
         }
         setReady(true);
       })
@@ -165,7 +163,7 @@ function MapEditor({
     return () => {
       alive.current = false;
     };
-  }, [draftKey]);
+  }, [draftKey, snapshot.settings.townMapLayoutPrompt]);
   const persist = (next: Draft) => {
     const write = writes.current.then(async () => {
       const saved = await saveDeviceDraft(draftKey, next, revision.current);
@@ -185,7 +183,7 @@ function MapEditor({
       );
       if (!current()) return;
       if (receipt.status === "complete" && receipt.result) {
-        const next = { ...candidate, ...receipt.result, phase: "" as const };
+        const next = { ...candidate, lore: undefined, ...receipt.result, phase: "" as const };
         await persist(next);
         if (current()) {
           setDraft(next);
@@ -215,12 +213,12 @@ function MapEditor({
     }
   };
   useEffect(() => {
-    if (!ready || busy || (draft.phase !== "starting" && draft.phase !== "waiting")) return;
+    if (!visible || !ready || busy || (draft.phase !== "starting" && draft.phase !== "waiting")) return;
     const timer = window.setTimeout(() => void check(draft), 1500);
     return () => window.clearTimeout(timer);
   });
   const generate = async () => {
-    if (!ready || busy || draft.phase || !draft.name.trim()) return;
+    if (!ready || busy || draft.phase || !draft.name.trim() || !draft.details.trim()) return;
     attempt.current++;
     setBusy(true);
     setError("");
@@ -237,7 +235,6 @@ function MapEditor({
         sceneryStyleProfileId: snapshot.settings.sceneryStyleProfileId,
         selectedLorebookIds: snapshot.settings.selectedLorebookIds,
         loreTokenBudget: snapshot.settings.loreTokenBudget,
-        useVisualLore: snapshot.settings.useVisualLoreByDefault,
       };
       await request<Receipt>("/maps/generate", {
         method: "POST",
@@ -265,7 +262,15 @@ function MapEditor({
         size = await measureImage(image);
       const problem = townMapImageProblem(size);
       if (problem) throw new Error(problem);
-      const next = { ...draft, image, ...size, view: defaultView("cover"), requestId: "", phase: "" as const };
+      const next = {
+        ...draft,
+        image,
+        lore: undefined,
+        ...size,
+        view: defaultView("cover"),
+        requestId: "",
+        phase: "" as const,
+      };
       await persist(next);
       if (alive.current) setDraft(next);
     } catch (cause) {
@@ -335,11 +340,12 @@ function MapEditor({
         <button
           type="button"
           className={P + "-button"}
-          disabled={disabled || !draft.name.trim()}
+          disabled={disabled || !draft.name.trim() || !draft.details.trim()}
           onClick={() => void generate()}
         >
           Generate artwork
         </button>
+
         <label className={P + "-button"}>
           Upload image
           <input
@@ -439,7 +445,7 @@ function MapEditor({
           Review latest placements
         </button>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="artwork" message={error} /> : null}
       <div className={P + "-row"}>
         <button type="button" className={P + "-button"} disabled={busy} onClick={onClose}>
           Cancel

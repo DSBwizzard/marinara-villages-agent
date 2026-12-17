@@ -1,9 +1,7 @@
 import { recoverFoundingPreparation } from "../features/founding/preparation.js";
-import { configureDecisionsAdapter } from "../adapters/engine/decisions-adapter.js";
 import {
   bindActivationService,
   createActivationScope,
-  installDefaultActivation,
   type ActivationScope,
 } from "../adapters/engine/activation-scope.js";
 import { villagesLogger } from "../adapters/engine/runtime-host.js";
@@ -13,6 +11,8 @@ import { startProgressRecovery } from "../features/scenes/progress.js";
 import { startRetainedStorageCleanup } from "../features/repair/retained-storage-cleanup.js";
 import { readVillageAuthority, readVillageState } from "../features/world/village-store.js";
 import { startBackgroundWork } from "../jobs/background-work.js";
+import { createSnapshotScheduler } from "../jobs/snapshot-scheduler.js";
+import { repairs } from "../features/repair/repair.js";
 import { startTownMapGeneration } from "../jobs/town-map-generation.js";
 import { stopVenueCoordinator } from "../jobs/venue-coordinator.js";
 import { startVillageRefreshScheduler } from "../jobs/village-refresh-scheduler.js";
@@ -37,7 +37,6 @@ type Cleanup = () => void | Promise<void>;
 export interface ApplicationServices {
   configureRuntime(runtime: CapabilityRuntimeHost): Cleanup;
   startTownMapGeneration(): Cleanup;
-  configureDecisions(runtime: CapabilityRuntimeHost): Cleanup;
   readRuntimeDebug(): Promise<unknown>;
   warnRuntimeDebug(error: unknown): void;
   recoverVenueSceneWork(): Promise<unknown>;
@@ -48,6 +47,7 @@ export interface ApplicationServices {
   startRefreshScheduler(): Cleanup;
   startProgressRecovery(): Cleanup;
   startStorageCleanup?(): Cleanup;
+  startSnapshotScheduler?(): Cleanup;
   startPrivateSpacePreparation(): Promise<Cleanup>;
   readVillageState(): Promise<unknown>;
   assertSocialContract?(): Promise<unknown>;
@@ -55,7 +55,6 @@ export interface ApplicationServices {
 const applicationServices: ApplicationServices = {
   configureRuntime: configureVillagesRuntime,
   startTownMapGeneration,
-  configureDecisions: configureDecisionsAdapter,
   readRuntimeDebug,
   warnRuntimeDebug(error) {
     villagesLogger().warn("[villages] runtime logging settings could not be read: %s", String(error));
@@ -68,6 +67,11 @@ const applicationServices: ApplicationServices = {
   startRefreshScheduler: startVillageRefreshScheduler,
   startProgressRecovery,
   startStorageCleanup: startRetainedStorageCleanup,
+  startSnapshotScheduler: () =>
+    createSnapshotScheduler(
+      () => repairs().runScheduledCheckpoint(),
+      (error) => villagesLogger().warn("[villages] scheduled snapshot failed: %s", String(error)),
+    ).start(),
   async startPrivateSpacePreparation() {
     const { startPrivateSpacePreparation } = await import("../jobs/private-space-preparation.js");
     return startPrivateSpacePreparation();
@@ -102,7 +106,6 @@ export async function startVillagesApplication(
 
 async function assembleApplication({ api }: ActivationContext, services: ApplicationServices, scope?: ActivationScope) {
   const cleanups: Cleanup[] = [];
-  const defaultRegistration: { clear?: () => void } = {};
   let stopping: Promise<void> | undefined;
   const unwind = () => {
     // Memoize before calling any disposer, including a synchronous one.
@@ -119,7 +122,6 @@ async function assembleApplication({ api }: ActivationContext, services: Applica
         }
       } finally {
         scope?.dispose();
-        defaultRegistration.clear?.();
       }
       if (failures.length) throw new AggregateError(failures, "Villages cleanup failed");
     });
@@ -129,7 +131,6 @@ async function assembleApplication({ api }: ActivationContext, services: Applica
     cleanups.push(services.configureRuntime(api.runtime));
     await services.assertSocialContract?.();
     cleanups.push(services.startTownMapGeneration());
-    cleanups.push(services.configureDecisions(api.runtime));
     await services.readRuntimeDebug().catch(services.warnRuntimeDebug);
     cleanups.push(services.stopVenueCoordinator);
     await services.recoverFoundingPreparation?.();
@@ -138,6 +139,7 @@ async function assembleApplication({ api }: ActivationContext, services: Applica
     // Started only once the routes are up, so a package that failed to activate
     // never leaves a timer behind pointing at a village nobody can reach.
     if (services.startStorageCleanup) cleanups.push(services.startStorageCleanup());
+    if (services.startSnapshotScheduler) cleanups.push(services.startSnapshotScheduler());
     cleanups.push(services.startBackgroundWork());
     cleanups.push(services.startRefreshScheduler());
     cleanups.push(services.startProgressRecovery());
@@ -162,8 +164,5 @@ async function assembleApplication({ api }: ActivationContext, services: Applica
     },
   };
   if (!scope) return application;
-  // Supported direct helpers select the latest successful assembly. Explicit
-  // production owners coexist; replacing this pointer does not stop an owner.
-  defaultRegistration.clear = installDefaultActivation(scope, () => {});
   return bindActivationService(application);
 }

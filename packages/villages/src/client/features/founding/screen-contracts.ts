@@ -2,8 +2,6 @@ import type { PortraitMap } from "../../shared/types.js";
 
 import type { FoundingState } from "./useFoundingState.js";
 
-import type { createFoundingExitSetupDraft } from "./draft-controller.js";
-
 import type { useFoundVillage } from "./actions.js";
 
 import type { createFoundingGenerateSetupImage } from "./image-controller.js";
@@ -22,17 +20,13 @@ import type { createFoundingRetrySetupSaving } from "./draft-controller.js";
 
 import type { useFoundingSelectedResidentContexts } from "./controller-hooks.js";
 
-import type { createFoundingSuggestSetupVenues } from "./setup-controller.js";
+import type { createFoundingDraftSetting, createFoundingSuggestSetupVenues } from "./setup-controller.js";
 
 import type { useUpdateSetupMapRequest } from "./actions.js";
 
 import type { createFoundingUploadSetupImage } from "./image-controller.js";
 
 import type { useRetryPreparation } from "./actions.js";
-
-import type { createFoundingNewSetupDraft } from "./draft-controller.js";
-
-import type { createFoundingRestoreSetupDraft } from "./draft-controller.js";
 
 /** Values and actions used by FoundingScreen; independent of shell implementation. */
 export type FoundingScreenController = {
@@ -42,17 +36,14 @@ export type FoundingScreenController = {
   readonly catalog: import("../../../shared/contracts/village").CatalogEntry[];
   readonly connectionSetupProblem: FoundingState["connectionSetupProblem"];
   readonly draftPins: import("../../shared/types").MapPin[];
+  readonly draftNeedsReplacement: FoundingState["draftNeedsReplacement"];
   readonly draftSaveError: FoundingState["draftSaveError"];
-  readonly draftSavedAt: FoundingState["draftSavedAt"];
-  readonly draftSaving: FoundingState["draftSaving"];
-  readonly exitSetupDraft: ReturnType<typeof createFoundingExitSetupDraft>;
   readonly foundVillage: ReturnType<typeof useFoundVillage>;
   readonly generateSetupImage: ReturnType<typeof createFoundingGenerateSetupImage>;
   readonly generateSetupTownMap: ReturnType<typeof useFoundingGenerateSetupTownMap>;
   readonly gotoSetupStep: ReturnType<typeof createFoundingGotoSetupStep>;
   readonly lorebooks: import("../../../shared/contracts/village").VillageLorebookOption[];
   readonly lorebooksError: string;
-  readonly mapVisualLore: FoundingState["mapVisualLore"];
   readonly movingSetupVenueId: FoundingState["movingSetupVenueId"];
   readonly nameOfCharacter: (characterId: string | null) => string;
   readonly patchSetupVenue: ReturnType<typeof usePatchSetupVenue>;
@@ -65,17 +56,16 @@ export type FoundingScreenController = {
   readonly savedTownMapView: import("../../../shared/contracts/village").TownMapView;
   readonly sceneryStyle: FoundingState["sceneryStyle"];
   readonly sceneryStyleProfileId: FoundingState["sceneryStyleProfileId"];
-  readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "resume" | "preparing" | "person";
+  readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person";
   readonly selectedResidentAdmissions: ReturnType<typeof useFoundingSelectedResidentContexts>;
   readonly selectedSetupVenueId: FoundingState["selectedSetupVenueId"];
   readonly setConnectionSetupProblem: FoundingState["setConnectionSetupProblem"];
-  readonly setMapVisualLore: FoundingState["setMapVisualLore"];
   readonly setMovingSetupVenueId: FoundingState["setMovingSetupVenueId"];
   readonly setPersonaDraft: React.Dispatch<React.SetStateAction<string>>;
   readonly setSceneryStyle: FoundingState["setSceneryStyle"];
   readonly setSceneryStyleProfileId: FoundingState["setSceneryStyleProfileId"];
   readonly setScreen: React.Dispatch<
-    React.SetStateAction<"room" | "venue" | "home" | "menu" | "setup" | "resume" | "preparing" | "person">
+    React.SetStateAction<"room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person">
   >;
   readonly setSelectedSetupVenueId: FoundingState["setSelectedSetupVenueId"];
   readonly setSetupEditorOpen: FoundingState["setSetupEditorOpen"];
@@ -93,6 +83,7 @@ export type FoundingScreenController = {
   readonly setSetupMapReviewed: FoundingState["setSetupMapReviewed"];
   readonly setSetupMapSource: FoundingState["setSetupMapSource"];
   readonly setSetupName: FoundingState["setSetupName"];
+  readonly setSetupLocationName: FoundingState["setSetupLocationName"];
   readonly setSetupPlacementError: FoundingState["setSetupPlacementError"];
   readonly setSetupPlayerBackground: FoundingState["setSetupPlayerBackground"];
   readonly setSetupProblem: FoundingState["setSetupProblem"];
@@ -108,8 +99,8 @@ export type FoundingScreenController = {
   readonly setupEditorOpen: FoundingState["setupEditorOpen"];
   readonly setupFocusIssue: FoundingState["setupFocusIssue"];
   readonly setupFoundingVillagerIds: FoundingState["setupFoundingVillagerIds"];
-  readonly setupImageClaim: FoundingState["setupImageClaim"];
   readonly setupImageTarget: FoundingState["setupImageTarget"];
+  readonly setupArtworkFailure?: FoundingState["setupArtworkFailure"];
   readonly setupKeyboardSpot: FoundingState["setupKeyboardSpot"];
   readonly setupLoreTokenBudgetDraft: FoundingState["setupLoreTokenBudgetDraft"];
   readonly setupLorebookDraft: FoundingState["setupLorebookDraft"];
@@ -125,6 +116,7 @@ export type FoundingScreenController = {
   readonly setupMapSource: FoundingState["setupMapSource"];
   readonly setupMapSrc: string;
   readonly setupName: FoundingState["setupName"];
+  readonly setupLocationName: FoundingState["setupLocationName"];
   readonly setupPlacementError: FoundingState["setupPlacementError"];
   readonly setupPlayerBackground: FoundingState["setupPlayerBackground"];
   readonly setupProblem: FoundingState["setupProblem"];
@@ -142,30 +134,17 @@ export type FoundingScreenController = {
   readonly setupContext: FoundingState["setupContext"];
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
   readonly suggestSetupVenues: ReturnType<typeof createFoundingSuggestSetupVenues>;
+  readonly draftSetupSetting: ReturnType<typeof createFoundingDraftSetting>;
   readonly updateSetupMapRequest: ReturnType<typeof useUpdateSetupMapRequest>;
   readonly uploadSetupImage: ReturnType<typeof createFoundingUploadSetupImage>;
 };
 
 /** Values and actions used by PreparationScreen; independent of shell implementation. */
 export type PreparationScreenController = {
+  readonly setSnapshot: React.Dispatch<
+    React.SetStateAction<import("../../../shared/contracts/village").VillageSnapshot>
+  >;
   readonly preparationProblem: FoundingState["preparationProblem"];
   readonly retryPreparation: ReturnType<typeof useRetryPreparation>;
-  readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "resume" | "preparing" | "person";
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
-};
-
-/** Values and actions used by ResumeScreen; independent of shell implementation. */
-export type ResumeScreenController = {
-  readonly draftSaveError: FoundingState["draftSaveError"];
-  readonly draftSavedAt: FoundingState["draftSavedAt"];
-  readonly newSetupDraft: ReturnType<typeof createFoundingNewSetupDraft>;
-  readonly restoreSetupDraft: ReturnType<typeof createFoundingRestoreSetupDraft>;
-  readonly savedSetupDraft: import("../../shared/device-drafts").SavedDeviceDraft<
-    import("./draft-model").SetupDraftData
-  >;
-  readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "resume" | "preparing" | "person";
-  readonly setSetupStep: FoundingState["setSetupStep"];
-  readonly setupMapBusy: FoundingState["setupMapBusy"];
-  readonly setupSuggestionsBusy: FoundingState["setupSuggestionsBusy"];
-  readonly setupVenueBusy: FoundingState["setupVenueBusy"];
 };

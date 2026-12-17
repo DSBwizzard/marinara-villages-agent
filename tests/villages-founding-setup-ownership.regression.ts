@@ -5,13 +5,14 @@ import Fastify from "fastify";
 import { registerFoundingRoutes } from "../packages/villages/src/server/features/founding/routes.js";
 import {
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { DEFAULT_TOWN_MAP_VIEW } from "../packages/villages/src/server/domain/rules/prompt-preset.js";
+import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
+import { emptySpriteManager } from "../packages/villages/src/server/domain/rules/sprite-manager-model.js";
 import { createFoundingSetup } from "../packages/villages/src/server/features/founding/founding-setup-service.js";
 import {
   configureFoundingSetup,
@@ -31,36 +32,45 @@ function input(name: string) {
     ),
     setting: "An observatory village",
     townMapImage: "test-map",
-    communityVenueId: "hall",
+    openingVenueId: "hall",
     worldRules: "",
     circumstances: [],
     playerPersonaId: "player",
     foundingCharacterIds: ["same"],
-    venues: ["player", "same", "hall"].map((id, index) => {
+    venues: ["player", "same", "hall", "garden"].map((id, index) => {
       const venue = venueFixture({
         residentIds: [id === "same" ? id : null].filter((id) => typeof id === "string" && !!id),
         id,
         name: `${name} ${id}`,
         form: "A room",
         description: "A welcoming doorway",
-        category: id === "hall" ? "public-center" : "house",
-        classes: [id === "hall" ? "community" : "residence"],
+        category: ["hall", "garden"].includes(id) ? "public-center" : "house",
         layoutVersion: 1,
-        layout: "common",
+        layout: id === "same" ? "both" : "common",
         spaces: [
           {
             id: "common:base",
             name: "Shared room",
             purpose: "Conversation",
             description: "A table",
-            venueClass: id === "hall" ? "community" : "residence",
           },
         ],
-        privateSpaces: [],
+        privateSpaces:
+          id === "same"
+            ? [
+                {
+                  id: "private:same",
+                  name: "Private room",
+                  purpose: "Rest",
+                  description: "A narrow oak bed",
+                  ownerId: "same",
+                },
+              ]
+            : [],
         occupancy: { playerHome: id === "player", residentCharacterId: id === "same" ? id : null, homeKind: null },
         presentation: { x: 0.2 + index * 0.2, y: 0.5 },
       });
-      if (id === "hall") venue.access!.managerIds = [];
+      if (["hall", "garden"].includes(id)) venue.access!.managerIds = [];
       return venue;
     }),
   };
@@ -79,7 +89,7 @@ function fixture(name: string) {
     failure: Error | undefined;
   const note = (call: string) => {
     calls.push(call);
-    owners.push(scopedActivation());
+    owners.push(activationScope());
   };
   const service = createFoundingSetup({
     async peekVillageAuthority() {
@@ -88,7 +98,7 @@ function fixture(name: string) {
         pause = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       return structuredClone(state);
     },
@@ -148,13 +158,23 @@ function fixture(name: string) {
       note("cards");
       return [structuredClone(card)];
     },
-    async preparedSpriteManager(id) {
+    async preparedSpriteManager(id, revision) {
       note("sprites:" + id);
       assert(
         !state.villagers.some((resident) => resident.characterId === id),
         "Existing residents retain their sprites.",
       );
-      return null;
+      assert.equal(revision, undefined, "Automatic appearance needs no acknowledged draft");
+      const expression = { id: "e-adc201ed-e4b1-422b-8c79-4c6b09ba456d", name: "Neutral" };
+      return {
+        ...emptySpriteManager(),
+        expressions: [expression],
+        assignments: [
+          { expressionId: expression.id, view: "front", engineFilename: "full_neutral.png", automatic: true },
+        ],
+        defaultExpressionId: expression.id,
+        defaultView: "front",
+      };
     },
     async prepareFoundedVillage() {
       note("prepare");
@@ -222,7 +242,7 @@ for (const invalid of ["missing-purpose", "layout-mismatch"]) {
     await server.close();
   }
 }
-// Founding rejects homes without sleeping destinations and a Community without usable common space.
+// Founding rejects a single Entrance-only Venue even when the rest of the plan is usable.
 {
   const api = fixture("Entrance-only"),
     server = Fastify();
@@ -230,9 +250,10 @@ for (const invalid of ["missing-purpose", "layout-mismatch"]) {
   registerFoundingRoutes(server);
   try {
     const payload = input("Entrance-only");
-    for (const venue of payload.venues) Object.assign(venue, { layout: "exterior", spaces: [], privateSpaces: [] });
+    Object.assign(payload.venues.at(-1)!, { layout: "exterior", spaces: [], privateSpaces: [] });
     const response = await server.inject({ method: "POST", url: "/setup", payload });
     assert.equal(response.statusCode, 400, response.body);
+    assert.match(response.body, /at least one Zone besides Entrance/);
     assert.equal(api.state.setupAt, "");
     assert.ok(
       !api.calls.some((call) => ["propose", "names", "descriptions"].includes(call)),
@@ -280,14 +301,63 @@ for (const invalid of ["missing-purpose", "layout-mismatch"]) {
   }
 }
 
+{
+  const api = fixture("Starting location"),
+    server = Fastify();
+  const dispose = configureFoundingSetup(api.service);
+  registerFoundingRoutes(server);
+  try {
+    for (const startingLocationName of ["", "  ", "x".repeat(81), 42, null]) {
+      const response = await server.inject({
+        method: "POST",
+        url: "/setup",
+        payload: { ...input("Willowmere"), startingLocationName },
+      });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(api.calls.includes("map"), false, "Invalid location names cannot upload artwork");
+      assert.equal(api.calls.includes("mutate"), false, "Invalid location names cannot change saved state");
+    }
+    const missingDescription = await server.inject({
+      method: "POST",
+      url: "/setup",
+      payload: { ...input("Willowmere"), startingLocationName: "Old Harbour", setting: "" },
+    });
+    assert.equal(missingDescription.statusCode, 400, missingDescription.body);
+    assert.equal(api.calls.includes("map"), false);
+    assert.equal(api.calls.includes("mutate"), false);
+    const response = await server.inject({
+      method: "POST",
+      url: "/setup",
+      payload: { ...input("Willowmere"), startingLocationName: "  Old Harbour  " },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(api.state.name, "Willowmere");
+    assert.equal(api.state.maps[0].name, "Old Harbour");
+    assert.ok(api.state.venues.every((venue) => venue.presentation.mapId === api.state.maps[0].id));
+  } finally {
+    dispose();
+    await server.close();
+  }
+}
+
 const direct = fixture("Direct");
+{
+  const automatic = fixture("Ordinary start");
+  automatic.retryWith(() => {});
+  await automatic.service.runVillageSetup(input("Ordinary start"));
+  assert(automatic.attempts.length >= 2);
+  assert(automatic.attempts.every((row) => !row.opening));
+  assert.equal(automatic.state.opening, undefined);
+  assert.deepEqual(automatic.state.visitorIntroduction, { sceneId: "", completedAt: "" });
+  await assert.rejects(automatic.service.runVillageSetup(input("Ordinary start")), /already founded/);
+}
 for (const setting of ["A farm", "An abandoned farm"]) {
   const everyday = fixture("Everyday");
   const payload = { ...input("Everyday"), setting };
   await everyday.service.runVillageSetup(payload);
   assert.equal(everyday.state.setting, setting);
   assert.equal(Object.hasOwn(everyday.state, "foundingHistory"), false);
-  assert.equal(everyday.state.opening?.stage, "gathering", "the tutorial is unchanged");
+  assert.equal(everyday.state.opening, undefined);
 }
 const noChangesFixture = fixture("No changes");
 const noChangesInput = { ...input("No changes"), foundingResidentAdmissions: undefined, worldName: undefined };
@@ -297,12 +367,15 @@ const invalid = { ...input("Invalid"), foundingResidentAdmissions: { stranger: E
 await assert.rejects(direct.service.runVillageSetup(invalid), /selected/);
 const result = await direct.service.runVillageSetup(input("Direct"));
 assert.equal(result.village.name, "Direct");
+assert.equal(direct.state.maps[0].name, "Direct", "Older setup callers retain the original map name");
 assert.equal(direct.state.playerPersonaIdentity, "Private Persona Direct");
 assert.equal(direct.state.villagers[0]!.cardSnapshot.description, "Private card Direct");
+assert.equal(direct.state.villagers[0]!.spriteManager?.assignments[0].automatic, true);
 assert.equal(direct.state.villagers[0]!.agenda!.personalizationPending, true);
-assert.equal(direct.state.progressEngineVersion, 1);
 assert.equal(direct.state.foundingPreparation!.status, "pending");
-assert.equal(direct.state.venues.length, 3);
+assert.equal(direct.state.venues.length, 4);
+assert.equal(observableRoomDescription(direct.state, "same", "private:same", direct.state.setupAt), "A narrow oak bed");
+assert.equal(observableRoomDescription(direct.state, "same", "common:base", direct.state.setupAt), "A table");
 assert(direct.calls.indexOf("validate-connections") < direct.calls.indexOf("persona:player"));
 assert(direct.calls.indexOf("cards") < direct.calls.indexOf("mutate"));
 assert.equal(direct.calls.filter((call) => call === "mutate").length, 2);
@@ -332,7 +405,7 @@ assert.deepEqual(
   await suggestions.service.draftVenueDescriptions({
     setting: "Observatory",
     selectedLorebookIds: ["book"],
-    venues: [{ id: "hall", name: "Hall", classes: ["community"] }],
+    venues: [{ id: "hall", name: "Hall" }],
   }),
   { descriptions: { hall: "Suggestions description" } },
 );
@@ -362,12 +435,12 @@ const original = fixture("Original"),
   current = fixture("Current");
 const releaseA = a.run(() => configureFoundingSetup(original.service)),
   releaseB = b.run(() => configureFoundingSetup(current.service));
-const clearA = installDefaultActivation(a, () => {});
+
 original.pause();
-const pending = runVillageSetup(input("Original"));
+const pending = a.run(() => runVillageSetup(input("Original")));
 await original.entered.promise;
-const clearB = installDefaultActivation(b, () => {});
-await runVillageSetup(input("Current"));
+
+await b.run(() => runVillageSetup(input("Current")));
 original.gate.resolve();
 assert.equal((await pending).village.name, "Original");
 assert.equal(original.state.playerPersonaIdentity, "Private Persona Original");
@@ -376,28 +449,30 @@ assert(original.owners.every((owner) => owner === a));
 assert(current.owners.every((owner) => owner === b));
 assert(original.calls.includes("prepare"));
 assert(current.calls.includes("prepare"));
-a.run(releaseA);
+b.run(() => a.run(releaseA));
 a.dispose();
-clearA();
-assert.deepEqual(
-  await draftVenueDescriptions({
-    setting: "Observatory",
-    venues: [{ id: "hall", name: "Hall", classes: ["community"] }],
-  }),
-  { descriptions: { hall: "Current description" } },
+
+await b.run(async () =>
+  assert.deepEqual(
+    await draftVenueDescriptions({
+      setting: "Observatory",
+      venues: [{ id: "hall", name: "Hall" }],
+    }),
+    { descriptions: { hall: "Current description" } },
+  ),
 );
 const missing = createActivationScope();
-await assert.rejects(
-  missing.run(() => runVillageSetup(input("Missing"))),
-  /not configured/,
-);
-b.run(releaseB);
-b.dispose();
-clearB();
-await assert.rejects(
-  b.run(() =>
-    draftVenueDescriptions({ setting: "Observatory", venues: [{ id: "hall", name: "Hall", classes: ["community"] }] }),
+await b.run(() =>
+  assert.rejects(
+    missing.run(() => runVillageSetup(input("Missing"))),
+    /not configured/,
   ),
+);
+b.run(() => b.run(releaseB));
+b.dispose();
+
+await assert.rejects(
+  b.run(() => draftVenueDescriptions({ setting: "Observatory", venues: [{ id: "hall", name: "Hall" }] })),
   /not configured/,
 );
 console.log(

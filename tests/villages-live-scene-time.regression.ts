@@ -1,3 +1,4 @@
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
@@ -18,10 +19,14 @@ import {
 } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { applySceneMutation } from "../packages/villages/src/server/domain/rules/scene-mutation.js";
 import { publicSceneAuthority } from "../packages/villages/src/server/domain/rules/scene-public.js";
-import { sceneWritingHistory } from "../packages/villages/src/server/domain/rules/scene-writing-history.js";
 import { createLiveScenes } from "../packages/villages/src/server/features/scenes/live-session-service.js";
 import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
-import { sceneHaltWorldConflict } from "../packages/villages/src/server/domain/rules/scene-halt-world.js";
+import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { sceneAccessContext } from "../packages/villages/src/server/domain/rules/venue-contact.js";
+import { capturedSceneCalendar } from "../packages/villages/src/server/domain/rules/scene-calendar.js";
+import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
+import { settleVisitorTrip, visitingCharacter } from "../packages/villages/src/server/domain/rules/visitors.js";
+import { automaticVisitorSprites } from "../packages/villages/src/server/domain/rules/visitor-sprites.js";
 
 let now = new Date("2026-11-02T09:50:00Z");
 const releaseClock = configureVillageClock({
@@ -31,7 +36,7 @@ const releaseClock = configureVillageClock({
     throw Error("No clock administration in this test");
   },
 });
-function fixture(live = true) {
+function fixture(initializeCharacterSprites?: Parameters<typeof createLiveScenes>[0]["initializeCharacterSprites"]) {
   const world = coerceVillageState({
     ...defaultVillageState(),
     seed: "live-time",
@@ -39,22 +44,24 @@ function fixture(live = true) {
     timeZone: "UTC",
     venues: [
       venueFixture({
+        spaces: [{ id: "community", description: "Garden benches", image: null }],
         residentIds: [null].filter((id) => typeof id === "string" && !!id),
         id: "garden",
         name: "Garden",
-        classes: ["community"],
         description: "Garden benches",
       }),
       venueFixture({
+        spaces: [{ id: "workplace", description: "A café", image: null }],
         residentIds: [null].filter((id) => typeof id === "string" && !!id),
         id: "work",
         name: "Café",
-        classes: ["workplace"],
         description: "A café",
       }),
     ],
     villagers: ["Maya", "Jimmy"].map((name) => ({
+      letterFontId: "caveat",
       characterId: name.toLowerCase(),
+      incarnation: "one",
       addedAt: now.toISOString(),
       cardSnapshot: {
         id: name.toLowerCase(),
@@ -65,7 +72,7 @@ function fixture(live = true) {
       },
     })),
   });
-  world.villagers[0]!.agenda = {
+  world.villagers[0]!.agenda = agendaFixture({
     routineSummary: "Work at ten",
     source: "village",
     generatedAt: "",
@@ -73,8 +80,8 @@ function fixture(live = true) {
       { startMinute: 0, endMinute: 600, venueId: "garden", zoneId: "community", activity: "Gardening" },
       { startMinute: 600, endMinute: 1440, venueId: "work", zoneId: "workplace", activity: "Working" },
     ],
-  };
-  world.villagers[1]!.agenda = {
+  });
+  world.villagers[1]!.agenda = agendaFixture({
     routineSummary: "A garden visit",
     source: "village",
     generatedAt: "",
@@ -83,14 +90,13 @@ function fixture(live = true) {
       { startMinute: 690, endMinute: 750, venueId: "garden", zoneId: "community", activity: "Reading" },
       { startMinute: 750, endMinute: 1440, venueId: "work", zoneId: "workplace", activity: "Working" },
     ],
-  };
+  });
   let scene = coerceSession({
-    version: 3,
+    version: 5,
     id: "visit",
     villageSeed: world.seed,
     placeId: "garden",
     placeName: "Garden",
-    ...(live ? { liveSceneVersion: 1 } : {}),
     status: "active",
     zoneId: "community",
     area: "public",
@@ -116,6 +122,13 @@ function fixture(live = true) {
   scene.continuity = captureSceneContinuity(world, scene, now.getTime());
   let busy = false;
   const service = createLiveScenes({
+    withSceneWork: (_id, work) => work(),
+    withIdleSceneWork: (_id, observe) => observe(),
+    initializeCharacterSprites,
+    settleVisitorAttendance: (_state, at) => {
+      settleVisitorTrip(world, at);
+      return structuredClone(world);
+    },
     readActive: async () => ({ sessionId: scene.id, placeId: scene.placeId }),
     readSession: async () => structuredClone(scene),
     changeSession: async (_id, change) => {
@@ -147,14 +160,78 @@ function fixture(live = true) {
   };
 }
 try {
-  const f = fixture();
-  assert.deepEqual(
-    Object.keys(f.world.memoryScenes),
-    [],
-    "live Scenes do not reserve an encounter-wide Memory baseline",
+  // The last witnessed position carries over an unprepared day only while the resident is free.
+  now = new Date("2026-11-02T23:58:00Z");
+  const overnight = fixture();
+  const freeResident = overnight.world.villagers[0]!;
+  freeResident.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2000-01-01" });
+  overnight.scene.sceneAttendance!.occupants = [
+    { characterId: "maya", name: "Maya", doing: "Visiting", zoneId: "community" },
+  ];
+  overnight.scene.continuity = captureSceneContinuity(overnight.world, overnight.scene, now.getTime());
+  now = new Date("2026-11-03T00:03:00Z");
+  await overnight.service.activeVenueSession();
+  assert(
+    overnight.scene.activeIds.includes("maya"),
+    "the witnessed resident remains available across midnight in free time",
   );
+  for (const interruption of ["none", "left and returned", "new incarnation"]) {
+    now = new Date("2026-11-02T09:50:00Z");
+    const conversation = fixture();
+    const resident = conversation.world.villagers[0]!;
+    resident.agenda = agendaFixture({
+      day: [
+        { startMinute: 0, endMinute: 600, venueId: "garden", zoneId: "community", activity: "Sorting bulbs" },
+        {
+          startMinute: 600,
+          endMinute: 615,
+          venueId: interruption === "left and returned" ? "work" : "garden",
+          zoneId: interruption === "left and returned" ? "workplace" : "community",
+          activity: "Taking a break",
+        },
+        { startMinute: 615, endMinute: 1440, venueId: "garden", zoneId: "community", activity: "Planting bulbs" },
+      ],
+    });
+    conversation.scene.zoneId = "exterior";
+    conversation.scene.activeIds = [];
+    conversation.scene.sceneAttendance = captureSceneAttendance(conversation.world, "garden", now);
+    conversation.scene.continuity = captureSceneContinuity(conversation.world, conversation.scene, now.getTime());
+    conversation.scene.doorwayContacts = [
+      { characterId: "maya", playerZoneId: "exterior", characterZoneId: "community", delivery: "voice" },
+    ];
+    if (interruption === "new incarnation") resident.incarnation = "replacement";
+    now = new Date("2026-11-02T10:20:00Z");
+    await conversation.service.activeVenueSession();
+    assert.equal(conversation.scene.doorwayContacts?.length, interruption === "none" ? 1 : 0, interruption);
+  }
+  now = new Date("2026-11-02T09:50:00Z");
+  const f = fixture();
+  const nativeCapture = structuredClone(f.scene.continuity),
+    liveBefore = structuredClone(f.world);
+  const projected = sceneContinuityView(f.world, f.scene);
+  assert.deepEqual(f.scene.continuity, nativeCapture, "projecting native facts leaves the saved capture unchanged");
+  projected.venues[0]!.zones![0].description = "A change only to the returned native projection.";
+  assert.deepEqual(f.scene.continuity, nativeCapture, "mutating returned native facts cannot change the saved capture");
+  assert.deepEqual(f.world, liveBefore, "native presentation cannot mutate live write authority");
+  const unsupported = JSON.parse(JSON.stringify(f.scene));
+  unsupported.continuity.version = 99;
+  assert.throws(() => coerceSession(unsupported), /captured context/);
   now = new Date("2026-11-02T09:57:00Z");
   await f.service.activeVenueSession();
+  f.scene.submissions.push({
+    id: "garden-talk",
+    message: "Good morning",
+    mode: "chat",
+    targetId: "",
+    at: now.toISOString(),
+    requestFingerprint: "a".repeat(64),
+    acceptance: { status: "applied", rejected: [] },
+    episodeId: "garden-exchange",
+    progressProcessedAt: now.toISOString(),
+  });
+  const swap = fixture();
+  await swap.service.activeVenueSession();
+  swap.scene.submissions.push(structuredClone(f.scene.submissions.at(-1)!));
   const admitted = structuredClone(f.scene);
   const expected = f.scene.sceneRevision;
   f.setBusy(true);
@@ -164,20 +241,26 @@ try {
   f.setBusy(false);
   await f.service.activeVenueSession();
   assert.deepEqual(f.scene.activeIds, [], "Maya leaves without requiring another player message");
+  assert.equal(f.scene.conversationThrough, "garden-exchange");
   assert.equal(f.scene.lines.at(-1)!.presenceChange, true);
   assert.equal(f.scene.zoneId, "community", "the player remains in the garden");
   assert(f.scene.sceneRevision > expected, "a stale send cannot use its old audience revision");
   assert.deepEqual(admitted.activeIds, ["maya"]);
   assert.equal(admitted.continuity!.capturedAt, "2026-11-02T09:57:00.000Z");
   now = new Date("2026-11-02T11:57:00Z");
+  await swap.service.activeVenueSession();
+  assert.deepEqual(swap.scene.activeIds, ["jimmy"]);
+  assert.equal(
+    swap.scene.conversationThrough,
+    "garden-exchange",
+    "A different person taking the same spot starts a fresh conversation.",
+  );
   f.restart();
+  assert.equal(f.scene.conversationThrough, "garden-exchange", "A restart keeps the conversation boundary.");
   assert.equal(f.scene.lines.at(-1)!.presenceChange, true, "attendance notice survives saved-world decoding");
   await f.service.activeVenueSession();
   assert.deepEqual(f.scene.activeIds, ["jimmy"]);
   assert.deepEqual(f.scene.lines[0]!.heardBy, ["maya"], "Jimmy never becomes an earlier witness");
-  assert(
-    !sceneWritingHistory(f.scene, f.scene.lines, "dinner", ["jimmy"]).evidence.some((line) => line.id === "invitation"),
-  );
   assert.match(String(publicSceneAuthority(f.scene).currentTime), /11:57/);
   assert.equal(f.scene.status, "active");
   assert(!f.scene.lines.some((line) => line.role === "user"), "time advancement invents no player participation");
@@ -227,7 +310,6 @@ try {
     snapshot: null,
   } as any;
   completing.scene.accompanying = [{ characterId: "maya", zoneId: "exterior" }];
-  completing.scene.zoneGrants = [{ zoneId: "removed", controllerId: "maya" }];
   completing.setBusy(true);
   now = new Date("2026-11-02T11:57:00Z");
   await completing.service.refreshZoneParticipants(completing.scene, true);
@@ -239,11 +321,12 @@ try {
   );
 
   now = new Date("2026-11-02T09:50:00Z");
-  const legacy = fixture(false);
+  const incomplete = fixture();
+  incomplete.scene.sceneAttendance = undefined;
   now = new Date("2026-11-02T11:57:00Z");
-  await legacy.service.activeVenueSession();
-  assert.deepEqual(legacy.scene.activeIds, ["maya"], "old Scenes retain their original temporal contract");
-  assert.throws(() => coerceSession({ ...legacy.scene, liveSceneVersion: 2 }), /Unsupported live Scene/);
+  const incompleteSource = structuredClone(incomplete.scene);
+  await assert.rejects(incomplete.service.activeVenueSession(), /no current live admission/);
+  assert.deepEqual(incomplete.scene, incompleteSource);
 
   now = new Date("2026-11-02T09:50:00Z");
   const crowded = fixture();
@@ -255,9 +338,9 @@ try {
     person.characterId = `guest-${i}`;
     person.cardSnapshot.id = person.characterId;
     person.cardSnapshot.name = `Guest ${i}`;
-    person.agenda!.day = [
-      { startMinute: 0, endMinute: 1440, venueId: "garden", zoneId: "exterior", activity: "Visiting" },
-    ];
+    person.agenda = agendaFixture({
+      day: [{ startMinute: 0, endMinute: 1440, venueId: "garden", zoneId: "exterior", activity: "Visiting" }],
+    });
     crowded.world.villagers.push(person);
   }
   now = new Date("2026-11-02T09:57:00Z");
@@ -278,9 +361,9 @@ try {
 
   now = new Date("2026-11-02T09:50:00Z");
   const spatial = fixture();
-  spatial.world.villagers[1]!.agenda!.day = [
-    { startMinute: 0, endMinute: 1440, venueId: "garden", zoneId: "community", activity: "Reading" },
-  ];
+  spatial.world.villagers[1]!.agenda = agendaFixture({
+    day: [{ startMinute: 0, endMinute: 1440, venueId: "garden", zoneId: "community", activity: "Reading" }],
+  });
   spatial.scene.accompanying = [{ characterId: "maya", zoneId: "exterior" }];
   await spatial.service.activeVenueSession();
   const conflicts = liveSceneEncounterConflicts(spatial.world, spatial.scene, now);
@@ -292,13 +375,12 @@ try {
     now,
   });
   assert.equal(residentPlanningOpportunity(spatial.world, currentMoment, now.toISOString())!.kind, "encounter");
-  const opportunity = residentPlanningOpportunity(spatial.world, currentMoment, now.toISOString(), conflicts)!;
-  assert.equal(opportunity.kind, "routine", "a moved resident cannot also encounter someone in the old scheduled Zone");
-  assert.deepEqual(opportunity.actorIds, ["maya"], "solo reflection and mail remain eligible");
+  const opportunity = residentPlanningOpportunity(spatial.world, currentMoment, now.toISOString(), conflicts);
+  assert.equal(opportunity, null, "a moved resident cannot also trigger an encounter in the old scheduled Zone");
   assert.equal(
-    liveSceneEncounterConflicts(spatial.world, { ...spatial.scene, liveSceneVersion: undefined }, now).size,
+    liveSceneEncounterConflicts(spatial.world, { ...spatial.scene, status: "closed" }, now).size,
     0,
-    "existing saved Scenes keep their original background contract",
+    "closed Scenes do not constrain current background attendance",
   );
   assert.equal(
     liveSceneEncounterConflicts(spatial.world, spatial.scene, new Date("2026-11-02T10:01:00Z")).size,
@@ -321,28 +403,62 @@ try {
   };
   now = new Date("2026-11-02T11:57:00Z");
   await physical.service.activeVenueSession();
-  const action = {
-    placeUpdate: { expectedRevision: 0, narration: "You set down a cup.", recent: { text: "A cup rests on a bench." } },
-    physicalContext: {
-      zoneId: "community",
-      actorIds: ["player"],
-      witnessIds: [],
-      consentIds: [],
-      positions: { player: "community" },
-      segment: 0,
-    },
-  };
+  const calendar = capturedSceneCalendar(physical.scene, physical.world.timeZone),
+    zone = garden.zones!.find((zone) => zone.id === "community")!;
+  assert.equal(calendar.time, "11:57");
   assert.equal(
-    sceneHaltWorldConflict(physical.scene, physical.world, action),
-    false,
-    "physical preflight uses current admitted visitor hours rather than the original Scene start",
-  );
-  assert.equal(
-    sceneHaltWorldConflict({ ...physical.scene, liveSceneVersion: undefined }, physical.world, action),
+    evaluateZoneAccess(garden, zone, "player", {
+      ...sceneAccessContext(physical.scene),
+      at: new ZonedDate(calendar.instant, calendar.timeZone),
+    }).allowed,
     true,
-    "the same preflight preserves the older frozen contract",
+    "Native visitor hours use the admitted current calendar",
   );
+  assert.equal(
+    evaluateZoneAccess(garden, zone, "player", {
+      ...sceneAccessContext(physical.scene),
+      at: new ZonedDate(physical.scene.startedAt, calendar.timeZone),
+    }).allowed,
+    false,
+    "The original Scene start cannot substitute for a later admitted instant",
+  );
+  const lighting = fixture();
+  lighting.scene.continuity = structuredClone(lighting.scene.continuity);
+  const captured = lighting.scene.continuity!;
+  captured.capturedAt = "2026-11-05T04:00:00Z";
+  captured.facts.timeZone = "America/Los_Angeles";
+  assert.equal(
+    publicSceneAuthority(lighting.scene).lighting,
+    "night",
+    "Scene lighting follows the admitted instant and timezone",
+  );
+  captured.facts.timeZone = "Asia/Tokyo";
+  assert.equal(publicSceneAuthority(lighting.scene).lighting, "day");
+
+  const initialized: string[] = [];
+  const visitorScene = fixture(async (_scope, character) => {
+    initialized.push(character.characterId);
+    return automaticVisitorSprites([{ filename: "untitled.png", url: "", label: "neutral" }], []);
+  });
+  const source = visitorScene.world.villagers.pop()!;
+  visitorScene.world.visitors = [{ ...source, spriteManager: null, visitsEnabled: true, visitsRevision: "visits" }];
+  visitorScene.world.communityVenueId = "garden";
+  const nextVisit = Array.from({ length: 24 }, (_, day) => new Date(Date.UTC(2026, 10, 3 + day, 9))).find((at) => {
+    const probe = structuredClone(visitorScene.world);
+    settleVisitorTrip(probe, at);
+    return visitingCharacter(probe, at);
+  });
+  assert(nextVisit);
+  now = nextVisit;
+  visitorScene.setBusy(true);
+  await visitorScene.service.activeVenueSession();
+  assert.deepEqual(initialized, [], "Admitted Scene work keeps its original appearance.");
+  visitorScene.setBusy(false);
+  await visitorScene.service.activeVenueSession();
+  assert.deepEqual(initialized.sort(), ["jimmy", "maya"]);
+  assert.equal(visitorScene.scene.continuity?.facts.visitors?.[0]?.sprite?.expressions[0]?.filename, "untitled.png");
+  assert.equal(visitorScene.scene.continuity?.facts.villagers[0]?.sprite?.expressions[0]?.filename, "untitled.png");
 } finally {
   releaseClock();
 }
-console.log("PASS live Scene schedules, absence, historical witnesses, request holds and saved compatibility");
+console.log("PASS native Scene schedules, absence, historical witnesses, request holds and captured calendars");

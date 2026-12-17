@@ -7,14 +7,14 @@ import type { SavedDeviceDraft } from "../../shared/device-drafts.js";
 import { type AreaDraftCache } from "./villages-founding-editor";
 import { emptyFoundingWorkspace, type FoundingIssue } from "./villages-founding-workspace-state";
 import { DEFAULT_PLAYER_BACKGROUND } from "./villages-player-background.js";
-import { useRef, useState } from "react";
+import { CONNECTION_SETUP_PROBLEMS } from "../../shared/constants.js";
+import { useCallback, useRef, useState } from "react";
 
 /** Always mounted by the application controller so navigation retains this feature state. */
 export function useFoundingState() {
   const [savedSetupDraft, setSavedSetupDraft] = useState<SavedDeviceDraft<SetupDraftData> | null>(null);
   const [lorebooks, setLorebooks] = useState<VillageLorebookOption[] | null>(null);
   const [lorebooksError, setLorebooksError] = useState("");
-  const pendingDraftSaves = useRef(0);
   const [setupLorebookDraft, setSetupLorebookDraft] = useState<string[]>([]);
 
   const [setupLoreTokenBudgetDraft, setSetupLoreTokenBudgetDraft] = useState(1600);
@@ -25,6 +25,7 @@ export function useFoundingState() {
   const [setupStep, setSetupStep] = useState(0);
 
   const [setupName, setSetupName] = useState("");
+  const [setupLocationName, setSetupLocationName] = useState("");
   const [setupTimeZone, setSetupTimeZone] = useState("");
 
   const [setupWorldName, setSetupWorldName] = useState("");
@@ -37,7 +38,6 @@ export function useFoundingState() {
   const [setupContext, setSetupContext] = useState<import("./draft-model.js").FoundingContext>({
     rules: "",
     circumstances: [],
-    communityVenueId: "founding-community",
   });
 
   const [setupVenues, setSetupVenues] = useState<SetupVenueDraft[]>([]);
@@ -61,10 +61,6 @@ export function useFoundingState() {
   const [sceneryStyleProfileId, setSceneryStyleProfileId] = useState<string | null>("");
 
   const [personalizeHomes, setPersonalizeHomes] = useState(true);
-
-  const [visualLoreDefault, setVisualLoreDefault] = useState(true);
-
-  const [mapVisualLore, setMapVisualLore] = useState(true);
 
   const [selectedSetupVenueId, setSelectedSetupVenueId] = useState<string | null>(null);
 
@@ -110,10 +106,16 @@ export function useFoundingState() {
 
   const [preparationProblem, setPreparationProblem] = useState("");
 
-  const [connectionSetupProblem, setConnectionSetupProblem] = useState("Connections are still loading.");
+  const [connectionSetupProblem, setConnectionSetupProblem] = useState(CONNECTION_SETUP_PROBLEMS.reading);
 
   /** Why the wizard cannot finish yet, said next to the button that would finish it. */
-  const [setupProblem, setSetupProblem] = useState("");
+  const [setupProblem, writeSetupProblem] = useState("");
+  const [setupArtworkFailure, setSetupArtworkFailure] =
+    useState<import("../../shared/support-report.js").SupportNotice>();
+  const setSetupProblem = useCallback((value: React.SetStateAction<string>) => {
+    setSetupArtworkFailure(undefined);
+    writeSetupProblem(value);
+  }, []);
 
   const [setupMapReviewed, setSetupMapReviewed] = useState(false);
 
@@ -129,15 +131,14 @@ export function useFoundingState() {
 
   const [draftSaveError, setDraftSaveError] = useState("");
 
-  const [draftSaving, setDraftSaving] = useState(false);
-
-  const [draftSavedAt, setDraftSavedAt] = useState("");
+  const [draftNeedsReplacement, setDraftNeedsReplacement] = useState(false);
 
   const draftRevision = useRef(0);
 
   const draftSaveQueue = useRef<Promise<void>>(Promise.resolve());
 
   const draftBlocked = useRef(false);
+  const skipRestoredDraftAutosave = useRef(false);
 
   const setupZoneDrafts = useRef<Record<string, AreaDraftCache["current"]>>({});
 
@@ -153,7 +154,6 @@ export function useFoundingState() {
     setLorebooks,
     lorebooksError,
     setLorebooksError,
-    pendingDraftSaves,
     setupLorebookDraft,
     setSetupLorebookDraft,
     setupLoreTokenBudgetDraft,
@@ -162,6 +162,8 @@ export function useFoundingState() {
     setSetupStep,
     setupName,
     setSetupName,
+    setupLocationName,
+    setSetupLocationName,
     setupTimeZone,
     setSetupTimeZone,
     setupWorldName,
@@ -195,10 +197,6 @@ export function useFoundingState() {
     setSceneryStyleProfileId,
     personalizeHomes,
     setPersonalizeHomes,
-    visualLoreDefault,
-    setVisualLoreDefault,
-    mapVisualLore,
-    setMapVisualLore,
     selectedSetupVenueId,
     setSelectedSetupVenueId,
     setupWorkspace,
@@ -244,6 +242,8 @@ export function useFoundingState() {
     setConnectionSetupProblem,
     setupProblem,
     setSetupProblem,
+    setupArtworkFailure,
+    setSetupArtworkFailure,
     setupMapReviewed,
     setSetupMapReviewed,
     setupAuthoredFields,
@@ -257,13 +257,12 @@ export function useFoundingState() {
     setDraftReady,
     draftSaveError,
     setDraftSaveError,
-    draftSaving,
-    setDraftSaving,
-    draftSavedAt,
-    setDraftSavedAt,
+    draftNeedsReplacement,
+    setDraftNeedsReplacement,
     draftRevision,
     draftSaveQueue,
     draftBlocked,
+    skipRestoredDraftAutosave,
     setupZoneDrafts,
     setupOfferedRef,
   };

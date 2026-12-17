@@ -1,13 +1,18 @@
+import { applyWorldRepair, worldRepairRecords } from "../packages/villages/src/server/domain/rules/repair-records.js";
+import { agendaBlocksFor } from "../packages/villages/src/server/domain/rules/agenda-week.js";
 import assert from "node:assert/strict";
 import {
   bindActivationService,
   createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
+  activationScope,
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  coerceVillageState,
+  defaultVillageState,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
+import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { agendaRevision } from "../packages/villages/src/server/domain/rules/agenda-revision.js";
 import { agendaDateKey } from "../packages/villages/src/server/domain/rules/agenda-week.js";
 import { snapshotFromCard } from "../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
@@ -33,14 +38,12 @@ function fixture(name: string) {
   state.seed = `seed-${name}`;
   const card = readVillagerCard({ id: "same", data: JSON.stringify({ name, description: `Owned ${name}` }) } as any);
   const resident = {
+    letterFontId: "caveat",
     characterId: "same",
+    incarnation: "one",
     cardSnapshot: snapshotFromCard(card, 2),
     addedAt: "2026-10-06T12:00:00Z",
-    wishes: [],
-    remap: null,
-    remapFailure: null,
-    ingestSchedule: false,
-    agenda: unwrittenVillageAgenda(state.venues, name),
+    agenda: unwrittenVillageAgenda(),
   };
   state.villagers = [resident];
   const calls: string[] = [],
@@ -58,16 +61,30 @@ function fixture(name: string) {
   let parsedResponse: unknown, parsedContext: unknown;
   const note = (operation: string) => {
     calls.push(operation);
-    owners.push(scopedActivation());
+    owners.push(activationScope());
   };
   const ports: ResidentAgendaPorts = {
+    backgroundJobSnapshot: async () => null,
+    weeklyAgenda: {
+      queueResidentWeek: async () => {
+        throw new Error("Unexpected weekly regeneration");
+      },
+      handler: { valid: () => false, generate: async () => undefined, apply: () => {} },
+      captureStartingWeek: () => undefined as any,
+      planner: {
+        generate: async () => {
+          throw new Error("Unexpected new Agenda planner call");
+        },
+        recoverSavedResult: () => undefined,
+      },
+    },
     async readVillageState() {
       note("read");
       if (pauseRead) {
         pauseRead = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       return structuredClone(state);
     },
@@ -94,7 +111,7 @@ function fixture(name: string) {
         pauseLore = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       return [`Lore ${name}`];
     },
@@ -121,19 +138,9 @@ function fixture(name: string) {
         pauseModel = false;
         entered.resolve();
         await gate.promise;
-        owners.push(scopedActivation());
+        owners.push(activationScope());
       }
       return { agenda: structuredClone(resident.agenda) } as any;
-    },
-    async readNativeScheduleSnapshot() {
-      note("schedule");
-      return { cardsReadable: true, schedules: [] };
-    },
-    registerInitialWish() {
-      note("register-wish");
-    },
-    async correctResidentWish(characterId, wishId) {
-      note(`correct:${characterId}:${wishId}`);
     },
   };
   const service = createResidentAgendas(ports);
@@ -229,17 +236,59 @@ assert.equal(deliberate.jobs.length, 1, "Repeated explicit action IDs retain the
 assert.equal(deliberate.state.villagers[0]!.agendaGeneration, "one-action");
 await assert.rejects(deliberate.service.clearVillagerAgenda("absent", "action"), /does not live here/);
 const local = fixture("Local");
-await local.service.setVillagerScheduleInfluence("same", { enabled: true, categories: { rhythm: false } });
 await local.service.buildVillageAgendas();
 assert.equal(local.jobs.length, 0);
 assert.equal(local.generated, 0);
-assert.equal(local.state.villagers[0]!.scheduleInfluence!.categories.rhythm, false);
-const mutations = local.calls.filter((operation) => operation === "mutate").length;
-await assert.rejects(
-  local.service.setVillagerScheduleInfluence("same", { categories: { arbitrary: true } }),
-  /valid schedule/,
+assert.deepEqual(local.calls, ["read"]);
+
+const manual = fixture("Manual repair");
+Object.assign(manual.state, coerceVillageState(manual.state));
+const manualNow = new Date();
+const tomorrow = new Date(manualNow);
+tomorrow.setDate(tomorrow.getDate() + 1);
+manual.state.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+manual.state.villagers[0]!.agenda!.personalizationPending = false;
+const admittedDay = JSON.parse(JSON.stringify(manual.state.villagers[0]!.agenda!.activeDay));
+const manualRecord = worldRepairRecords(manual.state, false, "same", manualNow.toISOString()).find(
+  (row) => row.id === JSON.stringify(["agenda", "same", agendaDateKey(tomorrow)]),
+)!;
+applyWorldRepair(
+  manual.state,
+  manualRecord,
+  {
+    action: "correct",
+    values: {
+      ...Object.fromEntries(manualRecord.fields.map((field) => [field.key, field.value])),
+      "activity:0": "Quiet crafting",
+    },
+  } as any,
+  manualNow.toISOString(),
 );
-assert.equal(local.calls.filter((operation) => operation === "mutate").length, mutations);
+Object.assign(manual.state, coerceVillageState(JSON.parse(JSON.stringify(manual.state))));
+assert.equal(manual.state.villagers[0]!.agenda!.personalizationPending, false);
+await manual.service.queuePendingAgendas(manual.state, new Date());
+await manual.service.buildVillageAgendas();
+assert.equal(manual.jobs.length, 0, "Reload and refresh cannot admit generation over a manual repair");
+assert.equal(manual.generated, 0);
+assert.deepEqual(JSON.parse(JSON.stringify(manual.state.villagers[0]!.agenda!.activeDay)), admittedDay);
+assert.ok(
+  agendaBlocksFor(manual.state.villagers[0]!.agenda!, tomorrow).some((row) => row.activity === "Quiet crafting"),
+);
+manual.service.agendaBackgroundHandler.apply(
+  manual.state,
+  { characterId: "same", context: {} } as any,
+  { agenda: unwrittenVillageAgenda(manualNow) },
+  { retrying: false },
+);
+assert.ok(
+  agendaBlocksFor(manual.state.villagers[0]!.agenda!, tomorrow).some((row) => row.activity === "Quiet crafting"),
+);
+
+const absent = fixture("No routine");
+absent.state.villagers[0]!.agenda = null as any;
+assert.equal(await absent.service.rollActiveAgendas(new Date(), absent.state), false);
+assert.deepEqual(absent.calls, [], "Missing agendas cannot cause a no-op world write on snapshot reads");
+assert.equal(absent.jobs.length, 0);
 
 const handler = a.service.agendaBackgroundHandler,
   input = a.jobs[0].input;
@@ -248,28 +297,27 @@ assert(!handler.valid(changed, input));
 const departed = structuredClone(a.state);
 departed.villagers = [];
 assert(!handler.valid(departed, input));
-handler.apply(departed, input, retained, { retrying: false });
+handler.apply(departed, input, { agenda: retained }, { retrying: false });
 assert.deepEqual(departed.villagers, []);
 assert.equal(handler.recoverSavedResult!(input, []), undefined);
 assert.equal(a.parsed, 0);
 assert.equal(
   handler.recoverSavedResult!(input, [
     { key: "owned-routine-profile", status: "completed", response: { content: "retired profile" } },
-    { key: "founding-routine-v1", status: "completed", response: { content: "another contract" } },
+    { key: "another-stage", status: "completed", response: { content: "another contract" } },
   ] as any),
   undefined,
 );
 assert.equal(a.parsed, 0, "Unrelated saved responses cannot enter the admitted parser");
-for (const version of [undefined, 1, 2]) {
-  const context = { ...input.context, contractVersion: version };
-  if (version === undefined) delete context.contractVersion;
+{
+  const context = input.context;
   const admitted = { ...input, context };
-  const key = version === 2 ? "founding-routine-v2" : "founding-routine-v1";
-  const response = { content: "exact admitted response " + version };
+  const key = "founding-routine-v2";
+  const response = { content: "exact admitted response" };
   const steps = [
     { key: "owned-routine-profile", status: "completed", response: { content: "retired profile" } },
     {
-      key: version === 2 ? "founding-routine-v1" : "founding-routine-v2",
+      key: "another-stage",
       status: "completed",
       response: { content: "wrong contract" },
     },
@@ -289,12 +337,18 @@ const now = new Date(),
   today = agendaDateKey(now),
   weekday = VILLAGE_WEEKDAYS[(now.getDay() + 6) % 7]!;
 const current = { dateKey: today, weekday, blocks: [], scheduleInformed: false };
+a.resident.agenda.personalizationPending = false;
 a.resident.agenda.activeDay = structuredClone(current);
 const result = structuredClone(a.resident.agenda);
-result.wishes = [{ id: "unadmitted", description: "A generated wish" }] as any;
-handler.apply(a.state, input, result, { retrying: false });
+const wishesBefore = continuityWishes(a.state, "same", true, now.toISOString());
+(result as any).keep = [{ for: ["same"], class: "desire", text: "An unadmitted desire.", source: ["self"] }];
+handler.apply(a.state, input, { agenda: result }, { retrying: false });
 assert.deepEqual(a.state.villagers[0]!.agenda!.activeDay, current, "A profile result preserves today's captured plan.");
-assert.deepEqual(a.state.villagers[0]!.wishes, [], "Ordinary regeneration cannot introduce an initial wish.");
+assert.deepEqual(
+  continuityWishes(a.state, "same", true, now.toISOString()),
+  wishesBefore,
+  "Ordinary routine regeneration cannot introduce narrative continuity.",
+);
 
 const one = createActivationScope(),
   two = createActivationScope();
@@ -302,31 +356,33 @@ const first = fixture("First owner"),
   second = fixture("Second owner");
 const releaseFirst = one.run(() => configureResidentAgendas(first.service));
 const releaseSecond = two.run(() => configureResidentAgendas(second.service));
-const clearFirst = installDefaultActivation(one, () => {});
-first.pauseLore();
-const pending = queueVillagerAgenda("same");
+
+one.run(() => first.pauseLore());
+const pending = one.run(() => queueVillagerAgenda("same"));
 await first.entered.promise;
-const clearSecond = installDefaultActivation(two, () => {});
-await queueVillagerAgenda("same");
+
+await two.run(() => queueVillagerAgenda("same"));
 first.gate.resolve();
 await pending;
 assert.equal(first.jobs[0].seed, first.state.seed);
 assert.equal(second.jobs[0].seed, second.state.seed);
 assert(first.owners.every((owner) => owner === one));
 assert(second.owners.every((owner) => owner === two));
-one.run(releaseFirst);
+two.run(() => one.run(releaseFirst));
 one.dispose();
-clearFirst();
-await clearVillagerAgenda("same", "new-owner-action");
+
+await two.run(() => clearVillagerAgenda("same", "new-owner-action"));
 assert.equal(second.state.villagers[0]!.agendaGeneration, "new-owner-action");
 const missing = createActivationScope();
-await assert.rejects(
-  missing.run(() => queueVillagerAgenda("same")),
-  /not configured/,
+await two.run(() =>
+  assert.rejects(
+    missing.run(() => queueVillagerAgenda("same")),
+    /not configured/,
+  ),
 );
-two.run(releaseSecond);
+two.run(() => two.run(releaseSecond));
 two.dispose();
-clearSecond();
+
 missing.dispose();
 await assert.rejects(
   two.run(() => queueVillagerAgenda("same")),
@@ -341,13 +397,13 @@ const captured = callbackOwner.run(() => bindActivationService(callbackFixture.s
 callbackFixture.pauseModel();
 const generation = captured.generate({ characterId: "same", seed: callbackFixture.state.seed, context: {} });
 await callbackFixture.entered.promise;
-const clearReplacement = installDefaultActivation(replacementOwner, () => {});
+
 callbackFixture.gate.resolve();
 await generation;
 assert.equal(callbackFixture.generated, 1);
 assert(callbackFixture.owners.every((owner) => owner === callbackOwner));
 assert.equal(callbackFixture.calls.at(-1), "progress:applying");
-clearReplacement();
+
 callbackOwner.dispose();
 replacementOwner.dispose();
 
@@ -358,46 +414,50 @@ const rollA = fixture("Roll A"),
   rollB = fixture("Roll B");
 const releaseRollA = rollOne.run(() => configureResidentAgendas(rollA.service));
 const releaseRollB = rollTwo.run(() => configureResidentAgendas(rollB.service));
-const clearRollA = installDefaultActivation(rollOne, () => {});
+
 const rollAt = new Date("2026-10-07T12:00:00Z");
 rollA.resident.agenda.activeDay = undefined;
 rollB.resident.agenda.activeDay = undefined;
-rollA.pauseRead();
-const pendingRoll = rollActiveAgendas(rollAt);
+rollOne.run(() => rollA.pauseRead());
+const pendingRoll = rollOne.run(() => rollActiveAgendas(rollAt));
 await rollA.entered.promise;
-const clearRollB = installDefaultActivation(rollTwo, () => {});
-assert.equal(await rollActiveAgendas(rollAt), true);
+
+await rollTwo.run(async () => assert.equal(await rollActiveAgendas(rollAt), true));
 assert.equal(rollA.calls.filter((call) => call === "mutate").length, 0);
 rollA.gate.resolve();
 assert.equal(await pendingRoll, true);
-assert.equal(rollA.resident.agenda.activeDay?.dateKey, agendaDateKey(rollAt));
-assert.equal(rollB.resident.agenda.activeDay?.dateKey, agendaDateKey(rollAt));
+rollTwo.run(() => assert.equal(rollA.resident.agenda.activeDay?.dateKey, agendaDateKey(rollAt)));
+rollTwo.run(() => assert.equal(rollB.resident.agenda.activeDay?.dateKey, agendaDateKey(rollAt)));
 assert(rollA.owners.every((owner) => owner === rollOne));
 assert(rollB.owners.every((owner) => owner === rollTwo));
 const completedCalls = rollA.calls.length;
-assert.equal(await rollOne.run(() => rollActiveAgendas(rollAt, rollA.state)), false);
+await rollTwo.run(async () => assert.equal(await rollOne.run(() => rollActiveAgendas(rollAt, rollA.state)), false));
 assert.equal(rollA.calls.length, completedCalls, "Supplied current state avoids both read and mutation.");
 const suppliedRoll = fixture("Supplied roll");
 suppliedRoll.resident.agenda.activeDay = undefined;
-assert.equal(await suppliedRoll.service.rollActiveAgendas(rollAt, suppliedRoll.state), true);
+await rollTwo.run(async () =>
+  assert.equal(await suppliedRoll.service.rollActiveAgendas(rollAt, suppliedRoll.state), true),
+);
 assert.deepEqual(
   suppliedRoll.calls,
   ["mutate"],
   "Supplied stale state bypasses the read and keeps the original mutation.",
 );
-rollOne.run(releaseRollA);
+rollTwo.run(() => rollOne.run(releaseRollA));
 rollOne.dispose();
-clearRollA();
-assert.equal(await rollActiveAgendas(rollAt), false, "Releasing A retains B's current command.");
-rollTwo.run(releaseRollB);
+
+await rollTwo.run(async () =>
+  assert.equal(await rollActiveAgendas(rollAt), false, "Releasing A retains B's current command."),
+);
+rollTwo.run(() => rollTwo.run(releaseRollB));
 rollTwo.dispose();
-clearRollB();
+
 await assert.rejects(
   rollTwo.run(() => rollActiveAgendas(rollAt)),
   /not configured/,
 );
 console.log(
-  "Resident Agenda ownership: inert ports, input/revision admission, recovery without regeneration, current-day preservation, independent owners and bound background callbacks passed (mocked storage, schedules and generation).",
+  "Resident Agenda ownership: inert ports, input/revision admission, recovery without regeneration, current-day preservation, independent owners and bound background callbacks passed (mocked storage and generation).",
 );
 
 const identity = fixture("Identity");

@@ -1,5 +1,5 @@
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -7,10 +7,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Fastify from "fastify";
 import AdmZip from "adm-zip";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-// Test cases: village-clock-recovery
+// Test cases: village-clock
 // Actual builder output and HTTP routes; synthetic persistence and zero provider calls.
-await runCase("village-clock-recovery", async () => {
+await runCase("village-clock", async () => {
   const receipt = JSON.parse(await readFile(".build-tmp/package-build.json", "utf8"));
   const archive = receipt.retainedArchivePath ?? receipt.archivePath ?? receipt.archive;
   const zip = new AdmZip(archive);
@@ -23,34 +22,31 @@ await runCase("village-clock-recovery", async () => {
     paid = 0;
   Date.now = () => wall;
   const records = new Map();
-  const seed = defaultVillageState();
-  Object.assign(seed, {
-    seed: "clock-packaged",
-    setupAt: new Date(wall).toISOString(),
-    foundedAt: new Date(wall).toISOString(),
-    timeZone: "America/Los_Angeles",
-    backgroundPace: "off",
-    visitMemoryBackfilled: true,
+  const at = new Date(wall).toISOString();
+  const worldFixture = fixture();
+  await worldFixture.mutate((state) => {
+    Object.assign(state, {
+      seed: "clock-packaged",
+      setupAt: at,
+      foundedAt: at,
+      timeZone: "America/Los_Angeles",
+      clock: { revision: 2, trustedAt: at, replayUntilDate: "" },
+    });
+    for (const resident of state.villagers) {
+      resident.addedAt = resident.cardSnapshot.capturedAt = at;
+      if (resident.agenda) resident.agenda.personalizationPending = false;
+    }
   });
-  Object.assign(seed, { noticeboard: ["Old note"] });
-  seed.clock = {
-    revision: 2,
-    trustedAt: new Date(wall).toISOString(),
-    replayUntilDate: "",
-    recovery: {
-      frozenAt: new Date(wall).toISOString(),
-      expectedAt: new Date(wall).toISOString(),
-      observedAt: new Date(wall + 3 * 3600000).toISOString(),
-      differenceMs: 3 * 3600000,
-    },
-  };
-  const projectFixture = fixture(),
-    projectId = await projectFixture.newProject();
-  await projectFixture.service.startProjectConstruction(projectId, projectFixture.body(projectId), new Date(wall));
-  seed.projects = structuredClone(projectFixture.state().projects);
-  seed.venues = structuredClone(projectFixture.state().venues);
-  seed.villagers = structuredClone(projectFixture.state().villagers);
-  for (const resident of seed.villagers) if (resident.agenda) resident.agenda.personalizationPending = false;
+  const seed = structuredClone(worldFixture.state());
+  const built = seed.venues[0];
+  Object.assign(built, { constructionStatus: "complete", buildProjectId: "old-project" });
+  seed.venues.push({
+    ...structuredClone(built),
+    id: "old-worksite",
+    name: "Old worksite",
+    constructionStatus: "worksite",
+  });
+  Object.assign(seed, { pendingDecisions: [{ kind: "venue" }] });
   records.set("villages-village", {
     id: "villages-village",
     packageId: "villages",
@@ -145,35 +141,36 @@ await runCase("village-clock-recovery", async () => {
     let response = await call("/");
     assert.equal(response.statusCode, 200, response.body);
     let snapshot = response.json();
+    assert.equal("projects" in snapshot, false);
+    assert.equal("venueRequests" in snapshot, false);
+    assert.ok(snapshot.settings.venues.some(({ id }) => id === built.id));
+    assert.ok(!snapshot.settings.venues.some(({ id }) => id === "old-worksite"));
+    assert.equal((await call("/projects", "POST", { name: "Workshop" })).statusCode, 404);
+    assert.equal((await call("/venue-requests/old/approve", "POST", {})).statusCode, 404);
     assert.equal(snapshot.clock.timeZone, "America/Los_Angeles");
     assert.equal(snapshot.village.localTime, "19:30");
-    assert.ok(snapshot.projects[0]?.lifecycle?.workOrder, "packaged codec preserves timer fixture");
-    assert.equal(snapshot.clock.paused, false, "old saved pause clears at activation");
-    assert.equal(records.get("villages-village").data.clock.recovery, null);
-    const deadline = snapshot.projects[0].lifecycle.workOrder.completesAt;
+    assert.equal(Object.hasOwn(snapshot.clock, "paused"), false);
+    assert.equal(Object.hasOwn(records.get("villages-village").data.clock, "recovery"), false);
     wall += 3 * 86400000; // Simulated suspended VM: elapsed timer barely advances.
     response = await call("/");
     assert.equal(response.statusCode, 200, response.body);
     snapshot = response.json();
-    assert.equal(snapshot.clock.paused, false);
     assert.equal(snapshot.village.instant, new Date(wall).toISOString());
-    assert.equal(Date.parse(deadline) < wall, true, "ordinary absence counts toward unfinished work");
-    assert.equal(snapshot.projects[0].lifecycle.workOrder.completesAt, deadline);
     response = await call("/settings", "PATCH", { name: "Still playable after sleep" });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.json().village.name, "Still playable after sleep");
     assert.equal("noticeboard" in response.json(), false);
     assert.equal("noticeboard" in records.get("villages-village").data, false);
+    const saved = records.get("villages-village").data;
+    assert.equal("projects" in saved || "pendingDecisions" in saved, false);
+    assert.equal(saved.version, seed.version);
     assert.equal((await call("/noticeboard", "POST", { notice: "new" })).statusCode, 404);
     assert.equal((await call("/noticeboard/0", "DELETE")).statusCode, 404);
-    response = await call("/clock/recover", "POST", { revision: 0, choice: "accept" });
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(response.json().clock.paused, false, "older open clients can recover idempotently");
+    assert.equal((await call("/clock/recover", "POST", { revision: 0, choice: "accept" })).statusCode, 404);
     wall -= 86400000;
     response = await call("/");
     assert.equal(response.statusCode, 200, response.body);
     snapshot = response.json();
-    assert.equal(snapshot.clock.paused, false);
     assert.ok(records.get("villages-village").data.clock.replayUntilDate);
     wall += 3650 * 86400000;
     await stop();
@@ -191,7 +188,6 @@ await runCase("village-clock-recovery", async () => {
     });
     response = await restartApp.inject({ method: "GET", url: "/api/villages/" });
     assert.equal(response.statusCode, 200, response.body);
-    assert.equal(response.json().clock.paused, false);
     assert.equal(response.json().village.instant, new Date(wall).toISOString());
     const startAdvance = wall;
     let totalAdvance = 0;
@@ -225,11 +221,6 @@ await runCase("village-clock-recovery", async () => {
       });
       assert.equal(stale.statusCode, 409);
     }
-    assert.equal(
-      records.get("villages-village").data.projects[0].status,
-      "complete",
-      "Normal construction completes during time catch-up.",
-    );
     const invalid = await restartApp.inject({
       method: "POST",
       url: "/api/villages/clock/advance",
@@ -257,6 +248,22 @@ await runCase("village-clock-recovery", async () => {
       new Date(wall + totalAdvance).toISOString(),
       "Package restart retains the saved advance.",
     );
+    const oldClock = persisted.json().clock;
+    const realtime = await finalApp.inject({
+      method: "POST",
+      url: "/api/villages/clock/realtime",
+      payload: { worldId: oldClock.worldId, revision: oldClock.revision },
+    });
+    assert.equal(realtime.statusCode, 200, realtime.body);
+    assert.equal(realtime.json().village.instant, new Date(wall).toISOString());
+    assert.equal(realtime.json().clock.advanceMs, 0);
+    assert.equal(realtime.json().clock.revision, oldClock.revision + 1);
+    assert.equal(records.get("villages-village").data.simulatedThrough, new Date(wall + totalAdvance).toISOString());
+    const receiptResponse = await finalApp.inject({
+      method: "GET",
+      url: "/api/villages/clock?actionId=advance-5400000",
+    });
+    assert.equal(receiptResponse.json().advanceReceipt.milliseconds, 90 * 60_000);
     await stop();
     stop = undefined;
     await finalApp.close();
@@ -277,6 +284,7 @@ await runCase("village-clock-recovery", async () => {
             "gameplay writes remain available",
             "absolute deadlines unchanged",
             "backward dates do not refill opportunities",
+            "return to real time keeps completed progress and time receipts",
             "decade of downtime resumes normally",
           ],
           paidRequests: paid,

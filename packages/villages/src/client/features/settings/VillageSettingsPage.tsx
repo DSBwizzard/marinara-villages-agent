@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { SpriteVisualSettings } from "./SpriteVisualSettings.js";
 import { MapsPanel } from "./MapsPanel.js";
@@ -16,21 +17,17 @@ export function renderVillageSettingsPage(ports: VillageSettingsPagePorts) {
     lorebooks,
     lorebooksError,
     mobile,
-    personalizeHomes,
-    saveScenerySettings,
+    scenerySettings,
     spriteVisualSettings,
     saveSettings,
     sceneryStyle,
     sceneryStyleProfileId,
     setLoreTokenBudgetDraft,
     setLorebookDraft,
-    setPersonalizeHomes,
     setSceneryStyle,
     setSceneryStyleProfileId,
-    setVisualLoreDefault,
     settingsError,
     snapshot,
-    visualLoreDefault,
   } = ports;
   return (
     <div className={`${ELEMENT_TAG}-menu-body ${ELEMENT_TAG}-menu-content`} role="main">
@@ -42,30 +39,50 @@ export function renderVillageSettingsPage(ports: VillageSettingsPagePorts) {
               <input
                 autoComplete="off"
                 type="checkbox"
-                disabled={busy}
-                checked={snapshot.settings.automaticZonePictures !== false}
-                onChange={(event) => void saveScenerySettings(event.target.checked)}
+                disabled={busy && !scenerySettings.saving}
+                aria-describedby={`${ELEMENT_TAG}-dynamic-images-help`}
+                checked={
+                  scenerySettings.draft.automaticZonePictures ?? snapshot.settings.automaticZonePictures !== false
+                }
+                onChange={(event) => void scenerySettings.save({ automaticZonePictures: event.target.checked })}
               />
-              Automatic Zone pictures
+              Dynamic Images
             </label>
+            <small id={`${ELEMENT_TAG}-dynamic-images-help`} className={`${ELEMENT_TAG}-hint`}>
+              Refresh Zone pictures after lasting changes. Uses image generation.
+            </small>
             <SceneryStyleFields
+              disabled={busy && !scenerySettings.saving}
+              hint="Used for new map and Venue artwork. Existing pictures stay unchanged."
               value={sceneryStyle}
               profileId={sceneryStyleProfileId}
               onChange={setSceneryStyle}
               onProfileChange={setSceneryStyleProfileId}
+              onCommit={(next, debounce) =>
+                void scenerySettings.save(
+                  { sceneryArtStyle: next.value, sceneryStyleProfileId: next.profileId },
+                  debounce,
+                )
+              }
             />
-            <label>
-              <input
-                autoComplete="off"
-                type="checkbox"
-                checked={personalizeHomes}
-                onChange={(event) => setPersonalizeHomes(event.target.checked)}
-              />
-              Personalize new venue images by default
-            </label>
-            <button type="button" disabled={busy} onClick={() => void saveScenerySettings()}>
-              Save scenery settings
-            </button>
+            {scenerySettings.saving ? (
+              <p role="status" className={`${ELEMENT_TAG}-hint`}>
+                Saving…
+              </p>
+            ) : null}
+            {scenerySettings.error ? (
+              <p role="alert" className={`${ELEMENT_TAG}-error`}>
+                {scenerySettings.error}
+                <button
+                  type="button"
+                  className={`${ELEMENT_TAG}-button`}
+                  disabled={busy}
+                  onClick={() => void scenerySettings.retry()}
+                >
+                  Retry
+                </button>
+              </p>
+            ) : null}
           </section>
         </>
       ) : (
@@ -75,7 +92,6 @@ export function renderVillageSettingsPage(ports: VillageSettingsPagePorts) {
           </p>
           {snapshot ? (
             <section className={`${ELEMENT_TAG}-panel`}>
-              <h2 className={`${ELEMENT_TAG}-panel-title`}>World Configuration</h2>
               <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                 <MapsPanel
                   snapshot={snapshot}
@@ -104,16 +120,6 @@ export function renderVillageSettingsPage(ports: VillageSettingsPagePorts) {
                   max={snapshot.settings.loreTokenBudgetMax ?? 3200}
                   disabled={busy}
                 />
-                <label className={`${ELEMENT_TAG}-row`}>
-                  <input
-                    autoComplete="off"
-                    type="checkbox"
-                    disabled={busy}
-                    checked={visualLoreDefault}
-                    onChange={(event) => setVisualLoreDefault(event.target.checked)}
-                  />
-                  Use selected lorebooks when generating images
-                </label>
 
                 <div className={`${ELEMENT_TAG}-row`}>
                   <button
@@ -131,9 +137,7 @@ export function renderVillageSettingsPage(ports: VillageSettingsPagePorts) {
         </>
       )}
       {settingsError ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {settingsError}
-        </p>
+        <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
       ) : null}
     </div>
   );

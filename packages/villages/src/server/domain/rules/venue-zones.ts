@@ -1,65 +1,34 @@
+import { venueSleepers } from "./venue-model.js";
 import { ordinaryUseRestricted } from "./narrative-environment.js";
+import { restingAgendaBlock } from "./agenda-flexibility.js";
 import type {
+  VillageAgendaBlock,
   VillageState,
   VillageVenue,
-  VillageVenueClass,
   VillageVenueZone,
   VillageZoneKind,
 } from "../models/world.js";
 import { conflict } from "./errors.js";
 import { evaluateZoneAccess, mayInvite, zoneManagers } from "./venue-access.js";
-import { venueResidentIds } from "./venue-model.js";
 
-export const ZONE_KINDS: readonly VillageZoneKind[] = [
-  "exterior",
-  "public",
-  "shared-residence",
-  "private-residence",
-  "staff",
-  "restricted",
-];
-export function effectiveVenueClasses(venue: VillageVenue): VillageVenueClass[] {
-  return venue.classes ?? ["other"];
-}
+export const ZONE_KINDS: readonly VillageZoneKind[] = ["exterior", "public", "personal", "restricted"];
 export function venueZones(venue: VillageVenue): VillageVenueZone[] {
   return venue.zones ?? [];
 }
 export function resolveVenueZone(venue: VillageVenue, zoneId: string): VillageVenueZone | undefined {
   return venueZones(venue).find((zone) => zone.id === zoneId);
 }
-export function legacyZoneId(venue: VillageVenue, area: string, spaceClass?: VillageVenueClass, ownerId = ""): string {
+export function defaultVenueZoneId(venue: VillageVenue, area: string, ownerId = ""): string {
   if (area === "outside") return "exterior";
   if (area === "private") {
-    const choices = venueZones(venue).filter((zone) => zone.kind === "private-residence" && zone.ownerId === ownerId);
-    if (venue.access) {
-      const sleep = venue.destinations?.[ownerId]?.sleep;
-      return (
-        choices.find((zone) => zone.id === sleep)?.id ?? (choices.length === 1 ? choices[0].id : "private:" + ownerId)
-      );
-    }
-    return choices.find((zone) => zone.id === ownerId)?.id ?? choices[0]?.id ?? "private:" + ownerId;
+    const choices = venueZones(venue).filter((zone) => zone.kind === "personal" && zone.ownerId === ownerId);
+    const sleep = venue.destinations?.[ownerId]?.sleep;
+    return choices.find((zone) => zone.id === sleep)?.id ?? (choices.length === 1 ? choices[0].id : "");
   }
-  spaceClass ??=
-    area === "shared" ? "residence" : (venue.classes?.find((entry) => entry !== "residence") ?? venue.classes?.[0]);
-  return (
-    venueZones(venue).find(
-      (zone) =>
-        zone.kind !== "exterior" &&
-        ["public", "shared-residence"].includes(zone.kind) &&
-        zone.venueClass === spaceClass,
-    )?.id ??
-    spaceClass ??
-    "exterior"
-  );
+  return venueZones(venue).find((zone) => zone.kind !== "exterior" && !zone.ownerId)?.id ?? "exterior";
 }
 export function zoneArea(zone: VillageVenueZone): "outside" | "public" | "shared" | "private" {
-  return zone.kind === "exterior"
-    ? "outside"
-    : zone.kind === "shared-residence"
-      ? "shared"
-      : zone.kind === "private-residence"
-        ? "private"
-        : "public";
+  return zone.kind === "exterior" ? "outside" : zone.kind === "personal" ? "private" : "public";
 }
 export function canOccupyZone(
   venue: VillageVenue,
@@ -67,97 +36,42 @@ export function canOccupyZone(
   actorId: string,
   context?: import("./venue-access.js").AccessContext,
 ): boolean {
-  if (venue.access) return evaluateZoneAccess(venue, zone, actorId, context).allowed;
-  if (
-    context?.environment &&
-    ordinaryUseRestricted(context.environment, (context.at ?? new Date()).toISOString(), venue.id, zone.id) &&
-    !zoneControllerIds(venue, zone).includes(actorId) &&
-    !Object.values(context.relationships?.grants ?? {}).some(
-      (grant) =>
-        grant.active &&
-        !grant.revoked &&
-        grant.visitorId === actorId &&
-        grant.venueId === venue.id &&
-        grant.zoneId === zone.id,
-    )
-  )
-    return false;
-  if (zone.kind === "exterior" || zone.kind === "public") return true;
-  if (actorId === "player" && venue.occupancy.playerHome && zone.kind === "shared-residence") return true;
-  if (zone.kind === "private-residence")
-    return (
-      zone.ownerId === actorId &&
-      (actorId === "player" ? venue.occupancy.playerHome : venueResidentIds(venue).includes(actorId))
-    );
-  if (zone.kind === "restricted") return !!zone.controllerIds?.includes(actorId);
-  return zone.kind === "staff" ? !!venue.workerIds?.includes(actorId) : venueResidentIds(venue).includes(actorId);
+  return evaluateZoneAccess(venue, zone, actorId, context).allowed;
 }
 export function canInviteToZone(venue: VillageVenue, zone: VillageVenueZone, actorId: string): boolean {
-  if (zone.closed) return false;
-  if (venue.access) return mayInvite(venue, zone, actorId);
-  if (zone.kind === "private-residence") return zone.ownerId === actorId && venueResidentIds(venue).includes(actorId);
-  if (zone.kind === "staff") return !!venue.workerIds?.includes(actorId);
-  if (zone.kind === "restricted") return !!zone.controllerIds?.includes(actorId);
-  return zone.kind === "shared-residence" && venueResidentIds(venue).includes(actorId);
+  return !!venue.access && !zone.closed && mayInvite(venue, zone, actorId);
 }
 /** Withdrawal requires controller authority, not availability to admit a visitor. */
 export function canRevokeZonePermission(venue: VillageVenue, zone: VillageVenueZone, actorId: string): boolean {
-  return venue.access ? mayInvite(venue, zone, actorId) : canInviteToZone(venue, { ...zone, closed: false }, actorId);
+  return !!venue.access && mayInvite(venue, zone, actorId);
 }
-export function zoneClosed(
-  state: Pick<VillageState, "projects">,
-  venue: VillageVenue,
-  zone: VillageVenueZone,
-): boolean {
-  if (zone.kind === "exterior") return false;
-  if (zone.preparation && zone.preparation.status !== "ready") return true;
-  if (venue.constructionStatus === "worksite") return true;
-  return (state.projects ?? []).some((project) => {
-    if (
-      (project.kind !== "renovation" && !(project.kind === "establishment" && project.establishment?.physical)) ||
-      project.venueId !== venue.id ||
-      !["working", "paused"].includes(project.lifecycle?.phase ?? "")
-    )
-      return false;
-    return project.lifecycle?.changedZoneIds.includes(zone.id) ?? false;
-  });
+export function zoneClosed(zone: VillageVenueZone): boolean {
+  return zone.kind !== "exterior" && !!zone.preparation && zone.preparation.status !== "ready";
 }
 export function chooseAgendaZone(
   venue: VillageVenue,
   actorId: string,
-  activity = "",
+  block: Pick<VillageAgendaBlock, "purpose" | "activity"> | null = null,
   requestedId = "",
-  state?: Pick<VillageState, "projects" | "relationshipContext" | "narrative">,
+  state?: Pick<VillageState, "narrative">,
   accessContext?: import("./venue-access.js").AccessContext,
 ): VillageVenueZone {
   const eligible = venueZones(venue).filter(
     (zone) =>
       (!ordinaryUseRestricted(state?.narrative, (accessContext?.at ?? new Date()).toISOString(), venue.id, zone.id) ||
-        /repair|inspect|restore|clear|correct/iu.test(activity)) &&
-      (venue.access
-        ? evaluateZoneAccess(venue, zone, actorId, {
-            ...accessContext,
-            unavailable: !!state && zoneClosed(state, venue, zone),
-            relationships: state?.relationshipContext,
-          }).allowed
-        : canOccupyZone(venue, zone, actorId) ||
-          Object.values(state?.relationshipContext?.grants ?? {}).some(
-            (grant) =>
-              grant.visitorId === actorId &&
-              grant.venueId === venue.id &&
-              grant.zoneId === zone.id &&
-              grant.active &&
-              !grant.revoked &&
-              canInviteToZone(venue, zone, grant.controllerId),
-          )) &&
-      (!state || !zoneClosed(state, venue, zone)),
+        block?.purpose === "repair") &&
+      evaluateZoneAccess(venue, zone, actorId, {
+        ...accessContext,
+        environment: accessContext?.environment ?? state?.narrative,
+        unavailable: !!state && zoneClosed(zone),
+      }).allowed,
   );
   const requested = eligible.find((zone) => zone.id === requestedId);
   if (requested) return requested;
   const destinations = venue.destinations?.[actorId];
-  const assigned = /sleep|bed|dress|wash/i.test(activity)
+  const assigned = restingAgendaBlock(block)
     ? destinations?.sleep
-    : /work|repair|build|shift|help/i.test(activity)
+    : block?.purpose === "work" || block?.purpose === "repair"
       ? destinations?.work
       : destinations?.home;
   const designated = eligible.find((zone) => zone.id === assigned);
@@ -166,17 +80,8 @@ export function chooseAgendaZone(
     return (
       eligible.find((zone) => zone.kind === "exterior") ?? venueZones(venue).find((zone) => zone.kind === "exterior")!
     );
-  const preferred = /sleep|bed|dress|wash|private|personal|journal/i.test(activity)
-    ? "private-residence"
-    : /breakfast|supper|meal|eat|home|house|tidy/i.test(activity)
-      ? "shared-residence"
-      : /work|repair|build|shift|help/i.test(activity)
-        ? "staff"
-        : "public";
   return (
-    eligible.find((zone) => zone.kind === preferred) ??
-    (preferred === "private-residence" ? eligible.find((zone) => zone.kind === "shared-residence") : undefined) ??
-    eligible.find((zone) => zone.kind === "public") ??
+    eligible.find((zone) => zone.kind !== "exterior" && (!zone.ownerId || zone.ownerId === actorId)) ??
     eligible.find((zone) => zone.kind === "exterior") ??
     venueZones(venue).find((zone) => zone.kind === "exterior")!
   );
@@ -188,7 +93,6 @@ export function venueInZone(venue: VillageVenue, zoneId: string): VillageVenue {
     ...venue,
     description: zone.description,
     presentation: { ...venue.presentation, image: zone.image },
-    state: zone.state,
   };
 }
 /** Zones own physical truth; adapters below are derived views. */
@@ -197,10 +101,10 @@ export function synchronizeVenueZones(venue: VillageVenue, previous?: VillageVen
     for (const zone of venue.zones ?? [])
       if (zone.access) {
         const old = previous.zones?.find((row) => row.id === zone.id);
-        if (old?.ownerId && !zone.ownerId) {
-          zone.access.managerIds = null;
-          zone.access.memberIds = [];
-          zone.access.inviterIds = [];
+        if (old?.ownerId && !zone.ownerId && !venueSleepers(venue, zone.id).length) {
+          zone.access.managerIds = zone.access.managerIds?.filter((id) => id !== old.ownerId) ?? null;
+          zone.access.memberIds = zone.access.memberIds.filter((id) => id !== old.ownerId);
+          zone.access.inviterIds = zone.access.inviterIds.filter((id) => id !== old.ownerId);
         }
         if (zone.ownerId && old?.ownerId !== zone.ownerId) {
           zone.access.managerIds = [zone.ownerId];
@@ -218,50 +122,24 @@ export function synchronizeVenueZones(venue: VillageVenue, previous?: VillageVen
   }
   const zones = venue.zones ?? [];
   venue.zones = zones;
-  venue.classes = effectiveVenueClasses(venue);
   const exterior = zones.find((zone) => zone.kind === "exterior");
   if (exterior) {
-    venue.exteriorState = exterior.state;
     venue.presentation.image = exterior.image;
     venue.description = exterior.description;
   }
-  venue.spaces = zones.filter((zone) => ["public", "shared-residence"].includes(zone.kind));
+  venue.spaces = zones.filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal");
   venue.privateSpaces = zones
-    .filter((zone) => zone.kind === "private-residence")
+    .filter((zone) => zone.kind === "personal")
     .map((zone) => ({ ...zone, ownerId: zone.ownerId! }));
-  const primary = venue.spaces.find((zone) => zone.venueClass !== "residence") ?? venue.spaces[0];
-  venue.state = primary?.state ?? exterior?.state ?? { revision: 0, updatedAt: "", recent: null };
-  venue.playerSeenShared = zones.some((zone) => zone.kind === "shared-residence" && zone.seen);
-  venue.playerSeenPublic = zones.some((zone) => zone.kind === "public" && zone.seen);
+  venue.playerSeenShared = zones.some((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && zone.seen);
+  venue.playerSeenPublic = zones.some(
+    (zone) => zone.kind !== "exterior" && zone.kind !== "personal" && zone.access?.mode === "public" && zone.seen,
+  );
   venue.playerSeenPrivateIds = zones
-    .filter((zone) => zone.kind === "private-residence" && zone.seen)
+    .filter((zone) => zone.kind === "personal" && zone.seen)
     .map((zone) => zone.ownerId!);
 }
 
 export function zoneControllerIds(venue: VillageVenue, zone: VillageVenueZone | undefined): string[] {
-  if (!zone) return [];
-  if (venue.access) return zoneManagers(venue, zone);
-  if (zone.kind === "staff") return [...(venue.workerIds ?? [])];
-  if (zone.kind === "restricted") return [...(zone.controllerIds ?? [])];
-  if (zone.kind === "private-residence") return zone.ownerId ? [zone.ownerId] : [];
-  return zone.kind === "shared-residence"
-    ? [...venueResidentIds(venue), ...(venue.occupancy.playerHome ? ["player"] : [])]
-    : [];
-}
-export function privateTarget(
-  venue: VillageVenue,
-  zoneId?: string,
-  privateSpaceId?: string,
-  privateOwnerId = "",
-): string | undefined {
-  const exact = zoneId || privateSpaceId;
-  if (exact && privateOwnerId && resolveVenueZone(venue, exact)?.ownerId !== privateOwnerId)
-    throw conflict("Conflicting personal Zone owner.");
-  const ownerTarget =
-    privateOwnerId && !exact ? legacyZoneId(venue, "private", "residence", privateOwnerId) : undefined;
-  const targets = [zoneId, privateSpaceId, ownerTarget].filter(Boolean);
-  if (new Set(targets).size > 1) throw conflict("Conflicting private space targets.");
-  const target = targets[0];
-  if (target && !resolveVenueZone(venue, target)) throw conflict("That space is no longer here.");
-  return target;
+  return venue.access && zone ? zoneManagers(venue, zone) : [];
 }

@@ -1,19 +1,28 @@
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import assert from "node:assert/strict";
 import {
   coerceVillageState,
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { residentPlanningOpportunity } from "../packages/villages/src/server/domain/rules/resident-planning.js";
-import { defaultRelationshipState } from "../packages/villages/src/server/domain/rules/relationship-rules.js";
 import { deriveVillageMoment } from "../packages/villages/src/server/domain/rules/village-clock.js";
 import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
 import { returnCatchupOpportunities } from "../packages/villages/src/server/domain/rules/return-catchup-opportunities.js";
 import {
   captureReturnContext,
-  departureMemoriesAvailable,
+  departureContinuityAvailable,
 } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { createReturnCatchup } from "../packages/villages/src/server/features/background/return-catchup-service.js";
+import { backgroundSlotId } from "../packages/villages/src/server/domain/rules/background-revision.js";
+import {
+  returnCatchupSubject,
+  sameReturnVenue,
+} from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
+import {
+  reconcileSocialPlans,
+  settleElapsedMeetups,
+} from "../packages/villages/src/server/domain/rules/social-rules.js";
 import {
   discoverReturnBatch,
   recordReturnVisibility,
@@ -21,41 +30,30 @@ import {
 
 const state = defaultVillageState();
 state.seed = "social-opportunity";
-state.venues = [{ id: "commons", classes: ["workplace"], occupancy: {} }] as any;
+state.venues = [{ id: "commons", occupancy: {} }] as any;
 state.villagers = ["ada", "ben"].map((characterId) => ({
+  letterFontId: "caveat",
   characterId,
   cardSnapshot: { name: characterId },
   wishes: [],
-  agenda: { day: [] },
+  agenda: agendaFixture({ day: [] }),
 })) as any;
 const now = new Date("2026-10-26T17:00:00.000Z");
 const moment = deriveVillageMoment({ foundedAt: now.toISOString(), seed: state.seed, now });
-const opportunity = () => residentPlanningOpportunity(state, moment, now.toISOString())!;
-assert.equal(
-  opportunity().kind,
-  "routine",
-  "An available resident is a social opportunity without a physical encounter",
-);
-assert.deepEqual(opportunity().actorIds, ["ada"]);
+const opportunity = () => residentPlanningOpportunity(state, moment, now.toISOString());
+assert.equal(opportunity(), null, "Availability alone does not admit a paid social review");
 state.eventAttempts = {
   highWaterDate: "2026-10-26",
   lastAttemptAt: now.toISOString(),
   attempts: [{ id: "first", date: "2026-10-26", at: now.toISOString() }],
 };
-assert.deepEqual(
-  opportunity().actorIds,
-  ["ben"],
-  "Fallback contact consideration rotates rather than always choosing the first resident",
-);
-assert.equal(opportunity().kind, "routine", "Different residents are never asserted to share a Zone");
-assert.equal(opportunity().venueId, "", "No current location is invented for an available correspondent");
+assert.equal(opportunity(), null, "An elapsed review interval does not create a social opportunity");
 state.villagers = [];
-state.venues = [{ id: "commons", classes: ["workplace"], occupancy: {} }] as any;
+state.venues = [{ id: "commons", occupancy: {} }] as any;
 assert.equal(opportunity(), null, "Weather alone does not admit paid resident activity");
 const capture = defaultVillageState();
 capture.seed = "captured";
-capture.relationshipContext = defaultRelationshipState(capture.seed);
-capture.foundedAt = now.toISOString();
+capture.setupAt = capture.foundedAt = now.toISOString();
 capture.timeZone = "UTC";
 const venue = venueDraft(
   { id: "commons", name: "Commons", form: "Hall", description: "A hall.", category: "public" },
@@ -63,14 +61,17 @@ const venue = venueDraft(
 );
 capture.venues = [venue];
 capture.villagers = ["ada", "ben"].map((characterId) => {
-  const agenda = unwrittenVillageAgenda([venue], characterId, now);
+  const agenda = unwrittenVillageAgenda(now);
+  agenda.personalizationPending = false;
   const block = { startMinute: 0, endMinute: 1440, venueId: venue.id, activity: "Visiting" };
   agenda.week.Monday = [block];
   agenda.activeDay!.blocks = [block];
   return {
+    letterFontId: "caveat",
     characterId,
+    incarnation: characterId + "-one",
     addedAt: now.toISOString(),
-    cardSnapshot: { name: characterId, capturedAt: now.toISOString() },
+    cardSnapshot: { id: characterId, name: characterId, capturedAt: now.toISOString() },
     agenda,
     wishes: [],
   } as any;
@@ -85,7 +86,7 @@ assert.throws(
   () =>
     coerceVillageState({
       ...defaultVillageState(),
-      returnCatchup: { capture: { ...savedCapture, memoryRevision: -1 } },
+      returnCatchup: { capture: { ...savedCapture, continuityRevision: -1 } },
     }),
   /departure capture/,
 );
@@ -107,15 +108,15 @@ assert.throws(
 );
 capture.venues[0]!.name = "Renamed later";
 assert.equal(savedCapture.world.venues[0]!.name, "Commons", "Later changes cannot rewrite the departure capture.");
-assert.equal(savedCapture.memoryRevision, capture.memories.revision);
-assert.equal(Object.hasOwn(savedCapture.world, "memories"), false, "The capture does not duplicate the Memory ledger.");
-assert.equal(departureMemoriesAvailable(savedCapture, capture), true);
-const changedMemory = structuredClone(capture);
-changedMemory.memories.revision++;
+assert.equal(savedCapture.continuityRevision, capture.continuity.revision);
+assert.equal(Object.hasOwn(savedCapture.world, "continuity"), false, "The capture does not duplicate continuity.");
+assert.equal(departureContinuityAvailable(savedCapture, capture), true);
+const changedEpisode = structuredClone(capture);
+changedEpisode.episodes.revision++;
 assert.equal(
-  departureMemoriesAvailable(savedCapture, changedMemory),
+  departureContinuityAvailable(savedCapture, changedEpisode),
   false,
-  "Later Memory changes cannot be used as departure knowledge.",
+  "Later Episodes cannot be used as departure knowledge.",
 );
 const frozen = { ...defaultVillageState(), ...savedCapture.world };
 const planned = returnCatchupOpportunities(frozen, now, afterTwoHours, 3);
@@ -126,15 +127,6 @@ assert.ok(Date.parse(planned.opportunities[0]!.startsAt) > now.getTime());
 assert.deepEqual(returnCatchupOpportunities(capture, now, afterTwoHours, 0).opportunities, []);
 assert.deepEqual(returnCatchupOpportunities(capture, now, new Date(now.getTime() + 59 * 60_000), 3).opportunities, []);
 const tracking = { ...defaultVillageState(), ...structuredClone(savedCapture.world), setupAt: now.toISOString() };
-const unavailable = { ...tracking, relationshipContext: undefined };
-recordReturnVisibility(unavailable, now);
-discoverReturnBatch(unavailable, afterTwoHours, "unknown-context");
-assert.equal(unavailable.returnCatchup?.batch?.status, "completed");
-assert.equal(
-  unavailable.returnCatchup?.batch?.opportunities?.length,
-  0,
-  "Unavailable relationship context cannot authorize resident work even when both live and capture are unavailable",
-);
 discoverReturnBatch(tracking, afterTwoHours, "batch-before-first-visibility");
 assert.equal(tracking.returnCatchup, undefined, "Existing saves do not invent a pre-feature absence.");
 recordReturnVisibility(tracking, now);
@@ -162,10 +154,11 @@ for (const [pace, expected] of [
   recordReturnVisibility(world, now);
   discoverReturnBatch(world, new Date(now.getTime() + 7 * 86_400_000), "bounded-" + pace);
   assert.equal(world.returnCatchup!.batch!.opportunityLimit, expected);
-  assert.equal(
-    world.returnCatchup!.batch!.opportunities!.length,
-    expected,
-    "Busy's twelve reviews do not enlarge catch-up.",
+  const opportunities = world.returnCatchup!.batch!.opportunities!;
+  assert(opportunities.length > 0 && opportunities.length <= expected);
+  assert(
+    opportunities.every((row) => row.kind === "encounter"),
+    "Unused allowance cannot create speculative work.",
   );
 }
 for (const patch of [{ opportunityLimit: 7 }, { budgetDate: 12 }, { budgetDate: undefined }]) {
@@ -173,10 +166,10 @@ for (const patch of [{ opportunityLimit: 7 }, { budgetDate: 12 }, { budgetDate: 
   Object.assign(malformed.returnCatchup!.batch!, patch);
   assert.throws(() => coerceVillageState(malformed), /catch-up allowance/);
 }
-const legacyBatch = structuredClone(tracking);
-delete legacyBatch.returnCatchup!.batch!.budgetDate;
-delete legacyBatch.returnCatchup!.batch!.opportunityLimit;
-assert.deepEqual(coerceVillageState(legacyBatch).returnCatchup, legacyBatch.returnCatchup);
+const undatedBatch = structuredClone(tracking);
+delete (undatedBatch.returnCatchup!.batch! as any).budgetDate;
+delete (undatedBatch.returnCatchup!.batch! as any).opportunityLimit;
+assert.throws(() => coerceVillageState(undatedBatch), /catch-up allowance/);
 const malformedBatch = structuredClone(tracking);
 malformedBatch.returnCatchup!.batch!.opportunities![0]!.actorIds.push("player");
 assert.throws(() => coerceVillageState(malformedBatch), /catch-up opportunities/);
@@ -214,16 +207,7 @@ assert.equal(empty.returnCatchup?.batch?.status, "completed", "No grounded oppor
 discoverReturnBatch(empty, afterTwoHours, "duplicate-empty-return");
 assert.equal(empty.returnCatchup?.batch?.id, "empty-return", "Repeated discovery cannot duplicate an absence.");
 assert.equal(empty.returnCatchup?.history, undefined);
-const off = {
-  ...defaultVillageState(),
-  ...structuredClone(savedCapture.world),
-  setupAt: now.toISOString(),
-  backgroundPace: "off" as const,
-};
-recordReturnVisibility(off, now);
-discoverReturnBatch(off, afterTwoHours, "off-return");
-assert.equal(off.returnCatchup?.batch?.status, "completed", "Disabled activity creates no queued model work.");
-const boundedHistory = structuredClone(off);
+const boundedHistory = structuredClone(empty);
 for (let index = 1; index <= 23; index++) {
   const departure = new Date(now.getTime() + index * 2 * 3_600_000);
   recordReturnVisibility(boundedHistory, departure);
@@ -248,15 +232,49 @@ const changedKnowledge = {
   setupAt: now.toISOString(),
 };
 recordReturnVisibility(changedKnowledge, now);
-changedKnowledge.memories.revision++;
+changedKnowledge.continuity = { ...changedKnowledge.continuity, revision: changedKnowledge.continuity.revision + 1 };
 discoverReturnBatch(changedKnowledge, afterTwoHours, "changed-memory-return");
-assert.equal(changedKnowledge.returnCatchup?.batch?.status, "completed");
-assert.match(changedKnowledge.returnCatchup?.batch?.reason ?? "", /memories changed/i);
+assert.equal(
+  changedKnowledge.returnCatchup?.batch?.status,
+  "queued",
+  "Unrelated history must not dismiss a resident review.",
+);
+const affectedVenue = structuredClone(changedKnowledge);
+affectedVenue.venues[0]!.form = "An enlarged hall";
+assert.equal(sameReturnVenue(frozen, affectedVenue, planned.opportunities[0]!, now), false);
+changedKnowledge.venues[0]!.access!.revision++;
+assert.equal(sameReturnVenue(frozen, changedKnowledge, planned.opportunities[0]!, now), true);
+const elapsed = structuredClone(tracking);
+elapsed.residentPlans.selectedDate = "2026-10-26";
+elapsed.residentPlans.plans.push({
+  id: "elapsed-meetup",
+  dateKey: "2026-10-26",
+  startMinute: 1040,
+  endMinute: 1080,
+  kind: "meeting",
+  venueId: venue.id,
+  zoneId: planned.opportunities[0]!.zoneId!,
+  status: "planned",
+  followThrough: true,
+  actors: elapsed.villagers.map(({ characterId: id, incarnation }) => ({ id, incarnation })),
+  revisions: Object.fromEntries(elapsed.villagers.map(({ characterId }) => [characterId, "0".repeat(64)])),
+});
+reconcileSocialPlans(elapsed, afterTwoHours);
+assert.equal(elapsed.residentPlans.plans[0]!.status, "planned", "Clock maintenance retains a meet-up for settlement.");
+settleElapsedMeetups(elapsed, savedCapture, afterTwoHours, null);
+assert.equal(
+  elapsed.residentPlans.plans[0]!.status,
+  "missed",
+  "Without attendance evidence the return settles an elapsed appointment without a claim.",
+);
 let working = structuredClone(tracking);
 const dispatched: string[] = [];
+let beforeMutation: (() => void) | undefined;
 const coordinator = createReturnCatchup({
   readSnapshot: async () => structuredClone(working),
   mutate: async (change: any) => {
+    beforeMutation?.();
+    beforeMutation = undefined;
     change(working);
     return structuredClone(working);
   },
@@ -265,14 +283,21 @@ const coordinator = createReturnCatchup({
   },
   job: async () => null,
   retryJob: async () => {},
-  cancel: async () => {
-    working.returnCatchup!.batch!.status = "cancelled";
-    delete working.returnCatchup!.capture;
-  },
-  settle: async () => "settled",
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
+working.foundingPreparation = {
+  status: "ready",
+  completedIds: working.villagers.map((p) => p.characterId),
+  currentId: "",
+  error: "",
+};
+for (const p of working.villagers) working.startingHistory.reviewed[p.characterId] = p.incarnation;
+const pendingResident = { ...working.villagers[0]!, characterId: "newcomer", incarnation: "new incarnation" };
+working.villagers.push(pendingResident);
+working.visitors = [{ ...pendingResident, characterId: "guest", incarnation: "new guest", visitsEnabled: true }];
+working.startingHistory.reviewed.guest = "";
+assert(!captureReturnContext(working, afterTwoHours).world.villagers.some((p) => p.characterId === "newcomer"));
 await coordinator.advance();
 assert.deepEqual(dispatched, [tracking.returnCatchup!.batch!.opportunities![0]!.id]);
 assert.equal(working.returnCatchup!.batch!.records![0]!.status, "queued");
@@ -285,16 +310,73 @@ assert.equal(
   "A completed visible return establishes a new boundary.",
 );
 working = structuredClone(tracking);
+const secondDeparture = new Date(afterTwoHours.getTime() + 10 * 60_000);
+const secondReturn = new Date(secondDeparture.getTime() + 60 * 60_000);
+let viewing = false;
+const repeatedReturn = createReturnCatchup({
+  readSnapshot: async () => structuredClone(working),
+  mutate: async (change: (state: typeof working) => void) => {
+    change(working);
+    return working;
+  },
+  queue: async () => {},
+  job: async () => null,
+  retryJob: async () => {},
+  hasPresence: () => viewing,
+  now: () => secondReturn,
+} as any);
+await repeatedReturn.recordVisible(secondDeparture, false);
+viewing = true;
+await repeatedReturn.prepare(secondReturn, "second-return");
+assert.equal(working.returnCatchup!.batch!.id, "grounded-return");
+assert.equal(coerceVillageState(working).returnCatchup!.deferredReturnAt, secondReturn.toISOString());
+working.returnCatchup!.batch!.records!.forEach((record) => {
+  record.status = "settled";
+});
+await repeatedReturn.advance();
+assert.equal(working.returnCatchup!.history!.at(-1)!.id, "grounded-return");
+assert.equal(working.returnCatchup!.batch!.from, secondDeparture.toISOString());
+assert.equal(working.returnCatchup!.batch!.until, secondReturn.toISOString());
+
+working = structuredClone(tracking);
+const racedBatch = working.returnCatchup!.batch!;
+racedBatch.status = "running";
+for (const record of racedBatch.records!) record.status = "settled";
+beforeMutation = () => {
+  const at = racedBatch.until!;
+  racedBatch.opportunities!.push({
+    id: "relationship-concurrent",
+    kind: "relationship",
+    startsAt: at,
+    endsAt: at,
+    actorIds: [working.villagers[0].characterId],
+    venueId: "",
+    facts: [],
+  });
+  racedBatch.records!.push({ opportunityId: "relationship-concurrent", status: "pending" });
+};
+await coordinator.advance();
+assert.equal(racedBatch.status, "running", "A stale completion cannot close over a newly queued blurb.");
+assert.equal(racedBatch.records!.at(-1)!.status, "pending");
+working = structuredClone(tracking);
 working.returnCatchup!.batch!.opportunities = [];
 working.returnCatchup!.batch!.records = [];
-working.relationshipContext = { ...working.relationshipContext, seed: "changed-relationship-authority" } as any;
+working.continuity.revision++;
 await coordinator.advance();
-assert.equal(working.returnCatchup!.batch!.status, "failed", "An empty selection cannot hide a relationship race.");
-assert.match(working.returnCatchup!.batch!.reason!, /relationships changed/i);
+assert.equal(working.returnCatchup!.batch!.status, "failed", "An empty selection cannot hide a continuity race.");
+assert.match(working.returnCatchup!.batch!.reason!, /continuity changed/i);
 working = structuredClone(tracking);
 working.returnCatchup!.batch!.status = "failed";
 working.returnCatchup!.batch!.records![0]!.status = "queued";
 let releaseRetry: (() => void) | undefined;
+let decidingRetry = true;
+let settledScene = false;
+const retryInstance = "12345678-1234-4abc-8def-123456789abc";
+const retryOpportunity = working.returnCatchup!.batch!.opportunities![0]!;
+const retrySlot = backgroundSlotId({
+  kind: "resident-planning",
+  subjectId: returnCatchupSubject("grounded-return", retryOpportunity.id),
+});
 const retryCoordinator = createReturnCatchup({
   readSnapshot: async () => structuredClone(working),
   mutate: async (change: any) => {
@@ -302,17 +384,50 @@ const retryCoordinator = createReturnCatchup({
     return structuredClone(working);
   },
   queue: async () => {},
-  job: async () => ({ id: "job", status: "failed", attempt: 1, error: "failed" }),
-  retryJob: async () =>
-    new Promise<void>((resolve) => {
+  job: async () => ({
+    id: "1".repeat(64),
+    kind: "resident-planning",
+    instanceId: retryInstance,
+    status: "failed",
+    attempt: 1,
+    failure: { cause: "output_limit" },
+    failedStep: 0,
+    steps: [{ status: "completed", timing: { outcome: "complete" }, responseRef: "saved" }],
+    usageComplete: true,
+  }),
+  decidingAutomaticRetry: () => decidingRetry,
+  settleScene: async () => settledScene,
+  retryJob: async (...args: unknown[]) => {
+    const [slot, attempt, action, instance, historyReview, savedReply] = args;
+    assert.deepEqual([slot, attempt, action, instance], [retrySlot, 1, "retry-action", retryInstance]);
+    assert.equal(historyReview, undefined);
+    assert.equal(savedReply, undefined);
+    return new Promise<void>((resolve) => {
       releaseRetry = resolve;
-    }),
-  cancel: async () => {},
-  settle: async () => "settled",
+    });
+  },
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
-const retrying = retryCoordinator.retry("grounded-return", "retry-action");
+working.returnCatchup!.batch!.status = "running";
+await retryCoordinator.advance();
+assert.equal(retryCoordinator.settlingScene(), true, "The Scene wait remains visible after the status check.");
+settledScene = true;
+await retryCoordinator.advance();
+assert.equal(retryCoordinator.settlingScene(), false);
+assert.equal(
+  working.returnCatchup!.batch!.status,
+  "running",
+  "A poll cannot interrupt the worker’s automatic retry decision.",
+);
+decidingRetry = false;
+await retryCoordinator.advance();
+assert.equal(working.returnCatchup!.batch!.status, "failed", "A settled failure needs a deliberate retry.");
+await assert.rejects(
+  retryCoordinator.retry("grounded-return", "stale-preparation", { opportunityId: retryOpportunity.id }),
+  /preparation changed/,
+);
+const retrying = retryCoordinator.retry("grounded-return", "retry-action", { instanceId: retryInstance, attempt: 1 });
 for (let count = 0; count < 20 && !releaseRetry; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(releaseRetry);
 await retryCoordinator.advance();
@@ -333,21 +448,41 @@ const raceCoordinator = createReturnCatchup({
     }),
   job: async () => null,
   retryJob: async () => {},
-  cancel: async () => {
-    working.returnCatchup!.batch!.status = "cancelled";
-    delete working.returnCatchup!.capture;
-  },
-  settle: async () => "settled",
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
 const pendingAdvance = raceCoordinator.advance();
 for (let count = 0; count < 20 && !rejectQueue; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(rejectQueue);
-await raceCoordinator.continueToVillage("grounded-return");
+working.returnCatchup!.batch!.status = "completed";
 rejectQueue(new Error("queue interrupted"));
 await pendingAdvance;
-assert.equal(working.returnCatchup!.batch!.status, "cancelled", "A late queue error cannot reopen a cancelled batch.");
+assert.equal(working.returnCatchup!.batch!.status, "completed", "A late queue error cannot reopen a settled batch.");
+{
+  const village = structuredClone(tracking);
+  village.clock = { revision: 3, trustedAt: afterTwoHours.toISOString(), replayUntilDate: "" };
+  const original = structuredClone(village.returnCatchup);
+  const returnDuringReset = createReturnCatchup({
+    readSnapshot: async () => structuredClone(village),
+    mutate: async (change: (state: typeof village) => void) => {
+      change(village);
+      return structuredClone(village);
+    },
+    queue: async () => {
+      throw Error("A stale clock cannot start work.");
+    },
+    job: async () => null,
+    retryJob: async () => {},
+    hasPresence: () => true,
+    now: () => afterTwoHours,
+    async withReturnAdmission(commit) {
+      village.clock!.revision++;
+      return commit();
+    },
+  });
+  await assert.rejects(returnDuringReset.prepare(afterTwoHours, "old-clock-return", 3), /Village time changed/);
+  assert.deepEqual(village.returnCatchup, original, "A return measured before a clock change cannot commit.");
+}
 const inaccessible = structuredClone(capture);
 for (const resident of inaccessible.villagers) resident.agenda!.activeDay!.blocks[0]!.zoneId = "missing-zone";
 assert.ok(
@@ -359,6 +494,7 @@ assert.ok(
 assert.match(returnCatchupOpportunities(inaccessible, now, afterTwoHours, 3).reason, /Zones could not be verified/);
 const sleeping = structuredClone(capture);
 for (const resident of sleeping.villagers) resident.agenda!.activeDay!.blocks[0]!.activity = "Sleeping";
+assert.equal(residentPlanningOpportunity(sleeping, moment, now.toISOString()), null);
 assert.deepEqual(returnCatchupOpportunities(sleeping, now, afterTwoHours, 3).opportunities, []);
 assert.match(returnCatchupOpportunities(sleeping, now, afterTwoHours, 3).reason, /Sleeping intervals/);
 const longAbsence = structuredClone(capture);
@@ -402,12 +538,13 @@ for (const resident of noInfluence.villagers) {
   };
   resident.agenda!.routineProfile = {
     version: 1,
+    semanticVersion: 2,
     activities: [
       { activity: "Visiting", venueId: venue.id, duration: 60, parts: [1], flexible: true, essential: false },
     ],
     days: Array.from({ length: 7 }, () => [0, 0, 0, 0, 0, 0, 0, 0]),
     rhythm: [],
-    seedWeek: Object.fromEntries(
+    baseWeek: Object.fromEntries(
       ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => [
         day,
         day === "Monday"

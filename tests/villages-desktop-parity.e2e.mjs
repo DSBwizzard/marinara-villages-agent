@@ -1,3 +1,4 @@
+import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
@@ -39,7 +40,6 @@ const place = (id, x, y) =>
     residentIds: [null].filter((id) => typeof id === "string" && !!id),
     id,
     name: id === "mill" ? "The Mill" : id === "harbour" ? "The Harbour" : "The Market",
-    classes: id === "mill" ? ["workplace", "community"] : ["other"],
     category: "destination",
     description: "A village place.",
     capabilities: [],
@@ -50,7 +50,6 @@ const place = (id, x, y) =>
       y,
     },
     occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-    state: { revision: 0, recent: null, updatedAt: now },
   });
 const snapshot = {
   worldScope: "a".repeat(64),
@@ -78,9 +77,6 @@ const snapshot = {
   residences: [],
   villagers: residents,
   settings: {
-    promptKnowledge: "",
-    defaultPromptKnowledge: "",
-    promptBoxMaxLength: 1000,
     backgroundPace: "normal",
     venues: [place("mill", 0.04, 0.08), place("harbour", 0.96, 0.92), place("market", 0.5, 0.5)],
     homeBuildingNames: {},
@@ -114,7 +110,6 @@ const snapshot = {
     townMapExpectedHeight: 1000,
     townMapView: { fit: "cover", focusX: 50, focusY: 50, zoom: 1 },
     backgroundPaces: [],
-    macros: [],
   },
 };
 
@@ -144,9 +139,8 @@ await withBrowser(browser, async () => {
                   {
                     ...place("home", 0.76, 0.23),
                     name: "Mara's home",
-                    classes: ["residence"],
                     residentIds: ["mara"],
-                    residenceCapacity: 1,
+
                     occupancy: { playerHome: false, residentCharacterId: "mara", homeKind: null },
                   },
                 ],
@@ -157,7 +151,7 @@ await withBrowser(browser, async () => {
     page.on("pageerror", (error) => errors.push(error.message));
     let lastTurn = null;
     let lastEntry = null;
-    let lastLeave = null;
+    let lastClose = null;
     let session = {
       version: 2,
       id: "visit-1",
@@ -168,6 +162,7 @@ await withBrowser(browser, async () => {
       endedAt: "",
       status: "active",
       activeIds: residents.map((resident) => resident.characterId),
+      planningResidentIds: ["mara"],
       participants: residents.map(({ characterId, name }) => ({ characterId, name, doing: "spending time here" })),
       lines: [
         {
@@ -183,23 +178,27 @@ await withBrowser(browser, async () => {
     };
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
-      if (path.endsWith("/locations/venue/home/player-move")) {
-        await fulfill(route, {
-          status: 409,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "This home has no room for another resident." }),
-        });
-        return;
-      }
       let value = fixtureSnapshot;
+      if (path.endsWith("/planning"))
+        return fulfill(route, {
+          json: {
+            today: "2026-12-08",
+            residents: [{ id: "mara", name: "Mara" }],
+            places: [{ id: "mill", name: "Mill", zones: [{ id: "common", name: "Common" }] }],
+          },
+        });
+      if (path.endsWith("/places"))
+        return fulfill(route, {
+          json: placesPage(fixtureSnapshot, new URL(route.request().url()).searchParams.get("query") ?? ""),
+        });
       if (path.endsWith("/debug/runtime")) value = { showUsageMeter: false };
-      else if (path.endsWith("/sprites/manager"))
+      else if (path.endsWith("/sprites/setup/settled"))
         value = {
-          version: 1,
-          artwork: [],
-          expressions: [],
-          assignments: [],
-          framing: { mode: "full", cropPercent: 58 },
+          revision: 0,
+          token: "appearance",
+          folders: [],
+          files: [],
+          manager: { version: 1, artwork: [], expressions: [], assignments: [], framing: { mode: "full" } },
         };
       else if (path.endsWith("/rooms/active")) value = { session: null, debugDiscardEnabled: false };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
@@ -210,8 +209,6 @@ await withBrowser(browser, async () => {
       else if (path.endsWith("/story")) value = { entries: [], total: 0 };
       else if (path.endsWith("/narration"))
         value = {
-          writingGuidance: "",
-          writingGuidanceMaxLength: 4000,
           tense: "present",
           person: "third",
           rating: "sfw",
@@ -231,21 +228,24 @@ await withBrowser(browser, async () => {
           ...session,
           placeId: visited.id,
           placeName: visited.name,
-          spaceClass: lastEntry.spaceClass ?? visited.classes[0],
           area: lastEntry.entryArea ?? "public",
         };
         value = { session };
       } else if (path.endsWith("/rooms/turn")) {
         lastTurn = route.request().postDataJSON();
         const message = lastTurn.message;
+        const answer = "answer-" + lastTurn.submissionId;
         session = {
           ...session,
-          submissions: [...(session.submissions ?? []), { id: lastTurn.submissionId, replyLineIds: ["answer"] }],
+          submissions: [
+            ...(session.submissions ?? []),
+            { mode: "chat", id: lastTurn.submissionId, replyLineIds: [answer] },
+          ],
           lines: [
             ...session.lines,
-            { id: "player", role: "user", speakerId: "", name: "", content: message, at: now },
+            { id: "player-" + answer, role: "user", speakerId: "", name: "", content: message, at: now },
             {
-              id: "answer",
+              id: answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
@@ -254,24 +254,24 @@ await withBrowser(browser, async () => {
               at: now,
             },
             {
-              id: "aside",
+              id: "aside-" + answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
               kind: "side",
               content: "A small aside rides with the final reply.",
-              asideFor: "answer",
+              asideFor: answer,
               at: now,
             },
             {
-              id: "whisper",
+              id: "whisper-" + answer,
               role: "assistant",
               speakerId: "mara",
               name: "Mara",
               kind: "whisper",
               targetId: "player",
               content: "A quiet word stays visible too.",
-              asideFor: "answer",
+              asideFor: answer,
               at: now,
             },
           ],
@@ -289,8 +289,8 @@ await withBrowser(browser, async () => {
             },
           ],
         };
-      } else if (path.endsWith("/rooms/leave")) {
-        lastLeave = route.request().postDataJSON();
+      } else if (path.endsWith("/rooms/end")) {
+        lastClose = route.request().postDataJSON();
         session = { ...session, status: "closed", endedAt: now };
         value = { session, recordEvents: [] };
       }
@@ -314,10 +314,15 @@ await withBrowser(browser, async () => {
     await expect(home.locator(".marinara-capability-villages-pin-photo-card")).toHaveCount(0);
     await expect(home.locator(".marinara-capability-villages-canvas-img")).toHaveAttribute("src", mapImage);
     await expect(home.locator('[data-pin-id="market"]')).toBeInViewport();
-    await expect(page.getByRole("img", { name: "Weather: clear" })).toBeVisible();
-    await expect(home.getByRole("complementary", { name: "Places navigator" })).toHaveCount(0);
+    if (mobile) {
+      const weather = home.locator(".marinara-capability-villages-map-weather");
+      await weather.locator("summary").click();
+      await expect(weather.getByText("clear", { exact: true })).toBeVisible();
+      await weather.locator("summary").press("Escape");
+    } else await expect(page.getByRole("img", { name: "Weather: clear" })).toBeVisible();
+    await expect(home.getByRole("region", { name: "Locations directory" })).toHaveCount(0);
     if (!mobile) {
-      await expect(page.getByRole("button", { name: "Places", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Locations", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /whole screen/u })).toHaveCount(0);
       const stage = await home.locator(".marinara-capability-villages-stage").boundingBox();
       assert.ok(stage && stage.width <= width && stage.height <= height, "desktop fits the whole map");
@@ -332,19 +337,26 @@ await withBrowser(browser, async () => {
 
     await expect(page.getByRole("button", { name: /Notices \(/u })).toHaveCount(0);
     await page.getByRole("button", { name: "More", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
+    if (mobile) {
+      await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue("general");
+    } else await expect(page.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
     await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
+    const peopleNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
     await page.getByRole("button", { name: "Open Mara profile" }).click();
-    await page.getByText("Character tools", { exact: true }).click();
-    const managerButton = page.getByRole("button", { name: /Manage sprites ·/u }).first();
+    await page.getByRole("button", { name: "Character Tools", exact: true }).click();
+    const managerButton = page.getByRole("button", { name: "Appearance", exact: true }).first();
     await managerButton.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Mara’s Sprite Manager" })).toBeFocused();
-    await expect(page.getByRole("button", { name: "Upload images", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "← Back to profile" }).click();
+    await expect(page.getByRole("heading", { name: "Mara’s appearance" })).toBeFocused();
+    await page.getByRole("button", { name: "← Profile", exact: true }).click();
     await expect(managerButton).toBeFocused();
-    await page.getByRole("button", { name: "← Back to Villagers" }).click();
-    await page.getByRole("button", { name: "Close ×" }).click();
+    await peopleNav.getByRole("button", { name: "People", exact: true }).click();
+    await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
+    await (mobile ? page.getByRole("navigation", { name: "Village exploration", exact: true }) : peopleNav)
+      .getByRole("button", { name: "People", exact: true })
+      .focus();
+    await page.keyboard.press("Escape");
     const section = async (key, label) => {
       if (mobile) await page.getByRole("combobox", { name: "Section" }).selectOption(key);
       else await page.getByRole("button", { name: label, exact: true }).click();
@@ -353,28 +365,35 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("heading", { name: "Maps", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Edit map" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Scene History", exact: true })).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "Map" }).click();
+    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
 
-    await page.getByRole("button", { name: "Show places", exact: true }).click();
-    const navigator = page.getByRole("complementary", { name: "Places navigator" });
+    await page
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "Locations", exact: true })
+      .click();
+    const navigator = page.getByRole("region", { name: "Locations directory" });
     await navigator.getByRole("button", { name: mobile ? /^The Market/ : /^The Mill/ }).click();
-    await navigator.getByRole("button", { name: "View venue", exact: true }).click();
     const doors = page.locator(".marinara-capability-villages-venue-profile");
     await expect(doors.getByRole("button", { name: "Visit venue" })).toBeVisible();
     const bounds = await doors.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, "venue profile stays on screen");
     const sections = doors.getByRole("navigation", { name: "Venue sections" });
     await sections.getByRole("button", { name: "Zones", exact: true }).click();
-    await expect(doors.getByRole("checkbox", { name: "Freeze picture" })).toBeVisible();
-    await sections.getByRole("button", { name: "Manage", exact: true }).click();
-    await expect(doors.getByRole("button", { name: "Plan a renovation →" })).toBeVisible();
+    const zones = doors.getByRole("region", { name: "Zones", exact: true });
+    await zones.getByRole("button", { name: /^Entrance\b/ }).click();
+    await expect(doors.getByRole("switch", { name: "Automatic artwork updates" })).toBeVisible();
+    await doors.locator(".marinara-capability-villages-venue-navigation button").first().click();
+    await sections.getByRole("button", { name: "About", exact: true }).click();
+    await doors.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(doors.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
     await sections.getByRole("button", { name: "About", exact: true }).click();
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({
         path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, `villages-venue-${width}x${height}.png`),
       });
     await doors.getByRole("button", { name: "Visit venue" }).click();
-    await expect.poll(() => lastEntry?.entryArea).toBe("outside");
+    await expect.poll(() => lastEntry?.zoneId).toBe("exterior");
+    assert.equal(Object.hasOwn(lastEntry, "entryArea"), false);
     assert.equal(lastEntry?.zoneId, "exterior", "Venue visits always enter through Exterior");
     const composer = page.getByRole("textbox", { name: mobile ? "Message at The Market" : "Message at The Mill" });
     const dock = page.locator(".marinara-capability-villages-chat-vn");
@@ -423,35 +442,41 @@ await withBrowser(browser, async () => {
       );
     } else {
       await expect(reading).toBeVisible();
-      if (await page.getByRole("button", { name: "Next paragraph" }).isDisabled()) {
+      if (
+        !(await page.getByRole("button", { name: "Next paragraph" }).isVisible()) ||
+        (await page.getByRole("button", { name: "Next paragraph" }).isDisabled())
+      ) {
         await expect(reading).toContainText(longGreeting);
       }
     }
-    const historyButton = page.locator(".marinara-capability-villages-chat-history-toggle");
-    await expect(historyButton).toHaveCount(1);
-    await historyButton.click();
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
     await expect(page.getByRole("log", { name: "Scene history" })).toBeVisible();
     const stageWithHistory = await stage.boundingBox();
     assert.equal(stageWithHistory.height, stageBox.height, "history overlay does not shrink the stage");
-    await historyButton.click();
-    while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    await page.getByRole("button", { name: "Close Transcript", exact: true }).click();
+    while (
+      (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+      (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    )
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await expect(composer).toBeVisible();
     await page.getByRole("button", { name: "Venue actions" }).click();
-    await page.getByRole("menuitem", { name: "Projects", exact: true }).click();
-    await expect(page.getByRole("main", { name: "Projects" })).toBeVisible();
-    await page.getByRole("button", { name: /^Close/ }).click();
-    await page.getByRole("button", { name: "Back to Scene", exact: true }).click();
-    while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    await expect(page.getByRole("menuitem", { name: "Housing Requests", exact: true })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    while (
+      (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+      (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    )
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await expect(composer).toBeVisible();
     await expect(page.getByRole("button", { name: /(?:Hide composer|Compose)/u })).toHaveCount(0);
     await page.getByRole("button", { name: "Venue actions" }).click();
     await expect(page.getByRole("menuitem", { name: /Leave Scene/u })).toHaveCount(0);
-    await expect(page.getByRole("menuitem", { name: "End Scene now" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Conclude" })).toBeVisible();
     await page.getByRole("button", { name: "Venue actions" }).click();
-    const modeButton = () => page.getByRole("button", { name: /^Mode: /u });
-    await expect(modeButton()).toHaveAttribute("title", "Say / Do");
+    await expect(page.getByRole("button", { name: /^Mode: /u })).toHaveCount(0);
     const oneLine = await composer.evaluate((field) => {
       const style = getComputedStyle(field);
       return {
@@ -476,33 +501,41 @@ await withBrowser(browser, async () => {
     await composer.fill("My response.");
     await composer.press("Escape");
     await expect(composer).toBeVisible();
-    await modeButton().click();
-    await expect(page.getByRole("menuitemradio", { name: "Conclude" })).toBeVisible();
-    await expect(page.getByRole("menuitemradio", { name: "Act", exact: true })).toHaveCount(0);
-    await historyButton.focus();
-    await expect(page.getByRole("menu", { name: "Scene mode" })).toHaveCount(0);
-    await modeButton().click();
-    await historyButton.click();
-    await historyButton.click();
-    await expect(page.getByRole("menu", { name: "Scene mode" })).toHaveCount(0);
-    await modeButton().click();
-    await page.getByRole("menuitemradio", { name: "Conclude" }).click();
-    await expect(modeButton()).toHaveAttribute("title", "Conclude");
-    assert.equal(lastLeave, null, "selecting Conclude does not leave the scene");
-    await expect(composer).toHaveValue("My response.");
-    await modeButton().click();
-    await page.getByRole("menuitemradio", { name: "Say / Do" }).click();
-    await expect(modeButton()).toHaveAttribute("title", "Say / Do");
-    await modeButton().click();
-    await expect(page.getByRole("menuitemradio", { name: "Move", exact: true })).toBeVisible();
-    await expect(page.getByRole("menuitemradio", { name: "Contact", exact: true })).toHaveCount(0);
-    await page.getByRole("menuitemradio", { name: "Say / Do" }).click();
-    await expect(modeButton()).toHaveAttribute("title", "Say / Do");
-    assert.equal(lastTurn, null, "changing modes does not send the draft");
-    while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    const actions = page.getByRole("button", { name: "Venue actions", exact: true });
+    const menu = page.getByRole("menu", { name: "Venue actions" });
+    await actions.click();
+    await expect(menu.getByRole("menuitem", { name: "Conclude", exact: true })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Retry Turn", exact: true })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: "Contact", exact: true })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
+    await actions.click();
+    const maraPortrait = page.getByRole("button", { name: "Mara actions" });
+    await maraPortrait.click();
+    await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+    const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
+    await expect(planning.getByLabel("Resident")).toHaveCount(0);
+    await expect(composer).toHaveText("My response.");
+    await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
+    await planning.getByLabel("Activity").fill("Compare maps");
+    await planning.getByLabel("From", { exact: true }).fill("11:00");
+    await planning.getByLabel("Until", { exact: true }).fill("10:30");
+    await planning.getByRole("button", { name: "Continue in Say" }).click();
+    await expect(planning.getByRole("alert")).toContainText("end time");
+    await planning.getByRole("button", { name: "Close Plan a time with Mara", exact: true }).click();
+    await expect(menu).toHaveCount(0);
+    await actions.click();
+    await page.keyboard.press("Escape");
+    await expect(actions).toBeFocused();
+    await expect(composer).toHaveText("My response.");
+    assert.equal(lastTurn, null, "opening Venue actions does not send the draft");
+    assert.equal(lastClose, null, "opening Venue actions does not conclude the Scene");
+    while (
+      (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+      (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    )
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Send|Sending)$/u })).toBeHidden();
     await expect(reading).toContainText("First reply.");
     assert.equal(lastTurn.mode, "chat");
     assert.equal(lastTurn.message, "My response.");
@@ -519,6 +552,9 @@ await withBrowser(browser, async () => {
     else assert.deepEqual(replyPositions, castPositions, "a new speaker does not rearrange the four cast slots");
     await expect(page.getByRole("button", { name: "Compose" })).toHaveCount(0);
     const noticeTrigger = page.getByRole("button", { name: "1 World change" });
+    await expect(noticeTrigger).toHaveCount(0);
+    for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Next paragraph" }).click();
+    await expect(reading).toContainText("Sixth reply.");
     if ((await noticeTrigger.getAttribute("aria-expanded")) === "false") await noticeTrigger.click();
     const memoryTrigger = page.getByRole("button", { name: "View memory: The village remembered this exchange." });
     await memoryTrigger.click();
@@ -527,11 +563,9 @@ await withBrowser(browser, async () => {
     );
     await page.getByRole("button", { name: "Close memory" }).click();
     await expect(memoryTrigger).toBeFocused();
-    for (let step = 0; step < 5; step += 1) await page.getByRole("button", { name: "Next paragraph" }).click();
-    await expect(reading).toContainText("Sixth reply.");
     await expect(composer).toBeVisible();
-    await expect(modeButton()).toHaveAttribute("title", "Say / Do");
-    const asideBand = page.locator(".marinara-capability-villages-chat-vn-asides");
+    await expect(page.getByRole("button", { name: /^Mode: /u })).toHaveCount(0);
+    const asideBand = page.locator(".marinara-capability-villages-scene-asides");
     await expect(asideBand).toContainText("A small aside rides with the final reply.");
     await expect(asideBand).toContainText("A quiet word stays visible too.");
     const asideOverflow = await asideBand.evaluate((element) => ({
@@ -553,7 +587,7 @@ await withBrowser(browser, async () => {
     assert.equal(
       await asideBand.evaluate((element) => getComputedStyle(element).position),
       "absolute",
-      "asides float without reserving stage height",
+      "asides float above the cast",
     );
     assert.deepEqual(errors, [], `${width}×${height} renders without page errors`);
     if (process.env.VILLAGES_VISUAL_OUTPUT) {
@@ -561,25 +595,46 @@ await withBrowser(browser, async () => {
         path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, `villages-room-${width}x${height}.png`),
       });
     }
+    if (width === 390 || width === 1440) {
+      await maraPortrait.click();
+      await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+      await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
+      await planning.getByLabel("Activity").fill("Walk by the mill");
+      await planning.getByLabel("From", { exact: true }).fill("14:00");
+      await planning.getByLabel("Until", { exact: true }).fill("14:30");
+      await planning.getByRole("button", { name: "Continue in Say" }).click();
+      await expect(planning).toHaveCount(0);
+      await composer.fill('"Could we walk by the mill?"');
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect.poll(() => lastTurn?.plan?.actorId).toBe("mara");
+      assert.equal(lastTurn.message, '"Could we walk by the mill?"');
+      assert.equal(lastTurn.plan.activity, "Walk by the mill");
+      assert.equal(lastTurn.plan.time.startMinute, 840);
+      await expect(reading).toContainText("First reply.");
+      while (
+        (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+      )
+        await page.getByRole("button", { name: "Next paragraph" }).click();
+    }
     const finalLine = width === 390 ? "" : "Goodbye.";
     await composer.fill(finalLine);
-    await modeButton().click();
-    await page.getByRole("menuitemradio", { name: "Conclude" }).click();
-    await expect(modeButton()).toHaveAttribute("title", "Conclude");
-    assert.equal(lastLeave, null, "Conclude waits for Send");
-    await page.getByRole("button", { name: "Send" }).click();
+    await actions.click();
+    assert.equal(lastClose, null, "opening Venue actions does not submit the final draft");
+    await menu.getByRole("menuitem", { name: "Conclude", exact: true }).click();
     await expect(page.getByRole("button", { name: "Return to map" }).first()).toBeVisible();
-    assert.equal(lastLeave.message, finalLine, "Conclude sends the optional final line");
+    assert.equal(lastClose.message, undefined, "Conclude closes without sending the unfinished draft");
     if (width === 1440) {
       await page.getByRole("button", { name: "Return to map" }).first().click();
       await home.locator('[data-pin-id="home"]').click();
       await expect(page.getByRole("heading", { name: "Mara's home", exact: true })).toBeVisible();
       await page
         .getByRole("navigation", { name: "Venue sections" })
-        .getByRole("button", { name: "Manage", exact: true })
+        .getByRole("button", { name: "About", exact: true })
         .click();
-      await expect(page.getByRole("button", { name: "Plan a renovation →" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Move here" })).toBeDisabled();
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Move here" })).toHaveCount(0);
       await expect(page.getByText("About this area", { exact: true })).toHaveCount(0);
     }
     await page.close();

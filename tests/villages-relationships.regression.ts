@@ -1,569 +1,859 @@
+import {
+  applyRelationshipRepair,
+  relationshipRepairRecords,
+} from "../packages/villages/src/server/domain/rules/repair-relationships.js";
+// Test cases: relationships/repair-baseline, relationships/player-snapshot, relationships/scoring, relationships/daily-pacing, relationships/romantic-interest, relationships/answer-cadence, relationships/behavior-context, relationships/shared-terms, relationships/common-protection, relationships/identity-labels, relationships/native-access, relationships/access-calendar, relationships/pure-reads
 import assert from "node:assert/strict";
+import { runCase } from "../scripts/test-cases.mjs";
+import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
+import type { ContinuityWrite } from "../packages/villages/src/server/domain/models/continuity-model.js";
+import type { AcceptedEpisode } from "../packages/villages/src/server/domain/models/episode-model.js";
 import {
-  coerceVillageState,
-  defaultVillageState,
-} from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import type {
-  RelationshipEvidenceLine,
-  RelationshipUpdate,
-  SocialRecord,
-} from "../packages/villages/src/server/domain/models/relationship-types.js";
+  continuityActor,
+  relationshipActors,
+  relationshipCalendar,
+} from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { capturedSceneCalendar } from "../packages/villages/src/server/domain/rules/scene-calendar.js";
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
+import { continuityCaptureSchema } from "../packages/villages/src/server/domain/decoding/continuity-context-codec.js";
 import {
-  eventAttemptAvailable,
-  reserveEventAttempt,
-} from "../packages/villages/src/server/domain/rules/event-attempts.js";
+  applyContinuityWrite,
+  continuityHolderKey,
+  continuitySelfSource,
+} from "../packages/villages/src/server/domain/rules/continuity.js";
+import { appendEpisode } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { episodeSpeechEvidence } from "../packages/villages/src/server/domain/rules/episode-sources.js";
+import { prepareContinuityKeep } from "../packages/villages/src/server/domain/rules/narration-keep.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
-import { projectRelationshipProfiles } from "../packages/villages/src/server/domain/rules/relationship-knowledge.js";
-import { publishRelationshipDisclosures } from "../packages/villages/src/server/domain/rules/relationship-memories.js";
 import {
-  relationshipChangeNotices,
-  relationshipWritingPrompt,
-} from "../packages/villages/src/server/domain/rules/relationship-presentation.js";
-import {
-  emptyRelationshipReview,
-  parseRelationshipReview,
-  parseRelationshipProposals,
-} from "../packages/villages/src/server/domain/rules/relationship-review.js";
-import {
-  applyRelationshipReview,
-  coerceRelationshipState,
-  defaultRelationshipState,
-  neutralRelationship,
-  reconcileRelationships,
-  relationshipFor,
-  relationshipKey,
-} from "../packages/villages/src/server/domain/rules/relationship-rules.js";
-import {
-  captureSceneContinuity,
-  sceneContinuityView,
-} from "../packages/villages/src/server/domain/rules/scene-continuity.js";
-import {
-  beginMailDelivery,
-  completeMailDelivery,
-  queuePersonalMessage,
-  readPersonalThread,
-} from "../packages/villages/src/server/domain/rules/social-mail.js";
-import { startVillagesApplication } from "../packages/villages/src/server/entry/application.js";
+  continuityRelationships,
+  dueRelationshipAnswers,
+  perceptionPrompt,
+  recordLetterPerception,
+  inspectContinuityRelationships,
+  continuityMemoryLibrary,
+  inspectContinuityMemory,
+  changeContinuityMemory,
+} from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { createRelationships } from "../packages/villages/src/server/features/residents/relationship-service.js";
-
-const village = defaultVillageState();
-village.seed = "social-v2";
-village.foundedAt = "2026-10-22T10:00:00.000Z";
-village.villagers = ["ada", "ben", "cy"].map((id) => ({
-  characterId: id,
-  cardSnapshot: { name: id },
-  wishes: [],
-})) as any;
-village.relationshipContext = defaultRelationshipState(village.seed);
-const state = village.relationshipContext;
-const lines: RelationshipEvidenceLine[] = [
-  {
-    id: "p",
-    speakerId: "player",
-    role: "user",
-    content: "I accept meeting at noon tomorrow.",
-    heardBy: ["ada", "ben"],
-    playerHeard: true,
-  },
-  {
-    id: "a",
-    speakerId: "ada",
-    role: "assistant",
-    content: "I can meet you at noon tomorrow.",
-    heardBy: ["ada", "ben"],
-    playerHeard: true,
-  },
-  {
-    id: "b",
-    speakerId: "ben",
-    role: "assistant",
-    content: "I agree to those terms.",
-    heardBy: ["ada", "ben"],
-    playerHeard: true,
-  },
-];
-const after = (connection: string, records: any[] = []): RelationshipUpdate => ({
-  connection,
-  stance: "Particular perspective",
-  expectations: [],
-  concerns: [],
-  records,
-});
-const proposal = (connection: string, revision = 0) => ({
-  fromId: "ada",
-  toId: "player",
-  expectedRevision: revision,
-  sceneAfter: after(connection),
-  liveAfter: after(connection),
-  reason: "Witnessed choice",
-  lineIds: ["p", "a"],
-});
-const review = (row: any, source = "source") =>
-  parseRelationshipReview({ ...emptyRelationshipReview(), changes: [row] }, source, lines, village, true);
-const descriptiveConnection = "Old friends rebuilding trust after a difficult conversation. ".repeat(3);
-assert.equal(review(proposal(descriptiveConnection)).changes[0]?.liveAfter.connection, descriptiveConnection);
-assert.throws(() => review(proposal("x".repeat(401))), /400/);
-
-// Directionality and player agency. No score, decay, familiarity or invented player perspective.
-const initial = review(proposal("Friends"));
-applyRelationshipReview(state, initial, village, "source", village.foundedAt);
-assert.equal(relationshipFor(state, "ada", "player").connection, "Friends");
-assert.equal(relationshipFor(state, "ben", "ada").connection, "");
-assert.equal(
-  Object.values(state.edges).some((edge) => edge.fromId === "player"),
-  false,
-);
-const saved = structuredClone(state);
-reconcileRelationships(state, village, Date.parse("2036-10-22T10:00:00Z"));
-assert.deepEqual(state, saved, "Ordinary absence changes no social state");
-applyRelationshipReview(state, initial, village, "source", village.foundedAt);
-assert.deepEqual(state, saved, "Source replay is idempotent");
-assert.throws(() => review({ ...proposal("Friends"), fromId: "player" }), /actor/);
-assert.throws(() => review({ ...proposal("Friends"), lineIds: ["missing"] }), /missing source/);
-assert.throws(() => review({ ...proposal("Friends"), fromId: "cy" }), /audience/);
-assert.equal(
-  relationshipChangeNotices(Object.values(state.receipts), state, village).length,
-  0,
-  "Private interpretation produces no public notice",
-);
-
-// A unilateral ending needs no invented acceptance and does not erase earlier history.
-const history: SocialRecord = {
-  id: "family",
-  revision: 1,
-  kind: "history",
-  text: "They grew up together.",
-  participants: ["ada", "player"],
-  status: "stated",
-  evidenceIds: ["card"],
-};
-state.edges[relationshipKey("ada", "player")]!.records.family = history;
-const ending = review(proposal("Former friends", 1), "ending");
-applyRelationshipReview(state, ending, village, "ending", "2026-10-23T10:00:00Z");
-assert.equal(relationshipFor(state, "ada", "player").records.family.text, history.text);
-assert.equal(Object.keys(state.grants).length, 0, "Relationships never create access permission");
-
-// Stale live context fails before any sibling effect or disclosure can commit.
-const stale = review(proposal("Friends", 1), "stale");
-stale.disclosures.push({
-  id: "leak",
-  fromId: "ada",
-  toId: "player",
-  text: "Unpublished",
-  kind: "connection",
-  lineIds: ["a"],
-});
-const beforeStale = structuredClone(state);
-assert.throws(
-  () => applyRelationshipReview(state, stale, village, "stale", "2026-10-24T10:00:00Z"),
-  /live relationship changed/,
-);
-assert.deepEqual(state, beforeStale);
-
-// The old Scene stays in its own timeline while the live settlement preserves a later ending.
-const scene: any = {
-  id: "scene",
-  villageSeed: village.seed,
-  startedAt: village.foundedAt,
-  lines: [],
-  submissions: [],
-  activeIds: ["ada"],
-  sceneAttendance: { capturedAt: village.foundedAt },
-};
-const captured = structuredClone(village);
-captured.relationshipContext!.edges[relationshipKey("ada", "player")] = {
-  ...neutralRelationship("ada", "player"),
-  revision: 1,
-  connection: "Partners",
-};
-scene.continuity = captureSceneContinuity(captured, scene, Date.parse(village.foundedAt));
-village.memoryScenes = structuredClone(captured.memoryScenes);
-const dual = proposal("Former partners", 2);
-dual.sceneAfter = after("Partners");
-dual.liveAfter = after("Former partners");
-const dualReview = review(dual, "dual");
-applyRelationshipReview(
-  state,
-  dualReview,
-  village,
-  "dual",
-  "2026-10-22T11:00:00Z",
-  Date.now(),
-  captured.relationshipContext,
-);
-const receipt = state.receipts[dualReview.changes[0]!.id]!;
-receipt.sceneId = scene.id;
-receipt.submissionId = "turn";
-scene.submissions = [{ id: "turn" }];
-assert.equal(
-  sceneContinuityView(village, scene).relationshipContext!.edges[relationshipKey("ada", "player")]!.connection,
-  "Partners",
-);
-assert.equal(relationshipFor(state, "ada", "player").connection, "Former partners");
-assert.equal(receipt.at, "2026-10-22T11:00:00Z", "Event date survives delayed settlement");
-
-// Actual mutual terms require all participants' communication and their access to the cited terms.
-const terms: any = {
-  id: "",
-  expectedRevision: 0,
-  kind: "commitment",
-  text: "Meet at noon",
-  participants: ["ada", "player"],
-  status: "accepted",
-  dueAt: "2026-10-25T12:00:00Z",
-};
-const withTerms = proposal("Friends", 3);
-withTerms.sceneAfter = after("Friends", [terms]);
-withTerms.liveAfter = after("Friends", [terms]);
-assert.doesNotThrow(() => review(withTerms, "terms"));
-assert.throws(() => review({ ...withTerms, lineIds: ["a"] }, "missing-consent"), /explicit communication/);
-const unheard = lines.map((row) => (row.id === "a" ? { ...row, heardBy: ["ada"], playerHeard: false } : row));
-assert.throws(
-  () =>
-    parseRelationshipReview({ ...emptyRelationshipReview(), changes: [withTerms] }, "unheard", unheard, village, true),
-  /explicit communication/,
-);
-const accepted = review(withTerms, "terms");
-applyRelationshipReview(state, accepted, village, "terms", "2026-10-24T10:00:00Z");
-const canonical = Object.values(state.sharedRecords)[0]!;
-assert.equal(canonical.status, "accepted");
-{
-  const conflictState = defaultRelationshipState(village.seed);
-  const shared: SocialRecord = {
-    id: "shared",
-    revision: 1,
-    kind: "commitment",
-    text: "Meet tomorrow",
-    participants: ["ada", "ben"],
-    status: "accepted",
-    evidenceIds: ["a", "b"],
+import {
+  encodeContinuityPages,
+  decodeContinuityPagesSync,
+} from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { applyAccessCommand, readAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
+const at = "2026-11-09T12:00:00.000Z";
+function fixture() {
+  const state = { ...defaultVillageState(), seed: "world", setupAt: at };
+  state.villagers = ["mara", "leo"].map((id) => ({
+    characterId: id,
+    incarnation: "one",
+    cardSnapshot: { name: id === "mara" ? "Mara" : "Leo" },
+  })) as VillageState["villagers"];
+  const actor = (id: string) => continuityActor(state, id)!;
+  function keep(
+    write: Omit<ContinuityWrite, "sourceIds">,
+    speaker = "mara",
+    act?: "offer" | "accept",
+    admittedRevision = state.continuity.revision,
+    moment = at,
+    earlierId?: string,
+  ) {
+    const id = write.id,
+      content = write.text ?? "I agree to those exact terms.",
+      before = state.continuity;
+    const actors = [
+      ...new Map(
+        [...write.holders.filter((holder) => holder.kind === "actor"), actor(speaker)].map((holder) => [
+          holder.id,
+          holder,
+        ]),
+      ).values(),
+    ];
+    const episode: AcceptedEpisode = {
+      format: 1,
+      id,
+      seed: state.seed,
+      sceneId: "scene-" + id,
+      submissionId: "turn-" + id,
+      operationId: id,
+      capturedAt: moment,
+      acceptedAt: moment,
+      responseDigest: memoryHash(id),
+      admittedContinuityRevision: admittedRevision,
+      privateInput: "",
+      actors: actors.map(({ id, incarnation }) => ({ id, incarnation, zoneId: "parlor" })),
+      segments: [
+        {
+          id: "line-" + id,
+          role: "assistant",
+          speakerId: speaker,
+          name: actor(speaker).id,
+          content,
+          at: moment,
+          kind: "dialogue",
+          zoneId: "parlor",
+          heardBy: actors.map((actor) => actor.id),
+        },
+      ],
+      grounding: [],
+      continuityVersionIds: [],
+      offered: [],
+      commandReceipts: [],
+      dependencies: {},
+    };
+    const source = { ...episodeSpeechEvidence(episode, episode.segments[0].id)!, ...(act ? { act } : {}) };
+    const earlier = earlierId ? state.episodes.records.find((episode) => episode.id === earlierId)! : undefined;
+    const historical = earlier ? { prior: earlier.grounding[0] } : {};
+    const self =
+      write.relationship?.romance && write.owner && write.holders.length === 1
+        ? continuitySelfSource(
+            { seed: state.seed, episodeId: id, operationId: id },
+            {
+              holder: write.owner,
+              writeId: write.id,
+              text: content,
+              class: "perspective",
+            },
+          )
+        : undefined;
+    episode.grounding = self ? [source, self] : [source];
+    const admission = {
+      seed: state.seed,
+      operationId: id,
+      episodeId: id,
+      at: moment,
+      actors: episode.actors,
+      relationshipActors: relationshipActors(state),
+      ...(write.owner && write.relationship?.answer ? { relationshipAnswers: { owners: [write.owner] } } : {}),
+      relationshipCalendar: relationshipCalendar(
+        state,
+        capturedSceneCalendar({ startedAt: moment }, "UTC"),
+        historical,
+      ),
+      ...(earlier ? { sourceActors: { [earlier.id]: earlier.actors } } : {}),
+      continuityRevision: admittedRevision,
+      subjects: [actor("player"), ...state.villagers.map((person) => actor(person.characterId))],
+      sources: [source],
+      supplied: [
+        ...(write.target ? [write.target] : []),
+        ...(write.parentId
+          ? [
+              target(
+                write.parentId,
+                write.holders.filter((holder) => holder.kind === "actor").map((holder) => holder.id),
+              ),
+            ]
+          : []),
+      ],
+      protectedRoots: [],
+    };
+    const prepared =
+      write.relationship &&
+      prepareContinuityKeep(
+        {
+          id: write.id,
+          class: write.class,
+          owner: write.owner?.id,
+          for: write.holders.map((holder) => (holder.kind === "actor" ? holder.id : "room")),
+          text: write.text,
+          about: write.about?.map((subject) => subject.id),
+          current: write.current,
+          relationship: write.relationship,
+          source: self ? ["reply", "self"] : earlier ? ["reply", "h:1"] : ["reply"],
+        },
+        0,
+        before,
+        admission,
+        {
+          ...admission,
+          actors,
+          bindSource: (ref) => (ref === "self" ? self! : ref === "h:1" ? historical.prior! : source),
+        },
+      );
+    state.continuity = applyContinuityWrite(
+      before,
+      prepared ? prepared.write : { ...write, sourceIds: [source.id] },
+      prepared ? prepared.admission : admission,
+    );
+    episode.continuityVersionIds = state.continuity.versions.slice(before.versions.length).map((version) => version.id);
+    state.episodes = appendEpisode(state.episodes, episode, state.seed);
+    return state.continuity.records.find((record) => record.id === state.continuity.versions.at(-1)!.rootId)!;
+  }
+  const target = (id: string, ids: string[]) => {
+    const record = state.continuity.records.find((record) => record.id === id)!;
+    return {
+      id,
+      recordRevision: record.revision,
+      heads: Object.fromEntries(
+        ids.map((id) => {
+          const key = continuityHolderKey(actor(id));
+          return [key, record.heads[key]?.revision ?? 0];
+        }),
+      ),
+    };
   };
-  conflictState.sharedRecords.shared = shared;
-  const operation = (owner: string, target: string, status: SocialRecord["status"]) => ({
-    id: "shared-update:" + owner,
-    fromId: owner,
-    toId: target,
-    expectedRevision: 0,
-    sceneAfter: after("Friends", [{ ...shared, revision: 2, status }]),
-    liveAfter: after("Friends", [{ ...shared, revision: 2, status }]),
-    reason: "Current shared event",
-    lineIds: ["a", "b"],
-    evidence: [],
+  function cold() {
+    const scope = "a".repeat(32),
+      encoded = encodeContinuityPages(
+        {
+          continuity: state.continuity,
+          episodes: state.episodes,
+          worldPlaces: state.worldPlaces,
+          mailbox: state.mailbox,
+        },
+        scope,
+      );
+    Object.assign(
+      state,
+      decodeContinuityPagesSync(encoded.manifest, scope, state.seed, (id) => encoded.pages.get(id) ?? null).value,
+    );
+  }
+  return { state, actor, keep, target, cold, profiles: () => continuityRelationships(state, at) };
+}
+
+await runCase("relationships/behavior-context", () => {
+  const f = fixture();
+  for (const [owner, subject, impact] of [
+    ["mara", "player", "small-positive"],
+    ["mara", "leo", "small-positive"],
+    ["leo", "mara", "meaningful-negative"],
+  ] as const)
+    f.keep(
+      {
+        id: owner + "-" + subject,
+        holders: [f.actor(owner)],
+        owner: f.actor(owner),
+        class: "perspective",
+        about: [f.actor(subject)],
+        text: "That conversation changed how I feel.",
+        current: true,
+        relationship: { impact },
+      },
+      owner,
+    );
+  const capture = (ids: string[]) => continuityCaptureSchema.parse(captureContinuityContext(f.state, ids, "", at));
+  assert.deepEqual(capture(["player", "mara"]).prompt.relationships, [{ for: "mara", about: "player", score: 3 }]);
+  const residents = capture(["player", "mara", "leo"]);
+  assert.deepEqual(residents.prompt.relationships, [
+    { for: "mara", about: "player", score: 3 },
+    { for: "leo", about: "mara", score: -6 },
+    { for: "mara", about: "leo", score: 3 },
+  ]);
+  f.state.villagers[0].incarnation = "replacement";
+  assert.equal(capture(["player", "mara", "leo"]).prompt.relationships, undefined);
+  assert.equal(continuityCaptureSchema.parse(residents).prompt.relationships?.length, 3);
+});
+
+await runCase("relationships/player-snapshot", () => {
+  const f = fixture();
+  const root = f.keep({
+    id: "shared",
+    holders: [f.actor("player"), f.actor("mara")],
+    owner: f.actor("mara"),
+    class: "perspective",
+    about: [f.actor("player")],
+    text: "Mara enjoys our conversations but has not promised friendship.",
+    current: true,
   });
-  const before = structuredClone(conflictState);
+  const before = f.profiles();
+  assert.equal(before[0].entries[0].text, f.state.continuity.versions[0].text);
+  f.keep({
+    id: "private-change",
+    holders: [f.actor("mara")],
+    target: f.target(root.id, ["mara"]),
+    text: "PRIVATE: Mara now doubts the player.",
+  });
+  f.cold();
+  assert.deepEqual(f.profiles(), before, "private changes cannot update a learned snapshot, revision or count");
+  assert.equal(inspectContinuityRelationships(f.state, "mara", at)[0].text, "PRIVATE: Mara now doubts the player.");
+  assert.deepEqual(
+    f.profiles()[0].entries[0].knownBy.map((person) => person.id),
+    ["player"],
+  );
+});
+await runCase("relationships/scoring", () => {
+  const f = fixture();
+  f.state.villagers[0].relationshipScene = { id: "scene-first", endedAt: at };
+  const mara = f.actor("mara");
+  const player = f.actor("player");
+  const directed = { owner: mara, about: [player], class: "perspective" as const, current: true };
+  const score = () => f.profiles()[0].scores.find((row) => row.person.id === "player")!;
+  assert.equal(score().score, 0);
+  const before = f.state.continuity.revision;
+  f.keep({
+    ...directed,
+    id: "flower",
+    holders: [mara],
+    text: "PRIVATE: Mara feels a little warmer after the flower.",
+    relationship: { impact: "small-positive" },
+  });
+  assert.equal(score().score, 3);
+  assert(!JSON.stringify(f.profiles()).includes("PRIVATE"));
   assert.throws(
     () =>
-      applyRelationshipReview(
-        conflictState,
+      f.keep(
         {
-          ...emptyRelationshipReview(),
-          changes: [operation("ada", "ben", "cancelled"), operation("ben", "ada", "fulfilled")],
+          ...directed,
+          id: "stale",
+          holders: [mara],
+          text: "A second stale claim.",
+          relationship: { impact: "turning-negative" },
         },
-        village,
-        "contradictory",
-        "2026-10-24T10:00:00Z",
+        "mara",
+        undefined,
+        before,
       ),
-    /Conflicting interpretations/,
+    /relationship changed since admission/,
   );
-  assert.deepEqual(conflictState, before, "Contradictory canonical updates reject the whole source before mutation");
-}
-const changed = {
-  ...terms,
-  id: canonical.id,
-  expectedRevision: canonical.revision,
-  participants: ["ada", "player", "ben"],
-};
-const changedRow = proposal("Friends", 4);
-changedRow.sceneAfter = after("Friends", [changed]);
-changedRow.liveAfter = after("Friends", [changed]);
-assert.throws(() => review(changedRow, "changed-participants"), /immutable/);
-const historic = { ...terms, kind: "history", status: "overdue" };
-const badHistory = proposal("Family", 4);
-badHistory.sceneAfter = after("Family", [historic]);
-badHistory.liveAfter = after("Family", [historic]);
-assert.throws(() => review(badHistory), /History cannot/);
-
-// Only source-published, actually shared information belongs in the notebook.
-assert.equal(
-  projectRelationshipProfiles(state, village)[0]!.learned.length,
-  0,
-  "Private authority does not teach the player",
-);
-const disclosures = [
-  {
-    id: "routine",
-    fromId: "ada",
-    toId: "player",
-    text: "I visit the garden.",
-    kind: "routine" as const,
-    lineIds: ["routine"],
-  },
-  {
-    id: "connection",
-    fromId: "ada",
-    toId: "player",
-    text: "I consider you my friend.",
-    kind: "connection" as const,
-    lineIds: ["connection"],
-  },
-];
-for (const row of disclosures)
-  publishRelationshipDisclosures(
-    village,
-    [row],
-    { kind: "domain", id: row.id, revision: 1, fingerprint: memoryHash(row.id) },
-    [{ id: row.id, speakerId: "ada", role: "assistant", content: row.text, heardBy: ["player"], playerHeard: true }],
-    row.id === "routine" ? "2026-10-28T00:00:00Z" : "2026-10-27T00:00:00Z",
-    "2026-10-29T00:00:00Z",
-  );
-const publicProfile = projectRelationshipProfiles(state, village)[0]!;
-assert.equal(
-  publicProfile.summary,
-  "I consider you my friend.",
-  "Routine ordering cannot suppress an earlier connection",
-);
-assert.deepEqual(publicProfile.routine, ["I visit the garden."]);
-assert.equal(JSON.stringify(publicProfile).includes("Unpublished"), false);
-assert.equal("stance" in publicProfile, false);
-assert.equal("warmth" in publicProfile, false);
-state.edges[relationshipKey("ada", "ben")] = {
-  ...neutralRelationship("ada", "ben"),
-  revision: 1,
-  connection: "",
-  records: {
-    secret: {
-      id: "secret",
-      revision: 1,
-      kind: "history",
-      text: "SECRET_SIBLING",
-      participants: ["ada", "ben"],
-      knownBy: ["ben"],
-      status: "stated",
-      evidenceIds: ["authored"],
-    },
-  },
-};
-assert.equal(
-  relationshipWritingPrompt(village, "ada").includes("SECRET_SIBLING"),
-  false,
-  "Unknown objective history is not owner knowledge",
-);
-
-// Personal outbox ownership, irreversible delivery receipt, read disclosures and explicit invitations.
-const mail = queuePersonalMessage(
-  state,
-  "ada",
-  "request-1",
-  "Exact text \n including whitespace",
-  "2026-10-22T13:00:00Z",
-);
-assert.equal(queuePersonalMessage(state, "ada", "request-1", mail.text, mail.at).id, mail.id);
-assert.throws(() => queuePersonalMessage(state, "ada", "request-1", "Different text", mail.at), /different message/);
-const thread = state.mailThreads["personal:ada"]!;
-beginMailDelivery(state, thread.id, mail.id);
-completeMailDelivery(state, thread.id, mail.id, "source-hash", "2026-10-22T13:01:00Z");
-assert.equal(mail.replyStatus, "pending");
-const once = structuredClone(state.mailDeliveries);
-completeMailDelivery(state, thread.id, mail.id, "other-hash", "2026-10-22T13:02:00Z");
-assert.deepEqual(state.mailDeliveries, once, "A later write cannot replace delivery authority");
-mail.replyStatus = "complete";
-const cancelled = queuePersonalMessage(state, "ada", "request-2", "Earlier retained work", mail.at);
-cancelled.status = "cancelled";
-assert.throws(() => beginMailDelivery(state, thread.id, cancelled.id), /no longer be delivered/);
-const incoming = {
-  id: "incoming",
-  requestId: "incoming",
-  fromId: "ada",
-  toId: "player",
-  text: "Let's meet.",
-  at: mail.at,
-  status: "delivered" as const,
-  disclosures: [
-    {
-      id: "read-only",
-      fromId: "ada",
-      toId: "player",
-      text: "I enjoy gardening.",
-      kind: "preference" as const,
-      lineIds: ["incoming"],
-    },
-  ],
-};
-thread.messages.push(incoming);
-state.mailDeliveries.incoming = { messageId: "incoming", at: mail.at, sourceHash: "incoming-hash" };
-const countBeforeRead = village.memories.records.length;
-publishRelationshipDisclosures(
-  village,
-  incoming.disclosures,
-  { kind: "domain", id: "mail-incoming", revision: 1, fingerprint: memoryHash("incoming-hash") },
-  [
-    {
-      id: incoming.id,
-      speakerId: "ada",
-      role: "assistant",
-      content: incoming.text,
-      heardBy: ["player"],
-      playerHeard: true,
-    },
-  ],
-  incoming.at,
-  "2026-10-22T13:05:00Z",
-);
-readPersonalThread(state, thread.id, "2026-10-22T13:05:00Z");
-assert.equal(village.memories.records.length, countBeforeRead + 1);
-const readOnce = structuredClone(village.memories);
-readPersonalThread(state, thread.id, "2026-10-22T13:06:00Z");
-assert.deepEqual(village.memories, readOnce);
-// Shared Events budget counts admitted attempts, including failed, empty and uncertain calls.
-const budget = defaultVillageState();
-budget.backgroundPace = "balanced";
-budget.timeZone = "UTC";
-assert.equal(
-  eventAttemptAvailable(budget, "2026-10-21", Date.parse("2026-10-22T12:00:00Z")),
-  false,
-  "An unspent prior day cannot generate catch-up requests",
-);
-const instant = Date.parse("2026-10-22T12:00:00Z");
-for (let index = 0; index < 6; index++) {
-  assert.equal(eventAttemptAvailable(budget, "2026-10-22", instant + index * 1_800_000), true);
-  reserveEventAttempt(budget, "attempt:" + index, "2026-10-22", instant + index * 1_800_000);
-  reserveEventAttempt(budget, "attempt:" + index, "2026-10-22", instant + index * 1_800_000);
-}
-assert.equal(budget.eventAttempts!.attempts.length, 6);
-assert.equal(eventAttemptAvailable(budget, "2026-10-22", instant + 10_800_000), false);
-const restored = structuredClone(budget);
-assert.equal(eventAttemptAvailable(restored, "2026-10-22", instant + 10_800_000), false, "Restart preserves attempts");
-assert.equal(eventAttemptAvailable(restored, "2026-10-21", instant + 86400000), false, "No calendar replay");
-assert.equal(eventAttemptAvailable(restored, "2026-10-23", instant + 86400000), true);
-restored.backgroundPace = "off";
-assert.equal(eventAttemptAvailable(restored, "2026-10-23", instant + 86400000), false);
-
-// Raw contract rejection precedes fallback coercion and startup workers; reads never invoke preparation.
-assert.throws(
-  () => coerceVillageState({ ...village, socialContractVersion: undefined }),
-  /unsupported relationship contract/,
-);
-assert.throws(
-  () => coerceRelationshipState(village.seed, { seed: village.seed, version: 1 }),
-  /unsupported relationship contract/,
-);
-let generated = 0,
-  mutated = 0;
-const views = createRelationships({
-  backgroundWorkSummaries: async () => [
-    {
-      id: "history-job",
-      attempt: 2,
-      kind: "starting-ties",
-      label: "Starting history",
-      status: "failed",
-      error: "Retry",
-      requests: 1,
-      tokens: 100,
-    },
-  ],
-  readVillageState: async () => village,
-  mutateRelationships: async () => {
-    mutated++;
-    return state;
-  },
-  prepareStartingTies: async () => {
-    generated++;
-  },
-  readVillageLore: async () => [],
-} as any);
-await views.readRelationshipsView();
-const inspection = await views.readRelationshipsInspect();
-assert.equal(inspection.processing[0]?.id, "history-job");
-assert.equal(inspection.processing[0]?.attempt, 2, "Inspect retains the retry revision");
-assert.equal(generated, 0);
-assert.equal(mutated, 0);
-let workers = 0,
-  recovery = 0,
-  cleanups = 0;
-await assert.rejects(
-  () =>
-    startVillagesApplication(
-      { api: { runtime: {} } } as any,
-      {
-        configureRuntime: () => () => {
-          cleanups++;
-        },
-        assertSocialContract: async () => {
-          throw Error("Unsupported contract");
-        },
-        startTownMapGeneration: () => {
-          workers++;
-          return () => {};
-        },
-        recoverFoundingPreparation: async () => {
-          recovery++;
-        },
-      } as any,
-    ),
-  /Unsupported contract/,
-);
-assert.equal(workers, 0);
-assert.equal(recovery, 0);
-assert.equal(cleanups, 1);
-{
-  const current = defaultRelationshipState(village.seed);
-  const liveWorld = { ...village, relationshipContext: current };
-  const parseLive = (raw: unknown, source: string) =>
-    parseRelationshipProposals(raw, source, lines, liveWorld, (row) => row, true, current, true);
-  const row = proposal("Friends");
-  row.liveAfter = after("Friends", [terms]);
-  row.sceneAfter = after("Unrelated older wording");
-  const original = structuredClone(row);
-  const first = parseLive({ ...emptyRelationshipReview(), changes: [row] }, "live-first");
-  assert.deepEqual(first.rejections, []);
-  assert.deepEqual(first.review.changes[0]!.sceneAfter, first.review.changes[0]!.liveAfter);
-  assert.deepEqual(row, original, "the raw System proposal stays available for audit");
-  applyRelationshipReview(current, first.review, liveWorld, "live-first", village.foundedAt, Date.now(), current);
-  const record = Object.values(current.sharedRecords)[0]!;
-  const update = proposal("Friends", 1);
-  update.liveAfter = after("Friends", [
-    { ...terms, id: record.id, expectedRevision: record.revision, status: "fulfilled" },
-  ]);
-  const source = { ...emptyRelationshipReview(), changes: [update] };
-  const next = parseLive(source, "live-next");
-  assert.deepEqual(next.rejections, []);
-  applyRelationshipReview(current, next.review, liveWorld, "live-next", village.foundedAt, Date.now(), current);
-  const replay = parseLive(source, "live-next");
-  assert.deepEqual(replay.rejections, [], "already applied shared-record updates replay without stale revalidation");
-  assert.equal(replay.review.changes.length, 0);
-  assert.equal(relationshipFor(current, "ada", "player").revision, 2);
-
-  const intention = {
-    actorId: "ada",
-    expectedRevision: 0,
-    lineIds: ["a"],
-    sceneItems: [],
-    items: [{ id: "", targetIds: ["player"], text: "Send a dinner note", reason: "A shared plan", status: "active" }],
-  };
-  const intentions = parseLive({ ...emptyRelationshipReview(), intentions: [intention] }, "live-intentions");
-  assert.deepEqual(intentions.rejections, []);
-  applyRelationshipReview(
-    current,
-    intentions.review,
-    liveWorld,
-    "live-intentions",
-    village.foundedAt,
-    Date.now(),
-    current,
-  );
-  const receipt = current.intentionReceipts["live-intentions:intentions:ada"]!;
-  assert.equal(receipt.sceneRevision, 1, "aliased live authority does not double-advance the intention revision");
-  assert.equal(receipt.liveRevision, 1);
-  assert.deepEqual(receipt.sceneAfter, receipt.liveAfter);
-  assert.deepEqual(
-    parseLive({ ...emptyRelationshipReview(), intentions: [intention] }, "live-intentions").rejections,
-    [],
-  );
-  const stale = parseLive({ ...emptyRelationshipReview(), changes: [proposal("Friends")] }, "another-source");
   assert.throws(
-    () => applyRelationshipReview(current, stale.review, liveWorld, "another-source", village.foundedAt),
-    /revision|changed/i,
+    () =>
+      f.keep({
+        ...directed,
+        id: "unshared",
+        holders: [mara, f.actor("leo")],
+        text: "PRIVATE: Mara feels more guarded.",
+        relationship: { impact: "small-negative", answer: "I feel more guarded." },
+      }),
+    /answer needs/,
   );
-}
-console.log("villages-relationships: ok");
+  f.keep({
+    ...directed,
+    id: "shared-change",
+    holders: [mara, player],
+    text: "Mara says she looks forward to your visits.",
+    relationship: { impact: "meaningful-positive", answer: "I look forward to your visits." },
+  });
+  f.cold();
+  assert.equal(score().score, 6);
+  assert.equal(score().answer, "I look forward to your visits.");
+  f.keep({
+    ...directed,
+    id: "disclosure",
+    holders: [mara, player],
+    text: "Mara says your visits brighten her day.",
+    relationship: { answer: "I think you brighten my day." },
+  });
+  assert.equal(score().score, 6);
+  assert.equal(score().answer, "I think you brighten my day.");
+  const fifteenWords = "You make the garden feel a little more like home whenever you stop by, star.";
+  for (const answer of ["You brighten my day. come back soon.", fifteenWords.replace("star.", "dear star.")]) {
+    assert.throws(
+      () =>
+        f.keep({
+          ...directed,
+          id: "invalid-answer",
+          holders: [mara],
+          text: answer,
+          relationship: { answer },
+        }),
+      /relationship answer must be one sentence of at most 15 words/,
+    );
+  }
+  assert.equal(score().answer, "I think you brighten my day.");
+  f.keep({
+    ...directed,
+    id: "fifteen-words",
+    holders: [mara],
+    text: fifteenWords,
+    relationship: { answer: fifteenWords },
+  });
+  f.cold();
+  assert.equal(score().answer, fifteenWords);
+  assert.equal(f.profiles()[0].scores.find((row) => row.person.id === "leo")?.score, 0);
+});
+
+await runCase("relationships/daily-pacing", () => {
+  const f = fixture();
+  const mara = f.actor("mara");
+  const player = f.actor("player");
+  const score = () => f.profiles()[0].scores.find((row) => row.person.id === "player")!.score;
+  const shift = (
+    id: string,
+    impact: NonNullable<NonNullable<ContinuityWrite["relationship"]>["impact"]>,
+    day = 9,
+    earlierId?: string,
+  ) =>
+    f.keep(
+      {
+        id,
+        holders: [mara],
+        owner: mara,
+        about: [player],
+        class: "perspective",
+        current: true,
+        text: id,
+        relationship: { impact },
+      },
+      "mara",
+      undefined,
+      f.state.continuity.revision,
+      new Date(Date.UTC(2026, 10, day, 12)).toISOString(),
+      earlierId,
+    );
+  shift("new-warmth", "small-positive");
+  assert.equal(score(), 3);
+  shift("meaningful-help", "meaningful-positive");
+  assert.equal(score(), 6);
+  f.cold();
+  shift("same-day-proof", "turning-positive", 9, "new-warmth");
+  assert.equal(score(), 6, "a source from the same Village day cannot lift the gain limit");
+  shift("friction", "meaningful-negative");
+  assert.equal(score(), 0);
+  shift("breach", "turning-negative");
+  assert.equal(score(), -10, "serious harm still counts after both ordinary allowances are used");
+  shift("another-breach", "turning-negative");
+  assert.equal(score(), -10);
+  shift("follow-through", "turning-positive", 10, "new-warmth");
+  assert.equal(score(), 0, "a witnessed earlier day qualifies for the new day's turning point");
+  for (let day = 11; day <= 20; day++) shift("earned-" + day, "turning-positive", day, "new-warmth");
+  assert.equal(score(), 68, "ten maximum positive days from neutral follow the shrinking allowance");
+});
+
+await runCase("relationships/romantic-interest", () => {
+  const f = fixture();
+  const mara = f.actor("mara"),
+    leo = f.actor("leo");
+  const towards = (owner: string, subject: string) =>
+    f
+      .profiles()
+      .find((row) => row.characterId === owner)!
+      .scores.find((row) => row.person.id === subject)!;
+  const privateWrite = {
+    holders: [mara],
+    owner: mara,
+    about: [leo],
+    class: "perspective" as const,
+    current: true,
+    text: "PRIVATE: this changed Mara’s attraction.",
+  };
+  const change = (
+    id: string,
+    relationship: ContinuityWrite["relationship"],
+    day = at,
+    speaker = "leo",
+    revision?: number,
+  ) => f.keep({ ...privateWrite, id, relationship }, speaker, undefined, revision, day);
+  assert.equal(towards("mara", "leo").romanticInterest, 0);
+  const revision = f.state.continuity.revision;
+  change("spark", { impact: "small-positive", romance: "grows" });
+  assert.equal(towards("mara", "leo").score, 3);
+  assert.equal(towards("mara", "leo").romanticInterest, 1);
+  assert.equal(towards("leo", "mara").romanticInterest, 0);
+  assert.throws(() => change("stale", { romance: "drops" }, at, "leo", revision), /romantic interest changed/);
+  assert.throws(() => change("no-subject", { romance: "grows" }, at, "mara"), /witness this interaction/);
+  assert.throws(
+    () =>
+      f.keep(
+        { ...privateWrite, holders: [mara, leo], id: "shared-romance", relationship: { romance: "grows" } },
+        "mara",
+      ),
+    /witness this interaction/,
+  );
+  change("repeat", { romance: "grows" });
+  assert.equal(towards("mara", "leo").romanticInterest, 1);
+  change("cooling", { romance: "fades" });
+  assert.equal(towards("mara", "leo").romanticInterest, 0);
+  change("same-day", { romance: "grows" });
+  assert.equal(towards("mara", "leo").romanticInterest, 0);
+  change("next-day", { romance: "grows" }, "2026-11-10T12:00:00.000Z");
+  change("warmth-only", { impact: "meaningful-positive" }, "2026-11-10T12:01:00.000Z", "mara");
+  f.cold();
+  assert.equal(towards("mara", "leo").score, 9);
+  assert.equal(towards("mara", "leo").romanticInterest, 1);
+  assert(!JSON.stringify(f.profiles()).includes("PRIVATE"));
+  const scoped = continuityCaptureSchema.parse(captureContinuityContext(f.state, ["mara", "leo"], "", at));
+  assert.deepEqual(scoped.prompt.relationships, [{ for: "mara", about: "leo", score: 9, romanticInterest: 1 }]);
+  const unrelated = captureContinuityContext(f.state, ["player", "leo"], "", at);
+  assert.equal(unrelated.prompt.relationships, undefined);
+  change("marked-aversion", { romance: "strong-aversion" });
+  assert.equal(towards("mara", "leo").romanticInterest, 1, "an earlier saved day cannot revise Romance");
+  change("current-aversion", { romance: "strong-aversion" }, "2026-11-11T12:00:00.000Z");
+  change("cooling-without-attraction", { romance: "drops" }, "2026-11-11T12:01:00.000Z");
+  f.cold();
+  assert.equal(towards("mara", "leo").romanticInterest, -2);
+  change("easing", { romance: "eases" }, "2026-11-12T12:00:00.000Z");
+  assert.equal(towards("mara", "leo").romanticInterest, -1);
+  f.state.villagers[0].incarnation = "replacement";
+  assert.equal(towards("mara", "leo").romanticInterest, 0);
+});
+
+await runCase("relationships/answer-cadence", () => {
+  const f = fixture();
+  const mara = f.actor("mara");
+  const player = f.actor("player");
+  const calendar = (day: number) =>
+    capturedSceneCalendar({ startedAt: new Date(Date.UTC(2026, 10, day, 12)).toISOString() }, "UTC");
+  const due = (day: number) => dueRelationshipAnswers(f.state, calendar(day), [mara.id]).owners.length;
+  const directed = { owner: mara, about: [player], class: "perspective" as const, current: true, holders: [mara] };
+  assert.equal(due(9), 0);
+  f.state.villagers[0].relationshipScene = { id: "scene-first", endedAt: at };
+  assert.equal(due(9), 1);
+  f.keep({
+    ...directed,
+    id: "first-answer",
+    text: "I’m curious about you.",
+    relationship: { answer: "I’m curious about you." },
+  });
+  const exchange = (id: string, relationship: NonNullable<ContinuityWrite["relationship"]>, text: string) => {
+    const revision = f.state.continuity.revision;
+    f.keep({ ...directed, id, text, relationship }, mara.id);
+    recordLetterPerception(f.state, mara.id, id, at, true, revision);
+  };
+  exchange("slightly-warmer", { impact: "small-positive" }, "Mara enjoys the conversation.");
+  assert.equal(due(25), 0, "time and ordinary within-band drift leave the existing line alone");
+  const boundary = "Mara wants to keep this platonic.";
+  exchange("boundary", { perception: true }, boundary);
+  const pending = perceptionPrompt(f.state, [mara.id])[0]!;
+  assert.equal(pending.warmth, 3, "a new boundary can qualify without a score change");
+  assert.equal(pending.romance, 0);
+  f.state.villagers[0].perceptionAssessed = pending.basis;
+  assert.equal(due(9), 0, "an assessed trigger does not spend allowance a second time");
+  exchange("repeated-boundary", { perception: true }, boundary);
+  assert.equal(due(9), 0);
+});
+
+await runCase("relationships/shared-terms", () => {
+  const f = fixture(),
+    terms =
+      "Mara and Leo will visit the fair only if Delia comes, the path is open, and nobody has a work commitment. 🌿";
+  const root = f.keep(
+    {
+      id: "offer",
+      holders: [f.actor("player"), f.actor("mara"), f.actor("leo")],
+      class: "commitment",
+      text: terms,
+      offer: { proposer: "mara", participants: ["mara", "leo"] },
+    },
+    "mara",
+    "offer",
+  );
+  f.keep(
+    {
+      id: "accept",
+      holders: [f.actor("leo"), f.actor("mara")],
+      target: f.target(root.id, ["mara", "leo"]),
+      accept: "leo",
+    },
+    "leo",
+    "accept",
+  );
+  f.cold();
+  const publicEntry = f.profiles()[0].entries[0];
+  assert.equal(publicEntry.text, terms);
+  assert.equal(publicEntry.offer?.state, "offered", "the notebook cannot see an unheard later acceptance");
+  assert.equal(inspectContinuityRelationships(f.state, "mara", at)[0].offer?.state, "accepted");
+  const motive = f.keep({
+    id: "motive",
+    holders: [f.actor("mara")],
+    owner: f.actor("mara"),
+    class: "motivation",
+    text: "PRIVATE: Mara wants to make time for Leo.",
+    current: true,
+  });
+  const facet = f.keep({
+    id: "boundary",
+    holders: [f.actor("mara")],
+    parentId: motive.id,
+    class: "perspective",
+    facet: "boundary",
+    about: [f.actor("leo")],
+    text: "Mara will not pressure Leo to cancel work.",
+    current: true,
+  });
+  assert(!f.profiles().some((profile) => profile.entries.some((entry) => [motive.id, facet.id].includes(entry.id))));
+  assert.equal(
+    inspectContinuityRelationships(f.state, "mara", at).find((entry) => entry.id === facet.id)?.parentId,
+    motive.id,
+  );
+});
+await runCase("relationships/common-protection", () => {
+  const f = fixture(),
+    root = f.keep({
+      id: "concern",
+      holders: [f.actor("player"), f.actor("mara")],
+      owner: f.actor("mara"),
+      class: "perspective",
+      text: "Mara worries the player is leaving.",
+      current: true,
+    });
+  const before = f.profiles();
+  let inspection = inspectContinuityMemory(f.state, root.id, "mara", true, at);
+  f.state.continuity = changeContinuityMemory(
+    f.state,
+    root.id,
+    {
+      operationId: "correct",
+      seed: f.state.seed,
+      target: inspection.target!,
+      knowers: ["mara"],
+      text: "Mara understands that the trip is temporary.",
+    },
+    "repair",
+    at,
+  );
+  f.cold();
+  const corrected = inspectContinuityRelationships(f.state, "mara", at)[0];
+  assert.equal(corrected.text, "Mara understands that the trip is temporary.");
+  assert.deepEqual(corrected.support, []);
+  assert.deepEqual(f.profiles(), before);
+  assert.equal(
+    continuityMemoryLibrary(f.state, { inspection: true, characterId: "mara" }, at).entries[0].kind,
+    "perspective",
+    "common Inspect exposes mental entries to existing Correct/Forget controls",
+  );
+  inspection = inspectContinuityMemory(f.state, root.id, "player", true, at);
+  f.state.continuity = changeContinuityMemory(
+    f.state,
+    root.id,
+    { operationId: "forget-player", seed: f.state.seed, target: inspection.target!, knowers: ["player"] },
+    "forget",
+    at,
+  );
+  assert.deepEqual(f.profiles()[0].entries, []);
+});
+await runCase("relationships/identity-labels", () => {
+  const f = fixture();
+  const root = f.keep({
+    id: "old-friendship",
+    holders: [f.actor("player"), f.actor("mara")],
+    owner: f.actor("mara"),
+    class: "perspective",
+    about: [f.actor("leo")],
+    text: "Mara considers Leo a friend, though they disagree about work.",
+    current: true,
+  });
+  f.state.villagers[0].incarnation = "replacement";
+  f.state.villagers[0].cardSnapshot.name = "New Mara";
+  assert.deepEqual(f.profiles()[0].entries, []);
+  assert.equal(f.profiles()[1].entries[0].owner?.name, "Former resident");
+  assert.equal(
+    inspectContinuityMemory(f.state, root.id, "player", false, at).knowers[0].support[0].speaker?.name,
+    "Former resident",
+  );
+  assert.deepEqual(inspectContinuityRelationships(f.state, "mara", at), []);
+  f.state.villagers[1].incarnation = "replacement";
+  assert.deepEqual(f.profiles()[1].entries, [], "old subject bindings cannot attach notes to a replacement");
+});
+await runCase("relationships/native-access", () => {
+  const f = fixture(),
+    venue = venueFixture({ id: "home", residentIds: ["mara"] });
+  venue.access!.managerIds = ["mara"];
+  const zone = venue.zones!.find((zone) => zone.kind !== "exterior")!;
+  zone.seen = true;
+  f.state.venues = [venue];
+  const grant = "native-invitation";
+  applyAccessCommand(
+    venue,
+    readAccessCommand({
+      operationId: grant,
+      expectedRevision: venue.access!.revision,
+      zoneId: zone.id,
+      action: "invite",
+      visitorId: "player",
+      duration: "standing",
+      accompanied: false,
+      outsideHours: true,
+    }),
+    "mara",
+    at,
+    ["player", "mara"],
+    ["invitation"],
+  );
+  assert.deepEqual(f.profiles()[0].access, [], "unlearned permissions cannot expose a remote Zone");
+  retainNativeFact(
+    f.state,
+    {
+      id: grant,
+      kind: "access",
+      targetId: venue.id,
+      revision: venue.access!.revision,
+      text: "Mara gave the player standing permission.",
+      witnesses: ["player", "mara"],
+    },
+    at,
+  );
+  f.cold();
+  assert.equal(f.profiles()[0].access[0]?.zoneId, zone.id);
+  assert.equal(f.profiles()[0].access[0]?.active, true);
+  zone.preparation = { status: "pending" };
+  assert.equal(f.profiles()[0].access[0]?.active, false);
+  delete zone.preparation;
+  f.state.villagers[0].incarnation = "replacement";
+  assert.deepEqual(f.profiles()[0].access, [], "a replacement does not inherit the old issuer's invitation");
+});
+await runCase("relationships/access-calendar", () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = "UTC";
+    assert.equal(new Date(at).getHours(), 12);
+    for (const open of [false, true]) {
+      const f = fixture(),
+        venue = venueFixture({ id: "home", residentIds: ["mara"] }),
+        zone = venue.zones!.find((zone) => zone.kind !== "exterior")!,
+        grant = "calendar-invitation";
+      f.state.timeZone = "America/Los_Angeles";
+      f.state.venues = [venue];
+      venue.occupancy.playerHome = false;
+      venue.access!.managerIds = ["mara"];
+      zone.seen = true;
+      zone.access = {
+        ...zone.access!,
+        mode: "permission-required",
+        managerIds: ["mara"],
+        memberIds: [],
+        memberRoles: [],
+        visitorHours: [{ days: ["Monday"], start: open ? "03:00" : "11:00", end: open ? "05:00" : "13:00" }],
+      };
+      applyAccessCommand(
+        venue,
+        readAccessCommand({
+          operationId: grant,
+          expectedRevision: venue.access!.revision,
+          zoneId: zone.id,
+          action: "invite",
+          visitorId: "player",
+          duration: "standing",
+          accompanied: false,
+          outsideHours: false,
+        }),
+        "mara",
+        at,
+        ["player", "mara"],
+        ["invitation"],
+      );
+      retainNativeFact(
+        f.state,
+        {
+          id: grant,
+          kind: "access",
+          targetId: venue.id,
+          revision: venue.access!.revision,
+          text: "Mara granted standing permission during visitor hours.",
+          witnesses: ["player", "mara"],
+        },
+        at,
+      );
+      f.cold();
+      const before = structuredClone(venue.access);
+      assert.equal(f.profiles()[0].access[0]?.active, open, "The People book uses Village-local visitor hours");
+      assert.deepEqual(venue.access, before, "Reading availability cannot change the underlying invitation");
+    }
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+await runCase("relationships/pure-reads", async () => {
+  const f = fixture();
+  f.keep({
+    id: "known",
+    holders: [f.actor("player"), f.actor("mara")],
+    owner: f.actor("mara"),
+    class: "perspective",
+    text: "Mara enjoys the player's company.",
+  });
+  for (const field of ["relationshipContext", "socialOutbox"])
+    Object.defineProperty(f.state, field, {
+      configurable: true,
+      get() {
+        throw new Error("retired state read");
+      },
+    });
+  let clarified = 0;
+  const service = createRelationships({
+    readVillageState: async () => f.state,
+    now: () => new Date(at),
+    clarifyStartingTies: async () => {
+      clarified++;
+    },
+    backgroundWorkSummaries: async () => [],
+  } as any);
+  const before = memoryHash([f.state.continuity, f.state.episodes, f.state.startingHistory]);
+  await service.readRelationshipsView();
+  const inspect = await service.readRelationshipsInspect();
+  assert.equal(inspect.residents[0].entries[0].text, "Mara enjoys the player's company.");
+  assert.equal(memoryHash([f.state.continuity, f.state.episodes, f.state.startingHistory]), before);
+  await service.clarifyRelationships({ text: "An existing clarification" });
+  assert.equal(clarified, 1);
+});
+
+await runCase("relationships/repair-baseline", () => {
+  const f = fixture(),
+    owner = f.actor("mara"),
+    subject = f.actor("player");
+  const repair = (warmth: number, romance: number, id: string) =>
+    applyRelationshipRepair(
+      f.state,
+      "mara",
+      "player",
+      {
+        operationId: id,
+        recordId: "",
+        action: "correct",
+        values: { warmth, romance, answer: "I enjoy your company." },
+        knowers: [],
+        expectedRecord: "",
+      },
+      at,
+    );
+  const admitted = f.state.continuity.revision;
+  repair(-100, 3, "baseline-first");
+  f.keep({
+    id: "loss",
+    owner,
+    holders: [owner],
+    about: [subject],
+    class: "perspective",
+    current: true,
+    text: "Mara feels more guarded after that exchange.",
+    relationship: { impact: "small-negative" },
+  });
+  repair(100, 3, "baseline-second");
+  f.keep({
+    id: "later-loss",
+    owner,
+    holders: [owner],
+    about: [subject],
+    class: "perspective",
+    current: true,
+    text: "Mara feels guarded again.",
+    relationship: { impact: "small-negative" },
+  });
+  repair(100, 3, "baseline-third");
+  const before = structuredClone(f.state.continuity);
+  f.cold();
+  assert.deepEqual(f.state.continuity, before, "baselines and daily usage survive immutable-page reload");
+  const score = f.profiles()[0].scores.find((row) => row.person.id === "player")!;
+  assert.equal(score.score, 100);
+  assert.equal(score.romanticInterest, 3);
+  assert.equal(score.answer, "I enjoy your company.");
+  const note = relationshipRepairRecords(f.state, "mara")
+    .find((record) => record.id === '["relationship","mara","player"]')!
+    .fields.find((field) => field.key === "answer")!;
+  assert.equal(note.label, "Perspective Note");
+  assert.equal(note.value, score.answer);
+  assert.equal(f.profiles()[1].scores.find((row) => row.person.id === "mara")!.score, 0);
+  assert.throws(
+    () =>
+      f.keep(
+        {
+          id: "stale-answer",
+          owner,
+          holders: [owner],
+          about: [subject],
+          class: "perspective",
+          current: true,
+          text: "Mara gives an outdated answer.",
+          relationship: { answer: "I prefer some distance." },
+        },
+        "mara",
+        undefined,
+        admitted,
+      ),
+    /relationship changed in REPAIR/,
+  );
+  assert.throws(() => repair(100.5, 3, "fraction"), /whole-number/);
+});

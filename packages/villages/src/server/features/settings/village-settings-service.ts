@@ -1,11 +1,17 @@
 import { readWorldName } from "../../../shared/helpers/resident-admission.js";
 import { readSceneryStyleProfileId } from "../../domain/rules/image-style-profiles.js";
-import type { VillageSnapshot, VillageState, VillageBackgroundPace } from "../../domain/models/world.js";
-import { badRequest } from "../../domain/rules/errors.js";
+import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
+import { VILLAGE_ACTIVITY_POLICY, isVillageBackgroundPace } from "../../../shared/helpers/activity-policy.js";
+import { badRequest, conflict } from "../../domain/rules/errors.js";
 import { readLoreTokenBudget, readSelectedLorebookIds } from "../../domain/rules/lore-policy.js";
 import { readSceneryStyle } from "../../domain/rules/scenery-context.js";
 import { readBool } from "../../domain/rules/village-projections.js";
-import { readPromptBox, readVillageName } from "../../domain/rules/world-input.js";
+import { readVillageName } from "../../domain/rules/world-input.js";
+
+export function readVillageBackgroundPace(value: unknown) {
+  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Off, Quiet, Average or Busy for Pace.");
+  return value;
+}
 
 export interface VillageSettingsPorts {
   mutateVillageState(update: (state: VillageState) => void): Promise<VillageState>;
@@ -21,15 +27,6 @@ export function createVillageSettings({
   readLinkedPersona,
   activityChanged,
 }: VillageSettingsPorts) {
-  /** Store the box: what a villager in this village knows. */
-  async function setVillagePromptKnowledge(value: unknown): Promise<VillageSnapshot> {
-    const text = readPromptBox(value, "The information villagers know");
-    await mutateVillageState((state) => {
-      state.promptKnowledge = text;
-    });
-    return buildVillageSnapshot();
-  }
-
   async function setVillageLoreSettings(idsValue?: unknown, budgetValue?: unknown): Promise<VillageSnapshot> {
     const ids = idsValue === undefined ? undefined : readSelectedLorebookIds(idsValue);
     const budget = budgetValue === undefined ? undefined : readLoreTokenBudget(budgetValue);
@@ -42,14 +39,20 @@ export function createVillageSettings({
 
   /** Set the allowance for optional resident planning and new Wishes. */
   async function setVillageBackgroundPace(value: unknown): Promise<VillageSnapshot> {
-    const paces: readonly VillageBackgroundPace[] = ["off", "quiet", "balanced", "lively"];
-    if (typeof value !== "string" || !paces.includes(value as VillageBackgroundPace)) {
-      throw badRequest("Choose Off, Quiet, Average or Busy for Pace.");
-    }
-    await mutateVillageState((state) => {
-      state.backgroundPace = value as VillageBackgroundPace;
+    const pace = readVillageBackgroundPace(value);
+    const state = await mutateVillageState((state) => {
+      const catchup = state.returnCatchup?.batch?.status;
+      if (catchup === "queued" || catchup === "running")
+        throw conflict("Wait for Village catch-up before changing Pace.");
+      const batch = state.returnCatchup?.batch;
+      if (batch?.status === "failed" && batch.dailyReviewLimit === undefined)
+        batch.dailyReviewLimit = Math.max(
+          batch.opportunityLimit,
+          VILLAGE_ACTIVITY_POLICY[state.backgroundPace === "off" ? "lively" : state.backgroundPace].reviews,
+        );
+      state.backgroundPace = pace;
     });
-    activityChanged?.();
+    if (state.returnCatchup?.batch?.status !== "failed") activityChanged?.();
     return buildVillageSnapshot();
   }
 
@@ -87,10 +90,34 @@ export function createVillageSettings({
     return buildVillageSnapshot();
   }
 
+  async function setSpontaneousEvents(value: unknown): Promise<VillageSnapshot> {
+    if (typeof value !== "boolean") throw badRequest("Spontaneous events must be on or off.");
+    await mutateVillageState((state) => {
+      if (value) state.spontaneousEvents = true;
+      else delete state.spontaneousEvents;
+    });
+    return buildVillageSnapshot();
+  }
+
   async function setVillageCharacterSpeechColors(value: unknown): Promise<VillageSnapshot> {
     if (typeof value !== "boolean") throw badRequest("Character speech colors must be on or off.");
     await mutateVillageState((state) => {
       state.characterSpeechColors = value;
+    });
+    return buildVillageSnapshot();
+  }
+
+  async function setMenuAppearance(value: unknown): Promise<VillageSnapshot> {
+    if (value !== "auto" && value !== "day" && value !== "night") throw badRequest("Choose Day & night, Day or Night.");
+    await mutateVillageState((state) => {
+      state.menuAppearance = value;
+    });
+    return buildVillageSnapshot();
+  }
+  async function setLorebookChipsEnabled(value: unknown): Promise<VillageSnapshot> {
+    if (typeof value !== "boolean") throw badRequest("Lorebook chips must be on or off.");
+    await mutateVillageState((state) => {
+      state.lorebookChipsEnabled = value;
     });
     return buildVillageSnapshot();
   }
@@ -179,21 +206,21 @@ export function createVillageSettings({
       if (value.sceneryArtStyle !== undefined) state.sceneryArtStyle = readSceneryStyle(value.sceneryArtStyle);
       if (value.personalizeVenueImagesByDefault !== undefined)
         state.personalizeVenueImagesByDefault = readBool(value.personalizeVenueImagesByDefault);
-      if (value.useVisualLoreByDefault !== undefined)
-        state.useVisualLoreByDefault = readBool(value.useVisualLoreByDefault);
     });
     return buildVillageSnapshot();
   }
 
   return {
-    setVillagePromptKnowledge,
     setVillageLoreSettings,
     setVillageBackgroundPace,
     setVillageNarrativeConsequence,
     setVillageSpriteCardFlipEnabled,
     setVillageSpriteVariantsEnabled,
     setVillageSendOnEnter,
+    setSpontaneousEvents,
     setVillageCharacterSpeechColors,
+    setMenuAppearance,
+    setLorebookChipsEnabled,
     setVillageName,
     setVillagePlayer,
     setVillageWorldName,

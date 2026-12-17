@@ -1,13 +1,15 @@
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { activeOuting } from "./outing-presence.js";
 import type { ResidentPlanningOpportunity, VillageState } from "../models/world.js";
 import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
 import { localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
-import { villagerPlaceView } from "./village-projections.js";
+import { villagePresence } from "./village-projections.js";
+import { restingAgendaBlock } from "./agenda-plan.js";
 import { canEnter } from "./social-rules.js";
-import { admitNarrative } from "./narrative-development.js";
+import { admitDueWorldDevelopment } from "./narrative-development.js";
 import { preferredActivityLane } from "./activity-arbitration.js";
 import { cloneVillageContext } from "./world-context-copy.js";
 
@@ -20,6 +22,7 @@ export function returnCatchupOpportunities(
   until: Date,
   limit: number,
   residentsEligible = true,
+  eligible: (opportunity: ResidentPlanningOpportunity) => boolean = () => true,
 ): { opportunities: ResidentPlanningOpportunity[]; reason: string } {
   const start = from.getTime(),
     end = until.getTime();
@@ -38,7 +41,7 @@ export function returnCatchupOpportunities(
     const joined = Date.parse(resident.addedAt),
       card = Date.parse(resident.cardSnapshot.capturedAt);
     const eligible = Number.isFinite(joined) && joined <= start && Number.isFinite(card) && card <= start;
-    if (!eligible) omissions.add("Some residents lacked departure-time identity or were held by the opening.");
+    if (!eligible) omissions.add("Some residents lacked departure-time identity.");
     return eligible;
   });
   const day = new ZonedDate(windowStart, zone);
@@ -50,7 +53,7 @@ export function returnCatchupOpportunities(
       const resident = projected.villagers.find((row) => row.characterId === original.characterId)!;
       return {
         resident,
-        blocks: resident.agenda ? agendaBlocksFor(resident.agenda, resident.ingestSchedule !== false, day) : [],
+        blocks: resident.agenda ? agendaBlocksFor(resident.agenda, day) : [],
       };
     });
     const scheduleBoundaries = new Set(
@@ -79,40 +82,44 @@ export function returnCatchupOpportunities(
       previousMinute = minute;
     }
     boundaries.push(nextDay.getTime());
+    for (const outing of Object.values(captured.residentPlans.outings ?? {}))
+      for (const time of [Date.parse(outing.from), Date.parse(outing.until)])
+        if (time > day.getTime() && time < nextDay.getTime() && !boundaries.includes(time)) boundaries.push(time);
+    boundaries.sort((a, b) => a - b);
     for (let index = 0; index + 1 < boundaries.length; index++) {
       const left = Math.max(windowStart, boundaries[index]!),
         right = Math.min(end, boundaries[index + 1]!);
       if (right <= left) continue;
       const at = new ZonedDate(left + Math.floor((right - left) / 2), zone);
       const minute = at.getHours() * 60 + at.getMinutes();
+      const presence = villagePresence(projected, minute, at);
       const groups = new Map<string, string[]>();
-      const awake: string[] = [];
       for (const { resident, blocks } of schedules) {
         const block = blocks.find((row) => row.startMinute <= minute && row.endMinute > minute);
-        if (!block) {
+        const outing = activeOuting(projected, resident, at);
+        if (!block && !outing) {
           omissions.add("Some intervals had no saved resident routine.");
           continue;
         }
-        if (/\b(?:sleep(?:ing)?|asleep|hibernate|hibernating|dormant)\b/iu.test(block.activity)) {
+        if (!outing && restingAgendaBlock(block ?? null)) {
           omissions.add("Sleeping intervals were skipped.");
           continue;
         }
-        awake.push(resident.characterId);
-        if (!block.venueId) {
+        if (!outing && !block?.venueId) {
           omissions.add("Some routines did not identify a Venue for an encounter.");
           continue;
         }
-        const venue = captured.venues.find((row) => row.id === block.venueId);
-        if (!venue || venue.constructionStatus === "worksite") {
+        const venue = outing?.venue ?? captured.venues.find((row) => row.id === block?.venueId);
+        if (!venue) {
           omissions.add("Some scheduled Venues were unavailable.");
           continue;
         }
-        const place = villagerPlaceView(projected, resident, null, minute, at);
+        const place = presence.get(resident.characterId);
         if (
           !place ||
           place.id !== venue.id ||
           !place.zoneId ||
-          (block.zoneId && block.zoneId !== place.zoneId) ||
+          (!outing && block?.zoneId && block.zoneId !== place.zoneId) ||
           !canEnter(projected, venue.id, place.zoneId, resident.characterId, at)
         ) {
           omissions.add("Some scheduled Zones could not be verified or entered.");
@@ -121,62 +128,48 @@ export function returnCatchupOpportunities(
         const key = JSON.stringify([venue.id, place.zoneId]);
         groups.set(key, [...(groups.get(key) ?? []), resident.characterId]);
       }
-      const involved = new Set<string>();
-      const add = (kind: "encounter" | "routine", actorIds: string[], venueId = "", zoneId = "") => {
-        const key = JSON.stringify([localDateKey(at), kind, actorIds, venueId, zoneId]);
-        if (seen.has(key)) return;
+      for (const [location, ids] of groups) {
+        if (ids.length < 2) continue;
+        const actorIds = ids.slice(0, 4);
+        const [venueId, zoneId] = JSON.parse(location) as [string, string];
+        const key = JSON.stringify([localDateKey(at), actorIds.toSorted(), venueId, zoneId]);
+        if (seen.has(key)) continue;
         seen.add(key);
         const instant = at.toISOString();
         candidates.push({
           id:
-            "return-" +
-            at.getTime() +
-            "-" +
-            hashString([captured.seed, kind, actorIds.join(","), venueId, zoneId].join("|")),
-          kind,
+            "return-" + at.getTime() + "-" + hashString([captured.seed, actorIds.join(","), venueId, zoneId].join("|")),
+          kind: "encounter",
           startsAt: instant,
           endsAt: instant,
           actorIds,
           venueId,
-          zoneId: zoneId || undefined,
-          facts:
-            kind === "encounter"
-              ? ["Captured routines place these residents together in this Zone."]
-              : ["A resident may reflect privately."],
+          zoneId,
+          facts: ["Captured routines place these residents together in this Zone."],
         });
-      };
-      for (const [key, ids] of groups) {
-        if (ids.length < 2) continue;
-        const actors = ids.slice(0, 4);
-        actors.forEach((id) => involved.add(id));
-        const [venueId, zoneId] = JSON.parse(key) as [string, string];
-        add("encounter", actors, venueId, zoneId);
       }
-      for (const id of awake) if (!involved.has(id)) add("routine", [id]);
     }
     day.setDate(day.getDate() + 1);
   }
-  let chosen = [
-    ...candidates.filter((row) => row.kind === "encounter"),
-    ...candidates.filter((row) => row.kind === "routine"),
-  ]
-    .slice(0, cap)
-    .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  if (captured.narrative) {
+  const supported = candidates.filter(eligible);
+  let chosen = supported.slice(0, cap).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  if (captured.narrative?.situations.some((row) => row.status === "active")) {
     chosen = [];
     let lane = preferredActivityLane(captured);
     const width = (end - windowStart) / cap;
     for (let index = 0; index < cap; index++) {
       const left = windowStart + index * width,
         right = left + width;
-      const resident = candidates.find(
+      const resident = supported.find(
         (row) =>
           Date.parse(row.startsAt) >= left &&
           Date.parse(row.startsAt) < right &&
           !chosen.some((selected) => selected.id === row.id),
       );
       const instant = new Date(left + width / 2).toISOString();
-      const grant = admitNarrative(captured, instant, "return-world:" + instant);
+      const grant = chosen.some((row) => row.kind === "world")
+        ? null
+        : admitDueWorldDevelopment(captured, instant, "return-world:" + instant);
       const world: ResidentPlanningOpportunity | null = grant
         ? {
             id: "return-world-" + Date.parse(instant),
@@ -189,7 +182,8 @@ export function returnCatchupOpportunities(
             facts: ["An independently grounded world opportunity within the saved departure interval."],
           }
         : null;
-      const selected = lane === "world" ? (world ?? resident) : (resident ?? world);
+      const supportedWorld = world && eligible(world) ? world : null;
+      const selected = lane === "world" ? (supportedWorld ?? resident) : (resident ?? supportedWorld);
       if (selected) {
         chosen.push(selected);
         lane = selected.kind === "world" ? "resident" : "world";
@@ -197,7 +191,8 @@ export function returnCatchupOpportunities(
     }
     chosen.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   }
-  if (candidates.length > chosen.length) omissions.add("Further opportunities exceeded the remaining allowance.");
+  if (supported.length !== candidates.length) omissions.add("Some departure evidence changed.");
+  if (supported.length > chosen.length) omissions.add("Further opportunities exceeded the remaining allowance.");
   return {
     opportunities: chosen,
     reason: [

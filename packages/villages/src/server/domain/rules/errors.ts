@@ -16,19 +16,27 @@ export class VillagesRequestError extends Error {
   }
 }
 
-/** System identified an unsupported player act in a specific returned draft. */
-export class UnsupportedPlayerAgency extends VillagesRequestError {
-  constructor() {
-    super(502, "The Scene reply invented a player action or speech. Retry to replace the reply; your input is saved.");
+/** Preserve the upstream status while the package route still reports a gateway failure. */
+export class EngineRefusal extends VillagesRequestError {
+  constructor(
+    readonly engineStatus: number,
+    message: string,
+    code?: string,
+  ) {
+    super(502, message, code);
   }
 }
 
-export function badRequest(message: string): VillagesRequestError {
-  return new VillagesRequestError(400, message);
+export function badRequest(message: string, code?: string): VillagesRequestError {
+  return new VillagesRequestError(400, message, code);
 }
 
-export function conflict(message: string): VillagesRequestError {
-  return new VillagesRequestError(409, message);
+export function repairFieldError(key: string, message: string, status = 400): VillagesRequestError {
+  return new VillagesRequestError(status, message, `repair-field:${key}`);
+}
+
+export function conflict(message: string, code?: string): VillagesRequestError {
+  return new VillagesRequestError(409, message, code);
 }
 
 export function notFound(message: string): VillagesRequestError {

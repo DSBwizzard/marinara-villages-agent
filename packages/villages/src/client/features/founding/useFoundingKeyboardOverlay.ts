@@ -40,7 +40,6 @@ export function useFoundingKeyboardOverlay(root: RefObject<HTMLElement | null>, 
         height = window.innerHeight;
         width = window.innerWidth;
         remember(node);
-        node.style.setProperty("--founding-viewport-height", `${height}px`);
         const room = `${node.getBoundingClientRect().height}px`;
         node.style.height = room;
         node.style.maxHeight = room;
@@ -102,7 +101,7 @@ export function useFoundingKeyboardOverlay(root: RefObject<HTMLElement | null>, 
         }
         const target = document.activeElement;
         if (!(target instanceof HTMLElement) || !node.contains(target)) return;
-        const scroller = target.closest<HTMLDialogElement>("dialog[open]") ?? node;
+        const scroller = target.closest<HTMLElement>("dialog[open], .villages-forging-body") ?? node;
         const bounds = target.getBoundingClientRect();
         const top = Math.max(viewport?.offsetTop ?? 0, scroller.getBoundingClientRect().top);
         if (bounds.bottom > bottom - 12) scroller.scrollTop += bounds.bottom - bottom + 12;

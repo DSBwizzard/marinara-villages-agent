@@ -1,778 +1,1017 @@
-import { fixtureWishIdentity, fixtureRelationshipIdentity } from "./helpers/village-storage.fixture.js";
+import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
+import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
+// Test cases: resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
 import assert from "node:assert/strict";
-import { authorBackgroundFixture } from "./helpers/village-storage.fixture.js";
-import { validateBackgroundResponse } from "../packages/villages/src/server/adapters/storage/background-responses.js";
+import { runCase } from "../scripts/test-cases.mjs";
+import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
   readEffectiveVillagerCard,
   readVillagerCard,
 } from "../packages/villages/src/server/adapters/engine/catalog.js";
-import {
-  coerceVillageState,
-  defaultVillageState,
-} from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
-import {
-  eventAttemptAvailable,
-  reserveEventAttempt,
-} from "../packages/villages/src/server/domain/rules/event-attempts.js";
-import { defaultRelationshipState } from "../packages/villages/src/server/domain/rules/relationship-rules.js";
-import { activateVillagerDay, planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
-import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { snapshotFromCard } from "../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
-import { localDateKey } from "../packages/villages/src/server/domain/rules/resident-planning.js";
-import { VILLAGE_ACTIVITY_POLICY } from "../packages/villages/src/shared/helpers/activity-policy.js";
-import { nextEventAttemptAt } from "../packages/villages/src/server/domain/rules/event-attempts.js";
-import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
-import { venueZones } from "../packages/villages/src/server/domain/rules/venue-zones.js";
 import { createResidentPlanning } from "../packages/villages/src/server/features/residents/resident-planning-service.js";
-import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
+import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
+import {
+  appendReturnRelationshipRefresh,
+  discoverReturnBatch,
+} from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
+import {
+  continuityRelationships,
+  perceptionPrompt,
+} from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import { reserveEventAttempt } from "../packages/villages/src/server/domain/rules/event-attempts.js";
+import {
+  readResidentPlanningInput,
+  readResidentPlanningProposal,
+} from "../packages/villages/src/server/domain/rules/resident-planning.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import {
+  continuityHolderKey,
+  continuityViews,
+  protectContinuity,
+} from "../packages/villages/src/server/domain/rules/continuity.js";
+import { readDeliveredLetter } from "../packages/villages/src/server/domain/rules/mail-delivery.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
+import type { VillageState, ResidentPlanningOpportunity } from "../packages/villages/src/server/domain/models/world.js";
+import {
+  readFoundingCircumstances,
+  seedFoundingCircumstances,
+} from "../packages/villages/src/server/domain/rules/founding-circumstances.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
+import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
+import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
+import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";
+import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
+import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
+import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
+import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
+import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
+import { venue as homeFixture } from "./fixtures/villages-resident-world.fixture.js";
+import { narrationAccessPrompt } from "../packages/villages/src/server/domain/rules/narration-access.js";
+import { narrationResidencePrompt } from "../packages/villages/src/server/domain/rules/narration-residence.js";
+import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
 
-const now = new Date(),
-  at = now.toISOString(),
-  dateKey = localDateKey(now);
-function fixture() {
-  const state = defaultVillageState();
-  state.seed = "planning";
-  state.name = "Test";
-  state.setting = "A shared village";
-  state.setupAt = state.foundedAt = state.simulatedThrough = at;
-  state.backgroundPace = "lively";
-  state.venues = [
-    venueDraft(
-      { id: "square", name: "Square", form: "Square", description: "An open square.", category: "public" },
-      null,
+function fixture(now = new Date(), maxOutputTokens = 4096) {
+  const at = now.toISOString(),
+    state = defaultVillageState();
+  Object.assign(state, {
+    seed: "native-planner",
+    name: "Test village",
+    setting: "A shared village",
+    setupAt: at,
+    foundedAt: new Date(now.getTime() - 86400000).toISOString(),
+    simulatedThrough: at,
+    timeZone: "UTC",
+    backgroundPace: "lively",
+  });
+  state.venues = [...[venueFixture({ id: "square", name: "Square", category: "public" })], ...sharedVenuesFixture()];
+  const zone = state.venues[0].zones!.find((row) => row.kind !== "exterior")!.id,
+    room = { kind: "room" as const, placeId: "square", zoneId: zone };
+  state.villagers = ["mara", "leo"].map((id) => ({
+    incarnation: "one",
+    characterId: id,
+    letterFontId: "caveat",
+    addedAt: at,
+    cardSnapshot: snapshotFromCard(
+      readVillagerCard({ id, comment: "", data: { name: id, description: "A distinctive complete character." } }),
+      1,
     ),
-    venueDraft(
-      {
-        id: "home",
-        name: "Empty home",
-        form: "House",
-        description: "A home.",
-        category: "residence",
-        classes: ["residence"],
-      },
-      null,
-    ),
-  ];
-  state.venues[0].occupancy.residentCharacterId = "a";
-  state.venues[0].residentIds = ["a"];
-  state.villagers = [
+    agenda: agendaFixture({
+      day: [
+        { startMinute: 0, endMinute: 1440, activity: "Free time", venueId: "square", zoneId: zone, flexible: true },
+      ],
+    }),
+  })) as VillageState["villagers"];
+  retainNativeFact(
+    state,
     {
-      characterId: "a",
-      cardSnapshot: snapshotFromCard(readVillagerCard({ id: "a", comment: "", data: { name: "Ada" } }), 1),
-      addedAt: at,
-      wishes: [],
-      remap: null,
-      remapFailure: null,
-      agenda: {
-        day: [],
-        routineSummary: "A quiet day",
-        source: "village",
-        generatedAt: at,
-        routineProfile: {
-          version: 1,
-          activities: [
-            { activity: "Resting", venueId: "", flexible: true, essential: false, duration: 90, parts: [0, 1, 2, 3] },
-          ],
-          days: Array.from({ length: 7 }, () => [0, 0, 0, 0, 0, 0, 0, 0]),
-          rhythm: [],
-        },
-      },
+      id: "room",
+      kind: "structure",
+      targetId: JSON.stringify([room.placeId, room.zoneId]),
+      revision: 1,
+      text: "A room with a blue cup on the shelf.",
+      witnesses: [],
     },
-  ] as any;
-  state.relationshipContext = defaultRelationshipState(state.seed);
-  state.relationshipContext.reviewedActorIds = ["a"];
+    at,
+    { room },
+  );
   const queued: any[] = [],
-    calls: any[] = [];
-  let payload: any = { social: null, routineIdea: null, housingRequests: [] },
-    activeScene: any = null,
-    memoryChanges: any[] = [],
-    legacy: any = null;
+    calls: any[] = [],
+    outputLimits: number[] = [],
+    reasoningHints: Array<string | null | undefined> = [],
+    background = createBackgroundContext();
+  let payload: any = {},
+    prior: any = null,
+    activeScene: any = null;
   const model: any = {
     connectionId: "fixture",
     model: "fixture",
-    maxOutputTokens: 4096,
+    maxOutputTokens,
     maxContext: 100000,
+    chatComplete: async () => ({ finishReason: "stop", content: JSON.stringify(payload) }),
     fitContext: (messages: any, options: any) => ({ messages, ...options }),
   };
   const service = createResidentPlanning({
     activeVenueSession: async () => activeScene,
-    relationshipIdentity: fixtureRelationshipIdentity,
-    wishIdentity: fixtureWishIdentity,
     readVillageState: async () => state,
     readEffectiveVillagerCard,
     queueBackgroundJob: async (input) => {
       queued.push(input);
     },
-    backgroundJobSnapshot: async (kind) => (kind === "story" ? legacy : null),
+    backgroundJobSnapshot: async () => prior,
     villagesLanguageModels: () => ({ resolveForRequest: async () => model }) as any,
     villagesConnectionIdFor: async () => "fixture",
     completeWithRoom: async (_model, messages, _tokens, options) => {
-      calls.push({ messages, options });
-      return {
-        finishReason: "stop",
-        content: JSON.stringify(
-          messages[0].content.startsWith("Independently interpret")
-            ? {
-                wishChanges: [],
-                memoryChanges,
-                relationshipReview: { changes: [], permissions: [], disclosures: [] },
-              }
-            : payload,
-        ),
-      } as any;
+      assert.equal(options?.responseFormat?.type, "json_object");
+      assert(messages.some((row) => row.role === "system" && /\bJSON\b/i.test(String(row.content))));
+      await options?.beforeBackgroundDispatch?.();
+      calls.push(messages);
+      outputLimits.push(_tokens);
+      reasoningHints.push(options.reasoningEffort);
+      const complete = background.backgroundCalls.getStore();
+      return complete ? complete(_model, messages, _tokens, options) : model.chatComplete(messages, options);
+    },
+  });
+  const views = (id: string) => continuityViews(state.continuity, continuityActor(state, id)!, at, new Set());
+  function correct() {
+    const key = continuityHolderKey(room),
+      record = state.continuity.records.find((row) => row.heads[key])!;
+    state.continuity = protectContinuity(
+      state.continuity,
+      { id: record.id, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+      [room],
+      "correct-room",
+      at,
+      { text: "An empty shelf." },
+    );
+  }
+  const encounter = (input: any) => ({
+    encounter: {
+      opportunityId: input.context.narration.opportunity.id,
+      lines: [
+        { id: "hello", speakerId: "mara", text: "How was your afternoon?" },
+        { id: "answer", speakerId: "leo", text: "Quiet, thank you." },
+      ],
     },
   });
   return {
+    now,
+    at,
     state,
-    service,
+    zone,
+    room,
     queued,
     calls,
-    scene: (value: any) => (activeScene = value),
+    outputLimits,
+    reasoningHints,
+    service,
+    background,
+    views,
+    correct,
+    encounter,
     payload: (value: any) => (payload = value),
-    memoryChanges: (value: any[]) => (memoryChanges = value),
-    legacy: (value: any) => (legacy = value),
+    prior: (value: any) => (prior = value),
+    scene: (value: any) => (activeScene = value),
   };
 }
-const f = fixture();
-await f.service.reconcile(now);
-assert.equal(f.calls.length, 0, "Discovery queues work without dispatching a model");
-assert.equal(f.queued[0].kind, "resident-planning");
-assert.equal(f.queued[0].finite, false);
-const input = f.queued[0].input;
-assert.equal(input.admitted.seed, f.state.seed);
-assert.equal(input.admitted.setupAt, f.state.setupAt);
-assert.equal(input.context.residents[0].capturedAt, f.state.villagers[0].cardSnapshot.capturedAt);
-assert.equal(input.opportunity.kind, "routine", "A lone resident still gets routine and housing choices");
-const quiet: any = await f.service.handler.generate(input);
-assert.equal(f.calls.length, 1);
-assert.deepEqual(quiet, { housingRequests: [], routineIdea: undefined, social: undefined, wishReflection: null });
-assert.equal(f.service.handler.valid(f.state, input), true);
-reserveEventAttempt(f.state, f.queued[0].revision, dateKey, now.getTime());
-f.service.handler.apply(f.state, input, quiet, { retrying: false });
-assert.equal(f.state.lastPlanningDate, dateKey);
-assert.equal(f.state.planningUsage.count, 1);
-await f.service.reconcile(now);
-assert.equal(f.queued.length, 1, "A quiet result retains the 15 minute spacing");
-f.service.handler.apply(f.state, input, quiet, { retrying: true });
-assert.equal(f.state.planningUsage.count, 1, "Replay cannot spend or apply the allowance twice");
-assert.equal(Object.hasOwn(f.state, "happenings"), false);
-assert.equal(Object.hasOwn(quiet, "happenings"), false);
-const paidRollover = structuredClone(f.state);
-paidRollover.simulatedThrough = new Date(now.getTime() + 86_400_000).toISOString();
-assert.equal(f.service.handler.valid(paidRollover, input), false, "Unreserved old live work remains stale.");
-assert.equal(
-  f.service.handler.valid(paidRollover, input, { activityAttemptId: "unrelated" }),
-  false,
-  "Another job's reservation cannot authorize this source.",
-);
-assert.equal(
-  f.service.handler.valid(paidRollover, input, { activityAttemptId: f.queued[0].revision }),
-  true,
-  "The matching live reservation survives a day rollover.",
-);
-paidRollover.eventAttempts = undefined;
-assert.equal(
-  f.service.handler.valid(paidRollover, input, { activityAttemptId: "purchased", activityDate: dateKey }),
-  true,
-  "Trusted saved-job dispatch evidence survives retirement of its old ledger row.",
-);
 
-const spending = fixture().state;
-assert.equal(coerceVillageState(structuredClone(spending)).returnCatchup, undefined, "Older villages need no batch.");
-assert.throws(
-  () =>
-    coerceVillageState({ ...structuredClone(spending), returnCatchup: { batch: { id: "batch", status: "invalid" } } }),
-  /catch-up batch/,
-);
-assert.throws(() => coerceVillageState({ ...structuredClone(spending), returnCatchup: [] }), /catch-up/);
-spending.backgroundPace = "balanced";
-spending.returnCatchup = { batch: { id: "batch", status: "running" } };
-assert.equal(eventAttemptAvailable(spending, dateKey, now.getTime()), false, "Ordinary activity waits for catch-up.");
-assert.equal(eventAttemptAvailable(spending, dateKey, now.getTime(), "other"), false);
-reserveEventAttempt(spending, "one", dateKey, now.getTime(), "batch");
-reserveEventAttempt(spending, "two", dateKey, now.getTime() + 1, "batch");
-reserveEventAttempt(spending, "three", dateKey, now.getTime() + 2, "batch");
-reserveEventAttempt(spending, "one", dateKey, now.getTime() + 3, "batch");
-assert.throws(
-  () => reserveEventAttempt(spending, "one", dateKey, now.getTime() + 3, "other"),
-  /batch is no longer active/,
-);
-for (let index = 4; index <= 6; index++)
-  reserveEventAttempt(spending, "review-" + index, dateKey, now.getTime() + index, "batch");
-assert.equal(eventAttemptAvailable(spending, dateKey, now.getTime() + 7, "batch"), false, "The daily limit is shared.");
-assert.equal(spending.eventAttempts!.attempts.length, 6, "A replay does not reserve another attempt.");
-spending.returnCatchup.batch!.status = "completed";
-assert.equal(eventAttemptAvailable(spending, dateKey, now.getTime() + 3), false, "Normal spacing remains in effect.");
-assert.throws(
-  () => reserveEventAttempt(spending, "one", dateKey, now.getTime() + 3, "batch"),
-  /batch is no longer active/,
-  "An existing reservation does not admit another dispatch after cancellation or completion.",
-);
-
-for (const [pace, count, minutes] of [
-  ["quiet", 2, 60],
-  ["balanced", 6, 30],
-  ["lively", 12, 15],
-] as const) {
-  const state = fixture().state;
-  state.backgroundPace = pace;
-  state.timeZone = "UTC";
-  const instant = new Date("2026-10-29T23:55:00Z");
-  reserveEventAttempt(state, "first", "2026-10-29", instant.getTime());
-  assert.equal(eventAttemptAvailable(state, "2026-10-29", instant.getTime() + 1), false);
-  assert.equal(nextEventAttemptAt(state, instant), instant.getTime() + minutes * 60_000);
-  const ready = new Date(instant.getTime() + minutes * 60_000);
-  assert.equal(
-    eventAttemptAvailable(state, "2026-10-30", ready.getTime() - 1),
-    false,
-    "Midnight does not clear cadence.",
-  );
-  assert.equal(eventAttemptAvailable(state, "2026-10-30", ready.getTime()), true);
-  state.returnCatchup = { batch: { id: "quota", status: "running" } };
-  for (let index = 0; index < count; index++)
-    reserveEventAttempt(state, "quota-" + index, "2026-10-30", ready.getTime() + index, "quota");
-  assert.equal(eventAttemptAvailable(state, "2026-10-30", ready.getTime() + count, "quota"), false);
-  state.returnCatchup.batch!.status = "completed";
-  assert.equal(nextEventAttemptAt(state, ready), Date.parse("2026-10-31T00:00:00Z"));
-  assert.equal(VILLAGE_ACTIVITY_POLICY[pace].reviews, count);
-  state.backgroundPace = "off";
-  assert.equal(nextEventAttemptAt(state, ready), null);
-}
-
-const historical = fixture();
-await historical.service.reconcile(now);
-const historicalInput = historical.queued[0].input;
-historicalInput.context.catchup = true;
-for (const forbidden of [
-  { social: null, routineIdea: { characterId: "a" }, housingRequests: [] },
-  { social: null, routineIdea: null, housingRequests: [{ who: "a", kind: "move", venueId: "home" }] },
-  { social: { mail: { senderId: "a", text: "Hello" } }, routineIdea: null, housingRequests: [] },
-  { social: { planId: "future" }, routineIdea: null, housingRequests: [] },
-  { social: { mail: null }, routineIdea: null, housingRequests: [] },
-  { social: {}, routineIdea: null, housingRequests: [] },
-]) {
-  historical.payload(forbidden);
-  await assert.rejects(historical.service.handler.generate(historicalInput));
-  assert.throws(() =>
-    historical.service.handler.apply(historical.state, historicalInput, forbidden, { retrying: false }),
-  );
-}
-historical.payload({ social: null, routineIdea: null, housingRequests: [], wishReflection: null });
-await historical.service.handler.generate(historicalInput);
-assert.match(
-  String(historical.calls.at(-1).messages[0].content),
-  /no mail, housing request, routine change or future plan/i,
-);
-const queuedReturn = fixture();
-queuedReturn.state.villagers[0]!.agenda!.activeDay = {
-  dateKey,
-  weekday: "Monday",
-  blocks: [],
-  scheduleInformed: false,
-};
-await queuedReturn.service.reconcile(now);
-const returnOpportunity = structuredClone(queuedReturn.queued[0].input.opportunity);
-returnOpportunity.venueId = "";
-returnOpportunity.zoneId = undefined;
-const returnCapture = captureReturnContext(queuedReturn.state, now);
-queuedReturn.state.returnCatchup = {
-  batch: {
-    id: "batch-one",
-    status: "running",
-    from: returnCapture.at,
-    until: now.toISOString(),
-    opportunities: [returnOpportunity],
-    records: [{ opportunityId: returnOpportunity.id, status: "queued" }],
-  },
-  capture: returnCapture,
-};
-queuedReturn.queued.length = 0;
-await queuedReturn.service.queueReturnOpportunity("batch-one", returnOpportunity, returnCapture);
-assert.equal(queuedReturn.calls.length, 0, "Queueing a return opportunity does not dispatch a model request.");
-assert.equal(queuedReturn.queued[0].input.context.catchup, true);
-assert.deepEqual(queuedReturn.queued[0].input.context.social.candidates, []);
-assert.equal(queuedReturn.service.handler.valid(queuedReturn.state, queuedReturn.queued[0].input), true);
-const rolledDay = structuredClone(queuedReturn.state);
-rolledDay.villagers[0]!.agenda!.activeDay!.dateKey = "2099-01-01";
-assert.equal(
-  queuedReturn.service.handler.valid(rolledDay, queuedReturn.queued[0].input),
-  true,
-  "A normal day rollover does not erase a historical opportunity.",
-);
-const changedRoutine = structuredClone(queuedReturn.state);
-changedRoutine.villagers[0]!.agenda!.routineSummary = "A different routine";
-assert.equal(queuedReturn.service.handler.valid(changedRoutine, queuedReturn.queued[0].input), false);
-const changedOpening = structuredClone(queuedReturn.state);
-changedOpening.opening = { version: 2, stage: "conversations" } as any;
-assert.equal(queuedReturn.service.handler.valid(changedOpening, queuedReturn.queued[0].input), false);
-queuedReturn.service.handler.apply(queuedReturn.state, queuedReturn.queued[0].input, quiet, { retrying: false });
-assert.equal(
-  queuedReturn.state.returnCatchup!.batch!.records![0]!.status,
-  "settled",
-  "A quiet result is saved as a settled opportunity.",
-);
-assert.deepEqual(queuedReturn.state.returnCatchup!.batch!.records![0]!.outcome, quiet);
-queuedReturn.state.memories.revision++;
-assert.equal(queuedReturn.service.handler.valid(queuedReturn.state, queuedReturn.queued[0].input), false);
-await assert.rejects(
-  queuedReturn.service.queueReturnOpportunity("batch-one", returnOpportunity, returnCapture),
-  /memories changed/,
-);
-const longReturn = fixture();
-const departedAt = new Date(now.getTime() - 9 * 86_400_000);
-longReturn.state.foundedAt = longReturn.state.setupAt = longReturn.state.simulatedThrough = departedAt.toISOString();
-longReturn.state.villagers[0]!.addedAt = departedAt.toISOString();
-longReturn.state.villagers[0]!.cardSnapshot.capturedAt = departedAt.toISOString();
-longReturn.state.villagers[0]!.agenda!.generatedAt = departedAt.toISOString();
-const longCapture = captureReturnContext(longReturn.state, departedAt);
-planRoutineDays(longReturn.state, now);
-activateVillagerDay(longReturn.state.villagers[0]!, now, longReturn.state);
-longReturn.state.simulatedThrough = now.toISOString();
-const eventAt = new Date(now.getTime() - 5_000).toISOString();
-const longOpportunity = {
-  id: "later-reflection",
-  kind: "routine" as const,
-  startsAt: eventAt,
-  endsAt: eventAt,
-  actorIds: ["a"],
-  venueId: "",
-  facts: [],
-};
-longReturn.state.returnCatchup = {
-  batch: {
-    id: "long-return",
-    status: "running",
-    from: longCapture.at,
-    until: now.toISOString(),
-    opportunities: [longOpportunity],
-  },
-  capture: longCapture,
-};
-await longReturn.service.queueReturnOpportunity("long-return", longOpportunity, longCapture);
-assert.equal(
-  longReturn.service.handler.valid(longReturn.state, longReturn.queued[0].input),
-  true,
-  "A generated day after a long absence is compared with the captured routine.",
-);
-const alteredCapture = structuredClone(longCapture);
-alteredCapture.world.setting = "Different past";
-await assert.rejects(
-  longReturn.service.queueReturnOpportunity("long-return", longReturn.queued[0].input.opportunity, alteredCapture),
-  /departure interval/,
-  "The batch cannot use an arbitrary replacement capture.",
-);
-const afterReturn = new Date(now.getTime() + 1000).toISOString();
-await assert.rejects(
-  longReturn.service.queueReturnOpportunity(
-    "long-return",
-    { ...longReturn.queued[0].input.opportunity, startsAt: afterReturn, endsAt: afterReturn },
-    longCapture,
-  ),
-  /departure interval/,
-  "A catch-up event cannot happen after the fixed return instant.",
-);
-const privateReturn = fixture();
-const otherResident = structuredClone(privateReturn.state.villagers[0]!);
-otherResident.characterId = "b";
-otherResident.cardSnapshot.id = "b";
-otherResident.cardSnapshot.name = "B";
-privateReturn.state.villagers.push(otherResident);
-privateReturn.state.relationshipContext!.reviewedActorIds.push("b");
-const meetingVenue = privateReturn.state.venues[0]!;
-const meetingZone = venueZones(meetingVenue)[0]!;
-meetingZone.description = "SHARED-ZONE-DETAIL";
-meetingVenue.zones = [
-  meetingZone,
-  { ...structuredClone(meetingZone), id: "hidden-room", name: "Hidden", description: "PRIVATE-ROOM-SENTINEL" },
-];
-meetingVenue.state.traces = [{ id: "private-note", kind: "note", text: "PRIVATE-NOTE-SENTINEL" } as any];
-const privateCapture = captureReturnContext(privateReturn.state, now);
-const privateOpportunity = {
-  id: "private-event",
-  kind: "encounter" as const,
-  startsAt: now.toISOString(),
-  endsAt: now.toISOString(),
-  actorIds: ["a", "b"],
-  venueId: meetingVenue.id,
-  zoneId: meetingZone.id,
-  facts: [],
-};
-privateReturn.state.returnCatchup = {
-  batch: {
-    id: "private-return",
-    status: "running",
-    from: privateCapture.at,
-    until: now.toISOString(),
-    opportunities: [privateOpportunity],
-  },
-  capture: privateCapture,
-};
-await privateReturn.service.queueReturnOpportunity("private-return", privateOpportunity, privateCapture);
-privateReturn.payload({
-  routineIdea: null,
-  housingRequests: [],
-  social: {
-    encounter: {
-      opportunityId: privateOpportunity.id,
-      lines: [
-        { speakerId: "a", text: "Hello." },
-        { speakerId: "b", text: "Hello." },
-      ],
-    },
-  },
-});
-await privateReturn.service.handler.generate(privateReturn.queued[0].input);
-assert.match(
-  String(privateReturn.calls[0].messages[0].content),
-  /SHARED-ZONE-DETAIL/,
-  "The writing model can see the selected Zone.",
-);
-assert.match(
-  String(privateReturn.calls[1].messages[1].content),
-  /SHARED-ZONE-DETAIL/,
-  "Interpretation sees the selected Zone.",
-);
-assert.doesNotMatch(
-  JSON.stringify(privateReturn.calls),
-  /PRIVATE-ROOM-SENTINEL|PRIVATE-NOTE-SENTINEL/,
-  "Unseen Zones and notes are not sent to either model request.",
-);
-
-const effects = fixture();
-await effects.service.reconcile(now);
-const e = effects.queued[0].input;
-effects.payload({
-  social: null,
-  routineIdea: { characterId: "a", activity: "Reading by the window", venueId: "", flexible: true },
-  housingRequests: [{ who: "a", kind: "move", venueId: "home" }],
-  memory: [{ text: "forged" }],
-  notices: [{ text: "forged" }],
-  featureEdits: [{}],
-});
-const proposal: any = await effects.service.handler.generate(e);
-effects.service.handler.apply(effects.state, e, proposal, { retrying: false });
-assert.equal(effects.state.residences[0].status, "pending");
-assert.equal(effects.state.residences[0].requestedBy, "villager");
-assert.equal(effects.state.venues[1].occupancy.residentCharacterId, null, "A request never moves its resident");
-assert(
-  effects.state.villagers[0].agenda!.routineProfile!.activities.some((row) => row.activity === "Reading by the window"),
-);
-assert.equal(effects.state.memories.records.length, 0);
-assert.equal(Object.hasOwn(proposal, "memory"), false);
-const changed = structuredClone(effects.state);
-changed.villagers[0].cardSnapshot.capturedAt = "changed";
-assert.equal(effects.service.handler.valid(changed, e), false);
-const off = fixture();
-off.state.backgroundPace = "off";
-await off.service.reconcile(now);
-assert.equal(off.queued.length, 0);
-for (const status of ["failed", "interrupted", "paused", "obsolete", "completed"]) {
-  const old = fixture();
-  old.legacy({ seed: old.state.seed, status, highWaterDate: dateKey });
-  await old.service.reconcile(now);
-  assert.equal(old.queued.length, 0, status + " legacy attempts retain their spending floor");
-}
-const oldWorld = fixture();
-oldWorld.legacy({ seed: "previous", highWaterDate: dateKey });
-await oldWorld.service.reconcile(now);
-assert.equal(oldWorld.queued.length, 1, "Another world's job cannot block this world");
-
-const social = fixture();
-await social.service.reconcile(now);
-const si = social.queued[0].input;
-si.opportunity.kind = "encounter";
-si.opportunity.actorIds = ["a", "b"];
-si.context.catchup = true;
-si.context.residents.push({
-  ...si.context.residents[0],
-  characterId: "c",
-  wishes: [{ wish: "UNRELATED-PRIVATE-WISH" }],
-});
-// This checks propagation to the outbox; settlement validates the complete Memory contract separately.
-const proposedMemory = {
-  action: "create",
-  kind: "information",
-  text: "Ada and Bram agreed to compare sketches after breakfast.",
-  subjects: ["a", "b"],
-  learners: { a: { support: [{ lineId: 1, excerpt: "Yes, after breakfast." }] } },
-};
-social.memoryChanges([proposedMemory]);
-social.payload({
-  routineIdea: null,
-  housingRequests: [],
-  social: {
-    encounter: {
-      opportunityId: si.opportunity.id,
-      lines: [
-        { speakerId: "a", text: "Shall we compare sketches tomorrow?" },
-        { speakerId: "b", text: "Yes, after breakfast." },
-      ],
-      memoryChanges: [{ text: "forged" }],
-      semanticVersion: 99,
-    },
-  },
-});
-const accepted: any = await social.service.handler.generate(si);
-assert.equal(social.calls.length, 2, "An offered encounter retains independent interpretation");
-assert.doesNotMatch(
-  social.calls[1].messages[1].content,
-  /UNRELATED-PRIVATE-WISH/,
-  "Nonparticipants' private Wishes stay out of catch-up interpretation.",
-);
-assert.equal(accepted.social.encounter.semanticVersion, 2);
-assert.deepEqual(accepted.social.encounter.memoryChanges, [proposedMemory]);
-assert.doesNotMatch(social.calls[1].messages[0].content, /Return memoryChanges:\[\] under the native Memory contract/);
-si.context.catchup = false;
-social.service.handler.apply(social.state, si, accepted, { retrying: false });
-assert.equal(social.state.socialOutbox!.length, 1);
-assert.deepEqual((social.state.socialOutbox![0]!.proposal.encounter as any).memoryChanges, [proposedMemory]);
-assert.equal(social.state.memories.records.length, 0, "Only encounter settlement can create witnessed memory");
-const invalid = fixture();
-await invalid.service.reconcile(now);
-invalid.payload({});
-await assert.rejects(invalid.service.handler.generate(invalid.queued[0].input), /incomplete choices/);
-assert.equal(invalid.calls.length, 1, "Malformed output never buys an automatic repair");
-
-const actionLetter = fixture();
-await actionLetter.service.reconcile(now);
-actionLetter.payload({
-  social: { mail: { senderId: "a", text: "Hello! *Ada dusts her hands and smiles.*" } },
-  routineIdea: null,
-  housingRequests: [],
-});
-await assert.rejects(actionLetter.service.handler.generate(actionLetter.queued[0].input), /roleplay action/);
-assert.equal(actionLetter.calls.length, 1, "An invalid automatic letter never triggers interpretation or repair");
-assert.match(actionLetter.calls[0].messages[0].content, /only the words the resident puts in a personal letter/i);
-
-const savedAction = fixture();
-await savedAction.service.reconcile(now);
-const savedInput = savedAction.queued[0].input;
-savedAction.service.handler.apply(
-  savedAction.state,
-  savedInput,
-  {
-    social: { mail: { senderId: "a", text: "Hello. *Ada dusts her paws.*" } },
-    routineIdea: { characterId: "a", activity: "Reading by the window", venueId: "", flexible: true },
-    housingRequests: [],
-  },
-  { retrying: true },
-);
-assert.equal(savedAction.state.socialMailOutbox?.length ?? 0, 0, "Previously saved invalid mail is not delivered");
-assert(
-  savedAction.state.villagers[0].agenda!.routineProfile!.activities.some(
-    (row) => row.activity === "Reading by the window",
-  ),
-  "Other saved choices are retained",
-);
-assert.equal(savedAction.calls.length, 0, "Applying a saved result never triggers a model request");
-
-const legacyRaw: any = { ...effects.state };
-delete legacyRaw.backgroundPace;
-delete legacyRaw.lastPlanningDate;
-delete legacyRaw.planningUsage;
-delete legacyRaw.processedActionIds;
-Object.assign(legacyRaw, {
-  storyPace: "off",
-  lastCreativeDate: "2026-10-24",
-  timeZone: "",
-  lastKnownTimeZone: "America/Los_Angeles",
-  processedOpportunityIds: ["accepted-move"],
-  happenings: Array.from({ length: 3 }, (_, i) => ({
-    id: String(i),
-    occurredAt: "2026-10-25T06:30:00.000Z",
-    text: "old prose",
-  })),
-  scheduledEvents: [{ id: "unused" }],
-  socialOutbox: [
-    {
-      id: "accepted-social",
-      seed: effects.state.seed,
-      at,
-      opportunity: {
-        id: "original",
-        kind: "encounter",
-        actorIds: ["a", "b"],
-        venueId: "square",
-        startsAt: at,
-        endsAt: at,
-        facts: [],
-      },
-      candidates: [],
-      proposal: {},
-    },
-  ],
-});
-const migrated = coerceVillageState(legacyRaw);
-assert.equal(migrated.backgroundPace, "off");
-assert.equal(migrated.lastPlanningDate, "2026-10-24");
-assert.deepEqual(
-  migrated.planningUsage,
-  { dateKey: "2026-10-24", count: 3 },
-  "Legacy counts use their local calendar across UTC midnight",
-);
-assert(migrated.processedActionIds.includes("accepted-move"));
-assert.deepEqual(migrated.memories, effects.state.memories);
-assert.equal(migrated.socialOutbox![0].opportunity.id, "original");
-assert.equal(migrated.residences[0].status, "pending");
-assert.equal(migrated.residences[0].proposedVenueId, "home");
-assert.equal(Object.hasOwn(migrated, "happenings"), false);
-assert.equal(Object.hasOwn(migrated, "scheduledEvents"), false);
-assert.deepEqual(coerceVillageState(JSON.parse(JSON.stringify(migrated))).planningUsage, migrated.planningUsage);
-
-// Retired purchased responses are never dispatched, applied or retried, but retain normal reset cleanup.
-const rows = new Map<string, any>(),
-  state = defaultVillageState();
-state.seed = "retirement";
-let dispatched = 0,
-  applied = 0;
-const work = createBackgroundWork({
-  withCurrentJobWrite: (work) => work(),
-  villagesDocuments: () =>
-    ({
-      getById: async (_p: string, id: string) => structuredClone(rows.get(id) ?? null),
-      list: async (_p: string, kind: string) =>
-        [...rows.values()].filter((row) => row.kind === kind).map((row) => structuredClone(row)),
-      create: async (input: any) => {
-        const row = { ...input, revision: 1, updatedAt: at };
-        rows.set(row.id, row);
-        return row;
-      },
-      update: async (input: any) => {
-        const previous = rows.get(input.id);
-        if (!previous || previous.revision !== input.expectedRevision) return null;
-        const row = { ...previous, ...input, revision: previous.revision + 1, updatedAt: at };
-        rows.set(row.id, row);
-        return row;
-      },
-      remove: async (_p: string, id: string) => rows.delete(id),
-    }) as any,
-  villagesLogger: () => ({ warn() {}, debug() {}, info() {}, error() {} }) as any,
-  readVillageState: async () => state,
-  mutateVillageState: async (edit) => {
-    edit(state);
-    return state;
-  },
-  withUsagePurpose: async (_purpose: any, fn: any) => fn(),
-  measurePipeline: async (_name: any, _meta: any, fn: any) => fn(),
-  runtimeDebug: () => {},
-  backgroundCalls: { run: (_complete: any, fn: any) => fn() } as any,
-  handlers: [
-    [
-      "story",
+await runCase("resident-planning/one-gm", async () => {
+  const held = fixture();
+  await held.service.reconcile(held.now);
+  const previouslyQueued = held.queued.pop()!.input;
+  const founders = held.state.villagers.map((p) => p.incarnation);
+  held.state.founderIncarnations = founders;
+  held.state.startingHistory.reviewed = {};
+  held.state.startingHistory.deferredFounders = founders;
+  await held.service.reconcile(held.now);
+  assert.equal(held.queued.length, 0, "Deferred founders cannot start social activity");
+  await assert.rejects(held.service.handler.generate(previouslyQueued), /history is pending/);
+  assert.equal(held.calls.length, 0);
+  const f = fixture();
+  await f.service.reconcile(f.now);
+  assert.equal(f.calls.length, 0);
+  const input = f.queued[0].input;
+  assert.equal(input.context.narration.opportunity.kind, "encounter");
+  f.payload(f.encounter(input));
+  const result = await f.service.handler.generate(input);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.service.handler.valid(f.state, input), true);
+  f.service.handler.apply(f.state, input, result, { retrying: false });
+  const episode = f.state.episodes.records.at(-1)!;
+  assert.deepEqual(
+    f.service.handler.recoverSavedResult!(input, [
       {
-        generate: async () => {
-          dispatched++;
-        },
-        valid: () => true,
-        apply: () => {
-          applied++;
-        },
+        key: "resident-planning:gm:" + input.context.narration.opportunity.id,
+        status: "completed",
+        response: { finishReason: "stop", content: JSON.stringify(f.encounter(input)) },
+      },
+    ] as any),
+    result,
+    "saved response recovery uses the same native parser without a new request",
+  );
+  assert(!episode.sceneId);
+  assert.equal(episode.opportunity!.id, input.context.narration.opportunity.id);
+  assert.equal(episode.segments.length, 2);
+  assert(!f.state.socialOutbox?.length && !f.state.socialMailOutbox?.length);
+  assert.equal(f.state.planningUsage.count, 1);
+  f.service.handler.apply(f.state, input, result, { retrying: true });
+  assert.equal(f.state.planningUsage.count, 1);
+  assert.equal(f.calls.length, 1);
+});
+
+await runCase("resident-planning/housing", async () => {
+  const f = fixture();
+  const open = homeFixture("open", "residence");
+  open.residentIds = [];
+  open.access!.managerIds = [];
+  const occupied = homeFixture("occupied", "residence");
+  occupied.residentIds = ["leo"];
+  const reserved = { ...structuredClone(open), id: "reserved" };
+  f.state.venues.push(open, occupied, reserved);
+  requestResidenceMove(f.state, "leo", "reserved", "player", "", "leo-reservation", f.now);
+
+  await f.service.reconcile(f.now);
+  const input = readResidentPlanningInput(f.queued[0].input);
+  assert.deepEqual(input.context.housing, [
+    {
+      characterId: "mara",
+      destinations: [
+        { id: "square", name: "Square" },
+        { id: "fixture-public-1", name: "Fixture commons 1" },
+        { id: "fixture-public-2", name: "Fixture commons 2" },
+        { id: "open", name: "open" },
+      ],
+    },
+  ]);
+  const housingRequests = [{ characterId: "mara", venueId: "open" }];
+  for (const venueId of ["occupied", "reserved"]) {
+    assert.throws(
+      () => readResidentPlanningProposal({ housingRequests: [{ characterId: "mara", venueId }] }, input.context),
+      /housing choice was not offered/,
+    );
+  }
+  for (const characterId of ["leo", "stranger"]) {
+    assert.throws(
+      () => readResidentPlanningProposal({ housingRequests: [{ characterId, venueId: "open" }] }, input.context),
+      /housing choice was not offered/,
+    );
+  }
+  f.payload({ housingRequests });
+  const result = await f.service.handler.generate(input);
+  const occupiedAfterPurchase = structuredClone(f.state);
+  occupiedAfterPurchase.venues.find((venue) => venue.id === "open")!.residentIds = ["leo"];
+  assert.throws(
+    () => f.service.handler.apply(occupiedAfterPurchase, input, result, { retrying: false }),
+    /housing destination changed/,
+  );
+  assert(!occupiedAfterPurchase.residences.some((row) => row.characterId === "mara"));
+  f.service.handler.apply(f.state, input, result, { retrying: false });
+  assert.equal(f.state.residences.find((row) => row.characterId === "mara")?.status, "pending");
+  assert.deepEqual(open.residentIds, []);
+});
+
+await runCase("resident-planning/reflection", async () => {
+  const f = fixture();
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  const reflection =
+    "She turns over the afternoon's noise and what it meant for her music. ".repeat(9) +
+    "Mara privately decides she wants a quieter studio.";
+  f.payload({
+    reflection: { actorId: "mara", text: reflection },
+    keep: [
+      {
+        id: "wish",
+        for: ["mara"],
+        owner: "mara",
+        class: "desire",
+        text: "Mara wants a quieter studio.",
+        source: [{ segment: "reflection", perceive: { kind: "private", by: ["mara"] } }],
       },
     ],
-  ],
-} as any);
-const rawResponse = { content: "purchased private response", finishReason: "stop" };
-const ids: string[] = [];
-for (const status of ["queued", "paused", "failed", "interrupted", "completed"]) {
-  const id = "villages-background-" + backgroundRevision(["story", status]);
-  ids.push(id);
-  rows.set(id, {
-    id,
-    kind: "background-work",
-    updatedAt: at,
-    revision: 1,
-    data: {
-      id: "job-" + status,
-      kind: "story",
-      subjectId: status,
-      seed: state.seed,
-      status,
-      owner: "old",
-      attempt: 1,
-      steps: [{ fingerprint: "old", status: "completed", response: rawResponse }],
-      input: { context: { setting: "private" } },
-      result: { housingRequests: [] },
-      hasResult: true,
-      highWaterDate: dateKey,
-      requests: 1,
-      tokens: 12,
-      retryActions: [],
+    requires: ["wish"],
+  });
+  const result = await f.service.handler.generate(input);
+  f.service.handler.apply(f.state, input, structuredClone(result), { retrying: true });
+  assert.equal(f.state.episodes.records.at(-1)?.segments[0]?.content, reflection);
+  assert(f.views("mara").some((row) => row.version.class === "desire"));
+  assert.equal(f.views("leo").length, 0);
+  assert.equal(f.views("player").length, 0);
+  assert.equal(f.calls.length, 1);
+  f.payload({ reflection: { actorId: "mara", text: "x".repeat(2001) } });
+  await assert.rejects(f.service.handler.generate(input), /at most 2000|<=2000/);
+});
+await runCase("resident-planning/mail", async () => {
+  const f = fixture();
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  f.payload({
+    mail: { senderId: "mara", text: "Dear friend, the common room has a blue cup on its shelf. — Mara" },
+    keep: [
+      {
+        id: "remember",
+        for: ["mara", "player"],
+        class: "information",
+        source: ["letter"],
+      },
+    ],
+    requires: ["remember"],
+  });
+  const result = await f.service.handler.generate(input);
+  f.service.handler.apply(f.state, input, result, { retrying: false });
+  const letter = Object.values(f.state.mailbox.messages)[0];
+  assert.equal(letter.status, "delivered");
+  assert.equal(f.views("player").length, 0);
+  readDeliveredLetter(f.state, letter.id, new Date().toISOString());
+  assert.equal(f.views("player").length, 1);
+  assert.equal(f.views("player")[0].version.text, letter.text);
+  assert.equal(f.calls.length, 1);
+  const storage = sceneHistoryFixture(),
+    repository = createVillageRepository(() => storage.gate.documents);
+  try {
+    await repository.mutateAuthority((state) => Object.assign(state, f.state), { memories: true });
+    const before = await repository.readAuthority({ memories: true });
+    await collectRetainedStorage(storage.gate);
+    const cold = await createVillageRepository(() => storage.gate.documents).readAuthority({ memories: true });
+    assert.deepEqual(
+      cold.mailbox,
+      before.mailbox,
+      "native mailbox and original artifacts survive real owned-history collection",
+    );
+  } finally {
+    storage.release();
+  }
+  const protectedMail = fixture();
+  await protectedMail.service.reconcile(protectedMail.now);
+  const protectedInput = protectedMail.queued[0].input;
+  protectedMail.payload({ mail: { senderId: "mara", text: "A cobalt vessel is on my shelf. — Mara" } });
+  const protectedResult = await protectedMail.service.handler.generate(protectedInput);
+  protectedMail.service.handler.apply(protectedMail.state, protectedInput, protectedResult, { retrying: false });
+  const unread = Object.values(protectedMail.state.mailbox.messages)[0];
+  assert.equal(unread.reading!.keep.length, 0);
+  protectedMail.correct();
+  const beforeOpening = structuredClone(protectedMail.state.episodes);
+  readDeliveredLetter(protectedMail.state, unread.id, new Date().toISOString());
+  const withheld = protectedMail.state.mailbox.messages[unread.id];
+  assert.equal(withheld.withheld, "protection-changed");
+  assert.equal(withheld.readAt, undefined);
+  assert.equal(withheld.text, unread.text);
+  assert.deepEqual(withheld.reading, unread.reading);
+  assert.deepEqual(protectedMail.state.episodes, beforeOpening);
+  const lastRevision = protectedMail.state.mailbox.revision;
+  readDeliveredLetter(protectedMail.state, unread.id, new Date().toISOString());
+  assert.equal(protectedMail.state.mailbox.revision, lastRevision);
+  assert.equal(protectedMail.calls.length, 1);
+});
+await runCase("resident-planning/pre-spend", async () => {
+  for (const changed of ["room", "attendance"]) {
+    const f = fixture();
+    await f.service.reconcile(f.now);
+    const input = f.queued[0].input;
+    if (changed === "room") f.correct();
+    else f.state.villagers[0].incarnation = "replacement";
+    await assert.rejects(f.service.handler.generate(input));
+    assert.equal(f.calls.length, 0);
+  }
+});
+await runCase("resident-planning/paid-hold", async () => {
+  const f = fixture();
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  f.payload(f.encounter(input));
+  const result = await f.service.handler.generate(input);
+  f.correct();
+  const before = structuredClone(f.state);
+  assert.throws(
+    () => f.service.handler.apply(f.state, input, result, { retrying: false }),
+    /protection changed|room context changed/,
+  );
+  assert.deepEqual(f.state, before);
+  assert.equal(f.calls.length, 1);
+});
+await runCase("resident-planning/independent", async () => {
+  const f = fixture();
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  f.payload({
+    ...f.encounter(input),
+    keep: [{ id: "bad", for: ["mara"], text: "", source: ["hello"], independent: true }],
+  });
+  const result = await f.service.handler.generate(input);
+  f.service.handler.apply(f.state, input, result, { retrying: false });
+  assert.equal(f.state.episodes.records.at(-1)!.segments.length, 2);
+  assert.equal(f.views("mara").length, 0);
+  assert.equal(f.calls.length, 1);
+});
+await runCase("resident-planning/catchup", async () => {
+  const f = fixture(new Date(), 6000),
+    departure = new Date(f.now.getTime() - 2 * 3600000),
+    capture = captureReturnContext(f.state, departure),
+    eventAt = new Date(f.now.getTime() - 3600000).toISOString(),
+    opportunity: ResidentPlanningOpportunity = {
+      id: "historical",
+      kind: "encounter",
+      startsAt: eventAt,
+      endsAt: eventAt,
+      actorIds: ["mara", "leo"],
+      venueId: "square",
+      zoneId: f.zone,
+      facts: ["Residents shared this Zone during the absence."],
+    };
+  f.state.returnCatchup = {
+    capture,
+    batch: {
+      id: "return",
+      status: "running",
+      from: capture.at,
+      until: f.at,
+      budgetDate: f.at.slice(0, 10),
+      opportunityLimit: 1,
+      opportunities: [opportunity],
+      records: [{ opportunityId: opportunity.id, status: "queued" }],
     },
-  });
-}
-for (const row of [...rows.values()]) {
-  row.data = authorBackgroundFixture(rows, row.data);
-  row.packageId = "villages";
-}
-const stop = work.startBackgroundWork();
-await work.recoverBackgroundWork();
-await work.settleBackgroundWork();
-for (const id of ids) {
-  assert.equal(rows.get(id).data.status, "obsolete");
+  };
+  await f.service.queueReturnOpportunity("return", opportunity, capture);
+  const input = f.queued[0].input;
+  assert.throws(
+    () => readResidentPlanningProposal({ keep: [{ for: ["mara"], source: ["older-episode"] }] }, input.context),
+    /lasting resident meaning needs its actual encounter or reflection/,
+    "a model cannot file lastingly shared knowledge without the actual source",
+  );
+  await f.service.handler.generate(input);
+  assert.deepEqual(f.outputLimits, [4096], "ordinary catch-up keeps its existing output allowance");
+  const previousFailure = {
+    cause: "output_limit",
+    stage: "resident-planning",
+    message: "The reply reached its limit.",
+  } as const;
+  await assert.rejects(
+    f.service.handler.beforeRetry!(input, { previousFailure: { ...previousFailure, requestedOutputTokens: 6000 } }),
+    /higher output limit/,
+  );
+  await f.service.handler.beforeRetry!(input, { previousFailure });
+  const emptyAtLimit = {
+    ...previousFailure,
+    responseDiagnostics: {
+      model: "fixture",
+      connectionId: "fixture",
+      finishReason: "length",
+      requestedOutputTokens: 6000,
+      responseLength: 0,
+      parseStatus: "invalid" as const,
+    },
+  };
+  await assert.rejects(
+    f.service.handler.beforeRetry!(input, { previousFailure: emptyAtLimit, previousReasoning: "none" }),
+    /higher output limit/,
+  );
+  await f.service.handler.beforeRetry!(input, { previousFailure: emptyAtLimit });
+  assert.deepEqual(f.outputLimits, [4096], "retry preflight does not send another request");
+  const reply = {
+    ...f.encounter(input),
+    keep: [
+      {
+        id: "learn",
+        for: ["mara"],
+        class: "information",
+        source: ["answer"],
+      },
+    ],
+    requires: ["learn"],
+  };
+  assert.throws(() => readResidentPlanningProposal({ ...reply, type: "encounter" }, input.context));
+  assert.throws(() => readResidentPlanningProposal({ ...reply, unexpected: true }, input.context));
+  const wrappedReply = { ...reply, type: "json_object" };
+  f.payload(wrappedReply);
+  const result = await f.service.handler.generate(input, { previousFailure: emptyAtLimit });
+  assert.deepEqual(f.outputLimits, [4096, 6000], "the explicit retry honors the model’s smaller output ceiling");
+  assert.deepEqual(f.reasoningHints, [undefined, "none"], "only the explicit empty reply retry changes reasoning");
+  assert.deepEqual(result.proposal, readResidentPlanningProposal(reply, input.context));
+  const recovered = f.service.handler.recoverSavedResult(input, [
+    {
+      key: "resident-planning:gm:" + opportunity.id,
+      status: "completed",
+      fingerprint: "saved",
+      response: { content: JSON.stringify(wrappedReply), finishReason: "stop" },
+    },
+  ]);
+  assert.deepEqual(recovered, result, "the same purchased reply validates for recovery");
+  f.service.handler.apply(f.state, input, result, { retrying: false });
+  assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
+  assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);
+  assert.equal(f.state.returnCatchup.capture!.episodeRevision, f.state.episodes.revision);
+  assert.equal(f.views("mara")[0].version.text, "Quiet, thank you.");
+  assert.doesNotMatch(f.calls[0].find(({ role }: { role: string }) => role === "system").content, /visible-action/);
+  assert(!f.state.socialOutbox?.length);
+  assert.equal(f.calls.length, 2);
+  assert.equal(coerceVillageState(f.state).returnCatchup!.capture!.episodeRevision, f.state.episodes.revision);
+});
+await runCase("resident-planning/live-perception", async () => {
+  const f = fixture();
+  for (const resident of f.state.villagers) resident.relationshipScene = { id: "closed-together", endedAt: f.at };
+  await f.service.reconcile(f.now);
+  const job = f.queued.at(-1)!;
+  const input = job.input;
+  assert.equal(job.subjectId, "relationship");
+  assert.equal(job.automaticDate, f.at.slice(0, 10));
   assert.deepEqual(
-    validateBackgroundResponse(rows.get(rows.get(id).data.steps[0].responseRef.id)).response,
-    rawResponse,
+    input.context.perception.map(({ id }: { id: string }) => id),
+    ["mara", "leo"],
   );
-  await assert.rejects(work.retryBackgroundJob(id, 1, "retry-old", rows.get(id).data.instanceId), /retired/);
-}
-assert.equal(dispatched, 0);
-assert.equal(applied, 0);
-assert.deepEqual(await work.backgroundWorkSummaries(), []);
-assert.equal(
-  [...rows.values()].filter((row) => row.kind === "background-work").length,
-  ids.length,
-  "Current-world purchased evidence is retained",
-);
-state.seed = "reset-world";
-await work.backgroundWorkSummaries();
-assert.equal(
-  [...rows.values()].filter((row) => row.kind === "background-work").length,
-  0,
-  "Reset still removes another world's private job records",
-);
-stop();
-{
-  const spatial = fixture();
-  spatial.scene(
-    coerceSession({
-      version: 3,
-      liveSceneVersion: 1,
-      id: "moved",
-      villageSeed: spatial.state.seed,
-      placeId: "home",
-      zoneId: "exterior",
-      startedAt: at,
-      status: "active",
-      accompanying: [{ characterId: "a", zoneId: "exterior" }],
-      sceneAttendance: { capturedAt: at, occupants: [] },
-    }),
-  );
-  spatial.state.relationshipContext!.socialPlans.push({
-    id: "due",
-    kind: "meeting",
-    status: "planned",
-    dateKey,
-    startMinute: 0,
-    endMinute: 1440,
-    actorIds: ["a"],
-    venueId: "square",
-    zoneId: "community",
-    activity: "A meeting",
-    reason: "Agreed",
-    revisions: {},
+  const line = "I feel at ease when you are here.";
+  f.payload({
+    keep: [
+      { owner: "mara", answer: [line] },
+      { owner: "leo", answer: ["I am curious about you."] },
+    ],
   });
-  assert.equal(
-    await spatial.service.reconcile(now, true),
-    false,
-    "a due plan cannot manufacture presence in the old Zone",
+  const result = await f.service.handler.generate(input);
+  assert.equal(f.calls.length, 1);
+  const changedSetting = structuredClone(f.state);
+  changedSetting.setting = "A changed Village setting";
+  assert.equal(f.service.handler.valid(changedSetting, input), false);
+  f.service.handler.apply(changedSetting, input, result, { retrying: false });
+  assert(!changedSetting.processedActionIds.includes(input.context.narration.opportunity.id));
+  assert.equal(perceptionPrompt(changedSetting, ["mara", "leo"]).length, 2);
+  f.service.handler.apply(f.state, input, result, { retrying: false });
+  assert.equal(continuityRelationships(f.state, f.at)[0].scores[0].answer, line);
+  assert.equal(perceptionPrompt(f.state, ["mara", "leo"]).length, 0);
+  f.state.villagers[0].perceptionDue = { id: "b".repeat(64), at: f.at };
+  await f.service.reconcile(f.now);
+  const refresh = f.queued.at(-1)!.input;
+  f.payload({ keep: [{ owner: "mara", unchanged: true }] });
+  const unchanged = await f.service.handler.generate(refresh);
+  f.service.handler.apply(f.state, refresh, unchanged, { retrying: false });
+  assert.equal(perceptionPrompt(f.state, ["mara"]).length, 0);
+  assert.equal(continuityRelationships(coerceVillageState(f.state), f.at)[0].scores[0].answer, line);
+});
+await runCase("resident-planning/catchup-relationship", async () => {
+  const returned = new Date(),
+    f = fixture(new Date(returned.getTime() - 2 * 60 * 60_000));
+  const state = f.state;
+  state.backgroundPace = "quiet";
+  for (const resident of state.villagers) resident.cardSnapshot.capturedAt = f.at;
+  const departure = captureReturnContext(state, f.now);
+  state.returnCatchup = { capture: departure };
+  discoverReturnBatch(state, returned, "before-first-scene");
+  assert.equal(state.returnCatchup.batch?.relationshipRefresh, undefined);
+  state.villagers[0].relationshipScene = { id: "completed-scene", endedAt: f.at };
+  const capture = captureReturnContext(state, f.now);
+  state.returnCatchup = { capture };
+  discoverReturnBatch(state, returned, "after-first-scene");
+  const batch = state.returnCatchup.batch!;
+  assert.equal(batch.relationshipRefresh, true);
+  assert.equal(batch.opportunityLimit, 2);
+  assert(batch.opportunities!.length <= 1, "the final write reserves part of Quiet's existing allowance");
+  batch.status = "running";
+  for (const record of batch.records!) {
+    reserveEventAttempt(state, record.opportunityId, batch.budgetDate, returned.getTime(), batch.id);
+    record.status = "settled";
+  }
+  const afterHistory = "Mara appreciated being asked about her craft.";
+  for (const [id, text, witnesses] of [
+    ["settled-history", afterHistory, ["mara"]],
+    ["private-player-input", "PLAYER ONLY SENTINEL", ["player"]],
+  ] as const)
+    retainNativeFact(
+      state,
+      { id, kind: "initialization", targetId: id, revision: 1, text, witnesses: [...witnesses] },
+      returned.toISOString(),
+      { about: ["player"] },
+    );
+  assert(appendReturnRelationshipRefresh(state, batch));
+  assert(!appendReturnRelationshipRefresh(state, batch));
+  const final = batch.opportunities!.at(-1)!;
+  assert.equal(final.kind, "relationship");
+  assert.deepEqual(final.actorIds, ["mara"]);
+  assert.equal(coerceVillageState(state).returnCatchup!.batch!.opportunities!.at(-1)!.kind, "relationship");
+  await f.service.queueReturnOpportunity(batch.id, final, capture);
+  const input = f.queued.at(-1).input;
+  assert.equal(input.context.narration.historical, undefined);
+  assert.equal(input.catchup.batchId, batch.id);
+  const line = "I liked how curious you were.";
+  f.payload({
+    keep: [
+      {
+        owner: "mara",
+        answer: [line],
+      },
+    ],
+  });
+  reserveEventAttempt(state, "paid-final", batch.budgetDate, returned.getTime(), batch.id);
+  const result = await f.service.handler.generate(input);
+  const prompt = JSON.stringify(f.calls[0]);
+  assert(prompt.includes(afterHistory), "capture uses post-history continuity");
+  assert(!prompt.includes("PLAYER ONLY SENTINEL"));
+  assert(!prompt.includes('"gmPrivateInput"'));
+  const stale = structuredClone(state);
+  stale.villagers[0].cardSnapshot.name = "Changed identity";
+  f.service.handler.apply(stale, input, result, { retrying: false });
+  assert.deepEqual(stale.returnCatchup!.batch!.records!.at(-1)!.outcome, { relationshipBlurbs: 0 });
+  f.service.handler.apply(state, input, result, { retrying: false });
+  f.service.handler.apply(state, input, result, { retrying: false });
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(state.returnCatchup!.batch!.records!.at(-1)!.outcome, { relationshipBlurbs: 1 });
+  assert.equal(state.episodes.records.at(-1)?.segments.length, 0);
+  assert.equal(state.episodes.records.at(-1)?.opportunity?.kind, "relationship");
+  const profiles = continuityRelationships(coerceVillageState(state), returned.toISOString());
+  assert.equal(profiles[0].scores[0].answer, line);
+  assert.equal(profiles[0].scores[0].score, 0);
+  assert.equal(profiles[1].scores[0].answer, undefined);
+});
+
+await runCase("resident-planning/protected-context", async () => {
+  const f = fixture(),
+    secret = "FORGOTTEN CIRCUMSTANCE SENTINEL",
+    corrected = "The village is peaceful.",
+    holders = ["player", "mara", "leo"].map((id) => continuityActor(f.state, id)!);
+  seedFoundingCircumstances(
+    f.state,
+    readFoundingCircumstances([{ scope: "village", summary: secret }], [], f.at),
+    holders.map((row) => row.id),
+    f.at,
   );
-  assert.equal(spatial.queued.length, 0);
-  await spatial.service.reconcile(now);
-  assert.equal(spatial.queued[0].input.context.opportunity.kind, "routine");
-  assert.equal(spatial.calls.length, 0, "spatial filtering never purchases a model response");
-}
-console.log(
-  "Resident planning preserves quiet outcomes, routine/housing proposals, independent social checks, pacing, legacy spending floors and private recovery boundaries.",
-);
+  const record = f.state.continuity.records.at(-1)!,
+    heads = Object.fromEntries(
+      holders.map((holder) => [continuityHolderKey(holder), record.heads[continuityHolderKey(holder)].revision]),
+    );
+  f.state.continuity = protectContinuity(
+    f.state.continuity,
+    { id: record.id, recordRevision: record.revision, heads },
+    holders,
+    "correct-circumstance",
+    f.at,
+    { text: corrected },
+  );
+  for (const resident of f.state.villagers)
+    for (const activity of resident.agenda!.routineProfile!.activities)
+      activity.activity = "FORGOTTEN ROUTINE SENTINEL";
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  f.payload({});
+  await f.service.handler.generate(input);
+  const packet = JSON.parse(f.calls[0][1].content);
+  assert(packet.continuity.protections.some((row: { id: string }) => row.id === record.id));
+  const prompt = String(f.calls[0][0].content) + JSON.stringify(packet);
+  assert(!prompt.includes(secret), "the model receives none of the protected old wording");
+  assert(!prompt.includes("FORGOTTEN ROUTINE SENTINEL"));
+  assert(prompt.includes(corrected), "canonical corrected circumstances are required common context");
+  assert.equal(
+    f.state.narrative!.situations[0].summary,
+    secret,
+    "administrative continuity edits preserve native mechanics",
+  );
+  for (const onlyUnrelated of [false, true]) {
+    const next = fixture();
+    if (onlyUnrelated) {
+      const outside = structuredClone(next.state.villagers[0]);
+      outside.characterId = "outside";
+      outside.cardSnapshot = { ...outside.cardSnapshot, id: "outside", name: "Outside" };
+      outside.agenda = null;
+      next.state.villagers.push(outside);
+    }
+    const ids = onlyUnrelated ? ["outside"] : ["player", "mara", "leo"],
+      situations = readFoundingCircumstances([{ scope: "village", summary: secret }], [], next.at);
+    seedFoundingCircumstances(next.state, situations, ids, next.at);
+    if (!onlyUnrelated) {
+      const row = next.state.continuity.records.at(-1)!,
+        owners = ids.map((id) => continuityActor(next.state, id)!);
+      next.state.continuity = protectContinuity(
+        next.state.continuity,
+        {
+          id: row.id,
+          recordRevision: row.revision,
+          heads: Object.fromEntries(
+            owners.map((owner) => [continuityHolderKey(owner), row.heads[continuityHolderKey(owner)].revision]),
+          ),
+        },
+        owners,
+        "forget-all",
+        next.at,
+        { forget: true },
+      );
+    }
+    const mail = captureContinuityContext(next.state, ["player", "mara"], "An unrelated greeting", next.at);
+    assert(
+      !JSON.stringify(mail.prompt.entries).includes(secret),
+      "unavailable circumstances neither block shared mail capture nor become learned context",
+    );
+    await next.service.reconcile(next.now);
+    await next.service.handler.generate(next.queued[0].input);
+    assert.equal(
+      next.calls.length,
+      1,
+      "all-holder Forget and unrelated-holder-only facts do not block ordinary new opportunities",
+    );
+  }
+});
+
+await runCase("resident-planning/live-scene", async () => {
+  function scene(f: ReturnType<typeof fixture>, zoneId: string, startedAt = f.at) {
+    return zoneEventScene(
+      coerceSession({
+        version: 5,
+        id: "active-scene",
+        placeId: "square",
+        placeName: "Square",
+        villageSeed: f.state.seed,
+        zoneId,
+        sceneRevision: 1,
+        startedAt,
+        lastActivityAt: startedAt,
+        status: "active",
+        activeIds: ["mara", "leo"],
+        participants: ["mara", "leo"].map((characterId) => ({ characterId, name: characterId, doing: "Free time" })),
+        sceneAttendance: {
+          capturedAt: startedAt,
+          layout: captureSceneLayout(f.state.venues[0]),
+          occupants: ["mara", "leo"].map((characterId) => ({
+            characterId,
+            name: characterId,
+            doing: "Free time",
+            zoneId: f.zone,
+          })),
+        },
+      }),
+      f.state.venues[0],
+    );
+  }
+  const local = fixture();
+  local.scene(scene(local, local.zone));
+  await local.service.reconcile(local.now);
+  assert.equal(local.queued.length, 0, "same-zone active local cast is not an absent-player opportunity");
+  const queued = fixture();
+  await queued.service.reconcile(queued.now);
+  queued.scene(scene(queued, queued.zone));
+  await assert.rejects(queued.service.handler.generate(queued.queued[0].input), /live Scene/);
+  assert.equal(queued.calls.length, 0);
+  const remote = fixture();
+  remote.scene(scene(remote, "exterior"));
+  await remote.service.reconcile(remote.now);
+  assert.equal(
+    remote.queued[0].input.context.narration.opportunity.kind,
+    "encounter",
+    "ordinary offscreen dialogue in another actual Zone stays separate",
+  );
+  const later = fixture();
+  await later.service.reconcile(later.now);
+  later.scene(scene(later, later.zone, new Date(later.now.getTime() + 60000).toISOString()));
+  await later.service.handler.generate(later.queued[0].input);
+  assert.equal(later.calls.length, 1, "a later arrival cannot change the earlier admitted audience");
+});
+
+await runCase("resident-planning/mail-initiative", async () => {
+  const f = fixture(new Date(Date.now() - 120000)),
+    mara = continuityActor(f.state, "mara")!,
+    leo = continuityActor(f.state, "leo")!;
+  for (let index = 0; index < 20; index++)
+    retainNativeFact(
+      f.state,
+      {
+        id: "motive-" + index,
+        kind: "initialization",
+        targetId: "mara",
+        revision: 1,
+        text: "Mara wants a new studio theme " + index + ". " + "A detailed personal intention. ".repeat(65),
+        witnesses: ["mara"],
+      },
+      f.at,
+      { class: "desire", owner: mara },
+    );
+  retainNativeFact(
+    f.state,
+    {
+      id: "leo-motive",
+      kind: "initialization",
+      targetId: "leo",
+      revision: 1,
+      text: "Leo wants a quiet afternoon.",
+      witnesses: ["leo"],
+    },
+    f.at,
+    { class: "desire", owner: leo },
+  );
+  await f.service.reconcile(f.now);
+  const first = f.queued[0].input,
+    offered = first.context.narration.context.offered.find((row: any) => row.holder.id === "mara").ids;
+  assert(offered.length > 0 && offered.length < 20, "the actual bounded capture leaves some motives for later");
+  f.payload({ mail: { senderId: "mara", text: "Dear friend, how have you been? — Mara" } });
+  const result = await f.service.handler.generate(first);
+  f.service.handler.apply(f.state, first, result, { retrying: false });
+  const written = f.state.episodes.records.at(-1)!;
+  assert.deepEqual(
+    written.offered,
+    [{ holder: mara, ids: offered }],
+    "only the actual writer advances fitted initiative",
+  );
+  Object.assign(f.state, coerceVillageState(JSON.parse(JSON.stringify(f.state))));
+  await f.service.reconcile(new Date(f.now.getTime() + 60000));
+  assert.equal(f.queued.length, 1, "A settled shared visit is not repurchased on the next refresh");
+  await f.service.reconcile(new Date(f.now.getTime() + 86_400_000));
+  const second = f.queued[1].input.context.narration.context.offered.find((row: any) => row.holder.id === "mara").ids;
+  assert(
+    second.some((id: string) => !offered.includes(id)),
+    "accepted mail rotates bounded motive coverage after cold reopen",
+  );
+});
+
+await runCase("resident-planning/delayed-meeting", async () => {
+  const source = new Date(Date.now() - 3 * 3600000);
+  source.setUTCMinutes(0, 0, 0);
+  const f = fixture(source);
+  // This case tests delayed meeting recovery, without unrelated avoidance destinations in the candidate pool.
+  f.state.venues = f.state.venues.filter((venue) => venue.id === "square");
+  for (const resident of f.state.villagers)
+    resident.agenda!.activeDay = {
+      dateKey: source.toISOString().slice(0, 10),
+      weekday: new Intl.DateTimeFormat("en", { weekday: "long", timeZone: "UTC" }).format(source),
+      scheduleInformed: false,
+      blocks: resident.agenda!.day,
+    };
+  const local = new ZonedDate(source, "UTC"),
+    plan = socialPlanCandidates(f.state, local).find((row) => row.kind === "meeting")!;
+  assert(plan);
+  acceptSocialPlan(f.state, [plan], plan.id, local);
+  const at = new Date(source);
+  at.setUTCHours(Math.floor(plan.startMinute / 60), (plan.startMinute % 60) + 1, 0, 0);
+  await f.service.reconcile(at, true);
+  const input = f.queued[0].input;
+  f.payload(f.encounter(input));
+  const result = await f.service.handler.generate(input);
+  const releaseClock = configureVillageClock({
+    now: () => new Date(Date.parse(input.context.narration.context.at) + 3600000),
+    observe: async () => null,
+  });
+  try {
+    f.service.handler.apply(f.state, input, result, { retrying: false });
+  } finally {
+    releaseClock();
+  }
+  assert.equal(
+    f.state.residentPlans.plans.find((row) => row.id === plan.id)!.status,
+    "completed",
+    "provider delay beyond an unchanged meeting interval does not erase its captured event",
+  );
+  assert.equal(f.calls.length, 1);
+});
+
+await runCase("resident-planning/strict-input", async () => {
+  const f = fixture(),
+    home = homeFixture("home", "residence"),
+    secret = "REMOTE_ROOM_SENTINEL_774";
+  home.zones!.find((zone) => zone.kind === "public")!.description = secret;
+  home.residentIds = ["mara"];
+
+  home.occupancy.residentCharacterId = "mara";
+  home.access!.managerIds = ["mara"];
+  f.state.venues.push(home);
+  f.state.venues[0].access!.managerIds = ["mara"];
+  f.state.venues[0].zones!.find((zone) => zone.id === f.zone)!.access!.managerIds = ["mara"];
+  requestResidenceMove(f.state, "leo", "home", "villager", "", "private-home-request", f.now);
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  assert.throws(() => readResidentPlanningInput({ ...input, admitted: { wishes: [] } }));
+  f.payload({ ...f.encounter(input), meaning: { wishChanges: [] } });
+  await assert.rejects(f.service.handler.generate(input));
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.state.planningUsage.count, 0);
+  assert(!JSON.stringify(f.calls[0]).includes(secret), "valid native scopes do not reveal remote room contents");
+  for (const field of [
+    "access-zone",
+    "access-policy",
+    "residence-zone",
+    "duplicate-manager",
+    "offstage-manager",
+    "unrelated-request",
+  ]) {
+    const corrupt = structuredClone(input),
+      capture = corrupt.context.narration;
+    if (field === "access-zone") capture.access[0].authorities[0].zones[0].description = secret;
+    if (field === "access-policy") capture.access[0].authorities[0].zones[0].policy.description = secret;
+    if (field === "residence-zone") capture.residence.homes[0].sleepZones[0].description = secret;
+    if (field === "duplicate-manager") capture.access[0].authorities[0].zones[0].policy.managerIds = ["mara", "mara"];
+    if (field === "offstage-manager") capture.access[0].authorities[0].actorId = "unrelated";
+    if (field === "unrelated-request") {
+      capture.residence.requests[0].person = "unrelated";
+      capture.residence.requests[0].requiredIds = ["unrelated"];
+    }
+    assert.throws(() => readResidentPlanningInput(corrupt), undefined, field);
+    await assert.rejects(f.service.handler.generate(corrupt));
+    assert.equal(f.calls.length, 1, "invalid stored scope is rejected before another provider admission");
+    assert(!narrationAccessPrompt(capture.access).includes(secret));
+    assert(!narrationResidencePrompt(capture.residence).includes(secret));
+  }
+});
+
+await runCase("resident-planning/background-recovery", async () => {
+  const f = fixture(),
+    storage = sceneHistoryFixture(),
+    repository = createVillageRepository(() => storage.gate.documents);
+  let failPages = false;
+  f.state.venues[0].access!.managerIds = ["mara"];
+  f.state.venues[0].zones!.find((zone) => zone.id === f.zone)!.access!.managerIds = ["mara"];
+  const create = storage.documents.create;
+  storage.documents.create = async (input: any) => {
+    if (failPages && input.kind === "memory-page") throw Error("injected native page failure");
+    return create(input);
+  };
+  try {
+    await repository.mutateAuthority((state) => Object.assign(state, f.state), { memories: true });
+    Object.assign(f.state, await repository.readAuthority({ memories: true }));
+    await f.service.reconcile(f.now);
+    const work = f.queued[0];
+    const response = f.encounter(work.input);
+    response.encounter.lines[0].text = "Leo, you have standing permission to use this room.";
+    f.payload({
+      ...response,
+      commands: [
+        {
+          id: "grant",
+          type: "permission.grant",
+          by: "mara",
+          visitor: "leo",
+          venue: "square",
+          zone: f.zone,
+          at: "hello",
+          source: ["hello"],
+        },
+      ],
+      requires: ["grant"],
+    });
+    const worker = createBackgroundWork({
+      villagesDocuments: () => storage.gate.documents,
+      villagesLogger: () => ({ warn() {}, info() {}, error() {} }),
+      readVillageAuthority: (options: any) => repository.readAuthority(options),
+      mutateVillageAuthority: (update: any, options: any) => {
+        assert.equal(options.memories, true);
+        return repository.mutateAuthority(update, options);
+      },
+      readVillageState: () => {
+        throw Error("native planner must use raw authority");
+      },
+      mutateVillageState: () => {
+        throw Error("native planner must publish in its raw root CAS");
+      },
+      withUsagePurpose: (_purpose: string, run: any) => run(),
+      measurePipeline: (_name: string, _facts: any, run: any) => run(),
+      runtimeDebug() {},
+      backgroundCalls: f.background.backgroundCalls,
+      withCurrentJobWrite: (run: any) => repository.withAuthorityLock!(run),
+      handlers: [["resident-planning", f.service.handler]],
+    } as any);
+    await worker.villageBackgroundPresence("planner-test", true);
+    failPages = true;
+    await worker.queueBackgroundJob(work);
+    await worker.settleBackgroundWork();
+    const failed = (await worker.backgroundWorkSummaries())[0];
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.requests, 1);
+    assert.equal(f.calls.length, 1);
+    assert(
+      [...storage.rows.values()].some((row) => row.kind === "background-work" && row.data.hasResult),
+      "the actual worker retains its purchased native result before page failure",
+    );
+    assert.equal((await repository.readAuthority({ memories: true })).planningUsage.count, 0);
+    assert.equal(
+      (await repository.readAuthority({ memories: true })).venues[0].access!.permissions.length,
+      0,
+      "a failed history write cannot publish an unaccepted native grant",
+    );
+    failPages = false;
+    await worker.retryBackgroundJob(failed.id, failed.attempt, "retry-native", failed.instanceId);
+    await worker.settleBackgroundWork();
+    const completed = (await worker.backgroundWorkSummaries())[0],
+      accepted = await repository.readAuthority({ memories: true });
+    assert.equal(completed.status, "completed");
+    assert.equal(accepted.planningUsage.count, 1);
+    assert.equal(accepted.venues[0].access!.permissions.length, 1);
+    assert.equal(accepted.venues[0].access!.permissions[0].sceneId, null);
+    assert(
+      ![...storage.rows.values()].some((row) => row.kind === "venue-visit"),
+      "actual background native acceptance never creates a fake Scene",
+    );
+    assert(
+      accepted.episodes.records.some((row) => row.opportunity?.id === work.input.context.narration.opportunity.id),
+    );
+    assert.equal(f.calls.length, 1, "page recovery reuses the saved result with zero further requests");
+    await repository.mutateAuthority((state) => {
+      state.processedActionIds = [];
+      state.villagers[0].incarnation = "replacement";
+    });
+    await worker.queueBackgroundJob(work);
+    await worker.settleBackgroundWork();
+    assert.equal((await repository.readAuthority({ memories: true })).planningUsage.count, 1);
+    assert.equal(
+      f.calls.length,
+      1,
+      "durable background acceptance wins over bounded action-ID eviction and later identity changes",
+    );
+  } finally {
+    storage.release();
+  }
+});

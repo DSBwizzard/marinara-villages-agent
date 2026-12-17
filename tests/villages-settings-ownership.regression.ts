@@ -1,13 +1,13 @@
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  defaultVillageState,
+  coerceVillageState,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageState, VillageSnapshot } from "../packages/villages/src/server/domain/models/world.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
-import {
-  createActivationScope,
-  installDefaultActivation,
-} from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import {
   createVillageSettings,
   type VillageSettingsPorts,
@@ -24,7 +24,7 @@ import { registerVillageSettingsRoutes } from "../packages/villages/src/server/f
 function deferred() {
   return Promise.withResolvers<void>();
 }
-const hall = () => venueDraft({ name: "Hall", description: "A public meeting place", classes: ["community"] }, null);
+const hall = () => venueDraft({ name: "Hall", description: "A public meeting place" }, null);
 function fixture(name: string) {
   let state = defaultVillageState();
   state.name = name;
@@ -100,13 +100,40 @@ function fixture(name: string) {
 async function main() {
   const a = fixture("A"),
     b = fixture("B");
+  const paused = fixture("Paused");
+  paused.state.returnCatchup = {
+    batch: { id: "paused-return", status: "failed", opportunityLimit: 1, budgetDate: "2026-11-12" },
+  };
+  let schedulerWakes = 0;
+  const pace = createVillageSettings({ ...paused.ports, activityChanged: () => schedulerWakes++ });
+  await pace.setVillageBackgroundPace("quiet");
+  assert.equal(schedulerWakes, 0, "changing Pace while paused does not wake the scheduler");
+  paused.retryWith((state) => {
+    state.returnCatchup!.batch!.status = "running";
+  });
+  await assert.rejects(pace.setVillageBackgroundPace("lively"), /Wait for Village catch-up/);
+  assert.equal(paused.state.backgroundPace, "quiet", "a concurrent Retry keeps its admitted Pace");
+  assert.equal(schedulerWakes, 0);
+
   await a.service.setVillageName("  New name  ");
-  await a.service.setVillagePromptKnowledge("Public knowledge");
   await a.service.setVillageLoreSettings([" book ", "book"], 800);
   await a.service.setVillageBackgroundPace("quiet");
   await a.service.setVillageSendOnEnter(true);
   await a.service.setVillageSpriteCardFlipEnabled(true);
   await a.service.setVillageCharacterSpeechColors(false);
+  assert.equal(coerceVillageState(a.state).lorebookChipsEnabled, true);
+  await a.service.setLorebookChipsEnabled(false);
+  assert.equal(coerceVillageState(a.state).lorebookChipsEnabled, false);
+  await a.service.setLorebookChipsEnabled(true);
+  assert.equal(coerceVillageState(a.state).lorebookChipsEnabled, true);
+  await assert.rejects(a.service.setLorebookChipsEnabled("false"), /on or off/);
+  assert.equal(a.state.lorebookChipsEnabled, true);
+  for (const appearance of ["auto", "day", "night"] as const) {
+    await a.service.setMenuAppearance(appearance);
+    assert.equal(a.state.menuAppearance, appearance);
+    assert.equal(coerceVillageState(JSON.parse(JSON.stringify(a.state))).menuAppearance, appearance);
+  }
+  assert.equal(coerceVillageState({ ...a.state, menuAppearance: undefined }).menuAppearance, "auto");
   await a.service.setVillagePlayer({ personaId: "same-persona" });
   await a.service.setScenerySettings({
     sceneryArtStyle: "watercolor",
@@ -114,7 +141,6 @@ async function main() {
     useVisualLoreByDefault: false,
   });
   assert.equal(a.state.name, "New name");
-  assert.equal(a.state.promptKnowledge, "Public knowledge");
   assert.deepEqual(a.state.selectedLorebookIds, ["book"]);
   assert.equal(a.state.loreTokenBudget, 800);
   assert.equal(a.state.playerPersonaIdentity, "private identity A");
@@ -129,7 +155,7 @@ async function main() {
     () => a.service.setVillageSendOnEnter("true"),
     () => a.service.setVillageSpriteCardFlipEnabled(1),
     () => a.service.setVillageCharacterSpeechColors(null),
-    () => a.service.setVillagePromptKnowledge(1),
+    () => a.service.setMenuAppearance("dusk"),
     () => a.service.setVillageLoreSettings([""], 800),
     () => a.service.setVillageLoreSettings(undefined, -1),
   ]) {
@@ -151,14 +177,12 @@ async function main() {
   const loreOnly = fixture("Lore only");
   loreOnly.state.venues = [];
   loreOnly.state.setting = "A saved world";
-  loreOnly.state.promptKnowledge = "Saved player knowledge";
   loreOnly.state.playerPersonaId = "saved-persona";
-  loreOnly.state.narrationStyle.writingGuidance = "Saved writing guidance";
+  loreOnly.state.narrationStyle.tense = "past";
   await loreOnly.service.setVillageLoreSettings(["book"], 800);
   assert.equal(loreOnly.state.setting, "A saved world");
-  assert.equal(loreOnly.state.promptKnowledge, "Saved player knowledge");
   assert.equal(loreOnly.state.playerPersonaId, "saved-persona");
-  assert.equal(loreOnly.state.narrationStyle.writingGuidance, "Saved writing guidance");
+  assert.equal(loreOnly.state.narrationStyle.tense, "past");
   assert.equal(loreOnly.bootstrapCalls, 0, "saving Lorebooks does not bootstrap an empty world");
   assert.equal(loreOnly.personaReads, 0, "saving Lorebooks does not resolve or replace the Persona");
 
@@ -176,27 +200,27 @@ async function main() {
   const ownerA = createVillageSettings(a.ports);
   const releaseA = scopeA.run(() => configureVillageSettings(ownerA));
   const releaseB = scopeB.run(() => configureVillageSettings(b.service));
-  const clearA = installDefaultActivation(scopeA, () => {});
-  const pending = setVillagePlayer({ personaId: "same-persona" });
+
+  const pending = scopeA.run(() => setVillagePlayer({ personaId: "same-persona" }));
   await entered.promise;
-  const clearB = installDefaultActivation(scopeB, () => {});
-  await setVillagePlayer({ personaId: "same-persona" });
+
+  await scopeB.run(() => setVillagePlayer({ personaId: "same-persona" }));
   gate.resolve();
   const savedA = await pending;
   assert.equal(savedA.village.name, "New name");
   assert.equal(a.state.playerPersonaIdentity, "private identity A");
   assert.equal(b.state.playerPersonaIdentity, "private identity B");
-  releaseA();
-  clearA();
-  await setVillageName("Current B");
+  scopeB.run(() => releaseA());
+
+  await scopeB.run(() => setVillageName("Current B"));
   assert.equal(b.state.name, "Current B");
-  assert.throws(() => scopeA.run(() => setVillageName("released")), /not configured/);
+  scopeB.run(() => assert.throws(() => scopeA.run(() => setVillageName("released")), /not configured/));
   const missing = createActivationScope();
-  assert.throws(() => missing.run(villageSettings), /not configured/);
+  scopeB.run(() => assert.throws(() => missing.run(villageSettings), /not configured/));
   scopeB.dispose();
-  assert.throws(() => scopeB.run(villageSettings), /not configured/);
-  releaseB();
-  clearB();
+  scopeB.run(() => assert.throws(() => scopeB.run(villageSettings), /not configured/));
+  scopeB.run(() => releaseB());
+
   scopeA.dispose();
   missing.dispose();
   assert.throws(villageSettings, /not configured/);
@@ -239,7 +263,6 @@ async function main() {
       url: "/settings",
       payload: {
         name: "Routed name",
-        promptKnowledge: "Known",
         backgroundPace: "balanced",
         sendOnEnter: true,
         characterSpeechColors: true,
@@ -247,12 +270,11 @@ async function main() {
     });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.json().village.name, "Routed name");
-    assert.equal(routed.state.promptKnowledge, "Known");
     assert.equal(routed.state.sendOnEnter, true);
     assert.equal(routed.bootstrapCalls, 0);
     assert.deepEqual(
       routed.events.filter((event) => event === "mutate" || event === "snapshot"),
-      Array.from({ length: 5 }, () => ["mutate", "snapshot"]).flat(),
+      Array.from({ length: 4 }, () => ["mutate", "snapshot"]).flat(),
     );
     const rejected = await app.inject({ method: "PATCH", url: "/settings", payload: { sendOnEnter: "true" } });
     assert.equal(rejected.statusCode, 400);
@@ -265,7 +287,7 @@ async function main() {
     "Settings owners retain CAS validation, deliberate bootstrap admission, Persona privacy and route dispatch across activation replacement.",
   );
 }
-main().catch((error) => {
+await main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

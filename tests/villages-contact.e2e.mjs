@@ -1,3 +1,5 @@
+import { venueFixture } from "./helpers/venues.fixture.js";
+import { applyAccessCommand, projectZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
 import { mockEngineLookups, fulfill } from "./fixtures/browser-diagnostics.mjs";
@@ -16,12 +18,26 @@ await withBrowser(browser, async () => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const snapshot = structuredClone(fixture);
-    const remoteDelivery = width === 390 ? "loud" : undefined;
+
     snapshot.settings.venues[0].zones = [
       { id: "exterior", kind: "exterior", name: "Exterior", seen: true },
-      { id: "common", kind: "shared-residence", venueClass: "residence", name: "Common Space", seen: false },
-      { id: "private:mara", kind: "private-residence", venueClass: "residence", name: "Secret bedroom", seen: false },
+      { id: "common", kind: "public", name: "Common Space", seen: false },
+      { id: "private:mara", kind: "personal", name: "Secret bedroom", seen: false },
     ];
+    const nativeVenue = venueFixture({ ...snapshot.settings.venues[0], access: undefined, residentIds: ["mara"] });
+    nativeVenue.access.managerIds = ["mara"];
+    const projectAccess = () => {
+      snapshot.settings.venues[0].zones = snapshot.settings.venues[0].zones.map((zone) => ({
+        ...zone,
+        accessView: projectZoneAccess(
+          nativeVenue,
+          nativeVenue.zones.find((target) => target.id === zone.id),
+          "player",
+          { sceneId: "contact-browser" },
+        ),
+      }));
+    };
+    projectAccess();
     let session = {
       version: 2,
       id: "contact-browser",
@@ -33,7 +49,6 @@ await withBrowser(browser, async () => {
       startedAt: now,
       lastActivityAt: now,
       sceneRevision: 0,
-      stagingVersion: 1,
       activeIds: [],
       participants: [],
       submissions: [],
@@ -58,12 +73,33 @@ await withBrowser(browser, async () => {
         submitted = route.request().postDataJSON();
         submissions.push(submitted);
         if (submitted.message !== "I look around.") contactTurns++;
+        if (contactTurns === 1) {
+          applyAccessCommand(
+            nativeVenue,
+            {
+              action: "invite",
+              operationId: "doorway-invite",
+              expectedRevision: nativeVenue.access.revision,
+              zoneId: "common",
+              visitorId: "player",
+              duration: "visit",
+              accompanied: false,
+              outsideHours: false,
+              sceneId: session.id,
+            },
+            "mara",
+            now,
+            ["player", "mara"],
+            ["answer:" + submitted.submissionId],
+          );
+          projectAccess();
+        }
+
         session = {
           ...session,
           sceneRevision: submissions.length,
           participants: [{ characterId: "mara", name: "Mara", doing: "Answering a contact request" }],
           doorwayContacts: [{ characterId: "mara", playerZoneId: "exterior" }],
-          entryOffers: [{ zoneId: "common", label: "Common Space", controllerId: "mara", accompanies: false }],
           lines: [
             ...session.lines,
             {
@@ -83,13 +119,14 @@ await withBrowser(browser, async () => {
               content:
                 contactTurns === 1 ? "Come into our Common Space." : "Yes, I am still listening through the doorway.",
               viaDoorway: true,
-              remoteDelivery,
+
               at: now,
             },
           ],
           submissions: [
             ...session.submissions,
             {
+              mode: "chat",
               id: submitted.submissionId,
               activeIdsAtTurn: [],
               activeIdsAfterTurn: [],
@@ -99,7 +136,6 @@ await withBrowser(browser, async () => {
         };
         if (submitted.message === "I look around.") {
           session.doorwayContacts = [];
-          session.entryOffers = [];
           session.lines[session.lines.length - 1] = {
             id: "answer:" + submitted.submissionId,
             role: "assistant",
@@ -120,7 +156,6 @@ await withBrowser(browser, async () => {
           sceneRevision: session.sceneRevision + 1,
           activeIds: ["mara"],
           doorwayContacts: [],
-          entryOffers: [],
         };
         value = { session };
       }
@@ -150,16 +185,16 @@ await withBrowser(browser, async () => {
     await expect(sendEmpty).toBeEnabled();
     await sendEmpty.click();
     await expect.poll(() => submissions.length).toBe(1);
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await readUntil(/quiet exterior/);
     await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("quiet exterior");
-    await page.getByRole("button", { name: "Mode: Say / Do. Choose mode", exact: true }).click();
-    await expect(page.getByRole("menuitemradio", { name: "Contact", exact: true })).toHaveCount(0);
-    await page.getByRole("menuitemradio", { name: "Say / Do", exact: true }).click();
+    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Contact", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await composer.fill("I call through the entrance: Is anyone there?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => submissions.length).toBe(2);
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     assert.equal(submitted.mode, "chat");
     assert.equal(submitted.targetId, "");
     assert.equal(submitted.contact, undefined);
@@ -167,30 +202,38 @@ await withBrowser(browser, async () => {
     assert.equal(entered, undefined, "an invitation never automatically moves the player");
     await expect(page.getByRole("button", { name: "Move to Common Space", exact: true })).toHaveCount(0);
     await readUntil(/Come into our Common Space/);
-    await expect(
-      page.getByText(remoteDelivery === "loud" ? /calling from inside/i : /through the doorway/i).first(),
-    ).toBeVisible();
+    await expect(page.getByText("Nearby", { exact: true })).toBeVisible();
+    await expect(page.locator('[class$="-chat-vn-name"]').last()).not.toContainText(
+      /📣|through the doorway|calling from inside/i,
+    );
     await expect(page.locator('[class$="-chat-cast-person"]')).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Mode: Say / Do. Choose mode", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Venue actions", exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "Message at The Mill", exact: true }).fill("Thanks. How are you?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => submissions.length).toBe(3);
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     assert.equal(submitted.mode, "chat");
     assert.equal(submitted.targetId, "");
     await expect(page.locator('[class$="-chat-cast-person"]')).toHaveCount(0);
     await readUntil(/still listening through the doorway/);
-    await page.getByRole("button", { name: "Mode: Say / Do. Choose mode", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Move", exact: true }).click();
-    await expect(page.getByLabel("Move to Zone").getByRole("option", { name: /invited/ })).toHaveText(
-      "Interior entrance (invited)",
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Move to Zone" });
+    await picker.getByRole("button", { name: "Secret bedroom", exact: true }).click();
+    await expect(picker.getByRole("button", { name: "Trespass…", exact: true })).toHaveCount(0);
+    assert.equal(entered, undefined, "Inspecting a restricted Zone never admits entry");
+    const invitedDoor = picker.getByRole("button", { name: "Common Space", exact: true });
+    await expect(picker.getByText("Invited to Common Space", { exact: true })).toBeVisible();
+    await expect(invitedDoor).toHaveAccessibleDescription(/Invited to Common Space/);
+    await expect(picker.getByRole("button", { name: "Secret bedroom", exact: true })).not.toHaveAccessibleDescription(
+      /Invited to/,
     );
-    await page.getByLabel("Move to Zone").selectOption("common");
+    await invitedDoor.click();
+    await picker.getByRole("button", { name: "Move", exact: true }).click();
     await expect.poll(() => entered?.zoneId).toBe("common");
     assert.equal(entered.expectedSceneRevision, 3);
-    await expect(page.getByRole("button", { name: "Mode: Say / Do. Choose mode", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Venue actions", exact: true })).toBeVisible();
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log("Say / Do doorway speech, physical cast and explicit entry passed on desktop and phones.");
+  console.log("Freeform doorway speech, physical cast and explicit entry passed on desktop and phones.");
 });

@@ -1,70 +1,33 @@
 import type { SpriteManagerState } from "../../../shared/contracts/sprites.js";
-import type { VillageSettings } from "../../../shared/contracts/village.js";
+import type { ResidentSprite, VillageBackgroundPace, VillageSettings } from "../../../shared/contracts/village.js";
 import type { VillageNarrationStyle } from "../rules/narration-style.js";
-import type { ProgressTask } from "../rules/progress-engine.js";
 import type { HomeBuildingKind } from "../rules/prompt-preset.js";
-import type { VillagesTurnBeat } from "../rules/turn-beats.js";
 
-// Villages — the shapes the server half of the package trades in.
-//
-// Everything the village remembers lives in Engine-owned `capability_documents`
-// rows, so these types are the only contract between the store, the routes and
-// the tab. Stored `data` always comes back as `unknown`, so every read runs
-// through the coercion helpers before it reaches these shapes.
-//
-// Three layers meet in this package, and keeping them apart is what lets one
-// village hold an anime ninja and a Brooklyn cop at the same time:
-//
-//   * the Person — the card. Portable. Owns temperament, voice, skills, values.
-//   * the World  — this record. Local. Owns the setting and which venues exist.
-//   * the Agenda — the derived join, Phase B.
-//
-// The move that makes the join work is "translate the activity, not the place":
-// the card supplies the verb and the village supplies the noun. So the village
-// stores the world and nothing about any particular character — the card is
-// authoritative for who a villager IS, and the village caches only a name.
-
-/** One stable desired outcome. Size controls scope/lifetime; intensity remains emotional attention.
- * Legacy tells stay readable but are excluded from Scene writing. Essential conditions are
- * separately versioned, explicitly witnessed journal facts, not generated solution steps. */
-export type VillageWish = import("../../../shared/contracts/wishes.js").SocialWish;
-
-/**
- * What a villager is after, written once when they move in and then kept.
- *
- * This is the third grounded input of a village's news, after the residents
- * themselves and the village's history: without it the writer can only say what
- * happens TO people, and with it it can say what they do about it.
- *
- * It is cached rather than derived per call for two reasons. A wish that
- * changed every part of the day would not be a wish, it would be weather; and
- * one model call at move-in is a cost the player pays once per villager instead
- * of once per part of day, forever.
- *
- * `source` records where `routineSummary` came from and nothing else reads it.
- * The Engine's own schedule wins when a character has one — it was generated
- * for that exact character and is keyed to real weekdays — so a villager who
- * already has a life in Conversation mode keeps it, and `routineSummary` here
- * is the village's own fallback for the ones who do not.
- */
+/** Owned routines and dated commitments. */
 export type VillageAgenda = {
-  /** Exact legacy digest accepted only while the normalized routine is unchanged. */
-  legacyRoutineRevision?: { previous: string; current: string };
+  /** Dated schedules derive solely from this Agenda in the current contract. */
+  calendarVersion?: 1;
+  recentChanges?: import("../decoding/agenda-codec.js").AgendaChange[];
   plannedDays?: Record<string, VillageAgendaBlock[]>;
+  manualWeek?: { actionId: string; through: string; from?: string };
+  weeklyFrom?: string;
+  starterWeekFrom?: string;
+  starterWeekThrough?: string;
+  weeklyThrough?: string;
+  /** Preserve dated corrections when the Agenda is regenerated. */
+  repairedDays?: string[];
+  repairedWeek?: Record<string, VillageAgendaBlock[]>;
   routineProfile?: import("../rules/owned-routine.js").RoutineProfile;
   scheduleInfluenceSnapshot?: import("../rules/owned-routine.js").InfluenceSnapshot;
-  socialActivities?: import("./social-activity.js").SocialActivity[];
   /** Derived from feature authority on hydration; never an independently editable booking. */
   reservations?: import("./agenda-reservation.js").AgendaReservation[];
   /** One line about an ordinary day for them, here. */
   routineSummary: string;
-  /** The village's repeating exact-time day when the Engine has no weekly schedule. */
-  day: { startMinute: number; endMinute: number; venueId: string; zoneId?: string; activity: string }[];
+  /** Fallback for captured Agendas created before an exact week was saved. */
+  day: VillageAgendaBlock[];
   /** Villages' own complete weekly plan, independent of Marinara schedules. */
   week?: Record<string, VillageAgendaBlock[]>;
-  /** @deprecated Legacy translation data is adopted locally and has no runtime authority. */
-  scheduleWeek?: Record<string, VillageAgendaBlock[]> | null;
-  /** The day already in progress never changes when a week is rewritten. */
+  /** Weekly refreshes preserve the active day. */
   activeDay?: { dateKey: string; weekday: string; blocks: VillageAgendaBlock[]; scheduleInformed: boolean };
   /** Failed generation keeps the owned routine; only deliberate retry can spend again. */
   personalizationPending?: boolean;
@@ -72,12 +35,15 @@ export type VillageAgenda = {
   personalizationFailure?: string;
   /** Display-only date of the latest personalization attempt. */
   personalizationAttemptDate?: string;
-  source: "native" | "village";
   /** Display-only, Read by nothing. */
   generatedAt: string;
 };
 
+export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned";
+
 export type VillageAgendaBlock = {
+  restKind?: "sleep" | "other" | "nap";
+  purpose?: AgendaPurpose;
   essential?: boolean;
   commitmentId?: string;
   flexible?: boolean;
@@ -86,272 +52,53 @@ export type VillageAgendaBlock = {
   venueId: string;
   zoneId?: string;
   activity: string;
-  /** The original schedule slot, when this block was informed by one. */
-  sourceTime?: string;
 };
-
-/**
- * One BLOCK of the Engine's week, translated into this village's own terms.
- *
- * One entry per block rather than one per distinct phrase, and that is the
- * whole of the fidelity rule: the Engine's week is a TIMETABLE — an hour range
- * with a sentence in it — and a translation that collapsed its five "sleeping"
- * blocks into one entry called "sleeping, 50 hours a week" has thrown the
- * timetable away. What the player asked to see is the same week, hour for hour,
- * translated into the village's own nouns.
- *
- * So the key is the SLOT, not the sentence. `day` and `time` are a COPY of the
- * Engine's own weekday and hour range, kept verbatim because they are what this
- * entry is found by — see `lookupRemap`. Neither is ever shown to anybody: they
- * exist so that the same slot in the week the schedule wrote is the slot the
- * lookup finds, and normalising them at write time would be the village editing
- * the Engine's own bookkeeping to make its own matching easier.
- *
- * `activity` is carried for the same reason and one more. It is the Engine's
- * sentence for the slot, copied exactly, and it is the only record of what the
- * village was translating — a translation read back off disk is otherwise a
- * list of empty slots with village nouns in them. It also feeds the staleness
- * digest, so an Engine week regenerated under the same Monday with different
- * hours in it re-asks rather than serving yesterday's timetable.
- *
- * `here` is the point of the whole record. The Engine writes a schedule from
- * the CARD alone and has never heard of this village, so a pilot's week says
- * "flying the Halcyon on a supply run" in a village that has no spaceship. The
- * village cannot change that — the schedule is the Engine's and is shared
- * across every chat the character appears in — so it supplies the NOUN
- * instead: same slot, same length, same status, happening here. That is the
- * "translate the verb, keep the shape" rule, made into a stored fact.
- */
-export type VillageRemapMove = {
-  flexible?: boolean;
-  /** The Engine's weekday this block falls on, copied exactly. Half of the lookup key. */
-  day: string;
-  /**
-   * The block's own hour range, exactly as the Engine wrote it, and the other
-   * half of the lookup key.
-   *
-   * Matched with its whitespace removed rather than character for character, so
-   * a model that copies "18:00 - 20:00" out of "18:00-20:00" still lands on the
-   * block it meant. See `remapBlockKey`.
-   */
-  time: string;
-  /** The Engine's activity for this block, copied exactly. */
-  activity: string;
-  /** What that same thing is, here, written to read after "Right now you are". */
-  here: string;
-  /**
-   * Which place that happens at, as the venue's own `id`, or "" for none.
-   *
-   * The whole reason the translation is a record rather than a sentence. The
-   * `here` phrase names the place in prose — "mending the fence down at the
-   * allotments" — which is exactly what a prompt wants and exactly useless to a
-   * program: nothing can ask a sentence which building it means. So the model is
-   * asked for the place a SECOND time, as a number off the list of venues it was
-   * given, and the number is resolved to the venue's stable id the moment the
-   * answer is read.
-   *
-   * Resolved at WRITE time rather than resolved by name at read time, and that
-   * is the point of storing an id at all: a place can be renamed or added or
-   * deleted after a translation is written, and a translation that had stored
-   * the NAME would silently re-point at whatever now answers to it. An id that
-   * no longer matches anything is a miss, and a miss is the ordinary degrade.
-   *
-   * "" is a real answer rather than a broken one. A villager whose week has them
-   * asleep, or walking, or doing something this village genuinely has no room
-   * for has no place to be at, and a translator that was forced to pick one would
-   * invent a discrepancy rather than admit to one.
-   */
-  venueId: string;
-  zoneId?: string;
-  /**
-   * Which of their own wishes coloured this hour, as that wish's own `id`, or ""
-   * for none.
-   *
-   * The same trick as `venueId` and for the same reason. The wishes are handed to
-   * the translator as a numbered list beside the places, the answer names one by
-   * its NUMBER, and the number is resolved to an id the moment the answer is read
-   * — at WRITE time, because a wish's position in that list is not stable. The
-   * list is rewritten whenever a wish is replaced, so a stored position would
-   * point at whatever wish moved into the slot afterwards, and a stored name
-   * would silently re-point at whatever wish later happened to read the same way.
-   *
-   * "" is the ordinary answer rather than a damaged one: most hours of anybody's
-   * week have nothing to do with what they wish for, and the prompt asks for 0
-   * rather than an invention for exactly that reason. A wish that has since been
-   * fulfilled, or has aged out, leaves this pointing at an id that is no longer
-   * on the list, which is an ordinary miss: the one reader this id has is the
-   * debug tab naming the wish, and a miss prints nothing there rather than a
-   * fault. What that hour READS as is the `here` phrase beside it, and this field
-   * is only the record of whose wish bent that phrase.
-   */
-  wishId: string;
-};
-
-/**
- * How this villager's week happens HERE, written once per schedule.
- *
- * This is the join between the two systems made concrete, and it is a separate
- * record from the agenda on purpose. The agenda is about the PERSON — what they
- * wish, in this place — and is written once and kept. This is about the
- * ENGINE'S WEEK, and it is superseded every time that week is: the Engine
- * regenerates a character's schedule when the current Monday passes the one it
- * was generated for, so a translation carries the `weekStart` it was written
- * against and is thrown away the moment the Engine's own changes.
- *
- * `weekStart` is still the week it translates, and it is still the field the tab
- * shows, but it is no longer the key on its own. `signature` is, because a
- * Monday is not enough to notice that the ENGINE replaced the same Monday's
- * contents, or that the player rewrote the village's places or its setting — the
- * two corrections that change what a correct translation of the same week is.
- * `weekStart` is the human-readable half of the same fact; `signature` is the
- * half a string comparison can act on. See `remapSignature`.
- *
- * `routine` replaces the agenda's `routineSummary` at render time rather than
- * overwriting it. Both sentences are true facts about different things: the
- * agenda holds the Engine's own wording, which is what the player generated and
- * may still be reading in Conversation mode, and this holds the village's. Only
- * one of them can be said to a villager, the village's wins, and keeping the
- * Engine's means a village whose translation is thrown away goes straight back
- * to the sentence it had before with nothing to rewrite.
- */
-export type VillageRemap = {
-  /** The Monday of the week this translates, matching the Engine's own `weekStart`. */
-  weekStart: string;
-  moves: VillageRemapMove[];
-  /** One line about an ordinary day for them here, in this village's words. */
-  routine: string;
-  /**
-   * The digest of the question this answered: the week, its activities and
-   * statuses, and the village's own places and setting. "" only when the Engine
-   * wrote no `weekStart`, which is the one case the village leaves alone.
-   *
-   * Stored rather than recomputed because it is the same digest the village will
-   * compare against tomorrow, and because a record read off disk has no other way
-   * to say which question it was the answer to.
-   */
-  signature: string;
-  /**
-   * How many times the village has asked about THIS signature, counting the one
-   * that produced this record.
-   *
-   * It exists so that an incomplete answer terminates. A move the model will
-   * never copy back exactly — a phrase it keeps paraphrasing — makes the
-   * translation owed again on every read, and without a count the village would
-   * spend one model call a day, forever, re-learning the same nothing. Once this
-   * reaches `MAX_REMAP_ATTEMPTS` the table is kept as it is, and the hours it
-   * cannot explain read as the village's own default.
-   *
-   * 0 is a record written before this field existed, and reads as "the village
-   * has not tried, as far as anyone can tell" — which is exactly the state that
-   * should be allowed another try.
-   */
-  attempts: number;
-  /** Display-only, Read by nothing. */
-  generatedAt: string;
-  /** Present on compact founding translations so later schedule drift can be applied locally. */
-  foundingLens?: string;
-};
-
-/**
- * One block of the Engine's week, as the translation is asked about it.
- *
- * The INPUT to a translation rather than a part of one, and it lives here rather
- * than beside the translator because the debug view carries it out to the tab:
- * the field is never stored, but it does cross the wire, and everything that
- * crosses the wire is declared in one file.
- *
- * It is `NativeDayBlock` with the day it belongs to attached, and that is the
- * whole difference: the Engine's week is a map of weekday to blocks, and a
- * question about one block has to name which day's copy of it is being asked
- * about. Nothing is grouped and nothing is summed — seven copies of "sleeping"
- * are seven questions here, because they are seven slots in somebody's
- * timetable and the answer is one phrase per slot.
- */
-export type RemapBlock = {
-  /** The Engine's weekday this block falls on, one of `VILLAGE_WEEKDAYS`. */
-  day: string;
-  /** The block's hour range, exactly as the Engine wrote it. With the day, the key. */
-  time: string;
-  /** The Engine's own sentence for the block, verbatim. */
-  activity: string;
-};
-
-/**
- * One day of somebody's week as the schedules tab draws it.
- *
- * The Engine's week is a weekly PATTERN keyed by weekday name — it holds no
- * dates at all — so a day here is a weekday plus the village's own calendar date
- * for the occurrence of it the tab is showing, and nothing joins the two on the
- * server. Walking forward from today over `VILLAGE_WEEKDAYS` is what makes "their
- * week, starting today" answerable at all: Sunday's tomorrow is Monday, whose
- * blocks are whatever the Engine wrote for a Monday, and the walk wraps so all
- * seven days come back in the only consecutive order the pattern has.
- */
-export type VillageDayView = {
-  /** The Engine's weekday name, one of `VILLAGE_WEEKDAYS`. */
-  weekday: string;
-  /** The village's own calendar date for this occurrence, e.g. "12 September". */
-  dateLabel: string;
-  /** Whether this is the day the listing was built on. Exactly one entry has it. */
-  isToday: boolean;
-  /**
-   * The Engine's blocks for this weekday, joined to the stored translation.
-   *
-   * Empty when the Engine wrote nothing for this weekday, which is an ordinary
-   * answer rather than a fault: a card with no schedule at all has seven empty
-   * days, and a day the tab is showing a week ahead of a regenerated one may be
-   * empty too. The tab draws an empty day as a day with nothing in it rather
-   * than as a missing one.
-   */
-  blocks: VillageDayBlock[];
-};
-
-/**
- * The last time the village tried to translate somebody's week and could not.
- *
- * The record exists because a failed translation and a translation nobody has got
- * round to yet are the SAME record — a `remap` of null — and they are not the same
- * fact. Until 0.4.61 they were also the same SCREEN: the schedules tab said "no
- * translation yet" for both, and the only trace of a model that refused every
- * week was a warn line in a console the player is not reading. A village whose
- * translations had all failed for a week looked exactly like a village that had
- * never been asked.
- *
- * So this is the failure it is possible to act on. `at` is when it was last tried
- * (so a failure from three days ago is distinguishable from one from five minutes
- * ago) and `message` is the model host's own words where it had any, which is
- * what makes the difference between "the model has no room" and "the model
- * answered prose" readable without a log.
- *
- * Cleared by the next write that succeeds, and never cleared by a read: a
- * translation that arrives later is the whole answer to a failure, which is why
- * nothing has to be dismissed by hand.
- */
-export type VillageRemapFailure = {
-  /** When the village last asked and could not. */
-  at: string;
-  /** What went wrong, in the model host's own words where it had them. */
-  message: string;
-};
-
 /** One library card the village has adopted. */
-export type VillageVillager = {
-  letterFontId?: string;
+export type VillageCardCharacter = {
+  incarnation: string;
+  relationshipScene?: { id: string; endedAt: string; answerSceneId?: string };
+  perceptionDue?: { id: string; at: string };
+  perceptionAssessed?: string;
+  letterFontId: string;
   identityDescription?: import("../../../shared/contracts/resident-description.js").ResidentIdentityDescription & {
     initialGenerationComplete: boolean;
   };
   signature?: import("../../../shared/helpers/resident-signature.js").ResidentSignatureImage;
-  admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
-  wishes: VillageWish[];
-  agendaGeneration?: string;
-  translationGeneration?: string;
   characterId: string;
   /** Card prose captured at move-in; deliberately excludes the Engine-only first message. */
   cardSnapshot: VillageVillagerCardSnapshot;
-  /** Approved village-owned art, independent of the source character's sprites. */
+  /** Approved Scene sprite assignments and any retained village-owned artwork. */
   sprite?: VillageResidentSprite | null;
   spriteManager?: SpriteManagerState | null;
   addedAt: string;
+};
+
+export type VillageVisitor = VillageCardCharacter & {
+  visitsEnabled: boolean;
+  visitsRevision: string;
+  firstMetAt?: string;
+  trip?: VisitorTrip;
+  visitPreference?: {
+    kind: "invite" | "space";
+    sentAt: string;
+    latestSourceId: string;
+    sourceId: string;
+    from: string;
+    until: string;
+  };
+};
+
+export type VisitorTrip = {
+  arrivedAt: string;
+  leavesAt: string;
+  venueId?: string;
+  lodging?: { venueId: string; zoneId: string; hostId?: string };
+};
+
+export type VillageVillager = VillageCardCharacter & {
+  /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
+  admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
+  agendaGeneration?: string;
   /**
    * What they wish for, or null for a villager who has not been written for yet.
    *
@@ -367,46 +114,20 @@ export type VillageVillager = {
    * retried on every part of every day forever.
    */
   agenda: VillageAgenda | null;
-  /** Schedule changes influence tomorrow's agenda, never today's. */
-  ingestSchedule?: boolean;
+  /** Historical Founding request identity and frozen calendar decoding. */
   scheduleInfluence?: import("../rules/owned-routine.js").ScheduleInfluence;
-  /**
-   * How the Engine's week happens here, or null when there is nothing to say.
-   *
-   * Null is a NORMAL state rather than a pending one, and it means one of two
-   * things that the village tells apart by looking at the schedule instead of
-   * at this field: the character has no native schedule at all, so there is
-   * nothing to translate and the village's own routine stands; or the Engine
-   * regenerated their week and this is a week old. Both are read as "use the
-   * village's own default", which is now what a villager with no translation
-   * reads as — see `VILLAGE_UNTRANSLATED_ACTIVITY` for why the fallback stopped
-   * being the Engine's own sentence.
-   *
-   * Deliberately NOT cleared when the translation is superseded. A stale
-   * translation stays on the record until the village next writes, and the
-   * superseded moves are simply never looked up, which means a model that is down
-   * for a week costs the villagers a plainer sentence and not their day.
-   */
-  remap: VillageRemap | null;
-  /**
-   * The last attempt at a translation that came back with nothing usable, or null
-   * for a villager the village has never been refused.
-   *
-   * Kept BESIDE `remap` rather than folded into it, because it is a fact about the
-   * last QUESTION and `remap` is the last answer. A villager with a stale
-   * translation and a failed rewrite has both: the old table, which is what they
-   * are still living by, and the reason the new one is not here.
-   */
-  remapFailure: VillageRemapFailure | null;
 };
 
 export type VillageResidentSprite = {
   assetId: string;
+  named?: true;
   defaultExpressionId?: string;
+  defaultView?: "front" | "side";
   expressions: Array<{
     view: "front" | "side";
     label: string;
     filename: string;
+    version?: string;
     assetId: string;
     expressionId: string;
     spriteName?: string;
@@ -465,6 +186,7 @@ export type VillageVillagerRefreshPreview = {
  * distinguishable from the picture itself without comparing URLs.
  */
 export type VillageVenueImage = {
+  lore?: import("../../../shared/contracts/lore.js").LoreUse[];
   /** `global-gallery:<id>` — the reference the Engine guards the file by. */
   ref: string;
   /** Where the tab fetches it from. The gallery's own URL. */
@@ -487,17 +209,18 @@ export type VillageVenueImage = {
  * `x`/`y`; who is in it is `characterId`; and a place with none of those set is
  * simply somewhere the village knows about and has not drawn yet.
  *
- * A home is a place with `isPlayerHome` or a `characterId` — see `remapVenues`,
+ * A home is a place with `isPlayerHome` or a `characterId` — see `routineVenues`,
  * which is the one place that distinction is drawn, because a home is where
  * somebody is when nothing has sent them anywhere and is therefore never one of
  * the places a villager's week is translated against.
  */
 /** A durable place where the player or a villager can literally be. */
-export type VillageVenueClass = "residence" | "workplace" | "community" | "other";
 
-/** One class contributes one enterable scene. The venue remains one map place. */
+/** A Zone keeps its own physical presentation. */
 export type ZonePicture = {
   base: VillageVenueImage | null;
+  reference?: VillageVenueImage;
+  referenceAppliedId?: string;
   baseline?: string;
   context?: string;
   attempted?: string;
@@ -505,38 +228,41 @@ export type ZonePicture = {
   removed?: boolean;
   failed?: boolean;
   dirty?: boolean;
-  operation?: "update" | "replace";
+  daylight?: boolean;
+  night?: { sourceId: string; image: VillageVenueImage };
+  operation?: "update" | "replace" | "night";
   problem?: string;
   lastAutomaticAt?: string;
 };
 export type VillageVenueSpace = {
   picture?: ZonePicture;
+  dayNight?: boolean;
   freezePicture?: boolean;
   pictureRevision?: number;
   connectedTo?: string[];
   id: string;
-  venueClass: VillageVenueClass;
   /** Known authored constraints, separate from the prepared interior. */
   roomSpecification?: string;
   description: string;
   image: VillageVenueImage | null;
-  state: import("../../../shared/contracts/place-continuity.js").PlaceContinuity;
 };
 
-export type VillageZoneKind = "exterior" | "public" | "shared-residence" | "private-residence" | "staff" | "restricted";
+export type VillageZoneKind = "exterior" | "public" | "personal" | "restricted";
 export type PrivateSpacePreparation = {
+  lore?: import("../../../shared/contracts/lore.js").LoreUse[];
   status: "pending" | "ready" | "failed";
   mode?: "renovation";
   error?: string;
   /** Persisted before dispatch. A surviving claim requires deliberate retry. */
   claimId?: string;
+  /** Exact private generation scope. A retry may reopen only this scope. */
+  basis?: string;
   startedAt?: string;
   attempt?: number;
 };
 export type VillageVenueZone = VillageVenueSpace & {
   access?: import("../../../shared/helpers/venue-access.js").ZoneAccessPolicy;
   accessView?: import("../../../shared/helpers/venue-access.js").ZoneAccessView;
-  relationshipAccess?: boolean;
   purpose?: string;
   controllerIds?: string[];
   preparation?: PrivateSpacePreparation;
@@ -545,20 +271,36 @@ export type VillageVenueZone = VillageVenueSpace & {
   kind: VillageZoneKind;
   ownerId?: string;
   seen?: boolean;
+  /** Authored or last observed appearance; independent of visit history. */
+  observed?: ZoneObservation;
   initialImageAttemptedAt?: string;
 };
-export type VillageZoneDraft = { preserveDescription?: boolean } & Pick<
+export type ZoneObservation = {
+  context: string;
+  roomVersions?: string[];
+  name: string;
+  description: string;
+  purpose?: string;
+  roomSpecification?: string;
+  form?: string;
+  image: VillageVenueImage | null;
+  dayNight?: boolean;
+  daylight?: boolean;
+  night?: ZonePicture["night"];
+  pictureContext?: string;
+};
+export type VillageZoneDraft = Pick<
   VillageVenueZone,
   | "id"
   | "name"
   | "kind"
   | "description"
   | "roomSpecification"
-  | "venueClass"
   | "purpose"
   | "controllerIds"
   | "ownerId"
   | "connectedTo"
+  | "access"
 >;
 
 export type VillagePrivateSpace = VillageVenueSpace & {
@@ -581,35 +323,15 @@ export type VillageVenue = {
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
   /** Stable within one village; every literal location reference uses this id. */
   id: string;
-  /** Only a completed project may expose this venue's interior and capabilities. */
-  buildProjectId?: string;
-  constructionStatus?: "worksite" | "complete";
   name: string;
   /** The literal form of this unique place, such as sleeping pod or converted diner. */
   form?: string;
-  /** One or two mechanical roles. There is no shared venue-type catalogue. */
-  classes?: VillageVenueClass[];
   spaces?: VillageVenueSpace[];
   zones?: VillageVenueZone[];
   archivedZones?: { zone: VillageVenueZone; archivedAt: string }[];
-  /** Direct residence capacity, up to four people. */
-  residenceCapacity?: number;
+
   /** The complete resident roster. The older occupancy field remains a read projection. */
   residentIds?: string[];
-  /** One-use invitations backed by resident speech; older manual entries remain shared invitations. */
-  usedInvitationIds?: string[];
-  playerInvitations?: {
-    residentId: string;
-    privateSpaceId?: string;
-    zoneId?: string;
-    recordedAt: string;
-    scope?: "shared" | "private";
-    ownerId?: string;
-    sourceLineId?: string;
-    quote?: string;
-  }[];
-  /** The approach is distinct from both shared and private Residence state. */
-  exteriorState?: VillageVenueSpace["state"];
   privateSpaces?: VillagePrivateSpace[];
   playerSeenShared?: boolean;
   playerSeenPublic?: boolean;
@@ -625,7 +347,7 @@ export type VillageVenue = {
     x: number | null;
     y: number | null;
   };
-  /** A venue may house the player or one villager, but never both. */
+  /** Home assignments are independent of a place’s other uses. */
   occupancy: {
     playerHome: boolean;
     residentCharacterId: string | null;
@@ -635,32 +357,6 @@ export type VillageVenue = {
   capabilities: string[];
   /** Assigned workers retain their existing access and activity roles. */
   workerIds?: string[];
-  /** Durable physical state visible to the village by default. */
-  state: import("../../../shared/contracts/place-continuity.js").PlaceContinuity;
-};
-
-/** A compact reference used anywhere a current literal location is required. */
-export type VillageVenueReference = {
-  venueId: string;
-  zoneId?: string;
-  detail: string;
-};
-
-/** A committed physical change and its evidence, attached to a Venue. */
-export type VillageVenueEvent = {
-  id: string;
-  venueId: string;
-  venueName: string;
-  zoneId?: string;
-  text: string;
-  at: string;
-  actionReceipt?: import("../../../shared/contracts/place-continuity.js").PlaceUpdate & {
-    submissionId: string;
-    happened: boolean;
-    narration: string;
-    witnessIds?: string[];
-    after: import("../../../shared/contracts/place-continuity.js").PlaceAfter;
-  };
 };
 
 /** Coordinates remain fractions of the town map, never pixels. */
@@ -669,30 +365,17 @@ export type VillageVenuePosition = {
   y: number | null;
 };
 
-/** Read-only view used by the conversation drawer and map pins. */
-export type VillageVenueView = {
-  id: string;
-  name: string;
-  image: VillageVenueImage | null;
-  position: VillageVenuePosition;
-  residentCharacterId: string | null;
-  playerHome: boolean;
-  homeKind: HomeBuildingKind | null;
-};
-
 /**
  * The old flat fields intentionally do not exist here. Callers must choose the
- * explicit presentation, occupancy, capability, or state boundary they need.
+ * explicit presentation, occupancy, or capability boundary they need.
  */
 export type VillageVenueDraft = {
   name: string;
-  classes: VillageVenueClass[];
   description: string;
   category: string;
   position: VillageVenuePosition & { mapId?: string };
   occupancy: VillageVenue["occupancy"];
   capabilities: string[];
-  state: VillageVenue["state"];
 };
 
 /** A home is now an occupancy fact on a venue, never a second place system. */
@@ -712,17 +395,6 @@ export type VillageResidence = {
   completesAt?: string;
 };
 
-/** The only legal way to resolve a current literal location. */
-export function isCurrentVenueId(venues: readonly VillageVenue[], venueId: unknown): venueId is string {
-  return typeof venueId === "string" && venues.some((venue) => venue.id === venueId);
-}
-
-/** Resolve a current venue without rebinding by name, index, or prose. */
-export function resolveCurrentVenue(venues: readonly VillageVenue[], venueId: unknown): VillageVenue | null {
-  if (!isCurrentVenueId(venues, venueId)) return null;
-  return venues.find((venue) => venue.id === venueId) ?? null;
-}
-
 /**
  * Someone the village's memory is about.
  *
@@ -733,11 +405,11 @@ export function resolveCurrentVenue(venues: readonly VillageVenue[], venueId: un
  * An actor with a name but no id is kept rather than dropped — a deleted card
  * costs the player the join, not the memory.
  */
-export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
+export type { VillageBackgroundPace } from "../../../shared/contracts/village.js";
 
 export type ResidentPlanningOpportunity = {
   id: string;
-  kind: "encounter" | "routine" | "world";
+  kind: "encounter" | "routine" | "world" | "relationship" | "activity";
   startsAt: string;
   endsAt: string;
   actorIds: string[];
@@ -746,130 +418,25 @@ export type ResidentPlanningOpportunity = {
   facts: string[];
 };
 
-export type VillageProjectPhase = "planning" | "working" | "paused" | "complete" | "cancelled";
-export type VillageProjectChange = {
-  form?: string;
-  exteriorDescription?: string;
-  classes?: VillageVenueClass[];
-  capacity?: number;
-  zones?: VillageZoneDraft[];
-  detail: string;
-};
-export type VillageProjectLifecycle = {
-  phase: VillageProjectPhase;
-  revision: number;
-  targetVenueId: string;
-  change: VillageProjectChange | null;
-  affectedIds: string[];
-  approvals: {
-    residentId: string;
-    source: "conversation";
-    evidenceId: string;
-    scope: string;
-    at: string;
-  }[];
-  candidates: { residentId: string; evidenceId: string; scope: string; at: string }[];
-  builderId: string;
-  spokenProofs: {
-    lineId: string;
-    sessionId: string;
-    submissionId: string;
-    speakerId: string;
-    venueId: string;
-    zoneId?: string;
-    quote: string;
-    at: string;
-    grade?: "cited-interpretation";
-    interpretationVersion?: number;
-    citations?: { lineId: string; quote: string }[];
-  }[];
-  evidenceIds: string[];
-  commandReceipts: Record<string, string>;
-  baseDesignHash: string;
-  changedZoneIds: string[];
-  workOrder: {
-    startsAt: string;
-    completesAt: string;
-    pausedAt: string;
-    remainingMs: number;
-    focus?: import("./agenda-reservation.js").ProjectFocus;
-  } | null;
-  blockedReason: string;
-  completedAt: string;
-};
-
-export type VillageProject = {
-  establishment?: import("../../../shared/contracts/places.js").Establishment;
-  place?: VillageVenue;
-  plan?: {
-    capacity: number;
-    form: string;
-    venueType: string;
-    exteriorDescription: string;
-    imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
-    layoutVersion: 1;
-    layout: "exterior" | "common" | "private" | "both";
-    spaces: VillageVenueZone[];
-    privateSpaces: VillageVenueZone[];
-    exteriorImage: VillageVenueImage | null;
-  };
-
-  opening?: {
-    established: boolean;
-    provenance: string;
-    work: string;
-    firstUse: string;
-  };
-  id: string;
-  title: string;
-  venueId: string;
-  participantIds: string[];
-  progress: number;
-  status: VillageProjectPhase;
-  updatedAt: string;
-  kind: "new-venue" | "renovation" | "establishment";
-  venueDraft?: {
-    name: string;
-    classes: VillageVenueClass[];
-    description: string;
-    position: { mapId?: string; x: number | null; y: number | null };
-  };
-  requesterCharacterId?: string;
-  lifecycle?: VillageProjectLifecycle;
-};
-
-export type VillagePendingDecision = {
-  id: string;
-  kind: "residence" | "project" | "venue" | "departure" | "other";
-  title: string;
-  detail: string;
-  proposedAt: string;
-  sourceOpportunityId: string;
-  status?: "pending" | "approved" | "denied" | "countered";
-  venueDraft?: VillageVenueDraft;
-  venueId?: string;
-  requesterCharacterId?: string;
-  requesterName?: string;
-  requestQuote?: string;
-  source?: "chat" | "background";
-  sourceKey?: string;
-};
-
 export const RETURN_CATCHUP_HISTORY_LIMIT = 20;
+
 export type ReturnCatchupBatch = {
   id: string;
-  status: "queued" | "running" | "failed" | "recovering" | "completed" | "cancelled";
-  /** New batches cannot borrow a later calendar day's allowance. Missing retains admitted legacy work. */
-  budgetDate?: string;
-  opportunityLimit?: number;
+  status: "queued" | "running" | "failed" | "completed" | "cancelled";
+  /** Each batch is bounded by its captured calendar day and allowance. */
+  budgetDate: string;
+  opportunityLimit: number;
+  dailyReviewLimit?: number;
   from?: string;
   until?: string;
   reason?: string;
+  relationshipRefresh?: true;
   opportunities?: ResidentPlanningOpportunity[];
   records?: {
     opportunityId: string;
-    status: "pending" | "queued" | "settling" | "settled" | "rejected" | "held";
-    heldStage?: "queued" | "settling";
+    status: "pending" | "queued" | "settled" | "rejected" | "held";
+    heldStage?: "queued";
+    automaticRetryUsed?: true;
     outcome?: unknown;
     error?: string;
   }[];
@@ -878,7 +445,9 @@ export type ReturnCatchupBatch = {
 };
 export type ReturnCatchupCapture = {
   at: string;
-  memoryRevision: number;
+  continuityRevision: number;
+  episodeRevision: number;
+  evidence?: Record<string, string>;
   world: Pick<
     VillageState,
     | "seed"
@@ -896,61 +465,57 @@ export type ReturnCatchupCapture = {
     | "playerPersonaId"
     | "playerPersonaName"
     | "playerPersonaIdentity"
+    | "playerIdentityRepair"
     | "playerPersonaMissing"
     | "villagers"
     | "venues"
     | "residences"
-    | "projects"
-    | "relationshipContext"
+    | "residentPlans"
+    | "worldPlaces"
     | "opening"
   >;
 };
 
 export type VillageState = {
+  visitors?: VillageVisitor[];
+  /** Absent in existing worlds; new founding schedules Mari's first visit. */
+  visitorIntroduction?: { sceneId: string; completedAt: string };
   worldPlaces: import("./places.js").PlaceRegistry;
   narrative?: import("./narrative-model.js").NarrativeState;
   narrativeConsequence?: import("../../../shared/contracts/village.js").VillageNarrativeConsequence;
-  memories: import("./memories.js").MemoryCollection;
-  memoryScenes: Record<string, import("./memories.js").MemorySceneState>;
-  memoryReceipts: Record<string, import("./wish-check-model.js").ExchangeEffectReceipt>;
-  socialContractVersion: 2;
-  socialMailOutbox?: import("./social-mail.js").WorldSocialMailOutbox[];
-  socialPublications?: Record<string, true>;
+  continuity: import("./continuity-model.js").ContinuityCollection;
+  episodes: import("./episode-model.js").EpisodeCollection;
+  mailbox: import("./social-mail.js").MailboxState;
+  residentPlans: import("./resident-plans.js").ResidentPlans;
+  startingHistory: import("./starting-history-model.js").StartingHistoryState;
   eventAttempts?: import("../rules/event-attempts.js").EventAttemptLedger;
   /** Current work remains separate from the recent, terminal debug history. */
   returnCatchup?: {
     capture?: ReturnCatchupCapture;
+    captureDamaged?: true;
+    deferredCapture?: ReturnCatchupCapture;
+    deferredCaptureRevision?: string;
+    deferredCaptureDamaged?: true;
+    deferredReturnAt?: string;
+    lastPresenceWallTime?: number;
     batch?: ReturnCatchupBatch;
     history?: ReturnCatchupBatch[];
   };
-  socialClarifications?: { id: string; actorIds: string[]; text: string; at: string }[];
-  opening?: import("../rules/opening-project.js").OpeningRecord;
-  semanticRequestReceipts?: Record<string, string>;
-  semanticContinuations?: Record<string, import("./exchange-model.js").ExchangeDomain[]>;
-  semanticStartingTies?: {
-    preparedAt?: string;
-    sourceHash: string;
-    stateHash?: string;
-    ties: import("./relationship-types.js").StartingTie[];
-    conflicts?: { actorIds: string[]; question: string; sourceIds: string[] }[];
-    sources?: import("./relationship-types.js").SocialEvidence[];
-  };
-  /** Prepared residents awaiting their one-time, finite post-reset Wish attempt. */
-  exchangeReceipts: Record<string, import("./wish-check-model.js").ExchangeEffectReceipt>;
-  noticeSequence: number;
+  /** A returning card is a new arrival, even when it used to be a founder. */
+  founderIncarnations?: string[];
+  opening?: import("../rules/opening-gathering.js").OpeningRecord;
   dismissedNoticeIds: string[];
-  relationshipContext?: import("./relationship-types.js").RelationshipState;
-  socialOutbox?: import("./social-outbox-model.js").WorldSocialOutboxEntry[];
   backgroundReceipts: Record<string, string>;
-  /** Private expiry holds owned by unfinished Scenes or their retained final effects. */
-  version: 15;
-  /** Shared evidence engine used by Wishes. */
-  progressEngineVersion: 1;
+  version: 20;
   name: string;
   /** Per-village writing choices for live Scenes. */
   narrationStyle: VillageNarrationStyle;
   characterSpeechColors: boolean;
+  menuAppearance?: "auto" | "day" | "night";
+  lorebookChipsEnabled?: boolean;
   sendOnEnter: boolean;
+  spontaneousEvents?: true;
+  recentVisitRolls?: Record<string, number>;
   spriteCardFlipEnabled: boolean;
   spriteVariantsEnabled: boolean;
   /**
@@ -962,11 +527,8 @@ export type VillageState = {
   /** The player's reason for starting this village, kept apart from its visual setting. */
   worldRules: string;
   worldName: string;
-  communityVenueId: string;
-  /** Founding-only narrative role; null preserves legacy framing. */
+  /** Optional Founding role. */
   playerBackground: VillagePlayerBackground | null;
-  /** The reviewed starting point. Historical after setup; never a live plot instruction. */
-  /** Internal admission policy; older founded saves retain their original limits. */
   /** Engine lorebook links; entry content is always read live. */
   selectedLorebookIds: string[];
   sceneryArtStyle: string;
@@ -977,23 +539,12 @@ export type VillageState = {
   personalizeVenueImagesByDefault: boolean;
   useVisualLoreByDefault: boolean;
   loreTokenBudget: number;
-  /**
-   * Every place the village has: the houses people live in, the player's own
-   * home, and everywhere anyone goes.
-   *
-   * One list rather than two. There used to be a `homes` array beside this one,
-   * and the two were the same thing with different fields — which is what made
-   * "can I walk into it?" a question with two answers. A house answers yes, and
-   * so does a mill.
-   */
+  /** Established village venues, including homes. */
   venues: VillageVenue[];
   /** Stable building kinds have labels the player can adapt to the village's world. */
   homeBuildingNames: Record<HomeBuildingKind, string>;
-  /** Physical-change receipts retain the Venue name even after deletion. */
-  venueEvents: VillageVenueEvent[];
-  /** Exact completed visit transcript retention. Missing older settings mean forever. */
+  /** Retention for completed visit transcripts. */
   visitRetention: { mode: "forever" | "count" | "days"; value: number };
-  /** One-time archive migration marker, so a player-deleted memory stays deleted. */
   /** A pending residence move is explicit and requires player approval. */
   residences: VillageResidence[];
   /**
@@ -1015,6 +566,7 @@ export type VillageState = {
     tasks?: import("../../../shared/contracts/founding-tasks.js").FoundingResidentTasks;
     retryActions?: string[];
     selectedTasks?: string[];
+    retryingOptionalRoutines?: true;
     currentTask?: "routine" | "wish";
     currentId: string;
     error: string;
@@ -1049,31 +601,10 @@ export type VillageState = {
   lastPlanningDate: string;
   planningUsage: { dateKey: string; count: number };
   processedActionIds: string[];
-  projects: VillageProject[];
   /** Versioned evidence-backed task records; empty for villages that have not adopted the Progress Engine. */
-  wishFollowing?: Record<string, boolean>;
-  progressTasks: ProgressTask[];
-  pendingDecisions: VillagePendingDecision[];
   villagers: VillageVillager[];
   /** Writing styles retained when residents leave, keyed by character ID. */
   formerLetterFonts?: Record<string, string>;
-  /**
-   * The village's one prompt box: what a villager here knows.
-   *
-   * Where the village is, who lives here and what has been happening lately,
-   * written as the macros that render those blocks. Editable — a village may want
-   * its context in a different order, or not at all — and
-   * empty means "use the shipped default", so a stored value is never mistaken
-   * for "they know nothing".
-   *
-   * It used to be the second of two boxes. The first, "how everyone talks", is
-   * gone: HOW a villager talks is the player's own Engine preset, chosen in the
-   * narration settings, and a package that also kept a paragraph of rules about
-   * register had two answers to one question and no way to say which won. What a
-   * villager KNOWS is not in any preset and cannot be, which is why this one
-   * stayed.
-   */
-  promptKnowledge: string;
   /**
    * Who the player is, as the prompt layer consumes it: the resolved pair.
    *
@@ -1085,6 +616,7 @@ export type VillageState = {
    * a hand-edited record cannot smuggle a name past the Persona's own.
    */
   playerName: string;
+  playerIdentityRepair?: { personaId: string; name: string; identity: string; revision: string };
   playerDescription: string;
   /**
    * The Persona the player chose as who they are here, or "" for none.
@@ -1139,23 +671,7 @@ export type VillageTownMapView = {
   /** How far the picture is magnified inside the frame. Never below 1. */
   zoom: number;
 };
-
-/**
- * Where a villager is standing, as the conversation drawer draws it.
- *
- * The resolved end of the join the translation only half makes: the remap says
- * which venue id an activity belongs to, and this is that id turned back into a
- * place with a picture. A copy rather than the venue itself because the drawer
- * reads it and never writes it, and because a conversation is answered on every
- * turn — carrying the venue's `note` out on each of those would be carrying the
- * prompt's business into the view.
- *
- * Null means "not anywhere in particular", which is the ordinary state rather
- * than an error: a villager with no week, or a week the village has not
- * translated since it learned about places, or an hour that happens nowhere this
- * village has a name for. All three draw the same thing, and none of them is
- * worth telling the player apart.
- */
+/** Current location and activity shown for a resident. */
 export type VillagePlaceView = {
   id: string;
   zoneId?: string;
@@ -1181,42 +697,11 @@ export type VillagePlaceView = {
 
 export type VillageChatRole = "user" | "assistant";
 
-/**
- * How the player uses a speech turn within a Scene. The mode changes
- * the framing of this turn while preserving the same session and history.
- *
- * What differs is what the villager has been asked to do with this one turn.
- * `chat` is an ordinary exchange, where a villager may volunteer something, may
- * let a wish show as its tell, and may change the subject. `ask` is a question
- * being put to them, which they answer directly and briefly. `fulfill` is the
- * player saying they have done something for them, which the villager values
- * rather than judges.
- *
- * Venue submissions store the mode for replay. Fulfill can be requested by
- * the player, but the server judges the claim before generating the reply.
- */
-export type VillageChatMode = "chat" | "ask" | "fulfill";
-
 export type VillageChatMessage = {
   role: VillageChatRole;
   content: string;
   at: string;
   id?: string;
-  /**
-   * The registers of this message's own paragraphs, when it has any.
-   *
-   * Absent on every ordinary turn and absent on everything already stored, and
-   * that absence is meaningful rather than lazy: a message with no beats is read
-   * by SHAPE, which is what the tab has always done, so the field only appears
-   * on an answer that said something the shape cannot describe — a remark out of
-   * the side of somebody's mouth, or something said to one person only.
-   *
-   * It is presentation and never content. `content` is the same words with the
-   * tags taken off, so the six other readers of a transcript are reading prose,
-   * and a reader that has never heard of this field loses nothing but the
-   * register.
-   */
-  beats?: VillagesTurnBeat[];
   /**
    * Who said it, when it was not the villager whose transcript this is.
    *
@@ -1332,13 +817,7 @@ export type VillageVillagerView = {
   dialogueColor: string;
   sprite:
     | (VillageResidentSprite & {
-        images: Array<{
-          view: "front" | "side";
-          label: string;
-          url: string;
-          expressionId?: string;
-          isDefault?: boolean;
-        }>;
+        images: ResidentSprite["images"];
       })
     | null;
   name: string;
@@ -1409,21 +888,31 @@ type ClientVisibleSnapshot<T extends import("../../../shared/contracts/village.j
 
 export type VillageSnapshot = ClientVisibleSnapshot<{
   worldScope: string;
+  mailboxUnread?: boolean;
   sceneChanges?: { sceneId: string; revision: string };
   sceneVenue?: { sceneId: string; venue: VillageSettingsView["venues"][number] };
   opening?: import("../../../shared/contracts/opening.js").OpeningView;
   clock?: import("../../../shared/contracts/clock.js").VillageClockView;
-  relationshipStartingPending?: boolean;
   backgroundWork: import("./background-model.js").BackgroundSummary[];
   status: "ready";
-  progressEngineVersion: 1;
-  foundingPreparation: (NonNullable<VillageState["foundingPreparation"]> & { canPlay: boolean }) | null;
+  arrivalHistory?: {
+    people: string[];
+    loreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
+  };
+  foundingPreparation:
+    | (NonNullable<VillageState["foundingPreparation"]> & {
+        canPlay: boolean;
+        basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
+        startingHistoryReady: boolean;
+        historyConflict?: true;
+        startingLoreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
+      })
+    | null;
   village: VillageMomentView;
-  venueRequests: VillagePendingDecision[];
-  projects: import("../../../shared/contracts/village.js").BuildProject[];
-  residences: VillageResidence[];
   /** Newest first, so the window on the map opens on what just happened. */
   villagers: VillageVillagerView[];
+  visitors?: import("../../../shared/contracts/village.js").VillageVisitorView[];
+  visitorNotice?: import("../../../shared/contracts/village.js").VillageSnapshot["visitorNotice"];
   /**
    * True once the village has been founded, which is what tells the tab to draw
    * the village rather than the setup wizard. Derived, never stored directly: a
@@ -1433,246 +922,7 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   isFounded: boolean;
   settings: VillageSettingsView;
 }>;
-
-/**
- * One villager's wishes, as the debug listing draws them.
- *
- * A separate view rather than a field on `VillageVillagerView`, for the reason
- * the story is a separate route rather than a field on the snapshot: an agenda
- * is a model answer the player can delete, and nothing in the village acts on it
- * between the moment it is written and the next part of the day.
- *
- * `agenda` is null exactly when the villager has not been written for yet, which
- * is what makes the debug list able to say "not yet" rather than showing a
- * villager who simply wants nothing.
- *
- * The translation travels on this view rather than on a route of its own, which
- * is a deliberate exception to "one route per thing". A translation is not
- * interesting by itself: it is interesting against the week it was written from,
- * and the two together are the whole answer to "why does this villager's prompt
- * say that". Every field below exists so a human can see the join.
- */
-export type VillageAgendaView = {
-  canInterpretSchedule?: boolean;
-  effectiveDays?: Record<string, VillageAgendaBlock[]>;
-  characterId: string;
-  name: string;
-  /**
-   * Whether this villager's card is gone from the library.
-   *
-   * Always false when the library could not be read at all — see
-   * `weekUnreadable`. "Missing" is a claim about the player's cards, and a
-   * reader that never saw them is not entitled to make it.
-   */
-  missing: boolean;
-  /**
-   * Whether the character library could not be read, so this villager's week is
-   * UNKNOWN rather than absent.
-   *
-   * This field exists because the schedules listing used to have one way to say
-   * "there is nothing here for this villager", and it said it in the player's own
-   * terms: your card has no week on it, go and set one on the Engine's schedule
-   * screen. That is the right sentence for a card that genuinely has no week, and
-   * it was being shown to a player whose cards were fully scheduled — because the
-   * reader was calling a parser the runtime host does not offer and catching its
-   * own TypeError as "this card has no schedule". A week that could not be read
-   * and a week that does not exist need different sentences, because only one of
-   * them is the player's to fix.
-   */
-  weekUnreadable: boolean;
-  addedAt: string;
-  agenda: VillageAgenda | null;
-  ingestSchedule: boolean;
-  scheduleInfluence?: import("../rules/owned-routine.js").ScheduleInfluence;
-  nativeSchedule: {
-    weekStart: string;
-    days: Record<string, { time: string; activity: string }[]>;
-  } | null;
-  /**
-   * How this villager's week happens here, or null when the village has not
-   * translated it — no native schedule, or the Engine has regenerated the week
-   * and the village has not caught up yet.
-   */
-  remap: VillageRemap | null;
-  /**
-   * The Engine's whole week in order from today, each day of it joined to the
-   * stored translation.
-   *
-   * Always seven entries, always in order, always with today first — a listing
-   * whose length depends on whether the Engine has written a week is a listing
-   * the tab has to reason about, and the question this answers is "what does their
-   * week look like from here". Seven rather than a few days ahead because the
-   * Engine's week is a pattern rather than a calendar: a window was this listing
-   * deciding which of somebody's days were worth printing, and a card whose only
-   * hours were at the weekend then read as an empty card. A villager with no week
-   * at all gets seven days with no blocks in them, which the tab draws as seven
-   * empty days rather than as anything missing: there is nothing to show, and
-   * showing nothing is the honest render of that.
-   */
-  days: VillageDayView[];
-  /**
-   * The Engine's `weekStart` for the week these days come from, which is also
-   * half the key the translation is invalidated by. Shown so "this translation
-   * is a week old" is visible rather than inferred from a pair of dates. Empty
-   * when the Engine is keeping no week for this character.
-   */
-  weekStart: string;
-  /**
-   * Whether the village still wants to write this translation again.
-   *
-   * The same answer `remapNeedsWriting` gives the backfill, so the tab cannot
-   * disagree with the code about whether a translation is due. False when the
-   * Engine is keeping no week at all, which is not a translation being out of
-   * date — it is nothing to translate.
-   */
-  stale: boolean;
-  /**
-   * How many of the hours the translation was ASKED about have no move of their
-   * own.
-   *
-   * The number the tab needs to tell a whole translation from a half one. The
-   * retry budget is capped, so a week a model answered badly is kept as it is
-   * rather than chased forever, and until 0.4.61 that settled-for table was
-   * indistinguishable from a good one on screen: `stale` is false once the village
-   * has given up, so there was no badge, and the footer under the table is only
-   * drawn for a translation with no moves at all. A week missing eleven hours read
-   * as a finished translation in which eleven hours happened to be spent at home.
-   *
-   * Retained for saved translation compatibility. Current generation never retries translation.
-   */
-  missingMoves: number;
-  /**
-   * The last attempt at this translation that came back with nothing usable, or
-   * null when the village has not been refused.
-   *
-   * Existing so that the two ways a villager can have no translation are
-   * distinguishable on the panel: waiting for the next part of the day, and having
-   * been turned down by the model on this one and every one before it.
-   */
-  remapFailure: VillageRemapFailure | null;
-  /**
-   * What an hour with no translation reads as, in the village's own words.
-   *
-   * It is here because the tab has to be able to finish a sentence the server
-   * starts. Every activity the translation missed appears on this listing marked
-   * as untouched, and "untouched" on its own does not tell a player what the
-   * villager will do with that hour — which is the exact thing this feature
-   * exists to change. A player reading a miss has two possibilities in mind and
-   * only one of them is true: the villager keeps the Engine's sentence, or the
-   * village substitutes its own default. It used to be the first, and it is now
-   * the second, and the difference is not one a reader can infer from a list of
-   * activities.
-   *
-   * Sent from the one place that decides it rather than written into the tab,
-   * because a copy in the tab would be a second definition of what an
-   * untranslated hour means, and the two would drift the first time anybody
-   * tuned the wording.
-   */
-  fallback: string;
-  /**
-   * The exact messages the translation WOULD BE written from, rebuilt on every
-   * read.
-   *
-   * This is the point of the whole view. The translation prompt is the part of
-   * this feature that is a matter of taste rather than of correctness, and the
-   * only way to argue with it is to read it. Rebuilt rather than stored, because
-   * a stored copy is a copy that can disagree with what was sent, and a debug
-   * view showing something other than the prompt is worse than no debug view.
-   *
-   * It is always rendered from the week the Engine is keeping NOW, so a stored
-   * translation older than that was written by a different prompt — which is
-   * what `stale` is for, and why both are shown together.
-   *
-   * null when the villager has no native schedule, since there is then no week
-   * to translate and no prompt to show.
-   */
-  remapPrompt: VillagePromptMessage[] | null;
-  /**
-   * The signature the village is asking this villager's translation to answer
-   * for RIGHT NOW, computed on every read from the live week, the live setting
-   * and the live list of places.
-   *
-   * It is here so that `stale` can be seen rather than trusted. A stale badge is
-   * a comparison between a stored signature and a live one, and a comparison a
-   * player cannot inspect is a comparison they cannot argue with: a translation
-   * that reads as out of date with an unchanged week and unchanged places is
-   * either a bug or something the player has forgotten they changed. Empty when
-   * there is no week to answer for.
-   */
-  signature: string;
-};
-
-/**
- * One block of somebody's day, said the way it happens here.
- *
- * The whole of the fidelity the weave rests on. A translation is a lookup table
- * keyed by `day|time`, and the hours live only in the Engine's raw week, so a
- * plan is the join of that table back onto one day's blocks. One entry per block
- * the Engine wrote, in the order it wrote them, with the block's own hour range
- * kept as written.
- *
- * Deliberately NOT grouped into mornings and afternoons, and deliberately not a
- * summary. The rule the village works to is that a card with a distinct activity
- * in every hour of the day gives that villager a distinct hour in the village,
- * and any grouping here would be the village deciding which of somebody's hours
- * are the same hour.
- *
- * `activity` is the ENGINE's string and `here` is the village's, carried side by
- * side for the same reason a `VillageRemapMove` carries both: the first is the
- * key the second was found by, and a reader that cannot see the input beside the
- * output has no way to tell a bad translation from a stale schedule.
- */
-export type VillageDayBlock = {
-  zoneId?: string;
-  flexible?: boolean;
-  commitmentId?: string;
-  /** The block's hour range, exactly as the Engine wrote it: "06:00-08:00". */
-  time: string;
-  /** The Engine's own activity string, verbatim. Shown to nobody but the schedule tab. */
-  activity: string;
-  /** What that same block reads as here, or the village's own default. */
-  here: string;
-  /**
-   * Whether the village had words for this block.
-   *
-   * Carried rather than derived from `here`, because "at home" is a legitimate
-   * translation as well as the default, and the two mean opposite things to a
-   * reader checking the join: one says the village understood, and the other says
-   * it did not.
-   */
-  translated: boolean;
-  /** The place the village puts this block at, as a venue id, or "" for nowhere. */
-  venueId: string;
-  /**
-   * The wish this hour was translated FOR, as the id of a wish on the villager's
-   * own agenda, or "" for the ordinary answer.
-   *
-   * Copied out to the panel rather than left on the move it came from, because
-   * the tab draws HOURS and a wish that bent one of them is only checkable
-   * beside the hour it bent: a row whose `here` phrase has nothing to do with the
-   * wish named on it is the one failure this can catch, and neither half of the
-   * pair can show that alone. It is an id and not a name for the reason
-   * `VillageRemapMove.wishId` gives — a stored name would be a copy of a wish
-   * that may since have been answered and replaced. An id matching nothing on
-   * the agenda is an ordinary miss, and the panel then says nothing about a wish
-   * rather than printing an id nobody can read.
-   */
-  wishId: string;
-  /** Whether this is the block the hour asked for falls in. */
-  current: boolean;
-};
-
-/**
- * One message of a prompt, as the debug listing shows it.
- *
- * Only ever produced for display. The real call builds its messages with the
- * Engine's own type, and this exists so that a package type never has to carry
- * that import out to the client.
- */
-export type VillagePromptMessage = {
-  role: "system" | "user";
-  content: string;
-};
+export type VillageAgendaView = import("../../../shared/contracts/village.js").VillagerAgendaView;
 
 export type VillageMap = {
   id: string;

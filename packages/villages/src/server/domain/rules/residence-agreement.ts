@@ -1,13 +1,16 @@
+import { memoryHash } from "./memory-integrity.js";
+import { MAX_VILLAGERS } from "./village-limits.js";
 import { createHash } from "node:crypto";
-import type { VillageResidence, VillageState, VillageVenue } from "../models/world.js";
+import type { VillageResidence, VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
 import { conflict, badGateway } from "./errors.js";
-import { hasVenueClass, venueAssignedCount, venueCapacity, venueResidentIds } from "./venue-model.js";
+import { venueResidentIds, venueSleepers } from "./venue-model.js";
+import { venueManagers, zoneManagers } from "./venue-access.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 
 export function accessibleSleepingRoute(
-  state: Pick<VillageState, "projects" | "narrative" | "relationshipContext">,
+  state: Pick<VillageState, "narrative">,
   venue: VillageVenue,
   actor: string,
   sleepZoneId: string,
@@ -19,26 +22,16 @@ export function accessibleSleepingRoute(
     if (actor === "player") provisional.occupancy.playerHome = true;
     else provisional.residentIds = [...new Set([...venueResidentIds(provisional), actor])];
   }
-  const zones = venueZones(provisional);
-  const sleeping = zones.find((zone) => zone.id === sleepZoneId);
-  if (sleeping?.kind === "private-residence" && !sleeping.ownerId) {
-    sleeping.ownerId = actor;
-    sleeping.access = {
-      mode: "permission-required",
-      managerIds: [actor],
-      memberIds: [actor],
-      memberRoles: [],
-      inviterIds: [],
-      visitorHours: "always",
-      accompanied: false,
-    };
-  }
+  provisional.destinations ??= {};
+  provisional.destinations[actor] = { ...provisional.destinations[actor], sleep: sleepZoneId };
   return accessibleVenueRoute(state, provisional, actor, sleepZoneId, at, founding);
 }
 
 export function householdIds(venue: VillageVenue): string[] {
   return [...venueResidentIds(venue), ...(venue.occupancy.playerHome ? ["player"] : [])].sort();
 }
+
+const membersOfVenue = (venue: VillageVenue, actor: string) => householdIds(venue).includes(actor);
 
 export function readResidenceAgreement(value: unknown): NonNullable<VillageResidence["agreement"]> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -57,7 +50,7 @@ export function readResidenceAgreement(value: unknown): NonNullable<VillageResid
     typeof row.sleepZoneId !== "string" ||
     !row.sleepZoneId ||
     !Array.isArray(row.householdIds) ||
-    row.householdIds.length > 4 ||
+    row.householdIds.length > MAX_VILLAGERS + 1 ||
     row.householdIds.some((id) => typeof id !== "string" || !id) ||
     new Set(row.householdIds).size !== row.householdIds.length ||
     !row.approvals ||
@@ -69,6 +62,98 @@ export function readResidenceAgreement(value: unknown): NonNullable<VillageResid
   return structuredClone(value) as NonNullable<VillageResidence["agreement"]>;
 }
 
+function residenceScope(
+  state: VillageState,
+  venue: VillageVenue,
+  actor: string,
+  sleep: VillageVenueZone,
+  requestId: string,
+  roomTerm: string | { kind: VillageVenueZone["kind"] } = { kind: sleep.kind },
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        requestId,
+        actor,
+        venue.id,
+        householdIds(venue),
+        sleep.id,
+        venueSleepers(venue, sleep.id),
+        state.venues
+          .filter((row) => membersOfVenue(row, actor))
+          .map((row) => [row.id, row.destinations?.[actor]?.sleep]),
+        sleep.ownerId ?? null,
+        roomTerm,
+        sleep.access,
+        [...venueManagers(venue), ...zoneManagers(venue, sleep)].sort(),
+        venue.access?.bans.filter(
+          (ban) => ban.active && ban.visitorId === actor && (!ban.zoneId || ban.zoneId === sleep.id),
+        ),
+      ]),
+    )
+    .digest("hex");
+}
+
+export function matchesResidenceScope(state: VillageState, move: VillageResidence, expected: string) {
+  const a = move.agreement;
+  if (!a) return false;
+  if (a.scope === expected) return true;
+  const venue = state.venues.find((v) => v.id === move.proposedVenueId);
+  const room = venue && venueZones(venue).find((z) => z.id === a.sleepZoneId);
+  return (
+    !!venue &&
+    !!room &&
+    residenceScope(state, venue, move.characterId, room, a.requestId) === a.scope &&
+    residenceScope(state, venue, move.characterId, room, a.requestId, room.description) === expected
+  );
+}
+
+/** A previously captured answer must still identify the same request, terms and approvals. */
+export function matchesResidenceCapture(
+  state: VillageState,
+  move: VillageResidence,
+  admitted: { scope: string; fingerprint: string },
+) {
+  if (!move.agreement || !matchesResidenceScope(state, move, admitted.scope)) return false;
+  return memoryHash({ ...move, agreement: { ...move.agreement, scope: admitted.scope } }) === admitted.fingerprint;
+}
+
+/** The assignment in the Venue owns residence. A proposal may already have been fulfilled. */
+export function restoreResidenceRequests(state: VillageState) {
+  state.residences = state.residences.map((move) => {
+    const agreement = move.agreement;
+    if (!agreement || move.status === "current") return move;
+    const venue = state.venues.find((v) => v.id === move.proposedVenueId);
+    const room = venue && venueZones(venue).find((z) => z.id === agreement.sleepZoneId);
+    if (!venue || !room) return move;
+    if (venueSleepers(venue, room.id).includes(move.characterId))
+      return {
+        characterId: move.characterId,
+        venueId: venue.id,
+        status: "current",
+        proposedVenueId: "",
+        requestedAt: move.requestedAt,
+      };
+    // Preserve previously signed terms only when the old description-inclusive signature still verifies.
+    const scope = residenceScope(state, venue, move.characterId, room, agreement.requestId);
+    if (
+      scope !== agreement.scope &&
+      residenceScope(state, venue, move.characterId, room, agreement.requestId, room.description) === agreement.scope
+    )
+      agreement.scope = scope;
+    return move;
+  });
+}
+
+export function residenceApprovers(venue: VillageVenue, sleep: VillageVenueZone) {
+  return [
+    ...householdIds(venue),
+    ...venueManagers(venue),
+    ...zoneManagers(venue, sleep),
+    ...(sleep.ownerId ? [sleep.ownerId] : []),
+  ];
+}
+
 export function captureResidenceAgreement(
   state: VillageState,
   venue: VillageVenue,
@@ -77,69 +162,24 @@ export function captureResidenceAgreement(
   requestId: string,
   at: string,
 ): NonNullable<VillageResidence["agreement"]> {
-  if (venue.id === state.communityVenueId)
-    throw conflict("Designate another Community Venue before assigning residents to this neutral public place.");
   const zones = venueZones(venue);
-  const shared = zones.filter((zone) => zone.kind === "shared-residence" && !zoneClosed(state, venue, zone));
+  const shared = zones.filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(zone));
   const sleep = zones.find((zone) => zone.id === (sleepZoneId || (shared.length === 1 ? shared[0].id : "")));
-  if (
-    !hasVenueClass(venue, "residence") ||
-    venue.constructionStatus === "worksite" ||
-    !sleep ||
-    sleep.kind === "exterior" ||
-    sleep.venueClass !== "residence" ||
-    zoneClosed(state, venue, sleep) ||
-    (sleep.ownerId && sleep.ownerId !== actor)
-  )
+  if (!sleep || sleep.kind === "exterior" || zoneClosed(sleep))
     throw conflict("Choose an available sleeping Zone in this Residence.");
-  if (
-    sleep.access?.mode === "permission-required" &&
-    !sleep.access.memberRoles.includes("residents") &&
-    !sleep.access.memberIds.includes(actor) &&
-    sleep.ownerId !== actor &&
-    sleep.kind !== "private-residence"
-  )
-    throw conflict("The sleeping Zone must admit its resident.");
   if (
     venue.access?.bans.some((ban) => ban.active && ban.visitorId === actor && (!ban.zoneId || ban.zoneId === sleep.id))
   )
     throw conflict("The destination's access rules prevent this move.");
-  const reservations = state.residences.filter(
-    (move) => move.characterId !== actor && move.proposedVenueId === venue.id && move.status !== "current",
-  );
-  if (venueAssignedCount(venue) + reservations.length >= venueCapacity(venue))
-    throw conflict("This Residence has no unreserved resident place.");
-  if (sleep.kind === "private-residence" && reservations.some((move) => move.agreement?.sleepZoneId === sleep.id))
-    throw conflict("That private room is reserved for another move.");
   const members = householdIds(venue);
   if (!accessibleSleepingRoute(state, venue, actor, sleep.id, new ZonedDate(at, state.timeZone || "UTC")))
     throw conflict("No accessible route connects Entrance to this sleeping Zone.");
-  const scope = createHash("sha256")
-    .update(
-      JSON.stringify([
-        requestId,
-        actor,
-        venue.id,
-        members,
-        sleep.id,
-        sleep.ownerId ?? null,
-        sleep.description,
-        sleep.access,
-        [...(venue.access?.managerIds ?? [])].sort(),
-        venue.access?.bans.filter(
-          (ban) => ban.active && ban.visitorId === actor && (!ban.zoneId || ban.zoneId === sleep.id),
-        ),
-        venueCapacity(venue),
-      ]),
-    )
-    .digest("hex");
+  const scope = residenceScope(state, venue, actor, sleep, requestId);
   return {
     requestId,
     scope,
     householdIds: members,
-    requiredIds: [
-      ...new Set([actor, ...members, ...(venue.access?.managerIds ?? []), ...(sleep.access?.managerIds ?? [])]),
-    ].sort(),
+    requiredIds: [...new Set([actor, ...residenceApprovers(venue, sleep)])].sort(),
     sleepZoneId: sleep.id,
     approvals: {},
   };
@@ -182,9 +222,10 @@ export function residenceProposal(
   at: string,
   sleepZoneId: string,
   requestId: string,
+  proposerId = requestedBy === "player" ? "player" : actor,
 ): VillageResidence {
   const agreement = captureResidenceAgreement(state, venue, actor, sleepZoneId, requestId, at);
-  agreement.approvals[requestedBy === "player" ? "player" : actor] = true;
+  if (agreement.requiredIds.includes(proposerId)) agreement.approvals[proposerId] = true;
   return {
     characterId: actor,
     venueId:

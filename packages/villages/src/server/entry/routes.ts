@@ -3,21 +3,24 @@ import { randomUUID } from "node:crypto";
 import { activationScope } from "../adapters/engine/activation-scope.js";
 import { publicSceneRoutes } from "../adapters/http/public-scene-routes.js";
 import { withRepairWork } from "../adapters/storage/repair-gate.js";
-import { villageNow } from "../adapters/time/clock-gate.js";
 import { asRecord } from "../domain/rules/coerce.js";
+import { playerVisitAbsenceElapsed } from "../domain/rules/return-catchup-state.js";
+import { startingHistoryReady } from "../domain/rules/starting-history.js";
 import { isVillageFounded } from "../domain/rules/world-snapshot.js";
 import { registerBackgroundRoutes } from "../features/background/routes.js";
-import { prepareReturnCatchup } from "../features/background/return-catchup.js";
-import { hasVillagePresence } from "../jobs/background-work.js";
+import { checkingReturnCatchup, prepareCurrentReturnCatchup } from "../features/background/return-catchup.js";
+import { backgroundWorkSummaries, hasVillagePresence } from "../jobs/background-work.js";
 import { peekVillageAuthority } from "../features/world/village-store.js";
 import { registerFoundingRoutes } from "../features/founding/routes.js";
+import { registerArtworkPreviewRoute } from "../features/media/artwork-preview.js";
 import {
   registerSpriteManagerRoutes,
   registerTownMapRoutes,
   registerVenueImageRoutes,
 } from "../features/media/routes.js";
-import { registerProjectRoutes } from "../features/projects/routes.js";
 import { registerPlaceRoutes } from "../features/places/routes.js";
+import { repairs } from "../features/repair/repair.js";
+import { requestResetCleanup } from "../features/repair/retained-storage-cleanup.js";
 import { registerRepairRoutes } from "../features/repair/routes.js";
 import {
   registerAgendaRoutes,
@@ -28,7 +31,6 @@ import { registerSceneEntryRoutes, registerSceneOperationRoutes } from "../featu
 import { projectSceneResponse } from "../features/scenes/services.js";
 import {
   registerConnectionRoutes,
-  registerInterpretationRoutes,
   registerPersonaRoutes,
   registerRuntimeDiagnosticsRoutes,
   registerUsageRoutes,
@@ -45,21 +47,54 @@ import {
 export async function villagesRoutes(engine: FastifyInstance) {
   // Read-only Village browsing remains available; player writes cannot create a second history.
   const guard = async (method: string, path: string, body: unknown) => {
+    const settingsFields =
+      method === "patch" && path === "/settings" && body && typeof body === "object" && !Array.isArray(body)
+        ? Object.keys(body)
+        : undefined;
     if (
       method === "get" ||
+      settingsFields?.length === 0 ||
+      (settingsFields?.length === 1 &&
+        ((settingsFields[0] === "spontaneousEvents" && asRecord(body).spontaneousEvents === false) ||
+          (settingsFields[0] === "backgroundPace" && asRecord(body).backgroundPace === "off"))) ||
       path === "/background/presence" ||
       path === "/background/catchup/retry" ||
-      path === "/background/catchup/continue" ||
+      path === "/setup/reset" ||
+      path === "/clock/realtime" ||
+      path === "/connections" ||
+      path === "/background/catchup/agendas" ||
+      (path === "/rooms/end" && !asRecord(body).retryOfAttemptId && !asRecord(body).abandonOperationId) ||
       (path === "/reconcile" && asRecord(body).forceStory !== true)
     )
       return null;
     let state = await peekVillageAuthority();
     if (path === "/setup" && isVillageFounded(state))
       return "This Village is already founded. Use World Configuration.";
-    if (!hasVillagePresence() && state.returnCatchup?.capture) {
-      await prepareReturnCatchup(villageNow(), randomUUID());
+    const longAbsence = playerVisitAbsenceElapsed(state, Date.now());
+    const reviewingSavedHistory = path === "/background/review-starting-history";
+    // Return preparation can admit a fresh model request. A saved review can only apply its existing receipt.
+    if (!reviewingSavedHistory && !hasVillagePresence() && (state.returnCatchup?.capture || longAbsence)) {
+      await prepareCurrentReturnCatchup(randomUUID());
       state = await peekVillageAuthority();
     }
+    if (state.returnCatchup?.batch && settingsFields?.length === 1 && settingsFields[0] === "backgroundPace")
+      return null;
+    if (
+      (!state.foundingPreparation || state.foundingPreparation.status === "ready") &&
+      !startingHistoryReady(state) &&
+      (path === "/relationships/starting-lore" ||
+        path === "/relationships/clarifications" ||
+        reviewingSavedHistory ||
+        (path === "/background/retry" &&
+          (await backgroundWorkSummaries()).some(
+            (job) =>
+              job.kind === "starting-ties" &&
+              job.id === asRecord(body).id &&
+              job.instanceId === asRecord(body).expectedInstanceId,
+          )) ||
+        (path === "/setup/preparation/retry" && !asRecord(body).characterId && !asRecord(body).task))
+    )
+      return null;
     let alreadyAdvanced = false;
     if (path === "/clock/advance") {
       const request = asRecord(body);
@@ -68,31 +103,41 @@ export async function villagesRoutes(engine: FastifyInstance) {
         (state.clock?.lastAdvance?.actionId === request.actionId ? state.clock.lastAdvance : undefined);
       alreadyAdvanced = !!receipt && receipt.milliseconds === request.milliseconds;
     }
+    if (!alreadyAdvanced && checkingReturnCatchup()) return "The Village is still checking your return.";
     if (
       !alreadyAdvanced &&
       state.returnCatchup?.batch &&
       !["completed", "cancelled"].includes(state.returnCatchup.batch.status)
     )
-      return "Village catch-up is still in progress. Finish or continue before changing the Village.";
+      return "Village catch-up must finish before you can make this change.";
     return null;
   };
-  const surface = publicSceneRoutes(engine, projectSceneResponse, guard, [
-    "post /setup",
-    "get /memories",
-    "get /rooms/:id/history",
-    "get /rooms/:id/playback",
-    "get /memories/inspect",
-    "get /memories/:id/evidence",
-    "get /memories/inspect/:id",
-    "post /memories/:id/forget",
-    "post /memories/:id/correct",
-  ]);
-  registerInterpretationRoutes(surface);
+  const surface = publicSceneRoutes(
+    engine,
+    projectSceneResponse,
+    guard,
+    [
+      "post /setup",
+      "post /setup/reset",
+      "get /memories",
+      "get /rooms/:id/history",
+      "get /rooms/:id/playback",
+      "get /rooms/:id/error-details",
+      "get /memories/inspect",
+      "get /memories/:id/evidence",
+      "get /memories/inspect/:id",
+      "get /artwork/:size/:id/:extension",
+      "post /memories/:id/forget",
+      "post /memories/:id/correct",
+    ],
+    ["post /setup/reset", "post /rooms/retry"],
+  );
   registerRelationshipRoutes(surface);
   registerSpriteManagerRoutes(surface);
   registerSnapshotCatalogRoutes(surface);
   registerPersonaRoutes(surface);
   registerTownMapRoutes(surface);
+  registerArtworkPreviewRoute(surface);
   registerResidentRoutes(surface);
   registerSceneEntryRoutes(surface);
   registerVenueAccessRoutes(surface);
@@ -101,9 +146,12 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerRuntimeDiagnosticsRoutes(surface);
   registerVillageSettingsRoutes(surface);
   registerConnectionRoutes(surface);
-  registerFoundingRoutes(surface);
+  registerFoundingRoutes(surface, async (scope, replace) => {
+    const next = await repairs().startOver(scope, replace);
+    await requestResetCleanup();
+    return next;
+  });
   registerVenueImageRoutes(surface);
-  registerProjectRoutes(surface);
   registerPlaceRoutes(surface);
   registerVenueManagementRoutes(surface);
   registerWorldMaintenanceRoutes(surface);

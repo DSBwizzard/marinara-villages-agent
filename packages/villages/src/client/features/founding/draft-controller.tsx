@@ -1,4 +1,5 @@
-import { savedFoundingStep } from "./founding-steps.js";
+import { FOUNDING_STEP, savedFoundingStep } from "./founding-steps.js";
+import { arrangeQuickStartVenues } from "./quick-start-placement.js";
 import { messageFrom } from "../../shared/api.js";
 import { API_PATH } from "../../shared/constants.js";
 
@@ -12,36 +13,21 @@ export function useFoundingPersistSetupDraft(ports: {
   readonly draftBlocked: FoundingState["draftBlocked"];
   readonly draftRevision: FoundingState["draftRevision"];
   readonly draftSaveQueue: FoundingState["draftSaveQueue"];
-  readonly pendingDraftSaves: React.RefObject<number>;
-  readonly setDraftSavedAt: FoundingState["setDraftSavedAt"];
   readonly setDraftSaveError: FoundingState["setDraftSaveError"];
-  readonly setDraftSaving: FoundingState["setDraftSaving"];
   readonly setSavedSetupDraft: React.Dispatch<
     React.SetStateAction<import("../../shared/device-drafts").SavedDeviceDraft<import("./draft-model").SetupDraftData>>
   >;
 }) {
-  const {
-    draftBlocked,
-    draftRevision,
-    draftSaveQueue,
-    pendingDraftSaves,
-    setDraftSavedAt,
-    setDraftSaveError,
-    setDraftSaving,
-    setSavedSetupDraft,
-  } = ports;
+  const { draftBlocked, draftRevision, draftSaveQueue, setDraftSaveError, setSavedSetupDraft } = ports;
 
   return useCallback(
     (data: SetupDraftData) => {
-      pendingDraftSaves.current += 1;
-      setDraftSaving(true);
       const pending = draftSaveQueue.current.then(async () => {
         if (draftBlocked.current) throw new Error("Draft saving needs attention. Keep this tab open and retry saving.");
         try {
           const saved = await saveDeviceDraft(API_PATH, data, draftRevision.current);
           draftRevision.current = saved.revision;
           setSavedSetupDraft(saved);
-          setDraftSavedAt(saved.savedAt);
           setDraftSaveError("");
         } catch (cause) {
           draftBlocked.current = true;
@@ -50,39 +36,29 @@ export function useFoundingPersistSetupDraft(ports: {
         }
       });
       draftSaveQueue.current = pending.catch(() => undefined);
-      void pending
-        .finally(() => {
-          pendingDraftSaves.current -= 1;
-          if (!pendingDraftSaves.current) setDraftSaving(false);
-        })
-        .catch(() => undefined);
       return pending;
     },
-    [
-      draftBlocked,
-      draftRevision,
-      draftSaveQueue,
-      pendingDraftSaves,
-      setDraftSaveError,
-      setDraftSavedAt,
-      setDraftSaving,
-      setSavedSetupDraft,
-    ],
+    [draftBlocked, draftRevision, draftSaveQueue, setDraftSaveError, setSavedSetupDraft],
   );
 }
 export function useFoundingDraftAutosave(ports: {
   readonly draftReady: FoundingState["draftReady"];
   readonly persistSetupDraft: (data: import("./draft-model").SetupDraftData) => Promise<void>;
-  readonly screen: "menu" | "home" | "setup" | "resume" | "preparing" | "venue" | "room" | "person";
+  readonly skipRestoredDraftAutosave: FoundingState["skipRestoredDraftAutosave"];
+  readonly screen: "menu" | "home" | "setup" | "preparing" | "venue" | "room" | "person";
   readonly setupDraftData: ReturnType<typeof useFoundingSetupDraftData>;
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
 }) {
-  const { draftReady, persistSetupDraft, screen, setupDraftData, snapshot } = ports;
+  const { draftReady, persistSetupDraft, screen, setupDraftData, skipRestoredDraftAutosave, snapshot } = ports;
 
   useEffect(() => {
-    if (draftReady && !snapshot?.isFounded && (screen === "setup" || screen === "resume"))
-      void persistSetupDraft(setupDraftData).catch(() => undefined);
-  }, [draftReady, persistSetupDraft, setupDraftData, snapshot?.isFounded, screen]);
+    if (!draftReady || snapshot?.isFounded || screen !== "setup") return;
+    if (skipRestoredDraftAutosave.current) {
+      skipRestoredDraftAutosave.current = false;
+      return;
+    }
+    void persistSetupDraft(setupDraftData).catch(() => undefined);
+  }, [draftReady, persistSetupDraft, setupDraftData, skipRestoredDraftAutosave, snapshot?.isFounded, screen]);
 }
 export function useFoundingFlushSetupDraft(ports: {
   readonly draftBlocked: FoundingState["draftBlocked"];
@@ -99,19 +75,18 @@ export function useFoundingFlushSetupDraft(ports: {
   }, [draftBlocked, draftReady, persistSetupDraft, setupDraftData]);
 }
 export function createFoundingRestoreSetupDraft(ports: {
+  readonly defaultMapPrompt: string;
   readonly loadCatalog: (signal?: AbortSignal) => Promise<void>;
   readonly loadLorebooks: (signal?: AbortSignal) => Promise<void>;
   readonly loadPersonas: (signal?: AbortSignal) => Promise<void>;
   readonly setDraftReady: FoundingState["setDraftReady"];
-  readonly setDraftSaveError: FoundingState["setDraftSaveError"];
-  readonly setMapVisualLore: FoundingState["setMapVisualLore"];
   readonly setMovingSetupVenueId: FoundingState["setMovingSetupVenueId"];
   readonly setPersonaDraft: React.Dispatch<React.SetStateAction<string>>;
   readonly setPersonalizeHomes: FoundingState["setPersonalizeHomes"];
   readonly setSceneryStyle: FoundingState["setSceneryStyle"];
   readonly setSceneryStyleProfileId: FoundingState["setSceneryStyleProfileId"];
   readonly setScreen: React.Dispatch<
-    React.SetStateAction<"menu" | "home" | "setup" | "resume" | "preparing" | "venue" | "room" | "person">
+    React.SetStateAction<"menu" | "home" | "setup" | "preparing" | "venue" | "room" | "person">
   >;
   readonly setSelectedSetupVenueId: FoundingState["setSelectedSetupVenueId"];
   readonly setSetupAuthoredFields: FoundingState["setSetupAuthoredFields"];
@@ -134,6 +109,7 @@ export function createFoundingRestoreSetupDraft(ports: {
   readonly setSetupMapSize: FoundingState["setSetupMapSize"];
   readonly setSetupMapSource: FoundingState["setSetupMapSource"];
   readonly setSetupName: FoundingState["setSetupName"];
+  readonly setSetupLocationName: FoundingState["setSetupLocationName"];
   readonly setSetupTimeZone?: FoundingState["setSetupTimeZone"];
   readonly setSetupPlayerBackground: FoundingState["setSetupPlayerBackground"];
   readonly setSetupProblem: FoundingState["setSetupProblem"];
@@ -149,7 +125,6 @@ export function createFoundingRestoreSetupDraft(ports: {
   readonly setupEditorOriginal: FoundingState["setupEditorOriginal"];
   readonly setupEditorZoneOriginal: FoundingState["setupEditorZoneOriginal"];
   readonly setupZoneDrafts: FoundingState["setupZoneDrafts"];
-  readonly setVisualLoreDefault: FoundingState["setVisualLoreDefault"];
   readonly updateSetupMapRequest: (value: import("../../../shared/contracts/village").SetupMapRequest) => void;
 }) {
   return (data: SetupDraftData) => {
@@ -158,8 +133,6 @@ export function createFoundingRestoreSetupDraft(ports: {
       loadLorebooks,
       loadPersonas,
       setDraftReady,
-      setDraftSaveError,
-      setMapVisualLore,
       setMovingSetupVenueId,
       setPersonaDraft,
       setPersonalizeHomes,
@@ -187,6 +160,7 @@ export function createFoundingRestoreSetupDraft(ports: {
       setSetupMapSize,
       setSetupMapSource,
       setSetupName,
+      setSetupLocationName,
       setSetupPlayerBackground,
       setSetupProblem,
       setSetupResidentAdmissions,
@@ -201,28 +175,61 @@ export function createFoundingRestoreSetupDraft(ports: {
       setupEditorOriginal,
       setupEditorZoneOriginal,
       setupZoneDrafts,
-      setVisualLoreDefault,
       updateSetupMapRequest,
     } = ports;
 
     if (
-      data.version !== 2 ||
+      data?.version !== 2 ||
+      typeof data.name !== "string" ||
+      (data.startingLocationName != null && typeof data.startingLocationName !== "string") ||
+      typeof data.setting !== "string" ||
+      typeof data.persona !== "string" ||
       !data.context ||
+      typeof data.context.rules !== "string" ||
       !Array.isArray(data.context.circumstances) ||
+      data.context.circumstances.some((row) => typeof row?.summary !== "string") ||
+      !Array.isArray(data.lorebooks) ||
       !data.workspace ||
       !data.workspace.inactive ||
+      (data.workspace.addVenueBrief != null && typeof data.workspace.addVenueBrief !== "string") ||
+      (data.workspace.settingBrief != null && typeof data.workspace.settingBrief !== "string") ||
+      (data.workspace.settingWorldBrief != null && typeof data.workspace.settingWorldBrief !== "string") ||
+      (data.workspace.settingBeat != null &&
+        !["welcome", "world-overview", "world", "lorebooks", "village-overview", "village"].includes(
+          data.workspace.settingBeat,
+        )) ||
       !data.zoneDrafts ||
       !Array.isArray(data.venues) ||
+      (data.workspace.unusedHomes !== undefined && !Array.isArray(data.workspace.unusedHomes)) ||
       !Array.isArray(data.roster) ||
       data.roster.length > 3 ||
       data.venues.length > 16 ||
-      data.venues.some((row) => !row.id || !row.presentation || !row.occupancy || typeof row.description !== "string")
+      [...data.venues, ...(data.workspace.unusedHomes ?? [])].some(
+        (row) =>
+          !row?.id ||
+          !row.presentation ||
+          !row.occupancy ||
+          typeof row.name !== "string" ||
+          typeof row.description !== "string",
+      ) ||
+      data.workspace.unusedHomes?.some(
+        (row) =>
+          data.venues.some((venue) => venue.id === row.id) ||
+          data.workspace.unusedHomes!.filter((venue) => venue.id === row.id).length !== 1 ||
+          Number(row.occupancy.playerHome) + (row.residentIds?.length ?? 0) !== 1,
+      )
     ) {
-      setDraftSaveError("This saved draft cannot be read. Start a new draft to continue.");
-      return;
+      return false;
     }
-    setSetupStep(savedFoundingStep(data));
+    const step = savedFoundingStep(data);
+    const hasMap =
+      data.mapSource === "existing" ||
+      ((data.mapSource === "generate" || data.mapSource === "upload") &&
+        data.mapImageSource === data.mapSource &&
+        !!data.mapImage);
+    setSetupStep(step > FOUNDING_STEP.Maps && !hasMap ? FOUNDING_STEP.Maps : step);
     setSetupName(data.name);
+    setSetupLocationName(data.startingLocationName ?? data.name);
     ports.setSetupTimeZone?.(data.timeZone ?? "");
     setSetupWorldName(data.worldName ?? "");
     setSetupSetting(data.setting);
@@ -230,12 +237,14 @@ export function createFoundingRestoreSetupDraft(ports: {
     setSetupContext({
       rules: data.context.rules,
       circumstances: data.context.circumstances,
-      communityVenueId: data.context.communityVenueId,
       ...((data.workspace.suggestionRequest || data.mapRequest) && Object.hasOwn(data.context, "households")
         ? { households: data.context.households }
         : {}),
     });
-    setSetupVenues(data.venues);
+    // Keep admitted requests bound to their exact saved source until recovery finishes.
+    const pending = data.workspace.suggestionRequest && !data.workspace.suggestionRequest.failure;
+    const venues = pending ? data.venues : arrangeQuickStartVenues(data.venues);
+    setSetupVenues(venues);
     setupZoneDrafts.current = data.zoneDrafts;
     setSetupSpriteRevisions?.(data.spriteRevisions ?? {});
     setSetupFoundingVillagerIds(data.roster);
@@ -246,16 +255,14 @@ export function createFoundingRestoreSetupDraft(ports: {
     setSceneryStyle(data.artStyle);
     setSceneryStyleProfileId(data.styleProfileId ?? null);
     setPersonalizeHomes(data.personalizeHomes);
-    setVisualLoreDefault(data.visualLoreDefault);
-    setMapVisualLore(data.mapVisualLore);
     setSetupMapSource(data.mapSource);
     setSetupMapImage(data.mapImage);
     setSetupMapImageSource(data.mapImageSource);
     setSetupMapGeneratedKey(data.mapGeneratedKey);
     setSetupMapSize(data.mapSize);
-    setSetupMapPrompt(data.mapPrompt);
+    setSetupMapPrompt(data.mapPrompt || ports.defaultMapPrompt);
     setSetupMapNegativePrompt(data.mapNegative);
-    setSetupMapReviewed(data.mapReviewed);
+    setSetupMapReviewed(data.mapReviewed && venues.every((venue, index) => venue === data.venues[index]));
     setSetupMapProblem(data.mapProblem ?? "");
     const mapRequest = data.mapRequest ? { ...data.mapRequest, phase: "waiting" as const } : null;
     updateSetupMapRequest(mapRequest);
@@ -265,7 +272,18 @@ export function createFoundingRestoreSetupDraft(ports: {
     setSelectedSetupVenueId(data.selectedVenueId);
     setMovingSetupVenueId(data.movingVenueId);
     setSetupEditorOpen(false);
-    setSetupWorkspace(data.workspace);
+    const shortProblem = (text: string) =>
+      text.startsWith("This Founding draft result is no longer available.")
+        ? "Founding draft result unavailable."
+        : text;
+    const workspace = { ...data.workspace };
+    if (workspace.suggestionRequest?.failure)
+      workspace.suggestionRequest = {
+        ...workspace.suggestionRequest,
+        failure: shortProblem(workspace.suggestionRequest.failure),
+      };
+    if (workspace.settingProblem) workspace.settingProblem = shortProblem(workspace.settingProblem);
+    setSetupWorkspace(workspace);
     setupEditorOriginal.current = data.editorOriginal;
     setupEditorAuthoredOriginal.current = data.editorAuthoredOriginal ?? [];
     setupEditorZoneOriginal.current = data.editorZoneOriginal;
@@ -276,159 +294,77 @@ export function createFoundingRestoreSetupDraft(ports: {
     void loadPersonas();
     void loadLorebooks();
     void loadCatalog();
-  };
-}
-export function createFoundingExitSetupDraft(ports: {
-  readonly flushSetupDraft: () => Promise<void>;
-  readonly setScreen: React.Dispatch<
-    React.SetStateAction<"menu" | "home" | "setup" | "resume" | "preparing" | "venue" | "room" | "person">
-  >;
-  readonly setSetupEditorOpen: FoundingState["setSetupEditorOpen"];
-  readonly setSetupProblem: FoundingState["setSetupProblem"];
-  readonly setupImageClaim: FoundingState["setupImageClaim"];
-  readonly setupSuggestionsClaim: FoundingState["setupSuggestionsClaim"];
-}) {
-  return async () => {
-    const { flushSetupDraft, setScreen, setSetupEditorOpen, setSetupProblem, setupImageClaim, setupSuggestionsClaim } =
-      ports;
-
-    if (setupImageClaim.current || setupSuggestionsClaim.current) return;
-    try {
-      await flushSetupDraft();
-      if (setupImageClaim.current || setupSuggestionsClaim.current) return;
-      setSetupEditorOpen(false);
-      setScreen("resume");
-    } catch (cause) {
-      setSetupProblem(messageFrom(cause, "The draft has not been saved. Keep this tab open."));
-    }
-  };
-}
-export function createFoundingNewSetupDraft(ports: {
-  readonly confirmVillages: (message: string) => Promise<boolean>;
-  readonly draftBlocked: FoundingState["draftBlocked"];
-  readonly draftRevision: FoundingState["draftRevision"];
-  readonly draftSaveQueue: FoundingState["draftSaveQueue"];
-  readonly openSetup: (fresh: boolean, village: import("../../../shared/contracts/village").VillageSnapshot) => void;
-  readonly savedSetupDraft: import("../../shared/device-drafts").SavedDeviceDraft<
-    import("./draft-model").SetupDraftData
-  >;
-  readonly setDraftReady: FoundingState["setDraftReady"];
-  readonly setDraftSaveError: FoundingState["setDraftSaveError"];
-  readonly setSavedSetupDraft: React.Dispatch<
-    React.SetStateAction<import("../../shared/device-drafts").SavedDeviceDraft<import("./draft-model").SetupDraftData>>
-  >;
-  readonly setSetupAuthoredFields: FoundingState["setSetupAuthoredFields"];
-  readonly setSetupMapProblem: FoundingState["setSetupMapProblem"];
-  readonly setSetupMapReviewed: FoundingState["setSetupMapReviewed"];
-  readonly setSetupSuggestionsKey: FoundingState["setSetupSuggestionsKey"];
-  readonly setupMapBusy: FoundingState["setupMapBusy"];
-  readonly setupSuggestionsBusy: FoundingState["setupSuggestionsBusy"];
-  readonly setupVenueBusy: FoundingState["setupVenueBusy"];
-  readonly setupZoneDrafts: FoundingState["setupZoneDrafts"];
-  readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
-  readonly updateSetupMapRequest: (value: import("../../../shared/contracts/village").SetupMapRequest) => void;
-}) {
-  return async () => {
-    const {
-      confirmVillages,
-      draftBlocked,
-      draftRevision,
-      draftSaveQueue,
-      openSetup,
-      savedSetupDraft,
-      setDraftReady,
-      setDraftSaveError,
-      setSavedSetupDraft,
-      setSetupAuthoredFields,
-      setSetupMapProblem,
-      setSetupMapReviewed,
-      setSetupSuggestionsKey,
-      setupMapBusy,
-      setupSuggestionsBusy,
-      setupVenueBusy,
-      setupZoneDrafts,
-      snapshot,
-      updateSetupMapRequest,
-    } = ports;
-
-    if (setupMapBusy || setupVenueBusy || setupSuggestionsBusy) return;
-    if (
-      savedSetupDraft &&
-      !(await confirmVillages("Discard this saved founding draft and its artwork? Your founded village is unchanged."))
-    )
-      return;
-    try {
-      setDraftReady(false);
-      await draftSaveQueue.current;
-      await removeDeviceDraft(API_PATH);
-      draftRevision.current = 0;
-      draftBlocked.current = false;
-      setDraftSaveError("");
-      setSavedSetupDraft(null);
-      setSetupAuthoredFields({});
-      setSetupSuggestionsKey("");
-      setSetupMapReviewed(false);
-      updateSetupMapRequest(null);
-      setSetupMapProblem("");
-      setupZoneDrafts.current = {};
-      openSetup(true, snapshot);
-      setDraftReady(true);
-    } catch (cause) {
-      setDraftSaveError(messageFrom(cause, "The draft could not be cleared."));
-    }
+    return true;
   };
 }
 export function createFoundingRetrySetupSaving(ports: {
+  readonly confirmVillages: (message: string) => Promise<boolean>;
   readonly draftBlocked: FoundingState["draftBlocked"];
+  readonly draftNeedsReplacement: FoundingState["draftNeedsReplacement"];
   readonly draftRevision: FoundingState["draftRevision"];
   readonly persistSetupDraft: (data: import("./draft-model").SetupDraftData) => Promise<void>;
+  readonly setDraftNeedsReplacement: FoundingState["setDraftNeedsReplacement"];
   readonly setDraftReady: FoundingState["setDraftReady"];
   readonly setDraftSaveError: FoundingState["setDraftSaveError"];
   readonly setupDraftData: ReturnType<typeof useFoundingSetupDraftData>;
 }) {
   return async () => {
-    const { draftBlocked, draftRevision, persistSetupDraft, setDraftReady, setDraftSaveError, setupDraftData } = ports;
+    const {
+      confirmVillages,
+      draftBlocked,
+      draftNeedsReplacement,
+      draftRevision,
+      persistSetupDraft,
+      setDraftNeedsReplacement,
+      setDraftReady,
+      setDraftSaveError,
+      setupDraftData,
+    } = ports;
 
     try {
+      const expectedRevision = draftRevision.current;
+      if (draftNeedsReplacement && !(await confirmVillages("Replace the unreadable saved founding draft?"))) return;
+      setDraftReady(false);
       const saved = await readDeviceDraft<SetupDraftData>(API_PATH);
-      if ((saved?.revision ?? 0) !== draftRevision.current)
+      if ((saved?.revision ?? 0) !== expectedRevision || draftRevision.current !== expectedRevision)
         throw new Error("This draft changed in another tab. Reload to resume the latest saved choices.");
       draftBlocked.current = false;
-      setDraftReady(true);
       await persistSetupDraft(setupDraftData);
+      setDraftNeedsReplacement(false);
+      setDraftReady(true);
     } catch (cause) {
       setDraftSaveError(messageFrom(cause, "Draft saving is unavailable."));
     }
   };
 }
 export function useFoundingDraftOffer(ports: {
+  readonly draftBlocked: FoundingState["draftBlocked"];
   readonly draftRevision: FoundingState["draftRevision"];
-  readonly loadCatalog: (signal?: AbortSignal) => Promise<void>;
-  readonly loadPersonas: (signal?: AbortSignal) => Promise<void>;
   readonly openSetup: (fresh: boolean, village: import("../../../shared/contracts/village").VillageSnapshot) => void;
+  readonly restoreSetupDraft: ReturnType<typeof createFoundingRestoreSetupDraft>;
+  readonly setDraftNeedsReplacement: FoundingState["setDraftNeedsReplacement"];
   readonly setDraftReady: FoundingState["setDraftReady"];
-  readonly setDraftSavedAt: FoundingState["setDraftSavedAt"];
   readonly setDraftSaveError: FoundingState["setDraftSaveError"];
-  readonly setSavedSetupDraft: React.Dispatch<
-    React.SetStateAction<import("../../shared/device-drafts").SavedDeviceDraft<import("./draft-model").SetupDraftData>>
-  >;
+  readonly setSavedSetupDraft: FoundingState["setSavedSetupDraft"];
   readonly setScreen: React.Dispatch<
-    React.SetStateAction<"menu" | "home" | "setup" | "resume" | "preparing" | "venue" | "room" | "person">
+    React.SetStateAction<"menu" | "home" | "setup" | "preparing" | "venue" | "room" | "person">
   >;
   readonly setupOfferedRef: FoundingState["setupOfferedRef"];
+  readonly skipRestoredDraftAutosave: FoundingState["skipRestoredDraftAutosave"];
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
 }) {
   const {
+    draftBlocked,
     draftRevision,
-    loadCatalog,
-    loadPersonas,
     openSetup,
+    restoreSetupDraft,
+    setDraftNeedsReplacement,
     setDraftReady,
-    setDraftSavedAt,
     setDraftSaveError,
     setSavedSetupDraft,
     setScreen,
     setupOfferedRef,
+    skipRestoredDraftAutosave,
     snapshot,
   } = ports;
 
@@ -439,18 +375,25 @@ export function useFoundingDraftOffer(ports: {
       void readDeviceDraft<SetupDraftData>(API_PATH)
         .then((saved) => {
           if (saved) {
+            const restored = restoreSetupDraft(saved.data);
             draftRevision.current = saved.revision;
-            setSavedSetupDraft(saved);
-            setDraftSavedAt(saved.savedAt);
-            setScreen("resume");
-            void loadPersonas();
-            void loadCatalog();
+            if (restored) {
+              // Opening a second tab should not claim the draft revision until an edit.
+              skipRestoredDraftAutosave.current = true;
+              setSavedSetupDraft(saved);
+              return;
+            }
+            draftBlocked.current = true;
+            openSetup(false, snapshot);
+            setDraftNeedsReplacement(true);
+            setDraftSaveError("This saved founding draft cannot be read.");
           } else {
             openSetup(false, snapshot);
             setDraftReady(true);
           }
         })
         .catch((cause) => {
+          draftBlocked.current = true;
           openSetup(false, snapshot);
           setDraftSaveError(messageFrom(cause, "Draft storage is unavailable. Keep this tab open."));
         });
@@ -460,13 +403,14 @@ export function useFoundingDraftOffer(ports: {
     }
   }, [
     openSetup,
+    restoreSetupDraft,
     snapshot,
-    loadPersonas,
-    loadCatalog,
     setupOfferedRef,
+    draftBlocked,
     draftRevision,
+    setDraftNeedsReplacement,
     setSavedSetupDraft,
-    setDraftSavedAt,
+    skipRestoredDraftAutosave,
     setScreen,
     setDraftReady,
     setDraftSaveError,

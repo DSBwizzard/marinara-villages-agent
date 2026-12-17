@@ -1,20 +1,19 @@
+import { assertWorkSchedules, validateVenueWork } from "./venue-work.js";
 import { foundingVenueShapeProblem } from "../../../shared/helpers/founding-venues.js";
 import type { VillageVenue, VillageVenueImage } from "../models/world.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest } from "./errors.js";
 import { validateStartingVenue } from "./founding-template.js";
 import { isGlobalGalleryRef, MAX_VENUE_IMAGE_URL_LENGTH, MAX_VENUE_NAME_LENGTH } from "./prompt-preset.js";
-import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/project-design.js";
-import { readPlaceDescription } from "./zone-continuity.js";
-import { defaultZonePolicy, initializeVenueAccess, readVenueAccess } from "./venue-access.js";
+import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/venue-design.js";
+import { readPlaceDescription } from "./prompt-preset.js";
+import { initializeVenueAccess, readVenueAccess } from "./venue-access.js";
 import { readPlacePosition } from "./venue-authoring.js";
 import { readBaseVenueLayout } from "./venue-layout.js";
-import { validVenueClasses } from "./venue-model.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { readVenueImageContext } from "./village-projections.js";
 import { readZoneLayout } from "../../../shared/helpers/zone-layout.js";
-import { communityVenueEligible } from "./community-venue.js";
-export type ParsedPlace = VillageVenue;
+import { captureZoneObservation } from "./zone-observation.js";
 
 export function foundingImage(value: unknown): VillageVenueImage | null {
   if (value === null || value === undefined) return null;
@@ -56,25 +55,14 @@ export function parsePlace(value: unknown): VillageVenue {
     throw badRequest("Describe what each Venue looks like in at most 2,000 characters.");
   const description = readPlaceDescription(row.description).trim();
   if (!description) throw badRequest("Describe each Venue's Entrance before founding.");
-  if (!validVenueClasses(row.classes)) throw badRequest("Choose one or two Venue Classes.");
   if (typeof occupancy.playerHome !== "boolean") throw badRequest("Choose whether this is the player's home.");
   const playerHome = occupancy.playerHome,
     residentIds = ids(row.residentIds, "residents"),
     workerIds = ids(row.workerIds ?? [], "workers");
   const household = [...residentIds, ...(playerHome ? ["player"] : [])];
-  if (
-    !Number.isInteger(row.residenceCapacity) ||
-    Number(row.residenceCapacity) < 1 ||
-    Number(row.residenceCapacity) > 4 ||
-    household.length > Number(row.residenceCapacity)
-  )
-    throw badRequest("A Residence holds one to four people; household assignments must fit its capacity.");
-  if (household.length && !row.classes.includes("residence"))
-    throw badRequest("An assigned home needs the Residence Class.");
-  if (workerIds.length && !row.classes.includes("workplace")) throw badRequest("Assigned workers need a Workplace.");
   if (row.layoutVersion !== 1) throw badRequest("Choose an explicit Venue layout before founding.");
   validateStartingVenue(row);
-  const zones = readBaseVenueLayout(row, row.classes, "", foundingImage, {
+  const zones = readBaseVenueLayout(row, "", foundingImage, {
     founding: true,
   });
   if (zones.some((zone) => zone.ownerId && !household.includes(zone.ownerId)))
@@ -86,16 +74,15 @@ export function parsePlace(value: unknown): VillageVenue {
     name,
     form,
     description,
-    classes: row.classes,
     layoutVersion: 1,
     zones,
-    spaces: zones.filter((zone) => ["public", "shared-residence"].includes(zone.kind)),
+    spaces: zones.filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal"),
     privateSpaces: zones
-      .filter((zone) => zone.kind === "private-residence")
+      .filter((zone) => zone.kind === "personal")
       .map((zone) => ({ ...zone, ownerId: zone.ownerId! })),
     residentIds,
     workerIds,
-    residenceCapacity: Number(row.residenceCapacity),
+
     occupancy: { playerHome, residentCharacterId: null, homeKind: null },
     access: readVenueAccess(row.access),
     destinations: {},
@@ -108,7 +95,6 @@ export function parsePlace(value: unknown): VillageVenue {
       image: foundingImage(presentation.image),
       ...position,
     },
-    state: { revision: 0, recent: null, updatedAt: "" },
   };
   if (row.zoneLayout !== undefined) {
     const layout = readZoneLayout(
@@ -118,14 +104,7 @@ export function parsePlace(value: unknown): VillageVenue {
     if (!layout) throw badRequest("Zone positions must be valid and distinct.");
     result.zoneLayout = layout;
   }
-  if (!household.length && !workerIds.length)
-    for (const zone of zones)
-      if (zone.kind !== "exterior" && !zone.access)
-        zone.access = { ...defaultZonePolicy(result, zone), mode: "public" };
   initializeVenueAccess(result);
-  for (const zone of zones)
-    if (zone.ownerId && JSON.stringify(zone.access?.managerIds) !== JSON.stringify([zone.ownerId]))
-      throw badRequest("A private room must remain controlled by its assigned person.");
   for (const [actor, raw] of Object.entries(asRecord(row.destinations))) {
     if (!result.destinations![actor]) throw badRequest("Choose destinations only for assigned residents or workers.");
     const selected = asRecord(raw);
@@ -136,31 +115,31 @@ export function parsePlace(value: unknown): VillageVenue {
       if (
         !zone ||
         zone.kind === "exterior" ||
-        zone.venueClass !== (role === "work" ? "workplace" : "residence") ||
-        (zone.ownerId && zone.ownerId !== actor)
+        !(role === "work" ? workerIds.includes(actor) : household.includes(actor)) ||
+        (role === "work" && zone.ownerId && zone.ownerId !== actor)
       )
         throw badRequest("Choose a suitable Zone for each destination.");
       result.destinations![actor][role] = target;
     }
   }
+  for (const work of result.access?.work ?? []) validateVenueWork(result, work);
+  for (const zone of zones) zone.observed = captureZoneObservation(result, zone, zone.description);
   return result;
 }
 export function parsePlaces(
   value: unknown,
   residents: ReadonlySet<string>,
   founding: true,
-  communityVenueId: string,
   at = new Date(),
 ): VillageVenue[] {
   if (!founding) throw badRequest("Establish starting Venues through Founding.");
-  if (!Array.isArray(value) || value.length > 5)
-    throw badRequest("Founding supports at most four Residences and one Community Venue.");
+  if (!Array.isArray(value) || value.length > 6) throw badRequest("Founding supports at most six Venues.");
   const venues = value.map(parsePlace),
     assigned = new Set<string>(),
     seen = new Set<string>(),
     names = new Set<string>();
   let playerHomes = 0;
-  const shapeProblem = foundingVenueShapeProblem(venues, communityVenueId);
+  const shapeProblem = foundingVenueShapeProblem(venues);
   if (shapeProblem) throw badRequest(shapeProblem);
   for (const venue of venues) {
     if (seen.has(venue.id) || names.has(venue.name.toLowerCase()))
@@ -169,6 +148,7 @@ export function parsePlaces(
     names.add(venue.name.toLowerCase());
     if (venue.presentation.x === null || venue.presentation.y === null)
       throw badRequest("Place every starting Venue on the map.");
+    if (venue.zones!.length < 2) throw badRequest("Add at least one Zone besides Entrance.");
     if (venue.occupancy.playerHome) playerHomes++;
     for (const id of venue.residentIds!) {
       if (!residents.has(id) || assigned.has(id))
@@ -181,54 +161,27 @@ export function parsePlaces(
   for (const venue of venues) {
     if (
       venue.workerIds?.some((id) => !assigned.has(id)) ||
+      venue.access?.managerIds.some((id) => id !== "player" && !assigned.has(id)) ||
+      venue.zones?.some(
+        (zone) =>
+          zone.access &&
+          [...(zone.access.managerIds ?? []), ...zone.access.memberIds, ...zone.access.inviterIds].some(
+            (id) => id !== "player" && !assigned.has(id),
+          ),
+      ) ||
       venue.zones?.some((zone) => zone.controllerIds?.some((id) => id !== "player" && !assigned.has(id)))
     )
       throw badRequest("Choose founding residents as workers and controllers.");
     for (const actor of [...venue.residentIds!, ...(venue.occupancy.playerHome ? ["player"] : [])]) {
       const sleep = venue.zones!.find((zone) => zone.id === venue.destinations?.[actor]?.sleep);
-      if (!sleep || !accessibleVenueRoute({ projects: [] }, venue, actor, sleep.id, at, true))
+      const home = venue.destinations?.[actor]?.home;
+      if (home && !accessibleVenueRoute({}, venue, actor, home, at, true))
+        throw badRequest("Every household member needs an accessible home destination.");
+      if (!sleep || !accessibleVenueRoute({}, venue, actor, sleep.id, at, true))
         throw badRequest("Every household member needs an accessible sleeping destination and a route from Entrance.");
     }
   }
-  const community = venues.find((venue) => venue.id === communityVenueId);
-  if (
-    !community ||
-    community.classes!.includes("residence") ||
-    community.residentIds!.length ||
-    community.occupancy.playerHome ||
-    community.workerIds!.length
-  )
-    throw badRequest("Choose a separate, non-residential Community Venue without residents or workers.");
-  if (asRecord(value.find((row) => row.id === community.id)).access === undefined) community.access!.managerIds = [];
-  if (
-    community.access!.managerIds.length ||
-    community.access!.visitorHours !== null ||
-    community.access!.bans.some((ban) => ban.active) ||
-    community.zones!.some(
-      (zone) =>
-        zone.ownerId || zone.controllerIds?.length || zone.access?.managerIds?.length || zone.access?.inviterIds.length,
-    )
-  )
-    throw badRequest("The starting Community Venue must be unowned and always open.");
-  const common = community.zones!.find(
-    (zone) =>
-      zone.kind === "public" &&
-      zone.description.trim() &&
-      !zone.ownerId &&
-      !zone.controllerIds?.length &&
-      zone.access?.mode === "public" &&
-      !zone.access.accompanied &&
-      !Array.isArray(zone.access.visitorHours) &&
-      !zone.access.managerIds?.length &&
-      ["player", ...assigned].every((actor) =>
-        accessibleVenueRoute({ projects: [] }, community, actor, zone.id, at, true),
-      ),
-  );
-  if (!common) throw badRequest("The starting Community Venue needs an Entrance and a usable public common Zone.");
-  if (!communityVenueEligible(community))
-    throw badRequest(
-      "Every Community Venue Zone must be public, unowned and open without accompaniment or opening hours.",
-    );
+  assertWorkSchedules(venues, [...assigned]);
   return venues;
 }
 

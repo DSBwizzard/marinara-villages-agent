@@ -1,244 +1,39 @@
+import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
+import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
-import {
-  activationScope,
-  bindActivationService,
-  createActivationScope,
-  installDefaultActivation,
-  scopedActivation,
-} from "../packages/villages/src/server/adapters/engine/activation-scope.js";
-import { createExchangeProcessing } from "../packages/villages/src/server/domain/decoding/exchange-codec.js";
-import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { bindLiveProposals } from "../packages/villages/src/server/domain/rules/live-exchange.js";
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
-import { WISH_PROPOSAL_INSTRUCTION } from "../packages/villages/src/server/domain/rules/wish-progress-rules.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
-import {
-  createSceneCommands,
-  type SceneCommandPorts,
-} from "../packages/villages/src/server/features/scenes/command-service.js";
 import { createSceneWork } from "../packages/villages/src/server/features/scenes/scene-work-service.js";
 import { configureSceneWork, sceneWork } from "../packages/villages/src/server/features/scenes/scene-work.js";
 import {
-  configureSceneCommands,
-  enterResidencePrivateSpace,
   enterVenue,
   greetVenue,
   moveVenueZone,
-  sceneReplayEffects,
   sendVenueTurn,
 } from "../packages/villages/src/server/features/scenes/venue-session.js";
-import { VENUE_REPLY_MAX_TOKENS } from "../packages/villages/src/server/features/scenes/writing.js";
 import { coordinateVenue } from "../packages/villages/src/server/jobs/venue-coordinator.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
-import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
-import { fixtureWish, wishWorld } from "./helpers/social-wishes-fixture.js";
-import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
-import {
-  captureSceneContinuity,
-  captureSceneWishEffect,
-} from "../packages/villages/src/server/domain/rules/scene-continuity.js";
-import { mutableSocialWish } from "../packages/villages/src/server/domain/rules/social-wishes.js";
-import { reserveMemoryScene } from "../packages/villages/src/server/domain/rules/village-memories.js";
-import { defaultRelationshipState } from "../packages/villages/src/server/domain/rules/relationship-rules.js";
+
 function deferred() {
   return Promise.withResolvers<void>();
 }
-function commandFixture(
-  label: string,
-  configure?: (context: {
-    scene: ReturnType<typeof coerceSession>;
-    world: ReturnType<typeof defaultVillageState>;
-    touch(stage: string): Promise<void>;
-    stamp: string;
-  }) => Partial<SceneCommandPorts>,
-) {
-  const stamp = "2026-10-07T12:00:00.000Z";
-  const world = defaultVillageState();
-  world.seed = "same-seed";
-  world.exchangeReceipts["same-effect"] = {
-    id: "same-effect",
-    sceneId: "same-scene",
-    submissionId: "same-turn",
-    domain: "physical",
-    at: stamp,
-    committedAt: stamp,
-    status: "applied",
-    evidenceIds: [],
-    reason: "Confirmed physical outcome",
-    notice: { id: "same-notice", kind: "venue", text: label + " saved effect" },
-  };
-  const scene = coerceSession({
-    version: 3,
-    id: "same-scene",
-    villageSeed: world.seed,
-    placeId: "same-place",
-    placeName: label,
-    status: "active",
-    processingVersion: 1,
-    startedAt: stamp,
-    participants: [],
-    lines: [],
-    submissions: [
-      {
-        id: "same-turn",
-        mode: "chat",
-        message: "Already saved",
-        targetId: "",
-        at: stamp,
-        wishId: "",
-        wishMemory: "",
-        verdict: null,
-        recordEvents: [],
-        processing: createExchangeProcessing({
-          seed: world.seed,
-          sceneId: "same-scene",
-          submissionId: "same-turn",
-          order: 1,
-          lineIds: [],
-          actionReceiptIds: [],
-        }),
-      },
-    ],
-  });
-  const calls: string[] = [],
-    owners: unknown[] = [],
-    unexpected: string[] = [];
-  const owner = createActivationScope(),
-    work = createSceneWork();
-  const gate = deferred(),
-    entered = deferred(),
-    exact = new Error(label + " exact failure");
-  let pause = "",
-    fail = "",
-    paused = false,
-    guardDisposed = false,
-    modelAccess = 0;
-  async function touch(stage: string) {
-    calls.push(stage);
-    owners.push(scopedActivation());
-    if (guardDisposed && !owner.active) throw exact;
-    if (stage === fail) throw exact;
-    if (stage === pause && !paused) {
-      paused = true;
-      entered.resolve();
-      await gate.promise;
-      if (guardDisposed && !owner.active) throw exact;
-    }
-  }
-  const supplied: Partial<SceneCommandPorts> = {
-    sceneNarrative: undefined,
-    activationScope,
-    bindReplayEffects: bindActivationService,
-    VENUE_REPLY_MAX_TOKENS,
-    WISH_PROPOSAL_INSTRUCTION,
-    sceneWork: () => work,
-    readSession: async (id) => {
-      assert.equal(id, scene.id);
-      await touch("session");
-      return scene;
-    },
-    coordinateVenue: async (id, submissionId, kind, input, expected, retry, run, options) => {
-      assert.equal(id, scene.id);
-      assert.equal(submissionId, "same-turn");
-      assert.equal(kind, "turn");
-      assert.deepEqual(input, { message: "Already saved", mode: "chat", targetId: "", interactionScopeVersion: 6 });
-      assert.equal(expected, undefined);
-      assert.equal(retry, undefined);
-      assert.equal(options?.replay, true);
-      await touch("admission");
-      return run();
-    },
-    processSavedExchange: async (id, submissionId) => {
-      assert.equal(id, scene.id);
-      assert.equal(submissionId, "same-turn");
-      await touch("progress");
-    },
-    mutateVillageState: async (change) => {
-      await touch("world");
-      await change(world);
-      return world;
-    },
-    readVillageSnapshot: async () => {
-      await touch("snapshot");
-      return world;
-    },
-    changeSession: async (id, change) => {
-      assert.equal(id, scene.id);
-      await touch("persistence");
-      await change(scene);
-      return scene;
-    },
-    runtimeDebug: () => {},
-    villagesLogger: () => ({
-      debug() {},
-      info() {},
-      warn() {
-        calls.push("warning");
-      },
-    }),
-    villagesLanguageModels: () => {
-      modelAccess++;
-      throw new Error("Saved replay may not resolve a model");
-    },
-    completeWithRoom: async () => {
-      modelAccess++;
-      throw new Error("Saved replay may not request a completion");
-    },
-  };
-  Object.assign(supplied, configure?.({ scene, world, touch, stamp }));
-  for (const turn of scene.submissions)
-    if (turn.liveProposals)
-      turn.liveProposals = bindLiveProposals(
-        turn.liveProposals,
-        turn.liveProposals.playerLineId,
-        turn.liveProposals.replyLineIds,
-        scene.lines,
-      );
-  // Unused typed connections fail if this replay unexpectedly enters another command path.
-  const ports = new Proxy(supplied, {
-    get(target, property) {
-      if (property in target) return Reflect.get(target, property);
-      return () => {
-        unexpected.push(String(property));
-        throw new Error("Unexpected command connection: " + String(property));
-      };
-    },
-  }) as SceneCommandPorts;
-  const service = createSceneCommands(ports);
-  assert.deepEqual(calls, [], "Scene command construction must be inert");
-  assert.equal(modelAccess, 0);
-  return {
-    scene,
-    world,
-    work,
-    calls,
-    owners,
-    unexpected,
-    owner,
-    service,
-    gate,
-    entered,
-    exact,
-    pause(stage: string) {
-      pause = stage;
-    },
-    fail(stage: string) {
-      fail = stage;
-    },
-    guardDisposal() {
-      guardDisposed = true;
-    },
-    get modelAccess() {
-      return modelAccess;
-    },
-  };
-}
+
 function fixture(name: string, pause = false, navigationIdentity?: object) {
   const gate = deferred(),
     entered = deferred();
   const stamp = new Date().toISOString();
+  const venue = venueDraft({ id: "same-place", name, description: "A hall." }, null);
+  const world = {
+    ...defaultVillageState(),
+    seed: "same-seed",
+    setupAt: stamp,
+    foundedAt: stamp,
+    venues: [...[venue], ...sharedVenuesFixture()],
+  };
   const rows = new Map<string, any>([
+    ["villages-village", { id: "villages-village", kind: "village", packageId: "villages", revision: 1, data: world }],
     [
       "villages-venue-visit-same",
       {
@@ -247,16 +42,19 @@ function fixture(name: string, pause = false, navigationIdentity?: object) {
         packageId: "villages",
         revision: 1,
         data: {
-          version: 3,
+          version: 5,
           id: "same",
+          villageSeed: "same-seed",
           placeId: "same-place",
           placeName: name,
+          zoneId: "exterior",
           status: "active",
           startedAt: stamp,
           lastActivityAt: stamp,
           sceneRevision: 0,
           lines: [],
           submissions: [],
+          sceneAttendance: { capturedAt: stamp, layout: captureSceneLayout(venue), occupants: [] },
         },
       },
     ],
@@ -288,8 +86,8 @@ function fixture(name: string, pause = false, navigationIdentity?: object) {
       }
       return structuredClone(rows.get(id) ?? null);
     },
-    async list() {
-      return [];
+    async list(_package: string, kind: string) {
+      return structuredClone([...rows.values()].filter((row) => row.kind === kind));
     },
     async update(input: any) {
       const row = rows.get(input.id);
@@ -404,30 +202,34 @@ const selectedA = createActivationScope(),
   selectedB = createActivationScope();
 const releaseSelectedA = selectedA.run(() => configureSceneWork(workA));
 const releaseSelectedB = selectedB.run(() => configureSceneWork(workB));
-const clearA = installDefaultActivation(selectedA, () => {});
+
 const selectedGate = deferred(),
   selectedEntered = deferred();
-const pendingSelected = sceneWork().serializeNavigation(async () => {
-  selectedEntered.resolve();
-  await selectedGate.promise;
-  assert.equal(sceneWork().greetingTask("same")!.task, sceneA);
-  return "origin A";
-});
+const pendingSelected = selectedA.run(() =>
+  sceneWork().serializeNavigation(async () => {
+    selectedEntered.resolve();
+    await selectedGate.promise;
+    assert.equal(sceneWork().greetingTask("same")!.task, sceneA);
+    return "origin A";
+  }),
+);
 await selectedEntered.promise;
-const clearB = installDefaultActivation(selectedB, () => {});
-assert.equal(sceneWork().greetingTask("same"), undefined);
+
+selectedB.run(() => assert.equal(sceneWork().greetingTask("same"), undefined));
 selectedGate.resolve();
 assert.equal(await pendingSelected, "origin A");
-releaseSelectedA();
-clearA();
-assert.equal(await sceneWork().serializeNavigation(async () => "current B"), "current B");
-assert.throws(() => selectedA.run(sceneWork), /not configured/);
+selectedB.run(() => releaseSelectedA());
+
+await selectedB.run(async () =>
+  assert.equal(await sceneWork().serializeNavigation(async () => "current B"), "current B"),
+);
+selectedB.run(() => assert.throws(() => selectedA.run(sceneWork), /not configured/));
 const missing = createActivationScope();
-assert.throws(() => missing.run(sceneWork), /not configured/);
+selectedB.run(() => assert.throws(() => missing.run(sceneWork), /not configured/));
 selectedB.dispose();
-assert.throws(() => selectedB.run(sceneWork), /not configured/);
-releaseSelectedB();
-clearB();
+selectedB.run(() => assert.throws(() => selectedB.run(sceneWork), /not configured/));
+selectedB.run(() => releaseSelectedB());
+
 selectedA.dispose();
 missing.dispose();
 assert.throws(sceneWork, /not configured/);
@@ -464,10 +266,16 @@ for (const canonical of [false, true]) {
   shared.rows.clear();
   const world = defaultVillageState();
   world.seed = "shared-world";
-  const venue = venueDraft({ name: "Shared hall", description: "A public hall", classes: ["community"] }, null);
-  world.venues = [venue];
-  world.backgroundPace = "off";
-  shared.rows.set("villages-village", { id: "villages-village", revision: 1, data: world });
+  world.setupAt = world.foundedAt = new Date().toISOString();
+  const venue = venueDraft({ name: "Shared hall", description: "A public hall" }, null);
+  world.venues = [...[venue], ...sharedVenuesFixture()];
+  shared.rows.set("villages-village", {
+    id: "villages-village",
+    kind: "village",
+    packageId: "villages",
+    revision: 1,
+    data: world,
+  });
   shared.pauseSceneCreation();
   const sharedB = createActivationScope();
   const documentsB = canonical ? { ...shared.documents } : shared.documents;
@@ -560,591 +368,50 @@ for (const canonical of [false, true]) {
   }
 }
 
-// Residence's first Scene read must pin the application before its later Village read.
+// Movement's first Scene read pins its owner before subsequent Village reads.
 const residenceA = fixture("Residence A", true),
   residenceB = fixture("Residence B");
-const clearResidenceA = installDefaultActivation(residenceA.scope, () => {});
-const residence = enterResidencePrivateSpace("same", "resident");
+const residence = residenceA.scope.run(() => moveVenueZone("same", "bedroom", 0));
+
 await residenceA.entered.promise;
-const clearResidenceB = installDefaultActivation(residenceB.scope, () => {});
+
 try {
-  residenceA.gate.resolve();
-  await assert.rejects(residence, /Residence is no longer here/);
+  residenceB.scope.run(() => residenceA.gate.resolve());
+  await assert.rejects(residence, /not in this Venue/);
   assert(residenceA.allReads.includes("villages-village"));
-  assert.deepEqual(residenceB.allReads, [], "default replacement cannot redirect the pending residence to B's Village");
+  assert.deepEqual(residenceB.allReads, [], "the calling B activation cannot redirect pending movement to its Village");
 } finally {
   residenceA.gate.resolve();
-  clearResidenceA();
-  clearResidenceB();
+
   residenceA.release();
   residenceB.release();
   residenceA.scope.dispose();
   residenceB.scope.dispose();
 }
 
-const savedInput = {
-  sessionId: "same-scene",
-  submissionId: "same-turn",
-  message: "Already saved",
-  mode: "chat" as const,
-  targetId: "",
-};
-for (const stage of ["session", "admission", "progress", "snapshot", "persistence"]) {
-  const first = commandFixture("Command A"),
-    second = commandFixture("Command B");
-  first.pause(stage);
-  const releaseFirst = first.owner.run(() => configureSceneCommands(first.service));
-  const releaseSecond = second.owner.run(() => configureSceneCommands(second.service));
-  const clearFirst = installDefaultActivation(first.owner, () => {});
-  const pending = sendVenueTurn(savedInput);
-  await first.entered.promise;
-  const clearSecond = installDefaultActivation(second.owner, () => {});
-  try {
-    assert.deepEqual(first.scene.submissions[0].recordEvents, []);
-    const resultB = await sendVenueTurn(savedInput);
-    assert.equal(resultB.session.placeName, "Command B");
-    assert.deepEqual(
-      resultB.recordEvents.map((event) => event.text),
-      ["Command B saved effect"],
-    );
-    releaseFirst();
-    clearFirst();
-    first.gate.resolve();
-    const resultA = await pending;
-    assert.equal(resultA.session.placeName, "Command A");
-    assert.deepEqual(
-      resultA.recordEvents.map((event) => event.text),
-      ["Command A saved effect"],
-    );
-    assert(
-      first.owners.every((owner) => owner === first.owner),
-      stage + " must retain A's actual scope",
-    );
-    assert(second.owners.every((owner) => owner === second.owner));
-    assert.deepEqual(first.unexpected, []);
-    assert.deepEqual(second.unexpected, []);
-    assert.equal(first.modelAccess + second.modelAccess, 0);
-  } finally {
-    first.gate.resolve();
-    await pending.catch(() => {});
-    releaseFirst();
-    releaseSecond();
-    clearFirst();
-    clearSecond();
-    first.owner.dispose();
-    second.owner.dispose();
-  }
-}
-
-for (const stage of ["session", "admission", "snapshot", "persistence"]) {
-  const current = commandFixture("Failure " + stage);
-  current.fail(stage);
-  const release = current.owner.run(() => configureSceneCommands(current.service));
-  try {
-    await assert.rejects(
-      current.owner.run(() => sendVenueTurn(savedInput)),
-      (error) => error === current.exact,
-    );
-    assert.deepEqual(current.scene.submissions[0].recordEvents, []);
-    assert.equal(current.modelAccess, 0);
-    assert.deepEqual(current.unexpected, []);
-  } finally {
-    release();
-    current.owner.dispose();
-  }
-}
-
-// The returned replay callbacks can escape their getter's scope; they must still own A.
+// Cancellation while the admission read is paused must not start coordinated work.
 {
-  const first = commandFixture("Captured A"),
-    second = commandFixture("Selected B");
-  const releaseFirst = first.owner.run(() => configureSceneCommands(first.service));
-  const releaseSecond = second.owner.run(() => configureSceneCommands(second.service));
-  const clearFirst = installDefaultActivation(first.owner, () => {});
-  const captured = sceneReplayEffects();
-  const clearSecond = installDefaultActivation(second.owner, () => {});
-  releaseFirst();
-  clearFirst();
+  const f = fixture("Cancelled", true);
+  const pending = f.scope.run(() => greetVenue("same"));
+  const rejected = assert.rejects(pending, (error: any) => error?.name === "AbortError");
   try {
-    const events = await captured.receiptForTurn(first.scene, first.scene.submissions[0]);
-    assert.deepEqual(
-      events.map((event) => event.text),
-      ["Captured A saved effect"],
-    );
-    assert(first.owners.every((owner) => owner === first.owner));
-    assert.deepEqual(second.calls, [], "escaped A callbacks cannot use the selected B connections");
-    const resultB = await sendVenueTurn(savedInput);
-    assert.equal(resultB.session.placeName, "Selected B", "old command cleanup must leave B configured");
-    assert.equal(first.modelAccess + second.modelAccess, 0);
-  } finally {
-    releaseFirst();
-    releaseSecond();
-    clearFirst();
-    clearSecond();
-    first.owner.dispose();
-    second.owner.dispose();
-  }
-}
-
-// An originating connection's disposal guard rejects rather than borrowing B's storage.
-{
-  const first = commandFixture("Disposed A"),
-    second = commandFixture("Surviving B");
-  first.pause("snapshot");
-  first.guardDisposal();
-  const releaseFirst = first.owner.run(() => configureSceneCommands(first.service));
-  const releaseSecond = second.owner.run(() => configureSceneCommands(second.service));
-  const clearFirst = installDefaultActivation(first.owner, () => {});
-  const pending = sendVenueTurn(savedInput);
-  await first.entered.promise;
-  const clearSecond = installDefaultActivation(second.owner, () => {});
-  first.owner.dispose();
-  const rejected = assert.rejects(pending, (error) => error === first.exact);
-  first.gate.resolve();
-  try {
+    await f.entered.promise;
+    f.scope.run(() => {
+      assert.ok(sceneWork().greetingTask("same"));
+      sceneWork().abortGreeting("same");
+    });
     await rejected;
-    assert.deepEqual(first.scene.submissions[0].recordEvents, []);
-    const resultB = await sendVenueTurn(savedInput);
-    assert.equal(resultB.session.placeName, "Surviving B");
-    assert.equal(first.modelAccess + second.modelAccess, 0);
-  } finally {
-    releaseFirst();
-    releaseSecond();
-    clearFirst();
-    clearSecond();
-    second.owner.dispose();
-  }
-}
-// Free navigation replay retains its owner and never starts image work.
-{
-  const first = commandFixture("Image A", ({ scene, world, touch, stamp }) => {
-    const venue = venueDraft({ name: "Staff hall", description: "A staff hall", classes: ["community"] }, null);
-    venue.id = scene.placeId;
-    venue.zones = [{ ...venue.spaces[0], id: "staff-zone", name: "Staff room", kind: "staff" }];
-    world.venues = [venue];
-    scene.zoneId = "staff-zone";
-    scene.sceneAttendance = { capturedAt: stamp, occupants: [] };
-    scene.submissions[0].movement = {
-      operationId: "same-image-operation",
-      originZoneId: "outside",
-      destinationZoneId: "staff-zone",
-      transitionLineId: "line",
-    };
-    return {
-      coordinateVenue: async (_id, id, kind, input, _expected, _retry, run) => {
-        assert.equal(id, "same-image-operation");
-        assert.equal(kind, "move");
-        assert.deepEqual(input, { zoneId: "staff-zone" });
-        return run();
-      },
-      assertVenueOwnership: () => {},
-      requireLiveVenueSession: async () => scene,
-      refreshZoneParticipants: async () => scene,
-      venueOperationId: () => "same-image-operation",
-      mutateVillageState: async (change) => {
-        await change(world);
-        return world;
-      },
-      readVillageState: async () => world,
-      outsideVenueOperation: (run) => run(),
-      loadPrivateSpaceImages: async () => {
-        await touch("image-loader");
-        return {
-          generateFirstZoneImage: async (placeId, zoneId) => {
-            assert.equal(placeId, scene.placeId);
-            assert.equal(zoneId, "staff-zone");
-            await touch("image-command");
-          },
-        };
-      },
-    };
-  });
-  const second = commandFixture("Image B");
-  const releaseFirst = first.owner.run(() => configureSceneCommands(first.service));
-  const releaseSecond = second.owner.run(() => configureSceneCommands(second.service));
-  const clearFirst = installDefaultActivation(first.owner, () => {});
-  const pending = moveVenueZone("same-scene", "staff-zone", undefined, undefined, "same-image-operation");
-  const clearSecond = installDefaultActivation(second.owner, () => {});
-  try {
-    assert.equal((await pending).placeName, "Image A");
-    assert.equal(first.calls.includes("image-command"), false);
-    releaseFirst();
-    clearFirst();
-    first.gate.resolve();
-    assert.equal(first.calls.includes("image-loader"), false);
-    assert.equal(first.calls.filter((stage) => stage === "image-command").length, 0);
-    assert(first.owners.every((owner) => owner === first.owner));
-    assert.deepEqual(second.calls, []);
-    assert.equal(first.modelAccess + second.modelAccess, 0);
-  } finally {
-    first.gate.resolve();
-    releaseFirst();
-    releaseSecond();
-    clearFirst();
-    clearSecond();
-    first.owner.dispose();
-    second.owner.dispose();
-  }
-}
-console.log(
-  "Scene command construction, paused replay, captured effects, lazy connections, errors and disposal retain their owners.",
-);
-
-// Pending effects predating interpreter provenance cannot acquire authority on saved-turn replay.
-{
-  let worldWrites = 0;
-  const pending = commandFixture("Pending access", ({ scene, world, stamp }) => {
-    const home = venueDraft(
-      { name: "Home", description: "A small home", classes: ["residence"], residentIds: ["ada"] },
-      null,
+    assert.equal(
+      f.scope.run(() => sceneWork().greetingTask("same")),
+      undefined,
     );
-    home.id = scene.placeId;
-    home.residentIds = ["ada"];
-    world.venues = [home];
-    scene.lines.push({
-      id: "invite-line",
-      speakerId: "ada",
-      name: "Ada",
-      kind: "dialogue",
-      role: "assistant",
-      content: "Visit tomorrow.",
-      at: stamp,
-      heardBy: ["ada"],
-    });
-    return {
-      mutateVillageState: async (change) => {
-        worldWrites++;
-        await change(world);
-        return world;
-      },
-    };
-  });
-  try {
-    const effects = pending.owner.run(() => pending.service.sceneReplayEffects());
-    const invitation = {
-      residentId: "ada",
-      venueId: pending.scene.placeId,
-      zoneId: "residence",
-      scope: "shared" as const,
-      timing: "later" as const,
-      ownerId: "",
-      quote: "Visit tomorrow.",
-      sourceLineId: "invite-line",
-    };
-    await effects.recordSpokenInvitation(pending.scene, invitation);
-    assert.equal(worldWrites, 0);
-    assert(pending.scene.pendingRoomQuestions?.some((question) => question.includes("lacks validated")));
-    assert.equal(pending.world.venues[0].playerInvitations?.length ?? 0, 0);
-    await effects.recordSpokenInvitation(pending.scene, { ...invitation, interpretationVersion: 1, accessRevision: 0 });
-    assert.equal(pending.world.venues[0].access!.permissions.length, 1, "validated saved invitations still replay");
-    const before = worldWrites;
-    await effects.applySavedAccessEvents(pending.scene, {
-      ...pending.scene.submissions[0],
-      replyLineIds: ["invite-line"],
-      accessEvents: [
-        {
-          id: "old-access",
-          facts: { actorId: "ada", venueId: pending.scene.placeId, zoneId: "residence", accessRevision: 0 },
-          outcome: "invite-outside-hours",
-          evidenceIds: ["draft:0"],
-        },
-      ],
-    });
-    assert.equal(worldWrites, before, "unversioned access effects do not enter mutation");
-    assert.equal(pending.modelAccess, 0);
-    assert.deepEqual(pending.unexpected, []);
+    f.gate.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(f.rows.get("villages-venue-visit-same").data.operation, undefined);
+    assert.ok(!f.allReads.includes("villages-village"));
   } finally {
-    pending.owner.dispose();
+    f.gate.resolve();
+    f.release();
+    f.scope.dispose();
   }
-}
-
-// Greeting admission is observed and cancellable before storage reads settle.
-const originalGreetingTimeout = AbortSignal.timeout;
-const greetingUnhandled: unknown[] = [];
-const captureGreetingUnhandled = (error: unknown) => greetingUnhandled.push(error);
-process.on("unhandledRejection", captureGreetingUnhandled);
-try {
-  for (const failingRead of ["session", "world"] as const) {
-    const timeout = new AbortController();
-    AbortSignal.timeout = () => timeout.signal;
-    const exactFailure = new Error("failed greeting " + failingRead);
-    const failed = commandFixture("Failed greeting", ({ scene }) => ({
-      readSession: async () => {
-        if (failingRead === "session") throw exactFailure;
-        return scene;
-      },
-      readVillageState: async () => {
-        throw exactFailure;
-      },
-    }));
-    try {
-      await assert.rejects(
-        failed.owner.run(() => failed.service.greetVenue("same-scene")),
-        (error) => error === exactFailure,
-      );
-      assert.equal(failed.work.greetingTask("same-scene"), undefined);
-      timeout.abort(new DOMException("test timeout after read failure", "TimeoutError"));
-      await new Promise((resolve) => setImmediate(resolve));
-    } finally {
-      failed.owner.dispose();
-    }
-  }
-  const timeout = new AbortController();
-  AbortSignal.timeout = () => timeout.signal;
-  const admissionGate = deferred(),
-    admissionEntered = deferred();
-  let coordination = 0,
-    worldReads = 0;
-  const blocked = commandFixture("Blocked greeting", ({ scene }) => ({
-    readSession: async () => {
-      admissionEntered.resolve();
-      await admissionGate.promise;
-      return scene;
-    },
-    readVillageState: async () => {
-      worldReads++;
-      throw new Error("cancelled admission may not read world");
-    },
-    coordinateVenue: async () => {
-      coordination++;
-      throw new Error("cancelled admission may not coordinate");
-    },
-  }));
-  try {
-    const pending = blocked.owner.run(() => blocked.service.greetVenue("same-scene"));
-    await admissionEntered.promise;
-    assert(blocked.work.greetingTask("same-scene"), "blocked admission is already registered");
-    const rejected = assert.rejects(pending, (error: any) => error?.name === "AbortError");
-    blocked.work.abortGreeting("same-scene");
-    await rejected;
-    assert.equal(blocked.work.greetingTask("same-scene"), undefined);
-    admissionGate.resolve();
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(coordination, 0);
-    assert.equal(worldReads, 0);
-  } finally {
-    admissionGate.resolve();
-    blocked.owner.dispose();
-  }
-  assert.deepEqual(greetingUnhandled, [], "failed or cancelled admission leaves no orphan timeout rejection");
-} finally {
-  AbortSignal.timeout = originalGreetingTimeout;
-  process.off("unhandledRejection", captureGreetingUnhandled);
-}
-
-// A saved interpretation retry exposes truncation and never dispatches an automatic second request.
-{
-  let calls = 0;
-  const current = commandFixture("Truncated wish recovery", ({ scene, world }) => {
-    const turn = scene.submissions[0];
-    turn.processing!.domains.wishes.status = "failed";
-    turn.wishContexts = [];
-    turn.semanticProvenance = { version: 2 } as any;
-    turn.liveProposals = {
-      version: 1,
-      memoryChanges: [],
-      relationshipChanges: {},
-      memoryVersions: {},
-      earlierLineIds: [],
-      playerLineId: "",
-      replyLineIds: [],
-    };
-    const model = {
-      connectionId: "fake",
-      model: "fake",
-      fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
-    };
-    return {
-      coordinateVenue: async (_id, _request, _kind, _input, _expected, _retry, run) => run(),
-      readVillageState: async () => world,
-      villagesDocuments: () => ({ list: async () => [] }) as any,
-      villagesConnectionIdFor: async () => "fake",
-      villagesLanguageModels: () => ({ resolveForRequest: async () => model }) as any,
-      venueCheckpoint: async (_key, run) => run(),
-      venueOperationSignal: () => new AbortController().signal,
-      completeWithRoom: async () => {
-        calls++;
-        return { content: "", finishReason: "length" };
-      },
-      rejectVenueCompletion: async () => {},
-    };
-  });
-  const before = JSON.stringify(current.scene);
-  await assert.rejects(
-    current.owner.run(() => current.service.retrySceneChangeInterpretation("same-scene", "same-turn", "wishes")),
-    (error: any) => error.failure?.cause === "output_limit" && /output limit/.test(error.message),
-  );
-  assert.equal(calls, 1);
-  assert.equal(JSON.stringify(current.scene), before, "A truncated retry preserves the saved exchange");
-  current.owner.dispose();
-}
-
-// Relationship Retry uses only social context, even when an unrelated exact Wish body is unavailable.
-{
-  const storage = sceneHistoryFixture(),
-    repository = createVillageRepository(() => storage.gate.documents);
-  let current: ReturnType<typeof commandFixture> | undefined;
-  try {
-    const initial = wishWorld();
-    initial.seed = "same-seed";
-    initial.villagers[0].wishes = [fixtureWish({ wish: "Original private desire" })];
-    await repository.mutateAuthority((state) => {
-      Object.assign(state, initial);
-    });
-    const frozen = await repository.readAuthority({ memories: true, wishes: true });
-    frozen.relationshipContext = defaultRelationshipState(frozen.seed);
-    let completions = 0,
-      wishReads = 0;
-    current = commandFixture("Relationship retry with a prior Wish effect", ({ scene, world }) => {
-      Object.assign(world, frozen);
-      scene.activeIds = ["a"];
-      scene.participants = [{ characterId: "a", name: "Ada" }] as any;
-      scene.continuity = captureSceneContinuity(world, scene, Date.parse(scene.startedAt));
-      const turn = scene.submissions[0];
-      turn.processing!.domains.relationships.status = "failed";
-      turn.liveProposals = {
-        version: 1,
-        memoryChanges: [],
-        relationshipChanges: {},
-        memoryVersions: {},
-        earlierLineIds: [],
-        playerLineId: "",
-        replyLineIds: [],
-      };
-      const model = {
-        connectionId: "synthetic",
-        model: "synthetic",
-        fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
-      };
-      return {
-        coordinateVenue: async (_id, _request, _kind, _input, _expected, _retry, run) => run(),
-        readVillageState: async (options) => ({
-          ...(await repository.readAuthority({ memories: true, ...options })),
-          relationshipContext: frozen.relationshipContext,
-        }),
-        villagesDocuments: () => storage.gate.documents,
-        villagesConnectionIdFor: async () => "synthetic",
-        villagesLanguageModels: () => ({ resolveForRequest: async () => model }) as any,
-        venueCheckpoint: async (_key, run) => run(),
-        venueOperationSignal: () => new AbortController().signal,
-        venueRequestMetrics: () => [],
-        readSceneChanges: async () => ({}) as any,
-        completeWithRoom: async (_model, messages) => {
-          completions++;
-          const input = JSON.parse(messages[1].content);
-          assert.ok(input.social.capturedAndScene);
-          assert.ok(input.social.live);
-          assert.doesNotMatch(JSON.stringify(input), /Original private desire|Latest exact private desire/);
-          return {
-            content: JSON.stringify({ relationshipChanges: { changes: [], permissions: [], disclosures: [] } }),
-            finishReason: "stop",
-          };
-        },
-      };
-    });
-    await repository.mutateAuthority(
-      (state) => {
-        reserveMemoryScene(state, "same-scene", current!.scene.continuity!.capturedAt);
-        const wish = mutableSocialWish(state.villagers[0].wishes[0]);
-        wish.wish = "Latest exact private desire";
-        wish.revision++;
-        state.villagers[0].wishes[0] = wish;
-        state.exchangeReceipts["wish-effect"] = {
-          id: "wish-effect",
-          sceneId: "same-scene",
-          submissionId: "same-turn",
-          domain: "wishes",
-          status: "applied",
-          at: initial.foundedAt,
-          reason: "Earlier accepted effect",
-          evidenceIds: [],
-          sceneFacts: captureSceneWishEffect(state, "a", wish.id),
-        };
-      },
-      { memories: true, wishes: ["a"] },
-    );
-    const head = storage.rows.get("villages-village").data.exchangeReceipts["wish-effect"].sceneFacts.wish.head;
-    storage.rows.delete(head.root.id);
-    const get = storage.documents.getById;
-    storage.documents.getById = async (pkg: string, id: string) => {
-      if (id === head.root.id) wishReads++;
-      return get(pkg, id);
-    };
-    await current.owner.run(() =>
-      current!.service.retrySceneChangeInterpretation("same-scene", "same-turn", "relationships"),
-    );
-    await current.owner.run(() =>
-      current!.service.retrySceneChangeInterpretation("same-scene", "same-turn", "relationships"),
-    );
-    assert.equal(completions, 1, "One explicit Retry purchases once; a now-pending interpretation is not repeated");
-    assert.equal(wishReads, 0, "Relationship context never loads unrelated private Wish evidence");
-    assert.equal(storage.rows.has(head.root.id), false, "Retry does not fabricate the missing body");
-  } finally {
-    current?.owner.dispose();
-    storage.release();
-  }
-}
-
-// Conclude must admit the same current writing/privacy contract as an ordinary new turn.
-for (const legacy of [false, true]) {
-  let admitted: any;
-  const terminal = new Error("Admission observed");
-  const frozen = { message: "Good night.", mode: "leave", targetId: "", semanticBudget: { maxRequests: 4 } };
-  const current = commandFixture("Conclude admission", ({ scene, world }) => {
-    const venue = venueDraft({ name: "Shared hall", description: "A public hall", classes: ["community"] }, null);
-    venue.id = scene.placeId;
-    world.venues = [venue];
-    scene.semanticVersion = 2;
-    scene.submissions = [];
-    if (legacy) scene.operation = { id: "conclude", input: frozen } as any;
-    return {
-      requireLiveVenueSession: async () => scene,
-      readVillageState: async () => world,
-      coordinateVenue: async (_id, _submission, _kind, input) => {
-        admitted = input;
-        throw terminal;
-      },
-    };
-  });
-  await assert.rejects(
-    current.owner.run(() => current.service.leaveVenueSession("same-scene", "conclude", "Good night.")),
-    (error) => error === terminal,
-  );
-  if (legacy) assert.deepEqual(admitted, frozen, "Frozen legacy Conclude input is not upgraded on retry");
-  else {
-    assert.equal(admitted.interactionScopeVersion, 6);
-    assert.equal(admitted.writingContractVersion, 3);
-    assert.equal(admitted.semanticPipelineVersion, 3);
-    assert.equal(admitted.residentActionsVersion, 2);
-    assert(admitted.writingCapabilities);
-  }
-  assert.equal(current.modelAccess, 0);
-  current.owner.dispose();
-}
-
-// Missing live Venue authority must preserve the Scene and offer ordinary End before admission.
-{
-  let admitted = 0;
-  const current = commandFixture("Removed Venue Conclude", ({ scene, world }) => {
-    scene.semanticVersion = 2;
-    scene.submissions = [];
-    world.venues = [];
-    return {
-      requireLiveVenueSession: async () => scene,
-      readVillageState: async () => world,
-      coordinateVenue: async () => {
-        admitted++;
-        throw new Error("Unexpected admission");
-      },
-    };
-  });
-  const before = JSON.stringify(current.scene);
-  await assert.rejects(
-    current.owner.run(() => current.service.leaveVenueSession("same-scene", "conclude", "Good night.")),
-    /Venue is no longer available\. End the Scene/,
-  );
-  assert.equal(admitted, 0);
-  assert.equal(current.modelAccess, 0);
-  assert.equal(JSON.stringify(current.scene), before);
-  current.owner.dispose();
 }

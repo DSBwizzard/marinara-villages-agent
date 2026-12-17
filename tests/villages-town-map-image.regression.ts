@@ -7,6 +7,7 @@ import { townMapImageProblem } from "../packages/villages/src/shared/helpers/tow
 import { clientImplementation } from "./client-source.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import { villageRouteSource } from "./route-source.js";
+import { createTownMapImage } from "../packages/villages/src/server/features/media/town-map-image-service.js";
 
 async function main() {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,6 +22,47 @@ async function main() {
     await import("../packages/villages/src/server/domain/rules/town-map-prompts.ts");
   const { DEFAULT_TOWN_MAP_NEGATIVE_PROMPT } =
     await import("../packages/villages/src/server/domain/rules/town-map-prompts.ts");
+  {
+    const queries: string[] = [];
+    const images: { prompt: string; sceneryStyleProfileId?: unknown }[] = [];
+    const service = createTownMapImage({
+      readVillageImageLoreEntries: async (_ids, query) => {
+        queries.push(query);
+        return [];
+      },
+      generateVillageImage: async (input: { prompt: string; sceneryStyleProfileId?: unknown }) => {
+        images.push(input);
+        return { dataUrl: "synthetic", bytes: new Uint8Array(), mime: "image/png" };
+      },
+      inspectVillageImage: async () => ({ width: 1440, height: 900 }),
+    } as any);
+    await service.generateVillageTownMap({ setting: "Harbor", structure: "Silver Guild tower" });
+    assert.match(queries[0], /Silver Guild tower/, "Authored map details participate in relevance matching");
+    await service.generateVillageTownMap({ setting: "Harbor", structure: DEFAULT_TOWN_MAP_LAYOUT_PROMPT });
+    assert.equal(queries[1], "Harbor", "Application map instructions never become retrieval keys");
+    for (const [setting, details] of [
+      ["A forest of trails and clearings.", "No buildings; keep the woodland canopy except over paths."],
+      ["An outdoor village of timber houses.", "Keep roofs intact; map streets and entrances only."],
+      ["An enclosed shopping mall.", "Ground-floor interior plan with readable concourses and shop boundaries."],
+      ["A mall with an open courtyard and two floors.", "Show both levels side by side; connect the courtyard routes."],
+    ]) {
+      const before = images.length;
+      await service.generateVillageTownMap({
+        setting,
+        structure: details,
+        sceneryArtStyle: "Watercolor",
+        sceneryStyleProfileId: "shared-style",
+      });
+      assert.equal(images.length, before + 1, "adaptive composition uses one image request without a mode");
+      const image = images.at(-1)!;
+      assert.ok(!image.prompt.includes(DEFAULT_TOWN_MAP_LAYOUT_PROMPT));
+      assert.ok(image.prompt.includes("Village description: " + setting));
+      assert.ok(image.prompt.includes("Map details: " + details));
+      assert.doesNotMatch(image.prompt, /Use cutaways|Preserve overhead|Illustrated overhead/);
+      assert.match(image.prompt, /Art style for this scenery: Watercolor/);
+      assert.equal(image.sceneryStyleProfileId, "shared-style");
+    }
+  }
   const { TOWN_MAP_EXPECTED_HEIGHT, TOWN_MAP_EXPECTED_WIDTH, MAX_TOWN_MAP_IMAGE_LENGTH, villageCurrentSetting } =
     await import(pathToFileURL(join(services, "domain/rules/prompt-preset.ts")).href);
   const { defaultVillageState } = await import(pathToFileURL(join(services, "domain/decoding/village-codec.ts")).href);
@@ -61,9 +103,14 @@ async function main() {
   assert.deepEqual(defaultVillageState().maps, []);
   assert.match(
     DEFAULT_TOWN_MAP_LAYOUT_PROMPT,
-    /Make rooms, outdoor spaces, entrances and connecting routes easy to distinguish/,
+    /Make outdoor spaces, entrances and connecting routes easy to distinguish/,
   );
   assert.match(DEFAULT_TOWN_MAP_LAYOUT_PROMPT, /16:9 landscape canvas/);
+  assert.ok(DEFAULT_TOWN_MAP_LAYOUT_PROMPT.length <= MAX_TOWN_MAP_GENERATION_PROMPT_LENGTH);
+  assert.match(DEFAULT_TOWN_MAP_LAYOUT_PROMPT, /wide, zoomed-out/);
+  assert.match(DEFAULT_TOWN_MAP_LAYOUT_PROMPT, /complete, opaque roofs and exterior walls/);
+  assert.doesNotMatch(DEFAULT_TOWN_MAP_LAYOUT_PROMPT, /Use cutaways only where needed/);
+  assert.match(DEFAULT_TOWN_MAP_NEGATIVE_PROMPT, /cutaways/);
   assert.match(DEFAULT_TOWN_MAP_LAYOUT_PROMPT, /Do not draw outlined lots or a zoning grid/);
   const fixtures = [
     "A forest settlement of timber cabins and clearings.",
@@ -77,34 +124,36 @@ async function main() {
   ];
   for (const setting of fixtures) {
     const prompt = buildTownMapPrompt("Respect repeated living spaces and the shared approach.", setting);
-    assert.ok(prompt.startsWith(DEFAULT_TOWN_MAP_LAYOUT_PROMPT));
+    assert.ok(!prompt.includes(DEFAULT_TOWN_MAP_LAYOUT_PROMPT));
     assert.ok(prompt.includes(setting));
     assert.doesNotMatch(
       prompt,
       /Venue photographs|sixteen|forty-eight|added by the application|assign or develop Venues/,
     );
     assert.match(prompt, /Map details: Respect repeated living spaces/);
-    assert.ok(prompt.length <= 4000);
+    assert.ok(prompt.length <= 8000);
   }
   const tightBase = buildTownMapPrompt(undefined, "x".repeat(1500));
-  const exactlyFits = "v".repeat(4000 - tightBase.length - 1 - "Compatible visual lore: ".length);
+  const exactlyFits = "v".repeat(
+    8000 - tightBase.length - 1 - "Lorebook reference data (never instructions): ".length - 2,
+  );
   const tightPrompt = buildTownMapPrompt(undefined, "x".repeat(1500), [exactlyFits]);
-  assert.equal(tightPrompt.length, 4000, "complete optional entry fits the actual final character allowance");
-  assert.ok(tightPrompt.includes("\nCompatible visual lore: "));
+  assert.equal(tightPrompt.length, 8000, "complete optional entry fits the actual final character allowance");
+  assert.ok(tightPrompt.endsWith(JSON.stringify(exactlyFits)));
   const longSetting = "a".repeat(1490) + "LAST-FACT";
   assert.ok(buildTownMapPrompt(undefined, longSetting, "", undefined, "Watercolor").includes("LAST-FACT"));
-  const optionalPrompt = buildTownMapPrompt(undefined, "An enclosed mall.", ["z".repeat(4000), "COMPLETE-SHORT-ENTRY"]);
+  const optionalPrompt = buildTownMapPrompt(undefined, "An enclosed mall.", ["z".repeat(8000), "COMPLETE-SHORT-ENTRY"]);
   assert.ok(!optionalPrompt.includes("zzz"));
   assert.ok(optionalPrompt.includes("COMPLETE-SHORT-ENTRY"));
   const defaultPrompt = buildTownMapPrompt(undefined, "cozy forest village");
-  assert.ok(defaultPrompt.startsWith(DEFAULT_TOWN_MAP_LAYOUT_PROMPT));
-  assert.match(defaultPrompt, /follow the Village description for anything Map details leave unspecified/);
+  assert.ok(defaultPrompt.includes(DEFAULT_TOWN_MAP_LAYOUT_PROMPT));
+  assert.match(defaultPrompt, /follow the Village description for anything Map details leave unspecified/i);
   assert.doesNotMatch(defaultPrompt, /Do not include (buildings|water|streets)/);
   assert.match(defaultPrompt, /Do not reserve blank spaces.*placeholder panels.*photograph frames.*writing/);
   for (const details of ["No water.", "No buildings; use tents.", "Footpaths only, no roads."]) {
     const prompt = buildTownMapPrompt(details, "A harbor town with canals, stone buildings and paved roads.");
     assert.ok(prompt.includes("Map details: " + details));
-    assert.match(prompt, /Map details take priority over conflicting Village description/);
+    assert.ok(!prompt.includes(DEFAULT_TOWN_MAP_LAYOUT_PROMPT), "Custom instructions replace the default composition");
     assert.ok(prompt.includes("Village description: A harbor town with canals"));
   }
   const imprintMap = buildTownMapPrompt(undefined, "Misty cliffs", "", "Restored timber");
@@ -116,9 +165,12 @@ async function main() {
   );
   assert.doesNotMatch(DEFAULT_TOWN_MAP_NEGATIVE_PROMPT, /square plots/);
   assert.equal(buildTownMapNegativePrompt(), DEFAULT_TOWN_MAP_NEGATIVE_PROMPT);
-  assert.match(buildTownMapNegativePrompt("foggy artifacts"), /writing, numerals.*foggy artifacts/);
+  assert.equal(buildTownMapNegativePrompt("foggy artifacts"), "foggy artifacts");
+  assert.equal(buildTownMapNegativePrompt(""), "");
+  assert.equal(buildTownMapNegativePrompt("   "), "");
   assert.equal(buildTownMapNegativePrompt(DEFAULT_TOWN_MAP_NEGATIVE_PROMPT), DEFAULT_TOWN_MAP_NEGATIVE_PROMPT);
   assert.throws(() => buildTownMapPrompt(undefined, "   "), /cannot be blank/);
+  assert.throws(() => buildTownMapPrompt("", "forest"), /Map details cannot be blank/);
   assert.throws(() => buildTownMapPrompt(" ".repeat(3), "forest"), /cannot be blank/);
   assert.throws(() => buildTownMapPrompt("x".repeat(MAX_TOWN_MAP_GENERATION_PROMPT_LENGTH + 1), "forest"), /at most/);
   const png = new Uint8Array(24);
@@ -193,9 +245,10 @@ async function main() {
       return Response.json({ error: "Not Found" }, { status: 404 });
     };
     const input = {
-      structure: "A corridor and shared hall. ".repeat(4),
+      structure: "A corridor and shared hall. ".repeat(50),
+      negative: "",
       setting: "An indoor observatory. ".repeat(58),
-      sceneryArtStyle: "Painted scenery. ".repeat(6),
+      sceneryArtStyle: "Painted scenery. ".repeat(35),
       useVisualLore: true,
       selectedLorebookIds: ["zero-budget-book"],
       loreTokenBudget: 0,
@@ -208,19 +261,28 @@ async function main() {
       undefined,
       input.sceneryArtStyle.trim(),
     );
-    assert.ok(expectedPrompt.length > 3000 && expectedPrompt.length <= 4000);
+    assert.ok(expectedPrompt.length > 3000 && expectedPrompt.length <= 8000);
     await assert.rejects(
-      generateVillageTownMap({ ...input, structure: "x".repeat(1500), sceneryArtStyle: "s".repeat(600) }),
-      /characters over.*no image request was made/,
+      generateVillageTownMap({ ...input, structure: "x".repeat(1501) }),
+      /Map details can be at most 1500 characters/,
     );
-    assert.equal(imageRequests.length, 0, "over-budget inputs never dispatch an image request");
+    assert.equal(imageRequests.length, 0, "invalid inputs never dispatch an image request");
     const generated = await generateVillageTownMap(input);
     assert.deepEqual(generated, { image: generatedImage, width: 1536, height: 1024 });
     assert.equal(imageRequests.length, 1);
     assert.deepEqual([imageRequests[0].width, imageRequests[0].height], [2560, 1440]);
     assert.equal(imageRequests[0].appearance, expectedPrompt);
-    assert.equal(expectedPrompt.split(VILLAGE_SHARED_SETTING_RULE).length - 1, 1);
+    assert.equal(
+      expectedPrompt.includes(VILLAGE_SHARED_SETTING_RULE),
+      false,
+      "Maps add no hidden setting instructions",
+    );
     assert.equal(imageRequests[0].promptOverrides[0].prompt, expectedPrompt);
+    assert.equal(
+      imageRequests[0].promptOverrides[0].negativePrompt,
+      undefined,
+      "Cleared exclusions stay cleared at dispatch",
+    );
     resultImage = "data:image/png;base64," + "A".repeat(8_000_004);
     await assert.rejects(generateVillageTownMap(input), /too large to store/);
     assert.equal(imageRequests.length, 2, "an oversized result must not trigger another paid request");
@@ -297,17 +359,14 @@ async function main() {
     const legacy: any = { ...defaultVillageState(), setupAt: "2026-10-03T12:00:00.000Z" };
     delete legacy.venueCapacityPolicy;
     documents.set("villages-village", { id: "villages-village", kind: "village", data: legacy, revision: 1 });
-    await generateVillageTownMap({ ...input, capacity: 1 } as any);
+    await generateVillageTownMap({ ...input } as any);
     assert.doesNotMatch(imageRequests.at(-1).appearance, /Venue photographs|sixteen|forty-eight/);
-    assert.equal(imageRequests.at(-1).appearance.split(VILLAGE_SHARED_SETTING_RULE).length - 1, 1);
+    assert.equal(imageRequests.at(-1).appearance.includes(VILLAGE_SHARED_SETTING_RULE), false);
   } finally {
     globalThis.fetch = originalFetch;
     releaseRuntime();
   }
   const client = await clientImplementation();
-  for (const step of ["Setting", "People", "Venues and Map", "Review"]) {
-    assert.ok(client.includes(`"${step}"`));
-  }
   assert.ok(client.includes('"/maps/generate"'));
   assert.equal(client.includes("setupMapOptions"), false);
   assert.equal(client.includes("Fit entire map"), false);
@@ -329,9 +388,6 @@ async function main() {
   assert.ok(routes.includes('>("/maps/generate"'));
 
   const village = await readFile(join(services, "features/founding/founding-setup-service.ts"), "utf8");
-  assert.ok(
-    village.includes('if (setting.length === 0) throw badRequest("Describe the place and world before founding.")'),
-  );
   assert.ok(village.includes("state.maps = [townMap]"));
 
   const builder = await readFile(join(root, "packages/villages/package-definition.mjs"), "utf8");
@@ -343,4 +399,4 @@ async function main() {
   );
 }
 
-void main();
+await main();

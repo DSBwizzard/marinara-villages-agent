@@ -1,3 +1,4 @@
+import { clickCharacterTool } from "./fixtures/browser-diagnostics.mjs";
 import { mockEngineLookups, fulfill } from "./fixtures/browser-diagnostics.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -8,49 +9,41 @@ const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
   for (const width of [1440, 390, 320]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } }),
-      errors = [],
-      patches = [];
+      errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await mockEngineLookups(page);
     let paid = 0;
-    const categories = {
-      rhythm: true,
-      busyFree: true,
-      weekdayWeekend: true,
-      interests: true,
-      establishedEntities: true,
-    };
     const block = {
-      startMinute: 0,
-      endMinute: 1440,
-      venueId: "",
-      activity: "Reading by the window",
-      reason: "An ordinary day",
-      status: "idle",
-      flexible: true,
+      startMinute: 360,
+      endMinute: 480,
+      label: "Patrolling the Hiking Trail",
+      activity: "Patrolling the Hiking Trail, memorizing escape routes and testing footing on the uneven ground",
     };
-    const resident = {
-      characterId: "mara",
-      name: "Mara",
-      missing: false,
-      ingestSchedule: false,
-      canInterpretSchedule: true,
-      scheduleInfluence: { version: 1, enabled: false, categories },
-      nativeSchedule: { weekStart: "", days: {} },
-      weekUnreadable: false,
-      days: [{ weekday: "Monday", dateLabel: "Today", isToday: true, blocks: [] }],
-      effectiveDays: { Monday: [block] },
-      wishes: [],
-      agenda: {
-        routineSummary: "Mara reads and tends herbs.",
-        day: [],
-        week: { Monday: [block] },
-        scheduleInfluenceSnapshot: {
-          adopted: ["Interest: Reading"],
-          unresolved: ["Interest awaiting compatible village activity: Painting"],
-        },
-      },
+    const longBlock = {
+      startMinute: 840,
+      endMinute: 960,
+      activity: "Sorting the maps and cataloguing new trail markers for the next neighborhood walking tour",
     };
+    const disclosed = {
+      startMinute: 1200,
+      endMinute: 1260,
+      activity: "Walk together at the iron doors",
+      source: "told",
+    };
+    const failedAgenda = {
+      id: "agenda-job",
+      instanceId: "agenda-instance",
+      kind: "agenda",
+      subjectId: "mara",
+      status: "failed",
+      error: "Response reached the output limit; explicit retry required.",
+      failure: { cause: "output_limit", stage: "weekly-agenda", requestedOutputTokens: 1040 },
+      attempt: 1,
+      requests: 1,
+    };
+    let agendaJob;
+    let retryBody;
+    const resident = { characterId: "mara", agenda: null };
     await page.route("http://villages.test/", (route) =>
       fulfill(route, {
         contentType: "text/html",
@@ -58,16 +51,20 @@ await withBrowser(browser, async () => {
       }),
     );
     await page.route("**/api/villages**", async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const url = new URL(route.request().url());
+      const path = url.pathname;
       let value = structuredClone(snapshot);
-      if (path.endsWith("/influence")) {
-        assert.equal(route.request().method(), "PATCH");
-        const body = route.request().postDataJSON();
-        patches.push(body);
-        if (body.enabled !== undefined) resident.ingestSchedule = resident.scheduleInfluence.enabled = body.enabled;
-        Object.assign(categories, body.categories ?? {});
-        value = { villagers: [resident] };
+      if (agendaJob) value.backgroundWork = [agendaJob];
+      if (path.endsWith("/agendas") && url.searchParams.has("characterId")) {
+        const inspect = url.searchParams.get("inspect") === "true";
+        value = {
+          visibility: inspect ? "inspect" : "known",
+          days: [
+            { date: "2026-11-10", weekday: "Tuesday", blocks: inspect ? [block, longBlock, disclosed] : [disclosed] },
+          ],
+        };
       } else if (path.endsWith("/agendas")) value = { villagers: [resident] };
+      else if (path.endsWith("/relationships")) value = { profiles: [{ characterId: "mara", entries: [] }] };
       else if (path.endsWith("/usage/preview")) value = { requests: 1, residents: [], dollars: null, unknownCosts: 1 };
       else if (path.endsWith("/usage"))
         value = {
@@ -84,60 +81,80 @@ await withBrowser(browser, async () => {
       else if (path.endsWith("/personas")) value = { personas: [] };
       else if (path.endsWith("/lorebooks")) value = { books: [] };
       else if (path.endsWith("/debug/runtime")) value = { showUsageMeter: false, verbose: false, effective: false };
-      else if (/generate|regenerate|remap/u.test(path)) paid++;
+      else if (path.endsWith("/agendas/mara/regenerate")) {
+        paid++;
+        agendaJob = failedAgenda;
+        value = { villagers: [resident] };
+      } else if (path.endsWith("/background/retry")) {
+        retryBody = route.request().postDataJSON();
+        agendaJob = { ...failedAgenda, status: "queued", error: "", failure: undefined };
+        value.backgroundWork = [agendaJob];
+      } else if (/generate|regenerate|remap/u.test(path)) paid++;
       await fulfill(route, { contentType: "application/json", body: JSON.stringify(value) });
     });
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
-    await page.getByRole("button", { name: "People", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Village navigation" })
+      .getByRole("button", { name: "People", exact: true })
+      .click();
     await page.getByRole("button", { name: "Open Mara profile" }).click();
-    const sections = page.getByRole("navigation", { name: "Villager profile sections" });
-    await sections.getByRole("button", { name: "Agenda", exact: true }).click();
-    await sections.getByRole("button", { name: "Inspect", exact: true }).click();
-    const master = page.getByRole("checkbox", { name: "Schedule influence", exact: true });
-    const interpret = page.getByRole("button", { name: "Interpret schedule", exact: true });
-    await expect(interpret).toBeDisabled();
-    const controls = [
-      "Preferred sleep/wake rhythm",
-      "Broad busy/free periods",
-      "Weekday/weekend patterns",
-      "Compatible hobbies and interests",
-      "Established workplaces, vehicles and institutions",
-    ];
-    for (const name of controls) {
-      await expect(page.getByRole("checkbox", { name, exact: true })).toBeDisabled();
-      await expect(page.getByRole("checkbox", { name, exact: true })).toBeChecked();
-    }
-    await master.click();
-    await expect(master).toBeChecked();
-    for (const name of controls) await expect(page.getByRole("checkbox", { name, exact: true })).toBeEnabled();
-    await page.getByRole("checkbox", { name: controls[0], exact: true }).click();
-    await expect(page.getByRole("checkbox", { name: controls[0], exact: true })).not.toBeChecked();
-    await expect(page.getByText("Interest: Reading", { exact: true })).toBeVisible();
-    await expect(
-      page.getByText("Interest awaiting compatible village activity: Painting", { exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText(/waits for an existing generation request/)).toHaveCount(0);
-    await expect(page.getByText("Reading by the window", { exact: true })).toBeVisible();
-    await expect(page.getByText("An ordinary day", { exact: true })).toHaveCount(0);
-    for (const label of ["Online", "Available", "Busy", "Offline", "Away"])
-      await expect(page.getByText(label, { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Marinara schedule", { exact: true })).toHaveCount(0);
-    assert.equal(paid, 0);
-    await expect(interpret).toBeEnabled();
-    await interpret.click();
-    await expect(interpret).toBeEnabled();
-    assert.equal(patches.length, 3, "Explicit interpretation reuses the finite settings admission");
-    assert.equal(patches[2].enabled, true);
-    assert.equal(patches[1].categories.rhythm, false);
-    const box = await master.boundingBox();
+    const known = page.getByText(disclosed.activity, { exact: true });
+    await expect(known).toBeVisible();
+    const label = page.getByText(block.label, { exact: true });
+    await expect(label).toHaveCount(0);
+    await clickCharacterTool(page, "Inspect Agenda");
+    await expect(label).toBeVisible();
+    assert.ok(
+      await page.getByText(longBlock.activity, { exact: true }).evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length > 1 && node.scrollWidth <= node.clientWidth;
+      }),
+      "The whole activity wraps within its column.",
+    );
+    await expect(page.getByRole("checkbox", { name: "Schedule influence", exact: true })).toHaveCount(0);
+    const update = page.getByRole("button", { name: "Regenerate Agenda", exact: true });
+    await expect(update).toBeVisible();
+    const box = await update.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= width);
-    assert.deepEqual(errors, []);
+    assert.equal(paid, 0);
     await page.screenshot({ path: resolve("artifacts/owned-agendas-" + width + ".png") });
+    await update.click();
+    const warning = page.getByRole("alert").filter({ hasText: "The model’s reply was cut short." });
+    await expect(warning).toBeVisible();
+    await expect(warning).not.toContainText("Showing the saved plans.");
+    await expect(page.getByText("Response reached the output limit", { exact: false })).toHaveCount(0);
+    await expect(label).toBeVisible();
+    const retry = page.getByRole("button", { name: "Retry Agenda", exact: true });
+    await expect(retry).toBeVisible();
+    const retryBox = await retry.boundingBox();
+    assert.ok(
+      retryBox &&
+        retryBox.height >= 44 &&
+        retryBox.x >= 0 &&
+        retryBox.x + retryBox.width <= width &&
+        retryBox.y >= 0 &&
+        retryBox.y + retryBox.height <= 900,
+      "Retry fits on screen without scrolling past the Agenda.",
+    );
+    await page.screenshot({ path: resolve("artifacts/agenda-refresh-error-" + width + ".png") });
+    await retry.click();
+    await expect(page.getByRole("status").filter({ hasText: "Preparing Agenda…" })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await expect(update).toBeDisabled();
+    assert.equal(paid, 1);
+    assert.equal(retryBody.id, failedAgenda.id);
+    assert.equal(retryBody.expectedInstanceId, failedAgenda.instanceId);
+    assert.equal(retryBody.expectedAttempt, failedAgenda.attempt);
+    await label.click();
+    await expect(page.getByRole("status").filter({ hasText: block.activity })).toBeVisible();
+    await clickCharacterTool(page, "Leave Inspect");
+    await expect(known).toBeVisible();
+    await expect(label).toHaveCount(0);
+    assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log(
-    "Owned Agenda controls: opt-in, independent categories, explicit interpretation and preserved day on desktop/phones; mocked HTTP only.",
-  );
+  console.log("The profile Agenda uses one calendar for known and inspected views on desktop and phones.");
 });
