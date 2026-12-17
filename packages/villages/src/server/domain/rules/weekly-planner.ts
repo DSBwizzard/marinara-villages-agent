@@ -1,0 +1,363 @@
+import type { VillageState } from "../models/world.js";
+import type { PlannerWeek, PlannerEvent, PlannerChange } from "../../../shared/contracts/weekly-planner.js";
+import { plannerDate, plannerMonday } from "../../../shared/contracts/weekly-planner.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { localDateKey } from "./resident-planning.js";
+import { latestRelationshipScores, latestRomanticInterests, relationshipKey } from "./continuity.js";
+import { memoryHash } from "./memory-integrity.js";
+import { badRequest } from "./errors.js";
+
+// Keep links to accepted evidence, never another copy of the reply or private prose.
+// Capture both ends of a change now. A later repair or a new day can change the baseline.
+export function plannerSource(
+  before: VillageState,
+  after: VillageState,
+  opportunityId: string,
+  people: string[],
+  housing: string[],
+  planId?: string,
+) {
+  const added = after.continuity.versions.slice(before.continuity.versions.length);
+  const changes: PlannerChange[] = [];
+  const scored = added.filter((v) => v.relationshipScore !== undefined || v.romanticInterest !== undefined);
+  if (scored.length) {
+    const owners = new Map(after.continuity.records.map((r) => [r.id, r.owner]));
+    for (const field of ["relationshipScore", "romanticInterest"] as const) {
+      const scores = field === "relationshipScore" ? latestRelationshipScores : latestRomanticInterests;
+      const prior = scores(before.continuity),
+        next = scores(after.continuity);
+      const seen = new Set<string>();
+      for (const version of scored) {
+        const owner = owners.get(version.rootId),
+          subject = version.about[0];
+        if (!owner || !subject || version[field] === undefined) continue;
+        const key = relationshipKey(owner, subject),
+          start = prior.get(key)?.[field] ?? 0,
+          end = next.get(key)?.[field];
+        if (seen.has(key) || end === undefined || end === start) continue;
+        seen.add(key);
+        changes.push({
+          from: owner.id,
+          to: subject.id,
+          kind: field === "relationshipScore" ? "Warmth" : "Romantic interest",
+          before: start,
+          after: end,
+        });
+      }
+    }
+  }
+  const involved = new Set([...people, ...changes.flatMap((c) => [c.from, c.to])]);
+  const incarnations = Object.fromEntries(
+    after.villagers.filter((v) => involved.has(v.characterId)).map((v) => [v.characterId, v.incarnation]),
+  );
+  return {
+    opportunityId,
+    incarnations,
+    versions: added.map((v) => v.id),
+    changes,
+    ...(housing.length ? { housing } : {}),
+    ...(planId ? { planId } : {}),
+  };
+}
+const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
+  Invitation: ["invitation", "Invitation"],
+  "Declined the invitation": ["invitation", "Invitation declined"],
+  "Agreed to a counteroffer": ["invitation", "Counteroffer accepted"],
+  "Accepted the invitation": ["invitation", "Invitation accepted"],
+  "Considered a private intention": ["thought", "Private thought"],
+  "Shared an encounter": ["meeting", "Encounter"],
+  "Noticed something": ["plan", "Discovery"],
+  "Wrote a letter": ["letter", "Letter"],
+  "Considered a relationship": ["relationship", "Relationship review"],
+  "No change": ["quiet", "Quiet review"],
+};
+
+export function weeklyPlanner(state: VillageState, requested?: string): PlannerWeek {
+  if (
+    requested !== undefined &&
+    (!/^\d{4}-\d{2}-\d{2}$/.test(requested) ||
+      !Number.isFinite(Date.parse(requested)) ||
+      plannerDate(requested, 0) !== requested)
+  )
+    throw badRequest("Choose a calendar date.");
+  const zone = state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const stamp = (iso: string) => {
+    const at = new ZonedDate(iso, zone);
+    return { date: localDateKey(at), minute: at.getHours() * 60 + at.getMinutes() };
+  };
+  const today = stamp(state.simulatedThrough).date;
+  const log = state.eventAttempts?.decisions ?? [];
+  const records = state.episodes.records.filter((e) => !e.sceneId);
+  const episodes = records.filter((e) => e.opportunity);
+  const letters = Object.values(state.mailbox.messages).filter(
+    (m) =>
+      m.id.startsWith("resident-mail-") &&
+      m.id === "resident-mail-" + memoryHash([state.seed, m.requestId]).slice(0, 32),
+  );
+  const mailByOpportunity = new Map(letters.map((m) => [m.requestId, m]));
+  const world = state.narrative?.receipts.filter((row) => row.source === "world" && !row.rejected) ?? [];
+  const plans = state.residentPlans.plans;
+  const selected =
+    requested ??
+    [
+      ...log.map((x) => stamp(x.at).date),
+      ...episodes.map((x) => stamp(x.capturedAt).date),
+      ...letters.map((x) => stamp(x.at).date),
+      ...world.map((x) => stamp(x.at).date),
+      ...plans.filter((p) => p.status !== "planned").map((p) => p.dateKey),
+    ]
+      .filter((d) => d <= today)
+      .sort()
+      .at(-1) ??
+    today;
+  const first = plannerMonday(selected),
+    last = plannerDate(first, 6);
+  const within = (date: string) => date >= first && date <= last;
+  const events: PlannerEvent[] = [];
+  const residents = state.villagers.map((v) => ({ id: v.characterId, name: v.cardSnapshot.name }));
+  const current = new Map(state.villagers.map((v) => [v.characterId, v.incarnation]));
+  const person = (id: string, incarnation?: string) => (incarnation && current.get(id) !== incarnation ? "" : id);
+  const venue = (id?: string) => state.venues.find((v) => v.id === id)?.name;
+  const versions = new Map(state.continuity.versions.map((v) => [v.id, v]));
+  const roots = new Map(state.continuity.records.map((r) => [r.id, r]));
+  function memories(ids: string[]): PlannerEvent["memories"] {
+    return ids.flatMap((id) => {
+      const v = versions.get(id),
+        root = v && roots.get(v.rootId);
+      if (!v || !root || !v.text || Object.values(root.protection).some((p) => p.forgotten || p.repair)) return [];
+      return [
+        {
+          text: v.text,
+          kind: v.class === "desire" ? "Wish" : v.class,
+          owner: root.owner && person(root.owner.id, root.owner.incarnation),
+        },
+      ];
+    });
+  }
+  const native = new Map(
+    records.flatMap((e) => e.commandReceipts.filter((r) => r.kind === "meeting").map((r) => [r.id, { r, e }] as const)),
+  );
+  const byId = new Map(episodes.map((e) => [e.opportunity!.id, e]));
+  const included = new Set<string>();
+  const meetings = new Set<string>();
+  type Decision = (typeof log)[number];
+  function decision(row: Decision, index: number, episode?: (typeof episodes)[number], letterId?: string) {
+    const when = stamp(row.at);
+    const source = row.source,
+      id = source?.opportunityId ?? episode?.opportunity?.id ?? letterId;
+    if (id) included.add(id);
+    const [kind, title] = outcomes[row.result] ?? ["plan", row.result];
+    if (id && kind === "meeting") meetings.add(id.replace(/[-:]encounter$/, ""));
+    if (!within(when.date)) return;
+    const who = (key: string) =>
+      person(key, source?.incarnations[key] ?? episode?.actors.find((a) => a.id === key)?.incarnation);
+    const people =
+      kind === "thought" && episode?.segments[0]?.heardBy?.length === 1
+        ? episode.segments[0].heardBy.map(who)
+        : row.people.map(who);
+    const lines = (episode?.segments ?? []).map((s) => ({
+      text: s.content,
+      author: kind === "thought" ? people[0] : s.kind === "dialogue" ? who(s.speakerId) : undefined,
+    }));
+    const facts = (episode?.commandReceipts ?? []).map((r) => r.text);
+    const invitation = native.get(id + ":invitation");
+    if (invitation) facts.push(invitation.r.text);
+    if (kind === "letter" && id) {
+      const message = mailByOpportunity.get(id);
+      if (message) people.splice(0, people.length, person(message.from.id, message.from.incarnation));
+      if (message && !message.withheld && message.status !== "cancelled")
+        lines.push({ author: people[0], text: message.text });
+    }
+    for (const home of source?.housing ?? []) facts.push("Proposed a move to " + (venue(home) ?? "a home") + ".");
+    const plan = plans.find((p) => p.id === source?.planId);
+    if (plan && !invitation)
+      facts.push(
+        (plan.kind === "avoidance" ? "Chose time apart" : "Planned a meeting") +
+          " at " +
+          (venue(plan.venueId) ?? "a former venue") +
+          " on " +
+          plan.dateKey +
+          ".",
+      );
+    const notes = memories(source?.versions ?? episode?.continuityVersionIds ?? []).filter(
+      (m) => !facts.includes(m.text),
+    );
+    if (!lines.length && !facts.length && !notes.length)
+      facts.push(kind === "quiet" ? "The review ended without a change." : row.result + ".");
+    events.push({
+      ...when,
+      id: "decision-" + index,
+      title: kind === "meeting" ? (venue(episode?.opportunity?.venueId) ?? title) : title,
+      kind,
+      people,
+      lines,
+      facts,
+      memories: notes,
+      changes: (source?.changes ?? []).map((c) => ({ ...c, from: who(c.from), to: who(c.to) })),
+    });
+  }
+  // Old saves lack links. Only attach a transcript to an unambiguous matching review.
+  const legacy = log.filter((row) => !row.source);
+  const linked = new Set(log.flatMap((row) => (row.source ? [row.source.opportunityId] : [])));
+  function soloResult(e: (typeof episodes)[number]) {
+    const line = e.segments[0];
+    if (e.segments.length !== 1 || line.kind !== "narration" || line.heardBy?.length !== 1) return;
+    return line.performedBy ? "Noticed something" : "Considered a private intention";
+  }
+  const matches = (row: Decision, e: (typeof episodes)[number]) => {
+    if (
+      row.at !== e.capturedAt ||
+      linked.has(e.opportunity!.id) ||
+      !row.people.every((id) => e.actors.some((a) => a.id === id))
+    )
+      return false;
+    const kind = outcomes[row.result]?.[0];
+    const invite = native.get(e.opportunity!.id + ":invitation");
+    if (kind === "invitation")
+      return !e.segments.length && !!invite && invite.r.witnesses.every((id) => row.people.includes(id));
+    if (kind === "letter" || invite) return false;
+    const solo = soloResult(e);
+    if (solo) return row.result === solo;
+    return e.segments.length
+      ? kind === "meeting"
+      : kind !== "meeting" && kind !== "thought" && row.result !== "Noticed something";
+  };
+  log.forEach((row, index) => {
+    if (row.source) {
+      decision(row, index, byId.get(row.source.opportunityId));
+      return;
+    }
+    if (row.result === "Wrote a letter") {
+      const candidates = letters.filter(
+        (m) => !linked.has(m.requestId) && m.at === row.at && row.people.includes(m.from.id),
+      );
+      if (candidates.length > 1) return;
+      decision(row, index, undefined, candidates[0]?.requestId);
+      return;
+    }
+    const candidates = episodes.filter((e) => matches(row, e));
+    if (candidates.length > 1 || candidates.some((e) => legacy.some((other) => other !== row && matches(other, e))))
+      return;
+    decision(row, index, candidates[0]);
+  });
+  for (const m of letters) {
+    if (!included.has(m.requestId))
+      decision(
+        { at: m.at, people: [m.from.id], kind: "routine", result: "Wrote a letter", updates: 0, historical: false },
+        log.length + events.length,
+        undefined,
+        m.requestId,
+      );
+  }
+  for (const e of episodes) {
+    if (included.has(e.opportunity!.id)) continue;
+    const solo = soloResult(e);
+    decision(
+      {
+        at: e.capturedAt,
+        people: e.actors.map((a) => a.id),
+        kind: e.opportunity!.kind,
+        result: native.has(e.opportunity!.id + ":invitation")
+          ? "Invitation"
+          : solo
+            ? solo
+            : e.segments.length
+              ? "Shared an encounter"
+              : "Resident activity",
+        updates: 0,
+        historical: false,
+      },
+      log.length + events.length,
+      e,
+    );
+  }
+  for (const p of plans) {
+    if (!within(p.dateKey) || meetings.has(p.id)) continue;
+    const attendance = native.get(p.id + ":attendance");
+    const label = p.kind === "avoidance" ? "Time apart" : "Meeting";
+    events.push({
+      id: "plan-" + p.id,
+      date: p.dateKey,
+      minute: p.startMinute,
+      kind: "plan",
+      title: label + " " + p.status,
+      people: p.actors.map((a) => person(a.id, a.incarnation)),
+      lines: [],
+      facts: [attendance?.r.text ?? venue(p.venueId) ?? "Former venue"],
+      changes: [],
+      memories: [],
+    });
+  }
+  for (const [key, { r, e }] of native) {
+    if (
+      key.endsWith(":invitation") &&
+      !included.has(key.slice(0, -":invitation".length)) &&
+      !log.some(
+        (x) =>
+          !x.source &&
+          outcomes[x.result]?.[0] === "invitation" &&
+          x.people.every((id) => r.witnesses.includes(id)) &&
+          stamp(x.at).date === stamp(e.capturedAt).date,
+      )
+    ) {
+      const when = stamp(e.capturedAt);
+      if (within(when.date))
+        events.push({
+          ...when,
+          id: "invite-" + key,
+          title: "Invitation",
+          kind: "invitation",
+          people: r.witnesses.map((id) => person(id, e.actors.find((a) => a.id === id)?.incarnation)),
+          lines: [],
+          facts: [r.text],
+          changes: [],
+          memories: [],
+        });
+    }
+    if (!key.endsWith(":attendance") || plans.some((p) => p.id === r.targetId) || meetings.has(r.targetId)) continue;
+    const when = stamp(e.capturedAt);
+    if (within(when.date))
+      events.push({
+        ...when,
+        id: "attendance-" + key,
+        title: "Meeting completed",
+        kind: "plan",
+        people: r.witnesses.map((id) => person(id, e.actors.find((a) => a.id === id)?.incarnation)),
+        lines: [],
+        facts: [r.text],
+        changes: [],
+        memories: [],
+      });
+  }
+  for (const receipt of world) {
+    const when = stamp(receipt.at);
+    if (!within(when.date)) continue;
+    const { situations, conditions, weather } = receipt.after;
+    const facts = [
+      receipt.occurrence,
+      ...situations.map((s) => s.summary),
+      ...conditions.map((c) => c.observation),
+      weather?.description ?? "",
+    ].filter(Boolean);
+    events.push({
+      ...when,
+      id: "world-" + receipt.id,
+      title: situations[0]?.title ?? (weather ? "Weather" : "Village development"),
+      kind: "world",
+      people: [],
+      lines: [],
+      facts: [...new Set(facts)],
+      changes: [],
+      memories: [],
+    });
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.minute - b.minute);
+  const run = state.eventAttempts?.simulation;
+  return {
+    selected,
+    residents,
+    events,
+    complete:
+      !!run && run.steps === 336 && run.step === run.steps && !!run.finishedAt && within(stamp(run.finishedAt).date),
+  };
+}

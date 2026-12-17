@@ -18,9 +18,18 @@ export type EventAttemptLedger = {
     actionId: string;
     used: number;
     advancedAt: number;
+    finishedAt?: string;
   };
   decisions?: {
     simulationId?: string;
+    source?: {
+      opportunityId: string;
+      incarnations: Record<string, string>;
+      versions: string[];
+      changes: import("../../../shared/contracts/weekly-planner.js").PlannerChange[];
+      housing?: string[];
+      planId?: string;
+    };
     at: string;
     kind: string;
     people: string[];
@@ -63,7 +72,7 @@ export function validSavedSimulation(raw: unknown) {
   );
 }
 /** Called only in the clock transaction for a fresh action. The first action owns the run. */
-export function advanceSimulation(state: VillageState, request: VillageTimeAdvance, advancedAt: number) {
+export function advanceSimulation(state: VillageState, request: VillageTimeAdvance, advancedAt: number, until?: Date) {
   const step = request.simulation;
   if (
     !step ||
@@ -97,6 +106,7 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     actionId: request.actionId,
     used: step.step === 1 ? 0 : prior!.used,
     advancedAt,
+    ...(until && step.step === step.steps ? { finishedAt: until.toISOString() } : {}),
   };
 }
 export function simulationAbsence(state: VillageState, batchId?: string) {

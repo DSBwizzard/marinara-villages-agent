@@ -10,6 +10,7 @@ import {
 } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { snapshotFromCard } from "../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
 import { createResidentPlanning } from "../packages/villages/src/server/features/residents/resident-planning-service.js";
+import { weeklyPlanner } from "../packages/villages/src/server/domain/rules/weekly-planner.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import {
   appendReturnRelationshipRefresh,
@@ -305,6 +306,12 @@ await runCase("resident-planning/reflection", async () => {
   const result = await f.service.handler.generate(input);
   f.service.handler.apply(f.state, input, structuredClone(result), { retrying: true });
   assert.equal(f.state.episodes.records.at(-1)?.segments[0]?.content, reflection);
+  const page = weeklyPlanner(f.state, input.context.narration.opportunity.endsAt.slice(0, 10));
+  assert.equal(page.events.length, 1);
+  assert.deepEqual(page.events[0].people, ["mara"]);
+  assert.deepEqual(page.events[0].lines, [{ author: "mara", text: reflection }]);
+  assert(page.events[0].memories.some((m) => m.kind === "Wish" && m.text === "Mara wants a quieter studio."));
+  assert(!JSON.stringify(page).includes("responseDigest"));
   assert(f.views("mara").some((row) => row.version.class === "desire"));
   assert.equal(f.views("leo").length, 0);
   assert.equal(f.views("player").length, 0);
@@ -358,6 +365,11 @@ await runCase("resident-planning/mail", async () => {
   const result = await f.service.handler.generate(input);
   f.service.handler.apply(f.state, input, result, { retrying: false });
   const letter = Object.values(f.state.mailbox.messages)[0];
+  const page = weeklyPlanner(f.state, letter.at.slice(0, 10));
+  assert.deepEqual(
+    page.events.map((e) => e.lines),
+    [[{ author: letter.from.id, text: letter.text }]],
+  );
   assert.equal(letter.status, "delivered");
   assert.equal(f.views("player").length, 0);
   readDeliveredLetter(f.state, letter.id, new Date().toISOString());
@@ -1138,6 +1150,18 @@ async function verifyInitiative(simulation: boolean) {
     now.setUTCHours(0, plan.startMinute + 1);
     await f.service.settleAttendance(now);
     assert.equal(f.state.residentPlans.plans.at(-1)!.status, "completed");
+    const planner = weeklyPlanner(f.state, plan.dateKey);
+    const legacy = structuredClone(f.state);
+    delete legacy.eventAttempts!.decisions![0].source;
+    const old = weeklyPlanner(legacy, plan.dateKey);
+    assert.equal(old.events.length, 2);
+    assert(
+      old.events.some((e) => e.kind === "invitation" && e.facts.some((fact) => fact.includes("privately invited"))),
+    );
+    assert.equal(planner.events.filter((e) => e.kind === "invitation").length, 1);
+    assert.equal(planner.events.filter((e) => e.title === "Meeting completed").length, 1);
+    assert(planner.events.some((e) => e.facts.some((fact) => fact.includes("privately invited"))));
+    assert.equal(captureReturnContext(f.state, now).world.eventAttempts?.decisions, undefined);
     await f.service.reconcile(now, true, step);
     if (simulation) {
       assert.equal(f.state.backgroundPace, "off");
@@ -1145,6 +1169,29 @@ async function verifyInitiative(simulation: boolean) {
       assert.equal(f.state.eventAttempts?.decisions?.at(-1)?.result, "Accepted the invitation");
     }
     assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + "-encounter");
+    const due = f.queued.at(-1).input;
+    f.payload(f.encounter(due));
+    const reply = await f.service.handler.generate(due);
+    f.service.handler.apply(f.state, due, reply, { retrying: false, simulation, simulationId: step });
+    const settled = weeklyPlanner(f.state, plan.dateKey);
+    assert.equal(settled.events.length, 2, "Invitation and attended conversation appear exactly once");
+    assert.deepEqual(
+      settled.events.find((e) => e.kind === "meeting")?.lines.map((l) => l.text),
+      ["How was your afternoon?", "Quiet, thank you."],
+    );
+    const later = structuredClone(f.state);
+    later.eventAttempts!.decisions = Array.from({ length: 160 }, (_, i) => ({
+      kind: "routine",
+      at: new Date(Date.UTC(2026, 9, 12 + (i % 7), 0, i)).toISOString(),
+      people: ["mara"],
+      result: "No change",
+      historical: false,
+      updates: 0,
+    }));
+    const week = weeklyPlanner(later, "2026-10-15");
+    assert.equal(week.events.filter((e) => e.kind === "quiet").length, 160);
+    assert.equal(new Set(week.events.map((e) => e.date)).size, 7);
+    assert.throws(() => weeklyPlanner(later, "2026-02-30"));
   } finally {
     release();
   }

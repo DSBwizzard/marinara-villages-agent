@@ -5,6 +5,7 @@ import {
   type TokenBreakdown,
   type TokenTotals,
 } from "../../../shared/contracts/automatic-usage.js";
+import { DebugHeader, WeeklyPlanner, type DebugPage, type DebugNavigation } from "./WeeklyPlanner.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { SimulationStep, VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
@@ -161,8 +162,8 @@ function TokenGroup({ label, group }: { label: string; group: TokenBreakdown }) 
 }
 function TokenReport({ report }: { report: AutomaticReport }) {
   return (
-    <details>
-      <summary>Token usage</summary>
+    <div>
+      <h3>Token usage</h3>
       <p>
         Each automatic prompt allows up to {count(AUTOMATIC_INPUT_LIMIT)} estimated input tokens. Provider counts may
         differ.
@@ -175,7 +176,7 @@ function TokenReport({ report }: { report: AutomaticReport }) {
         Reduced prompts omit optional context. Blocked prompts use no requests. Totals include estimated inputs when the
         provider omits counts and exclude missing outputs.
       </p>
-    </details>
+    </div>
   );
 }
 const units = { minutes: 60_000, hours: 3_600_000, days: 86_400_000, weeks: 604_800_000 };
@@ -184,10 +185,15 @@ const units = { minutes: 60_000, hours: 3_600_000, days: 86_400_000, weeks: 604_
 export function VillageTimeControl({
   snapshot,
   onAdvanced,
+  navigation,
+  tools,
 }: {
+  navigation: DebugNavigation;
+  tools: import("react").ReactNode;
   snapshot: VillageSnapshot | null;
   onAdvanced: (snapshot: VillageSnapshot) => void;
 }) {
+  const [page, show] = useState<DebugPage>("Simulation");
   const [readClock, setClock] = useState<VillageClockView | null>(null);
   const clock =
     snapshot?.clock?.worldId &&
@@ -291,10 +297,47 @@ export function VillageTimeControl({
       setBusy(null);
     }
   }
+  useEffect(() => {
+    if (!storageKey || page === "Tools") return;
+    showHistory(null);
+    const controller = new AbortController();
+    void request<SimulationReport>("/debug/return-catchup?simulation=1", { signal: controller.signal })
+      .then((report) => {
+        if (!controller.signal.aborted && Array.isArray(report.events)) showHistory(report);
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(messageFrom(cause, "Activity history unavailable."));
+      });
+    return () => controller.abort();
+  }, [storageKey, page]);
   async function historyReport() {
     const report = await request<SimulationReport>("/debug/return-catchup?simulation=1");
     showHistory(report);
     return report;
+  }
+  async function refreshRun() {
+    const action = pending.current;
+    if (!action?.simulation || !needsNewAction) {
+      await historyReport();
+      return;
+    }
+    const current = await request<VillageClockView>("/clock?actionId=" + encodeURIComponent(action.actionId));
+    if (current.worldId !== action.worldId) throw new Error("The Village changed. Reopen Debug.");
+    const report = await historyReport();
+    if (
+      current.advanceReceipt?.actionId === action.actionId &&
+      current.lastAdvanceActionId === action.actionId &&
+      report.simulation?.actionId !== action.actionId
+    )
+      throw new Error("The run changed. Refresh Activity history again.");
+    setClock(current);
+    pending.current = null;
+    setNeedsNewAction(false);
+    setResult(
+      current.advanceReceipt?.actionId === action.actionId
+        ? "Villages saved the step. Check the run below."
+        : "Villages refreshed the clock. Check the run below.",
+    );
   }
   async function simulate() {
     if (!clock?.worldId || busy || !valid || !proposal) return;
@@ -453,304 +496,328 @@ export function VillageTimeControl({
     }
   }
   return (
-    <section className={`${ELEMENT_TAG}-panel`} aria-label="Development time">
-      <h3>Simulation</h3>
-      <p>
-        Keep this panel open for 30-minute steps. Absence jumps seven days and reviews the return once. Each run has its
-        own Pace and paid request limit.{" "}
-        {snapshot?.settings.backgroundPace === "off"
-          ? "Normal Village Life stays Off."
-          : "Normal Village Life settings stay unchanged."}
-      </p>
-      <label className={ELEMENT_TAG + "-label"} htmlFor={ELEMENT_TAG + "-simulation-pace"}>
-        Simulation Pace
-      </label>
-      <select
-        id={ELEMENT_TAG + "-simulation-pace"}
-        autoComplete="off"
-        value={pace}
-        disabled={!!busy || !!review || !!proposal?.resume}
-        onChange={(event) => {
-          const selected = event.currentTarget.value;
-          if (!isVillageBackgroundPace(selected)) return;
-          setPace(selected);
-          if (proposal) chooseRun(proposal.hours, proposal.absence, selected);
+    <div className={ELEMENT_TAG + "-weekly-debug"} role="main">
+      <DebugHeader
+        back={navigation.back}
+        page={page}
+        busy={!!busy || !!review}
+        open={(next) => {
+          show(next);
         }}
-      >
-        {VILLAGE_BACKGROUND_PACES.map((key) => (
-          <option key={key} value={key}>
-            {VILLAGE_ACTIVITY_POLICY[key].label}
-          </option>
-        ))}
-      </select>
-      <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
-        <button
-          className={ELEMENT_TAG + "-button"}
-          type="button"
-          disabled={!!busy || !clock?.worldId || !snapshot?.isFounded}
-          onClick={() => void checkpoint(false)}
-        >
-          Save starting point
-        </button>
-        {startId && (
-          <button
-            className={ELEMENT_TAG + "-button"}
-            type="button"
-            disabled={!!busy || !!review}
-            onClick={() => void checkpoint(true)}
-          >
-            Restore starting point
-          </button>
-        )}
-        {[1, 24, 168].map((hours) => (
-          <button
-            className={ELEMENT_TAG + "-button"}
-            type="button"
-            disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
-            key={hours}
-            onClick={() => chooseRun(hours)}
-          >
-            {hours === 1 ? "Simulate 1 hour" : hours === 24 ? "Simulate 1 day" : "Simulate 7 days"}
-          </button>
-        ))}
-        <button
-          className={ELEMENT_TAG + "-button"}
-          type="button"
-          disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
-          onClick={() => chooseRun(168, true)}
-        >
-          Simulate absence (7 days)
-        </button>
-        {busy === "simulate" && (
-          <button
-            className={ELEMENT_TAG + "-button"}
-            type="button"
-            onClick={() => {
-              pause.current = true;
-            }}
-          >
-            Pause simulation
-          </button>
-        )}
-        <button
-          className={ELEMENT_TAG + "-button"}
-          type="button"
-          disabled={!!busy}
-          onClick={() => {
-            setResult("");
-            setError("");
-            propose(null);
-            void historyReport().catch((cause) => setError(messageFrom(cause, "Activity history unavailable.")));
-          }}
-        >
-          Activity history
-        </button>
-      </div>
-      {result ? <p role="status">{result}</p> : null}
-      {error ? <ErrorNotice action="settings" message={error} /> : null}
-      {history && <RunReport report={history} />}
-      {resumable && !proposal && (
-        <button
-          type="button"
-          className={ELEMENT_TAG + "-button"}
-          disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
-          onClick={() => {
-            setPace(last.pace!);
-            propose({ hours: last.steps / 2, absence: false, limit: String(last.limit), resume: last });
-            setError("");
-            setResult("");
-          }}
-        >
-          Continue simulation
-        </button>
-      )}
-      {proposal && (
-        <div className={ELEMENT_TAG + "-field"}>
-          <strong>
-            {proposal.absence
-              ? "Seven days away"
-              : proposal.hours === 168
-                ? "Seven days"
-                : proposal.hours === 24
-                  ? "One day"
-                  : "One hour"}
-            {" — "}
-            {VILLAGE_ACTIVITY_POLICY[pace].label}
-          </strong>
-          {proposal.absence && <p>Once you start, the whole catch-up can finish even if you close this panel.</p>}
-          {proposal.resume ? (
-            <p>
-              Continue at step {proposal.resume.step + 1} with the original Pace and allowance. Weekly Agendas use their
-              own settings.
-            </p>
-          ) : paid ? (
-            <>
-              <label>
-                Requests for this run{" "}
-                <input
-                  type="number"
-                  autoComplete="off"
-                  min={0}
-                  max={MAX_SIMULATION_REQUESTS}
-                  style={{ width: "6em" }}
-                  value={proposal.limit}
-                  onChange={(event) => propose({ ...proposal, limit: event.currentTarget.value })}
-                />
-              </label>
-              <p>
-                Allow up to {villageLifeReviews(pace, snapshot?.villagers.length ?? 0)} reviews per Village day. Paid
-                resident and world requests include retries. Set 0 for routines only. Weekly Agendas use their own
-                settings.
-              </p>
-              {!valid && <p>Enter a whole number from 0 to {MAX_SIMULATION_REQUESTS}.</p>}
-            </>
-          ) : (
-            <p>Routines only. Weekly Agendas use their own settings.</p>
-          )}
-          <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className={ELEMENT_TAG + "-button"}
-              disabled={!valid || !!busy || !!review || !clock?.worldId || needsNewAction}
-              onClick={() => void simulate()}
-            >
-              {proposal.resume
-                ? limit
-                  ? "Continue with up to " +
-                    (limit - proposal.resume.used) +
-                    (limit - proposal.resume.used === 1 ? " more request" : " more requests")
-                  : "Continue routine only"
-                : valid && limit
-                  ? "Start with up to " + limit + (limit === 1 ? " request" : " requests")
-                  : "Start routine only"}
-            </button>
-            <button className={ELEMENT_TAG + "-button"} type="button" onClick={() => propose(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-      {review && (
-        <>
-          <p>
-            Replace current Village progress with the saved starting point? The clock, request history and spending
-            limits stay current. Villages saves a backup first.
-          </p>
-          <button type="button" disabled={!!busy} onClick={() => void checkpoint(true)}>
-            Confirm restore
-          </button>
-          <button type="button" disabled={!!busy} onClick={() => setReview(null)}>
-            Cancel
-          </button>
-        </>
-      )}
-      {history?.tokens && <TokenReport report={history.tokens} />}
-      {history?.tokens === null && <p>Token usage unavailable. Check Activity history again.</p>}
-      {history && (
-        <details>
-          <summary>Private simulation history</summary>
-          <p>Normal Village Life used {history.requests} requests in 24 real hours.</p>
-          <p>
-            Recent decisions and meetings across runs. Last run marks resident decisions from the latest simulation.
-          </p>
-          {history.meetings.map((row, index) => (
-            <p key={index}>
-              {row.date} {Math.floor(row.minute / 60)}:{String(row.minute % 60).padStart(2, "0")} {row.people} —{" "}
-              {row.status}
-            </p>
-          ))}
-          {history.events.map((row, index) => (
-            <p key={index}>
-              {row.lastRun && <strong>Last run — </strong>}
-              {new Date(row.at).toLocaleString(undefined, { timeZone: clock?.timeZone })}{" "}
-              {row.historical ? "Catch-up" : row.kind} — {row.people}. {row.result}. {row.updates} continuity updates.
-            </p>
-          ))}
-          {!history.events.length && !history.meetings.length && <p>No recorded decisions or meetings yet.</p>}
-        </details>
-      )}
-      <h3>Advance Village time</h3>
-      <p>
-        {clock?.instant
-          ? new Date(clock.instant).toLocaleString(undefined, {
-              timeZone: clock.timeZone,
-              dateStyle: "medium",
-              timeStyle: "short",
-            })
-          : "Reading Village time…"}
-      </p>
-      {clock ? (
-        <p>
-          {clock.timeZone}
-          {clock.advanceMs
-            ? ` (advanced by ${(clock.advanceMs / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} days)`
-            : " (real time)"}
-        </p>
-      ) : null}
-      <div className={`${ELEMENT_TAG}-row`} style={{ flexWrap: "wrap" }}>
-        <label>
-          Amount{" "}
-          <input
-            autoComplete="off"
-            aria-label="Time amount"
-            type="number"
-            min="0"
-            step="any"
-            value={amount}
-            disabled={!!busy}
-            onChange={(event) => setAmount(event.currentTarget.value)}
-            style={{ width: "6em" }}
+      />
+      <section aria-label="Development time" className="wp-body" data-page={page}>
+        {page === "History" ? (
+          <WeeklyPlanner
+            navigation={navigation}
+            start={() => show("Simulation")}
+            ready={!!history && !history.busy && !history.blocked}
+            blocked={!!history?.blocked}
           />
-        </label>
-        <select
-          autoComplete="off"
-          aria-label="Time unit"
-          value={unit}
-          disabled={!!busy}
-          onChange={(event) => setUnit(event.currentTarget.value as keyof typeof units)}
-        >
-          {Object.keys(units).map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className={`${ELEMENT_TAG}-button`}
-          disabled={!!busy || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
-          onClick={() => void advance()}
-        >
-          {busy === "advance" ? "Advancing…" : "Advance time"}
-        </button>
-        {needsNewAction ? (
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-button`}
-            onClick={() => {
-              pending.current = null;
-              setNeedsNewAction(false);
-              setError("");
-            }}
-          >
-            New advance
-          </button>
-        ) : null}
-      </div>
-      {clock?.advanceMs ? (
-        <div className={`${ELEMENT_TAG}-row`}>
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-button`}
-            disabled={!!busy || !clock.worldId || !snapshot?.isFounded}
-            onClick={() => void returnToRealTime()}
-          >
-            {busy === "realtime" ? "Returning…" : "Return to real time"}
-          </button>
-          <span className={`${ELEMENT_TAG}-hint`}>Appointments keep their booked date and time.</span>
-        </div>
-      ) : null}
-      <p className={`${ELEMENT_TAG}-hint`}>Normal background work may use models. Days are 24 hours.</p>
-    </section>
+        ) : (
+          <div className="wp-controls">
+            {page === "Simulation" && (
+              <>
+                <h3>Simulation</h3>
+                <p>
+                  Keep this panel open for 30-minute steps. Absence jumps seven days and reviews the return once. Each
+                  run has its own Pace and paid request limit.{" "}
+                  {snapshot?.settings.backgroundPace === "off"
+                    ? "Normal Village Life stays Off."
+                    : "Normal Village Life settings stay unchanged."}
+                </p>
+                <label className={ELEMENT_TAG + "-label"} htmlFor={ELEMENT_TAG + "-simulation-pace"}>
+                  Simulation Pace
+                </label>
+                <select
+                  id={ELEMENT_TAG + "-simulation-pace"}
+                  autoComplete="off"
+                  value={pace}
+                  disabled={!!busy || !!review || !!proposal?.resume}
+                  onChange={(event) => {
+                    const selected = event.currentTarget.value;
+                    if (!isVillageBackgroundPace(selected)) return;
+                    setPace(selected);
+                    if (proposal) chooseRun(proposal.hours, proposal.absence, selected);
+                  }}
+                >
+                  {VILLAGE_BACKGROUND_PACES.map((key) => (
+                    <option key={key} value={key}>
+                      {VILLAGE_ACTIVITY_POLICY[key].label}
+                    </option>
+                  ))}
+                </select>
+                <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
+                  <button
+                    className={ELEMENT_TAG + "-button"}
+                    type="button"
+                    disabled={!!busy || !clock?.worldId || !snapshot?.isFounded}
+                    onClick={() => void checkpoint(false)}
+                  >
+                    Save starting point
+                  </button>
+                  {startId && (
+                    <button
+                      className={ELEMENT_TAG + "-button"}
+                      type="button"
+                      disabled={!!busy || !!review}
+                      onClick={() => void checkpoint(true)}
+                    >
+                      Restore starting point
+                    </button>
+                  )}
+                  {[1, 24, 168].map((hours) => (
+                    <button
+                      className={ELEMENT_TAG + "-button"}
+                      type="button"
+                      disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
+                      key={hours}
+                      onClick={() => chooseRun(hours)}
+                    >
+                      {hours === 1 ? "Simulate 1 hour" : hours === 24 ? "Simulate 1 day" : "Simulate 7 days"}
+                    </button>
+                  ))}
+                  <button
+                    className={ELEMENT_TAG + "-button"}
+                    type="button"
+                    disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
+                    onClick={() => chooseRun(168, true)}
+                  >
+                    Simulate absence (7 days)
+                  </button>
+                  {busy === "simulate" && (
+                    <button
+                      className={ELEMENT_TAG + "-button"}
+                      type="button"
+                      onClick={() => {
+                        pause.current = true;
+                      }}
+                    >
+                      Pause simulation
+                    </button>
+                  )}
+                  <button
+                    className={ELEMENT_TAG + "-button"}
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setResult("");
+                      setError("");
+                      propose(null);
+                      void refreshRun().catch((cause) => setError(messageFrom(cause, "Activity history unavailable.")));
+                    }}
+                  >
+                    Activity history
+                  </button>
+                </div>
+                {result ? <p role="status">{result}</p> : null}
+                {error ? <ErrorNotice action="settings" message={error} /> : null}
+                {needsNewAction && (
+                  <p>
+                    {pending.current?.simulation
+                      ? "Refresh Activity history to check the last step."
+                      : "Open Tools to check your last time advance."}
+                  </p>
+                )}
+                {history && <RunReport report={history} />}
+                {resumable && !proposal && (
+                  <button
+                    type="button"
+                    className={ELEMENT_TAG + "-button"}
+                    disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
+                    onClick={() => {
+                      setPace(last.pace!);
+                      propose({ hours: last.steps / 2, absence: false, limit: String(last.limit), resume: last });
+                      setError("");
+                      setResult("");
+                    }}
+                  >
+                    Continue simulation
+                  </button>
+                )}
+                {proposal && (
+                  <div className={ELEMENT_TAG + "-field"}>
+                    <strong>
+                      {proposal.absence
+                        ? "Seven days away"
+                        : proposal.hours === 168
+                          ? "Seven days"
+                          : proposal.hours === 24
+                            ? "One day"
+                            : "One hour"}
+                      {" — "}
+                      {VILLAGE_ACTIVITY_POLICY[pace].label}
+                    </strong>
+                    {proposal.absence && (
+                      <p>Once you start, the whole catch-up can finish even if you close this panel.</p>
+                    )}
+                    {proposal.resume ? (
+                      <p>
+                        Continue at step {proposal.resume.step + 1} with the original Pace and allowance. Weekly Agendas
+                        use their own settings.
+                      </p>
+                    ) : paid ? (
+                      <>
+                        <label>
+                          Requests for this run{" "}
+                          <input
+                            type="number"
+                            autoComplete="off"
+                            min={0}
+                            max={MAX_SIMULATION_REQUESTS}
+                            style={{ width: "6em" }}
+                            value={proposal.limit}
+                            onChange={(event) => propose({ ...proposal, limit: event.currentTarget.value })}
+                          />
+                        </label>
+                        <p>
+                          Allow up to {villageLifeReviews(pace, snapshot?.villagers.length ?? 0)} reviews per Village
+                          day. Paid resident and world requests include retries. Set 0 for routines only. Weekly Agendas
+                          use their own settings.
+                        </p>
+                        {!valid && <p>Enter a whole number from 0 to {MAX_SIMULATION_REQUESTS}.</p>}
+                      </>
+                    ) : (
+                      <p>Routines only. Weekly Agendas use their own settings.</p>
+                    )}
+                    <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className={ELEMENT_TAG + "-button"}
+                        disabled={!valid || !!busy || !!review || !clock?.worldId || needsNewAction}
+                        onClick={() => void simulate()}
+                      >
+                        {proposal.resume
+                          ? limit
+                            ? "Continue with up to " +
+                              (limit - proposal.resume.used) +
+                              (limit - proposal.resume.used === 1 ? " more request" : " more requests")
+                            : "Continue routine only"
+                          : valid && limit
+                            ? "Start with up to " + limit + (limit === 1 ? " request" : " requests")
+                            : "Start routine only"}
+                      </button>
+                      <button className={ELEMENT_TAG + "-button"} type="button" onClick={() => propose(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {review && (
+                  <>
+                    <p>
+                      Replace current Village progress with the saved starting point? The clock, request history and
+                      spending limits stay current. Villages saves a backup first.
+                    </p>
+                    <button type="button" disabled={!!busy} onClick={() => void checkpoint(true)}>
+                      Confirm restore
+                    </button>
+                    <button type="button" disabled={!!busy} onClick={() => setReview(null)}>
+                      Cancel
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+            {page === "Token usage" && (
+              <>
+                {history?.tokens && <TokenReport report={history.tokens} />}
+                {history && <p>Normal Village Life used {history.requests} requests in 24 real hours.</p>}
+                {history?.tokens === null && <p>Token usage unavailable. Check Activity history again.</p>}
+                {!history && !error && <p>Reading token usage…</p>}
+              </>
+            )}
+            {page !== "Simulation" && error && <ErrorNotice action="settings" message={error} />}
+            {page === "Tools" && (
+              <>
+                <h3>Advance Village time</h3>
+                {result ? <p role="status">{result}</p> : null}
+                <p>
+                  {clock?.instant
+                    ? new Date(clock.instant).toLocaleString(undefined, {
+                        timeZone: clock.timeZone,
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })
+                    : "Reading Village time…"}
+                </p>
+                {clock ? (
+                  <p>
+                    {clock.timeZone}
+                    {clock.advanceMs
+                      ? ` (advanced by ${(clock.advanceMs / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} days)`
+                      : " (real time)"}
+                  </p>
+                ) : null}
+                <div className={`${ELEMENT_TAG}-row`} style={{ flexWrap: "wrap" }}>
+                  <label>
+                    Amount{" "}
+                    <input
+                      autoComplete="off"
+                      aria-label="Time amount"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={amount}
+                      disabled={!!busy}
+                      onChange={(event) => setAmount(event.currentTarget.value)}
+                      style={{ width: "6em" }}
+                    />
+                  </label>
+                  <select
+                    autoComplete="off"
+                    aria-label="Time unit"
+                    value={unit}
+                    disabled={!!busy}
+                    onChange={(event) => setUnit(event.currentTarget.value as keyof typeof units)}
+                  >
+                    {Object.keys(units).map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className={`${ELEMENT_TAG}-button`}
+                    disabled={!!busy || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
+                    onClick={() => void advance()}
+                  >
+                    {busy === "advance" ? "Advancing…" : "Advance time"}
+                  </button>
+                  {needsNewAction ? (
+                    <button
+                      type="button"
+                      className={`${ELEMENT_TAG}-button`}
+                      onClick={() => {
+                        pending.current = null;
+                        setNeedsNewAction(false);
+                        setError("");
+                      }}
+                    >
+                      New advance
+                    </button>
+                  ) : null}
+                </div>
+                {clock?.advanceMs ? (
+                  <div className={`${ELEMENT_TAG}-row`}>
+                    <button
+                      type="button"
+                      className={`${ELEMENT_TAG}-button`}
+                      disabled={!!busy || !clock.worldId || !snapshot?.isFounded}
+                      onClick={() => void returnToRealTime()}
+                    >
+                      {busy === "realtime" ? "Returning…" : "Return to real time"}
+                    </button>
+                    <span className={`${ELEMENT_TAG}-hint`}>Appointments keep their booked date and time.</span>
+                  </div>
+                ) : null}
+                <p className={`${ELEMENT_TAG}-hint`}>Normal background work may use models. Days are 24 hours.</p>
+                {tools}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

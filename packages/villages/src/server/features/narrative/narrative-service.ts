@@ -304,7 +304,8 @@ export function createNarrative(ports: Ports) {
           capture.world.narrative.receipts.push(structuredClone(receipt));
           capture.world.narrative.revision++;
         }
-        capture.world.eventAttempts = structuredClone(state.eventAttempts);
+        capture.world.eventAttempts =
+          state.eventAttempts && structuredClone({ ...state.eventAttempts, decisions: undefined });
         advanceReturnEvidence(capture, state, verified);
       }
     },

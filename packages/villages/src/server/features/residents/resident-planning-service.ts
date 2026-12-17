@@ -3,6 +3,7 @@ import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { measureAutomaticInput } from "../../domain/rules/automatic-input.js";
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
+import { plannerSource } from "../../domain/rules/weekly-planner.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
@@ -12,7 +13,13 @@ import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { continuityHolderKey, continuityVersionUnit } from "../../domain/rules/continuity.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import { dueRelationshipAnswers, perceptionPrompt } from "../../domain/rules/continuity-library.js";
-import { activityDate, eventAttemptAvailable, planningView, stepPace } from "../../domain/rules/event-attempts.js";
+import {
+  activityDate,
+  emptyEventAttempts,
+  eventAttemptAvailable,
+  planningView,
+  stepPace,
+} from "../../domain/rules/event-attempts.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
@@ -997,7 +1004,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         record.status = "settled";
         advanceReturnEvidence(tracking.capture, next, matchingReturnEvidence(tracking.capture, state));
       }
-      if ((next.villageLife || job?.simulation) && next.eventAttempts) {
+      if (next.villageLife || job?.simulation) {
+        next.eventAttempts ??= emptyEventAttempts();
         const history = next.eventAttempts.decisions ?? [];
         const decision = invite
           ? invite.answer === "decline"
@@ -1016,6 +1024,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   : input.context.perception
                     ? "Considered a relationship"
                     : "No change";
+        const people = proposal.reflection
+          ? [proposal.reflection.actorId]
+          : proposal.mail
+            ? [proposal.mail.senderId]
+            : invite
+              ? [invite.by, invite.to]
+              : opportunity.actorIds;
         next.eventAttempts.decisions = [
           ...history,
           {
@@ -1026,12 +1041,20 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               : opportunity.id.endsWith("encounter")
                 ? "Planned meeting"
                 : opportunity.kind,
-            people: opportunity.actorIds,
+            people,
+            source: plannerSource(
+              state,
+              next,
+              opportunity.id,
+              people,
+              proposal.housingRequests.map((row) => row.venueId),
+              selectedId,
+            ),
             result: decision,
             updates: Math.max(0, next.continuity.revision - state.continuity.revision),
             historical: !!input.catchup,
           },
-        ].slice(-128);
+        ].slice(-256);
       }
       Object.assign(state, next);
     },

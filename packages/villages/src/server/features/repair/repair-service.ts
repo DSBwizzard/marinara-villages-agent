@@ -1721,7 +1721,6 @@ export function createRepairService(ports: RepairPorts) {
       const data = root.data as Record<string, unknown>;
       for (const key of [
         "clock",
-        "eventAttempts",
         "returnCatchup",
         "planningUsage",
         "lastPlanningDate",
@@ -1752,7 +1751,13 @@ export function createRepairService(ports: RepairPorts) {
       const restored = coerceVillageState({ ...data, ...payload });
       if (restored.residentPlans.selectedDate < state.residentPlans.selectedDate)
         restored.residentPlans.selectedDate = state.residentPlans.selectedDate;
+      // Spending and retry identities survive a restore. Decisions describe only the restored world.
+      const savedDecisions = restored.eventAttempts?.decisions;
       advanceRestoredRevisions(restored, state);
+      if (restored.eventAttempts) {
+        if (savedDecisions) restored.eventAttempts.decisions = savedDecisions;
+        else delete restored.eventAttempts.decisions;
+      }
       if (restored.narrative) restored.narrative.claims = [];
       for (const venue of restored.venues) {
         const live = state.venues.find((v) => v.id === venue.id);

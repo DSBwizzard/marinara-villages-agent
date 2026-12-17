@@ -39,6 +39,7 @@ import {
   returnDepartureRecovery,
   settlingReturnScene,
 } from "./return-catchup.js";
+import { weeklyPlanner } from "../../domain/rules/weekly-planner.js";
 import { readVillageSnapshot } from "../world/village-store.js";
 import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
 
@@ -292,6 +293,14 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return fail(reply, error, "checking Village catch-up");
     }
   });
+  app.get<{ Querystring: { date?: string } }>("/debug/weekly-planner", async (request, reply) => {
+    try {
+      const state = await readVillageSnapshot({ memories: true });
+      return weeklyPlanner(state, request.query?.date);
+    } catch (error) {
+      return fail(reply, error, "reading private simulation history");
+    }
+  });
   app.get<{ Querystring: { simulation?: string } }>("/debug/return-catchup", async (_request, reply) => {
     try {
       const summaries = _request.query?.simulation === "1" ? await backgroundWorkSummaries(true) : null;
@@ -334,9 +343,13 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
           tokens: await readAutomaticReport(state).catch(() => null),
           requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
           events: (state.eventAttempts?.decisions ?? [])
-            .map(({ simulationId, ...row }) => ({
-              ...row,
-              people: names(row.people),
+            .map(({ simulationId, at, kind, people, result, updates, historical }) => ({
+              at,
+              kind,
+              result,
+              updates,
+              historical,
+              people: names(people),
               lastRun: !!simulationId && simulationId === state.eventAttempts?.simulation?.id,
             }))
             .reverse(),

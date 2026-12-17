@@ -640,6 +640,9 @@ await runCase("repair/checkpoints", async () => {
       s.zonePictureEpoch = 11;
       retainAuthoredNote(s, "later", "The player returned with a notebook.", ["player"], memoryTime(10));
       s.eventAttempts = {
+        decisions: [
+          { at: memoryTime(10), people: [], kind: "routine", result: "Later decision", updates: 0, historical: false },
+        ],
         highWaterDate: "2026-10-26",
         lastAttemptAt: memoryTime(10),
         attempts: [{ id: "spent", at: memoryTime(10), date: "2026-10-26" }],
@@ -669,7 +672,8 @@ await runCase("repair/checkpoints", async () => {
     },
     { memories: true },
   );
-  const spent = (await f.read()).eventAttempts;
+  const spent = structuredClone((await f.read()).eventAttempts);
+  delete spent!.decisions;
   await assert.rejects(() => f.api.restore(cp.id, "restore-during-catchup"), /catch-up/u);
   await f.repo.mutateAuthority((state) => {
     state.returnCatchup!.batch!.status = "completed";

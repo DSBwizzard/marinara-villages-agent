@@ -62,7 +62,8 @@ export function captureReturnContext(state: VillageState, at: Date): ReturnCatch
       worldRules: state.worldRules,
       narrative: state.narrative,
       narrativeConsequence: state.narrativeConsequence,
-      eventAttempts: state.eventAttempts,
+      // Planner history never contributes to historical scheduling or generation.
+      eventAttempts: state.eventAttempts && { ...state.eventAttempts, decisions: undefined },
       playerBackground: state.playerBackground,
       playerPersonaId: state.playerPersonaId,
       playerPersonaName: state.playerPersonaName,

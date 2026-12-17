@@ -26,6 +26,7 @@ import type { useFoundingStartOver } from "../features/founding/setup-controller
 
 /** Menu assembly inputs; feature pages own their narrower contracts. */
 export type MenuScreenController = {
+  readonly portraits: import("../shared/types.js").PortraitMap;
   readonly placeProblem: { id: string; text: string } | null;
   readonly openPerson: ReturnType<typeof import("./navigation-controller.js").useNavigationOpenPerson>;
   readonly drawPlaceImage: import("../shared/ZoneImageControls.js").ZoneArtworkCommands["drawPlaceImage"];

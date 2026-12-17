@@ -155,7 +155,7 @@ export function createWorldCoordination({
           if (batch && !["completed", "cancelled"].includes(batch.status))
             throw conflict("Finish Village catch-up before advancing time.");
           if (request.simulation !== undefined) {
-            advanceSimulation(state, request, Date.now());
+            advanceSimulation(state, request, Date.now(), until);
             if (request.simulation.steps !== 1) simulationStep = request.actionId;
           }
           state.returnCatchup ??= {};

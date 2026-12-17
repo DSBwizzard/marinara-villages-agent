@@ -359,7 +359,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       <DeskLeaveGuard value={guardRegistration}>
         <DeskWorkspace
           active={active}
-          daylight={daylight}
+          daylight={daylight || (active === "settings" && controller.menuPage === "progress")}
           venue={active === "places" && controller.screen === "venue"}
           phase={phase}
           disabled={navigationDisabled}
