@@ -213,6 +213,41 @@ async function fixture() {
     f.release();
   }
 }
+for (const reset of [true, false]) {
+  const f = await fixture();
+  try {
+    const first = await f.clock.observe();
+    const advance = {
+      worldId: first.worldId!,
+      revision: first.revision,
+      actionId: "resume-1",
+      milliseconds: 1800000,
+      simulation: { pace: "balanced" as const, id: "resume-1", step: 1, steps: 336, limit: 64 },
+    };
+    await f.world.reconcileVillage({ advanceTime: advance });
+    const after = await f.clock.observe();
+    if (reset) await f.world.reconcileVillage({ realTime: { worldId: first.worldId!, revision: after.revision } });
+    else
+      await f.world.reconcileVillage({
+        advanceTime: { worldId: first.worldId!, revision: after.revision, actionId: "manual", milliseconds: 60_000 },
+      });
+    const changed = await f.clock.observe();
+    await assert.rejects(
+      f.world.reconcileVillage({
+        advanceTime: {
+          ...advance,
+          actionId: "resume-2",
+          revision: changed.revision,
+          simulation: { ...advance.simulation, step: 2 },
+        },
+      }),
+      /Time changed after this simulation/,
+    );
+    assert.equal(f.state.eventAttempts?.simulation?.step, 1);
+  } finally {
+    f.release();
+  }
+}
 for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
   const results: unknown[] = [];
   for (const advanced of [false, true]) {

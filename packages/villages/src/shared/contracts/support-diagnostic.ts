@@ -50,6 +50,7 @@ export const supportProblems = {
   },
   MAIL_PROCESSING_FAILED: { stage: "Process letter" },
   WORK_INTERRUPTED: { stage: "Recover saved work" },
+  WORK_APPLICATION_FAILED: { stage: "Apply saved work", reason: "Villages could not apply the saved result." },
   WORK_FAILED: { stage: "Run saved work" },
   WORK_PROVIDER_OUTCOME_UNKNOWN: {
     stage: "Recover provider response",

@@ -1401,6 +1401,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           handlers.get(job!.kind)!.apply(state, job!.input, job!.result, {
             retrying: job!.retrying,
             simulation: !!job!.simulationStep || !!simulationAbsence(state, catchupBatchId(job!)),
+            simulationId: job!.simulationStep
+              ? state.eventAttempts?.simulation?.actionId === job!.simulationStep
+                ? state.eventAttempts.simulation.id
+                : undefined
+              : simulationAbsence(state, catchupBatchId(job!))?.id,
           }) || undefined;
         if (!partialFailure) state.backgroundReceipts[id] = job!.id;
       });

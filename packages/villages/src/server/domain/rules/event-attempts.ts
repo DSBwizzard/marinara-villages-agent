@@ -19,7 +19,15 @@ export type EventAttemptLedger = {
     used: number;
     advancedAt: number;
   };
-  decisions?: { at: string; kind: string; people: string[]; result: string; updates: number; historical: boolean }[];
+  decisions?: {
+    simulationId?: string;
+    at: string;
+    kind: string;
+    people: string[];
+    result: string;
+    updates: number;
+    historical: boolean;
+  }[];
   requests?: { wallTime: number; id: string; batchId?: string }[];
   lastAttemptAt: string;
   attempts: { id: string; date: string; at: string; batchId?: string; origin?: "resident" | "world" | "scene" }[];

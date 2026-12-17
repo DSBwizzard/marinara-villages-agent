@@ -143,7 +143,7 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
     return 0;
 }
 
-/** A finished encounter may be applied again from its purchased reply, without calling the provider. */
+/** A finished encounter or reflection may be applied again from its purchased reply, without calling the provider. */
 export function savedCatchupApplication(job: Job | null) {
   if (
     !job ||
@@ -161,7 +161,7 @@ export function savedCatchupApplication(job: Job | null) {
     job.steps.length !== 1 ||
     !record(job.result) ||
     !record(job.result.proposal) ||
-    !record(job.result.proposal.encounter)
+    (!record(job.result.proposal.encounter) && !record(job.result.proposal.reflection))
   )
     return;
   const step = job.steps[0];

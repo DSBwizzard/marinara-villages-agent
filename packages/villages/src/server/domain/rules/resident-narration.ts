@@ -913,7 +913,9 @@ function prepareResidentNarration(
             typeof ref === "string" || "segment" in ref,
             "resident narration cannot invent player input evidence",
           );
-          let segmentRef = typeof ref === "string" ? { segment: ref } : ref;
+          // Older resident prompts gave this literal source for the one private reflection.
+          const label = reflector && ref === "segment:reflection" ? "reflection" : ref;
+          let segmentRef = typeof label === "string" ? { segment: label } : label;
           if (reflector) {
             memoryRequire(
               !segmentRef.act &&

@@ -18,6 +18,7 @@ await withBrowser(browser, async () => {
     };
     const actions = [];
     let simulation;
+    let held = false;
     const receipts = new Map();
     let failure = "stale";
     await page.route("http://villages.test/", (route) =>
@@ -60,10 +61,25 @@ await withBrowser(browser, async () => {
         const daily = { totals: empty, activities: [] };
         value = {
           busy: false,
-          blocked: false,
+          blocked: held && simulation?.steps === 336,
+          problem: held
+            ? { kind: "resident-planning", saved: true, attempts: 1, diagnostic: { code: "WORK_APPLICATION_FAILED" } }
+            : undefined,
           requests: 12,
           simulation,
-          events: [],
+          events:
+            simulation?.steps === 336 && !held
+              ? [
+                  {
+                    at: clock.instant,
+                    lastRun: true,
+                    people: "Mara",
+                    kind: "Free time",
+                    result: "Considered a private intention",
+                    updates: 1,
+                  },
+                ]
+              : [],
           meetings: [],
           tokens: {
             simulation: { totals: row, activities: [{ activity: "initiative", ...row }] },
@@ -88,6 +104,8 @@ await withBrowser(browser, async () => {
             assert.equal(action.actionId, action.simulation.id);
             simulation = { ...action.simulation, used: 0 };
           } else assert.equal(action.simulation.id, simulation.id);
+          simulation.step = action.simulation.step;
+          simulation.actionId = action.actionId;
           simulation.used++;
         }
         actions.push(action);
@@ -217,6 +235,46 @@ await withBrowser(browser, async () => {
       "The breakdown fits the panel.",
     );
     await page.screenshot({ path: ".build-tmp/token-usage-" + width + ".png" });
+    const history = panel.getByRole("button", { name: "Activity history" });
+    await expect(panel).toContainText("Simulation complete");
+    held = true;
+    await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
+    await panel.getByRole("button", { name: "Start with up to 64 requests" }).click();
+    await expect(panel).toContainText("Simulation blocked");
+    await expect(panel).toContainText("1 of 336 steps");
+    await expect(panel.getByRole("alert")).toContainText("Recover work");
+    const resume = panel.getByRole("button", { name: "Continue simulation" });
+    await expect(resume).toHaveCount(0);
+    await expect(panel).not.toContainText("Week complete");
+    const prior = actions.at(-1);
+    const paid = actions.length;
+    held = false;
+    await history.click();
+    await resume.click();
+    await expect(pace).toBeDisabled();
+    await expect(panel).toContainText("Continue at step 2");
+    assert.equal(actions.length, paid);
+    await panel.getByRole("button", { name: "Continue with up to 63 more requests" }).click();
+    await expect(panel.getByRole("status")).toContainText("Request limit reached", { timeout: 30000 });
+    assert.equal(actions[paid].simulation.id, prior.simulation.id);
+    assert.equal(actions[paid].simulation.step, 2);
+    assert.equal(actions[paid].simulation.limit, 64);
+    assert.equal(actions.length, paid + 63);
+    await expect(resume).toHaveCount(0);
+    await expect(panel).not.toContainText("Week complete");
+    simulation.step = 336;
+    held = true;
+    await history.click();
+    await expect(panel).toContainText("Simulation blocked");
+    await expect(panel).not.toContainText("Week complete");
+    held = false;
+    await history.click();
+    await expect(panel).toContainText("Week complete");
+    await expect(panel).toContainText("336 of 336 steps (168 of 168 hours)");
+    await expect(panel).toContainText("1 recent resident decision in this run.");
+    await expect(panel).toContainText("Considered a private intention");
+    await panel.getByText("Week complete", { exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: ".build-tmp/week-complete-" + width + ".png" });
     const mark = actions.length;
     await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
     const allowance = panel.getByRole("spinbutton", { name: "Requests for this run" });

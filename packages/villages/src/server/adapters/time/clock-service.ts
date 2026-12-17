@@ -180,6 +180,14 @@ export function createVillageClock(
             }
             if (clock.revision !== request.revision)
               throw conflict("Time already changed. Refresh the clock before advancing again.", "CLOCK_CHANGED");
+            if (
+              request.simulation &&
+              request.simulation.step > 1 &&
+              (!clock.advanceMs ||
+                !clock.lastAdvance ||
+                clock.lastAdvance.actionId !== state.eventAttempts?.simulation?.actionId)
+            )
+              throw conflict("Time changed after this simulation. Start a new run.", "CLOCK_CHANGED");
             const wall = sources.wall();
             const offset = (clock.advanceMs ?? 0) + request.milliseconds;
             const target = wall + offset;

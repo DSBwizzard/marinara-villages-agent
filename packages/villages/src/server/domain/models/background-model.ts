@@ -28,6 +28,8 @@ export type BackgroundSummary = {
   connectionPaused: boolean;
   foundingTask?: true;
   savedHistoryDigest?: string;
+  savedWork?: true;
+  supportDiagnostic?: import("../../../shared/contracts/support-diagnostic.js").SupportDiagnostic;
   failure?: WorkFailure;
   updatedAt?: string;
   failedAt?: string;
@@ -118,7 +120,7 @@ export type Handler = {
     state: VillageState,
     input: any,
     result: any,
-    context: { retrying: boolean; simulation?: boolean },
+    context: { retrying: boolean; simulation?: boolean; simulationId?: string },
   ): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
   recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;

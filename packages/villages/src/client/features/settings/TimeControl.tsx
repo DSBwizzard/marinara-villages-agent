@@ -7,7 +7,7 @@ import {
 } from "../../../shared/contracts/automatic-usage.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
-import type { VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import type { SimulationStep, VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import {
   MAX_SIMULATION_REQUESTS,
   VILLAGE_ACTIVITY_POLICY,
@@ -20,15 +20,91 @@ import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 
+type Run = Omit<SimulationStep, "pace"> & { pace?: VillageBackgroundPace; used: number; actionId: string };
 type SimulationReport = {
   tokens?: AutomaticReport | null;
   busy: boolean;
   blocked: boolean;
   requests: number;
-  simulation?: { id: string; used: number; limit: number };
-  events: { people: string; result: string; historical: boolean; at: string; kind: string; updates: number }[];
+  simulation?: Run;
+  problem?: { kind: string; paused: boolean; saved: boolean; diagnostic?: unknown; attempts: number };
+  events: {
+    lastRun?: boolean;
+    people: string;
+    result: string;
+    historical: boolean;
+    at: string;
+    kind: string;
+    updates: number;
+  }[];
   meetings: { people: string; date: string; minute: number; status: string }[];
 };
+function RunReport({ report }: { report: SimulationReport }) {
+  const { simulation: run, problem } = report;
+  const complete = run && run.step === run.steps && !report.busy && !report.blocked;
+  const activity =
+    problem?.kind === "resident-planning"
+      ? "Resident activity"
+      : problem?.kind === "weekly-agenda"
+        ? "Weekly Agendas"
+        : "World developments";
+  const decisions = report.events.filter((row) => row.lastRun);
+  return (
+    <>
+      {run && (
+        <p>
+          <strong>
+            {complete
+              ? run.steps === 336
+                ? "Week complete"
+                : run.steps === 1
+                  ? "Absence complete"
+                  : "Simulation complete"
+              : report.blocked
+                ? "Simulation blocked"
+                : report.busy
+                  ? "Waiting for work"
+                  : "Simulation progress"}
+          </strong>
+          {" — "}
+          {run.step} of {run.steps} steps
+          {run.steps === 1 ? " (7 days away)" : " (" + run.step / 2 + " of " + run.steps / 2 + " hours)"}. {run.used} of{" "}
+          {run.limit} simulation requests.
+          {decisions.length > 0 && (
+            <>
+              {" "}
+              {decisions.length} recent resident {decisions.length === 1 ? "decision" : "decisions"} in this run.
+            </>
+          )}
+          {!complete &&
+            !report.blocked &&
+            !report.busy &&
+            run.limit > 0 &&
+            run.used >= run.limit &&
+            " Request limit reached."}
+        </p>
+      )}
+      {report.blocked && (
+        <ErrorNotice
+          action="work"
+          message={{
+            action: problem ? "work" : "catchup",
+            outcome: problem?.saved ? "held" : undefined,
+            diagnostic: problem?.diagnostic ?? { code: "WORK_FAILED" },
+            attempts: problem?.attempts,
+            message: problem
+              ? activity +
+                (problem.saved ? " has saved work to review." : " needs attention.") +
+                " Open REPAIR → Recover work → " +
+                (problem.paused ? "Paused." : "Needs attention.") +
+                " Then refresh Activity history."
+              : "Check Village catch-up before continuing. Then refresh Activity history.",
+          }}
+        />
+      )}
+    </>
+  );
+}
 const labels: Record<AutomaticActivity, string> = {
   initiative: "Personal plans and invitations",
   encounter: "Encounters",
@@ -130,7 +206,7 @@ export function VillageTimeControl({
   const [history, showHistory] = useState<SimulationReport | null>(null);
   const [startId, saveId] = useState("");
   const [review, setReview] = useState<{ id: string; token: string } | null>(null);
-  const [proposal, propose] = useState<{ hours: number; absence: boolean; limit: string } | null>(null);
+  const [proposal, propose] = useState<{ hours: number; absence: boolean; limit: string; resume?: Run } | null>(null);
   const [pace, setPace] = useState<VillageBackgroundPace>("balanced");
   const paid = pace !== "off";
   const limit = Number(proposal?.limit);
@@ -143,6 +219,16 @@ export function VillageTimeControl({
     setError("");
     setResult("");
   }
+  const last = history?.simulation;
+  const resumable =
+    last &&
+    last.step < last.steps &&
+    last.pace &&
+    !!clock?.advanceMs &&
+    last.actionId === clock.lastAdvanceActionId &&
+    (!last.limit || last.used < last.limit) &&
+    !history?.busy &&
+    !history?.blocked;
   const pause = useRef(false);
   const storageKey = clock?.worldId ? "villages-simulation:" + clock.worldId : "";
   useEffect(() => {
@@ -212,17 +298,18 @@ export function VillageTimeControl({
   }
   async function simulate() {
     if (!clock?.worldId || busy || !valid || !proposal) return;
-    const { hours, absence } = proposal;
+    const { hours, absence, resume } = proposal;
     const steps = absence ? 1 : hours * 2;
-    const id = createVillagesClientId();
+    const id = resume?.id ?? createVillagesClientId();
     propose(null);
     pause.current = false;
     setBusy(absence ? "absence" : "simulate");
+    setResult("");
     setError("");
     setReview(null);
     let current = clock;
     try {
-      for (let half = 0; half <= steps; half++) {
+      for (let half = resume?.step ?? 0; half <= steps; half++) {
         let report = await historyReport();
         const deadline = Date.now() + 180_000;
         while (report.busy && !pause.current && Date.now() < deadline) {
@@ -233,10 +320,27 @@ export function VillageTimeControl({
           setResult("Simulation paused. Current work can finish.");
           return;
         }
-        if (report.busy || report.blocked)
-          throw new Error("Simulation paused. Check Background work before continuing.");
+        if (report.blocked) {
+          setResult("");
+          return;
+        }
+        if (report.busy) {
+          setResult("Still waiting for work. Refresh Activity history before continuing.");
+          return;
+        }
         const run = report.simulation;
-        if (half && run?.id !== id) throw new Error("Another simulation started. Refresh the Village clock.");
+        if (
+          half &&
+          (run?.id !== id ||
+            run.step !== half ||
+            run.steps !== steps ||
+            run.pace !== pace ||
+            run.limit !== limit ||
+            !current.advanceMs ||
+            run.actionId !== current.lastAdvanceActionId ||
+            (half === resume?.step && run.used !== resume.used))
+        )
+          throw new Error("This simulation changed. Refresh Activity history before continuing.");
         const used = half ? run!.used : 0;
         const usage = used + " of " + limit + " simulation requests.";
         if (half === steps || (limit > 0 && used >= limit)) {
@@ -264,9 +368,7 @@ export function VillageTimeControl({
         setClock(current);
         onAdvanced(next);
         setResult(
-          (absence ? "Checking 7 days away." : "Simulated " + (half + 1) / 2 + " of " + hours + " hours.") +
-            " " +
-            usage,
+          (absence ? "Checking 7 days away." : "Checking step " + (half + 1) + " of " + steps + ".") + " " + usage,
         );
       }
     } catch (cause) {
@@ -367,7 +469,7 @@ export function VillageTimeControl({
         id={ELEMENT_TAG + "-simulation-pace"}
         autoComplete="off"
         value={pace}
-        disabled={!!busy || !!review}
+        disabled={!!busy || !!review || !!proposal?.resume}
         onChange={(event) => {
           const selected = event.currentTarget.value;
           if (!isVillageBackgroundPace(selected)) return;
@@ -434,13 +536,34 @@ export function VillageTimeControl({
           className={ELEMENT_TAG + "-button"}
           type="button"
           disabled={!!busy}
-          onClick={() =>
-            void historyReport().catch((cause) => setError(messageFrom(cause, "Activity history unavailable.")))
-          }
+          onClick={() => {
+            setResult("");
+            setError("");
+            propose(null);
+            void historyReport().catch((cause) => setError(messageFrom(cause, "Activity history unavailable.")));
+          }}
         >
           Activity history
         </button>
       </div>
+      {result ? <p role="status">{result}</p> : null}
+      {error ? <ErrorNotice action="settings" message={error} /> : null}
+      {history && <RunReport report={history} />}
+      {resumable && !proposal && (
+        <button
+          type="button"
+          className={ELEMENT_TAG + "-button"}
+          disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
+          onClick={() => {
+            setPace(last.pace!);
+            propose({ hours: last.steps / 2, absence: false, limit: String(last.limit), resume: last });
+            setError("");
+            setResult("");
+          }}
+        >
+          Continue simulation
+        </button>
+      )}
       {proposal && (
         <div className={ELEMENT_TAG + "-field"}>
           <strong>
@@ -455,7 +578,12 @@ export function VillageTimeControl({
             {VILLAGE_ACTIVITY_POLICY[pace].label}
           </strong>
           {proposal.absence && <p>Once you start, the whole catch-up can finish even if you close this panel.</p>}
-          {paid ? (
+          {proposal.resume ? (
+            <p>
+              Continue at step {proposal.resume.step + 1} with the original Pace and allowance. Weekly Agendas use their
+              own settings.
+            </p>
+          ) : paid ? (
             <>
               <label>
                 Requests for this run{" "}
@@ -486,9 +614,15 @@ export function VillageTimeControl({
               disabled={!valid || !!busy || !!review || !clock?.worldId || needsNewAction}
               onClick={() => void simulate()}
             >
-              {valid && limit
-                ? "Start with up to " + limit + (limit === 1 ? " request" : " requests")
-                : "Start routine only"}
+              {proposal.resume
+                ? limit
+                  ? "Continue with up to " +
+                    (limit - proposal.resume.used) +
+                    (limit - proposal.resume.used === 1 ? " more request" : " more requests")
+                  : "Continue routine only"
+                : valid && limit
+                  ? "Start with up to " + limit + (limit === 1 ? " request" : " requests")
+                  : "Start routine only"}
             </button>
             <button className={ELEMENT_TAG + "-button"} type="button" onClick={() => propose(null)}>
               Cancel
@@ -515,12 +649,10 @@ export function VillageTimeControl({
       {history && (
         <details>
           <summary>Private simulation history</summary>
-          {history.simulation && (
-            <p>
-              Last run used {history.simulation.used} of {history.simulation.limit} simulation requests.
-            </p>
-          )}
           <p>Normal Village Life used {history.requests} requests in 24 real hours.</p>
+          <p>
+            Recent decisions and meetings across runs. Last run marks resident decisions from the latest simulation.
+          </p>
           {history.meetings.map((row, index) => (
             <p key={index}>
               {row.date} {Math.floor(row.minute / 60)}:{String(row.minute % 60).padStart(2, "0")} {row.people} —{" "}
@@ -529,6 +661,7 @@ export function VillageTimeControl({
           ))}
           {history.events.map((row, index) => (
             <p key={index}>
+              {row.lastRun && <strong>Last run — </strong>}
               {new Date(row.at).toLocaleString(undefined, { timeZone: clock?.timeZone })}{" "}
               {row.historical ? "Catch-up" : row.kind} — {row.people}. {row.result}. {row.updates} continuity updates.
             </p>
@@ -618,8 +751,6 @@ export function VillageTimeControl({
         </div>
       ) : null}
       <p className={`${ELEMENT_TAG}-hint`}>Normal background work may use models. Days are 24 hours.</p>
-      {result ? <p role="status">{result}</p> : null}
-      {error ? <ErrorNotice action="settings" message={error} /> : null}
     </section>
   );
 }

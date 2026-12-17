@@ -1664,8 +1664,11 @@ async function main() {
     assert.ok(originalSource?.data.steps[0].responseRef, "a deliberately replaced source keeps its original receipt");
 
     let applySaved = false;
-    const readEncounter = (content: string) => ({
-      proposal: { encounter: { lines: [content] } },
+    const readActivity = (content: string) => ({
+      proposal:
+        content === "local-reflection"
+          ? { reflection: { actorId: "a", text: content } }
+          : { encounter: { lines: [content] } },
       responseDigest: memoryHash(content),
     });
     registerBackgroundHandler("resident-planning", {
@@ -1673,15 +1676,17 @@ async function main() {
         const response = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
-        return readEncounter(response.content);
+        return readActivity(response.content);
       },
       recoverSavedResult(_input, steps) {
-        return readEncounter(steps[0].response!.content);
+        return readActivity(steps[0].response!.content);
       },
       valid: () => true,
       apply(_world, input, result) {
         if (!applySaved) throw new Error("Cannot write the Episode");
-        assert.deepEqual(result.proposal.encounter.lines, ["local-settlement"]);
+        if (planningStep(input) === "local-reflection")
+          assert.equal(result.proposal.reflection.text, "local-reflection");
+        else assert.deepEqual(result.proposal.encounter.lines, ["local-settlement"]);
         effects.push(planningStep(input));
       },
     });
@@ -1718,6 +1723,43 @@ async function main() {
     assert.equal((await summary("local-settlement")).status, "completed");
     assert.equal(calls.filter((step) => step === "local-settlement").length, 1);
     assert.equal(effects.filter((step) => step === "local-settlement").length, 1);
+    applySaved = false;
+    await mutateVillageState((state) => {
+      state.backgroundPace = "off";
+      state.returnCatchup!.batch!.opportunityLimit = 4;
+      state.returnCatchup!.batch!.dailyReviewLimit = 4;
+      state.returnCatchup!.batch!.simulationPace = "balanced";
+      state.eventAttempts!.simulation = {
+        pace: "balanced",
+        id: "return-batch",
+        actionId: "return-batch",
+        steps: 1,
+        step: 1,
+        limit: 1,
+        used: 0,
+        advancedAt: Date.now(),
+      };
+    });
+    await queueCatchupWork("local-reflection");
+    await settleBackgroundWork();
+    const thought = await backgroundJobSnapshot("resident-planning", "local-reflection");
+    const held = savedCatchupApplication(thought);
+    assert(held, "The held reflection must qualify for receipt-bound application");
+    assert.equal((await readVillageState()).eventAttempts?.simulation?.used, 1);
+    applySaved = true;
+    await retryBackgroundJob(
+      (await summary("local-reflection")).id,
+      held.attempt,
+      "apply-thought",
+      held.instanceId,
+      undefined,
+      held.savedReply,
+    );
+    await settleBackgroundWork();
+    assert.equal((await summary("local-reflection")).status, "completed");
+    assert.equal(calls.filter((step) => step === "local-reflection").length, 1);
+    assert.equal(effects.filter((step) => step === "local-reflection").length, 1);
+    assert.equal((await readVillageState()).eventAttempts?.simulation?.used, 1);
     await reset();
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";

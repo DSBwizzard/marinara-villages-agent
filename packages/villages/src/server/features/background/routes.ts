@@ -305,6 +305,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             ["resident-planning", "world-development", "weekly-agenda"].includes(job.kind) &&
             !job.subjectId.startsWith("return:"),
         );
+        const stopped = jobs.find((job) => ["failed", "interrupted", "paused"].includes(job.status));
         const names = (ids: string[]) =>
           ids
             .map(
@@ -317,13 +318,27 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             jobs.some((job) => ["running", "queued"].includes(job.status)) ||
             batch?.status === "queued" ||
             batch?.status === "running",
-          blocked:
-            jobs.some((job) => ["failed", "interrupted", "paused"].includes(job.status)) || batch?.status === "failed",
+          blocked: !!stopped || batch?.status === "failed",
+          ...(stopped
+            ? {
+                problem: {
+                  kind: stopped.kind,
+                  paused: stopped.status === "paused",
+                  saved: !!stopped.savedWork,
+                  diagnostic: stopped.supportDiagnostic,
+                  attempts: stopped.attempt,
+                },
+              }
+            : {}),
           simulation: state.eventAttempts?.simulation,
           tokens: await readAutomaticReport(state).catch(() => null),
           requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
           events: (state.eventAttempts?.decisions ?? [])
-            .map((row) => ({ ...row, people: names(row.people) }))
+            .map(({ simulationId, ...row }) => ({
+              ...row,
+              people: names(row.people),
+              lastRun: !!simulationId && simulationId === state.eventAttempts?.simulation?.id,
+            }))
             .reverse(),
           meetings: state.residentPlans.plans
             .filter((plan) => plan.followThrough)

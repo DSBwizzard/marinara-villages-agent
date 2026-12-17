@@ -1019,6 +1019,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         next.eventAttempts.decisions = [
           ...history,
           {
+            ...(job?.simulationId ? { simulationId: job.simulationId } : {}),
             at: opportunity.endsAt,
             kind: opportunity.id.startsWith("initiative-")
               ? "Free time"

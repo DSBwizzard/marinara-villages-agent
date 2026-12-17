@@ -284,6 +284,7 @@ await runCase("resident-planning/reflection", async () => {
   const f = fixture();
   await f.service.reconcile(f.now);
   const input = f.queued[0].input;
+  const pristine = structuredClone(f.state);
   const reflection =
     "She turns over the afternoon's noise and what it meant for her music. ".repeat(9) +
     "Mara privately decides she wants a quieter studio.";
@@ -307,6 +308,33 @@ await runCase("resident-planning/reflection", async () => {
   assert(f.views("mara").some((row) => row.version.class === "desire"));
   assert.equal(f.views("leo").length, 0);
   assert.equal(f.views("player").length, 0);
+  assert.equal(f.calls.length, 1);
+  // Apply a reply saved by the older initiative prompt without generating a replacement.
+  const keep = { for: ["mara"], owner: "mara", class: "desire", current: true, text: "Mara wants a quieter studio." };
+  const saved = (source: unknown, forWhom = "mara") => ({
+    ...result,
+    proposal: {
+      ...result.proposal,
+      requires: [],
+      keep: [{ ...keep, for: [forWhom], owner: forWhom, source: [source] }],
+    },
+  });
+  for (const [source, owner] of [
+    ["segment:reflection", "leo"],
+    ["segment:other", "mara"],
+    [{ segment: "reflection", perceive: { kind: "seen", by: ["leo"] } }, "mara"],
+  ] as const) {
+    assert.throws(
+      () => f.service.handler.apply(structuredClone(pristine), input, saved(source, owner), { retrying: true }),
+      /held|private reflection/,
+    );
+  }
+  for (const ref of ["reflection", "segment:reflection"]) {
+    const state = structuredClone(pristine);
+    f.service.handler.apply(state, input, saved(ref), { retrying: true, simulation: true });
+    assert.deepEqual(state.episodes.records.at(-1)?.segments[0]?.heardBy, ["mara"]);
+    assert.equal(state.continuity.versions.at(-1)?.class, "desire");
+  }
   assert.equal(f.calls.length, 1);
   f.payload({ reflection: { actorId: "mara", text: "x".repeat(2001) } });
   await assert.rejects(f.service.handler.generate(input), /at most 2000|<=2000/);
@@ -1097,7 +1125,8 @@ async function verifyInitiative(simulation: boolean) {
     assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
     f.payload({ invitation });
     const result = await f.service.handler.generate(input);
-    f.service.handler.apply(f.state, input, result, { retrying: false, simulation });
+    f.service.handler.apply(f.state, input, result, { retrying: false, simulation, simulationId: step });
+    assert.equal(f.state.eventAttempts?.decisions?.at(-1)?.simulationId, step);
     const plan = f.state.residentPlans.plans.at(-1)!;
     assert.equal(plan.status, "planned");
     assert.equal(plan.followThrough, true);
