@@ -127,6 +127,7 @@ async function fixture() {
     return structuredClone(state);
   };
   const agendas = createResidentAgendas({ readVillageState, mutateVillageState, weeklyAgenda: { handler: {} } } as any);
+  const liveReviews: string[] = [];
   const clockSceneChecks: boolean[] = [];
   const world = createWorldCoordination({
     readVillageAuthority: async () => structuredClone(state),
@@ -138,6 +139,9 @@ async function fixture() {
     completeVillageResidence: async (characterId: string, _force: boolean, now: Date) => {
       completeResidenceMove(state, characterId, false, now);
       return {} as VillageSnapshot;
+    },
+    reconcileNarrative: async (now: Date) => {
+      liveReviews.push(now.toISOString());
     },
     rollActiveAgendas: agendas.rollActiveAgendas,
     respondDueVenueMail: async () => {},
@@ -164,6 +168,7 @@ async function fixture() {
     agendas,
     world,
     clockSceneChecks,
+    liveReviews,
     readVillageState,
     mutateVillageState,
     wall: (at: number) => {
@@ -172,6 +177,26 @@ async function fixture() {
   };
 }
 
+{
+  const f = await fixture();
+  try {
+    for (const step of [1, 2]) {
+      const clock = await f.clock.observe();
+      await f.world.reconcileVillage({
+        simulate: true,
+        advanceTime: {
+          worldId: clock.worldId!,
+          revision: clock.revision,
+          actionId: "simulate-" + step,
+          milliseconds: 1800000,
+        },
+      });
+      assert.equal(f.liveReviews.length, step, "Schedule a live review at each step before another advance");
+    }
+  } finally {
+    f.release();
+  }
+}
 for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
   const results: unknown[] = [];
   for (const advanced of [false, true]) {

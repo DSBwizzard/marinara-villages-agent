@@ -1071,7 +1071,7 @@ await runCase("resident-planning/initiative", async () => {
     await f.service.settleAttendance(now);
     assert.equal(f.state.residentPlans.plans.at(-1)!.status, "completed");
     await f.service.reconcile(now, true);
-    assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + ":encounter");
+    assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + "-encounter");
   } finally {
     release();
   }

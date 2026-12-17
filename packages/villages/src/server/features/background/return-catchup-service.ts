@@ -346,16 +346,21 @@ export function createReturnCatchup(ports: Ports) {
         const job = await ports.job(opportunity.kind === "world" ? "world-development" : "resident-planning", subject);
         if (record.status === "queued" && job) {
           if (
-            !lifeRequestAvailable(state, batch.id) &&
+            (!lifeRequestAvailable(state, batch.id) ||
+              (state.villageLife &&
+                job.automaticRetryUsed &&
+                canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }))) &&
             !ports.decidingAutomaticRetry?.(job) &&
             !savedCatchupApplication(job) &&
             ((job.status === "paused" && job.error === "Village Life reached its request limit.") ||
-              (job.status === "failed" && (canAutomaticallyRetryBackgroundJob(job) || !!catchupGenerationRetry(job))))
+              (job.status === "failed" &&
+                (canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }) ||
+                  !!catchupGenerationRetry(job))))
           ) {
             await update(batch.id, (world) => {
               const pending = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === opportunity.id)!;
               pending.status = "rejected";
-              pending.error = "Village Life reached its request limit before another attempt.";
+              pending.error = "Village Life exhausted its attempts for this review.";
             });
             continue;
           }

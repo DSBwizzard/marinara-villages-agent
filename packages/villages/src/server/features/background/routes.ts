@@ -297,8 +297,15 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       const tracking = state.returnCatchup;
       const batch = tracking?.batch;
       if (_request.query?.simulation === "1") {
-        const jobs = (await backgroundWorkSummaries()).filter((job) =>
-          ["resident-planning", "world-development", "weekly-agenda"].includes(job.kind),
+        const pending = new Set(
+          batch?.records
+            ?.filter((row) => !["settled", "rejected"].includes(row.status))
+            .map((row) => returnCatchupSubject(batch.id, row.opportunityId)),
+        );
+        const jobs = (await backgroundWorkSummaries()).filter(
+          (job) =>
+            ["resident-planning", "world-development", "weekly-agenda"].includes(job.kind) &&
+            (!job.subjectId.startsWith("return:") || pending.has(job.subjectId)),
         );
         const names = (ids: string[]) =>
           ids

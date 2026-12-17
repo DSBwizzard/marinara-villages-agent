@@ -114,7 +114,7 @@ export function VillageTimeControl({
     setReview(null);
     let current = clock;
     try {
-      for (let half = 0; half < hours * 2; half++) {
+      for (let half = 0; half <= hours * 2; half++) {
         let report = await historyReport();
         const deadline = Date.now() + 180_000;
         while (report.busy && !pause.current && Date.now() < deadline) {
@@ -127,6 +127,18 @@ export function VillageTimeControl({
         }
         if (report.busy || report.blocked)
           throw new Error("Simulation paused. Check Background work before continuing.");
+        if (half === hours * 2) {
+          setResult(
+            "Simulated " +
+              hours +
+              " of " +
+              hours +
+              " hours. " +
+              report.requests +
+              " requests in the last 24 real hours.",
+          );
+          return;
+        }
         const action = {
           worldId: clock.worldId,
           revision: current.revision,
@@ -134,7 +146,10 @@ export function VillageTimeControl({
           actionId: createVillagesClientId(),
         };
         pending.current = action;
-        const next = await request<VillageSnapshot>("/clock/advance", { method: "POST", body: JSON.stringify(action) });
+        const next = await request<VillageSnapshot>("/clock/advance?simulate=1", {
+          method: "POST",
+          body: JSON.stringify(action),
+        });
         if (next.clock?.worldId !== clock.worldId) throw new Error("Village time changed. Refresh before continuing.");
         pending.current = null;
         current = next.clock;
@@ -150,7 +165,6 @@ export function VillageTimeControl({
             " requests in the last 24 real hours.",
         );
       }
-      await historyReport();
     } catch (cause) {
       if (pending.current) setNeedsNewAction(true);
       setError(messageFrom(cause, "Check Village time and Background work before resuming."));

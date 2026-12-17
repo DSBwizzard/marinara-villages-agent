@@ -326,7 +326,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           (plan.followThrough
             ? !!state.villageLife &&
               plan.status === "completed" &&
-              !state.processedActionIds.includes(plan.id + ":encounter")
+              !state.processedActionIds.includes(plan.id + "-encounter")
             : plan.status === "planned") &&
           plan.kind === "meeting" &&
           !plan.actors.some((actor) => conflicts.has(actor.id)) &&
@@ -391,7 +391,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       return;
     const opportunity = due
       ? {
-          id: due.id + ":encounter",
+          id: due.id + (due.followThrough ? "-encounter" : ":encounter"),
           kind: "encounter" as const,
           startsAt: now.toISOString(),
           endsAt: now.toISOString(),
@@ -994,7 +994,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             at: opportunity.endsAt,
             kind: opportunity.id.startsWith("initiative-")
               ? "Free time"
-              : opportunity.id.endsWith(":encounter")
+              : opportunity.id.endsWith("encounter")
                 ? "Planned meeting"
                 : opportunity.kind,
             people: opportunity.actorIds,

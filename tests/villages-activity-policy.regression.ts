@@ -121,7 +121,7 @@ for (const field of ["budgetDate", "opportunityLimit"]) {
   assert.throws(() => coerceVillageState(partial), /catch-up allowance/);
 }
 
-for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit"] as const) {
+for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit", "limit-retry"] as const) {
   const state = defaultVillageState();
   state.seed = "return";
   state.setupAt = "2026-10-29T00:00:00Z";
@@ -168,9 +168,14 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit"] as c
           attemptHistory: evidence === "retry" ? [{ requests: 1 }] : [],
           error: "Saved work needs recovery.",
         };
-  if (evidence === "limit") {
+  if (evidence === "limit" || evidence === "limit-retry") {
     state.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
     reserveLifeRequest(state, job.id, "return");
+    if (evidence === "limit-retry") {
+      state.villageLife.returnLimit = 2;
+      reserveLifeRequest(state, job.id, "return");
+      job.automaticRetryUsed = true;
+    }
     Object.assign(job, {
       seed: state.seed,
       subjectId: opportunity.id,
@@ -197,11 +202,11 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit"] as c
     },
     job: async () => job,
     retryJob: async () => {},
-    hasPresence: () => evidence !== "limit",
+    hasPresence: () => !evidence.startsWith("limit"),
     now: () => afterMidnight,
   });
   await service.advance();
-  if (evidence === "limit") {
+  if (evidence === "limit" || evidence === "limit-retry") {
     assert.equal(queued, 0);
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
     assert.equal(state.returnCatchup.batch!.status, "completed");

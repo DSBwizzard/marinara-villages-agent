@@ -113,6 +113,7 @@ export function createWorldCoordination({
   type ReconcileOptions = {
     now?: Date;
     advanceTime?: VillageTimeAdvance;
+    simulate?: boolean;
     realTime?: VillageClockRevision;
     returning?: boolean;
   };
@@ -217,7 +218,8 @@ export function createWorldCoordination({
     await reconcileWeeklyAgenda?.(ready, now, options.returning).catch((error) => {
       villagesLogger().warn("[villages] could not queue weekly Agendas: %s", String(error));
     });
-    if (!options.advanceTime) await reconcileNarrative?.(now);
+    if (!options.advanceTime || (options.simulate && options.advanceTime.milliseconds === 1_800_000))
+      await reconcileNarrative?.(now);
     await reconcileResidentPlanning?.(now);
     return buildVillageSnapshot(now);
   }

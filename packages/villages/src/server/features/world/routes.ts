@@ -48,14 +48,17 @@ export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
     }
   });
   // Development control: remove this route and its UI before admitting active playtesters.
-  app.post<{ Body: VillageTimeAdvance }>("/clock/advance", async (request, reply) => {
-    try {
-      if (!request.body || typeof request.body !== "object") throw badRequest("Choose a time advance.");
-      return await reconcileVillage({ advanceTime: request.body });
-    } catch (error) {
-      return fail(reply, error, "advancing Village time");
-    }
-  });
+  app.post<{ Body: VillageTimeAdvance; Querystring: { simulate?: string } }>(
+    "/clock/advance",
+    async (request, reply) => {
+      try {
+        if (!request.body || typeof request.body !== "object") throw badRequest("Choose a time advance.");
+        return await reconcileVillage({ advanceTime: request.body, simulate: request.query?.simulate === "1" });
+      } catch (error) {
+        return fail(reply, error, "advancing Village time");
+      }
+    },
+  );
   app.post<{ Body: VillageClockRevision }>("/clock/realtime", async (request, reply) => {
     try {
       if (!request.body || typeof request.body !== "object") throw badRequest("Refresh the Village clock first.");

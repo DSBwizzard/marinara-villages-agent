@@ -5,7 +5,7 @@ import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { initiativeIdentity, localDateKey } from "./resident-planning.js";
+import { sharedEncounterId, initiativeIdentity, localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { restingAgendaBlock } from "./agenda-plan.js";
@@ -150,14 +150,10 @@ export function returnCatchupOpportunities(
         if (ids.length < 2) continue;
         const actorIds = ids.slice(0, 4);
         const [venueId, zoneId] = JSON.parse(location) as [string, string];
-        const key = JSON.stringify([localDateKey(at), actorIds.toSorted(), venueId, zoneId]);
-        if (seen.has(key)) continue;
-        seen.add(key);
         const instant = at.toISOString();
-        const identity =
-          "planning-" +
-          hashString([captured.seed, localDateKey(at), actorIds.toSorted().join(","), venueId, zoneId].join("|"));
-        if (captured.villageLife && captured.processedActionIds.includes(identity)) continue;
+        const identity = sharedEncounterId(captured, localDateKey(at), minute, actorIds, venueId, zoneId);
+        if (seen.has(identity) || (captured.villageLife && captured.processedActionIds.includes(identity))) continue;
+        seen.add(identity);
         candidates.push({
           id: captured.villageLife
             ? identity

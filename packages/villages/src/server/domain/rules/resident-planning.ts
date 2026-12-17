@@ -74,6 +74,32 @@ export function planningAllowance(
   if (state?.villageLife) return villageLifeReviews(pace, state.villagers.length);
   return VILLAGE_ACTIVITY_POLICY[pace].reviews;
 }
+export function sharedEncounterId(
+  village: VillageState,
+  date: string,
+  minute: number,
+  actorIds: string[],
+  venueId: string,
+  zoneId: string,
+) {
+  const plan =
+    village.villageLife &&
+    village.residentPlans.plans.find(
+      (p) =>
+        p.followThrough &&
+        p.kind === "meeting" &&
+        ["planned", "completed"].includes(p.status) &&
+        p.venueId === venueId &&
+        p.zoneId === zoneId &&
+        p.dateKey === date &&
+        p.startMinute <= minute &&
+        p.endMinute > minute &&
+        p.actors.every(({ id }) => actorIds.includes(id)),
+    );
+  return plan
+    ? plan.id + "-encounter"
+    : "planning-" + hashString([village.seed, date, actorIds.toSorted().join(","), venueId, zoneId].join("|"));
+}
 /** Review a shared scheduled visit once per group and Zone per Village day. */
 export function residentPlanningOpportunity(
   village: VillageState,
@@ -98,7 +124,7 @@ export function residentPlanningOpportunity(
     if (ids.length < 2) continue;
     const actorIds = ids.slice(0, 4);
     const [venueId, zoneId] = JSON.parse(key) as [string, string];
-    const id = "planning-" + hashString([village.seed, date, actorIds.toSorted().join(","), venueId, zoneId].join("|"));
+    const id = sharedEncounterId(village, date, moment.minuteOfDay, actorIds, venueId, zoneId);
     if (village.processedActionIds.includes(id)) continue;
     return {
       id,
