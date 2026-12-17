@@ -300,6 +300,7 @@ const rows = new Map<string, any>();
 const context = createBackgroundContext();
 let calls = 0;
 const model: any = {
+  fitContext: (messages: unknown[]) => ({ messages, estimatedTokensBefore: 50 }),
   connectionId: "fixture",
   model: "fixture",
   chatComplete: async () => {

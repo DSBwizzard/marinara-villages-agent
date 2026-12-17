@@ -21,5 +21,6 @@ export type VillageCompletionOptions = {
   debugMode?: boolean;
   signal?: AbortSignal;
   onAttempt?: (completion: CapabilityLanguageModelCompletion, elapsedMs: number, maxTokens: number) => void;
+  automatic?: import("../rules/automatic-input.js").AutomaticInput;
   usagePurpose?: import("./usage-model.js").UsagePurpose;
 };

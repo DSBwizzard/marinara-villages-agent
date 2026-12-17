@@ -6,6 +6,7 @@ import {
   catchupGenerationRetry,
   savedCatchupApplication,
 } from "../../domain/rules/work-recovery.js";
+import { readAutomaticReport } from "../../adapters/models/usage-ledger.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -319,6 +320,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
           blocked:
             jobs.some((job) => ["failed", "interrupted", "paused"].includes(job.status)) || batch?.status === "failed",
           simulation: state.eventAttempts?.simulation,
+          tokens: await readAutomaticReport(state).catch(() => null),
           requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
           events: (state.eventAttempts?.decisions ?? [])
             .map((row) => ({ ...row, people: names(row.people) }))

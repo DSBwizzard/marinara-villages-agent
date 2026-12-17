@@ -172,6 +172,7 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
     queued,
     calls,
     outputLimits,
+    model,
     reasoningHints,
     service,
     background,
@@ -1065,7 +1066,19 @@ async function verifyInitiative(simulation: boolean) {
   let now = source;
   const release = configureVillageClock({ now: () => now, observe: async () => null });
   try {
+    let first = true;
+    if (simulation)
+      f.model.fitContext = (messages: unknown[], options: unknown) => {
+        const estimate = first ? 16001 : 3000;
+        first = false;
+        return { messages, ...(options as object), estimatedTokensBefore: estimate };
+      };
     await f.service.reconcile(now, false, step);
+    assert.equal(
+      !!f.queued[0]?.input.reducedRecall,
+      simulation,
+      "An oversized estimate retries with less optional recall.",
+    );
     assert.equal(f.queued[0]?.simulationStep, step);
     const input = readResidentPlanningInput(f.queued[0].input);
     const { opportunity } = input.context.narration;

@@ -43,7 +43,7 @@ import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { villagesLanguageModels } from "../packages/villages/src/server/adapters/models/language-models.js";
-import { readUsageLedger } from "../packages/villages/src/server/adapters/models/usage-ledger.js";
+import { readAutomaticReport, readUsageLedger } from "../packages/villages/src/server/adapters/models/usage-ledger.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { completionFailure, WorkFailureError } from "../packages/villages/src/server/domain/rules/work-failure.js";
 
@@ -1290,6 +1290,46 @@ async function main() {
     assert.equal((await summary("principal-cap")).requests, 1);
     assert.deepEqual(calls, ["world-gm"], "A second principal request cannot be purchased");
 
+    for (const retry of [false, true]) {
+      await reset();
+      await mutateVillageState((state) => {
+        state.backgroundPace = "off";
+        state.eventAttempts = {
+          highWaterDate: "",
+          lastAttemptAt: "",
+          attempts: [],
+          simulation: {
+            pace: "balanced",
+            id: "sim",
+            actionId: "sim",
+            steps: 336,
+            step: 1,
+            limit: 4,
+            used: 0,
+            advancedAt: Date.now(),
+          },
+        };
+      });
+      await villageBackgroundPresence("debug-oversize", true);
+      const fit = model.fitContext;
+      model.fitContext = (messages: any[], options: any) => ({
+        ...fit(messages, options),
+        estimatedTokensBefore: retry && !calls.length ? 500 : 16001,
+      });
+      try {
+        if (retry) responsePlans.set("world-gm", [{ content: "", finishReason: "stop" }]);
+        await queueWorldWork("too-large", false, "sim");
+        await settleBackgroundWork();
+        const saved = await readVillageState();
+        assert.equal(calls.length, Number(retry), "No paid attempt for an oversized prompt");
+        assert.equal(saved.eventAttempts?.simulation?.used, Number(retry));
+        assert.equal(saved.eventAttempts?.attempts.length, 1, "A skipped prompt still advances review cadence");
+        assert.equal((await summary("too-large")).status, "obsolete");
+        assert.equal((await readAutomaticReport(saved)).simulation.totals.blocked, 1);
+      } finally {
+        model.fitContext = fit;
+      }
+    }
     for (const kind of ["world-development", "resident-planning"] as const) {
       for (const limit of [1, 2]) {
         await reset();

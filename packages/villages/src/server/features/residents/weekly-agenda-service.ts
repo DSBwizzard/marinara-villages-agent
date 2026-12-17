@@ -955,8 +955,15 @@ export function createWeeklyAgenda(ports: {
     ...guards,
     async generate(input: Input) {
       if (input.coverage && input.residents.every(({ slots }) => !slots.length)) return input.residents.map(() => []);
-      return (await planner.generate(input, undefined, input.coverage ? input.residents[0]!.incarnation : SUBJECT))
-        .choices;
+      try {
+        return (await planner.generate(input, undefined, input.coverage ? input.residents[0]!.incarnation : SUBJECT))
+          .choices;
+      } catch (error) {
+        // Preserve dated commitments and ordinary routines if optional weekly personalization is too large.
+        if (input.coverage && error instanceof WorkFailureError && error.failure.stage === "automatic-input")
+          return "basic";
+        throw error;
+      }
     },
     recoverSavedResult(input: Input, steps) {
       return planner.recoverSavedResult(input, steps)?.choices;
@@ -965,7 +972,7 @@ export function createWeeklyAgenda(ports: {
       if (input.residents && !input.coverage && !input.weekActionId)
         await reconcile(await ports.readVillageState(), ports.now());
     },
-    apply(state, input: Input, result: (WeeklyAgendaChoice | null)[][]) {
+    apply(state, input: Input, result: (WeeklyAgendaChoice | null)[][] | "basic") {
       const now = agendaCalendar(state, ports.now());
       refreshWorkReservations(state, now);
       for (const [index, plan] of input.residents.entries()) {
@@ -975,6 +982,7 @@ export function createWeeklyAgenda(ports: {
             : sameResident(row, plan),
         );
         if (resident?.agenda) {
+          if (result === "basic" && !input.coverage) throw new Error("Basic coverage requires a scheduled week.");
           if (input.coverage || (input.weekActionId === undefined && resident.agenda.calendarVersion === 1)) {
             const today = agendaDateKey(now);
             const todayAfter = now.getHours() * 60 + now.getMinutes();
@@ -982,12 +990,16 @@ export function createWeeklyAgenda(ports: {
             const preserveDate = (date: string) => agendaReadyOn(existing, date);
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
-            applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
-              preserveDate,
-              todayAfter,
-              onPlaced: (date) => placed.add(date),
-            });
-            if (hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate))
+            if (result !== "basic")
+              applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
+                preserveDate,
+                todayAfter,
+                onPlaced: (date) => placed.add(date),
+              });
+            if (
+              result !== "basic" &&
+              hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate)
+            )
               return {
                 cause: "missing_result",
                 stage: KIND,
@@ -1008,6 +1020,7 @@ export function createWeeklyAgenda(ports: {
             };
             continue;
           }
+          if (result === "basic") continue;
           if (input.weekActionId === undefined) {
             applyWeeklyAgenda(state, resident, now, plan.slots, result[index]!, {
               preserveThrough: preparedAgendaThrough(resident.agenda),

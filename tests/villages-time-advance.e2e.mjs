@@ -35,9 +35,44 @@ await withBrowser(browser, async () => {
       snapshot.clock = structuredClone(clock);
       snapshot.village.instant = clock.instant;
       let value = snapshot;
-      if (path.endsWith("/debug/return-catchup"))
-        value = { busy: false, blocked: false, requests: 12, simulation, events: [], meetings: [] };
-      else if (path.endsWith("/background/catchup")) value = { batch: null };
+      if (path.endsWith("/debug/return-catchup")) {
+        const empty = {
+          requests: 0,
+          input: 0,
+          output: 0,
+          estimated: 0,
+          missingOutput: 0,
+          largest: 0,
+          reduced: 0,
+          blocked: 0,
+        };
+        const row = {
+          ...empty,
+          requests: 2,
+          input: 7400,
+          output: 320,
+          estimated: 1,
+          missingOutput: 1,
+          largest: 5100,
+          reduced: 1,
+          blocked: 1,
+        };
+        const daily = { totals: empty, activities: [] };
+        value = {
+          busy: false,
+          blocked: false,
+          requests: 12,
+          simulation,
+          events: [],
+          meetings: [],
+          tokens: {
+            simulation: { totals: row, activities: [{ activity: "initiative", ...row }] },
+            ordinary: daily,
+            preparation: daily,
+            incomplete: false,
+          },
+        };
+      } else if (path.endsWith("/background/catchup")) value = { batch: null };
       else if (path.endsWith("/rooms/active")) value = { session: null, debugDiscardEnabled: false };
       else if (path.endsWith("/town-map")) value = { image: mapImage };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
@@ -170,6 +205,18 @@ await withBrowser(browser, async () => {
     await expect(panel).toContainText("No recorded decisions");
     await expect(panel).toContainText("2 of 4 simulation requests");
     await expect(panel).toContainText("12 requests in 24 real hours");
+    await panel.getByText("Token usage", { exact: true }).click();
+    await panel.getByText("Last simulation by activity", { exact: true }).click();
+    await expect(panel.getByText("Personal plans and invitations", { exact: true })).toBeVisible();
+    const stats = panel.locator("dl").filter({ hasText: "Largest input" }).first();
+    await expect(stats.locator("dd")).toHaveText(["2", "7,400", "320", "3,700", "5,100", "1", "1", "1", "1"]);
+    await expect(stats).toContainText("Estimated inputs");
+    await expect(stats).toContainText("Missing outputs");
+    assert.ok(
+      await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+      "The breakdown fits the panel.",
+    );
+    await page.screenshot({ path: ".build-tmp/token-usage-" + width + ".png" });
     const mark = actions.length;
     await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
     const allowance = panel.getByRole("spinbutton", { name: "Requests for this run" });

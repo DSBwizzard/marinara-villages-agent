@@ -1,5 +1,6 @@
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
+import { measureAutomaticInput } from "../../domain/rules/automatic-input.js";
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -307,6 +308,22 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       return false;
     }
   }
+  async function planningModel(relationship: boolean) {
+    return ports.villagesLanguageModels().resolveForRequest({
+      connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
+    });
+  }
+  // Plan with less optional history, without silently cutting character cards, facts or protections.
+  // Connection availability belongs to job execution. Recheck the exact messages there on every attempt.
+  async function recallCheck(state: VillageState, opportunity: ResidentPlanningOpportunity) {
+    const model = await planningModel(opportunity.kind === "relationship").catch(() => undefined);
+    return (context: ResidentPlanningContext, share: number) => {
+      if (!share) return;
+      const messages = buildResidentPlanningMessages(context);
+      if (measureAutomaticInput(model, messages, 4096, { type: "json_object" }, state, "routine", false).blocked)
+        throw new RecallCapacityError("Trim optional recall before reserving an automatic review.");
+    };
+  }
   async function reconcile(now: Date, dueOnly = false, simulationStep?: string): Promise<boolean | void> {
     const live = await ports.readVillageState({ memories: true }),
       state = planningView(live, stepPace(live, simulationStep)),
@@ -428,6 +445,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             }
           : (independent ?? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts));
     if (!opportunity || state.processedActionIds.includes(opportunity.id)) return;
+    const checkRecall = await recallCheck(state, opportunity);
     const input = fitOptionalRecall((share) => {
       const context = contextFor(state, opportunity, false, share);
       if (followup)
@@ -437,7 +455,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           moments: activityMoments(state, followup),
         };
       if (due) context.plans = [];
+      checkRecall(context, share);
       return readResidentPlanningInput({
+        ...(share < 1 ? { reducedRecall: true as const } : {}),
         format: 1,
         context,
         dateKey,
@@ -513,10 +533,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         moments,
       };
     }
+    const checkRecall = await recallCheck(state, opportunity);
     const input = fitOptionalRecall((share) => {
       const context = contextFor(source, opportunity, !relationship && !followup, share);
       if (followupContext) context.activity = followupContext;
+      checkRecall(context, share);
       return readResidentPlanningInput({
+        ...(share < 1 ? { reducedRecall: true as const } : {}),
         format: 1,
         context,
         dateKey: batch.budgetDate,
@@ -542,9 +565,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   }
   async function fitPlanningRequest(input: ResidentPlanningInput, retry?: GenerationRetry) {
     const relationship = input.context.narration.opportunity.kind === "relationship",
-      model = await ports.villagesLanguageModels().resolveForRequest({
-        connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
-      }),
+      model = await planningModel(relationship),
       messages = buildResidentPlanningMessages(input.context),
       limitedReply =
         input.catchup && retry?.previousFailure?.cause === "output_limit" ? retry.previousFailure : undefined,

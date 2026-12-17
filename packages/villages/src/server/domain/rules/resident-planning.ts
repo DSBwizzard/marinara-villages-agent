@@ -724,6 +724,7 @@ export function assertCatchupChoices(payload: ResidentPlanningProposal) {
 }
 
 export type ResidentPlanningInput = {
+  reducedRecall?: true;
   format: 1;
   context: ResidentPlanningContext;
   dateKey: string;
@@ -799,6 +800,7 @@ const input = z
   .object({
     format: z.literal(1),
     context: contextSchema,
+    reducedRecall: z.literal(true).optional(),
     dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     reviewBasis: z.string().optional(),
     socialPlan: socialPlanSchema.optional(),

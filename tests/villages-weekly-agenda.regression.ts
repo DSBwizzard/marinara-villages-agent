@@ -553,6 +553,39 @@ await runCase("weekly-agenda/return-refresh", async () => {
     } finally {
       await host.stop();
     }
+
+    const capped = await packagedSceneServer({
+      configure(world) {
+        world.backgroundPace = "off";
+        world.villagers[0]!.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2026-11-09" });
+      },
+    });
+    try {
+      const fit = capped.model.fitContext;
+      capped.model.fitContext = (messages, options) => ({ ...fit(messages, options), estimatedTokensBefore: 16001 });
+      let calls = 0;
+      capped.model.chatComplete = async () => {
+        calls++;
+        throw new Error("Unexpected oversized request");
+      };
+      const presence = await capped.app.inject({
+        method: "POST",
+        url: "/api/villages/background/presence",
+        payload: { sessionId: "blocked-agenda", visible: true },
+      });
+      assert.equal(presence.statusCode, 200, presence.body);
+      await eventually(
+        async () => (await capped.app.inject("/api/villages/background/catchup")).json().agenda === null,
+      );
+      assert.equal(calls, 0);
+      const stats = (await capped.app.inject("/api/villages/debug/return-catchup?simulation=1")).json();
+      assert.equal(stats.blocked, false, "An oversized Agenda retains routines and leaves simulation usable");
+      assert.equal(stats.tokens.preparation.totals.blocked, 1);
+      assert.equal(stats.tokens.preparation.totals.requests, 0);
+      assert.equal(stats.tokens.simulation.totals.blocked, 0);
+    } finally {
+      await capped.stop();
+    }
   } finally {
     mock.timers.reset();
     if (previousTimeZone === undefined) delete process.env.TZ;

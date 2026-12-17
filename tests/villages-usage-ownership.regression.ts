@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { automaticWorld, measureAutomaticInput } from "../packages/villages/src/server/domain/rules/automatic-input.js";
 import {
   createActivationScope,
   activationScope,
@@ -171,6 +172,69 @@ const completion = () =>
   const image = (await late.service.readUsageLedger()).requests[0];
   assert.equal(image.dollars, null);
   assert.match(image.priceNote, /fallback/);
+}
+
+async function automaticUsage() {
+  const a = fixture("google", 1);
+  a.seed();
+  const world = { seed: "sample", setupAt: "start" };
+  const request = {
+    world: automaticWorld(world),
+    activity: "encounter" as const,
+    estimate: 101,
+    reduced: true,
+    blocked: false,
+  };
+  const messages = [{ role: "user" as const, content: "private" }];
+  const measure = (size: number, content = messages, format?: unknown) =>
+    measureAutomaticInput(
+      { fitContext: () => ({ estimatedTokensBefore: size, estimatedTokensAfter: 1 }) } as any,
+      content,
+      1024,
+      format,
+      world,
+      "world",
+      false,
+    );
+  assert.equal(measure(16000).blocked, false);
+  assert.equal(measure(16001).blocked, true);
+  assert.equal(measure(16000, messages, { type: "json_object" }).blocked, true);
+  assert.equal(measure(10, [{ role: "user", content: "村".repeat(22000) }]).blocked, true);
+  assert.equal(measure(10, [{ role: "user", content: "a".repeat(600000) }]).blocked, true);
+  await a.service.withUsagePurpose("background", () => a.service.trackUsage(meta, completion), request);
+  await a.service.withUsagePurpose("background", () => a.service.trackUsage(meta, async () => ({})), {
+    ...request,
+    reduced: false,
+  });
+  await a.service.withUsagePurpose("background", () => a.service.trackUsage(meta, completion), {
+    ...request,
+    activity: "agenda",
+  });
+  await a.service.recordBlockedInput({ ...request, blocked: true, activity: "world" });
+  await a.service.withUsagePurpose("conversation", () => a.service.trackUsage(meta, completion));
+  const report = await createUsageLedger(a.ports).readAutomaticReport(world);
+  assert.deepEqual(report.ordinary.totals, {
+    requests: 2,
+    input: 111,
+    output: 5,
+    estimated: 1,
+    missingOutput: 1,
+    largest: 101,
+    reduced: 1,
+    blocked: 1,
+  });
+  assert.equal(report.ordinary.activities.length, 2);
+  assert.equal(report.preparation.totals.requests, 1);
+  assert.equal(report.simulation.totals.requests, 0);
+  assert.equal(
+    (await a.service.readUsageLedger(false)).totals.requests,
+    4,
+    "The blocked prompt did not reserve a usage request",
+  );
+  assert.equal((await a.service.readAutomaticReport({ ...world, seed: "elsewhere" })).ordinary.totals.requests, 0);
+  assert.doesNotMatch(JSON.stringify(a.row().data.automatic), /private text/);
+  await a.service.resetUsagePeriod();
+  assert.equal((await a.service.readAutomaticReport(world)).ordinary.totals.requests, 0);
 }
 async function queuesAndRates() {
   const a = fixture("google", 1),
@@ -634,6 +698,7 @@ async function escapedModelAccounting() {
   );
 }
 async function main() {
+  await automaticUsage();
   await queuesAndRates();
   await periodAndRestart();
   await overlappingSameStore();

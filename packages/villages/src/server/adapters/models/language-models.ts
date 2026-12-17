@@ -35,7 +35,7 @@ export function villagesLanguageModels(): CapabilityLanguageModelHost {
             {
               connectionId: model.connectionId,
               model: model.model,
-              refusedBeforeDispatch: () => !!beforeDispatch && !submitted,
+              refusedBeforeDispatch: () => !submitted && (!!beforeDispatch || !!requestOptions?.signal?.aborted),
             },
             async (onLateResult) => {
               // A usage claim may await storage; recheck before dispatching the provider.

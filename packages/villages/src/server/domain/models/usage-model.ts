@@ -33,6 +33,8 @@ export type Totals = {
   unknown: number;
 };
 export type Ledger = {
+  automatic?: import("../rules/automatic-input.js").AutomaticSample[];
+  automaticDroppedAt?: number;
   requests: UsageRequest[];
   since: string;
   periodId: string;

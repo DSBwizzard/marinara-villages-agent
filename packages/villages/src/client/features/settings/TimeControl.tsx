@@ -1,3 +1,10 @@
+import {
+  AUTOMATIC_INPUT_LIMIT,
+  type AutomaticActivity,
+  type AutomaticReport,
+  type TokenBreakdown,
+  type TokenTotals,
+} from "../../../shared/contracts/automatic-usage.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
@@ -14,6 +21,7 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 
 type SimulationReport = {
+  tokens?: AutomaticReport | null;
   busy: boolean;
   blocked: boolean;
   requests: number;
@@ -21,6 +29,79 @@ type SimulationReport = {
   events: { people: string; result: string; historical: boolean; at: string; kind: string; updates: number }[];
   meetings: { people: string; date: string; minute: number; status: string }[];
 };
+const labels: Record<AutomaticActivity, string> = {
+  initiative: "Personal plans and invitations",
+  encounter: "Encounters",
+  relationship: "Relationships",
+  followup: "Follow-ups",
+  routine: "Other resident activity",
+  world: "World developments",
+  agenda: "Weekly Agendas",
+  room: "Room preparation",
+};
+const count = (value: number) => value.toLocaleString("en-US");
+function TokenStats({ row }: { row: TokenTotals }) {
+  if (!row.requests && !row.blocked) return <p>No requests or blocked prompts.</p>;
+  const stats: [string, string][] = [["Requests", count(row.requests)]];
+  if (row.requests)
+    stats.push(
+      ["Input tokens", count(row.input)],
+      ["Output tokens", row.missingOutput === row.requests ? "Unknown" : count(row.output)],
+      ["Average input", count(Math.round(row.input / row.requests))],
+      ["Largest input", count(row.largest)],
+    );
+  stats.push(["Reduced", count(row.reduced)], ["Blocked", count(row.blocked)]);
+  if (row.estimated) stats.push(["Estimated inputs", count(row.estimated)]);
+  if (row.missingOutput) stats.push(["Missing outputs", count(row.missingOutput)]);
+  return (
+    <dl style={{ margin: "0.4em 0 0.8em", maxWidth: "26em", fontVariantNumeric: "tabular-nums" }}>
+      {stats.map(([label, value]) => (
+        <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: "0.5em" }}>
+          <dt>{label}</dt>
+          <dd style={{ margin: 0 }}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+function TokenGroup({ label, group }: { label: string; group: TokenBreakdown }) {
+  return (
+    <div>
+      <strong style={{ display: "block", marginTop: "0.65em" }}>{label}</strong>
+      <TokenStats row={group.totals} />
+      {group.activities.length > 0 && (
+        <details>
+          <summary>{label} by activity</summary>
+          {group.activities.map((row) => (
+            <div key={row.activity}>
+              <strong>{labels[row.activity]}</strong>
+              <TokenStats row={row} />
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+function TokenReport({ report }: { report: AutomaticReport }) {
+  return (
+    <details>
+      <summary>Token usage</summary>
+      <p>
+        Each automatic prompt allows up to {count(AUTOMATIC_INPUT_LIMIT)} estimated input tokens. Provider counts may
+        differ.
+      </p>
+      {report.incomplete && <p>Some usage records are unavailable. Totals may be incomplete.</p>}
+      <TokenGroup label="Last simulation" group={report.simulation} />
+      <TokenGroup label="Normal Village Life (24 hours)" group={report.ordinary} />
+      <TokenGroup label="Separate preparation (24 hours)" group={report.preparation} />
+      <p>
+        Reduced prompts omit optional context. Blocked prompts use no requests. Totals include estimated inputs when the
+        provider omits counts and exclude missing outputs.
+      </p>
+    </details>
+  );
+}
 const units = { minutes: 60_000, hours: 3_600_000, days: 86_400_000, weeks: 604_800_000 };
 
 /** Temporary development tool; remove before active playtesters are admitted. */
@@ -429,6 +510,8 @@ export function VillageTimeControl({
           </button>
         </>
       )}
+      {history?.tokens && <TokenReport report={history.tokens} />}
+      {history?.tokens === null && <p>Token usage unavailable. Check Activity history again.</p>}
       {history && (
         <details>
           <summary>Private simulation history</summary>

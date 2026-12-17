@@ -12,8 +12,18 @@ function ledger(): UsageLedger {
 export function configureUsageLedger(service: UsageLedger): () => void {
   return binding.configure(bindActivationService(service));
 }
-export function withUsagePurpose<T>(purpose: UsagePurpose, work: () => T): T {
-  return ledger().withUsagePurpose(purpose, work);
+export function recordBlockedInput(input: Parameters<UsageLedger["recordBlockedInput"]>[0]) {
+  return ledger().recordBlockedInput(input);
+}
+export function readAutomaticReport(state: Parameters<UsageLedger["readAutomaticReport"]>[0]) {
+  return ledger().readAutomaticReport(state);
+}
+export function withUsagePurpose<T>(
+  purpose: UsagePurpose,
+  work: () => T,
+  automatic?: import("../../domain/rules/automatic-input.js").AutomaticInput,
+): T {
+  return ledger().withUsagePurpose(purpose, work, automatic);
 }
 export function inferredPurpose(): UsagePurpose {
   return ledger().inferredPurpose();
