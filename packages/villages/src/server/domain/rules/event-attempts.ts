@@ -5,10 +5,33 @@ import { localDateKey, planningAllowance } from "./resident-planning.js";
 
 export type EventAttemptLedger = {
   highWaterDate: string;
+  decisions?: { at: string; kind: string; people: string[]; result: string; updates: number; historical: boolean }[];
+  requests?: { wallTime: number; id: string; batchId?: string }[];
   lastAttemptAt: string;
   attempts: { id: string; date: string; at: string; batchId?: string; origin?: "resident" | "world" | "scene" }[];
 };
 export const emptyEventAttempts = (): EventAttemptLedger => ({ highWaterDate: "", lastAttemptAt: "", attempts: [] });
+export function recentLifeRequests(state: VillageState, wallTime = Date.now()) {
+  return (state.eventAttempts?.requests ?? []).filter((row) => row.wallTime > wallTime - 86_400_000);
+}
+export function lifeRequestAvailable(state: VillageState, batchId?: string, wallTime = Date.now()): boolean {
+  const life = state.villageLife;
+  if (!life) return true;
+  return (
+    recentLifeRequests(state, wallTime).length < life.requestLimit &&
+    (!batchId ||
+      (state.eventAttempts?.requests ?? []).filter((row) => row.batchId === batchId).length < life.returnLimit)
+  );
+}
+export function reserveLifeRequest(state: VillageState, id: string, batchId?: string, wallTime = Date.now()) {
+  if (!state.villageLife) return;
+  if (!lifeRequestAvailable(state, batchId, wallTime)) throw new Error("Village Life has reached its request limit.");
+  const ledger = (state.eventAttempts ??= emptyEventAttempts());
+  ledger.requests = (ledger.requests ?? []).filter(
+    (row) => row.wallTime > wallTime - 86_400_000 || (batchId && row.batchId === batchId),
+  );
+  ledger.requests.push({ id, wallTime, ...(batchId ? { batchId } : {}) });
+}
 export function activityDate(state: Pick<VillageState, "timeZone">, now: Date): string {
   return localDateKey(new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone));
 }
@@ -23,7 +46,10 @@ export function nextEventAttemptAt(state: VillageState, now: Date): number | nul
   if (date < ledger.highWaterDate) return null;
   const last = Date.parse(ledger.lastAttemptAt);
   let next = Number.isFinite(last) ? last + policy.intervalMs : now.getTime();
-  if (ledger.attempts.filter((row) => row.date === date).length >= policy.reviews) {
+  if (
+    ledger.attempts.filter((row) => row.date === date).length >=
+    planningAllowance(state.backgroundPace, state.seed, date, state)
+  ) {
     const midnight = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
     midnight.setDate(midnight.getDate() + 1);
     midnight.setHours(0, 0, 0, 0);
@@ -44,18 +70,18 @@ export function eventAttemptAvailable(state: VillageState, date: string, now: nu
       (batch.dailyReviewLimit ??
         (state.backgroundPace === "off"
           ? VILLAGE_ACTIVITY_POLICY.lively.reviews
-          : planningAllowance(state.backgroundPace, state.seed, date))) >
+          : planningAllowance(state.backgroundPace, state.seed, date, state))) >
         ledger.attempts.filter((row) => row.date === date).length &&
       batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length
     );
-  if (active) return false;
+  if (active || !lifeRequestAvailable(state)) return false;
   return (
     date ===
       localDateKey(
         new ZonedDate(new Date(now).toISOString(), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       ) &&
     date >= ledger.highWaterDate &&
-    planningAllowance(state.backgroundPace, state.seed, date) >
+    planningAllowance(state.backgroundPace, state.seed, date, state) >
       ledger.attempts.filter((row) => row.date === date).length &&
     (!ledger.lastAttemptAt ||
       now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[state.backgroundPace].intervalMs)

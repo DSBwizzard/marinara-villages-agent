@@ -1,3 +1,4 @@
+import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
 import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type {
@@ -158,7 +159,10 @@ export function createWorldCoordination({
             if (state.returnCatchup.batch.status === "completed") settleLocalReturn(state, captured, until, scene);
             else settleMissedInvitedVisit(state, captured.at, until);
           }
-          if (until.getTime() - from.getTime() < 60 * 60_000) recordReturnVisibility(state, until);
+          if (until.getTime() - from.getTime() < 60 * 60_000) {
+            if (state.villageLife) settleElapsedMeetups(state, captured, until, scene);
+            recordReturnVisibility(state, until);
+          }
         });
       };
       const receipt =

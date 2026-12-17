@@ -42,7 +42,8 @@ import { assertCapturedJob, readCapturedInput } from "../adapters/storage/captur
 import { readVillageRoot } from "../adapters/storage/village-repository.js";
 import { connectionFailureKind } from "../domain/rules/connection-failure.js";
 import { badRequest, conflict } from "../domain/rules/errors.js";
-import { reserveEventAttempt } from "../domain/rules/event-attempts.js";
+import { continuousLife } from "../../shared/helpers/activity-policy.js";
+import { reserveEventAttempt, lifeRequestAvailable, reserveLifeRequest } from "../domain/rules/event-attempts.js";
 import { agendaRequestCount, remainingRequests } from "../domain/rules/generation-budgets.js";
 import { localDateKey } from "../domain/rules/resident-planning.js";
 import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
@@ -1018,7 +1019,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const admittedAt = Date.now(),
           queueMs = Math.max(0, Math.round(performance.now() - queuedClock));
         if (stopped || owner !== runOwner) throw new Paused("Background generation stopped.");
-        if ((!job!.finite || catchupBatchId(job!)) && !hasVillagePresence())
+        const dispatchState = await readForJob(job!);
+        const continuous = (state: typeof dispatchState) =>
+          !!job!.automaticDate &&
+          ["resident-planning", "world-development"].includes(job!.kind) &&
+          continuousLife(state);
+        if ((!job!.finite || catchupBatchId(job!)) && !hasVillagePresence() && !continuous(dispatchState))
           throw new Paused("Waiting until Villages is visible.");
         if (pausedConnections.has(model.connectionId) && !job!.retrying) {
           job = await updateJob((current) => ({
@@ -1028,7 +1034,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           }));
           throw new Paused("This connection is paused. Retry an affected job to resume it.");
         }
-        const dispatchState = await readForJob(job!);
         checkCurrent(job!, dispatchState);
         if (options.beforeBackgroundDispatch) {
           const fittedTokens = await options.beforeBackgroundDispatch();
@@ -1065,6 +1070,10 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               villageNow().toISOString(),
               state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
             );
+            if (!hasVillagePresence() && !continuous(state) && (!job!.finite || catchupBatchId(job!)))
+              throw new Paused("Waiting until Villages is visible.");
+            if (!lifeRequestAvailable(state, catchupBatchId(job!)))
+              throw new Paused("Village Life reached its request limit.");
             const reserved = state.eventAttempts?.attempts.some((row) => row.id === job!.id);
             if (!reserved && !activityDispatched(job!)) handlers.get(job!.kind)!.reserve?.(state, job!.input, job!.id);
             if (
@@ -1085,6 +1094,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                 catchupBatchId(job!),
                 job!.kind === "world-development" ? "world" : "resident",
               );
+            reserveLifeRequest(state, job!.id, catchupBatchId(job!));
           });
           ports.activityChanged?.();
         }
@@ -1135,7 +1145,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             const batch = catchupBatchId(job!);
             if (batch && pendingCatchupDispatch.get(id) !== batch)
               throw new Obsolete("This catch-up opportunity is no longer active.");
-            if ((!job!.finite || catchupBatchId(job!)) && !hasVillagePresence())
+            if ((!job!.finite || catchupBatchId(job!)) && !hasVillagePresence() && !continuous(dispatchState))
               throw new Paused("Waiting until Villages is visible.");
             if (
               job!.kind === "weekly-agenda" &&
@@ -1170,7 +1180,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                   const live = await readForJob(job!);
                   checkCurrent(job!, live);
                   assertActive();
-                  if (!hasVillagePresence()) throw new Paused("Waiting until Villages is visible.");
+                  if (!hasVillagePresence() && !continuous(live))
+                    throw new Paused("Waiting until Villages is visible.");
                   job = await updateJob((current) => {
                     if (current?.id !== runJobId || current.attempt !== runAttempt || current.owner !== runOwner)
                       throw new Obsolete("Request admission ownership changed.");
@@ -1400,8 +1411,16 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       let automaticallyRetried = false;
       if (canAutomaticallyRetryBackgroundJob(job) && !pausedConnections.has(job.connectionId)) {
         try {
-          checkCurrent(job, await readForJob(job));
+          const retryState = await readForJob(job);
+          checkCurrent(job, retryState);
           const recovered = recoverSavedResult(job);
+          if (
+            !recovered &&
+            job.automaticDate &&
+            ["resident-planning", "world-development"].includes(job.kind) &&
+            !lifeRequestAvailable(retryState, catchupBatchId(job))
+          )
+            throw new Paused("Village Life reached its request limit.");
           job = await updateJob((current) => {
             automaticallyRetried = false;
             if (
@@ -1583,6 +1602,13 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           previousReasoning: savedPrior.steps[rejectedStep]?.timing?.reasoningRequested,
         });
     }
+    if (
+      !recovered &&
+      !savedCatchupDigest &&
+      catchupBatchId(savedPrior) &&
+      !lifeRequestAvailable(await readForJob(savedPrior), catchupBatchId(savedPrior))
+    )
+      throw conflict("Village Life reached its request limit.");
     // Apply a saved partial response before discarding its bad rows. A lost effect
     // acknowledgement must not cause valid, purchased answers to be regenerated.
     await changeJob(

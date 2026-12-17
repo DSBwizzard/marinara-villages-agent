@@ -1,7 +1,7 @@
 import {
   DEFAULT_VILLAGE_BACKGROUND_PACE,
   isVillageBackgroundPace,
-  VILLAGE_ACTIVITY_POLICY,
+  isVillageLife,
 } from "../../../shared/helpers/activity-policy.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
 import { VillagesRequestError } from "../rules/errors.js";
@@ -950,7 +950,7 @@ export function assertSupportedVillageFormat(raw: Record<string, unknown>): void
 export function decodeReturnCatchup(
   value: unknown,
   holdDamagedDeparture = false,
-  owner?: { seed: string; setupAt: string },
+  owner?: { seed: string; setupAt: string; villageLife?: VillageState["villageLife"] },
 ): VillageState["returnCatchup"] {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value))
@@ -1096,11 +1096,11 @@ export function decodeReturnCatchup(
       !/^\d{4}-\d{2}-\d{2}$/.test(batch.budgetDate) ||
       !Number.isSafeInteger(batch.opportunityLimit) ||
       Number(batch.opportunityLimit) < 0 ||
-      Number(batch.opportunityLimit) > 6 ||
+      Number(batch.opportunityLimit) > (owner?.villageLife ? 20 : 6) ||
       (batch.dailyReviewLimit !== undefined &&
         (!Number.isSafeInteger(batch.dailyReviewLimit) ||
           Number(batch.dailyReviewLimit) < Number(batch.opportunityLimit) ||
-          Number(batch.dailyReviewLimit) > VILLAGE_ACTIVITY_POLICY.lively.reviews))
+          Number(batch.dailyReviewLimit) > (owner?.villageLife ? 20 : 12)))
     )
       throw new Error("The saved Village catch-up allowance could not be read.");
     if (batch.labels !== undefined) {
@@ -1129,7 +1129,7 @@ export function decodeReturnCatchup(
     if (batch.opportunities !== undefined) {
       if (
         !Array.isArray(batch.opportunities) ||
-        batch.opportunities.length > 6 ||
+        batch.opportunities.length > (owner?.villageLife ? 20 : 6) ||
         batch.opportunities.length > Number(batch.opportunityLimit) ||
         typeof batch.from !== "string" ||
         typeof batch.until !== "string"
@@ -1308,6 +1308,25 @@ export function coerceVillageState(
     : [];
   const seen = new Set<string>();
 
+  const requestLog = asRecord(raw.eventAttempts).requests;
+  if (
+    (raw.villageLife !== undefined &&
+      (!isVillageLife(raw.villageLife) || !isVillageBackgroundPace(raw.backgroundPace))) ||
+    (requestLog !== undefined &&
+      (!Array.isArray(requestLog) ||
+        requestLog.length > 120 ||
+        requestLog.some((entry) => {
+          const row = asRecord(entry);
+          return (
+            !Number.isSafeInteger(row.wallTime) ||
+            Number(row.wallTime) < 0 ||
+            typeof row.id !== "string" ||
+            !row.id ||
+            (row.batchId !== undefined && typeof row.batchId !== "string")
+          );
+        })))
+  )
+    throw new Error("The saved Village Life spending limits could not be read.");
   const foundedAt = asIsoString(raw.foundedAt) ?? "";
   const continuity = readContinuity(raw.continuity ?? fallback.continuity, asString(raw.seed));
   const episodes = readEpisodes(raw.episodes ?? fallback.episodes, asString(raw.seed));
@@ -1329,6 +1348,7 @@ export function coerceVillageState(
       ? (structuredClone(raw.eventAttempts) as VillageState["eventAttempts"])
       : undefined,
     returnCatchup: decodeReturnCatchup(raw.returnCatchup, holdDamagedDeparture, {
+      villageLife: isVillageLife(raw.villageLife) ? raw.villageLife : undefined,
       seed: asTrimmedString(raw.seed),
       setupAt: asIsoString(raw.setupAt) ?? "",
     }),
@@ -1460,6 +1480,7 @@ export function coerceVillageState(
     lastKnownTimeZone: boundText(raw.lastKnownTimeZone, 100),
     timeZone: validTimeZone(raw.timeZone) ? raw.timeZone : "",
     clock: decodeVillageClock(raw.clock),
+    ...(isVillageLife(raw.villageLife) ? { villageLife: structuredClone(raw.villageLife) } : {}),
     backgroundPace: isVillageBackgroundPace(raw.backgroundPace) ? raw.backgroundPace : DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: ["gentle", "moderate", "dramatic"].includes(String(raw.narrativeConsequence))
       ? (raw.narrativeConsequence as "gentle" | "moderate" | "dramatic")

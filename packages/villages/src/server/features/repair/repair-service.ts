@@ -143,6 +143,8 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
           Math.max(row.revision, current.narrative?.[key].find((item) => item.id === row.id)?.revision ?? 0) + 1;
   }
   prior.backgroundPace = current.backgroundPace;
+  prior.villageLife = current.villageLife;
+  prior.eventAttempts = structuredClone(current.eventAttempts);
   prior.automaticZonePictures = current.automaticZonePictures;
   if (current.spontaneousEvents) prior.spontaneousEvents = true;
   else delete prior.spontaneousEvents;
@@ -1726,6 +1728,7 @@ export function createRepairService(ports: RepairPorts) {
         "processedActionIds",
         "backgroundReceipts",
         "backgroundPace",
+        "villageLife",
         "narrativeConsequence",
         "selectedLorebookIds",
         "loreTokenBudget",

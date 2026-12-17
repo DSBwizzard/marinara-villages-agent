@@ -32,7 +32,9 @@ await withBrowser(browser, async () => {
       snapshot.clock = structuredClone(clock);
       snapshot.village.instant = clock.instant;
       let value = snapshot;
-      if (path.endsWith("/background/catchup")) value = { batch: null };
+      if (path.endsWith("/debug/return-catchup"))
+        value = { busy: false, blocked: false, requests: 0, events: [], meetings: [] };
+      else if (path.endsWith("/background/catchup")) value = { batch: null };
       else if (path.endsWith("/rooms/active")) value = { session: null, debugDiscardEnabled: false };
       else if (path.endsWith("/town-map")) value = { image: mapImage };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
@@ -137,6 +139,15 @@ await withBrowser(browser, async () => {
     await expect(panel).toContainText("UTC (real time)");
     await expect(realtime).toHaveCount(0);
     assert.equal(clock.advanceMs, 0);
+    await panel.getByRole("button", { name: "Simulate 1 hour", exact: true }).click();
+    await expect(panel.getByRole("status")).toContainText("Simulated 1 of 1");
+    assert.deepEqual(
+      actions.slice(-2).map((row) => row.milliseconds),
+      [1800000, 1800000],
+    );
+    assert.notEqual(actions.at(-1).actionId, actions.at(-2).actionId);
+    await panel.getByText("Private simulation history", { exact: false }).click();
+    await expect(panel).toContainText("No recorded decisions");
     await page.close();
   }
   console.log("Custom time advances, stale conflicts, saved-request retry and desktop/phone layouts passed.");

@@ -597,6 +597,7 @@ export type VillageState = {
   clock: import("../../../shared/contracts/clock.js").VillageClockRecord | null;
   /** Optional resident planning and Wish pace; deterministic life always advances. */
   backgroundPace: VillageBackgroundPace;
+  villageLife?: import("../../../shared/contracts/village.js").VillageLife;
   /** Last local calendar day on which resident planning committed. */
   lastPlanningDate: string;
   planningUsage: { dateKey: string; count: number };

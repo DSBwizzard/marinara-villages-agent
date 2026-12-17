@@ -1,3 +1,4 @@
+import { recentLifeRequests } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT, type ReturnCatchupBatch, type VillageState } from "../models/world.js";
@@ -111,9 +112,19 @@ export function discoverReturnBatch(
   const localNow = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const date = localDateKey(localNow);
   const used = state.eventAttempts?.attempts.filter((row) => row.date === date).length ?? 0;
-  const dailyReviewLimit = planningAllowance(state.backgroundPace, state.seed, date);
+  const dailyReviewLimit = planningAllowance(state.backgroundPace, state.seed, date, state);
   const remaining = Math.max(0, dailyReviewLimit - used);
-  const opportunityLimit = Math.min(6, remaining);
+  const life = state.villageLife;
+  const opportunityLimit = life
+    ? Math.max(
+        0,
+        Math.min(
+          remaining,
+          life.mode === "visible" ? 0 : life.returnLimit,
+          life.requestLimit - recentLifeRequests(state).length,
+        ),
+      )
+    : Math.min(6, remaining);
   let opportunities: NonNullable<NonNullable<VillageState["returnCatchup"]>["batch"]>["opportunities"] = [];
   let reason = "";
   let relationshipRefresh = false,
@@ -140,6 +151,8 @@ export function discoverReturnBatch(
     const historical = {
       ...defaultVillageState(),
       ...capture.world,
+      villageLife: state.villageLife,
+      processedActionIds: state.processedActionIds,
       villagers: capture.world.villagers.filter((person) => !pending.has(person.incarnation)),
       ...(residentEligible ? { continuity: state.continuity, episodes: state.episodes } : {}),
     };

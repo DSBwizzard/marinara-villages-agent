@@ -1,3 +1,4 @@
+import { villageLifeReviews } from "../packages/villages/src/shared/helpers/activity-policy.js";
 import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
@@ -6,6 +7,8 @@ import {
   coerceVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
+  lifeRequestAvailable,
+  reserveLifeRequest,
   activityDate,
   eventAttemptAvailable,
   reserveEventAttempt,
@@ -304,4 +307,31 @@ try {
 } finally {
   stop();
   releaseClock();
+}
+
+{
+  const world = defaultVillageState();
+  world.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
+  const wall = Date.parse("2026-10-01T01:00:00Z");
+  for (const [n, scale] of [
+    [1, 1],
+    [3, 2],
+    [6, 3],
+    [9, 4],
+    [12, 5],
+  ] as const)
+    assert.deepEqual(
+      (["quiet", "balanced", "lively"] as const).map((pace) => villageLifeReviews(pace, n)),
+      [scale, 2 * scale, 4 * scale],
+    );
+  reserveLifeRequest(world, "first", "return", wall);
+  assert.throws(() => reserveLifeRequest(world, "retry", "return", wall + 1));
+  reserveLifeRequest(world, "second", undefined, wall + 2);
+  reserveLifeRequest(world, "second", undefined, wall + 3);
+  const reloaded = coerceVillageState(structuredClone(world));
+  assert.equal(lifeRequestAvailable(reloaded, undefined, wall + 86_399_999), false);
+  assert.equal(lifeRequestAvailable(reloaded, undefined, wall + 86_400_000), true);
+  assert.equal(lifeRequestAvailable(reloaded, "return", wall + 86_400_000), false);
+  assert.throws(() => coerceVillageState({ ...world, villageLife: { ...world.villageLife, requestLimit: -1 } }));
+  assert.throws(() => coerceVillageState({ ...world, eventAttempts: { ...world.eventAttempts, requests: [{}] } }));
 }

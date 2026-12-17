@@ -291,10 +291,44 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return fail(reply, error, "checking Village catch-up");
     }
   });
-  app.get("/debug/return-catchup", async (_request, reply) => {
+  app.get<{ Querystring: { simulation?: string } }>("/debug/return-catchup", async (_request, reply) => {
     try {
-      const tracking = (await readVillageSnapshot()).returnCatchup;
+      const state = await readVillageSnapshot();
+      const tracking = state.returnCatchup;
       const batch = tracking?.batch;
+      if (_request.query?.simulation === "1") {
+        const jobs = (await backgroundWorkSummaries()).filter((job) =>
+          ["resident-planning", "world-development", "weekly-agenda"].includes(job.kind),
+        );
+        const names = (ids: string[]) =>
+          ids
+            .map(
+              (id) =>
+                state.villagers.find((person) => person.characterId === id)?.cardSnapshot.name ?? "Former resident",
+            )
+            .join(", ");
+        return {
+          busy:
+            jobs.some((job) => ["running", "queued"].includes(job.status)) ||
+            batch?.status === "queued" ||
+            batch?.status === "running",
+          blocked:
+            jobs.some((job) => ["failed", "interrupted", "paused"].includes(job.status)) || batch?.status === "failed",
+          requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
+          events: (state.eventAttempts?.decisions ?? [])
+            .map((row) => ({ ...row, people: names(row.people) }))
+            .reverse(),
+          meetings: state.residentPlans.plans
+            .filter((plan) => plan.followThrough)
+            .map((plan) => ({
+              people: names(plan.actors.map((a) => a.id)),
+              date: plan.dateKey,
+              minute: plan.startMinute,
+              status: plan.status,
+            }))
+            .reverse(),
+        };
+      }
       if (!batch) return { batch: null, history: [] };
       const withJobs = async (period: typeof batch) => ({
         ...period,

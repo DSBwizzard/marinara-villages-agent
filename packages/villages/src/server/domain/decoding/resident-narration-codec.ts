@@ -100,7 +100,13 @@ const capture = z
       JSON.stringify(value.actors.map((actor) => actor.id)) === JSON.stringify(source.actorIds) &&
       (JSON.stringify(value.context.actors.map((actor) => actor.id)) ===
         JSON.stringify(["player", ...source.actorIds]) ||
-        ((value.historical || room?.soloEntry) &&
+        ((value.historical ||
+          room?.soloEntry ||
+          (source.kind === "routine" &&
+            source.id.startsWith("initiative-") &&
+            !source.venueId &&
+            !source.zoneId &&
+            source.actorIds.length <= 2)) &&
           JSON.stringify(value.context.actors.map((actor) => actor.id)) === JSON.stringify(source.actorIds))) &&
       value.actors.every(
         (actor) =>

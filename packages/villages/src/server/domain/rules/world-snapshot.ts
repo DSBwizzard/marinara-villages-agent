@@ -1,3 +1,4 @@
+import { recentLifeRequests } from "./event-attempts.js";
 import { VILLAGE_BACKGROUND_PACES } from "../../../shared/helpers/activity-policy.js";
 import { observedZone } from "./zone-observation.js";
 import type { VenueScene } from "../models/scene-model.js";
@@ -207,6 +208,9 @@ export function villageSettings(
       ),
     ].filter((row) => row.entries.length),
     backgroundPace: village.backgroundPace,
+    ...(village.villageLife
+      ? { villageLife: village.villageLife, lifeRequests: recentLifeRequests(village).length }
+      : {}),
     narrativeConsequence: village.narrativeConsequence ?? "gentle",
     backgroundPaces: VILLAGE_BACKGROUND_PACES,
     characterSpeechColors: village.characterSpeechColors,

@@ -248,7 +248,9 @@ export function captureResidentNarration(
       }
     : captureContinuityContext(
         state,
-        historical ? opportunity.actorIds : ["player", ...opportunity.actorIds],
+        historical || opportunity.id.startsWith("initiative-")
+          ? opportunity.actorIds
+          : ["player", ...opportunity.actorIds],
         opportunity.kind === "relationship" ? "player" : opportunity.facts.join(" "),
         at,
         opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,

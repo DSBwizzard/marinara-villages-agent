@@ -1,6 +1,6 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
+// Test cases: resident-planning/initiative, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -118,6 +118,10 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
   };
   const service = createResidentPlanning({
     activeVenueSession: async () => activeScene,
+    mutateVillageState: async (change) => {
+      change(state);
+      return state;
+    },
     readVillageState: async () => state,
     readEffectiveVillagerCard,
     queueBackgroundJob: async (input) => {
@@ -1013,5 +1017,62 @@ await runCase("resident-planning/background-recovery", async () => {
     );
   } finally {
     storage.release();
+  }
+});
+
+await runCase("resident-planning/initiative", async () => {
+  const source = new Date("2026-10-15T12:00:00Z");
+  const f = fixture(source);
+  f.state.villageLife = { mode: "continuous", requestLimit: 4, returnLimit: 2 };
+  const other = f.state.venues.find(
+    (venue) => venue.id !== "square" && venue.zones?.some((z) => z.kind !== "exterior"),
+  )!;
+  const second = f.state.villagers[1]!.agenda!.day[0]!;
+  second.venueId = other.id;
+  second.zoneId = other.zones!.find((z) => z.kind !== "exterior")!.id;
+  for (const resident of f.state.villagers)
+    resident.agenda!.activeDay = {
+      dateKey: "2026-10-15",
+      weekday: "Thursday",
+      scheduleInformed: false,
+      blocks: resident.agenda!.day,
+    };
+  let now = source;
+  const release = configureVillageClock({ now: () => now, observe: async () => null });
+  try {
+    await f.service.reconcile(now);
+    const input = readResidentPlanningInput(f.queued[0].input);
+    const { opportunity } = input.context.narration;
+    assert.match(opportunity.id, /^initiative-/);
+    assert.equal(opportunity.venueId, "");
+    assert.equal(input.context.plans.length > 0, true);
+    const [by, to] = opportunity.actorIds;
+    const invitation = { by, to, offer: input.context.plans[0]!.id, answer: "accept" };
+    assert.throws(() => readResidentPlanningProposal({ invitation: { ...invitation, to: by } }, input.context));
+    assert.throws(() =>
+      readResidentPlanningProposal({ invitation: { ...invitation, offer: "invented" } }, input.context),
+    );
+    assert.throws(() =>
+      readResidentPlanningProposal({ invitation: { ...invitation, answer: "counter" } }, input.context),
+    );
+    assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
+    f.payload({ invitation });
+    const result = await f.service.handler.generate(input);
+    f.service.handler.apply(f.state, input, result, { retrying: false });
+    const plan = f.state.residentPlans.plans.at(-1)!;
+    assert.equal(plan.status, "planned");
+    assert.equal(plan.followThrough, true);
+    assert.equal(
+      f.views("player").some((row) => JSON.stringify(row).includes("privately invited")),
+      false,
+    );
+    now = new Date(source);
+    now.setUTCHours(0, plan.startMinute + 1);
+    await f.service.settleAttendance(now);
+    assert.equal(f.state.residentPlans.plans.at(-1)!.status, "completed");
+    await f.service.reconcile(now, true);
+    assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + ":encounter");
+  } finally {
+    release();
   }
 });

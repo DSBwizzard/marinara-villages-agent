@@ -1,3 +1,4 @@
+import { villageLifeReviews } from "../../../shared/helpers/activity-policy.js";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import { RecallCapacityError } from "./recall-capacity.js";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
@@ -40,6 +41,7 @@ import type { VillageMoment } from "./village-clock.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { unreadRoomWriting } from "./continuity-retrieval.js";
+import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { agendaAt, restingAgendaBlock } from "./agenda-plan.js";
 import { RESIDENT_SOURCE_REQUIRED, RESIDENT_SOURCE_STAGE, WorkFailureError } from "./work-failure.js";
 
@@ -63,7 +65,13 @@ export function localDateKey(now: Date): string {
     String(now.getDate()).padStart(2, "0")
   );
 }
-export function planningAllowance(pace: VillageBackgroundPace, _seed: string, _date: string): number {
+export function planningAllowance(
+  pace: VillageBackgroundPace,
+  _seed: string,
+  _date: string,
+  state?: VillageState,
+): number {
+  if (state?.villageLife) return villageLifeReviews(pace, state.villagers.length);
   return VILLAGE_ACTIVITY_POLICY[pace].reviews;
 }
 /** Review a shared scheduled visit once per group and Zone per Village day. */
@@ -132,7 +140,43 @@ export function residentPlanningOpportunity(
       };
     }
   }
+  if (village.villageLife) {
+    const free = residents.filter((resident) => {
+      const block = agendaAt(resident.agenda, moment.minuteOfDay, at);
+      return block && flexibleAgendaBlock(block) && !restingAgendaBlock(block);
+    });
+    const order = (id: string) => hashString([village.seed, date, id].join("|"));
+    free.sort((a, b) => order(a.characterId) - order(b.characterId));
+    for (const initiator of free) {
+      const actor = initiator.characterId;
+      const id = initiativeIdentity(village.seed, date, actor);
+      if (village.processedActionIds.includes(id)) continue;
+      const other = free.find(
+        (person) =>
+          person.characterId !== actor &&
+          !village.residentPlans.plans.some(
+            (plan) =>
+              plan.dateKey === date &&
+              plan.kind === "meeting" &&
+              plan.actors.some((p) => p.id === actor) &&
+              plan.actors.some((p) => p.id === person.characterId),
+          ),
+      );
+      return {
+        id,
+        kind: "routine",
+        actorIds: other ? [actor, other.characterId] : [actor],
+        venueId: "",
+        startsAt: moment.instant,
+        endsAt: moment.instant,
+        facts: ["Free time for a private decision. Nobody is physically present with the initiator by implication."],
+      };
+    }
+  }
   return null;
+}
+export function initiativeIdentity(seed: string, date: string, actor: string) {
+  return "initiative-" + hashString([seed, date, actor].join("|"));
 }
 export function residentEncounterPlace(
   venues: readonly VillageVenue[],
@@ -198,6 +242,17 @@ const proposal = z
     keep: z.array(z.unknown()).max(32).default([]),
     requires: z.array(effectId).max(48).default([]),
     commands: z.array(z.unknown()).max(16).default([]),
+    invitation: z
+      .object({
+        by: id,
+        to: id,
+        offer: id,
+        answer: z.enum(["accept", "decline", "counter"]),
+        alternative: id.optional(),
+        agreedBy: id.optional(),
+      })
+      .strict()
+      .optional(),
     planId: id.optional(),
     planAgreement: z.array(effectId).min(2).max(4).optional(),
     planWishId: id.optional(),
@@ -233,6 +288,33 @@ const newPerception = z
 export function buildResidentPlanningMessages(context: ResidentPlanningContext): CapabilityLanguageModelMessage[] {
   const capture = readResidentNarrationCapture(context.narration),
     offered = capture.opportunity;
+  if (offered.id.startsWith("initiative-")) {
+    return [
+      {
+        role: "system",
+        content: [
+          "Return one JSON object. The first resident has free time. Use their personality, private Wishes, memories and relationships to choose an intention. Each resident knows only their own evidence. They may do nothing ({}).",
+          "A private decision or personal pursuit uses reflection:{actorId,text} for the first resident only, with any grounded personal memory in keep sourced to segment:reflection. Ideas do not establish external results. No dialogue, mail, commands or invented witnesses.",
+          ...(context.plans.length
+            ? [
+                "Instead, if the first resident has a reason to contact the second, choose one private invitation. Use invitation:{by:first resident ID,to:second resident ID,offer:exact plan ID,answer:accept or decline}. Decide the answer independently from the recipient's knowledge and preferences. For a counteroffer use answer:counter, alternative:a different offered plan ID and agreedBy:the first resident ID only if they agree. No other fields. Silence is fine. An invitation shares only the place and time, never private reasons.",
+              ]
+            : []),
+          RESIDENT_KEEP,
+          OBSERVED_MEMORY_DIRECTION,
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          residents: context.residents,
+          calendar: context.moment,
+          continuity: capture.context.prompt,
+          plans: context.plans,
+        }),
+      },
+    ];
+  }
   if (capture.room?.soloEntry) {
     const entry = capture.room.packet.entries.find((row) => row.id === capture.room!.soloEntry)!;
     return [
@@ -425,6 +507,50 @@ export function readResidentPlanningProposal(
 ): ResidentPlanningProposal {
   const value = proposal.parse(payload),
     actors = context.narration.opportunity.actorIds;
+  const initiative = context.narration.opportunity.id.startsWith("initiative-");
+  if (initiative)
+    memoryRequire(
+      !value.encounter &&
+        !value.mail &&
+        !value.discovery &&
+        !value.planId &&
+        !value.planAgreement &&
+        !value.planWishId &&
+        !value.routineIdea &&
+        !value.commands.length &&
+        !value.housingRequests.length &&
+        (!value.reflection || value.reflection.actorId === actors[0]),
+      "invalid private decision",
+    );
+  if (value.invitation) {
+    const choice = value.invitation;
+    const allowed = (id?: string) =>
+      context.plans.some(
+        (p) =>
+          p.id === id &&
+          p.followThrough &&
+          p.kind === "meeting" &&
+          p.actors.length === 2 &&
+          p.actors.every(({ id }) => actors.includes(id)),
+      );
+    memoryRequire(
+      initiative &&
+        !context.catchup &&
+        actors.length === 2 &&
+        choice.by === actors[0] &&
+        choice.to === actors[1] &&
+        choice.by !== choice.to &&
+        !value.reflection &&
+        !value.keep.length &&
+        !value.requires.length &&
+        allowed(choice.offer) &&
+        (choice.answer === "counter"
+          ? choice.agreedBy === choice.by && choice.alternative !== choice.offer && allowed(choice.alternative)
+          : !choice.agreedBy && !choice.alternative),
+      "private invitation changed its terms or participants",
+    );
+    return value;
+  }
   if (context.narration.room?.soloEntry) {
     memoryRequire(
       !value.encounter &&
@@ -560,7 +686,8 @@ export function readResidentPlanningProposal(
 /** Fresh and recovered results obey the same historical authority. */
 export function assertCatchupChoices(payload: ResidentPlanningProposal) {
   memoryRequire(
-    !payload.mail &&
+    !payload.invitation &&
+      !payload.mail &&
       !payload.planId &&
       !payload.planWishId &&
       !payload.routineIdea &&

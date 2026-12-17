@@ -1,3 +1,5 @@
+import { continuousLife } from "../../../shared/helpers/activity-policy.js";
+import { lifeRequestAvailable } from "../../domain/rules/event-attempts.js";
 import { randomUUID } from "node:crypto";
 import type { ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
@@ -168,12 +170,17 @@ export function createReturnCatchup(ports: Ports) {
       discoverReturnBatch(state, new Date(deferredReturnAt), id, queued);
       if (tracking.batch?.status === "completed")
         settleLocalReturn(state, deferredCapture, new Date(deferredReturnAt), scene);
-    } else if (!ports.hasPresence()) {
+    } else if (!ports.hasPresence() && !continuousLife(state)) {
       if (deferredCapture) tracking.capture = deferredCapture;
       else delete tracking.capture;
     } else {
       recordReturnVisibility(state, now);
     }
+  }
+  async function checkpointContinuous(now: Date) {
+    await mutate((state) => {
+      if (continuousLife(state) && !ports.hasPresence()) recordReturnVisibility(state, now);
+    });
   }
   async function recordVisible(now: Date, visible = true): Promise<void> {
     const wallTime = Date.now();
@@ -206,7 +213,7 @@ export function createReturnCatchup(ports: Ports) {
     if (advancing) return Promise.resolve();
     advancing = true;
     return serial(async () => {
-      for (let iteration = 0; iteration < 16; iteration++) {
+      for (let iteration = 0; iteration < 48; iteration++) {
         const state = await readAuthority();
         ports.recoverDeparture?.(state);
         const tracking = state.returnCatchup,
@@ -262,14 +269,15 @@ export function createReturnCatchup(ports: Ports) {
             finishBatch(world, now, nextId, scene, queued);
             completed = true;
           });
-          if (completed && ports.hasPresence()) await ports.afterSettle?.();
+          if (completed && (ports.hasPresence() || continuousLife(state))) await ports.afterSettle?.();
           return;
         }
         if (batch.status === "failed") {
           const record = batch.records?.find((row) => !["settled", "rejected"].includes(row.status));
           const opportunity = batch.opportunities?.find((row) => row.id === record?.opportunityId);
           if (
-            !ports.hasPresence() ||
+            (!ports.hasPresence() && !continuousLife(state)) ||
+            !lifeRequestAvailable(state, batch.id) ||
             !record ||
             !opportunity ||
             record.automaticRetryUsed ||
@@ -324,15 +332,29 @@ export function createReturnCatchup(ports: Ports) {
             completed = true;
           });
           if (appended) continue;
-          if (completed && ports.hasPresence()) await ports.afterSettle?.();
+          if (completed && (ports.hasPresence() || continuousLife(state))) await ports.afterSettle?.();
           return;
         }
         const opportunity = batch.opportunities?.find((row) => row.id === record.opportunityId);
         if (!opportunity) throw conflict("The saved catch-up opportunity is missing.");
-        if (!ports.hasPresence()) return;
+        if (!ports.hasPresence() && !continuousLife(state)) return;
         const subject = returnCatchupSubject(batch.id, opportunity.id);
         const job = await ports.job(opportunity.kind === "world" ? "world-development" : "resident-planning", subject);
         if (record.status === "queued" && job) {
+          if (
+            !lifeRequestAvailable(state, batch.id) &&
+            !ports.decidingAutomaticRetry?.(job) &&
+            !savedCatchupApplication(job) &&
+            ((job.status === "paused" && job.error === "Village Life reached its request limit.") ||
+              (job.status === "failed" && !!catchupGenerationRetry(job)))
+          ) {
+            await update(batch.id, (world) => {
+              const pending = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === opportunity.id)!;
+              pending.status = "rejected";
+              pending.error = "Village Life reached its request limit before another attempt.";
+            });
+            continue;
+          }
           if (job.status === "queued" || job.status === "running" || (job.status === "paused" && !job.connectionPaused))
             return;
           if (["failed", "interrupted", "paused"].includes(job.status)) {
@@ -363,6 +385,14 @@ export function createReturnCatchup(ports: Ports) {
               world.narrative.claims = world.narrative.claims.filter(
                 (claim) => claim.attemptId !== job.id || claim.batchId !== batch.id,
               );
+          });
+          continue;
+        }
+        if (!lifeRequestAvailable(state, batch.id)) {
+          await update(batch.id, (world) => {
+            const pending = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === opportunity.id)!;
+            pending.status = "rejected";
+            pending.error = "Village Life reached its request limit.";
           });
           continue;
         }
@@ -429,6 +459,8 @@ export function createReturnCatchup(ports: Ports) {
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
       const savedReply = "savedReply" in expected ? expected.savedReply : undefined;
+      if (savedReply === undefined && !lifeRequestAvailable(state, batch.id))
+        throw conflict("Village Life reached its request limit.");
       if ("opportunityId" in expected) {
         if (job || !opportunity || opportunity.id !== expected.opportunityId)
           throw conflict("Catch-up preparation changed. Refresh its status.");
@@ -488,6 +520,7 @@ export function createReturnCatchup(ports: Ports) {
   return {
     prepare,
     recordVisible,
+    checkpointContinuous,
     departureRecovery: ports.recoverDeparture,
     advance,
     retry,

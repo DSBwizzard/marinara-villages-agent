@@ -4,7 +4,8 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
-import { localDateKey } from "./resident-planning.js";
+import { flexibleAgendaBlock } from "./agenda-flexibility.js";
+import { initiativeIdentity, localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { restingAgendaBlock } from "./agenda-plan.js";
@@ -28,7 +29,7 @@ export function returnCatchupOpportunities(
     end = until.getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < HOUR)
     return { opportunities: [], reason: "The absence was shorter than one hour." };
-  const cap = Math.max(0, Math.min(6, Math.floor(limit)));
+  const cap = Math.max(0, Math.min(captured.villageLife ? 20 : 6, Math.floor(limit)));
   if (!cap) return { opportunities: [], reason: "No resident activity allowance remains." };
   const zone = captured.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   // A fixed recent window bounds work even after years away. Schedule boundaries,
@@ -105,11 +106,28 @@ export function returnCatchupOpportunities(
           omissions.add("Sleeping intervals were skipped.");
           continue;
         }
-        if (!outing && !block?.venueId) {
+        if (captured.villageLife && !outing && block && flexibleAgendaBlock(block)) {
+          const id = initiativeIdentity(captured.seed, localDateKey(at), resident.characterId);
+          if (!seen.has(id) && !captured.processedActionIds.includes(id)) {
+            seen.add(id);
+            candidates.push({
+              id,
+              kind: "routine",
+              actorIds: [resident.characterId],
+              venueId: "",
+              startsAt: at.toISOString(),
+              endsAt: at.toISOString(),
+              facts: ["Private free time in the saved schedule."],
+            });
+          }
+        }
+        if (!captured.villageLife && !outing && !block?.venueId) {
           omissions.add("Some routines did not identify a Venue for an encounter.");
           continue;
         }
-        const venue = outing?.venue ?? captured.venues.find((row) => row.id === block?.venueId);
+        const venue =
+          outing?.venue ??
+          captured.venues.find((row) => row.id === (block?.venueId || presence.get(resident.characterId)?.id));
         if (!venue) {
           omissions.add("Some scheduled Venues were unavailable.");
           continue;
@@ -136,9 +154,17 @@ export function returnCatchupOpportunities(
         if (seen.has(key)) continue;
         seen.add(key);
         const instant = at.toISOString();
+        const identity =
+          "planning-" +
+          hashString([captured.seed, localDateKey(at), actorIds.toSorted().join(","), venueId, zoneId].join("|"));
+        if (captured.villageLife && captured.processedActionIds.includes(identity)) continue;
         candidates.push({
-          id:
-            "return-" + at.getTime() + "-" + hashString([captured.seed, actorIds.join(","), venueId, zoneId].join("|")),
+          id: captured.villageLife
+            ? identity
+            : "return-" +
+              at.getTime() +
+              "-" +
+              hashString([captured.seed, actorIds.join(","), venueId, zoneId].join("|")),
           kind: "encounter",
           startsAt: instant,
           endsAt: instant,
@@ -151,8 +177,21 @@ export function returnCatchupOpportunities(
     }
     day.setDate(day.getDate() + 1);
   }
-  const supported = candidates.filter(eligible);
+  const supported = candidates.filter(eligible).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   let chosen = supported.slice(0, cap).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  if (captured.villageLife && supported.length > cap) {
+    chosen = [];
+    const usedActors = new Map<string, number>();
+    for (let i = 0; i < cap; i++) {
+      const left = Math.floor((i * supported.length) / cap),
+        right = Math.floor(((i + 1) * supported.length) / cap);
+      const score = (row: ResidentPlanningOpportunity) =>
+        Number(row.kind === "encounter") * 4 - row.actorIds.reduce((n, id) => n + (usedActors.get(id) ?? 0), 0);
+      const selected = supported.slice(left, right).sort((a, b) => score(b) - score(a))[0]!;
+      chosen.push(selected);
+      for (const actor of selected.actorIds) usedActors.set(actor, (usedActors.get(actor) ?? 0) + 1);
+    }
+  }
   if (captured.narrative?.situations.some((row) => row.status === "active")) {
     chosen = [];
     let lane = preferredActivityLane(captured);
