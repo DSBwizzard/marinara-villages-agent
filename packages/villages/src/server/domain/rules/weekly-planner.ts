@@ -72,7 +72,11 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   "No change": ["quiet", "Quiet review"],
 };
 
-export function weeklyPlanner(state: VillageState, requested?: string): PlannerWeek {
+export function weeklyPlanner(
+  state: VillageState,
+  requested?: string,
+  clockAt = state.simulatedThrough || state.foundedAt || state.setupAt,
+): PlannerWeek {
   if (
     requested !== undefined &&
     (!/^\d{4}-\d{2}-\d{2}$/.test(requested) ||
@@ -85,7 +89,7 @@ export function weeklyPlanner(state: VillageState, requested?: string): PlannerW
     const at = new ZonedDate(iso, zone);
     return { date: localDateKey(at), minute: at.getHours() * 60 + at.getMinutes() };
   };
-  const today = stamp(state.simulatedThrough).date;
+  const today = stamp(clockAt).date;
   const log = state.eventAttempts?.decisions ?? [];
   const records = state.episodes.records.filter((e) => !e.sceneId);
   const episodes = records.filter((e) => e.opportunity);

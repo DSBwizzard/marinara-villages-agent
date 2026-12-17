@@ -296,7 +296,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
   app.get<{ Querystring: { date?: string } }>("/debug/weekly-planner", async (request, reply) => {
     try {
       const state = await readVillageSnapshot({ memories: true });
-      return weeklyPlanner(state, request.query?.date);
+      return weeklyPlanner(state, request.query?.date, state.simulatedThrough || villageNow().toISOString());
     } catch (error) {
       return fail(reply, error, "reading private simulation history");
     }
