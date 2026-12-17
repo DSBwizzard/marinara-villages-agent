@@ -198,6 +198,31 @@ export function catchupGenerationRetry(job: Job | null): { instanceId: string; a
     return { instanceId: job.instanceId, attempt: job.attempt };
 }
 
+/** Only a finished, unusable model response can be retired when a DEBUG allowance runs out. */
+export function rejectedSimulationReply(job: Job): boolean {
+  const step = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  return (
+    job.status === "failed" &&
+    !job.replacement &&
+    !job.partialResult &&
+    !job.hasResult &&
+    backgroundRecoveryState(job) !== "uncertain" &&
+    step?.status === "completed" &&
+    step.timing?.outcome === "complete" &&
+    !!(step.response || step.responseRef) &&
+    [
+      "empty_output",
+      "invalid_json",
+      "invalid_reply",
+      "missing_result",
+      "duplicate_result",
+      "output_limit",
+      "invalid_citation",
+      "unsupported_outcome",
+    ].includes(job.failure?.cause ?? "")
+  );
+}
+
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
   const guardedCatchupRetry =

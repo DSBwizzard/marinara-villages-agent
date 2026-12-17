@@ -1,20 +1,100 @@
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
+import type { SimulationStep, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import { badRequest, conflict } from "./errors.js";
+import { MAX_SIMULATION_REQUESTS, VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import type { VillageState } from "../models/world.js";
 import { localDateKey, planningAllowance } from "./resident-planning.js";
 
 export type EventAttemptLedger = {
   highWaterDate: string;
+  simulation?: SimulationStep & { actionId: string; used: number; advancedAt: number };
   decisions?: { at: string; kind: string; people: string[]; result: string; updates: number; historical: boolean }[];
   requests?: { wallTime: number; id: string; batchId?: string }[];
   lastAttemptAt: string;
   attempts: { id: string; date: string; at: string; batchId?: string; origin?: "resident" | "world" | "scene" }[];
 };
 export const emptyEventAttempts = (): EventAttemptLedger => ({ highWaterDate: "", lastAttemptAt: "", attempts: [] });
+function validStep(step: SimulationStep) {
+  return (
+    !!step &&
+    typeof step.id === "string" &&
+    /^[a-zA-Z0-9-]{1,100}$/.test(step.id) &&
+    [1, 2, 48, 336].includes(step.steps) &&
+    Number.isSafeInteger(step.step) &&
+    step.step >= 1 &&
+    step.step <= step.steps &&
+    Number.isSafeInteger(step.limit) &&
+    step.limit >= 0 &&
+    step.limit <= MAX_SIMULATION_REQUESTS
+  );
+}
+export function validSavedSimulation(raw: unknown) {
+  const run = raw as NonNullable<EventAttemptLedger["simulation"]>;
+  return (
+    validStep(run) &&
+    typeof run.actionId === "string" &&
+    /^[a-zA-Z0-9-]{1,100}$/.test(run.actionId) &&
+    (run.step === 1) === (run.id === run.actionId) &&
+    Number.isSafeInteger(run.used) &&
+    run.used >= 0 &&
+    run.used <= run.limit &&
+    Number.isSafeInteger(run.advancedAt) &&
+    run.advancedAt >= 0
+  );
+}
+/** Called only in the clock transaction for a fresh action. The first action owns the run. */
+export function advanceSimulation(state: VillageState, request: VillageTimeAdvance, advancedAt: number) {
+  const step = request.simulation;
+  if (!step || !validStep(step) || request.milliseconds !== (step.steps === 1 ? 604_800_000 : 1_800_000))
+    throw badRequest("Choose a simulation length and request allowance.");
+  if (step.limit && (!state.villageLife || state.backgroundPace === "off"))
+    throw conflict("Apply Village Life with a Pace before allowing simulation requests.");
+  const ledger = (state.eventAttempts ??= emptyEventAttempts());
+  const prior = ledger.simulation;
+  if (step.step === 1) {
+    if (request.actionId !== step.id) throw conflict("Start a new simulation.");
+  } else if (
+    !prior ||
+    step.id !== prior.id ||
+    step.limit !== prior.limit ||
+    step.steps !== prior.steps ||
+    step.step !== prior.step + 1 ||
+    prior.id === request.actionId ||
+    (prior.limit && prior.used >= prior.limit)
+  ) {
+    throw conflict("This simulation changed or reached its request limit. Start a new run.");
+  }
+  ledger.simulation = {
+    id: step.id,
+    steps: step.steps,
+    step: step.step,
+    limit: step.limit,
+    actionId: request.actionId,
+    used: step.step === 1 ? 0 : prior!.used,
+    advancedAt,
+  };
+}
+export function simulationAbsence(state: VillageState, batchId?: string) {
+  const run = state.eventAttempts?.simulation;
+  return run?.steps === 1 && run.id === batchId ? run : undefined;
+}
 export function recentLifeRequests(state: VillageState, wallTime = Date.now()) {
   return (state.eventAttempts?.requests ?? []).filter((row) => row.wallTime > wallTime - 86_400_000);
 }
-export function lifeRequestAvailable(state: VillageState, batchId?: string, wallTime = Date.now()): boolean {
+export function lifeRequestAvailable(
+  state: VillageState,
+  batchId?: string,
+  wallTime = Date.now(),
+  simulationStep?: string,
+): boolean {
+  const run = state.eventAttempts?.simulation;
+  if (simulationStep !== undefined || simulationAbsence(state, batchId))
+    return (
+      !!run &&
+      (batchId ? run.steps === 1 && run.id === batchId : run.steps !== 1) &&
+      (simulationStep === undefined || simulationStep === run.actionId) &&
+      run.used < run.limit
+    );
   const life = state.villageLife;
   if (!life) return true;
   return (
@@ -23,9 +103,20 @@ export function lifeRequestAvailable(state: VillageState, batchId?: string, wall
       (state.eventAttempts?.requests ?? []).filter((row) => row.batchId === batchId).length < life.returnLimit)
   );
 }
-export function reserveLifeRequest(state: VillageState, id: string, batchId?: string, wallTime = Date.now()) {
+export function reserveLifeRequest(
+  state: VillageState,
+  id: string,
+  batchId?: string,
+  wallTime = Date.now(),
+  simulationStep?: string,
+) {
+  if (!lifeRequestAvailable(state, batchId, wallTime, simulationStep))
+    throw new Error("Village Life has reached its request limit.");
+  if (simulationStep !== undefined || simulationAbsence(state, batchId)) {
+    state.eventAttempts!.simulation!.used++;
+    return;
+  }
   if (!state.villageLife) return;
-  if (!lifeRequestAvailable(state, batchId, wallTime)) throw new Error("Village Life has reached its request limit.");
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   ledger.requests = (ledger.requests ?? []).filter(
     (row) => row.wallTime > wallTime - 86_400_000 || (batchId && row.batchId === batchId),
@@ -57,7 +148,13 @@ export function nextEventAttemptAt(state: VillageState, now: Date): number | nul
   }
   return next;
 }
-export function eventAttemptAvailable(state: VillageState, date: string, now: number, batchId?: string): boolean {
+export function eventAttemptAvailable(
+  state: VillageState,
+  date: string,
+  now: number,
+  batchId?: string,
+  simulationStep?: string,
+): boolean {
   const ledger = state.eventAttempts ?? emptyEventAttempts();
   const batch = state.returnCatchup?.batch;
   const active = batch && !["completed", "cancelled"].includes(batch.status);
@@ -74,7 +171,7 @@ export function eventAttemptAvailable(state: VillageState, date: string, now: nu
         ledger.attempts.filter((row) => row.date === date).length &&
       batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length
     );
-  if (active || !lifeRequestAvailable(state)) return false;
+  if (active || !lifeRequestAvailable(state, undefined, Date.now(), simulationStep)) return false;
   return (
     date ===
       localDateKey(
@@ -95,6 +192,7 @@ export function reserveEventAttempt(
   now: number,
   batchId?: string,
   origin: "resident" | "world" | "scene" = "resident",
+  simulationStep?: string,
 ): void {
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   if (batchId && (state.returnCatchup?.batch?.id !== batchId || state.returnCatchup.batch.status !== "running"))
@@ -105,7 +203,7 @@ export function reserveEventAttempt(
     if (existing.date !== date) throw new Error("Resident activity reservation belongs to another date.");
     return;
   }
-  if (!eventAttemptAvailable(state, date, now, batchId))
+  if (!eventAttemptAvailable(state, date, now, batchId, simulationStep))
     throw new Error("Automatic resident activity budget is unavailable.");
   if (date > ledger.highWaterDate) ledger.highWaterDate = date;
   ledger.lastAttemptAt = new Date(now).toISOString();

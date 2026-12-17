@@ -61,6 +61,7 @@ import {
   isBackgroundInput,
   isBackgroundRecoveryRecord,
   rejectedResidentSourceStep,
+  rejectedSimulationReply,
   savedCatchupApplication,
 } from "../domain/rules/work-recovery.js";
 import type { mutateVillageState, readVillageState } from "../features/world/village-store.js";
@@ -1055,7 +1056,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         if (
           ["resident-planning", "world-development"].includes(job!.kind) &&
           job!.automaticDate &&
-          (!job!.retrying || catchupBatchId(job!))
+          (!job!.retrying || catchupBatchId(job!) || job!.simulationStep)
         ) {
           if (!job!.retrying && job!.requests >= 1 + Number(!!job!.automaticRetryUsed))
             throw new Error("Automatic resident activity exhausted its principal request allowance.");
@@ -1072,7 +1073,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             );
             if (!hasVillagePresence() && !continuous(state) && (!job!.finite || catchupBatchId(job!)))
               throw new Paused("Waiting until Villages is visible.");
-            if (!lifeRequestAvailable(state, catchupBatchId(job!)))
+            if (!lifeRequestAvailable(state, catchupBatchId(job!), Date.now(), job!.simulationStep))
               throw new Paused("Village Life reached its request limit.");
             const reserved = state.eventAttempts?.attempts.some((row) => row.id === job!.id);
             if (!reserved && !activityDispatched(job!)) handlers.get(job!.kind)!.reserve?.(state, job!.input, job!.id);
@@ -1093,8 +1094,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                 villageNow().getTime(),
                 catchupBatchId(job!),
                 job!.kind === "world-development" ? "world" : "resident",
+                job!.simulationStep,
               );
-            reserveLifeRequest(state, job!.id, catchupBatchId(job!));
+            reserveLifeRequest(state, job!.id, catchupBatchId(job!), Date.now(), job!.simulationStep);
           });
           ports.activityChanged?.();
         }
@@ -1418,7 +1420,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             !recovered &&
             job.automaticDate &&
             ["resident-planning", "world-development"].includes(job.kind) &&
-            !lifeRequestAvailable(retryState, catchupBatchId(job))
+            !lifeRequestAvailable(retryState, catchupBatchId(job), Date.now(), job.simulationStep)
           )
             throw new Paused("Village Life reached its request limit.");
           job = await updateJob((current) => {
@@ -1444,6 +1446,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           if (!(retryError instanceof Paused || retryError instanceof Obsolete)) throw retryError;
         }
       }
+      if (!automaticallyRetried) job = await retireSimulationFailure(job, documents);
       if (!automaticallyRetried)
         await handlers
           .get(job.kind)
@@ -1456,6 +1459,36 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (controllers.get(id) === controller) controllers.delete(id);
     }
     if (await promoteReplacement(id, job, documents, runOwner)) relaunch.add(id);
+  }
+  async function retireSimulationFailure(job: Job, documents: CapabilityDocumentStore) {
+    if (!job.simulationStep || !rejectedSimulationReply(job) || recoverSavedResult(job)) return job;
+    const state = await readForJob(job);
+    if (lifeRequestAvailable(state, undefined, Date.now(), job.simulationStep)) return job;
+    // Never discard the paid reply or an uncertain outcome. An exhausted, rejected
+    // review no longer owns the ordinary resident or world slot.
+    // A failed release leaves the job retryable during startup recovery.
+    if (job.kind === "world-development")
+      await (ports.mutateVillageAuthority ?? mutateVillageState)((live) => {
+        if (live.seed === job.seed && live.narrative?.claims)
+          live.narrative.claims = live.narrative.claims.filter(
+            (claim) => claim.attemptId !== job.id || !!claim.batchId,
+          );
+      });
+    return changeJob(
+      slotId(job),
+      (current) => {
+        if (
+          !current ||
+          current.instanceId !== job.instanceId ||
+          current.attempt !== job.attempt ||
+          !rejectedSimulationReply(current) ||
+          recoverSavedResult(current)
+        )
+          return current!;
+        return { ...current, status: "obsolete" };
+      },
+      documents,
+    );
   }
   function recoverSavedResult(job: Job): { result: unknown } | undefined {
     if (job.hasResult || !["failed", "interrupted", "paused"].includes(job.status)) return undefined;
@@ -1605,8 +1638,14 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (
       !recovered &&
       !savedCatchupDigest &&
-      catchupBatchId(savedPrior) &&
-      !lifeRequestAvailable(await readForJob(savedPrior), catchupBatchId(savedPrior))
+      (!savedPrior.hasResult || savedPrior.partialResult || rejectedStep !== undefined) &&
+      (catchupBatchId(savedPrior) || savedPrior.simulationStep) &&
+      !lifeRequestAvailable(
+        await readForJob(savedPrior),
+        catchupBatchId(savedPrior),
+        Date.now(),
+        savedPrior.simulationStep,
+      )
     )
       throw conflict("Village Life reached its request limit.");
     // Apply a saved partial response before discarding its bad rows. A lost effect
@@ -1708,6 +1747,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       let job = await adoptLateResponses(record.id, original, documents);
       if (stopped || owner !== recoveryOwner) return;
       if (job.connectionPaused) pausedConnections.add(job.connectionId);
+      job = await retireSimulationFailure(job, documents);
       const unknownRequest =
         original.owner !== recoveryOwner &&
         job.owner !== recoveryOwner &&
@@ -1777,7 +1817,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       ];
     });
   }
-  async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {
+  async function backgroundWorkSummaries(simulation = false): Promise<BackgroundSummary[]> {
+    const settling = simulation ? new Set(running.keys()) : undefined;
     const documents = villagesDocuments();
     const records = await documents.list(VILLAGES_PACKAGE_ID, KIND);
     const state = await (ports.readVillageAuthority ?? readVillageState)();
@@ -1865,7 +1906,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         kind: job.kind,
         subjectId: job.subjectId,
         label: job.label,
-        status: job.status,
+        status: settling?.has(record.id) ? "running" : job.status,
         attempt: job.attempt,
         completedSteps:
           job.completedCount ||

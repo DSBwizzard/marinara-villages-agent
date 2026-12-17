@@ -128,6 +128,7 @@ async function fixture() {
   };
   const agendas = createResidentAgendas({ readVillageState, mutateVillageState, weeklyAgenda: { handler: {} } } as any);
   const liveReviews: string[] = [];
+  const reviewSteps: (string | undefined)[] = [];
   const clockSceneChecks: boolean[] = [];
   const world = createWorldCoordination({
     readVillageAuthority: async () => structuredClone(state),
@@ -140,7 +141,8 @@ async function fixture() {
       completeResidenceMove(state, characterId, false, now);
       return {} as VillageSnapshot;
     },
-    reconcileNarrative: async (now: Date) => {
+    reconcileNarrative: async (now: Date, step?: string) => {
+      reviewSteps.push(step);
       liveReviews.push(now.toISOString());
     },
     rollActiveAgendas: agendas.rollActiveAgendas,
@@ -169,6 +171,7 @@ async function fixture() {
     world,
     clockSceneChecks,
     liveReviews,
+    reviewSteps,
     readVillageState,
     mutateVillageState,
     wall: (at: number) => {
@@ -183,8 +186,8 @@ async function fixture() {
     for (const step of [1, 2]) {
       const clock = await f.clock.observe();
       await f.world.reconcileVillage({
-        simulate: true,
         advanceTime: {
+          simulation: { id: "simulate-1", step, steps: 2, limit: 0 },
           worldId: clock.worldId!,
           revision: clock.revision,
           actionId: "simulate-" + step,
@@ -192,6 +195,19 @@ async function fixture() {
         },
       });
       assert.equal(f.liveReviews.length, step, "Schedule a live review at each step before another advance");
+      assert.equal(f.reviewSteps.at(-1), "simulate-" + step);
+      await f.world.reconcileVillage();
+      await f.world.reconcileVillage({
+        advanceTime: {
+          worldId: clock.worldId!,
+          revision: clock.revision,
+          actionId: "simulate-" + step,
+          milliseconds: 1_800_000,
+          simulation: { id: "simulate-1", step, steps: 2, limit: 64 },
+        },
+      });
+      assert.equal(f.liveReviews.length, step, "Clock wakes and replayed actions cannot start another review");
+      assert.equal(f.state.eventAttempts?.simulation?.limit, 0, "Replaying cannot increase the allowance");
     }
   } finally {
     f.release();

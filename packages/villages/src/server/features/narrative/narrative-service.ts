@@ -33,7 +33,7 @@ type Ports = {
   read: (options?: import("../../domain/models/world-repository.js").VillageMemoryRead) => Promise<VillageState>;
   mutate: (update: (state: VillageState) => void) => Promise<void>;
   socialSnapshot: () => Promise<VillageState>;
-  resident: (now: Date, dueOnly?: boolean) => Promise<boolean | void>;
+  resident: (now: Date, dueOnly?: boolean, simulationStep?: string) => Promise<boolean | void>;
   queue: typeof import("../../jobs/background-work.js").queueBackgroundJob;
   job: typeof import("../../jobs/background-work.js").backgroundJobSnapshot;
   models: typeof import("../../adapters/models/language-models.js").villagesLanguageModels;
@@ -101,6 +101,7 @@ export function createNarrative(ports: Ports) {
     batchId?: string,
     opportunity?: ResidentPlanningOpportunity,
     capture?: ReturnCatchupCapture,
+    simulationStep?: string,
   ): Promise<boolean> {
     const subjectId = batchId && opportunity ? returnCatchupSubject(batchId, opportunity.id) : "village";
     const prior = await ports.job("world-development", subjectId);
@@ -114,6 +115,7 @@ export function createNarrative(ports: Ports) {
       finite: false,
       label: "World development",
       automaticDate: date,
+      ...(simulationStep ? { simulationStep } : {}),
       input: {
         version: 2,
         grant,
@@ -131,7 +133,7 @@ export function createNarrative(ports: Ports) {
     });
     return true;
   }
-  async function reconcileAt(now: Date): Promise<void> {
+  async function reconcileAt(now: Date, simulationStep?: string): Promise<void> {
     let state = await ports.read();
     if (!state.setupAt || !foundingActivityReady(state)) return;
     if (!state.narrative) {
@@ -140,7 +142,7 @@ export function createNarrative(ports: Ports) {
       });
       state = await ports.read();
     }
-    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime())) return;
+    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime(), undefined, simulationStep)) return;
     let social: VillageState | null = null;
     try {
       social = await ports.socialSnapshot();
@@ -151,14 +153,14 @@ export function createNarrative(ports: Ports) {
     if (arrangement && arrangement > now.getTime()) return;
     if (arrangement) {
       try {
-        if (await ports.resident(now, true)) return;
+        if (await ports.resident(now, true, simulationStep)) return;
       } catch {
         /* World remains independent. */
       }
     }
     if (preferredActivityLane(state) === "resident") {
       try {
-        if (await ports.resident(now)) return;
+        if (await ports.resident(now, false, simulationStep)) return;
       } catch {
         /* World remains independent. */
       }
@@ -167,17 +169,21 @@ export function createNarrative(ports: Ports) {
     const sourceId =
       "world:" + backgroundRevision([state.seed, state.eventAttempts?.lastAttemptAt ?? "", now.toISOString()]);
     const grant = admitDueWorldDevelopment(state, now.toISOString(), sourceId);
-    if (grant && (await queueWorld(state, grant, activityDate(state, now)))) return;
+    if (
+      grant &&
+      (await queueWorld(state, grant, activityDate(state, now), undefined, undefined, undefined, simulationStep))
+    )
+      return;
     if (preferredActivityLane(state) !== "resident") {
       try {
-        await ports.resident(now);
+        await ports.resident(now, false, simulationStep);
       } catch {
         /* Resident recovery retains its saved jobs. */
       }
     }
   }
-  function reconcile(now: Date): Promise<void> {
-    return (reconciling ??= reconcileAt(now).finally(() => {
+  function reconcile(now: Date, simulationStep?: string): Promise<void> {
+    return (reconciling ??= reconcileAt(now, simulationStep).finally(() => {
       reconciling = null;
     }));
   }
@@ -227,7 +233,12 @@ export function createNarrative(ports: Ports) {
           stage: "world-development",
           message: "The GM world development is incomplete. Its response is retained.",
         });
-      return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
+      try {
+        return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
+      } catch (error) {
+        if (!(error instanceof VillagesRequestError) || error.statusCode !== 502) throw error;
+        throw new WorkFailureError({ cause: "invalid_reply", stage: "world-development", message: error.message });
+      }
     },
     valid(state, input) {
       if (input.version !== 2) return false;

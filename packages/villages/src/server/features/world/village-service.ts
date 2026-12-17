@@ -1,3 +1,4 @@
+import { advanceSimulation } from "../../domain/rules/event-attempts.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
 import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
@@ -46,7 +47,7 @@ export interface WorldCoordinationPorts {
   mutateMemoryAuthority: (update: (state: VillageState) => void) => Promise<void>;
   reconcileResidentPlanning?: (now: Date) => Promise<void>;
   reconcileWeeklyAgenda?: (state: VillageState, now: Date, returning?: boolean) => Promise<void>;
-  reconcileNarrative?: (now: Date) => Promise<void>;
+  reconcileNarrative?: (now: Date, simulationStep?: string) => Promise<void>;
   settleResidentAttendance?: (now: Date) => Promise<void>;
   readVillageState: typeof readVillageState;
   mutateVillageState: typeof mutateVillageState;
@@ -113,7 +114,6 @@ export function createWorldCoordination({
   type ReconcileOptions = {
     now?: Date;
     advanceTime?: VillageTimeAdvance;
-    simulate?: boolean;
     realTime?: VillageClockRevision;
     returning?: boolean;
   };
@@ -135,6 +135,7 @@ export function createWorldCoordination({
       await (withClockReturn ? withClockReturn(reset, { settleScene: false }) : reset());
       return buildVillageSnapshot();
     }
+    let simulationStep: string | undefined;
     if (options.advanceTime) {
       const request = options.advanceTime;
       const initial = await readVillageAuthority({ memories: true });
@@ -153,6 +154,10 @@ export function createWorldCoordination({
           const batch = state.returnCatchup?.batch;
           if (batch && !["completed", "cancelled"].includes(batch.status))
             throw conflict("Finish Village catch-up before advancing time.");
+          if (request.simulation !== undefined) {
+            advanceSimulation(state, request, Date.now());
+            if (request.simulation.steps !== 1) simulationStep = request.actionId;
+          }
           state.returnCatchup ??= {};
           state.returnCatchup.capture = captured;
           discoverReturnBatch(state, until, request.actionId, queued);
@@ -218,8 +223,11 @@ export function createWorldCoordination({
     await reconcileWeeklyAgenda?.(ready, now, options.returning).catch((error) => {
       villagesLogger().warn("[villages] could not queue weekly Agendas: %s", String(error));
     });
-    if (!options.advanceTime || (options.simulate && options.advanceTime.milliseconds === 1_800_000))
-      await reconcileNarrative?.(now);
+    // Clock notifications and presence polling can also wake the scheduler between steps.
+    // Only this fresh step may start a review. A closed panel leaves no lasting pause.
+    const lastStep = current.eventAttempts?.simulation?.advancedAt;
+    if (simulationStep || (!options.advanceTime && (!lastStep || Date.now() - lastStep >= 180_000)))
+      await reconcileNarrative?.(now, simulationStep);
     await reconcileResidentPlanning?.(now);
     return buildVillageSnapshot(now);
   }

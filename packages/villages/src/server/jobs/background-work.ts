@@ -61,8 +61,8 @@ export async function retryBackgroundJob(
 export async function recoverBackgroundWork(): Promise<void> {
   return binding.get().recoverBackgroundWork();
 }
-export async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {
-  return binding.get().backgroundWorkSummaries();
+export async function backgroundWorkSummaries(simulation = false): Promise<BackgroundSummary[]> {
+  return binding.get().backgroundWorkSummaries(simulation);
 }
 export function startBackgroundWork(options: { now?: () => number } = {}): () => void {
   return binding.get().startBackgroundWork(options);

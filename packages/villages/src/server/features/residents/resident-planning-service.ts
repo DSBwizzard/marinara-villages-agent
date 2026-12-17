@@ -307,11 +307,16 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       return false;
     }
   }
-  async function reconcile(now: Date, dueOnly = false): Promise<boolean | void> {
+  async function reconcile(now: Date, dueOnly = false, simulationStep?: string): Promise<boolean | void> {
     const state = await ports.readVillageState({ memories: true }),
       dateKey = activityDate(state, now),
       allowance = planningAllowance(state.backgroundPace, state.seed, dateKey, state);
-    if (!foundingActivityReady(state) || !allowance || !eventAttemptAvailable(state, dateKey, now.getTime())) return;
+    if (
+      !foundingActivityReady(state) ||
+      !allowance ||
+      !eventAttemptAvailable(state, dateKey, now.getTime(), undefined, simulationStep)
+    )
+      return;
     const moment = deriveVillageMoment({
         foundedAt: state.foundedAt,
         environment: state.narrative,
@@ -447,6 +452,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       finite: false,
       label: refresh ? "Relationship blurbs" : followup ? "Activity follow-up" : "Resident activity",
       automaticDate: dateKey,
+      ...(simulationStep ? { simulationStep } : {}),
       input,
     });
     return true;

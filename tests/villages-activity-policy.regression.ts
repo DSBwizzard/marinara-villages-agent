@@ -1,3 +1,5 @@
+import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
+import { discoverReturnBatch } from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
 import { villageLifeReviews } from "../packages/villages/src/shared/helpers/activity-policy.js";
 import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
@@ -7,6 +9,7 @@ import {
   coerceVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
+  advanceSimulation,
   lifeRequestAvailable,
   reserveLifeRequest,
   activityDate,
@@ -121,7 +124,16 @@ for (const field of ["budgetDate", "opportunityLimit"]) {
   assert.throws(() => coerceVillageState(partial), /catch-up allowance/);
 }
 
-for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit", "limit-retry"] as const) {
+for (const evidence of [
+  "unstarted",
+  "paid",
+  "uncertain",
+  "retry",
+  "limit",
+  "limit-retry",
+  "held-limit",
+  "held-uncertain",
+] as const) {
   const state = defaultVillageState();
   state.seed = "return";
   state.setupAt = "2026-10-29T00:00:00Z";
@@ -191,6 +203,43 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit", "lim
       ],
     });
   }
+  if (evidence.startsWith("held-")) {
+    state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+    state.eventAttempts = {
+      attempts: [],
+      lastAttemptAt: "",
+      highWaterDate: "",
+      simulation: {
+        id: "return",
+        actionId: "return",
+        steps: 1,
+        step: 1,
+        limit: 2,
+        used: 2,
+        advancedAt: Date.now(),
+      },
+    };
+    const batch = state.returnCatchup.batch!;
+    batch.opportunityLimit = 2;
+    batch.opportunities!.push({ ...opportunity, id: "world", kind: "world" });
+    batch.records![0]!.status = "held";
+    batch.records!.push({ opportunityId: "world", status: "settled" });
+    const uncertain = evidence === "held-uncertain";
+    Object.assign(job, {
+      seed: state.seed,
+      subjectId: opportunity.id,
+      instanceId: "4ea77543-a1bb-4b3f-a104-7b0956154f02",
+      hasResult: false,
+      kind: "resident-planning",
+      requests: 1,
+      usageComplete: true,
+      failedStep: 0,
+      failure: { cause: uncertain ? "unknown_request" : "output_limit" },
+      steps: uncertain
+        ? [{ fingerprint: "test", status: "running" }]
+        : [{ fingerprint: "test", status: "completed", timing: { outcome: "complete" }, response: { content: "bad" } }],
+    });
+  }
   const service = createReturnCatchup({
     readSnapshot: async () => structuredClone(state),
     mutate: async (change: any) => {
@@ -206,7 +255,11 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry", "limit", "lim
     now: () => afterMidnight,
   });
   await service.advance();
-  if (evidence === "limit" || evidence === "limit-retry") {
+  if (evidence === "held-uncertain") {
+    assert.equal(state.returnCatchup.batch!.status, "failed");
+    assert.equal(state.returnCatchup.batch!.records![0]!.status, "held");
+    assert.equal(queued, 0);
+  } else if (evidence === "limit" || evidence === "limit-retry" || evidence === "held-limit") {
     assert.equal(queued, 0);
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
     assert.equal(state.returnCatchup.batch!.status, "completed");
@@ -363,4 +416,67 @@ try {
   assert.equal(lifeRequestAvailable(reloaded, "return", wall + 86_400_000), false);
   assert.throws(() => coerceVillageState({ ...world, villageLife: { ...world.villageLife, requestLimit: -1 } }));
   assert.throws(() => coerceVillageState({ ...world, eventAttempts: { ...world.eventAttempts, requests: [{}] } }));
+}
+
+{
+  const state = socialWorldFixture();
+  state.backgroundPace = "balanced";
+  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 0 };
+  const wall = Date.now();
+  for (let n = 0; n < 12; n++) reserveLifeRequest(state, "normal-" + n, undefined, wall);
+  const ordinary = structuredClone(state.eventAttempts!.requests);
+  const settings = structuredClone(state.villageLife);
+  const action = (step: number, limit = 64) => ({
+    worldId: "test",
+    revision: step,
+    actionId: "test-" + step,
+    milliseconds: 1_800_000,
+    simulation: { id: "test-1", steps: 336, step, limit },
+  });
+  for (const invalid of [-1, 321, 1.5, NaN]) assert.throws(() => advanceSimulation(state, action(1, invalid), wall));
+  for (let step = 1; step <= 336; step++) {
+    const request = action(step);
+    if (step === 2) {
+      assert.throws(() => advanceSimulation(state, action(2, 120), wall));
+      assert.throws(() => advanceSimulation(state, action(3), wall));
+    }
+    advanceSimulation(state, request, wall);
+    const now = Date.parse("2026-10-25T00:00:00Z") + (step - 1) * 1_800_000;
+    const date = activityDate(state, new Date(now));
+    assert.equal(eventAttemptAvailable(state, date, now), false);
+    assert.equal(lifeRequestAvailable(state, undefined, wall, "test-" + (step - 1)), false);
+    if (!eventAttemptAvailable(state, date, now, undefined, request.actionId)) continue;
+    reserveEventAttempt(state, request.actionId, date, now, undefined, "resident", request.actionId);
+    // Every scripted review needs its retry.
+    for (let attempt = 0; attempt < 2; attempt++)
+      reserveLifeRequest(state, request.actionId, undefined, wall, request.actionId);
+  }
+  assert.equal(state.eventAttempts?.simulation?.used, 56, "Seven days with four reviews and one retry each");
+  assert.deepEqual(state.eventAttempts?.requests, ordinary);
+  assert.deepEqual(state.villageLife, settings);
+  const saved = coerceVillageState(structuredClone(state));
+  assert.deepEqual(saved.eventAttempts?.simulation, state.eventAttempts?.simulation);
+  saved.eventAttempts!.simulation!.used = 65;
+  assert.throws(() => coerceVillageState(saved), /spending/);
+  const until = new Date("2026-11-15T12:00:00Z");
+  state.returnCatchup = { capture: captureReturnContext(state, new Date(until.getTime() - 604800000)) };
+  advanceSimulation(
+    state,
+    {
+      ...action(1),
+      actionId: "away",
+      milliseconds: 604800000,
+      simulation: { id: "away", step: 1, steps: 1, limit: 2 },
+    },
+    wall,
+  );
+  discoverReturnBatch(state, until, "away");
+  assert.equal(state.returnCatchup.batch?.opportunityLimit, 2);
+  assert.equal(lifeRequestAvailable(state, "real-batch", wall), false);
+  assert.equal(lifeRequestAvailable(state, undefined, wall, "test-336"), false);
+  reserveLifeRequest(state, "return", "away", wall);
+  reserveLifeRequest(state, "return", "away", wall);
+  assert.throws(() => reserveLifeRequest(state, "return", "away", wall));
+  assert.deepEqual(state.eventAttempts?.requests, ordinary);
+  assert.deepEqual(state.villageLife, settings);
 }

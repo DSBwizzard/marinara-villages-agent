@@ -1,5 +1,5 @@
 import { continuousLife } from "../../../shared/helpers/activity-policy.js";
-import { lifeRequestAvailable } from "../../domain/rules/event-attempts.js";
+import { lifeRequestAvailable, simulationAbsence } from "../../domain/rules/event-attempts.js";
 import { randomUUID } from "node:crypto";
 import type { ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
@@ -11,6 +11,7 @@ import {
   canAutomaticallyRetryBackgroundJob,
   catchupGenerationRetry,
   savedCatchupApplication,
+  rejectedSimulationReply,
 } from "../../domain/rules/work-recovery.js";
 import {
   appendReturnRelationshipRefresh,
@@ -165,6 +166,8 @@ export function createReturnCatchup(ports: Ports) {
     const batch = tracking.batch!;
     if (batch.until) settleLocalReturn(state, tracking.capture, new Date(batch.until), scene);
     batch.status = "completed";
+    const run = simulationAbsence(state, batch.id);
+    if (run) run.advancedAt = Date.now();
     const { deferredCapture, deferredReturnAt } = tracking;
     delete tracking.deferredCapture;
     delete tracking.deferredCaptureRevision;
@@ -307,10 +310,11 @@ export function createReturnCatchup(ports: Ports) {
         }
         const independent = batch.opportunities?.some((row) => row.kind === "world");
         const relationship = batch.opportunities?.find((row) => row.kind === "relationship");
-        const record = batch.records?.find((row) => !["settled", "rejected", "held"].includes(row.status));
+        let record = batch.records?.find((row) => !["settled", "rejected", "held"].includes(row.status));
         if (!record || record.opportunityId === relationship?.id) {
           const held = batch.records?.find((row) => row.status === "held");
-          if (held) {
+          if (held && simulationAbsence(state, batch.id) && !lifeRequestAvailable(state, batch.id)) record = held;
+          else if (held) {
             await update(batch.id, (world) => {
               world.returnCatchup!.batch!.status = "failed";
             });
@@ -344,7 +348,7 @@ export function createReturnCatchup(ports: Ports) {
         if (!ports.hasPresence() && !continuousLife(state)) return;
         const subject = returnCatchupSubject(batch.id, opportunity.id);
         const job = await ports.job(opportunity.kind === "world" ? "world-development" : "resident-planning", subject);
-        if (record.status === "queued" && job) {
+        if ((record.status === "queued" || record.status === "held") && job) {
           if (
             (!lifeRequestAvailable(state, batch.id) ||
               (state.villageLife &&
@@ -355,12 +359,17 @@ export function createReturnCatchup(ports: Ports) {
             ((job.status === "paused" && job.error === "Village Life reached its request limit.") ||
               (job.status === "failed" &&
                 (canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }) ||
-                  !!catchupGenerationRetry(job))))
+                  !!catchupGenerationRetry(job) ||
+                  (!!simulationAbsence(state, batch.id) && rejectedSimulationReply(job)))))
           ) {
             await update(batch.id, (world) => {
               const pending = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === opportunity.id)!;
               pending.status = "rejected";
               pending.error = "Village Life exhausted its attempts for this review.";
+              if (world.narrative?.claims)
+                world.narrative.claims = world.narrative.claims.filter(
+                  (claim) => claim.attemptId !== job.id || claim.batchId !== batch.id,
+                );
             });
             continue;
           }
@@ -369,7 +378,7 @@ export function createReturnCatchup(ports: Ports) {
           if (["failed", "interrupted", "paused"].includes(job.status)) {
             // A worker saves the failure before deciding whether to admit its automatic retry.
             if (ports.decidingAutomaticRetry?.(job)) return;
-            if (independent) {
+            if (independent && record.status !== "held") {
               await update(batch.id, (world) => {
                 const row = world.returnCatchup!.batch!.records!.find((item) => item.opportunityId === opportunity.id)!;
                 row.status = "held";

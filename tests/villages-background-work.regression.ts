@@ -272,7 +272,7 @@ async function queueCatchupWork(subjectId: string) {
     }),
   });
 }
-async function queueWorldWork(subjectId: string, catchup = false) {
+async function queueWorldWork(subjectId: string, catchup = false, simulationStep?: string) {
   const state = await readVillageState({ memories: true });
   const at = villageNow().toISOString(),
     dateKey = localDateKey(villageNow());
@@ -289,6 +289,7 @@ async function queueWorldWork(subjectId: string, catchup = false) {
     finite: false,
     label: "World activity",
     automaticDate: dateKey,
+    ...(simulationStep ? { simulationStep } : {}),
     input: {
       version: 2,
       grant,
@@ -1169,9 +1170,13 @@ async function main() {
     assert.equal(calls.includes("ordinary-during-return"), false, "The active return holds unrelated recurring work.");
     registerBackgroundHandler("resident-planning", {
       async generate(input) {
-        await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
+        const reply = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
+        if (planningStep(input).startsWith("simulation-")) {
+          const failure = completionFailure(reply, "resident-planning", 100);
+          if (failure) throw new WorkFailureError(failure);
+        }
         return {};
       },
       valid: () => true,
@@ -1278,11 +1283,60 @@ async function main() {
       state.backgroundPace = "balanced";
     });
     await villageBackgroundPresence("one-principal-request", true);
+    // The principal cap also applies outside a simulation.
     await queueWorldWork("principal-cap");
     await settleBackgroundWork();
     assert.equal((await summary("principal-cap")).status, "failed");
     assert.equal((await summary("principal-cap")).requests, 1);
     assert.deepEqual(calls, ["world-gm"], "A second principal request cannot be purchased");
+
+    for (const kind of ["world-development", "resident-planning"] as const) {
+      for (const limit of [1, 2]) {
+        await reset();
+        await mutateVillageState((state) => {
+          state.backgroundPace = "balanced";
+          state.villageLife = { mode: "continuous", requestLimit: 1, returnLimit: 0 };
+          state.eventAttempts = {
+            highWaterDate: "",
+            lastAttemptAt: "",
+            attempts: [],
+            requests: [{ id: "live", wallTime: Date.now() }],
+            simulation: { id: "sim", actionId: "sim", steps: 336, step: 1, limit, used: 0, advancedAt: Date.now() },
+          };
+        });
+        const subject = "simulation-" + kind;
+        responsePlans.set(kind === "world-development" ? "world-gm" : subject, [
+          { content: "", finishReason: "stop" },
+          { content: "ready", finishReason: "stop" },
+        ]);
+        if (kind === "world-development") await queueWorldWork(subject, false, "sim");
+        else {
+          const state = await readVillageState({ memories: true });
+          await queueBackgroundJob({
+            kind,
+            subjectId: subject,
+            seed: state.seed,
+            revision: subject,
+            finite: false,
+            label: "Residents",
+            automaticDate: localDateKey(villageNow()),
+            simulationStep: "sim",
+            input: residentPlanningInput(state, "a", villageNow().toISOString(), subject),
+          });
+        }
+        await settleBackgroundWork();
+        const saved = await readVillageState();
+        assert.equal(calls.length, limit, kind);
+        assert.equal(saved.eventAttempts?.simulation?.used, limit, kind);
+        assert.equal(saved.eventAttempts?.requests?.length, 1);
+        assert.equal(saved.eventAttempts?.attempts.length, 1);
+        assert.equal((await summary(subject)).status, limit === 1 ? "obsolete" : "completed", kind);
+      }
+    }
+    await mutateVillageState((state) => {
+      delete state.villageLife;
+      delete state.eventAttempts;
+    });
     await reset();
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";

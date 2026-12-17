@@ -293,19 +293,16 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
   });
   app.get<{ Querystring: { simulation?: string } }>("/debug/return-catchup", async (_request, reply) => {
     try {
+      const summaries = _request.query?.simulation === "1" ? await backgroundWorkSummaries(true) : null;
       const state = await readVillageSnapshot();
       const tracking = state.returnCatchup;
       const batch = tracking?.batch;
-      if (_request.query?.simulation === "1") {
-        const pending = new Set(
-          batch?.records
-            ?.filter((row) => !["settled", "rejected"].includes(row.status))
-            .map((row) => returnCatchupSubject(batch.id, row.opportunityId)),
-        );
-        const jobs = (await backgroundWorkSummaries()).filter(
+      if (summaries) {
+        // The batch owns its own retries and the disposition of its jobs.
+        const jobs = summaries.filter(
           (job) =>
             ["resident-planning", "world-development", "weekly-agenda"].includes(job.kind) &&
-            (!job.subjectId.startsWith("return:") || pending.has(job.subjectId)),
+            !job.subjectId.startsWith("return:"),
         );
         const names = (ids: string[]) =>
           ids
@@ -321,6 +318,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             batch?.status === "running",
           blocked:
             jobs.some((job) => ["failed", "interrupted", "paused"].includes(job.status)) || batch?.status === "failed",
+          simulation: state.eventAttempts?.simulation,
           requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
           events: (state.eventAttempts?.decisions ?? [])
             .map((row) => ({ ...row, people: names(row.people) }))

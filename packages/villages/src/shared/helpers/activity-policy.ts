@@ -15,6 +15,8 @@ export function isVillageBackgroundPace(value: unknown): value is VillageBackgro
   return typeof value === "string" && Object.hasOwn(VILLAGE_ACTIVITY_POLICY, value);
 }
 
+// Eight calendar dates, up to 20 reviews per date, each with at most one automatic retry.
+export const MAX_SIMULATION_REQUESTS = 320;
 export const DEFAULT_VILLAGE_LIFE: VillageLife = { mode: "return", requestLimit: 12, returnLimit: 8 };
 export function isVillageLife(value: unknown): value is VillageLife {
   if (!value || typeof value !== "object") return false;

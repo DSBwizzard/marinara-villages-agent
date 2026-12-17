@@ -3,6 +3,7 @@ import {
   isVillageBackgroundPace,
   isVillageLife,
 } from "../../../shared/helpers/activity-policy.js";
+import { validSavedSimulation } from "../rules/event-attempts.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
 import { VillagesRequestError } from "../rules/errors.js";
 import { readResidenceAgreement, restoreResidenceRequests } from "../rules/residence-agreement.js";
@@ -1309,7 +1310,9 @@ export function coerceVillageState(
   const seen = new Set<string>();
 
   const requestLog = asRecord(raw.eventAttempts).requests;
+  const simulation = asRecord(raw.eventAttempts).simulation;
   if (
+    (simulation !== undefined && !validSavedSimulation(simulation)) ||
     (raw.villageLife !== undefined &&
       (!isVillageLife(raw.villageLife) || !isVillageBackgroundPace(raw.backgroundPace))) ||
     (requestLog !== undefined &&

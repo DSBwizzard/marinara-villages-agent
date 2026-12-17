@@ -1225,6 +1225,14 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     attempts: [{ id: "saved-attempt", date: "2026-10-29", at, origin: "world" }],
   };
   assert.equal(preferredActivityLane(fixture.state), "resident");
+  answers = [{ quiet: false, development: {} }];
+  await assert.rejects(
+    () => service.handler.generate(queued.input),
+    (error: unknown) =>
+      error instanceof WorkFailureError &&
+      error.failure.cause === "invalid_reply" &&
+      error.failure.stage === "world-development",
+  );
   for (const result of [{}, { quiet: false }, { quiet: false, proposal: {} }]) {
     answers = [result];
     await assert.rejects(

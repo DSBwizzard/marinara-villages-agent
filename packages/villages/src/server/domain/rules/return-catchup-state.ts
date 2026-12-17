@@ -1,4 +1,4 @@
-import { recentLifeRequests } from "./event-attempts.js";
+import { recentLifeRequests, simulationAbsence } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT, type ReturnCatchupBatch, type VillageState } from "../models/world.js";
@@ -115,16 +115,19 @@ export function discoverReturnBatch(
   const dailyReviewLimit = planningAllowance(state.backgroundPace, state.seed, date, state);
   const remaining = Math.max(0, dailyReviewLimit - used);
   const life = state.villageLife;
-  const opportunityLimit = life
-    ? Math.max(
-        0,
-        Math.min(
-          remaining,
-          life.mode === "visible" ? 0 : life.returnLimit,
-          life.requestLimit - recentLifeRequests(state).length,
-        ),
-      )
-    : Math.min(6, remaining);
+  const absence = simulationAbsence(state, id);
+  const opportunityLimit = absence
+    ? Math.min(remaining, absence.limit)
+    : life
+      ? Math.max(
+          0,
+          Math.min(
+            remaining,
+            life.mode === "visible" ? 0 : life.returnLimit,
+            life.requestLimit - recentLifeRequests(state).length,
+          ),
+        )
+      : Math.min(6, remaining);
   let opportunities: NonNullable<NonNullable<VillageState["returnCatchup"]>["batch"]>["opportunities"] = [];
   let reason = "";
   let relationshipRefresh = false,

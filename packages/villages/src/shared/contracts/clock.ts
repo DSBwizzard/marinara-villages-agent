@@ -18,4 +18,9 @@ export type VillageClockView = {
   advanceReceipt?: { actionId: string; milliseconds: number };
 };
 export type VillageClockRevision = { worldId: string; revision: number };
-export type VillageTimeAdvance = VillageClockRevision & { actionId: string; milliseconds: number };
+export type SimulationStep = { id: string; steps: number; step: number; limit: number };
+export type VillageTimeAdvance = VillageClockRevision & {
+  actionId: string;
+  milliseconds: number;
+  simulation?: SimulationStep;
+};

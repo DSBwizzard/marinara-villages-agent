@@ -1,6 +1,7 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import { MAX_SIMULATION_REQUESTS, villageLifeReviews } from "../../../shared/helpers/activity-policy.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
@@ -10,6 +11,7 @@ type SimulationReport = {
   busy: boolean;
   blocked: boolean;
   requests: number;
+  simulation?: { id: string; used: number; limit: number };
   events: { people: string; result: string; historical: boolean; at: string; kind: string; updates: number }[];
   meetings: { people: string; date: string; minute: number; status: string }[];
 };
@@ -34,13 +36,26 @@ export function VillageTimeControl({
       : readClock;
   const [amount, setAmount] = useState("1");
   const [unit, setUnit] = useState<keyof typeof units>("days");
-  const [busy, setBusy] = useState<"advance" | "realtime" | "simulate" | "save" | "restore" | null>(null);
+  const [busy, setBusy] = useState<"advance" | "realtime" | "simulate" | "absence" | "save" | "restore" | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
   const [needsNewAction, setNeedsNewAction] = useState(false);
   const [history, showHistory] = useState<SimulationReport | null>(null);
   const [startId, saveId] = useState("");
   const [review, setReview] = useState<{ id: string; token: string } | null>(null);
+  const [proposal, propose] = useState<{ hours: number; absence: boolean; limit: string } | null>(null);
+  const pace = snapshot?.settings.backgroundPace ?? "off";
+  const paid = pace !== "off" && !!snapshot?.settings.villageLife;
+  const limit = Number(proposal?.limit);
+  const valid =
+    !!proposal?.limit && Number.isSafeInteger(limit) && limit >= 0 && limit <= (paid ? MAX_SIMULATION_REQUESTS : 0);
+  function chooseRun(hours: number, absence = false) {
+    const daily = paid ? villageLifeReviews(pace, snapshot?.villagers.length ?? 0) : 0;
+    const reviews = absence ? daily : hours === 1 ? Math.min(daily * 2, 2) : daily * (1 + hours / 24);
+    propose({ hours, absence, limit: String(2 * reviews) });
+    setError("");
+    setResult("");
+  }
   const pause = useRef(false);
   const storageKey = clock?.worldId ? "villages-simulation:" + clock.worldId : "";
   useEffect(() => {
@@ -50,6 +65,7 @@ export function VillageTimeControl({
       saveId("");
     }
     setReview(null);
+    propose(null);
     showHistory(null);
     return () => {
       pause.current = true;
@@ -75,6 +91,7 @@ export function VillageTimeControl({
         ? pending.current
         : { worldId: clock.worldId, revision: clock.revision, milliseconds, actionId: createVillagesClientId() };
     pending.current = action;
+    propose(null);
     setBusy("advance");
     setError("");
     setResult("");
@@ -106,15 +123,19 @@ export function VillageTimeControl({
     showHistory(report);
     return report;
   }
-  async function simulate(hours: number) {
-    if (!clock?.worldId || busy) return;
+  async function simulate() {
+    if (!clock?.worldId || busy || !valid || !proposal) return;
+    const { hours, absence } = proposal;
+    const steps = absence ? 1 : hours * 2;
+    const id = createVillagesClientId();
+    propose(null);
     pause.current = false;
-    setBusy("simulate");
+    setBusy(absence ? "absence" : "simulate");
     setError("");
     setReview(null);
     let current = clock;
     try {
-      for (let half = 0; half <= hours * 2; half++) {
+      for (let half = 0; half <= steps; half++) {
         let report = await historyReport();
         const deadline = Date.now() + 180_000;
         while (report.busy && !pause.current && Date.now() < deadline) {
@@ -127,23 +148,23 @@ export function VillageTimeControl({
         }
         if (report.busy || report.blocked)
           throw new Error("Simulation paused. Check Background work before continuing.");
-        if (half === hours * 2) {
+        const run = report.simulation;
+        if (half && run?.id !== id) throw new Error("Another simulation started. Refresh the Village clock.");
+        const used = half ? run!.used : 0;
+        const usage = used + " of " + limit + " simulation requests.";
+        if (half === steps || (limit > 0 && used >= limit)) {
+          const progress = absence ? "Simulated 7 days away." : "Simulated " + half / 2 + " of " + hours + " hours.";
           setResult(
-            "Simulated " +
-              hours +
-              " of " +
-              hours +
-              " hours. " +
-              report.requests +
-              " requests in the last 24 real hours.",
+            progress + " " + usage + (half < steps ? " Request limit reached. Start a new run to continue." : ""),
           );
           return;
         }
-        const action = {
+        const action: VillageTimeAdvance = {
           worldId: clock.worldId,
           revision: current.revision,
-          milliseconds: units.minutes * 30,
-          actionId: createVillagesClientId(),
+          milliseconds: absence ? units.weeks : units.minutes * 30,
+          actionId: half ? createVillagesClientId() : id,
+          simulation: { id, steps, step: half + 1, limit },
         };
         pending.current = action;
         const next = await request<VillageSnapshot>("/clock/advance?simulate=1", {
@@ -156,13 +177,9 @@ export function VillageTimeControl({
         setClock(current);
         onAdvanced(next);
         setResult(
-          "Simulated " +
-            (half + 1) / 2 +
-            " of " +
-            hours +
-            " hours. " +
-            report.requests +
-            " requests in the last 24 real hours.",
+          (absence ? "Checking 7 days away." : "Simulated " + (half + 1) / 2 + " of " + hours + " hours.") +
+            " " +
+            usage,
         );
       }
     } catch (cause) {
@@ -174,6 +191,7 @@ export function VillageTimeControl({
   }
   async function checkpoint(restore: boolean) {
     if (!clock?.worldId || busy) return;
+    propose(null);
     setBusy(restore ? "restore" : "save");
     setError("");
     setResult("");
@@ -220,6 +238,7 @@ export function VillageTimeControl({
   }
   async function returnToRealTime() {
     if (!clock?.worldId) return;
+    propose(null);
     setBusy("realtime");
     setError("");
     setResult("");
@@ -248,8 +267,8 @@ export function VillageTimeControl({
     <section className={`${ELEMENT_TAG}-panel`} aria-label="Development time">
       <h3>Simulation</h3>
       <p>
-        Simulate in 30-minute steps while this panel stays open. Absence uses one time jump and your catch-up rules.
-        Automatic reviews can use paid requests.
+        Keep this panel open for 30-minute steps. Absence jumps seven days and reviews the return once. Choose a
+        separate paid request limit for each run. Normal Village Life limits stay unchanged.
       </p>
       <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
         <button
@@ -276,7 +295,7 @@ export function VillageTimeControl({
             type="button"
             disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
             key={hours}
-            onClick={() => void simulate(hours)}
+            onClick={() => chooseRun(hours)}
           >
             {hours === 1 ? "Simulate 1 hour" : hours === 24 ? "Simulate 1 day" : "Simulate 7 days"}
           </button>
@@ -285,7 +304,7 @@ export function VillageTimeControl({
           className={ELEMENT_TAG + "-button"}
           type="button"
           disabled={!!busy || !!review || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
-          onClick={() => void advance(units.weeks)}
+          onClick={() => chooseRun(168, true)}
         >
           Simulate absence (7 days)
         </button>
@@ -311,6 +330,61 @@ export function VillageTimeControl({
           Activity history
         </button>
       </div>
+      {proposal && (
+        <div className={ELEMENT_TAG + "-field"}>
+          <strong>
+            {proposal.absence
+              ? "Seven days away"
+              : proposal.hours === 168
+                ? "Seven days"
+                : proposal.hours === 24
+                  ? "One day"
+                  : "One hour"}
+          </strong>
+          {proposal.absence && <p>Once you start, the whole catch-up can finish even if you close this panel.</p>}
+          {paid ? (
+            <>
+              <label>
+                Requests for this run{" "}
+                <input
+                  type="number"
+                  autoComplete="off"
+                  min={0}
+                  max={MAX_SIMULATION_REQUESTS}
+                  style={{ width: "6em" }}
+                  value={proposal.limit}
+                  onChange={(event) => propose({ ...proposal, limit: event.currentTarget.value })}
+                />
+              </label>
+              <p>
+                Count paid resident and world requests, including retries. Daily Pace still applies. Set 0 to skip these
+                requests. Weekly Agendas use their own settings.
+              </p>
+              {!valid && <p>Enter a whole number from 0 to {MAX_SIMULATION_REQUESTS}.</p>}
+            </>
+          ) : (
+            <p>
+              Routine only. To allow paid reviews, apply Village Life with a Pace in General. Weekly Agendas use their
+              own settings.
+            </p>
+          )}
+          <div className={ELEMENT_TAG + "-row"} style={{ flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className={ELEMENT_TAG + "-button"}
+              disabled={!valid || !!busy || !!review || !clock?.worldId || needsNewAction}
+              onClick={() => void simulate()}
+            >
+              {valid && limit
+                ? "Start with up to " + limit + (limit === 1 ? " request" : " requests")
+                : "Start routine only"}
+            </button>
+            <button className={ELEMENT_TAG + "-button"} type="button" onClick={() => propose(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {review && (
         <>
           <p>
@@ -327,7 +401,13 @@ export function VillageTimeControl({
       )}
       {history && (
         <details>
-          <summary>Private simulation history ({history.requests} requests in 24 real hours)</summary>
+          <summary>Private simulation history</summary>
+          {history.simulation && (
+            <p>
+              Last run used {history.simulation.used} of {history.simulation.limit} simulation requests.
+            </p>
+          )}
+          <p>Normal Village Life used {history.requests} requests in 24 real hours.</p>
           {history.meetings.map((row, index) => (
             <p key={index}>
               {row.date} {Math.floor(row.minute / 60)}:{String(row.minute % 60).padStart(2, "0")} {row.people} —{" "}

@@ -17,6 +17,7 @@ await withBrowser(browser, async () => {
       advanceMs: 0,
     };
     const actions = [];
+    let simulation;
     const receipts = new Map();
     let failure = "stale";
     await page.route("http://villages.test/", (route) =>
@@ -29,11 +30,13 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       const snapshot = structuredClone(fixture);
+      snapshot.settings.backgroundPace = "balanced";
+      snapshot.settings.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
       snapshot.clock = structuredClone(clock);
       snapshot.village.instant = clock.instant;
       let value = snapshot;
       if (path.endsWith("/debug/return-catchup"))
-        value = { busy: false, blocked: false, requests: 0, events: [], meetings: [] };
+        value = { busy: false, blocked: false, requests: 12, simulation, events: [], meetings: [] };
       else if (path.endsWith("/background/catchup")) value = { batch: null };
       else if (path.endsWith("/rooms/active")) value = { session: null, debugDiscardEnabled: false };
       else if (path.endsWith("/town-map")) value = { image: mapImage };
@@ -44,6 +47,14 @@ await withBrowser(browser, async () => {
         value = { ...clock, ...(receipts.has(actionId) ? { advanceReceipt: receipts.get(actionId) } : {}) };
       } else if (path.endsWith("/clock/advance")) {
         const action = route.request().postDataJSON();
+        if (action.simulation) {
+          assert.equal(new URL(route.request().url()).searchParams.get("simulate"), "1");
+          if (action.simulation.step === 1) {
+            assert.equal(action.actionId, action.simulation.id);
+            simulation = { ...action.simulation, used: 0 };
+          } else assert.equal(action.simulation.id, simulation.id);
+          simulation.used++;
+        }
         actions.push(action);
         if (failure === "stale") {
           clock.revision++;
@@ -140,6 +151,7 @@ await withBrowser(browser, async () => {
     await expect(realtime).toHaveCount(0);
     assert.equal(clock.advanceMs, 0);
     await panel.getByRole("button", { name: "Simulate 1 hour", exact: true }).click();
+    await panel.getByRole("button", { name: "Start with up to 4 requests" }).click();
     await expect(panel.getByRole("status")).toContainText("Simulated 1 of 1");
     assert.deepEqual(
       actions.slice(-2).map((row) => row.milliseconds),
@@ -148,6 +160,27 @@ await withBrowser(browser, async () => {
     assert.notEqual(actions.at(-1).actionId, actions.at(-2).actionId);
     await panel.getByText("Private simulation history", { exact: false }).click();
     await expect(panel).toContainText("No recorded decisions");
+    await expect(panel).toContainText("2 of 4 simulation requests");
+    await expect(panel).toContainText("12 requests in 24 real hours");
+    const mark = actions.length;
+    await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
+    const allowance = panel.getByRole("spinbutton", { name: "Requests for this run" });
+    await expect(allowance).toHaveValue("64");
+    await allowance.fill("321");
+    await expect(panel.getByRole("button", { name: /^Start / })).toBeDisabled();
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(actions.length, mark);
+    await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
+    await allowance.fill("1");
+    await panel.getByRole("button", { name: "Start with up to 1 request" }).click();
+    await expect(panel.getByRole("status")).toContainText("Request limit reached");
+    assert.equal(actions.length, mark + 1);
+    assert.equal(actions.at(-1).simulation.steps, 336);
+    await panel.getByRole("button", { name: "Simulate absence (7 days)", exact: true }).click();
+    await panel.getByRole("button", { name: "Start with up to 8 requests" }).click();
+    await expect(panel.getByRole("status")).toContainText("Simulated 7 days away");
+    assert.equal(actions.at(-1).simulation.steps, 1);
+    assert.equal(actions.at(-1).milliseconds, 604800000);
     await page.close();
   }
   console.log("Custom time advances, stale conflicts, saved-request retry and desktop/phone layouts passed.");
