@@ -686,6 +686,16 @@ export function selectActorContinuity(
     required.push(...group.filter((view) => !required.includes(view)));
   }
   for (const row of surplus) take(row);
+  // A resident planning alone needs recent interpretations even when their
+  // subjects are elsewhere. Use the existing optional budget after fair turns.
+  if (holders.length === 1 && initiativeHolders.length && request.includeExtraInitiative !== false) {
+    const personal = all
+      .filter((r) => r.current && !r.version.closed && r.owner?.id === holders[0].id && continuityGuidesHolder(r))
+      .sort((a, b) => b.version.createdRevision - a.version.createdRevision);
+    for (const kind of ["desire", "perspective", "motivation"]) {
+      for (const row of personal.filter((r) => r.version.class === kind).slice(0, 3)) take(row);
+    }
+  }
   for (const holder of request.includeExtraInitiative === false ? initiativeHolders : []) {
     const desire = all.find(
       (row) =>

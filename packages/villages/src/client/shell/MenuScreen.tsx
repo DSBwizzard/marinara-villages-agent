@@ -114,10 +114,14 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
           navigation={{
             back: () => rawOpenMenu("general"),
             portrait: (id, name) => <AvatarFace portrait={controller.portraits[id]} name={name} className="wp-face" />,
-            repair: (person, relationships) => {
+            repair: (person, relationships, memoryId) => {
               rawOpenMenu("repair");
               if (person)
-                void controller.repairController.choosePerson(person, relationships ? "relationships" : "memories");
+                void controller.repairController.choosePerson(
+                  person,
+                  relationships ? "relationships" : "memories",
+                  memoryId ? JSON.stringify(["memory", memoryId]) : undefined,
+                );
               else void controller.repairController.chooseTopic("world", "", "circumstances");
             },
           }}

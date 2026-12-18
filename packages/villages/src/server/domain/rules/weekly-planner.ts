@@ -3,7 +3,13 @@ import type { PlannerWeek, PlannerEvent, PlannerChange } from "../../../shared/c
 import { plannerDate, plannerMonday } from "../../../shared/contracts/weekly-planner.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { localDateKey } from "./resident-planning.js";
-import { latestRelationshipScores, latestRomanticInterests, relationshipKey } from "./continuity.js";
+import {
+  continuityHolderKey,
+  witnessedMemoryText,
+  latestRelationshipScores,
+  latestRomanticInterests,
+  relationshipKey,
+} from "./continuity.js";
 import { memoryHash } from "./memory-integrity.js";
 import { badRequest } from "./errors.js";
 
@@ -132,10 +138,24 @@ export function weeklyPlanner(
     return ids.flatMap((id) => {
       const v = versions.get(id),
         root = v && roots.get(v.rootId);
-      if (!v || !root || !v.text || Object.values(root.protection).some((p) => p.forgotten || p.repair)) return [];
+      if (
+        !v ||
+        !root ||
+        !v.text ||
+        [root, v.parentId ? roots.get(v.parentId) : undefined].some(
+          (r) => r && Object.values(r.protection).some((p) => p.forgotten || p.repair),
+        )
+      )
+        return [];
+      const evidence =
+        v.class === "perspective" && v.sources.some((s) => s.kind === "self") ? witnessedMemoryText(v.sources) : "";
+      const latest = root.owner && root.heads[continuityHolderKey(root.owner)]?.versionId === id;
       return [
         {
           text: v.text,
+          ...(evidence ? { evidence } : {}),
+          ...(latest ? { rootId: root.id } : {}),
+          ...(v.closed ? { status: v.closed.reason } : {}),
           kind: v.class === "desire" ? "Wish" : v.class,
           owner: root.owner && person(root.owner.id, root.owner.incarnation),
         },
@@ -163,7 +183,9 @@ export function weeklyPlanner(
       kind === "thought" && episode?.segments[0]?.heardBy?.length === 1
         ? episode.segments[0].heardBy.map(who)
         : row.people.map(who);
-    const lines = (episode?.segments ?? []).map((s) => ({
+    // Invitation motives are owner-only Memories, never part of the shared proposal.
+    const hiddenThought = kind === "thought" && episode?.continuityVersionIds.some((id) => !memories([id]).length);
+    const lines = (kind === "invitation" || hiddenThought ? [] : (episode?.segments ?? [])).map((s) => ({
       text: s.content,
       author: kind === "thought" ? people[0] : s.kind === "dialogue" ? who(s.speakerId) : undefined,
     }));
@@ -222,7 +244,7 @@ export function weeklyPlanner(
     const invite = native.get(e.opportunity!.id + ":invitation");
     if (kind === "invitation")
       return (
-        !e.segments.length &&
+        (!e.segments.length || !!soloResult(e)) &&
         !!invite &&
         invite.r.witnesses.length === row.people.length &&
         invite.r.witnesses.every((id) => row.people.includes(id))

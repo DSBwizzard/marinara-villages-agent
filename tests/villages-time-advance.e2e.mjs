@@ -103,7 +103,16 @@ await withBrowser(browser, async () => {
                 { from: "nell", to: "rowan", kind: "Warmth", before: 24, after: 27 },
                 { from: "rowan", to: "nell", kind: "Romantic interest", before: 4, after: 5 },
               ],
-              memories: [{ owner: "nell", kind: "perspective", text: "He remembered the lamp." }],
+              memories: [
+                {
+                  owner: "nell",
+                  kind: "perspective",
+                  text: "He remembered the lamp.",
+                  rootId: "private-reaction",
+                  evidence: "You kept the light on.",
+                },
+                { owner: "rowan", kind: "Wish", text: "I want to repair the old lamp." },
+              ],
             },
             {
               ...common,
@@ -387,6 +396,12 @@ await withBrowser(browser, async () => {
     await expect(detail).toContainText("I did.");
     await detail.getByRole("button", { name: "See memories" }).click();
     await expect(detail).toContainText("He remembered the lamp.");
+    await expect(detail).toContainText("I want to repair the old lamp.");
+    await expect(detail).toContainText("Private reaction");
+    await detail.getByText("Witnessed words").click();
+    await expect(detail.getByText("You kept the light on.")).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Review this memory in REPAIR" })).toBeVisible();
+    await page.screenshot({ path: ".build-tmp/weekly-private-" + width + ".png" });
     await expect(detail.getByRole("button", { name: "Open in REPAIR" })).toBeVisible();
     if (width <= 700) await detail.getByRole("button", { name: "Thursday 17" }).click();
     {

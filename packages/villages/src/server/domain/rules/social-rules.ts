@@ -300,9 +300,13 @@ export function socialPlanCandidates(
         const earlier = chosen.find(
           (p) => p.actors.length === (contact === initiator ? 1 : 2) && p.actors.some((a) => a.id === contact),
         );
-        const found = pool.find(
-          (p) => (!earlier || Math.abs(earlier.startMinute - p.startMinute) >= 60) && socialPlanValid(village, p, now),
-        );
+        const available = (p: SocialPlan) =>
+          (!earlier || Math.abs(earlier.startMinute - p.startMinute) >= 60) && socialPlanValid(village, p, now);
+        const samePlace =
+          earlier?.kind === "meeting"
+            ? pool.find((p) => p.venueId === earlier.venueId && p.zoneId === earlier.zoneId && available(p))
+            : undefined;
+        const found = samePlace ?? pool.find(available);
         if (found) chosen.push(found);
       }
     return chosen;

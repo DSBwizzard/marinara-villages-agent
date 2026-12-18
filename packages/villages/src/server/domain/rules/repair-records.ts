@@ -19,7 +19,7 @@ import { badRequest, conflict, repairFieldError } from "./errors.js";
 import { memoryHash, memoryRequire, memoryString, memoryTimestamp } from "./memory-integrity.js";
 import { continuityRepairEntries, changeContinuityMemory } from "./continuity-library.js";
 import { continuityActor } from "./continuity-actors.js";
-import { continuityHolderKey, continuityVersionId, protectContinuity } from "./continuity.js";
+import { continuityHolderKey, continuityVersionId, protectContinuity, witnessedMemoryText } from "./continuity.js";
 import { agendaRepairRecords, applyAgendaRepair, routineRepairRecord, applyRoutineRepair } from "./repair-agenda.js";
 import { homeRepairRecords, applyHomeRepair } from "./repair-homes.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
@@ -394,13 +394,31 @@ export function worldRepairRecords(
       const focused = rows.find((row) => row.holder.id === personId),
         row = focused ?? rows[0];
       if (personId && !focused) continue;
+      const evidence =
+        row.entry.kind === "perspective" &&
+        !row.entry.forgotten &&
+        !row.entry.playerCorrection &&
+        row.version.sources.some((s) => s.kind === "self")
+          ? witnessedMemoryText(row.version.sources)
+          : "";
       add(
         ["memory", row.record.id],
         "memories",
         row.entry.text,
         row.entry.kind + ", " + new Date(row.entry.occurredAt).toLocaleDateString("en-US"),
         [
-          text("text", "Text", row.entry.text),
+          text(
+            "text",
+            evidence
+              ? "Private reaction"
+              : row.entry.kind === "desire"
+                ? "Wish"
+                : row.entry.kind === "motivation"
+                  ? "Motivation"
+                  : "Text",
+            row.entry.text,
+          ),
+          ...(evidence ? [{ ...text("witnessed", "Witnessed words", evidence), readOnly: true }] : []),
           ...(row.record.owner
             ? [
                 {

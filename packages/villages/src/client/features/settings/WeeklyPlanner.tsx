@@ -55,7 +55,7 @@ function Icon({ name, size = 18 }: { name: keyof typeof icons; size?: number }) 
 }
 export type DebugNavigation = {
   back: () => void;
-  repair: (person?: { id: string; name: string }, relationships?: boolean) => void;
+  repair: (person?: { id: string; name: string }, relationships?: boolean, memoryId?: string) => void;
   portrait: (id: string, name: string) => ReactNode;
 };
 const tabs = ["Simulation", "History", "Token usage", "Tools"] as const;
@@ -167,8 +167,33 @@ function EventViewer({ week, event, portrait, repair, back }: View & { event: Pl
             <div className="wp-speech" key={i}>
               {m.owner && portrait(m.owner, label(m.owner))}
               <div>
-                <b>{m.owner ? label(m.owner) : "Memory"}</b> <small>{m.kind}</small>
+                <b>{m.owner ? label(m.owner) : "Memory"}</b>{" "}
+                <small>
+                  {m.evidence ? "Private reaction" : m.kind === "motivation" ? "Motivation" : m.kind}
+                  {m.status ? " (" + m.status + ")" : ""}
+                </small>
                 <p>{m.text}</p>
+                {m.evidence && (
+                  <details>
+                    <summary>Witnessed words</summary>
+                    <p>{m.evidence}</p>
+                  </details>
+                )}
+                {m.rootId && m.owner && week.residents.some((r) => r.id === m.owner) && (
+                  <button
+                    className="wp-link"
+                    type="button"
+                    onClick={() =>
+                      repair(
+                        week.residents.find((r) => r.id === m.owner),
+                        false,
+                        m.rootId,
+                      )
+                    }
+                  >
+                    Review this memory in REPAIR
+                  </button>
+                )}
               </div>
             </div>
           ))

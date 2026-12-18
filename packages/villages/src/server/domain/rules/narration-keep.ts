@@ -75,6 +75,7 @@ export function prepareContinuityKeep(
     ordinaryReplyRecovery?: true;
     explicitSceneEvidence?: true;
     exactObservedMemory?: boolean;
+    privateReaction?: boolean;
   },
 ) {
   const proposal = readContinuityProposal(
@@ -251,8 +252,24 @@ export function prepareContinuityKeep(
         "a perspective about another person needs their witnessed contribution",
       );
   }
+  // A witnessed resident reaction has two distinct sources. Keep the owner's
+  // interpretation private and the cited evidence verbatim. Never promote
+  // that interpretation to a fact or use it for a shared or inherited head.
+  const privateReaction =
+    sourceContext.privateReaction &&
+    owner &&
+    !shared &&
+    !record &&
+    !proposal.parent &&
+    proposal.class === "perspective" &&
+    proposal.text &&
+    about?.length === 1 &&
+    observed.length &&
+    witnessedSubject(observed, owner.id, about[0].id, sourceContext.episodeId) &&
+    sources.some((s) => s.kind === "self" && s.actorId === owner.id);
   const exactObservedMemory =
     sourceContext.exactObservedMemory &&
+    !privateReaction &&
     !proposal.agenda &&
     !record?.offer &&
     !proposal.accept &&

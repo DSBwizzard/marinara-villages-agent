@@ -15,7 +15,7 @@ export type PlannerEvent = {
   people: string[];
   lines: { author?: string; text: string }[];
   facts: string[];
-  memories: { owner?: string; text: string; kind: string }[];
+  memories: { owner?: string; text: string; kind: string; evidence?: string; rootId?: string; status?: string }[];
   changes: PlannerChange[];
 };
 export type PlannerWeek = {

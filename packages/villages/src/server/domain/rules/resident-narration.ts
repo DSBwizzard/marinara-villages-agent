@@ -120,23 +120,25 @@ const witnessedReaction = privatePerspective
     source: z.union([z.array(label).min(1).max(7), label.transform((value) => [value])]),
     current: z.literal(true).optional(),
     independent: z.literal(true).optional(),
-    relationship: z.union([
-      z
-        .object({
-          impact: z.enum(Object.keys(RELATIONSHIP_IMPACTS) as (keyof typeof RELATIONSHIP_IMPACTS)[]).optional(),
-          romance: z.enum(ROMANCE_SHIFTS).optional(),
-        })
-        .strict()
-        .refine((r) => r.impact || r.romance),
-      z.object({ with: id, warmth: z.object({ grows: z.number().int().positive() }).strict() }).strict(),
-    ]),
+    relationship: z
+      .union([
+        z
+          .object({
+            impact: z.enum(Object.keys(RELATIONSHIP_IMPACTS) as (keyof typeof RELATIONSHIP_IMPACTS)[]).optional(),
+            romance: z.enum(ROMANCE_SHIFTS).optional(),
+          })
+          .strict()
+          .refine((r) => r.impact || r.romance),
+        z.object({ with: id, warmth: z.object({ grows: z.number().int().positive() }).strict() }).strict(),
+      ])
+      .optional(),
   })
   .strict()
   .refine(
     (r) =>
       (!r.owner || r.owner === r.for[0]) &&
       r.for[0] !== r.about[0] &&
-      (!("with" in r.relationship) || r.relationship.with === r.about[0]),
+      (!r.relationship || !("with" in r.relationship) || r.relationship.with === r.about[0]),
   );
 
 // A model-supplied evidence label proves nothing. Reconstruct a shared
@@ -152,6 +154,19 @@ const sharedObservation = z
     text: z.string(),
   })
   .strict();
+const personalWish = {
+  class: z.literal("desire"),
+  for: singleResident,
+  owner: id,
+  protection: z.unknown().optional(),
+  independent: z.literal(true).optional(),
+};
+const meetingWish = z
+  .union([
+    z.object({ ...personalWish, text: z.string().trim().min(1), source: z.tuple([z.literal("self")]) }).strict(),
+    z.object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.tuple([label]) }).strict(),
+  ])
+  .refine((w) => w.owner === w.for[0]);
 const savedPrivatePerspective = z.union([
   privatePerspective
     .extend({
@@ -922,7 +937,8 @@ function prepareResidentNarration(
         ...(protection ? { protection } : {}),
       };
     }
-    let personal = false;
+    let personal = false,
+      privateReaction = false;
     if (value.encounter) {
       const parsed = witnessedReaction.safeParse(raw);
       if (parsed.success) {
@@ -932,14 +948,26 @@ function prepareResidentNarration(
           ...note,
           current: true,
           class: "perspective",
-          relationship: "with" in signal ? { impact: "small-positive" } : signal,
+          ...(signal ? { relationship: "with" in signal ? { impact: "small-positive" } : signal } : {}),
         };
         row = recoverPrivatePerspective(reaction, capture, lines, labels);
         personal = row !== reaction;
+        privateReaction = personal;
         if (!personal) row = raw;
       } else {
         const shared = sharedObservation.safeParse(raw);
-        if (shared.success) {
+        const wish = meetingWish.safeParse(raw);
+        if (wish.success && actorIds.includes(wish.data.owner)) {
+          const goal = wish.data;
+          row =
+            "replace" in goal
+              ? {
+                  ...goal,
+                  source: [{ segment: goal.source[0], perceive: { kind: "words", by: [goal.owner] } }, "self"],
+                }
+              : goal;
+          personal = true;
+        } else if (shared.success) {
           const { evidence: _evidence, text: _summary, ...observed } = shared.data;
           memoryRequire(
             observed.for.every((who) => actorIds.includes(who)) &&
@@ -970,6 +998,38 @@ function prepareResidentNarration(
     const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
     const prepare = (candidate: unknown) => {
       const proposal = readContinuityProposal(candidate, false, true);
+      // A replacement can inherit its class and owner even when both are
+      // omitted. Classify the fitted root before checking the proposed holder.
+      const wishes = proposal.replace
+        ? capture.context.prompt.entries.filter((entry) => entry.id === proposal.replace && entry.class === "desire")
+        : [];
+      if (proposal.retire === "fulfilled" && (proposal.class === "desire" || wishes.length)) {
+        const target = wishes.find((entry) => entry.for === proposal.owner);
+        const [ref] = proposal.source;
+        memoryRequire(
+          value.encounter &&
+            target &&
+            target.class === "desire" &&
+            target.current === true &&
+            !target.parent &&
+            !target.closed &&
+            !target.pastOwner &&
+            target.owner === proposal.owner &&
+            Array.isArray(proposal.for) &&
+            proposal.for.length === 1 &&
+            proposal.for[0] === proposal.owner &&
+            typeof ref === "object" &&
+            "segment" in ref &&
+            lines.some(
+              (line) =>
+                line.id === labels[ref.segment] &&
+                line.kind === "dialogue" &&
+                line.speakerId !== proposal.owner &&
+                line.heardBy.includes(proposal.owner!),
+            ),
+          "A shared Wish needs its owner's current aim and a witnessed contribution",
+        );
+      }
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
@@ -981,6 +1041,7 @@ function prepareResidentNarration(
         actors,
         subjects: admission.subjects,
         exactObservedMemory: true,
+        privateReaction,
         bindSource(raw, owner) {
           const ref = narrationSourceSchema.parse(raw);
           if (typeof ref === "string" && ref.startsWith("native:")) {

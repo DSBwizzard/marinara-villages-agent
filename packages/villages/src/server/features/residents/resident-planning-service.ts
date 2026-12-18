@@ -176,7 +176,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         },
       ];
     });
-    return { plans, personal: { choices, contacts: people, purposeful: true, ...(reply ? { reply } : {}) } };
+    return {
+      plans,
+      personal: { choices, contacts: people, purposeful: true, samePlaceTimes: true, ...(reply ? { reply } : {}) },
+    };
   }
   function contextFor(
     state: VillageState,
@@ -1181,7 +1184,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const people =
           sent && to
             ? [by, to]
-            : proposal.reflection
+            : proposal.reflection && !invite
               ? [proposal.reflection.actorId]
               : proposal.mail
                 ? [proposal.mail.senderId]
