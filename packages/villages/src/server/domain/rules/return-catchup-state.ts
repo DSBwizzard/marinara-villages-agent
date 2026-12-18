@@ -74,7 +74,7 @@ export function discoverReturnBatch(
   const dailyReviewLimit = planningAllowance(planning.backgroundPace, state.seed, date, planning);
   const remaining = Math.max(
     0,
-    planning.villageLife ? optionalPlanningReviews(planning, now) : dailyReviewLimit - used,
+    planning.villageLife ? optionalPlanningReviews(planning, now, new Set(), true) : dailyReviewLimit - used,
   );
   const life = state.villageLife;
   const opportunityLimit = absence

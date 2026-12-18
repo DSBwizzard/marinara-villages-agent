@@ -4,6 +4,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
+import { witnessedConversation } from "./social-rules.js";
 import { sharedEncounterId, localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
@@ -136,7 +137,19 @@ export function returnCatchupOpportunities(
         const [venueId, zoneId] = JSON.parse(location) as [string, string];
         const instant = at.toISOString();
         const identity = sharedEncounterId(captured, localDateKey(at), minute, actorIds, venueId, zoneId);
-        if (seen.has(identity) || (captured.villageLife && captured.processedActionIds.includes(identity))) continue;
+        if (
+          witnessedConversation(
+            captured,
+            actorIds,
+            venueId,
+            zoneId,
+            localDateKey(at),
+            captured.residentPlans.plans.find((p) => identity === p.id + "-encounter"),
+          ) ||
+          seen.has(identity) ||
+          (captured.villageLife && captured.processedActionIds.includes(identity))
+        )
+          continue;
         seen.add(identity);
         candidates.push({
           id: captured.villageLife

@@ -10,7 +10,10 @@ import { calendarReplay } from "../../domain/rules/clock-state.js";
 import type { GenerationRetry, Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { continuityHolderKey } from "../../domain/rules/continuity.js";
+import { continuityHolderKey, continuityProtectionFingerprint } from "../../domain/rules/continuity.js";
+import { continuityContextScopeKey } from "../../domain/rules/continuity-context.js";
+import { episodeContextRooms } from "../../domain/rules/episode-sources.js";
+import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import {
   activityDate,
@@ -68,6 +71,7 @@ import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import {
   acceptSocialPlan,
   completeSocialPlan,
+  sceneMeeting,
   recordSocialAttendance,
   socialContinuationValid,
   socialPlanCandidates,
@@ -132,11 +136,60 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         conflicts.add(resident.characterId);
     return conflicts;
   }
+  // Recall a plan only through a still-visible native record. A correction,
+  // forgotten account or replacement participant cannot recover the old terms.
+  function knowsPlan(
+    state: VillageState,
+    plan: VillageState["residentPlans"]["plans"][number],
+    views: ReturnType<typeof generationActorViews>,
+    actor: string,
+    attendance: boolean,
+  ) {
+    return views.some(
+      (v) =>
+        v.holder.kind === "actor" &&
+        v.holder.id === actor &&
+        !v.version.administrative &&
+        v.version.sources.some(
+          (s) =>
+            s.kind === "native" &&
+            s.excerpt === v.version.text &&
+            (attendance
+              ? s.committedReceiptId === plan.id + ":attendance"
+              : state.episodes.records.some(
+                  (e) =>
+                    e.id === s.episodeId &&
+                    e.commandReceipts.some(
+                      (c) =>
+                        c.kind === "meeting" &&
+                        c.targetId === plan.id &&
+                        c.id === s.committedReceiptId &&
+                        c.id.endsWith(":invitation") &&
+                        c.text === s.excerpt,
+                    ),
+                )),
+        ),
+    );
+  }
+  function sharedPurpose(state: VillageState, plan: VillageState["residentPlans"]["plans"][number], now: Date) {
+    if (!plan.purpose) return [];
+    const actors = plan.actors.map((a) => continuityActor(state, a.id)!);
+    const views = generationActorViews(
+      state.continuity,
+      state.episodes,
+      actors,
+      now.toISOString(),
+      state.worldPlaces.npcs,
+      unavailableEvidenceVersions(state.continuity, state.episodes, actors),
+    );
+    return actors.every((a) => knowsPlan(state, plan, views, a.id, false)) ? ["Agreed activity: " + plan.purpose] : [];
+  }
   function personalOptions(
     state: VillageState,
     opportunity: ResidentPlanningOpportunity,
     now: Date,
-    provenance: Record<string, string[]>,
+    capture: ResidentPlanningContext["narration"]["context"],
+    conflicts?: ReadonlySet<string>,
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
     const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
@@ -147,6 +200,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           actor,
           new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
           pendingResidents(state),
+          undefined,
+          conflicts,
         );
     const choices = plans.map((plan, i) => {
       const venue = state.venues.find((r) => r.id === plan.venueId)!;
@@ -176,7 +231,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       state.worldPlaces.npcs,
       unavailableEvidenceVersions(state.continuity, state.episodes, [owner]),
     );
-    const current = relationshipAttitudes(state.continuity, contacts, eligible, provenance, [owner]);
+    const { provenance } = capture;
+    const player = continuityActor(state, "player")!;
+    const current = relationshipAttitudes(state.continuity, [...contacts, player], eligible, provenance, [owner]);
     const people = contacts.flatMap(({ id }) => {
       const feelings = current.find((x) => x.about === id);
       return [
@@ -187,9 +244,100 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         },
       ];
     });
+    const ownPlans = state.residentPlans.plans.filter((p) =>
+      p.actors.some((a) => a.id === actor && a.incarnation === owner.incarnation),
+    );
+    const details = (plan: (typeof ownPlans)[number]) => {
+      const peer = plan.actors.find((a) => a.id !== actor);
+      const other =
+        peer && state.villagers.find((v) => v.characterId === peer.id && v.incarnation === peer.incarnation);
+      const wish =
+        plan.wishId &&
+        capture.prompt.entries.find(
+          (e) =>
+            e.id === plan.wishId &&
+            e.owner === actor &&
+            e.for === actor &&
+            e.current &&
+            !e.closed &&
+            !capture.protectedRoots.includes(plan.wishId!),
+        );
+      return {
+        date: plan.dateKey,
+        ...(other ? { with: other.cardSnapshot.name } : {}),
+        ...(wish ? { wish: plan.wishId } : {}),
+      };
+    };
+    const perspective = current.find((c) => c.about === "player")?.perspective;
+    const appointments =
+      sceneAppointmentFacts(
+        state,
+        [actor],
+        eligible,
+        new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+        [actor],
+      ).confirmedAppointments ?? [];
+    const knowsPlayer =
+      perspective ||
+      appointments.length > 0 ||
+      Object.values(capture.historical).some(
+        (e) =>
+          (e.kind === "speech" || e.kind === "written") &&
+          e.actorId === "player" &&
+          e.perceptions.some((view) => view.actorId === actor && view.channel === "words") &&
+          capture.sourceActors[e.episodeId]?.some((a) => a.id === "player" && a.incarnation === player.incarnation),
+      );
+    if (!reply && knowsPlayer && !capture.protectedRoots.length) {
+      const scope = [
+        owner,
+        player,
+        ...capture.references
+          .filter((a) => a.id !== "player")
+          .map((a) => ({ kind: "actor" as const, ...a }))
+          .filter((a) => provenance[continuityHolderKey(a)]?.length),
+        ...episodeContextRooms({ actors: capture.actors }, Object.keys(provenance)),
+      ];
+      // Reading the sealed letter needs just the pair. Writing also
+      // binds any witnessed Room and historical dependencies.
+      for (const holders of [[owner, player], scope])
+        capture.protection[continuityContextScopeKey(holders)] = continuityProtectionFingerprint(
+          state.continuity,
+          holders,
+        );
+    }
+    const booked = [
+      ...ownPlans
+        .filter((p) => p.status === "planned" && (p.personal || knowsPlan(state, p, eligible, actor, false)))
+        .map((p) => ({ ...details(p), purpose: p.purpose })),
+      ...appointments.map((a) => ({ date: a.time.date, with: readPlayerIdentity(state).name, purpose: a.activity })),
+    ]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 12);
+    const recent = ownPlans
+      .filter((p) => p.status === "completed" && knowsPlan(state, p, eligible, actor, true))
+      .slice(-4)
+      .flatMap((p) => {
+        const venue = state.venues.find((v) => v.id === p.venueId);
+        if (!venue) return [];
+        return [
+          {
+            ...details(p),
+            place: [venue.name, venue.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / "),
+          },
+        ];
+      });
     return {
       plans,
-      personal: { choices, contacts: people, purposeful: true, samePlaceTimes: true, ...(reply ? { reply } : {}) },
+      personal: {
+        choices,
+        contacts: people,
+        purposeful: true,
+        samePlaceTimes: true,
+        booked,
+        recent,
+        ...(!reply && knowsPlayer ? { player: { name: readPlayerIdentity(state).name, perspective } } : {}),
+        ...(reply ? { reply } : {}),
+      },
     };
   }
   function contextFor(
@@ -197,6 +345,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     opportunity: ResidentPlanningOpportunity,
     catchup: boolean,
     share: number,
+    conflicts?: ReadonlySet<string>,
   ): ResidentPlanningContext {
     const now = new ZonedDate(opportunity.endsAt, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       moment = deriveVillageMoment({
@@ -249,7 +398,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(limited
         ? { plans: [] }
         : opportunity.id.startsWith("initiative-")
-          ? personalOptions(state, opportunity, now, narration.context.provenance)
+          ? personalOptions(state, opportunity, now, narration.context, conflicts)
           : { plans: state.villageLife ? [] : socialPlanCandidates(state, now, opportunity.actorIds) }),
       narration,
     };
@@ -393,6 +542,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           (plan.followThrough
             ? !!state.villageLife &&
               plan.status === "completed" &&
+              !sceneMeeting(state, plan) &&
               !state.processedActionIds.includes(plan.id + "-encounter")
             : plan.status === "planned") &&
           plan.kind === "meeting" &&
@@ -403,7 +553,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           plan.endMinute > moment.minuteOfDay,
       );
     const used = state.eventAttempts?.attempts.filter((row) => row.date === dateKey).length || 0;
-    const protectedTurn = state.villageLife && !due && !dueOnly && optionalPlanningReviews(state, now, pending) <= 0;
+    const protectedTurn =
+      state.villageLife && !due && !dueOnly && optionalPlanningReviews(state, now, pending, false, conflicts) <= 0;
     const independent =
       state.villageLife &&
       !due &&
@@ -449,7 +600,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           actorIds: due.actors.map((actor) => actor.id),
           venueId: due.venueId,
           zoneId: due.zoneId,
-          facts: ["An accepted free-time plan is happening now."],
+          facts: ["An accepted free-time plan is happening now.", ...sharedPurpose(state, due, now)],
         }
       : followup
         ? {
@@ -465,7 +616,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     if (!opportunity || state.processedActionIds.includes(opportunity.id)) return;
     const checkRecall = await recallCheck(state);
     const input = fitOptionalRecall((share) => {
-      const context = contextFor(state, opportunity, false, share);
+      const context = contextFor(state, opportunity, false, share, conflicts);
       if (followup)
         context.activity = {
           ...(followup.purpose ? { purpose: followup.purpose } : {}),
@@ -775,15 +926,30 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const writer = continuityHolderKey(from);
         const activity = input.context.activity && next.residentPlans.activities?.[opportunity.id];
         const momentUnits = activity ? activityMoments(next, activity).map(({ unit }) => unit) : [];
-        const mailContext = momentUnits.length
+        if (input.context.personal) {
+          memoryRequire(
+            capture.context.subjects.some((a) => a.id === to.id && a.incarnation === to.incarnation),
+            "Letter recipient changed",
+          );
+        }
+        const mailContext = input.context.personal
           ? {
               ...capture.context,
-              provenance: {
-                ...capture.context.provenance,
-                [writer]: [...new Set([...(capture.context.provenance[writer] ?? []), ...momentUnits])],
-              },
+              actors: [...capture.context.actors, { id: to.id, incarnation: to.incarnation }],
+              references: capture.context.references.filter(
+                (a) =>
+                  a.id !== to.id && capture.context.provenance[continuityHolderKey({ kind: "actor", ...a })]?.length,
+              ),
             }
-          : capture.context;
+          : momentUnits.length
+            ? {
+                ...capture.context,
+                provenance: {
+                  ...capture.context.provenance,
+                  [writer]: [...new Set([...(capture.context.provenance[writer] ?? []), ...momentUnits])],
+                },
+              }
+            : capture.context;
         acceptResidentLetter(
           next,
           mailContext,
@@ -873,7 +1039,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           .filter((p) => p.id === first.id || p.id === sent.alternative)
           .sort((a, b) => Number(b.id === first.id) - Number(a.id === first.id));
         const live = offers.filter((p) => socialPlanValid(next, p, now));
-        const note = { id: opportunity.id, by, to, offers: live, activity: sent.activity };
+        const note = {
+          id: opportunity.id,
+          by,
+          to,
+          offers: live.map((p) => ({
+            ...p,
+            purpose: sent.activity,
+            ...(proposal.planWishId ? { wishId: proposal.planWishId } : {}),
+          })),
+          activity: sent.activity,
+        };
         const pending = (next.residentPlans.invitations ?? []).filter((n) =>
           n.offers.some((p) => socialPlanValid(next, p, now)),
         );

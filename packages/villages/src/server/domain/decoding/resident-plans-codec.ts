@@ -30,6 +30,7 @@ export const socialPlanSchema = z
     followThrough: z.literal(true).optional(),
     personal: z.literal(true).optional(),
     wishId: id.optional(),
+    purpose: z.string().trim().min(1).max(180).optional(),
   })
   .strict()
   .refine(
@@ -40,6 +41,7 @@ export const socialPlanSchema = z
       (!plan.followThrough || plan.kind === "meeting" || plan.personal === true) &&
       (!plan.personal || (plan.followThrough === true && plan.kind === "avoidance")) &&
       (!plan.wishId || plan.followThrough === true) &&
+      (!plan.purpose || (plan.kind === "meeting" && plan.followThrough === true)) &&
       new Set(plan.actors.map((actor) => actor.id)).size === plan.actors.length &&
       plan.actors.every((actor) => actor.id !== "player" && Object.hasOwn(plan.revisions, actor.id)) &&
       Object.keys(plan.revisions).length === plan.actors.length,

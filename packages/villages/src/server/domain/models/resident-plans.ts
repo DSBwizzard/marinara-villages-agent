@@ -12,6 +12,8 @@ export type SocialPlan = {
   followThrough?: true;
   personal?: true;
   wishId?: string;
+  /** Shared invitation terms. The sender's reason stays in their own Memory. */
+  purpose?: string;
 };
 export type SceneFollowup = import("../decoding/resident-plans-codec.js").SceneFollowup;
 export type ResidentPlans = {

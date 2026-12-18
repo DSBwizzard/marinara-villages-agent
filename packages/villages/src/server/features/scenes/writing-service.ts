@@ -90,6 +90,7 @@ import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar, sceneWritingCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, sceneSpeakerDirectory } from "../../domain/rules/tagged-scene-reply.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
+import { visitOnArrival } from "../../domain/rules/resident-planning.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { ContinuityEvidence } from "../../domain/models/continuity-model.js";
 
@@ -1202,7 +1203,7 @@ export function createSceneWriting({
           ? buildVenueSceneBlocks({
               direction: blocksFor([
                 publicView,
-                "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
+                "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. If together, pick up their activity in progress. If recentlyTogether, allow a natural aftermath. Show only what is observable now. Never replay earlier words or reveal private plans. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
                 venueWritingDirection(village.narrationStyle, player.name, "compact"),
               ]),
               identity: blocksFor(profiles),
@@ -1213,6 +1214,7 @@ export function createSceneWriting({
                 JSON.stringify({
                   location,
                   description: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
+                  ...visitOnArrival(village, venue.id, playerZoneId, openingIds ?? [], calendar.instant),
                   ...frame,
                 }),
               ]),

@@ -242,7 +242,7 @@ export function socialPlanCandidates(
                   : {}),
               };
               plan.id = "social-plan-" + memoryHash([village.seed, plan]).slice(0, 32);
-              result.push(plan);
+              if (!village.residentPlans.plans.some((p) => p.id === plan.id)) result.push(plan);
             }
         }
       }
@@ -397,6 +397,56 @@ export function acceptSocialPlan(
   refreshAgendaReservations(village);
 }
 
+// Replaying or replacing a Scene replaces its evidence too. Derive the handoff
+// from the committed episode instead of adding a second non-retryable receipt.
+export function witnessedConversation(
+  state: VillageState,
+  ids: string[],
+  venueId: string,
+  zoneId: string,
+  date: string,
+  plan?: SocialPlan,
+) {
+  if (plan) ids = plan.actors.map((a) => a.id);
+  if (ids.length < 2) return;
+  return state.episodes?.records.findLast((e) => {
+    if (!e.sceneId || e.room?.placeId !== venueId || e.room.zoneId !== zoneId) return false;
+    const at = localDate(state, new Date(e.capturedAt)),
+      minute = at.getHours() * 60 + at.getMinutes();
+    if (agendaDateKey(at) !== date || (plan && (minute < plan.startMinute || minute >= plan.endMinute))) return false;
+    return ids.every(
+      (id) =>
+        e.actors.some(
+          (a) =>
+            a.id === id &&
+            a.zoneId === zoneId &&
+            state.villagers.some((r) => r.characterId === id && r.incarnation === a.incarnation),
+        ) &&
+        e.segments.some(
+          (l) =>
+            l.role === "assistant" &&
+            l.speakerId === id &&
+            (!l.zoneId || l.zoneId === zoneId) &&
+            ids.every((peer) => peer === id || l.heardBy.includes(peer)),
+        ),
+    );
+  });
+}
+export function sceneMeeting(state: VillageState, plan: SocialPlan) {
+  return plan.kind === "meeting" &&
+    plan.followThrough &&
+    plan.actors.every((a) => state.villagers.some((r) => r.characterId === a.id && r.incarnation === a.incarnation))
+    ? witnessedConversation(
+        state,
+        plan.actors.map((a) => a.id),
+        plan.venueId,
+        plan.zoneId,
+        plan.dateKey,
+        plan,
+      )
+    : undefined;
+}
+
 /** The schedule can establish attendance, never a conversation or fulfillment. */
 export function recordSocialAttendance(village: VillageState, now: Date, conflicts: ReadonlySet<string>): void {
   const at = localDate(village, now);
@@ -404,6 +454,11 @@ export function recordSocialAttendance(village: VillageState, now: Date, conflic
   for (const plan of village.residentPlans.plans) {
     if (!plan.followThrough || !socialContinuationValid(village, plan.id, plan, at)) continue;
     const ids = plan.actors.map(({ id }) => id);
+    const played = sceneMeeting(village, plan);
+    if (played) {
+      recordAttendance(village, village, plan, new Date(played.capturedAt));
+      continue;
+    }
     if (ids.some((id) => conflicts.has(id))) continue;
     const presence = villagePresence(village, minute, at);
     if (!ids.every((id) => presence.get(id)?.id === plan.venueId && presence.get(id)?.zoneId === plan.zoneId)) continue;
@@ -448,6 +503,11 @@ export function settleElapsedMeetups(
     if (!plan.followThrough || plan.status !== "planned") continue;
     const end = calendarAt(local, plan.dateKey, plan.endMinute);
     if (end > now) continue;
+    const played = sceneMeeting(state, plan);
+    if (played) {
+      recordAttendance(state, state, plan, new Date(played.capturedAt));
+      continue;
+    }
     const saved = departure?.world.residentPlans.plans.find((row) => row.id === plan.id);
     const at = calendarAt(local, plan.dateKey, Math.floor((plan.startMinute + plan.endMinute) / 2));
     if (
