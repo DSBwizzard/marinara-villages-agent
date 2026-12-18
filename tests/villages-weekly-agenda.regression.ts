@@ -182,7 +182,7 @@ await runCase("weekly-agenda/coverage", () => {
 });
 
 await runCase("weekly-agenda/founding-replies", () => {
-  const { planner } = createWeeklyAgenda(
+  const { planner, handler } = createWeeklyAgenda(
     new Proxy({} as Parameters<typeof createWeeklyAgenda>[0], {
       get() {
         throw new Error("Saved reply recovery must use only the captured request.");
@@ -237,6 +237,24 @@ await runCase("weekly-agenda/founding-replies", () => {
   assert.throws(() => orderedWeek([...days, { activities: days[0], date: dates[0] }]));
   assert.throws(() => orderedWeek([[], ...days]));
   assert.throws(() => orderedWeek(days.slice(1)));
+  const renewal = { dailyPlan: true, coverage: true, start: input.start, end: input.end, residents: input.residents };
+  const recover = (plans: unknown, data: object = renewal, finishReason = "stop") =>
+    handler.recoverSavedResult!(data, [
+      {
+        key: "agenda-days-v1",
+        status: "completed",
+        fingerprint: "saved",
+        response: { content: JSON.stringify({ plans }), finishReason },
+      },
+    ]);
+  const supplied = dates.map((date) => [{ kind: "activity", label: ["Walk " + date], place: 2 }]);
+  assert.deepEqual(recover(supplied), recover(dates.map((date) => [["Walk " + date, 2]])));
+  assert.notEqual(recover(supplied), "basic");
+  assert.equal(recover(supplied.slice(1)), "basic");
+  assert.equal(recover(dates.map(() => [{ label: ["Two", "labels"] }])), "basic");
+  assert.throws(() => recover(supplied.slice(1), { ...renewal, coverage: false, weekActionId: "manual" }));
+  assert.throws(() => recover([], renewal, "length"));
+  assert.equal(handler.recoverSavedResult!(renewal, []), undefined);
   assert.deepEqual(
     read(
       days.map((activities, index) => ({ date: dates[index], activities })),

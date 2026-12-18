@@ -252,7 +252,8 @@ function dailyActivity(row: unknown, places: Input["residents"][number]["places"
   }
   const fields = asRecord(row);
   if (Object.keys(fields).some((key) => !["kind", "label", "place", "minutes"].includes(key))) return null;
-  const { kind, label, place: rawPlace = 0, minutes } = fields;
+  const { kind, label: rawLabel, place: rawPlace = 0, minutes } = fields;
+  const label = Array.isArray(rawLabel) && rawLabel.length === 1 ? rawLabel[0] : rawLabel;
   const place = typeof rawPlace === "string" && /^(0|[1-9]\d*)$/u.test(rawPlace) ? Number(rawPlace) : rawPlace;
   const choice = locatedActivity(label, place, places);
   if (!choice) return null;
@@ -303,6 +304,23 @@ function agendaChoice(
   return choice ? { ...choice, nap: false } : null;
 }
 
+// A completed answer with unusable day lists is distinct from an uncertain request.
+class UnusableWeek extends WorkFailureError {}
+function fallbackWeek(input: Input, error: unknown): "basic" {
+  if (
+    input.coverage &&
+    input.dailyPlan &&
+    !input.atFounding &&
+    !input.bootstrap &&
+    !input.weekActionId &&
+    input.residents.length === 1 &&
+    !input.residents[0]!.setup &&
+    error instanceof UnusableWeek
+  )
+    return "basic";
+  throw error;
+}
+
 function parseWeek(
   reply: unknown,
   input: Input,
@@ -314,7 +332,7 @@ function parseWeek(
       ? "Not enough variety. A day repeated too many activities or the whole week repeated the same day."
       : "Not enough variety. Too many activities repeat recent plans or other suggestions in the reply.";
   function invalid(message = "The model returned too few usable activities for the week."): never {
-    throw new WorkFailureError({
+    throw new UnusableWeek({
       cause: "missing_result",
       stage: KIND,
       message,
@@ -974,11 +992,15 @@ export function createWeeklyAgenda(ports: {
         // Preserve dated commitments and ordinary routines if optional weekly personalization is too large.
         if (input.coverage && error instanceof WorkFailureError && error.failure.stage === "automatic-input")
           return "basic";
-        throw error;
+        return fallbackWeek(input, error);
       }
     },
     recoverSavedResult(input: Input, steps) {
-      return planner.recoverSavedResult(input, steps)?.choices;
+      try {
+        return planner.recoverSavedResult(input, steps)?.choices;
+      } catch (error) {
+        return fallbackWeek(input, error);
+      }
     },
     async afterApply(input: Input) {
       if (input.residents && !input.coverage && !input.weekActionId)
