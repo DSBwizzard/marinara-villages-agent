@@ -110,13 +110,14 @@ const privatePerspective = z.object({
 });
 // A private reaction identifies one witness and one subject. Scores always
 // come from the normal continuity rules, even for a saved directional reply.
+const singleResident = z.union([z.tuple([id]), id.transform((value) => [value] as [string])]);
 const witnessedReaction = privatePerspective
   .extend({
     class: z.literal("perspective").optional(),
-    for: z.union([z.tuple([id]), id.transform((value) => [value] as [string])]),
+    for: singleResident,
     owner: id.optional(),
-    about: z.tuple([id]),
-    source: z.array(label).min(1).max(7),
+    about: singleResident,
+    source: z.union([z.array(label).min(1).max(7), label.transform((value) => [value])]),
     current: z.literal(true).optional(),
     independent: z.literal(true).optional(),
     relationship: z.union([
