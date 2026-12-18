@@ -1293,10 +1293,60 @@ async function verifyInitiative(simulation: boolean) {
     }
     assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + "-encounter");
     const due = f.queued.at(-1).input;
-    f.payload(f.encounter(due));
+    f.payload({
+      ...f.encounter(due),
+      keep: [
+        {
+          id: "first",
+          for: ["mara"],
+          about: ["leo"],
+          text: "She appreciated his honesty.",
+          source: ["answer"],
+          relationship: { with: "leo", warmth: { grows: 4 } },
+        },
+        {
+          id: "second",
+          for: ["leo"],
+          about: ["mara"],
+          text: "Her interest made him want to talk again.",
+          source: ["hello", "answer"],
+          relationship: { impact: "small-positive" },
+        },
+      ],
+    });
     const reply = await f.service.handler.generate(due);
+    const mismatched = structuredClone(reply) as any;
+    mismatched.proposal.keep[0].relationship.with = "mara";
+    assert.throws(() =>
+      f.service.handler.apply(structuredClone(f.state), due, mismatched, {
+        retrying: false,
+        simulation,
+        simulationId: step,
+      }),
+    );
+    const unsupported = structuredClone(reply) as any;
+    unsupported.proposal.keep[0].source = ["hello"];
+    const copy = structuredClone(f.state);
+    f.service.handler.apply(copy, due, unsupported, { retrying: false, simulation, simulationId: step });
+    assert.equal(
+      weeklyPlanner(copy, plan.dateKey)
+        .events.flatMap((e) => e.changes)
+        .some((c) => c.from === "mara"),
+      false,
+      "A witness's own speech cannot earn Warmth toward another resident",
+    );
     f.service.handler.apply(f.state, due, reply, { retrying: false, simulation, simulationId: step });
     const settled = weeklyPlanner(f.state, plan.dateKey);
+    assert.deepEqual(
+      settled.events
+        .flatMap((e) => e.changes)
+        .map((c) => [c.from, c.to, c.after - c.before])
+        .sort(),
+      [
+        ["leo", "mara", 3],
+        ["mara", "leo", 3],
+      ],
+    );
     assert.equal(settled.events.length, 3, "Invitation, reply and attended conversation appear exactly once");
     assert.deepEqual(
       settled.events.find((e) => e.kind === "meeting")?.lines.map((l) => l.text),

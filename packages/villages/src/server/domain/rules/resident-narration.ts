@@ -25,6 +25,7 @@ import {
   assertContinuityKnowledge,
   assertContinuityProvenance,
   continuityConstraints,
+  RELATIONSHIP_IMPACTS,
   continuityHolderKey,
   continuityProtectionFingerprint,
   continuityProtectionUnits,
@@ -33,6 +34,7 @@ import {
   continuitySourceUnit,
   continuityVersionUnit,
 } from "./continuity.js";
+import { ROMANCE_SHIFTS } from "../models/continuity-model.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
@@ -96,6 +98,36 @@ const privatePerspective = z.object({
   relationship: z.unknown().optional(),
   text: z.string(),
 });
+// A private reaction identifies one witness and one subject. Scores always
+// come from the normal continuity rules, even for a saved directional reply.
+const witnessedReaction = privatePerspective
+  .extend({
+    class: z.literal("perspective").optional(),
+    for: z.tuple([id]),
+    owner: id.optional(),
+    about: z.tuple([id]),
+    source: z.array(label).min(1).max(7),
+    current: z.literal(true).optional(),
+    independent: z.literal(true).optional(),
+    relationship: z.union([
+      z
+        .object({
+          impact: z.enum(Object.keys(RELATIONSHIP_IMPACTS) as (keyof typeof RELATIONSHIP_IMPACTS)[]).optional(),
+          romance: z.enum(ROMANCE_SHIFTS).optional(),
+        })
+        .strict()
+        .refine((r) => r.impact || r.romance),
+      z.object({ with: id, warmth: z.object({ grows: z.number().int().positive() }).strict() }).strict(),
+    ]),
+  })
+  .strict()
+  .refine(
+    (r) =>
+      (!r.owner || r.owner === r.for[0]) &&
+      r.for[0] !== r.about[0] &&
+      (!("with" in r.relationship) || r.relationship.with === r.about[0]),
+  );
+
 const savedPrivatePerspective = z.union([
   privatePerspective
     .extend({
@@ -865,10 +897,27 @@ function prepareResidentNarration(
         relationship: { answer },
         ...(protection ? { protection } : {}),
       };
-    } else if (capture.historical && value.encounter) {
-      row = recoverPrivatePerspective(raw, capture, lines, labels);
     }
-    const personal = capture.historical && value.encounter && savedPrivatePerspective.safeParse(raw).success;
+    let personal = false;
+    if (value.encounter) {
+      const parsed = witnessedReaction.safeParse(raw);
+      if (parsed.success) {
+        const { owner: _owner, independent: _optional, relationship: signal, ...note } = parsed.data;
+        // Accept an explicit direction, never the model's requested point amount.
+        const reaction = {
+          ...note,
+          current: true,
+          class: "perspective",
+          relationship: "with" in signal ? { impact: "small-positive" } : signal,
+        };
+        row = recoverPrivatePerspective(reaction, capture, lines, labels);
+        personal = row !== reaction;
+        if (!personal) row = raw;
+      } else if (capture.historical) {
+        row = recoverPrivatePerspective(raw, capture, lines, labels);
+        personal = savedPrivatePerspective.safeParse(raw).success;
+      }
+    }
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
       header = readNarrationEffectHeader(row, "keep-" + ordinal);

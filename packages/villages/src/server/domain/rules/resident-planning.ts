@@ -580,7 +580,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     ...(offered.kind === "encounter"
       ? [
           "Give this exchange a reason to happen. Use the actual place, the purpose of any accepted invitation, each person's own expectations and unfinished interests. Let them do something specific, respond to each other and take the exchange somewhere. Allow a quiet ending.",
-          "After the exchange, consider privately what each person takes away. Use keep for a distinct impression worth remembering, or a witnessed change in trust, attraction or willingness. Cite specific new line IDs. Never force agreement, romance or a score. Do not reveal private reactions in the dialogue.",
+          'Consider each participant separately. If the other person changed their feelings, include a private reaction in keep. Use exactly {"for":["witness ID"],"about":["other resident ID"],"text":"what changed for the witness","source":["line ID spoken by the other resident"],"relationship":{"impact":"small-positive"}}. Use actual IDs. Choose small-positive, small-negative, meaningful-positive or meaningful-negative for Warmth. For a real change in attraction use "romance":"grows", "fades", "eases" or "unwelcome" inside relationship, alone or with impact. Omit unchanged fields. Never assign points, use a warmth field, or force a reaction.',
         ]
       : []),
     "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
