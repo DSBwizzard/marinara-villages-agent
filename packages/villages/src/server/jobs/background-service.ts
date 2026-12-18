@@ -736,8 +736,14 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         id,
         (previous) => {
           if (previous?.id === jobId(work)) {
+            // A Founding Agenda can lose its reservation before dispatch. An
+            // explicit retry may reopen that empty slot, never a pending or saved reply.
             if (
-              work.kind === "wish" &&
+              (work.kind === "wish" ||
+                (work.kind === "agenda" &&
+                  work.finite &&
+                  asRecord(work.input).foundingContract === 1 &&
+                  backgroundRecoveryState(previous) === "failed")) &&
               work.retryActionId &&
               previous.retryActionId !== work.retryActionId &&
               previous.status === "obsolete" &&
