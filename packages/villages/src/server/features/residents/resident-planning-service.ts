@@ -529,6 +529,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           moments: activityMoments(state, followup),
         };
       if (due) context.plans = [];
+      if (due?.followThrough) {
+        context.housing = [];
+        context.bookedMeeting = true;
+      }
       checkRecall(context, share);
       return readResidentPlanningInput({
         ...(share < 1 ? { reducedRecall: true as const } : {}),

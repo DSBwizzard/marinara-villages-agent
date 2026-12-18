@@ -287,6 +287,7 @@ export type ResidentPlanningContext = {
   housing: { characterId: string; destinations: { id: string; name: string }[] }[];
   plans: SocialPlan[];
   personal?: z.infer<typeof personalContext>;
+  bookedMeeting?: true;
   activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string; unit?: string }[] };
   perception?: ReturnType<typeof perceptionPrompt>;
   narration: ResidentNarrationCapture;
@@ -568,50 +569,76 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       },
     ];
   }
-  const text = [
-    VILLAGE_SHARED_SETTING_RULE,
-    "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
-    ...(context.catchup
+  // An accepted appointment already has a place, participants and attendance.
+  // Ask only for the encounter and witnessed reactions. Keep the same evidence pipeline.
+  const meeting = context.bookedMeeting;
+  const exchange = [
+    "Give this exchange a reason to happen. Use the actual place, the purpose of any accepted invitation, each person's own expectations and unfinished interests. Let them do something specific, respond to each other and take the exchange somewhere. Allow a quiet ending.",
+    'Consider each participant separately. If the other person changed their feelings, include a private reaction in keep. Use exactly {"for":["witness ID"],"about":["other resident ID"],"text":"what changed for the witness","source":["line ID spoken by the other resident"],"relationship":{"impact":"small-positive"}}. Use actual IDs. Choose small-positive, small-negative, meaningful-positive or meaningful-negative for Warmth. For a real change in attraction use "romance":"grows", "fades", "eases" or "unwelcome" inside relationship, alone or with impact. Omit unchanged fields. Never assign points, use a warmth field, or force a reaction.',
+  ];
+  const text = (
+    meeting
       ? [
-          "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves. For an optional private impression use class:perspective, for:[one resident], text and source:[IDs of lines they heard]. When about names someone else, the Memory preserves the witnessed words. An ordinary impression needs no relationship score.",
+          VILLAGE_SHARED_SETTING_RULE,
+          "Portray this confirmed meeting. The player is absent. Keep each resident's knowledge, boundaries, private motives and reactions separate. Never reveal private GM history as common knowledge. Use each card for voice and identity.",
+          CHARACTER_DIALOGUE_DIRECTION,
+          ...exchange,
+          RELATIONSHIP_DIRECTION,
+          ...(capture.context.protectedRoots.length || capture.room?.protections.length
+            ? [
+                'Check the supplied protections first. Only include a reaction that respects them. Include "protection":{"roots":[],"disposition":"clear"} on each screened reaction, listing applicable protected root IDs in roots. Omit the reaction if unsure.',
+              ]
+            : []),
+          "Village: " + context.village + ". Setting: " + context.setting,
+          "Return only one JSON object. The encounter contains only opportunityId and lines. Use two to eight short lines of dialogue with both speakers. Use actual resident IDs. Keep reactions outside dialogue. The server saves the transcript and derives evidence. Omit shared summaries, extra fields, commands, player actions and time skips. No reaction is required.",
+          JSON.stringify({
+            encounter: {
+              opportunityId: offered.id,
+              lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
+            },
+            keep: [],
+          }),
         ]
-      : []),
-    "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
-    ...(offered.kind === "encounter"
-      ? [
-          "Give this exchange a reason to happen. Use the actual place, the purpose of any accepted invitation, each person's own expectations and unfinished interests. Let them do something specific, respond to each other and take the exchange somewhere. Allow a quiet ending.",
-          'Consider each participant separately. If the other person changed their feelings, include a private reaction in keep. Use exactly {"for":["witness ID"],"about":["other resident ID"],"text":"what changed for the witness","source":["line ID spoken by the other resident"],"relationship":{"impact":"small-positive"}}. Use actual IDs. Choose small-positive, small-negative, meaningful-positive or meaningful-negative for Warmth. For a real change in attraction use "romance":"grows", "fades", "eases" or "unwelcome" inside relationship, alone or with impact. Omit unchanged fields. Never assign points, use a warmth field, or force a reaction.',
+      : [
+          VILLAGE_SHARED_SETTING_RULE,
+          "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
+          ...(context.catchup
+            ? [
+                "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves. For an optional private impression use class:perspective, for:[one resident], text and source:[IDs of lines they heard]. When about names someone else, the Memory preserves the witnessed words. An ordinary impression needs no relationship score.",
+              ]
+            : []),
+          "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
+          ...(offered.kind === "encounter" ? exchange : []),
+          "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
+          "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
+          `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use "source":["reflection"] for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
+          "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
+          PERSONAL_LETTER_INSTRUCTION,
+          RESIDENT_KEEP,
+          OBSERVED_MEMORY_DIRECTION,
+          RELATIONSHIP_DIRECTION,
+          RELATIONSHIP_KEEP,
+          ...(capture.relationshipAnswerIds?.length
+            ? [
+                "Relationship answers can accompany an encounter or private reflection.",
+                RELATIONSHIP_ANSWER,
+                JSON.stringify({ relationshipAnswersDue: capture.relationshipAnswerIds }),
+              ]
+            : []),
+          "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; venue.trip with actors,venue and one spoken decision per traveler for an immediate group journey; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; residence approval does not relocate anyone. Reflections and letters perform no native commands.",
+          "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Use independent:true for unrelated optional effects. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
+          context.catchup
+            ? "This is a bounded past opportunity. Only encounter or private reflection is available; native commands may bind an actually spoken appointment date only. No current access, mail, plan, housing or Agenda changes."
+            : "Optional future native choices: planId selects one exact offered plan ID. Availability is not preference or consent. housingRequests:[{characterId,venueId}] proposes one offered move, never a completed relocation. These are proposals, not asserted native successes. No employment, asset creation or unseen physical work.",
+          ...(context.plans.some((plan) => plan.followThrough)
+            ? [
+                "A followThrough plan needs an encounter where each participant agrees to that exact plan. Choose the plan and each participant’s decision first. Write each deciding line from that person’s choice and use the plan’s actual time and place. Check that the dialogue and the selected plan agree in both directions. Give each participant's deciding line its own id and list those IDs in planAgreement alongside planId. If anyone declines or leaves the terms tentative, omit both fields. If the plan pursues a supplied current Wish of either resident, include its ID as planWishId. Attendance does not fulfill the Wish.",
+              ]
+            : []),
+          "Village: " + context.village + ". Setting: " + context.setting,
+          renderPlayerBackgroundContext(context),
         ]
-      : []),
-    "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
-    "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
-    `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use "source":["reflection"] for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
-    "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
-    PERSONAL_LETTER_INSTRUCTION,
-    RESIDENT_KEEP,
-    OBSERVED_MEMORY_DIRECTION,
-    RELATIONSHIP_DIRECTION,
-    RELATIONSHIP_KEEP,
-    ...(capture.relationshipAnswerIds?.length
-      ? [
-          "Relationship answers can accompany an encounter or private reflection.",
-          RELATIONSHIP_ANSWER,
-          JSON.stringify({ relationshipAnswersDue: capture.relationshipAnswerIds }),
-        ]
-      : []),
-    "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; venue.trip with actors,venue and one spoken decision per traveler for an immediate group journey; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; residence approval does not relocate anyone. Reflections and letters perform no native commands.",
-    "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Use independent:true for unrelated optional effects. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
-    context.catchup
-      ? "This is a bounded past opportunity. Only encounter or private reflection is available; native commands may bind an actually spoken appointment date only. No current access, mail, plan, housing or Agenda changes."
-      : "Optional future native choices: planId selects one exact offered plan ID. Availability is not preference or consent. housingRequests:[{characterId,venueId}] proposes one offered move, never a completed relocation. These are proposals, not asserted native successes. No employment, asset creation or unseen physical work.",
-    ...(context.plans.some((plan) => plan.followThrough)
-      ? [
-          "A followThrough plan needs an encounter where each participant agrees to that exact plan. Choose the plan and each participant’s decision first. Write each deciding line from that person’s choice and use the plan’s actual time and place. Check that the dialogue and the selected plan agree in both directions. Give each participant's deciding line its own id and list those IDs in planAgreement alongside planId. If anyone declines or leaves the terms tentative, omit both fields. If the plan pursues a supplied current Wish of either resident, include its ID as planWishId. Attendance does not fulfill the Wish.",
-        ]
-      : []),
-    "Village: " + context.village + ". Setting: " + context.setting,
-    renderPlayerBackgroundContext(context),
-  ].join("\n\n");
+  ).join("\n\n");
   return [
     { role: "system", content: text },
     {
@@ -632,7 +659,8 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         room: capture.room
           ? {
               ...capture.room.packet,
-              ...(!capture.historical &&
+              ...(!meeting &&
+              !capture.historical &&
               capture.opportunity.kind === "encounter" &&
               capture.room.packet.entries.some((row) => row.readable)
                 ? {
@@ -647,16 +675,18 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               })),
             }
           : undefined,
-        nativeCalendar: capture.calendar,
-        ...(capture.outingVenues?.length && {
-          outingVenues: capture.outingVenues,
-          immediateTravel:
-            'For an immediate trip together to a listed Venue, let each traveler voice their own agreement. Finish the exchange with one command {type:"venue.trip",venue,actors:[each traveler ID],at:last deciding line label,source:[one deciding line label per traveler]}. They arrive together after the exchange. A future plan uses a meetup instead.',
+        ...(!meeting && {
+          nativeCalendar: capture.calendar,
+          ...(capture.outingVenues?.length && {
+            outingVenues: capture.outingVenues,
+            immediateTravel:
+              'For an immediate trip together to a listed Venue, let each traveler voice their own agreement. Finish the exchange with one command {type:"venue.trip",venue,actors:[each traveler ID],at:last deciding line label,source:[one deciding line label per traveler]}. They arrive together after the exchange. A future plan uses a meetup instead.',
+          }),
+          access: narrationAccessPrompt(capture.access),
+          residences: narrationResidencePrompt(capture.residence),
+          plans: context.plans,
+          housing: context.housing,
         }),
-        access: narrationAccessPrompt(capture.access),
-        residences: narrationResidencePrompt(capture.residence),
-        plans: context.plans,
-        housing: context.housing,
       }),
     },
   ];
@@ -753,6 +783,21 @@ export function readResidentPlanningProposal(
   if (context.personal) return privateProposal(payload, context);
   const value = proposal.parse(initiative ? freeTimeProposal(payload, actors) : payload);
   memoryRequire(!value.intent, "This review has no private decision");
+  if (context.bookedMeeting)
+    memoryRequire(
+      !value.mail &&
+        !value.invitation &&
+        !value.discovery &&
+        !value.reflection &&
+        !value.planId &&
+        !value.planAgreement &&
+        !value.planWishId &&
+        !value.routineIdea &&
+        !value.housingRequests.length &&
+        !value.commands.length &&
+        (value.encounter || (!value.keep.length && !value.requires.length)),
+      "Only an encounter and its memories are available for this meeting",
+    );
   if (initiative)
     memoryRequire(
       !value.encounter &&
@@ -980,6 +1025,7 @@ const contextSchema = z
       .max(4),
     plans: z.array(socialPlanSchema).max(6),
     personal: personalContext.optional(),
+    bookedMeeting: z.literal(true).optional(),
     perception: z
       .array(
         z
@@ -1036,6 +1082,18 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
     context = value.context;
   memoryRequire(context.format === 1, "unsupported resident planning context");
   const capture = readResidentNarrationCapture(context.narration);
+  if (context.bookedMeeting)
+    memoryRequire(
+      !value.catchup &&
+        !context.activity &&
+        !context.personal &&
+        !context.perception &&
+        !context.plans.length &&
+        !context.housing.length &&
+        capture.opportunity.kind === "encounter" &&
+        /^social-plan-[a-f0-9]{32}-encounter$/.test(capture.opportunity.id),
+      "Invalid booked meeting capture",
+    );
   if (context.personal) {
     const { reply, choices } = context.personal;
     const [actor] = capture.opportunity.actorIds;

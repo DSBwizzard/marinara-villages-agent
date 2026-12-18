@@ -70,6 +70,8 @@ const id = z.string().min(1).max(160),
 const encounter = z
   .object({
     opportunityId: id,
+    // Empty metadata from an older reply carries no actions. Nested commands cannot execute.
+    commands: z.tuple([]).optional(),
     lines: z
       .array(
         z
@@ -86,7 +88,8 @@ const encounter = z
       .min(1)
       .max(8),
   })
-  .strict();
+  .strict()
+  .transform(({ commands: _empty, ...story }) => story);
 const relationshipBlurb = z
   .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
   .strict();
@@ -96,6 +99,10 @@ const privatePerspective = z.object({
   current: z.boolean().optional(),
   about: z.array(id).max(8).optional(),
   relationship: z.unknown().optional(),
+  protection: z
+    .object({ roots: z.array(id), disposition: z.enum(["clear", "conflict", "uncertain"]) })
+    .strict()
+    .optional(),
   text: z.string(),
 });
 // A private reaction identifies one witness and one subject. Scores always
@@ -103,7 +110,7 @@ const privatePerspective = z.object({
 const witnessedReaction = privatePerspective
   .extend({
     class: z.literal("perspective").optional(),
-    for: z.tuple([id]),
+    for: z.union([z.tuple([id]), id.transform((value) => [value] as [string])]),
     owner: id.optional(),
     about: z.tuple([id]),
     source: z.array(label).min(1).max(7),
@@ -128,6 +135,19 @@ const witnessedReaction = privatePerspective
       (!("with" in r.relationship) || r.relationship.with === r.about[0]),
   );
 
+// A model-supplied evidence label proves nothing. Reconstruct a shared
+// observation solely from cited dialogue that every named participant heard.
+const sharedObservation = z
+  .object({
+    id: label.optional(),
+    for: z.array(id).min(2).max(4),
+    about: z.array(id).max(4).optional(),
+    class: z.literal("experience"),
+    source: z.array(label).min(1).max(8),
+    evidence: z.tuple([z.object({ kind: z.literal("native") }).strict()]),
+    text: z.string(),
+  })
+  .strict();
 const savedPrivatePerspective = z.union([
   privatePerspective
     .extend({
@@ -913,9 +933,27 @@ function prepareResidentNarration(
         row = recoverPrivatePerspective(reaction, capture, lines, labels);
         personal = row !== reaction;
         if (!personal) row = raw;
-      } else if (capture.historical) {
-        row = recoverPrivatePerspective(raw, capture, lines, labels);
-        personal = savedPrivatePerspective.safeParse(raw).success;
+      } else {
+        const shared = sharedObservation.safeParse(raw);
+        if (shared.success) {
+          const { evidence: _evidence, text: _summary, ...observed } = shared.data;
+          memoryRequire(
+            observed.for.every((who) => actorIds.includes(who)) &&
+              observed.source.every((ref) =>
+                lines.some(
+                  (l) =>
+                    l.id === labels[ref] &&
+                    l.kind === "dialogue" &&
+                    observed.for.every((who) => l.heardBy.includes(who)),
+                ),
+              ),
+            "Shared observation requires witnessed speech",
+          );
+          row = observed;
+        } else if (capture.historical) {
+          row = recoverPrivatePerspective(raw, capture, lines, labels);
+          personal = savedPrivatePerspective.safeParse(raw).success;
+        }
       }
     }
     let header: ReturnType<typeof readNarrationEffectHeader>;

@@ -1293,8 +1293,14 @@ async function verifyInitiative(simulation: boolean) {
     }
     assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + "-encounter");
     const due = f.queued.at(-1).input;
+    assert.equal(due.context.bookedMeeting, true);
+    assert.equal(JSON.parse(String(buildResidentPlanningMessages(due.context)[1].content)).immediateTravel, undefined);
+    assert.throws(() =>
+      readResidentPlanningProposal({ ...f.encounter(due), commands: [{ type: "venue.trip" }] }, due.context),
+    );
+    assert.throws(() => readResidentPlanningProposal({ mail: { senderId: "mara", text: "Hello!" } }, due.context));
     f.payload({
-      ...f.encounter(due),
+      encounter: { ...f.encounter(due).encounter, commands: [] },
       keep: [
         {
           id: "first",
@@ -1306,15 +1312,40 @@ async function verifyInitiative(simulation: boolean) {
         },
         {
           id: "second",
-          for: ["leo"],
+          for: "leo",
+          owner: "leo",
+          current: true,
+          class: "perspective",
           about: ["mara"],
           text: "Her interest made him want to talk again.",
           source: ["hello", "answer"],
           relationship: { impact: "small-positive" },
         },
+        {
+          id: "third",
+          for: ["mara", "leo"],
+          about: ["mara", "leo"],
+          class: "experience",
+          source: ["hello", "answer"],
+          text: "Unsupported summary.",
+          evidence: [{ kind: "native" }],
+        },
       ],
     });
     const reply = await f.service.handler.generate(due);
+    for (const bad of ["command", "witness", "citation"]) {
+      const altered = structuredClone(reply) as any;
+      if (bad === "command") altered.proposal.encounter.commands = [{ id: "wrong" }];
+      if (bad === "witness") altered.proposal.keep[2].for.push("player");
+      if (bad === "citation") altered.proposal.keep[2].source = ["missing"];
+      assert.throws(() =>
+        f.service.handler.apply(structuredClone(f.state), due, altered, {
+          retrying: false,
+          simulation,
+          simulationId: step,
+        }),
+      );
+    }
     const mismatched = structuredClone(reply) as any;
     mismatched.proposal.keep[0].relationship.with = "mara";
     assert.throws(() =>
@@ -1347,6 +1378,7 @@ async function verifyInitiative(simulation: boolean) {
         ["mara", "leo", 3],
       ],
     );
+    assert(!JSON.stringify(settled).includes("Unsupported summary."));
     assert.equal(settled.events.length, 3, "Invitation, reply and attended conversation appear exactly once");
     assert.deepEqual(
       settled.events.find((e) => e.kind === "meeting")?.lines.map((l) => l.text),
