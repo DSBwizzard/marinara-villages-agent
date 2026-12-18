@@ -126,6 +126,9 @@ export function socialPlanValid(
             ?.agenda?.reservations?.filter((reservation) => reservation.id !== plan.id),
         },
         now,
+        village.residentPlans.plans.some((p) => p.id === plan.id && p.status === "planned")
+          ? "original-starter"
+          : undefined,
       );
       let covered = plan.startMinute;
       for (const block of blocks.filter(
@@ -143,6 +146,7 @@ export function socialPlanCandidates(
   village: VillageState,
   now = new Date(),
   offeredActors?: readonly string[],
+  initiator?: string,
 ): SocialPlan[] {
   now = localDate(village, now);
   const dateKey = agendaDateKey(now);
@@ -165,46 +169,70 @@ export function socialPlanCandidates(
     { kind: "avoidance" as const, actors: [resident] },
     ...residents.slice(index + 1).map((other) => ({ kind: "meeting" as const, actors: [resident, other] })),
   ]);
+  const lead = village.backgroundPace === "quiet" ? 60 : 30;
   for (const group of groups) {
+    if (initiator && !group.actors.some((r) => r.characterId === initiator)) continue;
     const actors = group.actors.map(({ characterId: id, incarnation }) => ({ id, incarnation }));
     if (actors[1] && pairingWarmth(scores, actors[0]!, actors[1]).lower <= -WARMTH_THRESHOLDS[1]) continue;
     const actorIds = group.actors.map((actor) => actor.characterId);
     const blocks = group.actors.map((actor) =>
       agendaBlocksFor(actor.agenda!, now).filter((block) => flexibleAgendaBlock(block) && !restingAgendaBlock(block)),
     );
+    const receiver = initiator && actors.length > 1 ? actorIds.findIndex((id) => id !== initiator) : -1;
+    const earliestAnswer =
+      receiver < 0
+        ? minute
+        : Math.min(
+            ...blocks[receiver]!.map((b) =>
+              Math.max(b.startMinute, minute + lead) < b.endMinute ? Math.max(b.startMinute, minute + lead) : Infinity,
+            ),
+          );
     const revisions = Object.fromEntries(
       group.actors.map((actor) => [actor.characterId, routineRevision(actor.agenda!)]),
     );
     for (const first of blocks[0] ?? [])
       for (const second of blocks[1] ?? [first]) {
-        const startMinute = Math.max(first.startMinute, second.startMinute, minute + 15);
-        const endMinute = Math.min(first.endMinute, second.endMinute, startMinute + 60);
-        if (endMinute - startMinute < 30) continue;
-        const startsAt = calendarAt(now, dateKey, startMinute);
-        for (const venue of village.venues)
-          for (const zone of venueZones(venue)) {
-            if (
-              zone.kind === "exterior" ||
-              !actorIds.every((actorId) => canEnter(village, venue.id, zone.id, actorId, startsAt))
-            )
-              continue;
-            if (group.kind === "avoidance" && venue.id === first.venueId && zone.id === first.zoneId) continue;
-            const plan: SocialPlan = {
-              id: "",
-              dateKey,
-              actors,
-              venueId: venue.id,
-              zoneId: zone.id,
-              startMinute,
-              endMinute,
-              kind: group.kind,
-              status: "planned",
-              revisions,
-              ...(offeredActors && group.kind === "meeting" ? { followThrough: true as const } : {}),
-            };
-            plan.id = "social-plan-" + memoryHash([village.seed, plan]).slice(0, 32);
-            result.push(plan);
-          }
+        const earliest = Math.max(
+          first.startMinute,
+          second.startMinute,
+          initiator ? earliestAnswer + lead : minute + 15,
+        );
+        // A long flexible interval can support later plans, even when the review itself is early.
+        const starts = initiator ? new Set([Math.ceil(earliest / 15) * 15, 600, 750, 960, 1080, 1200]) : [earliest];
+        for (const startMinute of starts) {
+          if (startMinute < earliest || (initiator && startMinute < 420 && first.startMinute === 0 && !first.venueId))
+            continue;
+          const endMinute = Math.min(first.endMinute, second.endMinute, startMinute + 60);
+          if (endMinute - startMinute < 30) continue;
+          const startsAt = calendarAt(now, dateKey, startMinute);
+          for (const venue of village.venues)
+            for (const zone of venueZones(venue)) {
+              if (
+                zone.kind === "exterior" ||
+                !actorIds.every((actorId) => canEnter(village, venue.id, zone.id, actorId, startsAt))
+              )
+                continue;
+              if (group.kind === "avoidance" && venue.id === first.venueId && zone.id === first.zoneId) continue;
+              const plan: SocialPlan = {
+                id: "",
+                dateKey,
+                actors,
+                venueId: venue.id,
+                zoneId: zone.id,
+                startMinute,
+                endMinute,
+                kind: group.kind,
+                status: "planned",
+                revisions,
+                ...(offeredActors && group.kind === "meeting" ? { followThrough: true as const } : {}),
+                ...(initiator && group.kind === "avoidance"
+                  ? { personal: true as const, followThrough: true as const }
+                  : {}),
+              };
+              plan.id = "social-plan-" + memoryHash([village.seed, plan]).slice(0, 32);
+              result.push(plan);
+            }
+        }
       }
   }
   const priority = (plan: SocialPlan) => {
@@ -216,6 +244,43 @@ export function socialPlanCandidates(
     const warmth = 0.75 * lower + 0.25 * higher + mutual;
     return hashString(plan.id) - (warmth / 100) * 2 ** 30;
   };
+  if (initiator) {
+    // Give each available contact a turn before repeating a pair. Solo slots
+    // never displace the first viable invitation, or vice versa.
+    const recent = (id: string) =>
+      village.residentPlans.plans.filter(
+        (p) => p.kind === "meeting" && p.actors.every((a) => a.id === id || a.id === initiator),
+      ).length;
+    const chosen: SocialPlan[] = [];
+    const pools = new Map<string, SocialPlan[]>();
+    for (const plan of result) {
+      const key = plan.actors.find((a) => a.id !== initiator)?.id ?? initiator;
+      const pool = pools.get(key) ?? [];
+      pool.push(plan);
+      pools.set(key, pool);
+    }
+    const contacts = [...pools.keys()]
+      .filter((k) => k !== initiator)
+      .sort((a, b) => recent(a) - recent(b) || hashString(dateKey + a) - hashString(dateKey + b));
+    const rank = (p: SocialPlan) =>
+      (p.startMinute < 480 || p.startMinute >= 1320 ? 4 : 0) +
+      (p.endMinute - p.startMinute < 60 ? 1 : 0) +
+      priority(p) / 2 ** 32;
+    for (const pool of pools.values()) pool.sort((a, b) => rank(a) - rank(b));
+    for (let round = 0; round < 2; round++)
+      for (const contact of [...contacts.slice(0, 4), initiator]) {
+        const pool = pools.get(contact);
+        if (!pool || chosen.length >= 6) continue;
+        const earlier = chosen.find(
+          (p) => p.actors.length === (contact === initiator ? 1 : 2) && p.actors.some((a) => a.id === contact),
+        );
+        const found = pool.find(
+          (p) => (!earlier || Math.abs(earlier.startMinute - p.startMinute) >= 60) && socialPlanValid(village, p, now),
+        );
+        if (found) chosen.push(found);
+      }
+    return chosen;
+  }
   return (
     [...new Map(result.map((plan) => [plan.id, plan])).values()]
       .sort((a, b) => priority(a) - priority(b))
@@ -229,6 +294,18 @@ export function reconcileSocialPlans(village: VillageState, now = new Date()): b
   now = localDate(village, now);
   const minute = now.getHours() * 60 + now.getMinutes();
   let changed = false;
+  const pending = village.residentPlans.invitations;
+  if (pending?.length) {
+    const live = pending.filter((x) =>
+      x.offers.some(
+        (p) => p.dateKey > agendaDateKey(now) || (p.dateKey === agendaDateKey(now) && p.startMinute > minute),
+      ),
+    );
+    if (live.length !== pending.length) {
+      village.residentPlans.invitations = live;
+      changed = true;
+    }
+  }
   const plans = village.residentPlans.plans;
   for (const [index, plan] of plans.entries()) {
     if (plan.status !== "planned") continue;
@@ -344,7 +421,9 @@ function recordAttendance(village: VillageState, source: VillageState, plan: Soc
       kind: "meeting",
       targetId: plan.id,
       revision: 1,
-      text: `${names.join(" and ")} were both at ${venue.name} (${zone.name}) during their planned meetup.`,
+      text: plan.personal
+        ? `${names[0]} spent time at ${venue.name} (${zone.name}) as planned.`
+        : `${names.join(" and ")} were both at ${venue.name} (${zone.name}) during their planned meetup.`,
       witnesses: ids,
       observedBy: ids,
     },

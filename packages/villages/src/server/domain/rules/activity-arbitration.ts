@@ -13,6 +13,7 @@ export function arrangementActivityAt(state: VillageState, now: Date): number | 
   const until = now.getTime() + VILLAGE_ACTIVITY_POLICY[state.backgroundPace].intervalMs;
   const times = state.residentPlans.plans.flatMap((plan) => {
     if (
+      plan.personal ||
       (plan.followThrough && (!state.villageLife || state.processedActionIds.includes(plan.id + "-encounter"))) ||
       plan.kind !== "meeting" ||
       (plan.status !== "planned" && !(plan.followThrough && plan.status === "completed")) ||

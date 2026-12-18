@@ -61,6 +61,9 @@ export function plannerSource(
 }
 const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   Invitation: ["invitation", "Invitation"],
+  "Sent an invitation": ["invitation", "Invitation sent"],
+  "Planned a personal outing": ["thought", "Personal outing"],
+  "Pursued a Wish": ["thought", "Personal intention"],
   "Declined the invitation": ["invitation", "Invitation declined"],
   "Agreed to a counteroffer": ["invitation", "Counteroffer accepted"],
   "Accepted the invitation": ["invitation", "Invitation accepted"],
@@ -177,7 +180,11 @@ export function weeklyPlanner(
     const plan = plans.find((p) => p.id === source?.planId);
     if (plan && !invitation)
       facts.push(
-        (plan.kind === "avoidance" ? "Chose time apart" : "Planned a meeting") +
+        (plan.personal
+          ? "Planned personal time"
+          : plan.kind === "avoidance"
+            ? "Chose time apart"
+            : "Planned a meeting") +
           " at " +
           (venue(plan.venueId) ?? "a former venue") +
           " on " +
@@ -210,16 +217,17 @@ export function weeklyPlanner(
     return line.performedBy ? "Noticed something" : "Considered a private intention";
   }
   const matches = (row: Decision, e: (typeof episodes)[number]) => {
-    if (
-      row.at !== e.capturedAt ||
-      linked.has(e.opportunity!.id) ||
-      !row.people.every((id) => e.actors.some((a) => a.id === id))
-    )
-      return false;
+    if (row.at !== e.capturedAt || linked.has(e.opportunity!.id)) return false;
     const kind = outcomes[row.result]?.[0];
     const invite = native.get(e.opportunity!.id + ":invitation");
     if (kind === "invitation")
-      return !e.segments.length && !!invite && invite.r.witnesses.every((id) => row.people.includes(id));
+      return (
+        !e.segments.length &&
+        !!invite &&
+        invite.r.witnesses.length === row.people.length &&
+        invite.r.witnesses.every((id) => row.people.includes(id))
+      );
+    if (!row.people.every((id) => e.actors.some((a) => a.id === id))) return false;
     if (kind === "letter" || invite) return false;
     const solo = soloResult(e);
     if (solo) return row.result === solo;
@@ -279,7 +287,7 @@ export function weeklyPlanner(
   for (const p of plans) {
     if (!within(p.dateKey) || meetings.has(p.id)) continue;
     const attendance = native.get(p.id + ":attendance");
-    const label = p.kind === "avoidance" ? "Time apart" : "Meeting";
+    const label = p.personal ? "Personal outing" : p.kind === "avoidance" ? "Time apart" : "Meeting";
     events.push({
       id: "plan-" + p.id,
       date: p.dateKey,

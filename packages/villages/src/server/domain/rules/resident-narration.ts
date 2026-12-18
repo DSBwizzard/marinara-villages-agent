@@ -348,6 +348,7 @@ export function assertResidentNarrationCurrent(
   );
   requireCurrent(
     capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity) ||
+      capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "original-starter") ||
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "typed-fragments") ||
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined"),
     "resident narration native authority changed",

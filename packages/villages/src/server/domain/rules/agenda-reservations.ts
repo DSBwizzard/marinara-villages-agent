@@ -33,7 +33,7 @@ export function refreshAgendaReservations(state: VillageState): void {
           endMinute: plan.endMinute,
           venueId: plan.venueId,
           zoneId: plan.zoneId,
-          activity: plan.kind === "meeting" ? "Shared time" : "Quiet time",
+          activity: plan.kind === "meeting" ? "Shared time" : plan.personal ? "Personal outing" : "Quiet time",
           replaces: "flexible",
         });
   }
