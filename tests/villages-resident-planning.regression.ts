@@ -1,6 +1,6 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: resident-planning/protected-initiative, resident-planning/initiative, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
+// Test cases: resident-planning/protected-initiative, resident-planning/initiative, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -11,6 +11,12 @@ import {
 import { snapshotFromCard } from "../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
 import { createResidentPlanning } from "../packages/villages/src/server/features/residents/resident-planning-service.js";
 import { worldRepairRecords } from "../packages/villages/src/server/domain/rules/repair-records.js";
+import {
+  eventAttemptAvailable,
+  reserveEventAttempt,
+} from "../packages/villages/src/server/domain/rules/event-attempts.js";
+import { planningPeople } from "../packages/villages/src/server/domain/rules/visitors.js";
+import { returnCatchupOpportunities } from "../packages/villages/src/server/domain/rules/return-catchup-opportunities.js";
 import { weeklyPlanner } from "../packages/villages/src/server/domain/rules/weekly-planner.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { discoverReturnBatch } from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
@@ -52,6 +58,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/repair-arrangements.js";
 import {
   socialPlanCandidates,
+  socialPlanValid,
   acceptSocialPlan,
   recordSocialAttendance,
   sceneMeeting,
@@ -1089,6 +1096,184 @@ await runCase("resident-planning/background-recovery", async () => {
   } finally {
     storage.release();
   }
+});
+
+await runCase("resident-planning/visit", async () => {
+  const now = new ZonedDate("2026-12-21T12:00:00Z", "UTC"),
+    f = fixture(now),
+    { state } = f;
+  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+  for (const r of state.villagers) r.cardSnapshot.capturedAt = f.at;
+  const { agenda: _, ...guest } = state.villagers.pop()!;
+  state.visitors = [
+    {
+      ...guest,
+      visitsEnabled: true,
+      visitsRevision: "trip",
+      trip: { venueId: "square", arrivedAt: "2026-12-21T09:00:00.000Z", leavesAt: "2026-12-21T17:00:00.000Z" },
+    },
+  ];
+  const at = (m: number) => new ZonedDate(now.getTime() + (m - 720) * 60000, "UTC");
+  const release = configureVillageClock({ now: () => now, observe: async () => null });
+  try {
+    await f.service.reconcile(now);
+    const input = readResidentPlanningInput(f.queued[0].input);
+    assert(input.context.inPassing);
+    assert.deepEqual(input.context.narration.opportunity.actorIds, ["mara", "leo"]);
+    const captured = captureReturnContext(state, now);
+    const persisted = coerceVillageState(structuredClone({ ...state, returnCatchup: { capture: captured } }));
+    assert.equal(persisted.returnCatchup?.capture?.world.visitors?.[0]?.characterId, "leo");
+    const replay = returnCatchupOpportunities({ ...state, ...captured.world }, now, at(1080), 4);
+    assert.deepEqual(
+      replay.opportunities.map((o) => o.id),
+      [input.context.narration.opportunity.id],
+    );
+    const mute = structuredClone(state);
+    delete mute.visitors![0]!.trip;
+    f.payload({ lines: f.encounter(input).encounter.lines });
+    const result = await f.service.handler.generate(input);
+    assert.throws(
+      () => f.service.handler.apply(mute, input, result, { retrying: false }),
+      /Visitor|authority|attendance/,
+    );
+    const copy = structuredClone(state);
+    f.service.handler.apply(copy, input, result, { retrying: false });
+    assert.equal(copy.episodes.records.at(-1)?.segments.length, 2);
+    assert.equal(copy.villagers.length, 1);
+    assert(!copy.visitors?.[0]?.firstMetAt);
+    assert(!("agenda" in copy.visitors![0]!));
+    assert.equal(weeklyPlanner(copy, "2026-12-21").events.filter((e) => e.kind === "meeting").length, 1);
+    for (const sender of ["mara", "leo"]) {
+      const offers = personalPlans(state, sender, now, new Set(), { available: 4, free: 4, futureFree: 4 });
+      const plan = offers.find((p) => p.kind === "meeting")!;
+      assert(plan);
+      assert(
+        offers
+          .filter((p) => p.actors.some((a) => a.id === "leo"))
+          .every((p) => p.dateKey === "2026-12-21" && p.endMinute <= 1020),
+      );
+      if (sender !== "leo") continue;
+      acceptSocialPlan(state, offers, plan.id, now);
+      const arrived = at(plan.startMinute + 1);
+      recordSocialAttendance(state, arrived, new Set());
+      assert.equal(state.residentPlans.plans[0]?.status, "completed");
+      assert(
+        !socialPlanValid(
+          state,
+          { ...plan, actors: plan.actors.filter((a) => a.id === "leo"), kind: "avoidance", id: "overlap" },
+          arrived,
+          false,
+        ),
+      );
+      const during = planningPeople(state, arrived).find((r) => r.characterId === "leo")!;
+      assert(agendaBlocksFor(during.agenda!, arrived).some((b) => b.startMinute === plan.startMinute && !b.flexible));
+      assert.equal(planningPeople(state, at(1020)).length, 1);
+      assert(!socialPlanValid(state, plan, at(1020), false));
+    }
+  } finally {
+    release();
+  }
+});
+
+await runCase("resident-planning/parallel-meetings", async () => {
+  const base = new ZonedDate("2026-12-21T12:00:00Z", "UTC"),
+    f = fixture(base),
+    { state } = f;
+  const at = (m: number) => new ZonedDate(base.getTime() + (m - 720) * 60000, "UTC");
+  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+  state.venues = state.venues.slice(0, 1);
+  const pairs = [
+    ["mara", "leo"],
+    ["alex", "kit"],
+  ];
+  for (const id of pairs[1]!) {
+    const r = structuredClone(state.villagers[0]!);
+    r.characterId = id;
+    r.incarnation = id;
+    r.cardSnapshot.name = id;
+    state.villagers.push(r);
+  }
+  for (const r of state.villagers) {
+    r.cardSnapshot.capturedAt = f.at;
+    const block = r.agenda!.day[0]!;
+    r.agenda = agendaFixture({
+      day: [
+        { ...block, endMinute: 795 },
+        { ...block, startMinute: 795, flexible: false, purpose: "ordinary", activity: "On duty" },
+      ],
+    });
+  }
+  for (const pair of pairs) {
+    const offers = socialPlanCandidates(state, base, pair);
+    const plan = offers.find((p) => p.kind === "meeting")!;
+    assert(plan);
+    acceptSocialPlan(state, offers, plan.id, base);
+  }
+  const [first, second] = state.residentPlans.plans;
+  assert.equal(first!.startMinute, second!.startMinute);
+  const during = at(first!.startMinute + 1);
+  const captured = captureReturnContext(state, base);
+  const historical = { ...state, ...captured.world };
+  for (const world of [
+    historical,
+    {
+      ...historical,
+      narrative: {
+        ...historical.narrative,
+        receipts: [],
+        conditions: [],
+        situations: [{ status: "active", updatedAt: at(1120).toISOString() }],
+      } as any,
+    },
+  ]) {
+    const batch = returnCatchupOpportunities(world, base, at(1100), 4);
+    assert.deepEqual(
+      batch.opportunities
+        .filter((o) => o.id.startsWith("social-plan-"))
+        .map((o) => o.actorIds)
+        .sort(),
+      [...pairs].sort(),
+    );
+  }
+  recordSocialAttendance(state, during, new Set());
+  assert(state.residentPlans.plans.every((p) => p.status === "completed"));
+  await f.service.reconcile(during, true);
+  assert.deepEqual(
+    f.queued.map((j) => j.input.context.narration.opportunity.actorIds),
+    pairs,
+  );
+  const date = first!.dateKey,
+    moment = during.getTime(),
+    one = first!.id + "-encounter",
+    two = second!.id + "-encounter";
+  const routine = structuredClone(state);
+  reserveEventAttempt(routine, "other", date, moment);
+  assert(!eventAttemptAvailable(routine, date, moment, undefined, undefined, one));
+  reserveEventAttempt(state, "first", date, moment, undefined, "resident", undefined, one);
+  assert(!eventAttemptAvailable(state, date, moment, undefined, undefined, one));
+  assert(!eventAttemptAvailable(state, date, moment));
+  assert(eventAttemptAvailable(state, date, moment, undefined, undefined, two));
+  assert(!eventAttemptAvailable(state, date, at(second!.endMinute).getTime(), undefined, undefined, two));
+  const release = configureVillageClock({ now: () => during, observe: async () => null });
+  try {
+    const paid = structuredClone(state);
+    for (const [i, j] of f.queued.entries()) {
+      const input = readResidentPlanningInput(j.input);
+      f.payload({
+        lines: f.encounter(input).encounter.lines.map((line, index) => ({ ...line, speakerId: pairs[i]![index] })),
+      });
+      const result = await f.service.handler.generate(input);
+      f.service.handler.apply(paid, input, result, { retrying: false });
+    }
+    assert.deepEqual(
+      paid.episodes.records.filter((e) => e.opportunity).map((e) => e.actors.map((a) => a.id)),
+      pairs,
+    );
+  } finally {
+    release();
+  }
+  state.eventAttempts!.requests = Array.from({ length: 12 }, (_, i) => ({ id: String(i), wallTime: Date.now() }));
+  assert(!eventAttemptAvailable(state, date, moment, undefined, undefined, two));
 });
 
 await runCase("resident-planning/protected-initiative", async () => {

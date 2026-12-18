@@ -144,7 +144,11 @@ export function createNarrative(ports: Ports) {
       });
       state = await ports.read();
     }
-    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime(), undefined, simulationStep)) return;
+    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime(), undefined, simulationStep)) {
+      if (arrangementActivityAt(planningView(state, stepPace(state, simulationStep)), now) === now.getTime())
+        await ports.resident(now, true, simulationStep);
+      return;
+    }
     let social: VillageState | null = null;
     try {
       social = await ports.socialSnapshot();

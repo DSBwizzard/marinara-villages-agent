@@ -47,6 +47,7 @@ import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication
 import { findLocation } from "./places.js";
 import { structuralShape } from "./venue-structure.js";
 import { selectSceneEffects, resolveNarrationEffects, type SceneEffectResult } from "./scene-acceptance.js";
+import { findCardCharacter, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
@@ -193,19 +194,21 @@ function nativeFingerprint(
     seed: state.seed,
     setupAt: state.setupAt,
     actors: opportunity.actorIds.map((id) => {
-      const actor = state.villagers.find((row) => row.characterId === id);
+      const actor = findCardCharacter(state, id);
       return (
         actor && {
           id,
           incarnation: actor.incarnation,
           card: actor.cardSnapshot,
           identity: actor.identityDescription,
-          routine: actor.agenda && {
-            week: actor.agenda.week,
-            profile: actor.agenda.routineProfile,
-            influence: actor.agenda.scheduleInfluenceSnapshot,
-            sourceDay: agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
-          },
+          ...("visitsEnabled" in actor ? { trip: tripRevision(actor) } : {}),
+          routine: "agenda" in actor &&
+            actor.agenda && {
+              week: actor.agenda.week,
+              profile: actor.agenda.routineProfile,
+              influence: actor.agenda.scheduleInfluenceSnapshot,
+              sourceDay: agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
+            },
         }
       );
     }),
@@ -252,13 +255,18 @@ export function captureResidentNarration(
     actors = opportunity.actorIds.map((id) => {
       const actor = continuityActor(state, id);
       memoryRequire(
-        actor && state.villagers.some((row) => row.characterId === id),
+        actor &&
+          (state.villagers.some((row) => row.characterId === id) || tripParticipant(state, date)?.characterId === id),
         "resident opportunity actor is unavailable",
       );
       return { id: actor.id, incarnation: actor.incarnation, zoneId: opportunity.zoneId || "native" };
     });
   if (opportunity.venueId) {
-    const presence = villagePresence(state, date.getHours() * 60 + date.getMinutes(), date);
+    const presence = withVisitorPresence(
+      state,
+      date,
+      villagePresence(state, date.getHours() * 60 + date.getMinutes(), date),
+    );
     memoryRequire(
       actors.every(
         (actor) =>
@@ -380,7 +388,11 @@ export function assertResidentNarrationCurrent(
     "resident narration world or source changed",
   );
   const requireCurrent = (valid: unknown, reason: string) => {
-    if (!valid && capture.room?.soloEntry) throw new ObsoleteBackgroundWork(reason);
+    if (
+      !valid &&
+      (capture.room?.soloEntry || capture.actors.some((a) => state.visitors?.some((v) => v.characterId === a.id)))
+    )
+      throw new ObsoleteBackgroundWork(reason);
     memoryRequire(valid, reason);
   };
   requireCurrent(
@@ -394,10 +406,17 @@ export function assertResidentNarrationCurrent(
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined"),
     "resident narration native authority changed",
   );
+  for (const actor of capture.actors) {
+    if (state.visitors?.some((v) => v.characterId === actor.id))
+      requireCurrent(
+        tripParticipant(state, new Date(capture.context.at))?.characterId === actor.id,
+        "Visitor trip changed",
+      );
+  }
   if (capture.opportunity.venueId) {
     const checkAt = capture.room?.soloEntry ? currentAt : capture.context.at;
     const at = localDate(state, checkAt),
-      presence = villagePresence(state, at.getHours() * 60 + at.getMinutes(), at);
+      presence = withVisitorPresence(state, at, villagePresence(state, at.getHours() * 60 + at.getMinutes(), at));
     if (capture.room?.soloEntry)
       requireCurrent(
         [...presence.values()].filter(

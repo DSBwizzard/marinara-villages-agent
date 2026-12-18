@@ -3,6 +3,7 @@ import { findLocation } from "./places.js";
 import type { VillageState } from "../models/world.js";
 import { resolveVenueZone } from "./venue-zones.js";
 import { routineRevisionMatches } from "./wish-policy.js";
+import { tripRevision } from "./visitors.js";
 import { continuityActor } from "./continuity-actors.js";
 
 /** All Agenda consumers receive the same claims from resident plans and agreements. */
@@ -15,6 +16,15 @@ export function refreshAgendaReservations(state: VillageState): void {
         const resident = state.villagers.find(
           (row) => row.characterId === actor.id && row.incarnation === actor.incarnation,
         );
+        if (!resident)
+          return state.visitors?.some(
+            (p) =>
+              p.characterId === actor.id &&
+              p.incarnation === actor.incarnation &&
+              p.visitsEnabled &&
+              !!p.trip &&
+              tripRevision(p) === plan.revisions[actor.id],
+          );
         return (
           resident?.agenda &&
           (plan.status === "completed" || routineRevisionMatches(resident.agenda, plan.revisions[actor.id]!))
@@ -24,8 +34,8 @@ export function refreshAgendaReservations(state: VillageState): void {
       continue;
     for (const actor of plan.actors)
       state.villagers
-        .find((resident) => resident.characterId === actor.id)!
-        .agenda!.reservations!.push({
+        .find((resident) => resident.characterId === actor.id)
+        ?.agenda!.reservations!.push({
           id: plan.id,
           source: "social",
           dateKey: plan.dateKey,

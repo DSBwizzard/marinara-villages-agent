@@ -465,6 +465,7 @@ export type ReturnCatchupCapture = {
     | "playerIdentityRepair"
     | "playerPersonaMissing"
     | "villagers"
+    | "visitors"
     | "venues"
     | "residences"
     | "residentPlans"

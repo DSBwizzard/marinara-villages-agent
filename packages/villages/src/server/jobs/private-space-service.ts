@@ -1,4 +1,4 @@
-import { measureAutomaticInput, INPUT_TOO_LARGE } from "../domain/rules/automatic-input.js";
+import { measureAutomaticInput, INPUT_TOO_LARGE, AUTOMATIC_INPUT_TARGET } from "../domain/rules/automatic-input.js";
 import { recordBlockedInput } from "../adapters/models/usage-ledger.js";
 import { playSources, relationshipPlayView } from "../domain/rules/authored-relationships.js";
 import { ZONE_DAY_NIGHT_INSTRUCTION } from "../../shared/helpers/zone-day-night.js";
@@ -269,7 +269,8 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
               "room",
               false,
             );
-          const reduced = !!lore.length && (!intact || measure().blocked);
+          const sample = measure();
+          const reduced = !!lore.length && (!intact || sample.blocked || sample.estimate > AUTOMATIC_INPUT_TARGET);
           if (reduced) {
             ({ fitted, intact } = fit([]));
             retainedLore = [];

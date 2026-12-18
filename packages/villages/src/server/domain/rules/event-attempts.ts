@@ -23,6 +23,8 @@ export type EventAttemptLedger = {
   decisions?: {
     simulationId?: string;
     invitationOffered?: boolean;
+    reducedRecall?: true;
+    companions?: number;
     source?: {
       opportunityId: string;
       incarnations: Record<string, string>;
@@ -40,7 +42,14 @@ export type EventAttemptLedger = {
   }[];
   requests?: { wallTime: number; id: string; batchId?: string }[];
   lastAttemptAt: string;
-  attempts: { id: string; date: string; at: string; batchId?: string; origin?: "resident" | "world" | "scene" }[];
+  attempts: {
+    id: string;
+    date: string;
+    at: string;
+    meeting?: string;
+    batchId?: string;
+    origin?: "resident" | "world" | "scene";
+  }[];
 };
 export const emptyEventAttempts = (): EventAttemptLedger => ({ highWaterDate: "", lastAttemptAt: "", attempts: [] });
 function validStep(step: Omit<SimulationStep, "pace"> & { pace?: SimulationStep["pace"] }) {
@@ -231,6 +240,7 @@ export function eventAttemptAvailable(
   now: number,
   batchId?: string,
   simulationStep?: string,
+  meeting?: string,
 ): boolean {
   const ledger = state.eventAttempts ?? emptyEventAttempts();
   const batch = state.returnCatchup?.batch;
@@ -250,6 +260,33 @@ export function eventAttemptAvailable(
     );
   if (active || !lifeRequestAvailable(state, undefined, Date.now(), simulationStep)) return false;
   const planning = planningView(state, stepPace(state, simulationStep));
+  // A second attended booking in the same interval owns its own review. Only
+  // timing changes. Per-day, real-time and simulation limits all remain binding.
+  let overlapping = false;
+  if (meeting) {
+    const at = new ZonedDate(new Date(now), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const m = at.getHours() * 60 + at.getMinutes();
+    if (
+      !planning.villageLife ||
+      state.processedActionIds.includes(meeting) ||
+      ledger.attempts.some((a) => a.meeting === meeting)
+    )
+      return false;
+    const attended = (id: string) =>
+      state.residentPlans.plans.some(
+        (p) =>
+          p.id + "-encounter" === id &&
+          p.followThrough &&
+          p.kind === "meeting" &&
+          p.status === "completed" &&
+          p.dateKey === date &&
+          p.startMinute <= m &&
+          m < p.endMinute,
+      );
+    if (!attended(meeting)) return false;
+    const last = ledger.attempts.at(-1);
+    overlapping = !!last?.meeting && last.at === ledger.lastAttemptAt && last.date === date && attended(last.meeting);
+  }
   return (
     date ===
       localDateKey(
@@ -258,7 +295,8 @@ export function eventAttemptAvailable(
     date >= ledger.highWaterDate &&
     planningAllowance(planning.backgroundPace, state.seed, date, planning) >
       ledger.attempts.filter((row) => row.date === date).length &&
-    (!ledger.lastAttemptAt ||
+    (overlapping ||
+      !ledger.lastAttemptAt ||
       now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[planning.backgroundPace].intervalMs)
   );
 }
@@ -271,6 +309,7 @@ export function reserveEventAttempt(
   batchId?: string,
   origin: "resident" | "world" | "scene" = "resident",
   simulationStep?: string,
+  meeting?: string,
 ): void {
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   if (batchId && (state.returnCatchup?.batch?.id !== batchId || state.returnCatchup.batch.status !== "running"))
@@ -281,11 +320,18 @@ export function reserveEventAttempt(
     if (existing.date !== date) throw new Error("Resident activity reservation belongs to another date.");
     return;
   }
-  if (!eventAttemptAvailable(state, date, now, batchId, simulationStep))
+  if (!eventAttemptAvailable(state, date, now, batchId, simulationStep, meeting))
     throw new Error("Automatic resident activity budget is unavailable.");
   if (date > ledger.highWaterDate) ledger.highWaterDate = date;
   ledger.lastAttemptAt = new Date(now).toISOString();
-  ledger.attempts.push({ id, date, at: ledger.lastAttemptAt, origin, ...(batchId ? { batchId } : {}) });
+  ledger.attempts.push({
+    id,
+    date,
+    at: ledger.lastAttemptAt,
+    origin,
+    ...(meeting ? { meeting } : {}),
+    ...(batchId ? { batchId } : {}),
+  });
   // Retain the current day and a small audit window; highWaterDate prevents replay of retired days.
   ledger.attempts = ledger.attempts.filter((row) => row.date >= date.slice(0, 7) + "-01");
 }

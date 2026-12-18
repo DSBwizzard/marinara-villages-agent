@@ -5,6 +5,7 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { localDateKey } from "./resident-planning.js";
 import { continuityHolderKey, witnessedMemoryText, latestPerspectives, relationshipKey } from "./continuity.js";
 import { memoryHash } from "./memory-integrity.js";
+import { cardCharacters } from "./visitors.js";
 import { badRequest } from "./errors.js";
 
 // Keep links to accepted evidence, never another copy of the reply or private prose.
@@ -31,7 +32,9 @@ export function plannerSource(
   });
   const involved = new Set([...people, ...changes.flatMap((c) => [c.from, c.to])]);
   const incarnations = Object.fromEntries(
-    after.villagers.filter((v) => involved.has(v.characterId)).map((v) => [v.characterId, v.incarnation]),
+    cardCharacters(after)
+      .filter((v) => involved.has(v.characterId))
+      .map((v) => [v.characterId, v.incarnation]),
   );
   return {
     opportunityId,
@@ -104,8 +107,7 @@ export function weeklyPlanner(
     last = plannerDate(first, 6);
   const within = (date: string) => date >= first && date <= last;
   const events: PlannerEvent[] = [];
-  const residents = state.villagers.map((v) => ({ id: v.characterId, name: v.cardSnapshot.name }));
-  const current = new Map(state.villagers.map((v) => [v.characterId, v.incarnation]));
+  const current = new Map(cardCharacters(state).map((v) => [v.characterId, v.incarnation]));
   const person = (id: string, incarnation?: string) => (incarnation && current.get(id) !== incarnation ? "" : id);
   const venue = (id?: string) => state.venues.find((v) => v.id === id)?.name;
   const versions = new Map(state.continuity.versions.map((v) => [v.id, v]));
@@ -168,6 +170,19 @@ export function weeklyPlanner(
     const facts = (episode?.commandReceipts ?? []).map((r) => r.text);
     const invitation = native.get(id + ":invitation");
     if (invitation) facts.push(invitation.r.text);
+    if (kind === "meeting" && id)
+      facts.push(
+        id.startsWith("social-plan-") ? "They kept a scheduled meeting." : "They shared a Zone without a booking.",
+      );
+    if (row.companions !== undefined)
+      facts.push(
+        row.companions === 0
+          ? "No invitation fit the available time and remaining reviews."
+          : row.companions === 1
+            ? "Villages offered one person to invite."
+            : "Villages offered " + row.companions + " people to invite.",
+      );
+    if (row.reducedRecall) facts.push("Villages shortened optional recall to fit this request.");
     if (kind === "letter" && id) {
       const message = mailByOpportunity.get(id);
       if (message) people.splice(0, people.length, person(message.from.id, message.from.incarnation));
@@ -367,6 +382,10 @@ export function weeklyPlanner(
     });
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.minute - b.minute);
+  const involved = new Set(events.flatMap((e) => e.people));
+  const residents = [...state.villagers, ...(state.visitors ?? []).filter((v) => involved.has(v.characterId))].map(
+    (v) => ({ id: v.characterId, name: v.cardSnapshot.name }),
+  );
   const activity: NonNullable<PlannerWeek["activity"]> = Object.fromEntries(
     residents.map(({ id }) => {
       const rows = log.filter(

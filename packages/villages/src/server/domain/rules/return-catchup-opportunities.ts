@@ -4,8 +4,8 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
-import { witnessedConversation } from "./social-rules.js";
-import { sharedEncounterId, localDateKey } from "./resident-planning.js";
+import { tripParticipant, visitorPosition } from "./visitors.js";
+import { sharedVisits, localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { restingAgendaBlock } from "./agenda-plan.js";
@@ -66,9 +66,21 @@ export function returnCatchupOpportunities(
         ]),
       ].filter((minute) => Number.isInteger(minute) && minute >= 0 && minute <= 1440),
     );
+    const guest = captured.villageLife && residentsEligible ? captured.visitors?.[0] : undefined;
+    if (guest?.trip) {
+      for (const m of [420, 720, 1020, 1320]) scheduleBoundaries.add(m);
+      for (const p of captured.residentPlans.plans)
+        if (p.dateKey === localDateKey(day)) {
+          scheduleBoundaries.add(p.startMinute);
+          scheduleBoundaries.add(p.endMinute);
+        }
+    }
     const nextDay = new ZonedDate(day, zone);
     nextDay.setDate(nextDay.getDate() + 1);
     const boundaries = [day.getTime()];
+    if (guest?.trip)
+      for (const t of [Date.parse(guest.trip.arrivedAt), Date.parse(guest.trip.leavesAt)])
+        if (t > day.getTime() && t < nextDay.getTime()) boundaries.push(t);
     let previousMinute = -1;
     // Walk actual instants so repeated local minutes are included twice and
     // nonexistent spring-forward minutes never become opportunities.
@@ -131,25 +143,21 @@ export function returnCatchupOpportunities(
         const key = JSON.stringify([venue.id, place.zoneId]);
         groups.set(key, [...(groups.get(key) ?? []), resident.characterId]);
       }
-      for (const [location, ids] of groups) {
-        if (ids.length < 2) continue;
-        const actorIds = ids.slice(0, 4);
-        const [venueId, zoneId] = JSON.parse(location) as [string, string];
-        const instant = at.toISOString();
-        const identity = sharedEncounterId(captured, localDateKey(at), minute, actorIds, venueId, zoneId);
-        if (
-          witnessedConversation(
-            captured,
-            actorIds,
-            venueId,
-            zoneId,
-            localDateKey(at),
-            captured.residentPlans.plans.find((p) => identity === p.id + "-encounter"),
-          ) ||
-          seen.has(identity) ||
-          (captured.villageLife && captured.processedActionIds.includes(identity))
-        )
-          continue;
+      if (
+        guest &&
+        tripParticipant(projected, at)?.characterId === guest.characterId &&
+        Date.parse(guest.addedAt) <= start &&
+        Date.parse(guest.cardSnapshot.capturedAt) <= start
+      ) {
+        const pos = visitorPosition(projected, at, presence);
+        if (pos && !pos.sleeping) {
+          const key = JSON.stringify([pos.venueId, pos.zoneId]);
+          groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+        }
+      }
+      const instant = at.toISOString();
+      for (const { id: identity, actorIds, venueId, zoneId } of sharedVisits(captured, at, groups)) {
+        if (seen.has(identity)) continue;
         seen.add(identity);
         candidates.push({
           id: captured.villageLife
@@ -222,6 +230,15 @@ export function returnCatchupOpportunities(
       }
     }
     chosen.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+  // A time bucket may contain more than one booking. Reserve those places
+  // before filling the remaining allowance with ordinary or world activity.
+  const booked = supported.filter((row) => row.id.startsWith("social-plan-"));
+  if (booked.length) {
+    const bookedIds = new Set(booked.map((row) => row.id));
+    chosen = [...booked, ...chosen.filter((row) => !bookedIds.has(row.id))]
+      .slice(0, cap)
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   }
   if (supported.length !== candidates.length) omissions.add("Some departure evidence changed.");
   if (supported.length > chosen.length) omissions.add("Further opportunities exceeded the remaining allowance.");

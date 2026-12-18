@@ -47,6 +47,7 @@ import { badRequest, conflict } from "../domain/rules/errors.js";
 import { continuousLife } from "../../shared/helpers/activity-policy.js";
 import {
   reserveEventAttempt,
+  eventAttemptAvailable,
   lifeRequestAvailable,
   reserveLifeRequest,
   reviewPace,
@@ -1135,6 +1136,21 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               localDateKey(actual) !== job!.automaticDate
             )
               throw new Obsolete("Automatic resident opportunity belongs to an earlier day.");
+            const meeting = resident?.context.bookedMeeting ? resident.context.narration.opportunity.id : undefined;
+            if (
+              meeting &&
+              !reserved &&
+              !activityDispatched(job!) &&
+              !eventAttemptAvailable(
+                state,
+                job!.automaticDate!,
+                actual.getTime(),
+                undefined,
+                job!.simulationStep,
+                meeting,
+              )
+            )
+              throw new Obsolete("This meeting no longer has an eligible review.");
             // A later month's admission can prune the original ledger row. The
             // same saved job's purchased request remains proof, not a new review.
             if (reserved || !activityDispatched(job!))
@@ -1142,10 +1158,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                 state,
                 job!.id,
                 job!.automaticDate!,
-                villageNow().getTime(),
+                actual.getTime(),
                 catchupBatchId(job!),
                 job!.kind === "world-development" ? "world" : "resident",
                 job!.simulationStep,
+                meeting,
               );
             // A skipped opportunity advances Pace once. It never spends a request or holds a Room.
             if (!automatic?.blocked)

@@ -34,10 +34,12 @@ export function advanceReturnEvidence(capture: ReturnCatchupCapture, state: Vill
   capture.episodeRevision = state.episodes.revision;
   for (const key of verified) capture.evidence![key] = evidenceFor(state, key);
 }
+import { tripParticipant } from "./visitors.js";
 import { cloneWorldContext } from "./world-context-copy.js";
 
 /** Capture native departure facts; common history stays under its existing authority. */
 export function captureReturnContext(state: VillageState, at: Date): ReturnCatchupCapture {
+  const guest = tripParticipant(state, at);
   const villagers = foundingHistoryReady(state)
     ? state.villagers.filter((person) => historyReviewed(state.startingHistory, person))
     : state.villagers;
@@ -48,6 +50,7 @@ export function captureReturnContext(state: VillageState, at: Date): ReturnCatch
     evidence: Object.fromEntries(
       [
         ...villagers.map(({ characterId }) => residentKey(characterId)),
+        ...(guest ? [residentKey(guest.characterId)] : []),
         ...state.venues.flatMap((venue) => venueZones(venue).map((zone) => roomKey(venue.id, zone.id))),
       ].map((key) => [key, evidenceFor(state, key)]),
     ),
@@ -71,6 +74,7 @@ export function captureReturnContext(state: VillageState, at: Date): ReturnCatch
       ...(state.playerIdentityRepair ? { playerIdentityRepair: state.playerIdentityRepair } : {}),
       playerPersonaMissing: state.playerPersonaMissing,
       villagers,
+      ...(guest ? { visitors: [guest] } : {}),
       venues: state.venues,
       residences: state.residences,
       residentPlans: state.residentPlans,

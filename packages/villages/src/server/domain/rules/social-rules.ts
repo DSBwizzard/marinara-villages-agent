@@ -1,3 +1,12 @@
+import {
+  cardCharacters,
+  findCardCharacter,
+  planningPeople,
+  tripParticipant,
+  tripRevision,
+  tripWindows,
+  withVisitorPresence,
+} from "./visitors.js";
 import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { hashString } from "./village-clock.js";
@@ -9,6 +18,7 @@ import type { ReturnCatchupCapture, VillageState } from "../models/world.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { sceneAccessContext } from "./venue-contact.js";
 import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
+import { accessibleVenueRoute } from "./venue-path.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { routineRevision, routineRevisionMatches } from "./wish-policy.js";
@@ -61,7 +71,7 @@ export function socialPlanValid(
     plan.actors.some(
       (actor) =>
         actor.id === "player" ||
-        !village.villagers.some(
+        !cardCharacters(village).some(
           (resident) => resident.characterId === actor.id && resident.incarnation === actor.incarnation,
         ),
     )
@@ -80,7 +90,7 @@ export function socialPlanValid(
     village.residentPlans.plans.some(
       (other) =>
         other.id !== plan.id &&
-        other.status === "planned" &&
+        (other.status === "planned" || other.status === "completed") &&
         other.dateKey === plan.dateKey &&
         other.startMinute < plan.endMinute &&
         other.endMinute > plan.startMinute &&
@@ -95,6 +105,7 @@ export function socialPlanValid(
       agenda: resident.agenda ? { ...resident.agenda } : null,
     })),
   };
+  const visitor = tripParticipant(village, now);
   if (future) now = nextPlanningDay(now);
   refreshAgendaReservations(projected);
   return (
@@ -110,10 +121,29 @@ export function socialPlanValid(
     plan.actors.every(({ id: actorId }) => {
       const actor = village.villagers.find((person) => person.characterId === actorId),
         agenda = actor?.agenda;
-      if (!agenda || !routineRevisionMatches(agenda, plan.revisions[actorId]!)) return false;
-      for (let atMinute = plan.startMinute; atMinute < plan.endMinute; atMinute++)
-        if (!canEnter(village, plan.venueId, plan.zoneId, actorId, calendarAt(now, plan.dateKey, atMinute)))
+      const venue = village.venues.find((v) => v.id === plan.venueId);
+      if (!venue) return false;
+      for (let atMinute = plan.startMinute; atMinute < plan.endMinute; atMinute++) {
+        const instant = calendarAt(now, plan.dateKey, atMinute);
+        if (
+          !canEnter(village, plan.venueId, plan.zoneId, actorId, instant) ||
+          !accessibleVenueRoute(village, venue, actorId, plan.zoneId, instant)
+        )
           return false;
+      }
+      if (!actor && visitor?.characterId === actorId) {
+        const zone = venueZones(venue).find((z) => z.id === plan.zoneId);
+        return !!(
+          plan.followThrough &&
+          zone?.access?.mode === "public" &&
+          !zone.access.accompanied &&
+          tripRevision(visitor) === plan.revisions[actorId] &&
+          tripWindows(village, visitor, now).some(
+            (b) => b.startMinute <= plan.startMinute && b.endMinute >= plan.endMinute,
+          )
+        );
+      }
+      if (!agenda || !routineRevisionMatches(agenda, plan.revisions[actorId]!)) return false;
       const blocks = agendaBlocksFor(
         {
           ...agenda,
@@ -160,7 +190,7 @@ export function socialPlanCandidates(
   refreshAgendaReservations(projected);
   const minute = now.getHours() * 60 + now.getMinutes(),
     result: SocialPlan[] = [];
-  const residents = projected.villagers.filter(
+  const residents = (initiator ? planningPeople(projected, now) : projected.villagers).filter(
     (resident) => resident.agenda && (!offeredActors || offeredActors.includes(resident.characterId)),
   );
   const groups = residents.flatMap((resident, index) => [
@@ -200,7 +230,10 @@ export function socialPlanCandidates(
             ),
           );
     const revisions = Object.fromEntries(
-      group.actors.map((actor) => [actor.characterId, routineRevision(actor.agenda!)]),
+      group.actors.map((actor) => [
+        actor.characterId,
+        "visitsEnabled" in actor ? tripRevision(actor) : routineRevision(actor.agenda!),
+      ]),
     );
     for (const first of blocks[0] ?? [])
       for (const second of blocks[1] ?? [first]) {
@@ -263,16 +296,19 @@ export function socialPlanCandidates(
       pool.push(plan);
       pools.set(key, pool);
     }
+    const tie = (id: string) => hashString([village.seed, dateKey, initiator, id].join("|"));
     const contacts = [...pools.keys()]
       .filter((k) => k !== initiator)
-      .sort((a, b) => recent(a) - recent(b) || hashString(dateKey + a) - hashString(dateKey + b));
+      .sort((a, b) => recent(a) - recent(b) || tie(a) - tie(b));
     const rank = (p: SocialPlan) =>
       (p.startMinute < 480 || p.startMinute >= 1320 ? 4 : 0) +
       (p.endMinute - p.startMinute < 60 ? 1 : 0) +
       priority(p) / 2 ** 32;
     for (const pool of pools.values()) pool.sort((a, b) => rank(a) - rank(b));
+    const included: string[] = [];
     for (let round = 0; round < 2; round++)
-      for (const contact of [...contacts.slice(0, 4), initiator]) {
+      for (const contact of [...(round ? included : contacts), initiator]) {
+        if (!round && contact !== initiator && included.length >= 4) continue;
         const pool = pools.get(contact);
         if (!pool || chosen.length >= 6) continue;
         const earlier = chosen.find(
@@ -285,7 +321,10 @@ export function socialPlanCandidates(
             ? pool.find((p) => p.venueId === earlier.venueId && p.zoneId === earlier.zoneId && available(p))
             : undefined;
         const found = samePlace ?? pool.find(available);
-        if (found) chosen.push(found);
+        if (found) {
+          chosen.push(found);
+          if (!round && contact !== initiator) included.push(contact);
+        }
       }
     return chosen;
   }
@@ -417,10 +456,7 @@ export function witnessedConversation(
     return ids.every(
       (id) =>
         e.actors.some(
-          (a) =>
-            a.id === id &&
-            a.zoneId === zoneId &&
-            state.villagers.some((r) => r.characterId === id && r.incarnation === a.incarnation),
+          (a) => a.id === id && a.zoneId === zoneId && findCardCharacter(state, id)?.incarnation === a.incarnation,
         ) &&
         e.segments.some(
           (l) =>
@@ -435,7 +471,7 @@ export function witnessedConversation(
 export function sceneMeeting(state: VillageState, plan: SocialPlan) {
   return plan.kind === "meeting" &&
     plan.followThrough &&
-    plan.actors.every((a) => state.villagers.some((r) => r.characterId === a.id && r.incarnation === a.incarnation))
+    plan.actors.every((a) => findCardCharacter(state, a.id)?.incarnation === a.incarnation)
     ? witnessedConversation(
         state,
         plan.actors.map((a) => a.id),
@@ -460,7 +496,7 @@ export function recordSocialAttendance(village: VillageState, now: Date, conflic
       continue;
     }
     if (ids.some((id) => conflicts.has(id))) continue;
-    const presence = villagePresence(village, minute, at);
+    const presence = withVisitorPresence(village, at, villagePresence(village, minute, at));
     if (!ids.every((id) => presence.get(id)?.id === plan.venueId && presence.get(id)?.zoneId === plan.zoneId)) continue;
     recordAttendance(village, village, plan, at);
   }
@@ -470,7 +506,7 @@ function recordAttendance(village: VillageState, source: VillageState, plan: Soc
   const ids = plan.actors.map(({ id }) => id);
   const venue = source.venues.find(({ id }) => id === plan.venueId)!;
   const zone = resolveVenueZone(venue, plan.zoneId)!;
-  const names = ids.map((id) => source.villagers.find(({ characterId }) => characterId === id)!.cardSnapshot.name);
+  const names = ids.map((id) => findCardCharacter(source, id)!.cardSnapshot.name);
   retainNativeFact(
     village,
     {
@@ -519,15 +555,24 @@ export function settleElapsedMeetups(
       plan.actors.some(
         ({ id, incarnation }) =>
           (Object.hasOwn(scenePositions, id) && scene!.startedAt <= end.toISOString()) ||
-          !state.villagers.some((resident) => resident.characterId === id && resident.incarnation === incarnation),
+          findCardCharacter(state, id)?.incarnation !== incarnation,
       )
     ) {
       plan.status = "missed";
       continue;
     }
-    const source = { ...state, ...structuredClone(departure.world) };
+    const source = {
+      ...state,
+      ...structuredClone(departure.world),
+      visitors: departure.world.visitors ?? [],
+      clock: null,
+    };
     refreshAgendaReservations(source);
-    const positions = villagePresence(source, at.getHours() * 60 + at.getMinutes(), at);
+    const positions = withVisitorPresence(
+      source,
+      at,
+      villagePresence(source, at.getHours() * 60 + at.getMinutes(), at),
+    );
     if (
       socialContinuationValid(source, plan.id, saved, at) &&
       plan.actors.every(({ id }) => positions.get(id)?.id === plan.venueId && positions.get(id)?.zoneId === plan.zoneId)

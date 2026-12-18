@@ -1,5 +1,12 @@
-import type { VillagePlaceView, VillageState, VillageVisitor, VisitorTrip } from "../models/world.js";
-import { calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import type {
+  VillageAgenda,
+  VillageAgendaBlock,
+  VillagePlaceView,
+  VillageState,
+  VillageVisitor,
+  VisitorTrip,
+} from "../models/world.js";
+import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { calendarReplay } from "./clock-state.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { historyReviewed } from "./starting-history.js";
@@ -273,6 +280,134 @@ export function offerVisitorLodging(state: VillageState, id: string, trip: strin
   throw conflict("Visitor hosting is unavailable until sleeping arrangements are defined.");
 }
 
+/** A visit is one time-limited identity. A later stay never inherits an old booking. */
+export function tripRevision(person: VillageVisitor) {
+  return memoryHash([person.incarnation, person.visitsRevision, person.trip?.arrivedAt, person.trip?.leavesAt]);
+}
+export function tripParticipant(state: VillageState, now: Date) {
+  const person = visitingCharacter(state, now);
+  if (!person || introductoryVisitorStay(state, person) || !historyReviewed(state.startingHistory, person)) return;
+  return person;
+}
+export function tripWindows(state: VillageState, person: VillageVisitor, day: Date): VillageAgendaBlock[] {
+  if (!person.trip || !person.visitsEnabled) return [];
+  const arrived = local(state, person.trip.arrivedAt),
+    leaves = local(state, person.trip.leavesAt),
+    date = agendaDateKey(day);
+  if (date < agendaDateKey(arrived) || date > agendaDateKey(leaves)) return [];
+  const start = Math.max(
+    MORNING * 60,
+    date === agendaDateKey(arrived)
+      ? arrived.getHours() * 60 + arrived.getMinutes() + Number(!!(arrived.getSeconds() || arrived.getMilliseconds()))
+      : 0,
+  );
+  const end = Math.min(
+    BEDTIME * 60,
+    date === agendaDateKey(leaves) ? leaves.getHours() * 60 + leaves.getMinutes() : 1440,
+  );
+  if (end <= start) return [];
+  return [
+    {
+      startMinute: start,
+      endMinute: end,
+      activity: "Visiting",
+      venueId: person.trip.venueId ?? "",
+      flexible: true,
+      purpose: "ordinary",
+    },
+  ];
+}
+/** Temporary availability is never saved as an owned Agenda or counted toward Pace. */
+export function planningPeople(state: VillageState, now: Date) {
+  const guest = tripParticipant(state, now);
+  if (!guest) return state.villagers;
+  const today = local(state, now),
+    tomorrow = onDay(today, 12, 1);
+  const agenda: VillageAgenda = {
+    generatedAt: guest.trip.arrivedAt,
+    routineSummary: "Visiting",
+    reservations: state.residentPlans.plans
+      .filter(
+        (p) =>
+          p.followThrough &&
+          ["planned", "completed"].includes(p.status) &&
+          p.actors.some((a) => a.id === guest.characterId && a.incarnation === guest.incarnation) &&
+          p.revisions[guest.characterId] === tripRevision(guest),
+      )
+      .map((p) => ({
+        id: p.id,
+        source: "social",
+        replaces: "flexible",
+        dateKey: p.dateKey,
+        startMinute: p.startMinute,
+        endMinute: p.endMinute,
+        venueId: p.venueId,
+        zoneId: p.zoneId,
+        activity: p.kind === "meeting" ? "Shared time" : "Personal outing",
+      })),
+    day: [],
+    plannedDays: {
+      [agendaDateKey(today)]: tripWindows(state, guest, today),
+      [agendaDateKey(tomorrow)]: tripWindows(state, guest, tomorrow),
+    },
+  };
+  return [...state.villagers, { ...guest, agenda }];
+}
+export function tripBooking(state: VillageState, person: VillageVisitor, now: Date) {
+  const at = local(state, now),
+    m = at.getHours() * 60 + at.getMinutes();
+  return state.residentPlans.plans.find(
+    (p) =>
+      p.followThrough &&
+      (p.status === "planned" || p.status === "completed") &&
+      p.dateKey === agendaDateKey(at) &&
+      m >= p.startMinute &&
+      m < p.endMinute &&
+      p.actors.some((a) => a.id === person.characterId && a.incarnation === person.incarnation) &&
+      p.revisions[person.characterId] === tripRevision(person),
+  );
+}
+
+export function withVisitorPresence(state: VillageState, at: Date, presence: Map<string, VillagePlaceView>) {
+  const guest = visitorPosition(state, at, presence);
+  if (
+    guest &&
+    !guest.sleeping &&
+    !introductoryVisitorStay(state, guest.person) &&
+    historyReviewed(state.startingHistory, guest.person)
+  )
+    presence.set(guest.person.characterId, {
+      id: guest.venueId,
+      zoneId: guest.zoneId,
+      name: guest.name,
+      image: null,
+      kind: "venue",
+    });
+  return presence;
+}
+
+function roaming(state: VillageState, person: VillageVisitor & { trip: VisitorTrip }) {
+  const run = state.eventAttempts?.simulation;
+  return (
+    (!!state.villageLife || !!(run && !run.finishedAt && run.pace !== "off")) &&
+    !person.trip.venueId &&
+    !introductoryVisitorStay(state, person)
+  );
+}
+function visitPhase(state: VillageState, person: VillageVisitor & { trip: VisitorTrip }, at: Date) {
+  return !roaming(state, person) || at.getHours() < 12 ? 0 : at.getHours() < 17 ? 1 : 2;
+}
+function bookingBoundaries(state: VillageState, person: VillageVisitor, at: Date) {
+  return state.residentPlans.plans
+    .filter(
+      (p) =>
+        p.dateKey === agendaDateKey(at) &&
+        p.followThrough &&
+        (p.status === "planned" || p.status === "completed") &&
+        p.revisions[person.characterId] === tripRevision(person),
+    )
+    .flatMap((p) => [p.startMinute, p.endMinute].map((m) => calendarAt(at, p.dateKey, m).getTime()));
+}
 export function visitorPosition(
   state: VillageState,
   now: Date,
@@ -294,7 +429,26 @@ export function visitorPosition(
   const requested = positions?.get(person.characterId);
   // A full destination ends the override. Resolve the same ordinary visit as on reload.
   const placed = requested?.zoneId && hasRoom(requested.id, requested.zoneId) ? requested : undefined;
-  const venues = state.venues.toSorted(
+  const booking = tripBooking(state, person, at);
+  if (!requested && booking) {
+    const venue = state.venues.find((v) => v.id === booking.venueId),
+      zone = venue && venueZones(venue).find((z) => z.id === booking.zoneId);
+    if (
+      venue &&
+      zone &&
+      !zoneClosed(zone) &&
+      hasRoom(venue.id, zone.id) &&
+      accessibleVenueRoute(state, venue, person.characterId, zone.id, at)
+    )
+      return { person, venueId: venue.id, zoneId: zone.id, name: venue.name, sleeping: false };
+  }
+  // Prefer a different public stop in the morning, afternoon and evening.
+  const phase = visitPhase(state, person, at);
+  const start = !roaming(state, person)
+    ? 0
+    : (Math.floor(draw([state.seed, person.incarnation, agendaDateKey(at)]) * state.venues.length) + phase) %
+      Math.max(1, state.venues.length);
+  const venues = [...state.venues.slice(start), ...state.venues.slice(0, start)].toSorted(
     (a, b) => Number(b.id === person.trip.venueId) - Number(a.id === person.trip.venueId),
   );
   for (const venue of venues) {
@@ -329,7 +483,11 @@ export function sameVisitorPhase(state: VillageState, id: string, before: Date, 
       : at.getHours() >= BEDTIME
         ? onDay(at, BEDTIME)
         : onDay(at, MORNING);
-  return phase(a).getTime() === phase(b).getTime();
+  return (
+    phase(a).getTime() === phase(b).getTime() &&
+    visitPhase(state, current, a) === visitPhase(state, current, b) &&
+    !bookingBoundaries(state, current, b).some((t) => t > a.getTime() && t <= b.getTime())
+  );
 }
 
 export function nextVisitorTransition(state: VillageState, now: Date): number {
@@ -339,7 +497,12 @@ export function nextVisitorTransition(state: VillageState, now: Date): number {
   if (active) {
     const hour = at.getHours();
     const phaseEnd = hour < MORNING ? onDay(at, MORNING) : hour < BEDTIME ? onDay(at, BEDTIME) : onDay(at, MORNING, 1);
-    return Math.min(phaseEnd.getTime(), Date.parse(active.trip.leavesAt));
+    const moves = roaming(state, active) ? [onDay(at, 12).getTime(), onDay(at, 17).getTime()] : [];
+    return Math.min(
+      phaseEnd.getTime(),
+      Date.parse(active.trip.leavesAt),
+      ...[...moves, ...bookingBoundaries(state, active, at)].filter((t) => t > now.getTime()),
+    );
   }
   return state.visitors?.some((person) => person.visitsEnabled)
     ? onDay(at, ARRIVAL, at.getHours() < ARRIVAL ? 0 : 1).getTime()

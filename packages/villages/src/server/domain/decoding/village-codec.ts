@@ -951,6 +951,23 @@ export function decodeReturnCatchup(
       const world = capture.world as Record<string, unknown>;
       if (owner?.seed && owner.setupAt && (world.seed !== owner.seed || world.setupAt !== owner.setupAt))
         throw new Error("The saved Village departure belongs to a different Village.");
+      if (world.visitors !== undefined) {
+        memoryRequire(
+          Array.isArray(world.visitors) && world.visitors.length <= 1 && Array.isArray(world.villagers),
+          "Invalid captured visit",
+        );
+        const [guest] = coerceVisitors(world.visitors, new Set(world.villagers.map((v) => v.characterId)), false);
+        memoryRequire(
+          !guest ||
+            !!(
+              guest.visitsEnabled &&
+              guest.trip &&
+              guest.trip.arrivedAt <= String(capture.at) &&
+              guest.trip.leavesAt > String(capture.at)
+            ),
+          "Invalid captured trip",
+        );
+      }
       readResidentPlans(world.residentPlans);
       readPlaceRegistry(world.worldPlaces);
       if (
@@ -982,6 +999,7 @@ export function decodeReturnCatchup(
               "playerIdentityRepair",
               "playerPersonaMissing",
               "villagers",
+              "visitors",
               "venues",
               "residences",
               "projects",

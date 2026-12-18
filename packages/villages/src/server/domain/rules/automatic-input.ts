@@ -21,6 +21,8 @@ export type AutomaticInput = {
 export type AutomaticSample = AutomaticInput & { id: string; at: number; input?: number; output?: number };
 export const automaticWorld = (state: Pick<VillageState, "seed" | "setupAt">) =>
   backgroundRevision([state.seed, state.setupAt]);
+// Leave room for a provider tokenizer to count more tokens than the local estimate.
+export const AUTOMATIC_INPUT_TARGET = 11_000;
 export const INPUT_TOO_LARGE =
   "Automatic update skipped. Required input exceeds 16,000 estimated tokens or 64,000 bytes. No request sent.";
 

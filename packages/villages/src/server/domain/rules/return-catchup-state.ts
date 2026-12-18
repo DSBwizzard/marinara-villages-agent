@@ -158,7 +158,7 @@ export function discoverReturnBatch(
     opportunities.filter((row) => row.venueId && row.zoneId).map((row) => JSON.stringify([row.venueId, row.zoneId])),
   );
   const residents = Object.fromEntries(
-    capture.world.villagers
+    [...capture.world.villagers, ...(capture.world.visitors ?? [])]
       .filter((resident) => actorIds.has(resident.characterId))
       .map((resident) => [resident.characterId, resident.cardSnapshot.name]),
   );
