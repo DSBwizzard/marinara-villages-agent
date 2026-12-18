@@ -70,8 +70,11 @@ const id = z.string().min(1).max(160),
 const encounter = z
   .object({
     opportunityId: id,
-    // Empty metadata from an older reply carries no actions. Nested commands cannot execute.
+    // Old envelopes sometimes repeat empty lists. Never discard a real
+    // effect or run a command nested inside a transcript.
     commands: z.tuple([]).optional(),
+    keep: z.tuple([]).optional(),
+    requires: z.tuple([]).optional(),
     lines: z
       .array(
         z
@@ -89,7 +92,7 @@ const encounter = z
       .max(8),
   })
   .strict()
-  .transform(({ commands: _empty, ...story }) => story);
+  .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
 const relationshipBlurb = z
   .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
   .strict();

@@ -1299,8 +1299,11 @@ async function verifyInitiative(simulation: boolean) {
       readResidentPlanningProposal({ ...f.encounter(due), commands: [{ type: "venue.trip" }] }, due.context),
     );
     assert.throws(() => readResidentPlanningProposal({ mail: { senderId: "mara", text: "Hello!" } }, due.context));
+    const oldMeeting = f.encounter(due).encounter;
+    assert.throws(() => readResidentPlanningProposal({ lines: oldMeeting.lines, encounter: oldMeeting }, due.context));
+    assert.throws(() => readResidentPlanningProposal({ lines: oldMeeting.lines, opportunityId: "other" }, due.context));
     f.payload({
-      encounter: { ...f.encounter(due).encounter, commands: [] },
+      lines: oldMeeting.lines,
       keep: [
         {
           id: "first",
@@ -1333,9 +1336,15 @@ async function verifyInitiative(simulation: boolean) {
       ],
     });
     const reply = await f.service.handler.generate(due);
-    for (const bad of ["command", "witness", "citation"]) {
+    const oldReply = structuredClone(reply) as any;
+    oldReply.proposal.encounter = { ...oldMeeting, commands: [], keep: [], requires: [] };
+    const oldState = structuredClone(f.state);
+    f.service.handler.apply(oldState, due, oldReply, { retrying: false, simulation, simulationId: step });
+    assert.equal(weeklyPlanner(oldState, plan.dateKey).events.flatMap((e) => e.changes).length, 2);
+    for (const bad of ["command", "witness", "citation", "nested"]) {
       const altered = structuredClone(reply) as any;
       if (bad === "command") altered.proposal.encounter.commands = [{ id: "wrong" }];
+      if (bad === "nested") altered.proposal.encounter.keep = [{ id: "unverified" }];
       if (bad === "witness") altered.proposal.keep[2].for.push("player");
       if (bad === "citation") altered.proposal.keep[2].source = ["missing"];
       assert.throws(() =>

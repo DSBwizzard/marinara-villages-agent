@@ -590,14 +590,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               ]
             : []),
           "Village: " + context.village + ". Setting: " + context.setting,
-          "Return only one JSON object. The encounter contains only opportunityId and lines. Use two to eight short lines of dialogue with both speakers. Use actual resident IDs. Keep reactions outside dialogue. The server saves the transcript and derives evidence. Omit shared summaries, extra fields, commands, player actions and time skips. No reaction is required.",
+          "Return one flat JSON object with lines and an optional keep array. Use two to eight short lines of dialogue with both speakers and actual resident IDs. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
-            encounter: {
-              opportunityId: offered.id,
-              lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
-            },
-            keep: [],
+            lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
           }),
+          "If a witnessed shift occurred, put the reaction objects described above in keep alongside lines. Otherwise omit keep.",
         ]
       : [
           VILLAGE_SHARED_SETTING_RULE,
@@ -774,6 +771,14 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   if ("thought" in intent) return proposal.parse({ ...(freeTimeProposal(intent, [actor!]) as object), intent });
   return proposal.parse({ intent });
 }
+// The server already holds the exact appointment. Reuse the same validator
+// for a flat meeting reply and an earlier saved encounter envelope.
+function meetingProposal(payload: unknown, opportunityId: string) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || !("lines" in payload)) return payload;
+  const { lines, ...rest } = payload;
+  memoryRequire(!("encounter" in rest), "Duplicate meeting transcript");
+  return { ...rest, encounter: { opportunityId, lines } };
+}
 export function readResidentPlanningProposal(
   payload: unknown,
   context: ResidentPlanningContext,
@@ -781,7 +786,13 @@ export function readResidentPlanningProposal(
   const actors = context.narration.opportunity.actorIds;
   const initiative = context.narration.opportunity.id.startsWith("initiative-");
   if (context.personal) return privateProposal(payload, context);
-  const value = proposal.parse(initiative ? freeTimeProposal(payload, actors) : payload);
+  const value = proposal.parse(
+    context.bookedMeeting
+      ? meetingProposal(payload, context.narration.opportunity.id)
+      : initiative
+        ? freeTimeProposal(payload, actors)
+        : payload,
+  );
   memoryRequire(!value.intent, "This review has no private decision");
   if (context.bookedMeeting)
     memoryRequire(
