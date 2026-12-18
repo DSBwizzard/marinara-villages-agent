@@ -757,8 +757,19 @@ async function main() {
     await reconcileVillage({ now: date(21) });
     await settleBackgroundWork();
     assert.equal(weeklyResponses, 6, "An incomplete reply spends only one automatic request per resident.");
-    const incomplete = (await backgroundWorkSummaries()).find((job) => job.kind === "weekly-agenda");
-    assert.match(incomplete?.error ?? "", /Each requested Agenda day needs its own activity list/i);
+    const incomplete = (await backgroundWorkSummaries()).filter((job) => job.kind === "weekly-agenda");
+    assert.equal(incomplete.length, 2);
+    for (const job of incomplete) {
+      assert.equal(job.status, "completed", "Unusable optional day lists must not stall the simulation.");
+      assert.equal(job.requests, 1);
+    }
+    for (const resident of (await readVillageState()).villagers) {
+      assert.equal(resident.agenda?.weeklyThrough, agendaDateKey(date(28)));
+      assert.ok(agendaBlocksFor(resident.agenda!, date(22)).some((block) => block.activity === "Sleeping"));
+    }
+    await reconcileVillage({ now: date(21) });
+    await settleBackgroundWork();
+    assert.equal(weeklyResponses, 6, "Ordinary coverage prevents a second automatic charge for the same week.");
     assert.ok(
       !(await readVillageState()).villagers.some((resident) =>
         agendaBlocksFor(resident.agenda!, date(22)).some(({ activity }) => activity.includes("pursuit 3/")),
