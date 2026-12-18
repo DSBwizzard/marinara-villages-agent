@@ -230,6 +230,13 @@ await runCase("weekly-agenda/founding-replies", () => {
       },
     ])!.starter!.starterWeek!;
   const week = read(days);
+  const extra = [...days, ["After this week"]];
+  const orderedWeek = (rows: unknown[]) => read(rows, "agenda-days-v1");
+  assert.deepEqual(orderedWeek(extra), orderedWeek(days));
+  assert.throws(() => orderedWeek([...extra, []]));
+  assert.throws(() => orderedWeek([...days, { activities: days[0], date: dates[0] }]));
+  assert.throws(() => orderedWeek([[], ...days]));
+  assert.throws(() => orderedWeek(days.slice(1)));
   assert.deepEqual(
     read(
       days.map((activities, index) => ({ date: dates[index], activities })),

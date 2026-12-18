@@ -279,7 +279,8 @@ export function starterAgendaBase(payload: Record<string, unknown>, start: strin
       const { kind, label, startMinute, endMinute } = asRecord(rest);
       if (kind !== "sleep" && kind !== "nap" && kind !== "other")
         return invalid("A starter Agenda rest window needs a valid kind.");
-      activity = kind === "sleep" ? "Sleeping" : kind === "nap" ? AGENDA_NAP_ACTIVITY : label;
+      activity =
+        kind === "sleep" ? "Sleeping" : kind === "nap" ? AGENDA_NAP_ACTIVITY : label === undefined ? "Resting" : label;
       restKind = kind;
       from = startMinute;
       to = endMinute;
