@@ -42,7 +42,7 @@ import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { unreadRoomWriting } from "./continuity-retrieval.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { socialPlanValid } from "./social-rules.js";
+import { socialPlanValid, nextPlanningDay, socialPlanCandidates } from "./social-rules.js";
 import { agendaBlocksFor } from "./agenda-week.js";
 import { agendaAt, restingAgendaBlock } from "./agenda-plan.js";
 import { RESIDENT_SOURCE_REQUIRED, RESIDENT_SOURCE_STAGE, WorkFailureError } from "./work-failure.js";
@@ -94,13 +94,23 @@ export function freePlanningReviews(village: VillageState, now: Date) {
       (p.status === "planned" ||
         (p.status === "completed" && !village.processedActionIds.includes(p.id + "-encounter"))),
   ).length;
+  const tomorrow = localDateKey(nextPlanningDay(at));
   const waiting =
     village.residentPlans.invitations?.filter(
       (n) =>
         !village.processedActionIds.includes(answerIdentity(n.id)) &&
         n.offers.some((p) => socialPlanValid(village, p, at)),
-    ).length ?? 0;
-  return { available: remaining - due, free: remaining - due - 2 * waiting };
+    ) ?? [];
+  const later = waiting.filter((n) => n.offers[0]?.dateKey === tomorrow).length;
+  // A pending reply could slip into tomorrow. An acceptance needs only the meeting slot.
+  const futureFree =
+    planningAllowance(village.backgroundPace, village.seed, tomorrow, village) -
+    (village.eventAttempts?.attempts.filter((a) => a.date === tomorrow).length ?? 0) -
+    village.residentPlans.plans.filter(
+      (p) => p.followThrough && p.kind === "meeting" && p.dateKey === tomorrow && p.status === "planned",
+    ).length -
+    later * 2;
+  return { available: remaining - due, free: remaining - due - 2 * waiting.length + later, futureFree };
 }
 export function sharedEncounterId(
   village: VillageState,
@@ -128,6 +138,136 @@ export function sharedEncounterId(
     ? plan.id + "-encounter"
     : "planning-" + hashString([village.seed, date, actorIds.toSorted().join(","), venueId, zoneId].join("|"));
 }
+export function personalPlans(
+  state: VillageState,
+  actor: string,
+  now: ZonedDate,
+  pending: ReadonlySet<string>,
+  { free, futureFree } = freePlanningReviews(state, now),
+) {
+  const date = localDateKey(now),
+    ledger = state.eventAttempts;
+  const contacts = state.villagers
+    .filter(
+      (r) =>
+        r.characterId === actor ||
+        (!pending.has(r.characterId) &&
+          !state.residentPlans.invitations?.some(
+            (n) =>
+              [actor, r.characterId].every((id) => id === n.by || id === n.to) &&
+              n.offers.some((p) => socialPlanValid(state, p, now)),
+          ) &&
+          !ledger?.decisions?.some(
+            (e) =>
+              e.result === "Declined the invitation" &&
+              e.people.includes(actor) &&
+              e.people.includes(r.characterId) &&
+              localDateKey(new ZonedDate(e.at, now.zone)) === date,
+          )),
+    )
+    .map((r) => r.characterId);
+  const candidates = (tomorrow: boolean) =>
+    socialPlanCandidates(state, now, !tomorrow && free < 3 ? [actor] : contacts, actor, tomorrow).filter(
+      (p) =>
+        p.personal ||
+        !state.residentPlans.plans.some(
+          (plan) =>
+            plan.kind === "meeting" &&
+            plan.dateKey === p.dateKey &&
+            p.actors.every((a) => plan.actors.some((b) => a.id === b.id)),
+        ),
+    );
+
+  const today = candidates(false);
+  if (free < 2 || futureFree < 2 || contacts.length < 2) return today;
+  const later = candidates(true);
+  const companion = (p: (typeof today)[number]) => p.actors.find((a) => a.id !== actor)?.id;
+  const distinct = (rows: typeof today) =>
+    rows.filter((p, i) => rows.findIndex((x) => companion(x) === companion(p)) === i);
+  // Show each companion and solitude before offering a second date or time.
+  const pool = [...today, ...later];
+  return [...new Set([...distinct(pool), ...distinct(later), ...pool])].slice(0, 6);
+}
+function initiativeTurn(
+  village: VillageState,
+  at: ZonedDate,
+  privateConflicts: ReadonlySet<string>,
+  reviews: ReturnType<typeof freePlanningReviews>,
+) {
+  const date = localDateKey(at),
+    minute = at.getHours() * 60 + at.getMinutes();
+  const history = village.eventAttempts?.decisions ?? [];
+  const last = (id: string, social = false) =>
+    history.findLastIndex(
+      (e) =>
+        e.kind === "Free time" &&
+        e.people[0] === id &&
+        (!e.source?.incarnations[id] ||
+          e.source.incarnations[id] === village.villagers.find((v) => v.characterId === id)?.incarnation) &&
+        (!social || e.invitationOffered || e.result === "Sent an invitation"),
+    );
+  const order = (id: string) => hashString([village.seed, date, id].join("|"));
+  const canInvite =
+    village.villagers.length > 1 && (reviews.free >= 3 || (reviews.free >= 2 && reviews.futureFree >= 2));
+  const remaining = village.villagers.flatMap((r) => {
+    const actor = r.characterId,
+      id = initiativeIdentity(village.seed, date, actor);
+    if (!r.agenda || privateConflicts.has(actor) || village.processedActionIds.includes(id)) return [];
+    const windows = agendaBlocksFor(r.agenda, at).filter((b) => flexibleAgendaBlock(b) && !restingAgendaBlock(b));
+    const target = 480 + (order(actor) % 9) * 30;
+    const usable = windows.find((b) => b.endMinute > target && b.startMinute < 1320);
+    const start = usable ? Math.min(target, Math.max(0, usable.endMinute - 30)) : (windows[0]?.startMinute ?? 0);
+    const window = windows.find((b) => b.endMinute > Math.max(start, minute));
+    if (!window) return [];
+    const from = Math.max(start, minute, window.startMinute);
+    return [
+      {
+        actor,
+        id,
+        ready: minute === from,
+        from,
+        social: last(actor, true),
+        personal: last(actor),
+        order: order(actor),
+      },
+    ];
+  });
+
+  remaining.sort((a, b) => a.personal - b.personal || a.order - b.order);
+  const fallback = remaining.find((r) => r.ready);
+  if (canInvite) {
+    // Test the overlooked resident's next real window. A day off with
+    // no viable partner must not block the neighbours who can meet.
+    const ranked = [...remaining].sort((a, b) => a.social - b.social || a.from - b.from);
+    for (const candidate of ranked) {
+      if (!remaining.some((r) => r.social > candidate.social)) break;
+      const when = new ZonedDate(at, at.zone);
+      if (!candidate.ready) when.setHours(0, candidate.from, 0, 0);
+      if (localDateKey(when) !== date) continue;
+      const plans = personalPlans(village, candidate.actor, when, privateConflicts, reviews);
+      const meetings = plans.filter((p) => p.kind === "meeting");
+      if (meetings.length)
+        return {
+          choice: candidate.ready ? candidate : undefined,
+          reserve: meetings.some((p) => p.dateKey > date) ? 2 : 3,
+        };
+    }
+  }
+  return { choice: fallback, reserve: 0 };
+}
+export function optionalPlanningReviews(village: VillageState, now: Date, pending: ReadonlySet<string> = new Set()) {
+  const reviews = freePlanningReviews(village, now);
+  if (reviews.free < 2) return reviews.free;
+  return (
+    reviews.free -
+    initiativeTurn(
+      village,
+      new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+      pending,
+      reviews,
+    ).reserve
+  );
+}
 /** Review a shared scheduled visit once per group and Zone per Village day. */
 export function residentPlanningOpportunity(
   village: VillageState,
@@ -142,6 +282,39 @@ export function residentPlanningOpportunity(
   if (reviews && reviews.available <= 0) return null;
   const currentPlaces = new Map<string, string[]>();
   const at = new ZonedDate(moment.instant, moment.timeZone);
+  let personal: ResidentPlanningOpportunity | null = null;
+  if (reviews) {
+    // A Scene controls physical attendance. Thinking ahead and answering an
+    // invitation neither move a participant nor establish a new witness.
+    const available = village.villagers.filter((r) => {
+      if (privateConflicts.has(r.characterId)) return false;
+      const b = agendaAt(r.agenda, moment.minuteOfDay, at);
+      return b && flexibleAgendaBlock(b) && !restingAgendaBlock(b);
+    });
+    const routine = (actor: string, id: string): ResidentPlanningOpportunity => ({
+      id,
+      kind: "routine",
+      actorIds: [actor],
+      venueId: "",
+      startsAt: moment.instant,
+      endsAt: moment.instant,
+      facts: ["A private decision about future free time. No one else is present by implication."],
+    });
+    for (const note of village.residentPlans.invitations ?? []) {
+      const id = answerIdentity(note.id);
+      if (
+        !village.processedActionIds.includes(id) &&
+        available.some((r) => r.characterId === note.to) &&
+        note.offers.some((p) => socialPlanValid(village, p, at))
+      )
+        return routine(note.to, id);
+    }
+    if (reviews && reviews.free <= 0) return null;
+
+    const { choice, reserve } = initiativeTurn(village, at, privateConflicts, reviews);
+    if (choice) personal = routine(choice.actor, choice.id);
+    if (reserve && (choice || reviews.free <= reserve)) return personal;
+  }
   const presence = villagePresence(village, moment.minuteOfDay, at);
   for (const resident of residents) {
     if (restingAgendaBlock(agendaAt(resident.agenda, moment.minuteOfDay, at))) continue;
@@ -198,54 +371,7 @@ export function residentPlanningOpportunity(
       };
     }
   }
-  if (village.villageLife) {
-    // A Scene controls physical attendance. Thinking ahead and answering an
-    // invitation neither move a participant nor establish a new witness.
-    const available = village.villagers.filter((r) => {
-      if (privateConflicts.has(r.characterId)) return false;
-      const b = agendaAt(r.agenda, moment.minuteOfDay, at);
-      return b && flexibleAgendaBlock(b) && !restingAgendaBlock(b);
-    });
-    const routine = (actor: string, id: string): ResidentPlanningOpportunity => ({
-      id,
-      kind: "routine",
-      actorIds: [actor],
-      venueId: "",
-      startsAt: moment.instant,
-      endsAt: moment.instant,
-      facts: ["A private decision about future free time. No one else is present by implication."],
-    });
-    for (const note of village.residentPlans.invitations ?? []) {
-      const id = answerIdentity(note.id);
-      if (
-        !village.processedActionIds.includes(id) &&
-        available.some((r) => r.characterId === note.to) &&
-        note.offers.some((p) => socialPlanValid(village, p, at))
-      )
-        return routine(note.to, id);
-    }
-    if (reviews && reviews.free <= 0) return null;
-    const last = (id: string) =>
-      village.eventAttempts?.decisions?.findLastIndex((e) => e.kind === "Free time" && e.people[0] === id) ?? -1;
-    const order = (id: string) => hashString([village.seed, date, id].join("|"));
-    available.sort((a, b) => last(a.characterId) - last(b.characterId) || order(a.characterId) - order(b.characterId));
-    for (const initiator of available) {
-      const actor = initiator.characterId,
-        id = initiativeIdentity(village.seed, date, actor);
-      if (village.processedActionIds.includes(id)) continue;
-      const windows = agendaBlocksFor(initiator.agenda!, at).filter(
-        (b) => flexibleAgendaBlock(b) && !restingAgendaBlock(b),
-      );
-      // Stagger decisions within waking hours. Respect authored nocturnal
-      // routines and short windows that would otherwise be missed entirely.
-      const target = 480 + (order(actor) % 9) * 30;
-      const usable = windows.find((b) => b.endMinute > target && b.startMinute < 1320);
-      const start = usable ? Math.min(target, Math.max(0, usable.endMinute - 30)) : (windows[0]?.startMinute ?? 0);
-      if (moment.minuteOfDay < start) continue;
-      return routine(actor, id);
-    }
-  }
-  return null;
+  return personal;
 }
 export const answerIdentity = (id: string) => "initiative-answer-" + id;
 export function initiativeIdentity(seed: string, date: string, actor: string) {
@@ -297,13 +423,24 @@ const id = z.string().min(1).max(160),
 const purpose = z.string().trim().min(1).max(180);
 const personalContext = z
   .object({
-    choices: z.array(z.object({ id, option: id, place: z.string(), contact: z.string().optional() }).strict()).max(6),
+    choices: z
+      .array(
+        z.object({ id, option: id, place: z.string(), contact: z.string().optional(), person: id.optional() }).strict(),
+      )
+      .max(6),
     reply: pendingInvitation.optional(),
+    contacts: z
+      .array(
+        z.object({ id, name: z.string(), warmth: z.number().optional(), interest: z.number().optional() }).strict(),
+      )
+      .max(6)
+      .optional(),
+    purposeful: z.literal(true).optional(),
   })
   .strict();
 const intention = z.union([
   z.object({ invite: id, activity: purpose, alternative: id.optional() }).strict(),
-  z.object({ visit: id, activity: purpose }).strict(),
+  z.object({ visit: id, activity: purpose, wish: purpose.optional() }).strict(),
   z.object({ answer: z.enum(["accept", "decline", "alternative"]) }).strict(),
   z
     .object({ thought: z.string().trim().min(1).max(NARRATION_SEGMENT_CHARACTERS), wish: z.boolean().optional() })
@@ -392,6 +529,17 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       return {
         option: choice.option,
         with: choice.contact,
+        person: choice.person,
+        date: plan.dateKey,
+        alternative:
+          !reply && choice.person
+            ? choices.find(
+                (c) =>
+                  c.id !== choice.id &&
+                  c.person === choice.person &&
+                  context.plans.some((p) => p.id === c.id && p.dateKey === plan.dateKey),
+              )?.option
+            : undefined,
         place: choice.place,
         from: time(plan.startMinute),
         until: time(plan.endMinute),
@@ -412,19 +560,20 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   : []),
               ]
             : [
-                "First decide what matters to you today. Look for a concrete next step for a personal interest, unfinished business or someone you want to know better. Consider past invitations and refusals. Avoid repeating yesterday. You can arrange later plans even if someone is busy now.",
+                "Choose what matters today. Find a concrete next step for an interest, Wish, unfinished business or someone you want to know better. Use only your own knowledge. Match people by id to your memories. Warmth and interest are your feelings. Consider recent time together, refusals, and curiosity about less familiar neighbours. A friendship can continue. Never assume a stranger's interests or availability beyond the options.",
+                "Choose a purpose and companion before a venue. Avoid repeating a routine. Dates are local. A meeting may take place tomorrow.",
                 ...(options.some((o) => o.with)
                   ? [
-                      'To reach out, choose an option with that person. Return {"invite":"option code","activity":"brief shared purpose"}. You may include "alternative" with a second code for the SAME person you would also accept. The other person will decide separately. Share only the proposal, never private motives or supposed outcomes.',
+                      'To reach out, choose an option with that person. Return {"invite":"option code","activity":"brief shared purpose"}. If the chosen option lists an alternative you also like, you may copy that code into "alternative". Otherwise omit that field. The other person will decide separately. Share only the proposal, never private motives or supposed outcomes.',
                     ]
                   : []),
                 ...(options.some((o) => !o.with)
                   ? [
-                      'For a solo outing, choose an option without a companion. Return {"visit":"option code","activity":"one short first-person sentence about what you plan to do"}.',
+                      'For a solo outing, choose an option without a companion. Return {"visit":"option code","activity":"one short first-person sentence about what you plan to do"}. A personal project may also include "wish" as a short first-person sentence describing a NEW lasting aim beyond this outing.',
                     ]
                   : []),
                 'For a new lasting personal aim, return {"thought":"a specific first-person intention","wish":true}. Keep it private. If no feasible plan fits, an unfulfilled intention can guide another day. Do not create a duplicate Wish.',
-                'Use {"thought":"one short sentence"} only for a genuinely new insight. Prefer {} to generic weather, bedtime, or a recycled thought. Solitude is valid. Never invent dialogue, other people’s decisions or completed actions.',
+                "Return {} for an ordinary quiet day. Do not send standalone musings. Never invent dialogue, other people’s decisions, discoveries or completed actions.",
               ]),
         ].join("\n"),
       },
@@ -434,6 +583,16 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           resident: context.residents[0],
           calendar: context.moment,
           continuity: capture.context.prompt,
+          contacts: context.personal.contacts?.map((c) => ({
+            ...c,
+            memories: capture.context.prompt.entries
+              .filter(
+                (e) =>
+                  e.for === offered.actorIds[0] && Array.isArray(e.about) && e.about.includes(c.id) && !e.pastSubjects,
+              )
+              .slice(-4)
+              .map((e) => e.id),
+          })),
           ...(reply ? { invitation: { from: choices[0]?.contact, purpose: reply.activity } } : {}),
           options,
         }),
@@ -756,7 +915,10 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     const alternate = intent.alternative ? find(intent.alternative) : undefined;
     memoryRequire(
       !alternate ||
-        (alternate.id !== plan.id && alternate.kind === "meeting" && alternate.actors.some((a) => a.id === other!.id)),
+        (alternate.id !== plan.id &&
+          alternate.dateKey === plan.dateKey &&
+          alternate.kind === "meeting" &&
+          alternate.actors.some((a) => a.id === other!.id)),
       "The other slot must be for the same person",
     );
     return proposal.parse({
@@ -766,8 +928,15 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   if ("visit" in intent) {
     const plan = find(intent.visit);
     memoryRequire(plan.personal, "Choose a solo outing");
-    return proposal.parse({ intent, planId: plan.id, reflection: { actorId: actor, text: intent.activity } });
+    const wish = intent.wish;
+    return proposal.parse({
+      intent,
+      planId: plan.id,
+      reflection: { actorId: actor, text: wish ? intent.activity + " " + wish : intent.activity },
+      ...(wish ? { keep: [{ class: "desire", owner: actor, for: [actor], text: wish, source: ["reflection"] }] } : {}),
+    });
   }
+  if ("thought" in intent && !intent.wish && context.personal.purposeful) return proposal.parse({ intent: {} });
   if ("thought" in intent) return proposal.parse({ ...(freeTimeProposal(intent, [actor!]) as object), intent });
   return proposal.parse({ intent });
 }

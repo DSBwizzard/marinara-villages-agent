@@ -1,3 +1,4 @@
+import { optionalPlanningReviews } from "./resident-planning.js";
 import { foundingReadyForPlay } from "./founding-tasks.js";
 import type { NarrativeAdmission } from "../models/narrative-model.js";
 import type { VenueScene } from "../models/scene-model.js";
@@ -31,7 +32,8 @@ export function offerSceneNarrative(
     !eventAttemptAvailable(state, activityDate(state, now), now.getTime()) ||
     preferredActivityLane(state) !== "world" ||
     arrangementActivityAt(state, now) !== null ||
-    !foundingReadyForPlay(state)
+    !foundingReadyForPlay(state) ||
+    (state.villageLife && optionalPlanningReviews(state, now) <= 0)
   )
     return null;
   const selected = admitNarrative(state, now.toISOString(), sourceId);
@@ -87,6 +89,7 @@ export function reserveSceneNarrative(
     preferredActivityLane(state) !== "world" ||
     arrangementActivityAt(state, now) !== null ||
     !foundingReadyForPlay(state) ||
+    (state.villageLife && optionalPlanningReviews(state, now) <= 0) ||
     grant.source !== "scene"
   )
     return false;

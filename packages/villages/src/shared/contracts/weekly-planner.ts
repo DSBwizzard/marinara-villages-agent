@@ -22,6 +22,18 @@ export type PlannerWeek = {
   selected: string;
   events: PlannerEvent[];
   residents: { id: string; name: string }[];
+  activity?: Record<
+    string,
+    {
+      decisions: number;
+      opportunities: number | null;
+      sent: number;
+      received: number;
+      outings: number;
+      encounters: number;
+      developments: number;
+    }
+  >;
   complete: boolean;
 };
 

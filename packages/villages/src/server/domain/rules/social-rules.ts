@@ -51,6 +51,11 @@ export function canEnter(
     }).allowed
   );
 }
+export function nextPlanningDay(now: Date) {
+  const tomorrow = calendarAt(now, agendaDateKey(now), 720);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return tomorrow;
+}
 export function socialPlanValid(
   village: VillageState,
   plan: SocialPlan,
@@ -58,9 +63,11 @@ export function socialPlanValid(
   requireFuture = true,
 ): boolean {
   now = localDate(village, now);
+  const future = plan.dateKey > agendaDateKey(now);
   if (
     plan.status !== "planned" ||
-    plan.dateKey !== agendaDateKey(now) ||
+    (plan.dateKey !== agendaDateKey(now) &&
+      !(plan.followThrough && plan.kind === "meeting" && plan.dateKey === agendaDateKey(nextPlanningDay(now)))) ||
     plan.actors.length !== (plan.kind === "meeting" ? 2 : 1) ||
     new Set(plan.actors.map((actor) => actor.id)).size !== plan.actors.length ||
     plan.actors.some(
@@ -78,7 +85,7 @@ export function socialPlanValid(
     plan.endMinute > 1440 ||
     plan.endMinute - plan.startMinute < 30 ||
     plan.endMinute - plan.startMinute > 60 ||
-    (requireFuture && plan.startMinute <= minute)
+    (requireFuture && !future && plan.startMinute <= minute)
   )
     return false;
   if (
@@ -100,6 +107,7 @@ export function socialPlanValid(
       agenda: resident.agenda ? { ...resident.agenda } : null,
     })),
   };
+  if (future) now = nextPlanningDay(now);
   refreshAgendaReservations(projected);
   return (
     zoneActivityFits(
@@ -147,9 +155,12 @@ export function socialPlanCandidates(
   now = new Date(),
   offeredActors?: readonly string[],
   initiator?: string,
+  tomorrow = false,
 ): SocialPlan[] {
   now = localDate(village, now);
-  const dateKey = agendaDateKey(now);
+  if (tomorrow && !initiator) return [];
+  const day = tomorrow ? nextPlanningDay(now) : now;
+  const dateKey = agendaDateKey(day);
   if (!village.villageLife && village.residentPlans.selectedDate >= dateKey) return [];
   const projected = {
     ...village,
@@ -171,20 +182,35 @@ export function socialPlanCandidates(
   ]);
   const lead = village.backgroundPace === "quiet" ? 60 : 30;
   for (const group of groups) {
+    if (tomorrow && group.kind !== "meeting") continue;
     if (initiator && !group.actors.some((r) => r.characterId === initiator)) continue;
     const actors = group.actors.map(({ characterId: id, incarnation }) => ({ id, incarnation }));
     if (actors[1] && pairingWarmth(scores, actors[0]!, actors[1]).lower <= -WARMTH_THRESHOLDS[1]) continue;
     const actorIds = group.actors.map((actor) => actor.characterId);
     const blocks = group.actors.map((actor) =>
-      agendaBlocksFor(actor.agenda!, now).filter((block) => flexibleAgendaBlock(block) && !restingAgendaBlock(block)),
+      agendaBlocksFor(actor.agenda!, day).filter((block) => flexibleAgendaBlock(block) && !restingAgendaBlock(block)),
     );
     const receiver = initiator && actors.length > 1 ? actorIds.findIndex((id) => id !== initiator) : -1;
-    const earliestAnswer =
-      receiver < 0
+    // Offer tomorrow when a reply can arrive today or before the meeting tomorrow.
+    const canAnswerToday =
+      tomorrow &&
+      receiver >= 0 &&
+      agendaBlocksFor(group.actors[receiver]!.agenda!, now).some(
+        (b) =>
+          flexibleAgendaBlock(b) &&
+          !restingAgendaBlock(b) &&
+          Math.max(b.startMinute, minute + lead) < b.endMinute &&
+          minute + lead < 1440,
+      );
+    const earliestAnswer = canAnswerToday
+      ? -lead
+      : receiver < 0
         ? minute
         : Math.min(
             ...blocks[receiver]!.map((b) =>
-              Math.max(b.startMinute, minute + lead) < b.endMinute ? Math.max(b.startMinute, minute + lead) : Infinity,
+              Math.max(b.startMinute, tomorrow ? 0 : minute + lead) < b.endMinute
+                ? Math.max(b.startMinute, tomorrow ? 0 : minute + lead)
+                : Infinity,
             ),
           );
     const revisions = Object.fromEntries(
@@ -388,10 +414,12 @@ export function acceptSocialPlan(
     "free-time plan authority changed",
   );
   village.residentPlans.plans = [
-    ...village.residentPlans.plans.filter((row) => row.followThrough || row.dateKey >= plan.dateKey).slice(-63),
+    ...village.residentPlans.plans
+      .filter((row) => row.followThrough || row.dateKey >= agendaDateKey(localDate(village, now)))
+      .slice(-63),
     { ...structuredClone(plan), ...(wishId ? { wishId } : {}) },
   ];
-  village.residentPlans.selectedDate = plan.dateKey;
+  if (village.residentPlans.selectedDate < plan.dateKey) village.residentPlans.selectedDate = plan.dateKey;
   refreshAgendaReservations(village);
 }
 

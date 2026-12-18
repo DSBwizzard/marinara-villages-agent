@@ -251,6 +251,7 @@ export function WeeklyPlanner({
   const [day, select] = useState("");
   const [chosen, choose] = useState("");
   const [filter, filterBy] = useState("");
+  const [summaryOpen, showSummary] = useState(true);
   const [full, expand] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -283,6 +284,25 @@ export function WeeklyPlanner({
     Number(last.slice(-2));
   const events = week.events.filter((row) => row.date === day && (!filter || row.people.includes(filter)));
   const current = events.find((e) => e.id === chosen) ?? events[0];
+  const activity = filter ? week.activity?.[filter] : undefined;
+  const villagerFilter = (mode: string) => (
+    <select
+      aria-label="Filter by villager"
+      className={"wp-button " + mode}
+      value={filter}
+      onChange={(e) => {
+        filterBy(e.target.value);
+        choose("");
+      }}
+    >
+      <option value="">All villagers</option>
+      {week.residents.map((p) => (
+        <option value={p.id} key={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
   const newRun = (
     <button type="button" onClick={start} className="wp-button wp-primary">
       <Icon name="play" />
@@ -314,22 +334,7 @@ export function WeeklyPlanner({
               Week complete
             </small>
           )}
-          <select
-            aria-label="Filter by villager"
-            className="wp-button"
-            value={filter}
-            onChange={(e) => {
-              filterBy(e.target.value);
-              choose("");
-            }}
-          >
-            <option value="">All villagers</option>
-            {week.residents.map((p) => (
-              <option value={p.id} key={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          {villagerFilter("wp-wide")}
           {newRun}
         </div>
       </div>
@@ -354,11 +359,37 @@ export function WeeklyPlanner({
         <section className="wp-paper wp-day" aria-label="Day events">
           <div className="wp-between">
             <h3>{dayTitle(day)}</h3>
-            <small>
+            {villagerFilter("wp-phone")}
+            <small className="wp-wide">
               {events.length} {events.length === 1 ? "event" : "events"}
             </small>
           </div>
           <div className="wp-list" key={day + filter} tabIndex={0}>
+            {activity && (
+              <details className="wp-summary" open={summaryOpen} onToggle={(e) => showSummary(e.currentTarget.open)}>
+                <summary>Week at a glance</summary>
+                <dl>
+                  {Object.entries({
+                    "Personal decisions": activity.decisions,
+                    "Chances to invite": activity.opportunities ?? "Unknown",
+                    "Invitations sent": activity.sent,
+                    "Invitations received": activity.received,
+                    "Outings planned": activity.outings,
+                    "Shared encounters": activity.encounters,
+                    "Personal changes": activity.developments,
+                  }).map(([label, count]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{count}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <small>
+                  Counts cover retained reviews. Personal changes include a new Wish, a private perspective or a
+                  relationship change.
+                </small>
+              </details>
+            )}
             {events.map((row) => (
               <button
                 type="button"

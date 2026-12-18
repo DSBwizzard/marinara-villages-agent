@@ -365,9 +365,41 @@ export function weeklyPlanner(
     });
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.minute - b.minute);
+  const activity: NonNullable<PlannerWeek["activity"]> = Object.fromEntries(
+    residents.map(({ id }) => {
+      const rows = log.filter(
+        (r) => within(stamp(r.at).date) && r.people.includes(id) && person(id, r.source?.incarnations[id]),
+      );
+      const decisions = rows.filter((r) => r.kind === "Free time" && r.people[0] === id);
+      const opportunities = decisions.some(
+        (r) => r.invitationOffered === undefined && r.result !== "Sent an invitation",
+      )
+        ? null
+        : decisions.filter((r) => r.invitationOffered || r.result === "Sent an invitation").length;
+      return [
+        id,
+        {
+          decisions: decisions.length,
+          opportunities,
+          sent: decisions.filter((r) => r.result === "Sent an invitation").length,
+          received: rows.filter((r) => r.result === "Sent an invitation" && r.people[1] === id).length,
+          outings: decisions.filter((r) => r.result === "Planned a personal outing").length,
+          encounters: rows.filter((r) => r.result === "Shared an encounter").length,
+          developments: rows.filter(
+            (r) =>
+              r.source?.changes.some((c) => c.from === id) ||
+              memories(r.source?.versions ?? []).some(
+                (m) => m.owner === id && ["Wish", "perspective"].includes(m.kind),
+              ),
+          ).length,
+        },
+      ];
+    }),
+  );
   const run = state.eventAttempts?.simulation;
   return {
     selected,
+    activity,
     residents,
     events,
     complete:

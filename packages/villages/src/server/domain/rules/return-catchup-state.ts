@@ -8,7 +8,7 @@ import { dueRelationshipAnswers } from "./continuity-library.js";
 import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
-import { localDateKey, planningAllowance } from "./resident-planning.js";
+import { localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
 import { activityMoments } from "./activity-followup.js";
 import type { VenueScene } from "../models/scene-model.js";
@@ -115,7 +115,10 @@ export function discoverReturnBatch(
   const absence = simulationAbsence(state, id);
   const planning = planningView(state, absence?.pace);
   const dailyReviewLimit = planningAllowance(planning.backgroundPace, state.seed, date, planning);
-  const remaining = Math.max(0, dailyReviewLimit - used);
+  const remaining = Math.max(
+    0,
+    planning.villageLife ? optionalPlanningReviews(planning, now) : dailyReviewLimit - used,
+  );
   const life = state.villageLife;
   const opportunityLimit = absence
     ? Math.min(remaining, absence.limit)

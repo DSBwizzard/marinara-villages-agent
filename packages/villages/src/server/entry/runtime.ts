@@ -910,7 +910,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const narrative = createNarrative({
     read: readVillageAuthority,
     mutate: (update) => villageRepository.mutateAuthority(update),
-    socialSnapshot: readVillageSnapshot,
+    socialSnapshot: () => readVillageSnapshot({ memories: true }),
     resident: residentPlanning.reconcile,
     queue: queueBackgroundJob,
     job: backgroundJobSnapshot,

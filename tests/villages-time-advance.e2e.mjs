@@ -71,6 +71,9 @@ await withBrowser(browser, async () => {
         value = {
           selected,
           complete: simulation?.step === 336 && !held,
+          activity: {
+            rowan: { decisions: 3, opportunities: 0, sent: 0, received: 1, outings: 3, encounters: 1, developments: 1 },
+          },
           residents: [
             { id: "nell", name: "Nell" },
             { id: "rowan", name: "Rowan" },
@@ -386,10 +389,13 @@ await withBrowser(browser, async () => {
     await expect(detail).toContainText("He remembered the lamp.");
     await expect(detail.getByRole("button", { name: "Open in REPAIR" })).toBeVisible();
     if (width <= 700) await detail.getByRole("button", { name: "Thursday 17" }).click();
-    else {
+    {
       const filter = panel.getByRole("combobox", { name: "Filter by villager" });
       await filter.selectOption("rowan");
-      await expect(list).toContainText("2 events");
+      await expect(list.locator(".wp-summary")).toContainText("Chances to invite0");
+      await expect(list.locator(".wp-summary")).toContainText("Personal changes1");
+      await page.screenshot({ path: ".build-tmp/weekly-stats-" + width + ".png" });
+      if (width > 700) await expect(list).toContainText("2 events");
       await filter.selectOption("");
     }
     await rows.nth(2).click();

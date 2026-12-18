@@ -4,8 +4,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
-import { flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { sharedEncounterId, initiativeIdentity, localDateKey } from "./resident-planning.js";
+import { sharedEncounterId, localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { restingAgendaBlock } from "./agenda-plan.js";
@@ -105,21 +104,6 @@ export function returnCatchupOpportunities(
         if (!outing && restingAgendaBlock(block ?? null)) {
           omissions.add("Sleeping intervals were skipped.");
           continue;
-        }
-        if (captured.villageLife && !outing && block && flexibleAgendaBlock(block)) {
-          const id = initiativeIdentity(captured.seed, localDateKey(at), resident.characterId);
-          if (!seen.has(id) && !captured.processedActionIds.includes(id)) {
-            seen.add(id);
-            candidates.push({
-              id,
-              kind: "routine",
-              actorIds: [resident.characterId],
-              venueId: "",
-              startsAt: at.toISOString(),
-              endsAt: at.toISOString(),
-              facts: ["Private free time in the saved schedule."],
-            });
-          }
         }
         if (!captured.villageLife && !outing && !block?.venueId) {
           omissions.add("Some routines did not identify a Venue for an encounter.");

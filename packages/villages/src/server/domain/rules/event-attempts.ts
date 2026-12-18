@@ -22,6 +22,7 @@ export type EventAttemptLedger = {
   };
   decisions?: {
     simulationId?: string;
+    invitationOffered?: boolean;
     source?: {
       opportunityId: string;
       incarnations: Record<string, string>;

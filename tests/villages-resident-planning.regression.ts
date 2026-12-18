@@ -1,6 +1,6 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: resident-planning/initiative, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
+// Test cases: resident-planning/protected-initiative, resident-planning/initiative, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -24,6 +24,8 @@ import { reserveEventAttempt } from "../packages/villages/src/server/domain/rule
 import {
   buildResidentPlanningMessages,
   freePlanningReviews,
+  residentPlanningOpportunity,
+  optionalPlanningReviews,
   readResidentPlanningInput,
   readResidentPlanningProposal,
 } from "../packages/villages/src/server/domain/rules/resident-planning.js";
@@ -46,6 +48,10 @@ import {
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
+import {
+  applyArrangementRepair,
+  arrangementRepairRecords,
+} from "../packages/villages/src/server/domain/rules/repair-arrangements.js";
 import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";
 import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
@@ -1072,6 +1078,65 @@ await runCase("resident-planning/background-recovery", async () => {
   }
 });
 
+await runCase("resident-planning/protected-initiative", async () => {
+  const noon = new Date("2026-10-15T12:00:00Z");
+  const { state } = fixture(noon);
+  state.backgroundPace = "balanced";
+  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  const third = structuredClone(state.villagers[0]!);
+  third.characterId = "third";
+  state.villagers.push(third);
+  const block = third.agenda!.day[0]!;
+  third.agenda!.activeDay = {
+    dateKey: "2026-10-15",
+    weekday: "Thursday",
+    scheduleInformed: false,
+    blocks: [
+      { ...block, flexible: false, purpose: "work", activity: "Work", endMinute: 1020 },
+      { ...block, startMinute: 1020 },
+    ],
+  };
+  state.eventAttempts = {
+    attempts: [],
+    lastAttemptAt: "",
+    highWaterDate: "",
+    decisions: state.villagers.map((r) => ({
+      at: "2026-10-14T12:00:00Z",
+      kind: "Free time",
+      people: [r.characterId],
+      result: "Planned a personal outing",
+      invitationOffered: r !== third,
+      historical: false,
+      updates: 0,
+    })),
+  };
+  assert.equal(
+    optionalPlanningReviews(state, noon),
+    2,
+    "Protect a later turn and reply even when catch-up may spend several reviews",
+  );
+  state.eventAttempts.attempts = [1, 2].map((i) => ({ id: "paid" + i, at: noon.toISOString(), date: "2026-10-15" }));
+  const pick = (minute: number) => {
+    const at = new Date(noon);
+    at.setUTCMinutes(minute - 720);
+    return residentPlanningOpportunity(
+      state,
+      { instant: at.toISOString(), timeZone: "UTC", minuteOfDay: minute } as any,
+      at.toISOString(),
+    );
+  };
+  assert.equal(optionalPlanningReviews(state, noon), 0);
+  assert.equal(pick(720), null, "A morning encounter cannot consume the remaining two reviews");
+  assert.deepEqual(pick(1020)?.actorIds, ["third"]);
+  third.agenda = null;
+  assert.deepEqual(
+    pick(720)?.actorIds,
+    ["mara"],
+    "If the priority resident becomes unavailable the next one can act immediately",
+  );
+  state.eventAttempts.decisions = [];
+  assert.equal(pick(720)?.kind, "encounter", "With no recent imbalance a shared encounter still gets a chance");
+});
 await runCase("resident-planning/initiative", async () => {
   await verifyInitiative(false);
   await verifyInitiative(true);
@@ -1214,6 +1279,15 @@ async function verifyInitiative(simulation: boolean) {
     assert.deepEqual(wish.keep, [
       { for: [by], owner: by, text: wish.reflection?.text, source: ["reflection"], class: "desire" },
     ]);
+    assert.deepEqual(readResidentPlanningProposal({ thought: "I like tea." }, input.context).intent, {});
+    const project = { visit: solo.id, activity: "I will draw a bird.", wish: "I want to draw every bird in town." };
+    f.payload(project);
+    const personal = await f.service.handler.generate(input);
+    const side = structuredClone(f.state);
+    f.service.handler.apply(side, input, personal, { retrying: false, simulation, simulationId: step });
+    assert.equal(side.continuity.versions.at(-1)?.class, "desire");
+    assert.equal(side.continuity.records.at(-1)?.owner?.id, by);
+    assert.equal(weeklyPlanner(side, "2026-10-15").activity?.[by!]!.developments, 1);
     f.payload(simple);
     const result = await f.service.handler.generate(input);
     f.service.handler.apply(f.state, input, result, { retrying: false, simulation, simulationId: step });
@@ -1241,7 +1315,7 @@ async function verifyInitiative(simulation: boolean) {
       f.service.handler.apply(stale, replyInput, answer, { retrying: false, simulation, simulationId: step }),
     );
     const previous = now;
-    now = new Date(source);
+    now = new Date(replyInput.context.plans[0]!.dateKey + "T00:00:00Z");
     now.setUTCHours(0, replyInput.context.plans[0]!.startMinute);
     await assert.rejects(f.service.handler.generate(replyInput), /offered times changed/);
     now = previous;
@@ -1261,7 +1335,7 @@ async function verifyInitiative(simulation: boolean) {
     committed.villagers.push({ ...committed.villagers[0]!, characterId: "third" });
     committed.eventAttempts!.attempts = [{ date: plan.dateKey }, { date: plan.dateKey }] as any;
     assert.equal(
-      freePlanningReviews(committed, now).free,
+      freePlanningReviews(committed, new Date(plan.dateKey + "T00:00:00Z")).free,
       1,
       "Reserve one remaining review for meeting follow-through",
     );
@@ -1269,11 +1343,45 @@ async function verifyInitiative(simulation: boolean) {
       f.views("player").some((row) => JSON.stringify(row).includes("privately invited")),
       false,
     );
-    now = new Date(source);
+    assert.equal(plan.dateKey, simulation ? "2026-10-16" : "2026-10-15");
+    if (simulation) {
+      assert.equal(freePlanningReviews(committed, source).futureFree, 1);
+      const copy = structuredClone(f.state);
+      const record = arrangementRepairRecords(copy).find((row) => row.id.includes(plan.id))!;
+      const repair = () =>
+        applyArrangementRepair(
+          copy,
+          record,
+          { operationId: "test", recordId: record.id, action: "apply", values: {}, knowers: [], expectedRecord: "" },
+          source.toISOString(),
+        );
+      repair();
+      const venue = copy.venues.find((v) => v.id === plan.venueId)!;
+      venue.access = {
+        ...venue.access,
+        work: [
+          {
+            characterId: by!,
+            days: ["Friday"],
+            startMinute: plan.startMinute,
+            endMinute: plan.endMinute,
+            activity: "Work",
+            zoneId: plan.zoneId,
+            accessZoneIds: [],
+          },
+        ],
+      } as any;
+      assert.throws(repair, /available time/);
+      assert.equal(coerceVillageState(structuredClone(f.state)).residentPlans.plans.at(-1)?.id, plan.id);
+    }
+    now = new Date(plan.dateKey + "T00:00:00Z");
     now.setUTCHours(0, plan.startMinute + 1);
+    f.state.simulatedThrough = now.toISOString();
     await f.service.settleAttendance(now);
     assert.equal(f.state.residentPlans.plans.at(-1)!.status, "completed");
     const planner = weeklyPlanner(f.state, plan.dateKey);
+    assert.equal(planner.activity?.[by!]!.opportunities, 1);
+    assert.equal(planner.activity?.[to!]!.received, 1);
     const legacy = structuredClone(f.state);
     delete legacy.eventAttempts!.decisions![0].source;
     const old = weeklyPlanner(legacy, plan.dateKey);

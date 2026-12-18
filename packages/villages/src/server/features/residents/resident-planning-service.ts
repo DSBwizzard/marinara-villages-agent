@@ -33,7 +33,8 @@ import {
 } from "../../domain/rules/resident-narration.js";
 import {
   answerIdentity,
-  freePlanningReviews,
+  personalPlans,
+  optionalPlanningReviews,
   buildResidentPlanningMessages,
   localDateKey,
   planningAllowance,
@@ -59,6 +60,7 @@ import {
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { retainNativeFact } from "../../domain/rules/native-continuity.js";
+import { relationshipAttitudes } from "../../domain/rules/continuity-retrieval.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
 import { liveSceneEncounterConflicts, sameSceneRoutine } from "../../domain/rules/scene-attendance.js";
 import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
@@ -136,34 +138,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
     const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
-    const date = activityDate(state, now),
-      ledger = state.eventAttempts;
-    const canInvite =
-      freePlanningReviews(state, now).free >=
-      Math.max(2, Math.min(3, planningAllowance(state.backgroundPace, state.seed, date, state)));
-    const contacts = state.villagers
-      .filter(
-        (r) =>
-          r.characterId === actor ||
-          (!pendingResidents(state).has(r.characterId) &&
-            !state.residentPlans.plans.some(
-              (p) =>
-                p.kind === "meeting" &&
-                p.dateKey === date &&
-                [actor, r.characterId].every((id) => p.actors.some((a) => a.id === id)),
-            ) &&
-            !ledger?.decisions?.some(
-              (e) =>
-                e.result === "Declined the invitation" &&
-                e.people.includes(actor) &&
-                e.people.includes(r.characterId) &&
-                activityDate(state, new Date(e.at)) === date,
-            )),
-      )
-      .map((r) => r.characterId);
     const plans = reply
       ? reply.offers.filter((p) => socialPlanValid(state, p, now))
-      : socialPlanCandidates(state, now, canInvite ? contacts : [actor], actor);
+      : personalPlans(
+          state,
+          actor,
+          new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+          pendingResidents(state),
+        );
     const choices = plans.map((plan, i) => {
       const venue = state.venues.find((r) => r.id === plan.venueId)!;
       const zone = venue.zones?.find((z) => z.id === plan.zoneId);
@@ -172,10 +154,29 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         option: "P" + (i + 1),
         id: plan.id,
         place: [venue.name, zone?.name].filter(Boolean).join(" / "),
-        ...(contact ? { contact: state.villagers.find((p) => p.characterId === contact.id)!.cardSnapshot.name } : {}),
+        ...(contact
+          ? {
+              person: contact.id,
+              contact: state.villagers.find((p) => p.characterId === contact.id)!.cardSnapshot.name,
+            }
+          : {}),
       };
     });
-    return { plans, personal: { choices, ...(reply ? { reply } : {}) } };
+    const owner = continuityActor(state, actor)!;
+    const people = [...new Set(choices.map((c) => c.person))].flatMap((id) => {
+      if (!id) return [];
+      const person = continuityActor(state, id)!;
+      const feelings = relationshipAttitudes(state.continuity, [owner, person]).find((x) => x.for === actor);
+      return [
+        {
+          id,
+          name: choices.find((c) => c.person === id)!.contact!,
+          warmth: feelings?.score,
+          interest: feelings?.romanticInterest,
+        },
+      ];
+    });
+    return { plans, personal: { choices, contacts: people, purposeful: true, ...(reply ? { reply } : {}) } };
   }
   function contextFor(
     state: VillageState,
@@ -429,15 +430,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       );
     const catchupStatus = state.returnCatchup?.batch?.status;
     const used = state.eventAttempts?.attempts.filter((row) => row.date === dateKey).length || 0;
+    const protectedTurn = state.villageLife && !due && !dueOnly && optionalPlanningReviews(state, now, pending) <= 0;
     const independent =
       state.villageLife &&
       !due &&
       !dueOnly &&
-      (used % 2 === 0 ||
+      (protectedTurn ||
+        used % 2 === 0 ||
         state.residentPlans.invitations?.some((note) => note.offers.some((p) => socialPlanValid(state, p, now))))
         ? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending)
         : null;
-    if (state.villageLife && !due && !independent && freePlanningReviews(state, now).free <= 0) return;
+    if (protectedTurn && !independent) return;
     const pendingPerception =
       !independent && !due && !dueOnly && (!catchupStatus || ["completed", "cancelled"].includes(catchupStatus))
         ? perceptionPrompt(
@@ -1189,6 +1192,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ...history,
           {
             ...(job?.simulationId ? { simulationId: job.simulationId } : {}),
+            ...(input.context.personal && !input.context.personal.reply
+              ? { invitationOffered: input.context.plans.some((p) => p.kind === "meeting") }
+              : {}),
             at: opportunity.endsAt,
             kind: input.context.personal?.reply
               ? "Invitation reply"
