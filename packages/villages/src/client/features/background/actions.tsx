@@ -14,7 +14,7 @@ export function useResidentsRetryWork(ports: {
       const simulationAction = job.simulation ? (skip ? "skip" : job.savedWork ? "recover" : "retry") : undefined;
       const key = job.id + "/" + (simulationAction ?? "");
       let action = backgroundRetryActions.current.get(key);
-      if (!action || action.instanceId !== job.instanceId || action.attempt !== job.attempt) {
+      if (!action || action.instanceId !== job.instanceId) {
         action = { id: createVillagesClientId(), instanceId: job.instanceId, attempt: job.attempt };
         backgroundRetryActions.current.set(key, action);
       }
