@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { starterAgendaReply } from "./helpers/agenda.fixture.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
 import {
   parseCompactFounding,
   parseCompactFoundingCompletion,
@@ -72,6 +73,49 @@ const context = (native: ReturnType<typeof schedule> | null) => ({
     () => parseCompactFounding({ ...answer, palette: palette.map((row) => ({ ...row, parts: [0] })) }, context(null)),
     /cover every daypart/,
   );
+}
+// A saved routine can name the resident's assigned room, including daytime activities there.
+{
+  const home = venueFixture({
+    id: "shop",
+    name: "Shop",
+    residentIds: [card.id, "other"],
+    zones: [
+      { id: "bed", name: "Loft", kind: "restricted", description: "", purpose: "Rest", image: null, seen: true },
+      { id: "hall", name: "Hall", kind: "public", description: "", image: null, seen: true },
+    ],
+    destinations: { [card.id]: { sleep: "bed" }, other: { sleep: "hall" } },
+  });
+  const room = home.zones!.find((zone) => zone.id === "bed")!;
+  const input = { ...context(null), characterId: card.id, venues: [home] };
+  const answer = {
+    ...payload(),
+    palette: palette.map((row, i) => (i === 1 || i === 5 ? { ...row, venue: 1, zoneId: room.id } : row)),
+    rhythm: [{ startMinute: 0, endMinute: 360, activity: 5 }],
+  };
+  const agenda = parseCompactFounding(answer, input).agenda;
+  assert.equal(agenda.routineProfile!.activities[1]!.zoneId, "bed");
+  assert.equal(agenda.week!.Monday![0]!.zoneId, "bed");
+  assert.throws(() => parseCompactFounding(answer, { ...input, characterId: "other" }), /unavailable Zone/);
+  room.ownerId = "other";
+  assert.throws(() => parseCompactFounding(answer, input), /unavailable Zone/);
+  delete room.ownerId;
+  home.access!.bans.push({
+    id: "ban",
+    active: true,
+    visitorId: card.id,
+    zoneId: room.id,
+    issuerId: "other",
+    issuedAt: "2026-01-01T00:00:00Z",
+    sourceLineIds: [],
+  });
+  assert.throws(() => parseCompactFounding(answer, input), /unavailable Zone/);
+  home.access!.bans.length = 0;
+  room.closed = true;
+  assert.throws(() => parseCompactFounding(answer, input), /unavailable Zone/);
+  room.closed = false;
+  home.residentIds = [];
+  assert.throws(() => parseCompactFounding(answer, input), /unavailable Zone/);
 }
 // Ordinary activity bounds do not limit fixed overnight rest windows.
 for (const endMinute of [360, 480]) {
@@ -200,7 +244,12 @@ async function main() {
     fixedActivities([earlySleep, { kind: "other", startMinute: 800, endMinute: 830, label: "Recharging in sunlight" }]),
     ["Sleeping", "Recharging in sunlight"],
   );
-  assert.throws(() => fixedActivities([{ kind: "other", startMinute: 800, endMinute: 830 }]), /short standalone label/);
+  assert.deepEqual(fixedActivities([{ kind: "other", startMinute: 800, endMinute: 830 }]), ["Resting"]);
+  assert.throws(
+    () => fixedActivities([{ kind: "other", startMinute: 800, endMinute: 830, label: 22 }]),
+    /short standalone label/,
+  );
+  assert.throws(() => fixedActivities([{ kind: "other", startMinute: -1, endMinute: 830 }]), /invalid/);
   assert.throws(() => fixedActivities([[120, 480]]), /valid kind/);
   assert.throws(
     () =>
