@@ -177,14 +177,21 @@ const release = configureVillagesRuntime({
         )
           row.data.input.now = "";
         if (
-          ["obsolete-wish", "obsolete-wish-dispatched"].includes(mode) &&
           input.kind === "background-work" &&
-          row.data.kind === "wish" &&
+          ((row.data.kind === "wish" && ["obsolete-wish", "obsolete-wish-dispatched"].includes(mode)) ||
+            (row.data.kind === "agenda" && mode.startsWith("obsolete-agenda-"))) &&
           row.data.subjectId === "aqua"
         ) {
           row.data.status = "obsolete";
           row.data.input = null;
-          row.data.requests = Number(mode === "obsolete-wish-dispatched");
+          row.data.requests = Number(mode.endsWith("-dispatched"));
+          if (mode === "obsolete-agenda-history") {
+            row.data.attemptHistory = [{ attempt: 1, requests: 1, tokens: null, steps: [] }];
+            row.data.attempt = 2;
+          }
+          if (mode === "obsolete-agenda-uncertain")
+            row.data.failure = { cause: "unknown_request", stage: "dispatch", message: "Unconfirmed request." };
+          if (mode === "obsolete-agenda-partial") row.data.partialResult = true;
           mode = "valid";
         }
         rows.set(row.id, row);
@@ -631,6 +638,36 @@ async function main() {
       assert.equal(after.status, dispatched ? "obsolete" : "completed");
       assert.equal(after.instanceId === prior.instanceId, dispatched);
       assert.equal(calls.filter((call) => call === "wish").length, dispatched ? 2 : 3);
+    }
+
+    for (const evidence of ["empty", "dispatched", "history", "uncertain", "partial"]) {
+      install();
+      mode = "obsolete-agenda-" + evidence;
+      const retryable = evidence === "empty";
+      await prepareFoundedVillage();
+      const id = foundingSlot("routine", "aqua");
+      const prior = rows.get(id).data;
+      assert.equal(prior.status, "obsolete");
+      assert.equal(calls.filter((call) => call === "routine").length, 2);
+      const task = (await readVillageState()).foundingPreparation!.tasks!.aqua.routine!;
+      assert.equal(task.status, "failed");
+      calls.length = 0;
+      const retry = {
+        characterId: "aqua",
+        task: "routine" as const,
+        expectedAttempt: task.attempt,
+        actionId: "retry-obsolete-agenda",
+      };
+      await retryFoundedVillagePreparation(retry);
+      await prepareFoundedVillage();
+      await retryFoundedVillagePreparation(retry);
+      await settleBackgroundWork();
+      const after = rows.get(id).data;
+      assert.equal(after.status, retryable ? "completed" : "obsolete", evidence);
+      assert.equal(after.instanceId === prior.instanceId, !retryable, evidence);
+      assert.deepEqual(calls, retryable ? ["routine"] : [], evidence);
+      const resident = (await readVillageState()).villagers.find((person) => person.characterId === "aqua")!;
+      assert.equal(!!resident.agenda?.starterWeekThrough, retryable, evidence);
     }
 
     install();
