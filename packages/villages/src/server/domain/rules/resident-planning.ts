@@ -245,9 +245,12 @@ export type ResidentPlanningContext = {
 };
 const id = z.string().min(1).max(160),
   effectId = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
+const fictionLabel = z.enum(["encounter", "reflection", "mail"]);
 const proposal = z
   .object({
     type: z.literal("json_object").optional(),
+    // A redundant envelope label must match real content. It never supplies evidence for a Memory.
+    source: z.union([fictionLabel, z.tuple([fictionLabel]).transform(([label]) => label)]).optional(),
     discovery: z
       .object({ visible: z.string().trim().min(1).max(600), read: z.literal(true).optional() })
       .strict()
@@ -299,7 +302,8 @@ const proposal = z
       .default([]),
   })
   .strict()
-  .transform(({ type: _format, ...value }) => value);
+  .refine((row) => !row.source || !!row[row.source], "The label must match the resident event.")
+  .transform(({ type: _format, source: _label, ...value }) => value);
 export type ResidentPlanningProposal = z.infer<typeof proposal>;
 export const unchangedPerception = z.object({ owner: id, unchanged: z.literal(true) }).strict();
 const newPerception = z
@@ -453,7 +457,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       : []),
     "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
     "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
-    "Choose at most one source: encounter, reflection or mail. encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
+    "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
     `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use "source":["reflection"] for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
     "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
     PERSONAL_LETTER_INSTRUCTION,

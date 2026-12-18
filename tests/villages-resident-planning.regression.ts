@@ -531,7 +531,15 @@ await runCase("resident-planning/catchup", async () => {
   };
   assert.throws(() => readResidentPlanningProposal({ ...reply, type: "encounter" }, input.context));
   assert.throws(() => readResidentPlanningProposal({ ...reply, unexpected: true }, input.context));
-  const wrappedReply = { ...reply, type: "json_object" };
+  const wrappedReply = { ...reply, type: "json_object", source: ["encounter"] };
+  assert.deepEqual(
+    readResidentPlanningProposal({ ...reply, source: "encounter" }, input.context),
+    readResidentPlanningProposal(reply, input.context),
+  );
+  for (const source of ["reflection", ["mail"], ["encounter", "reflection"], ["invented"]]) {
+    assert.throws(() => readResidentPlanningProposal({ ...reply, source }, input.context));
+  }
+  assert.throws(() => readResidentPlanningProposal({ source: ["encounter"] }, input.context));
   f.payload(wrappedReply);
   const result = await f.service.handler.generate(input, { previousFailure: emptyAtLimit });
   assert.deepEqual(f.outputLimits, [4096, 6000], "the explicit retry honors the model’s smaller output ceiling");
