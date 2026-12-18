@@ -121,21 +121,6 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-fields[data-columns=true]>.repair-field:has(.repair-weekdays){grid-column:1/-1}
 .villages-repair .repair-fields[data-world][data-columns=true]>.repair-field:has(textarea){grid-column:1/-1}
 .villages-repair button.repair-close{padding:0;min-width:44px;border:0;font-size:24px}
-.villages-repair .repair-editor:has(.repair-field[data-score]) .repair-fields{gap:16px}
-.villages-repair .repair-field[data-score]{display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:center;gap:6px 14px}
-.villages-repair .repair-field[data-score]>:is(label,p){grid-column:1/-1}
-.villages-repair .repair-field[data-score]>:is([role=meter],.repair-score-slider){grid-column:1}
-.villages-repair .repair-score-slider{min-width:0;position:relative}
-.villages-repair .repair-score-slider::after{content:"";position:absolute;left:50%;top:22px;height:15px;width:1px;transform:translate(-50%,-50%);background:#f0dfbc;pointer-events:none}
-.villages-repair .repair-score-slider>input[type=range]{position:relative;z-index:1;display:block;appearance:none;min-width:0;min-height:44px;border:0;background:transparent;margin:0;padding:0;cursor:pointer;--score-track:linear-gradient(to right,#576467 0 min(50%,var(--repair-score-position)),#678b76 min(50%,var(--repair-score-position)) max(50%,var(--repair-score-position)),#576467 max(50%,var(--repair-score-position)) 100%)}
-.villages-repair .repair-score-slider>input[type=range]::-webkit-slider-runnable-track{height:5px;background:var(--score-track);border-radius:3px}
-.villages-repair .repair-score-slider>input[type=range]::-moz-range-track{height:5px;background:var(--score-track);border-radius:3px}
-.villages-repair .repair-score-slider>input[type=range]::-webkit-slider-thumb{appearance:none;width:15px;height:15px;margin-top:-5px;border:0;border-radius:50%;background:var(--repair-primary)}
-.villages-repair .repair-score-slider>input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:var(--repair-primary)}
-.villages-repair .repair-score-axis{display:grid;grid-template-columns:1fr 1fr 1fr;margin-top:-4px;color:var(--repair-muted);font-size:12px}
-.villages-repair .repair-score-axis span:nth-child(2){text-align:center}
-.villages-repair .repair-score-axis span:last-child{text-align:right}
-.villages-repair .repair-field[data-score]>input[type=number]{grid-area:3/2;align-self:start;text-align:center;padding-inline:6px}
 .villages-repair .repair-relationship-target{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .villages-repair .repair-relationship-target select{flex:1;min-width:100px;max-width:340px}
 .villages-repair .repair-relationship-target nav{flex-basis:100%}
@@ -276,7 +261,6 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-actions{gap:6px}
 .villages-repair .repair-actions button{padding:5px 10px}
 .villages-repair .repair-field{gap:6px}
-.villages-repair .repair-field[data-score]{grid-template-columns:minmax(0,1fr) 58px;column-gap:10px}
 .villages-repair .repair-comparison{grid-template-columns:1fr 1fr;gap:8px}
 .villages-repair .repair-comparison>h3{grid-column:1/-1}
 .villages-repair .repair-review>p{margin:0;font-size:13px}
@@ -308,7 +292,6 @@ export const REPAIR_STYLES = `
 @media(max-height:650px){
 .villages-repair .repair-notebook-nav{gap:3px}
 .villages-repair .repair-notebook-nav button{min-height:44px;padding-block:7px;font-size:14px}
-.villages-repair .repair-score-axis{display:none}
 .villages-repair .repair-content{padding-top:10px;padding-bottom:10px}
 .villages-repair .repair-target{margin-bottom:8px}
 .villages-repair .repair-sections{margin-bottom:10px}
@@ -330,9 +313,6 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-chrome>button{padding-inline:5px}
 .villages-repair .repair-footer{min-height:58px;padding-block:6px}
 .villages-repair .repair-card{padding:8px;gap:8px}
-.villages-repair .repair-card:has(.repair-field[data-score]){gap:6px;padding-block:6px}
-.villages-repair .repair-editor:has(.repair-field[data-score]) .repair-fields{gap:6px}
-.villages-repair .repair-field[data-score]{row-gap:3px}
 .villages-repair .repair-editor{gap:8px}
 }
 `;

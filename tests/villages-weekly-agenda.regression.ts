@@ -735,21 +735,22 @@ await runCase("weekly-agenda/visibility", () => {
   const player = continuityActor(world, "player")!;
   world.continuity = {
     ...world.continuity,
-    records: [...world.continuity.records, { id: "warmth", owner: actor, revision: 1, heads: {}, protection: {} }],
+    records: [...world.continuity.records, { id: "view", owner: actor, revision: 1, heads: {}, protection: {} }],
     versions: [
       ...world.continuity.versions,
       {
         ...world.continuity.versions[0],
-        id: "warmth-version",
-        rootId: "warmth",
+        id: "view-version",
+        rootId: "view",
         createdRevision: world.continuity.revision + 1,
         about: [player],
-        relationshipScore: 60,
+        relationship: true,
+        text: "I trust the player.",
       },
     ],
   };
-  assert.equal(view().visibility, "known", "Warmth alone never shares a schedule");
-  world.continuity.versions.at(-1)!.relationshipScore = 59;
+  assert.equal(view().visibility, "known", "A private view never shares a schedule");
+  world.continuity.versions.at(-1)!.text = "I still have doubts.";
   assert.equal(view().visibility, "known");
   assert.ok(
     !view()
@@ -1295,9 +1296,9 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert.deepEqual([present?.zoneId, present?.doing], ["common", "Look through maps"]);
       // Fork the confirmed save. A second exchange must not award attendance twice.
       for (const [note, expected] of [
-        ["", 3],
-        [', "romance":"grows"', 3],
-        [', "warmth":"cooler"', -3],
+        ["", undefined],
+        [', "perspective":"I want to ask them out."', "I want to ask them out."],
+        [', "perspective":"I feel uneasy."', "I feel uneasy."],
       ] as const) {
         mock.timers.setTime(Date.parse(tomorrow + "T12:15:00Z"));
         const branch = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
@@ -1325,7 +1326,8 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             const saved = fixtureVillageState(branch.records.get("villages-village").data, branch.records);
             assert.equal(saved.episodes.records.filter((e) => e.attended).length, 1);
             const profile = (await branch.app.inject("/api/villages/relationships")).json().profiles[0];
-            assert.equal(profile.scores[0].score, expected);
+            assert.equal(saved.continuity.versions.findLast((v) => v.relationship)?.text, expected);
+            assert(!("scores" in profile));
           }
         } finally {
           await branch.stop();

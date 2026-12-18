@@ -1539,7 +1539,6 @@ export function createRepairService(ports: RepairPorts) {
           value.budgetDate,
           value.dailyReviewLimit,
           value.opportunityLimit,
-          value.relationshipRefresh,
           value.opportunities,
           value.records?.map(({ opportunityId, status, outcome }) => [
             opportunityId,

@@ -239,7 +239,7 @@ export function createSceneWriting({
       const resident = findCardCharacter(village, person.characterId);
       return resident ? [readEffectiveVillagerCard(resident)] : [];
     });
-    const scoredRelationships = cards.length > 0;
+    const hasResidents = cards.length > 0;
     const npcSpeakerNames: Record<string, string> = {};
     const visitorStatus: string[] = [];
     const profiles = cast.map((person) => {
@@ -746,14 +746,13 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End with one private line for lasting changes in how people feel about one another. Routine talk rarely changes a relationship. [memories]: [] if none, otherwise [memories]: [{"owner":"listener ID","about":"speaker ID","warmth":"warmer"}]. Base it on their words or [action ID]: deed.'
-                : "For lasting changes only, consider fondness and attraction separately. " +
-                  (singleSpeech
-                    ? 'Optional private final line [memories]: [{"owner":"listener ID","warmth":"warmer"}] for player speech.'
-                    : 'Optional private final line [memories]: [{"owner":"listener ID","about":"player","warmth":"warmer"}].'),
+                ? 'End with a private line [memories]: [] unless a lasting view changed. For a change use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}] based on their words or [action ID]: deed.'
+                : singleSpeech
+                  ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
+                  : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
-              "Use warmth warmer/cooler or romance grows/fades/unwelcome/eases. Once per direction.",
+              "Once per direction. Write in first person in one or two short sentences. Keep what still matters from before, including conflicting feelings or boundaries. Never assume another mind.",
             ].join(" ")
           : "";
         const blocks = buildVenueSceneBlocks({
@@ -1226,7 +1225,7 @@ export function createSceneWriting({
       const personalNote =
         !conversationalAction && cast.length && !context.protections.length ? SCENE_PERSONAL_NOTE : "";
       const relationshipNote =
-        !conversationalAction && scoredRelationships && !context.protections.length && !scene.visitorIntroduction
+        !conversationalAction && hasResidents && !context.protections.length && !scene.visitorIntroduction
           ? SCENE_RELATIONSHIP_KEEP
           : "";
       const roomChange = roomAction?.operation === "change";
@@ -1290,7 +1289,7 @@ export function createSceneWriting({
               (tagged ? " A changed private perspective belongs in memories with its evidence." : "")
             : "",
           Object.keys(npcSpeakerNames).length || context.npcCandidates.length
-            ? "Supporting NPCs have no Agenda, bookings or scores. Keep future plans and favors conversational. Associations grant neither presence nor authority."
+            ? "Supporting NPCs have no Agenda or bookings. Keep future plans and favors conversational. Associations grant neither presence nor authority."
             : "",
           ordinarySend ? "" : personalNote,
           ordinarySend ? "" : relationshipNote,
@@ -1327,7 +1326,7 @@ export function createSceneWriting({
               (!roomChange && context.parts.some((part) => part.block.evidenceId?.startsWith("room-context:"))
                 ? " Use replace with the fitted Room ID to change an entry or remove:true to remove it."
                 : "") +
-              " Only the owner knows a private score." +
+              " Only the owner knows a private Perspective." +
               " An existing private Memory becomes known to another person only through fresh evidence available to them. Put the choice and terms on the same part as the words or action that settles it. Each settled agreement or disclosure needs its matching decision. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
             : "",
           appointmentDiscussion ? "Discuss only the selected appointment. Leave it unchanged if undecided." : "",
@@ -1365,8 +1364,8 @@ export function createSceneWriting({
               : { geography: village.setting, worldRules: village.worldRules, world: village.worldName },
           }),
           ...profiles,
-          scoredRelationships && cards.length < cast.length
-            ? `Relationship score owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A score can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
+          hasResidents && cards.length < cast.length
+            ? `Perspective owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A Perspective can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
             : "",
         ]),
         authoredInstructions,
@@ -1754,7 +1753,7 @@ export function createSceneWriting({
               ? [
                   'Only for changed feelings toward the player, append one private line [memories]: {"owner":' +
                     JSON.stringify(whisper.actorId) +
-                    ',"warmth":"warmer"}. Use warmer/cooler or romance grows/fades/unwelcome/eases.',
+                    ',"perspective":"my complete current view in one or two short sentences"}. Preserve what still matters from before.',
                 ]
               : []),
           ]),

@@ -56,9 +56,6 @@ export type VillageAgendaBlock = {
 /** One library card the village has adopted. */
 export type VillageCardCharacter = {
   incarnation: string;
-  relationshipScene?: { id: string; endedAt: string; answerSceneId?: string };
-  perceptionDue?: { id: string; at: string };
-  perceptionAssessed?: string;
   letterFontId: string;
   identityDescription?: import("../../../shared/contracts/resident-description.js").ResidentIdentityDescription & {
     initialGenerationComplete: boolean;
@@ -409,7 +406,7 @@ export type { VillageBackgroundPace } from "../../../shared/contracts/village.js
 
 export type ResidentPlanningOpportunity = {
   id: string;
-  kind: "encounter" | "routine" | "world" | "relationship" | "activity";
+  kind: "encounter" | "routine" | "world" | "activity";
   startsAt: string;
   endsAt: string;
   actorIds: string[];
@@ -431,7 +428,6 @@ export type ReturnCatchupBatch = {
   from?: string;
   until?: string;
   reason?: string;
-  relationshipRefresh?: true;
   opportunities?: ResidentPlanningOpportunity[];
   records?: {
     opportunityId: string;

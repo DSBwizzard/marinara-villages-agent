@@ -13,15 +13,7 @@ import { createResidentPlanning } from "../packages/villages/src/server/features
 import { worldRepairRecords } from "../packages/villages/src/server/domain/rules/repair-records.js";
 import { weeklyPlanner } from "../packages/villages/src/server/domain/rules/weekly-planner.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
-import {
-  appendReturnRelationshipRefresh,
-  discoverReturnBatch,
-} from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
-import {
-  continuityRelationships,
-  perceptionPrompt,
-} from "../packages/villages/src/server/domain/rules/continuity-library.js";
-import { reserveEventAttempt } from "../packages/villages/src/server/domain/rules/event-attempts.js";
+import { discoverReturnBatch } from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
 import {
   buildResidentPlanningMessages,
   freePlanningReviews,
@@ -589,42 +581,11 @@ await runCase("resident-planning/catchup", async () => {
 });
 await runCase("resident-planning/live-perception", async () => {
   const f = fixture();
-  for (const resident of f.state.villagers) resident.relationshipScene = { id: "closed-together", endedAt: f.at };
   await f.service.reconcile(f.now);
   const job = f.queued.at(-1)!;
   const input = job.input;
-  assert.equal(job.subjectId, "relationship");
-  assert.equal(job.automaticDate, f.at.slice(0, 10));
-  assert.deepEqual(
-    input.context.perception.map(({ id }: { id: string }) => id),
-    ["mara", "leo"],
-  );
-  const line = "I feel at ease when you are here.";
-  f.payload({
-    keep: [
-      { owner: "mara", answer: [line] },
-      { owner: "leo", answer: ["I am curious about you."] },
-    ],
-  });
-  const result = await f.service.handler.generate(input);
-  assert.equal(f.calls.length, 1);
-  const changedSetting = structuredClone(f.state);
-  changedSetting.setting = "A changed Village setting";
-  assert.equal(f.service.handler.valid(changedSetting, input), false);
-  f.service.handler.apply(changedSetting, input, result, { retrying: false });
-  assert(!changedSetting.processedActionIds.includes(input.context.narration.opportunity.id));
-  assert.equal(perceptionPrompt(changedSetting, ["mara", "leo"]).length, 2);
-  f.service.handler.apply(f.state, input, result, { retrying: false });
-  assert.equal(continuityRelationships(f.state, f.at)[0].scores[0].answer, line);
-  assert.equal(perceptionPrompt(f.state, ["mara", "leo"]).length, 0);
-  f.state.villagers[0].perceptionDue = { id: "b".repeat(64), at: f.at };
-  await f.service.reconcile(f.now);
-  const refresh = f.queued.at(-1)!.input;
-  f.payload({ keep: [{ owner: "mara", unchanged: true }] });
-  const unchanged = await f.service.handler.generate(refresh);
-  f.service.handler.apply(f.state, refresh, unchanged, { retrying: false });
-  assert.equal(perceptionPrompt(f.state, ["mara"]).length, 0);
-  assert.equal(continuityRelationships(coerceVillageState(f.state), f.at)[0].scores[0].answer, line);
+  assert.notEqual(job.subjectId, "relationship");
+  assert(!("perception" in input.context));
 });
 await runCase("resident-planning/catchup-relationship", async () => {
   const returned = new Date(),
@@ -635,72 +596,11 @@ await runCase("resident-planning/catchup-relationship", async () => {
   const departure = captureReturnContext(state, f.now);
   state.returnCatchup = { capture: departure };
   discoverReturnBatch(state, returned, "before-first-scene");
-  assert.equal(state.returnCatchup.batch?.relationshipRefresh, undefined);
-  state.villagers[0].relationshipScene = { id: "completed-scene", endedAt: f.at };
-  const capture = captureReturnContext(state, f.now);
-  state.returnCatchup = { capture };
-  discoverReturnBatch(state, returned, "after-first-scene");
   const batch = state.returnCatchup.batch!;
-  assert.equal(batch.relationshipRefresh, true);
   assert.equal(batch.opportunityLimit, 2);
-  assert(batch.opportunities!.length <= 1, "the final write reserves part of Quiet's existing allowance");
-  batch.status = "running";
-  for (const record of batch.records!) {
-    reserveEventAttempt(state, record.opportunityId, batch.budgetDate, returned.getTime(), batch.id);
-    record.status = "settled";
-  }
-  const afterHistory = "Mara appreciated being asked about her craft.";
-  for (const [id, text, witnesses] of [
-    ["settled-history", afterHistory, ["mara"]],
-    ["private-player-input", "PLAYER ONLY SENTINEL", ["player"]],
-  ] as const)
-    retainNativeFact(
-      state,
-      { id, kind: "initialization", targetId: id, revision: 1, text, witnesses: [...witnesses] },
-      returned.toISOString(),
-      { about: ["player"] },
-    );
-  assert(appendReturnRelationshipRefresh(state, batch));
-  assert(!appendReturnRelationshipRefresh(state, batch));
-  const final = batch.opportunities!.at(-1)!;
-  assert.equal(final.kind, "relationship");
-  assert.deepEqual(final.actorIds, ["mara"]);
-  assert.equal(coerceVillageState(state).returnCatchup!.batch!.opportunities!.at(-1)!.kind, "relationship");
-  await f.service.queueReturnOpportunity(batch.id, final, capture);
-  const input = f.queued.at(-1).input;
-  assert.equal(input.context.narration.historical, undefined);
-  assert.equal(input.catchup.batchId, batch.id);
-  const line = "I liked how curious you were.";
-  f.payload({
-    keep: [
-      {
-        owner: "mara",
-        answer: [line],
-      },
-    ],
-  });
-  reserveEventAttempt(state, "paid-final", batch.budgetDate, returned.getTime(), batch.id);
-  const result = await f.service.handler.generate(input);
-  const prompt = JSON.stringify(f.calls[0]);
-  assert(prompt.includes(afterHistory), "capture uses post-history continuity");
-  assert(!prompt.includes("PLAYER ONLY SENTINEL"));
-  assert(!prompt.includes('"gmPrivateInput"'));
-  const stale = structuredClone(state);
-  stale.villagers[0].cardSnapshot.name = "Changed identity";
-  f.service.handler.apply(stale, input, result, { retrying: false });
-  assert.deepEqual(stale.returnCatchup!.batch!.records!.at(-1)!.outcome, { relationshipBlurbs: 0 });
-  f.service.handler.apply(state, input, result, { retrying: false });
-  f.service.handler.apply(state, input, result, { retrying: false });
-  assert.equal(f.calls.length, 1);
-  assert.deepEqual(state.returnCatchup!.batch!.records!.at(-1)!.outcome, { relationshipBlurbs: 1 });
-  assert.equal(state.episodes.records.at(-1)?.segments.length, 0);
-  assert.equal(state.episodes.records.at(-1)?.opportunity?.kind, "relationship");
-  const profiles = continuityRelationships(coerceVillageState(state), returned.toISOString());
-  assert.equal(profiles[0].scores[0].answer, line);
-  assert.equal(profiles[0].scores[0].score, 0);
-  assert.equal(profiles[1].scores[0].answer, undefined);
+  assert(!batch.opportunities?.some((row) => String(row.kind) === "relationship"));
+  assert(!("relationshipRefresh" in batch));
 });
-
 await runCase("resident-planning/protected-context", async () => {
   const f = fixture(),
     secret = "FORGOTTEN CIRCUMSTANCE SENTINEL",
@@ -1535,9 +1435,12 @@ async function verifyInitiative(simulation: boolean) {
       assert.equal(goal?.closed?.reason, ref === "answer" ? "fulfilled" : undefined);
       assert.equal(weeklyPlanner(after, plan.dateKey).events.filter((e) => e.kind === "meeting").length, 1);
     }
-    const privateReaction = "I felt drawn to his quiet honesty.";
     const wishText = "I want to fly a kite of my own design.";
-    for (const romance of ["grows", "unwelcome", "fades", undefined]) {
+    for (const privateReaction of [
+      "I felt drawn to his quiet honesty.",
+      "His politeness puts me on guard.",
+      "I like his company and still miss my solitude.",
+    ]) {
       f.payload({
         lines: oldMeeting.lines,
         keep: [
@@ -1546,7 +1449,6 @@ async function verifyInitiative(simulation: boolean) {
             about: ["leo"],
             source: ["answer"],
             text: privateReaction,
-            ...(romance ? { relationship: { romance } } : {}),
           },
           { for: ["mara"], owner: "mara", class: "desire", text: wishText, source: ["self"] },
         ],
@@ -1555,16 +1457,7 @@ async function verifyInitiative(simulation: boolean) {
       f.service.handler.apply(copy, due, await f.service.handler.generate(due), opts);
       const after = coerceVillageState(structuredClone(copy));
       const event = weeklyPlanner(after, plan.dateKey).events.find((e) => e.kind === "meeting")!;
-      assert.equal(event.changes.length, romance === "grows" || romance === "unwelcome" ? 1 : 0);
-      if (event.changes.length) {
-        assert.deepEqual(event.changes[0], {
-          kind: "Romantic interest",
-          from: "mara",
-          to: "leo",
-          before: 0,
-          after: romance === "grows" ? 1 : -1,
-        });
-      }
+      assert.deepEqual(event.changes, [{ from: "mara", to: "leo", after: privateReaction }]);
       const reaction = event.memories.find((m) => m.text === privateReaction)!;
       assert(reaction?.rootId);
       assert.equal(reaction.evidence, "Quiet, thank you.");
@@ -1594,7 +1487,6 @@ async function verifyInitiative(simulation: boolean) {
           about: ["leo"],
           text: "She appreciated his honesty.",
           source: simulation ? "answer" : ["answer"],
-          relationship: { with: "leo", warmth: { grows: 4 } },
         },
         {
           id: "second",
@@ -1605,7 +1497,6 @@ async function verifyInitiative(simulation: boolean) {
           about: simulation ? "mara" : ["mara"],
           text: "Her interest made him want to talk again.",
           source: ["hello", "answer"],
-          relationship: { impact: "small-positive" },
         },
         {
           id: "third",
@@ -1640,14 +1531,24 @@ async function verifyInitiative(simulation: boolean) {
       );
     }
     const mismatched = structuredClone(reply) as any;
-    mismatched.proposal.keep[0].relationship.with = "mara";
-    assert.throws(() =>
-      f.service.handler.apply(structuredClone(f.state), due, mismatched, {
-        retrying: false,
-        simulation,
-        simulationId: step,
-      }),
-    );
+    mismatched.proposal.keep[0].about = ["mara"];
+    if (simulation)
+      assert.throws(() =>
+        f.service.handler.apply(structuredClone(f.state), due, mismatched, {
+          retrying: false,
+          simulation,
+          simulationId: step,
+        }),
+      );
+    else {
+      const unmatched = structuredClone(f.state);
+      f.service.handler.apply(unmatched, due, mismatched, { retrying: false, simulation, simulationId: step });
+      assert(
+        !weeklyPlanner(unmatched, plan.dateKey)
+          .events.flatMap((e) => e.changes)
+          .some((c) => c.from === "mara"),
+      );
+    }
     const unsupported = structuredClone(reply) as any;
     unsupported.proposal.keep[0].source = ["hello"];
     const copy = structuredClone(f.state);
@@ -1657,18 +1558,18 @@ async function verifyInitiative(simulation: boolean) {
         .events.flatMap((e) => e.changes)
         .some((c) => c.from === "mara"),
       false,
-      "A witness's own speech cannot earn Warmth toward another resident",
+      "The witness must hear the subject.",
     );
     f.service.handler.apply(f.state, due, reply, { retrying: false, simulation, simulationId: step });
     const settled = weeklyPlanner(f.state, plan.dateKey);
     assert.deepEqual(
       settled.events
         .flatMap((e) => e.changes)
-        .map((c) => [c.from, c.to, c.after - c.before])
+        .map((c) => [c.from, c.to, c.after])
         .sort(),
       [
-        ["leo", "mara", 3],
-        ["mara", "leo", 3],
+        ["leo", "mara", "Her interest made him want to talk again."],
+        ["mara", "leo", "She appreciated his honesty."],
       ],
     );
     assert(!JSON.stringify(settled).includes("Unsupported summary."));

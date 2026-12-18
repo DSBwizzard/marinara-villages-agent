@@ -2,7 +2,7 @@
 
 The Scene GM writes and interprets one exchange in one response using the saved Narration connection and model. Code validates exact sources, witnesses, access, revisions and receipts before effects commit. See [GM ownership](system-ownership.md) and the [generation lifecycle](generation-pipeline.md).
 
-Each resident has a directional Warmth score and a Romantic Interest score alongside their own memories, feelings and boundaries. See [relationship bands](relationship-first-pass.md). The player authors their own feelings and consent. Captured holder revisions and current protection checks prevent stale effects from restoring superseded terms.
+A resident can revise a [private Perspective](relationship-first-pass.md) during the same reply that depicts a witnessed exchange. Villages checks the owner, subject, evidence and revision. Each resident decides how their own view shapes their behavior. The player authors their own feelings and consent.
 
 Starting social history is finite System preparation from exact authored cards, player backstory and selected lore. Complete required identity must fit unchanged. Contradictions ask for targeted creator clarification; later admissions and card refreshes preserve played developments.
 

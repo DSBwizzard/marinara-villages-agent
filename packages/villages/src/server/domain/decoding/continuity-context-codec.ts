@@ -46,11 +46,9 @@ export const continuityCaptureSchema = z
               .object({
                 for: id,
                 about: id,
-                score: z.number().int().min(-100).max(100).optional(),
-                romanticInterest: z.number().int().min(-20).max(20).optional(),
+                perspective: z.string().min(1).max(640),
               })
-              .strict()
-              .refine((row) => row.score !== undefined || row.romanticInterest !== undefined),
+              .strict(),
           )
           .max(16)
           .optional(),

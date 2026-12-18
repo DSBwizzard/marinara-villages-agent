@@ -9,8 +9,7 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { ResidentNarration, ResidentNarrationCapture } from "../models/resident-narration.js";
 import type { ResidentPlanningOpportunity, VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
-import { dueRelationshipAnswers } from "./continuity-library.js";
+import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import { RecallCapacityError, fitOptionalRecall } from "./recall-capacity.js";
 import { captureContinuityContext } from "./continuity-context.js";
 import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
@@ -25,7 +24,6 @@ import {
   assertContinuityKnowledge,
   assertContinuityProvenance,
   continuityConstraints,
-  RELATIONSHIP_IMPACTS,
   continuityHolderKey,
   continuityProtectionFingerprint,
   continuityProtectionUnits,
@@ -34,7 +32,6 @@ import {
   continuitySourceUnit,
   continuityVersionUnit,
 } from "./continuity.js";
-import { ROMANCE_SHIFTS } from "../models/continuity-model.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
@@ -93,23 +90,18 @@ const encounter = z
   })
   .strict()
   .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
-const relationshipBlurb = z
-  .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
-  .strict();
 const privatePerspective = z.object({
   id: label.optional(),
   class: z.literal("perspective"),
   current: z.boolean().optional(),
   about: z.array(id).max(8).optional(),
-  relationship: z.unknown().optional(),
+  relationship: z.literal(true).optional(),
   protection: z
     .object({ roots: z.array(id), disposition: z.enum(["clear", "conflict", "uncertain"]) })
     .strict()
     .optional(),
   text: z.string(),
 });
-// A private reaction identifies one witness and one subject. Scores always
-// come from the normal continuity rules, even for a saved directional reply.
 const singleResident = z.union([z.tuple([id]), id.transform((value) => [value] as [string])]);
 const witnessedReaction = privatePerspective
   .extend({
@@ -120,26 +112,9 @@ const witnessedReaction = privatePerspective
     source: z.union([z.array(label).min(1).max(7), label.transform((value) => [value])]),
     current: z.literal(true).optional(),
     independent: z.literal(true).optional(),
-    relationship: z
-      .union([
-        z
-          .object({
-            impact: z.enum(Object.keys(RELATIONSHIP_IMPACTS) as (keyof typeof RELATIONSHIP_IMPACTS)[]).optional(),
-            romance: z.enum(ROMANCE_SHIFTS).optional(),
-          })
-          .strict()
-          .refine((r) => r.impact || r.romance),
-        z.object({ with: id, warmth: z.object({ grows: z.number().int().positive() }).strict() }).strict(),
-      ])
-      .optional(),
   })
   .strict()
-  .refine(
-    (r) =>
-      (!r.owner || r.owner === r.for[0]) &&
-      r.for[0] !== r.about[0] &&
-      (!r.relationship || !("with" in r.relationship) || r.relationship.with === r.about[0]),
-  );
+  .refine((r) => (!r.owner || r.owner === r.for[0]) && r.for[0] !== r.about[0]);
 
 // A model-supplied evidence label proves nothing. Reconstruct a shared
 // observation solely from cited dialogue that every named participant heard.
@@ -202,7 +177,6 @@ function nativeFingerprint(
   capturedShape?: CapturedAgendaShape,
 ) {
   if (
-    opportunity.kind === "relationship" ||
     opportunity.kind === "activity" ||
     (opportunity.kind === "routine" && !!opportunity.venueId && opportunity.actorIds.length === 1)
   )
@@ -322,7 +296,7 @@ export function captureResidentNarration(
         historical || opportunity.id.startsWith("initiative-")
           ? opportunity.actorIds
           : ["player", ...opportunity.actorIds],
-        opportunity.kind === "relationship" ? "player" : opportunity.facts.join(" "),
+        opportunity.facts.join(" "),
         at,
         opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
         undefined,
@@ -383,10 +357,6 @@ export function captureResidentNarration(
     residence: narrationResidenceContext(state, opportunity.actorIds, at),
     ...(room ? { room } : {}),
   };
-  if (opportunity.kind === "relationship") {
-    const due = dueRelationshipAnswers(state, capture.calendar, opportunity.actorIds);
-    if (due.owners.length) capture.relationshipAnswerIds = due.owners.map(({ id }) => id);
-  }
   capture.protectionFingerprint = continuityProtectionFingerprint(
     state.continuity,
     contextHolders(capture),
@@ -575,12 +545,6 @@ function prepareResidentNarration(
         }
       : existing,
   );
-  const relationship = capture.opportunity.kind === "relationship";
-  if (relationship)
-    memoryRequire(
-      !value.encounter && !value.reflection && !value.commands.length && !value.requires.length,
-      "relationship catch-up accepts only private blurbs",
-    );
   memoryRequire(!(value.encounter && value.reflection), "choose an encounter or private reflection");
   const actorIds = capture.actors.map((actor) => actor.id),
     reflector = value.reflection?.actorId;
@@ -592,10 +556,7 @@ function prepareResidentNarration(
     );
   if (reflector) memoryRequire(actorIds.includes(reflector), "private reflection actor was not offered");
   memoryRequire(
-    relationship ||
-      value.encounter ||
-      value.reflection ||
-      (!value.keep.length && !value.requires.length && !value.commands.length),
+    value.encounter || value.reflection || (!value.keep.length && !value.requires.length && !value.commands.length),
     RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
@@ -681,18 +642,6 @@ function prepareResidentNarration(
     at: capture.context.at,
     actors,
     relationshipActors: relationshipActors(state),
-    relationshipCalendar: relationshipCalendar(state, capture.calendar, historical),
-    ...(capture.relationshipAnswerIds?.length
-      ? {
-          relationshipAnswers: dueRelationshipAnswers(
-            state,
-            capture.calendar,
-            capture.relationshipAnswerIds.filter((id) => actors.some((actor) => actor.id === id)),
-            undefined,
-            capture.context.continuityRevision,
-          ),
-        }
-      : {}),
     subjects: capture.context.subjects,
     continuityRevision: capture.context.continuityRevision,
     sources: [],
@@ -902,53 +851,19 @@ function prepareResidentNarration(
   const provisional = effects
     .filter((effect) => receipts[effect.id])
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
-  const privateMemoryFallbacks = new Map<string, () => ReturnType<typeof prepareContinuityKeep>>();
-  const omittedRelationships = new Set<string>();
-  function takePrivateMemoryFallback(id: string, error: unknown) {
-    const fallback = privateMemoryFallbacks.get(id);
-    if (!fallback) throw error;
-    privateMemoryFallbacks.delete(id);
-    const memory = fallback();
-    omittedRelationships.add(id);
-    return memory;
-  }
-  const dependencies = new Set([
-    ...value.requires,
-    ...[...value.keep, ...value.commands].flatMap((raw) => {
-      const header = z.object({ requires: z.array(label) }).safeParse(raw);
-      return header.success ? header.data.requires : [];
-    }),
-  ]);
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
-    if (relationship) {
-      const blurb = relationshipBlurb.safeParse(raw);
-      if (!blurb.success || !admission.relationshipAnswers?.owners.some(({ id }) => id === blurb.data.owner)) continue;
-      const { owner, answer, protection } = blurb.data;
-      row = {
-        for: [owner],
-        owner,
-        about: ["player"],
-        current: true,
-        class: "perspective",
-        source: ["self"],
-        independent: true,
-        relationship: { answer },
-        ...(protection ? { protection } : {}),
-      };
-    }
     let personal = false,
       privateReaction = false;
     if (value.encounter) {
       const parsed = witnessedReaction.safeParse(raw);
       if (parsed.success) {
-        const { owner: _owner, independent: _optional, relationship: signal, ...note } = parsed.data;
-        // Accept an explicit direction, never the model's requested point amount.
+        const { owner: _owner, independent: _optional, ...note } = parsed.data;
         const reaction = {
           ...note,
           current: true,
           class: "perspective",
-          ...(signal ? { relationship: "with" in signal ? { impact: "small-positive" } : signal } : {}),
+          relationship: true,
         };
         row = recoverPrivatePerspective(reaction, capture, lines, labels);
         personal = row !== reaction;
@@ -1097,24 +1012,8 @@ function prepareResidentNarration(
         },
       });
     };
-    if (
-      personal &&
-      !dependencies.has(header.id) &&
-      row !== raw &&
-      row &&
-      typeof row === "object" &&
-      "relationship" in row
-    ) {
-      const { relationship: _score, ...memory } = row;
-      privateMemoryFallbacks.set(header.id, () => prepare(memory));
-    }
     try {
-      let keep: ReturnType<typeof prepareContinuityKeep>;
-      try {
-        keep = prepare(row);
-      } catch (error) {
-        keep = takePrivateMemoryFallback(header.id, error);
-      }
+      const keep = prepare(row);
       effect.requires = [
         ...new Set([
           ...effect.requires,
@@ -1145,13 +1044,7 @@ function prepareResidentNarration(
       try {
         if (keep) {
           assertCurrentOfferDecision(state, keep.write, capture.context.at);
-          try {
-            continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
-          } catch (error) {
-            const memory = takePrivateMemoryFallback(id, error);
-            continuity = applyContinuityWrite(continuity, memory.write, memory.admission);
-            prepared.set(id, memory);
-          }
+          continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
         }
         const receipt = receipts[id];
         if (receipt?.reading)
@@ -1239,13 +1132,6 @@ function prepareResidentNarration(
       ];
     }
   }
-  for (const id of omittedRelationships) {
-    if (selection.acceptedIds.includes(id))
-      selection.rejected.push({
-        id,
-        reason: "The private Memory was retained without an unsupported relationship change.",
-      });
-  }
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
@@ -1262,7 +1148,7 @@ function prepareResidentNarration(
     segments: lines,
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((version) => version.id),
-    offered: relationship ? [] : capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),
+    offered: capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),
     commandReceipts: selection.acceptedIds.flatMap((id) => (receipts[id] ? [receipts[id]] : [])),
     dependencies: {
       ...acceptedVersionSources(versions),

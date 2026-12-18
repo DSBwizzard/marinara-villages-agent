@@ -216,13 +216,11 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
     const activity =
       opportunity?.kind === "world"
         ? "world"
-        : opportunity?.kind === "relationship"
-          ? "relationships"
-          : opportunity?.kind === "activity"
-            ? "followup"
-            : opportunity
-              ? "residents"
-              : undefined;
+        : opportunity?.kind === "activity"
+          ? "followup"
+          : opportunity
+            ? "residents"
+            : undefined;
     const retryReason =
       batch.status === "running"
         ? (automaticRetryReason(job) ??

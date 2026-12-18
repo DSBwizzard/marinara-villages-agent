@@ -9,7 +9,6 @@ import {
   MISSING_RELATIONSHIP_EVENT,
   INVALID_RELATIONSHIP_RECORD,
   INELIGIBLE_RELATIONSHIP_ACTOR,
-  UNWITNESSED_ROMANTIC_INTERACTION,
   ROOM_OUTCOME_UNVERIFIED,
   UNWITNESSED_CONTINUITY_SUPPORT,
 } from "../../domain/rules/continuity.js";
@@ -71,7 +70,6 @@ const ruleChecks = new Map([
   [MISSING_RELATIONSHIP_EVENT, { code: "missing_relationship_event", path: ["source"] }],
   [INVALID_RELATIONSHIP_RECORD, { code: "invalid_relationship_record", path: ["relationship"] }],
   [INELIGIBLE_RELATIONSHIP_ACTOR, { code: "ineligible_relationship_actor", path: ["relationship"] }],
-  [UNWITNESSED_ROMANTIC_INTERACTION, { code: "unwitnessed_relationship_interaction", path: ["source"] }],
   [UNKNOWN_SPOKEN_LINE, { code: "unknown_spoken_line", path: ["source"] }],
   [UNKNOWN_SCENE_LINE, { code: "unknown_scene_line", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],

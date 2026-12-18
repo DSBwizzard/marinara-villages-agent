@@ -10,9 +10,8 @@ import { calendarReplay } from "../../domain/rules/clock-state.js";
 import type { GenerationRetry, Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { continuityHolderKey, continuityVersionUnit } from "../../domain/rules/continuity.js";
+import { continuityHolderKey } from "../../domain/rules/continuity.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
-import { dueRelationshipAnswers, perceptionPrompt } from "../../domain/rules/continuity-library.js";
 import {
   activityDate,
   emptyEventAttempts,
@@ -41,7 +40,6 @@ import {
   readResidentPlanningInput,
   readResidentPlanningProposal,
   residentPlanningOpportunity,
-  unchangedPerception,
   type ResidentPlanningContext,
   type ResidentPlanningInput,
 } from "../../domain/rules/resident-planning.js";
@@ -58,9 +56,12 @@ import {
   matchingReturnEvidence,
 } from "../../domain/rules/return-catchup-capture.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
-import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { retainNativeFact } from "../../domain/rules/native-continuity.js";
-import { relationshipAttitudes } from "../../domain/rules/continuity-retrieval.js";
+import {
+  relationshipAttitudes,
+  generationActorViews,
+  unavailableEvidenceVersions,
+} from "../../domain/rules/continuity-retrieval.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
 import { liveSceneEncounterConflicts, sameSceneRoutine } from "../../domain/rules/scene-attendance.js";
 import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
@@ -135,6 +136,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     state: VillageState,
     opportunity: ResidentPlanningOpportunity,
     now: Date,
+    provenance: Record<string, string[]>,
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
     const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
@@ -163,16 +165,25 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
     });
     const owner = continuityActor(state, actor)!;
-    const people = [...new Set(choices.map((c) => c.person))].flatMap((id) => {
-      if (!id) return [];
-      const person = continuityActor(state, id)!;
-      const feelings = relationshipAttitudes(state.continuity, [owner, person]).find((x) => x.for === actor);
+    const contacts = [...new Set(choices.flatMap((c) => (c.person ? [c.person] : [])))].map((id) =>
+      continuityActor(state, id)!,
+    );
+    const eligible = generationActorViews(
+      state.continuity,
+      state.episodes,
+      [owner],
+      now.toISOString(),
+      state.worldPlaces.npcs,
+      unavailableEvidenceVersions(state.continuity, state.episodes, [owner]),
+    );
+    const current = relationshipAttitudes(state.continuity, contacts, eligible, provenance, [owner]);
+    const people = contacts.flatMap(({ id }) => {
+      const feelings = current.find((x) => x.about === id);
       return [
         {
           id,
           name: choices.find((c) => c.person === id)!.contact!,
-          warmth: feelings?.score,
-          interest: feelings?.romanticInterest,
+          perspective: feelings?.perspective,
         },
       ];
     });
@@ -197,21 +208,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       }),
       narration = captureResidentNarration(state, opportunity, catchup, share),
       play = relationshipPlayView(state),
-      limited = catchup || opportunity.kind === "relationship" || opportunity.kind === "activity",
-      perception = opportunity.kind === "relationship" ? perceptionPrompt(state, opportunity.actorIds) : [];
-    for (const { id, incarnation, previousVersionId } of perception) {
-      if (!previousVersionId) continue;
-      const key = continuityHolderKey({ kind: "actor", id, incarnation });
-      narration.context.provenance[key] = [
-        ...new Set([...(narration.context.provenance[key] ?? []), continuityVersionUnit(previousVersionId)]),
-      ];
-    }
-    if (
-      perception.length &&
-      (Buffer.byteLength(JSON.stringify(narration.context)) > 160000 ||
-        Buffer.byteLength(JSON.stringify(narration)) > 192000)
-    )
-      throw new RecallCapacityError("Memory: required relationship context does not fit before generation");
+      limited = catchup || opportunity.kind === "activity";
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
@@ -252,20 +249,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(limited
         ? { plans: [] }
         : opportunity.id.startsWith("initiative-")
-          ? personalOptions(state, opportunity, now)
+          ? personalOptions(state, opportunity, now, narration.context.provenance)
           : { plans: state.villageLife ? [] : socialPlanCandidates(state, now, opportunity.actorIds) }),
-      ...(perception.length ? { perception } : {}),
       narration,
     };
   }
   function assertCurrent(state: VillageState, input: ResidentPlanningInput) {
     assertHistory(state, input.context);
     const { context, catchup } = input,
-      opportunity = context.narration.opportunity,
-      relationship = opportunity.kind === "relationship";
+      opportunity = context.narration.opportunity;
     memoryRequire(
-      relationship ||
-        context.narration.room?.soloEntry ||
+      context.narration.room?.soloEntry ||
         context.setting === villageCurrentSetting(state) ||
         context.setting === villageCurrentSetting(relationshipPlayView(state)),
       "resident planning setting changed",
@@ -294,17 +288,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           batch.opportunities?.some((row) => memoryHash(row) === memoryHash(opportunity)),
         "historical resident opportunity changed",
       );
-      if (!relationship && !context.activity && !departureContinuityAvailable(capture, state, opportunity))
+      if (!context.activity && !departureContinuityAvailable(capture, state, opportunity))
         throw new ReturnOpportunityUnavailable("The saved departure no longer matches Village continuity.");
-      if (relationship) {
-        memoryRequire(
-          batch.records?.every(
-            (row) => row.opportunityId === opportunity.id || row.status === "settled" || row.status === "rejected",
-          ),
-          "relationship blurbs must follow settled catch-up history",
-        );
-        return;
-      }
       if (context.activity) {
         assertResidentNarrationCurrent(state, context.narration);
         return;
@@ -367,29 +352,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       return captured;
     }
   }
-  function relationshipContextCurrent(state: VillageState, context: ResidentPlanningContext) {
-    if (context.setting !== villageCurrentSetting(state)) return false;
-    if (
-      context.perception &&
-      memoryHash(context.perception) !== memoryHash(perceptionPrompt(state, context.narration.opportunity.actorIds))
-    )
-      return false;
-    try {
-      assertResidentNarrationCurrent(state, context.narration);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  async function planningModel(relationship: boolean) {
+  async function planningModel() {
     return ports.villagesLanguageModels().resolveForRequest({
-      connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
+      connectionId: await ports.villagesConnectionIdFor("system"),
     });
   }
   // Plan with less optional history, without silently cutting character cards, facts or protections.
   // Connection availability belongs to job execution. Recheck the exact messages there on every attempt.
-  async function recallCheck(state: VillageState, opportunity: ResidentPlanningOpportunity) {
-    const model = await planningModel(opportunity.kind === "relationship").catch(() => undefined);
+  async function recallCheck(state: VillageState) {
+    const model = await planningModel().catch(() => undefined);
     return (context: ResidentPlanningContext, share: number) => {
       if (!share) return;
       const messages = buildResidentPlanningMessages(context);
@@ -431,7 +402,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           plan.startMinute <= moment.minuteOfDay &&
           plan.endMinute > moment.minuteOfDay,
       );
-    const catchupStatus = state.returnCatchup?.batch?.status;
     const used = state.eventAttempts?.attempts.filter((row) => row.date === dateKey).length || 0;
     const protectedTurn = state.villageLife && !due && !dueOnly && optionalPlanningReviews(state, now, pending) <= 0;
     const independent =
@@ -444,24 +414,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending)
         : null;
     if (protectedTurn && !independent) return;
-    const pendingPerception =
-      !independent && !due && !dueOnly && (!catchupStatus || ["completed", "cancelled"].includes(catchupStatus))
-        ? perceptionPrompt(
-            state,
-            state.villagers.filter((p) => !pending.has(p.characterId)).map(({ characterId }) => characterId),
-          ).slice(0, 4)
-        : [];
-    const priorPerception = pendingPerception.length
-      ? await ports.backgroundJobSnapshot("resident-planning", "relationship")
-      : undefined;
-    const refresh =
-      pendingPerception.length &&
-      !(
-        priorPerception?.seed === state.seed &&
-        ["queued", "running", "failed", "interrupted", "paused"].includes(priorPerception.status)
-      );
     let followup;
-    if (!due && !dueOnly && !refresh) {
+    if (!due && !dueOnly) {
       if (!independent)
         for (const row of Object.values(state.residentPlans.activities ?? {}).toReversed()) {
           if (
@@ -482,14 +436,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         }
     }
     if (dueOnly && !due) return false;
-    const subjectId = due
-        ? "social:" + due.id
-        : refresh
-          ? "relationship"
-          : followup
-            ? "activity:" + followup.id
-            : "village",
-      prior = refresh ? priorPerception : await ports.backgroundJobSnapshot("resident-planning", subjectId);
+    const subjectId = due ? "social:" + due.id : followup ? "activity:" + followup.id : "village",
+      prior = await ports.backgroundJobSnapshot("resident-planning", subjectId);
     if (prior?.seed === state.seed && ["queued", "running", "failed", "interrupted", "paused"].includes(prior.status))
       return;
     const opportunity = due
@@ -503,29 +451,19 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           zoneId: due.zoneId,
           facts: ["An accepted free-time plan is happening now."],
         }
-      : refresh
+      : followup
         ? {
-            id: "perception-" + memoryHash([dateKey, used, pendingPerception]).slice(0, 32),
-            kind: "relationship" as const,
+            id: followup.id,
+            kind: "activity" as const,
+            actorIds: [followup.resident.id],
             startsAt: now.toISOString(),
             endsAt: now.toISOString(),
-            actorIds: pendingPerception.map(({ id }) => id),
             venueId: "",
             facts: [],
           }
-        : followup
-          ? {
-              id: followup.id,
-              kind: "activity" as const,
-              actorIds: [followup.resident.id],
-              startsAt: now.toISOString(),
-              endsAt: now.toISOString(),
-              venueId: "",
-              facts: [],
-            }
-          : (independent ?? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending));
+        : (independent ?? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending));
     if (!opportunity || state.processedActionIds.includes(opportunity.id)) return;
-    const checkRecall = await recallCheck(state, opportunity);
+    const checkRecall = await recallCheck(state);
     const input = fitOptionalRecall((share) => {
       const context = contextFor(state, opportunity, false, share);
       if (followup)
@@ -555,7 +493,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       seed: state.seed,
       revision: dateKey + ":" + used,
       finite: false,
-      label: refresh ? "Relationship blurbs" : followup ? "Activity follow-up" : "Resident activity",
+      label: followup ? "Activity follow-up" : "Resident activity",
       automaticDate: dateKey,
       ...(simulationStep ? { simulationStep } : {}),
       input,
@@ -571,7 +509,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       batch = state.returnCatchup?.batch,
       eventAt = Date.parse(opportunity.startsAt),
       returnAt = Date.parse(batch?.until || ""),
-      relationship = opportunity.kind === "relationship",
       followup = opportunity.kind === "activity";
     if (
       batch?.id !== batchId ||
@@ -585,7 +522,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       eventAt > returnAt ||
       returnAt > villageNow().getTime() ||
       opportunity.startsAt !== opportunity.endsAt ||
-      (relationship || followup
+      (followup
         ? eventAt !== returnAt
         : !["encounter", "routine"].includes(opportunity.kind) ||
           !departureContinuityAvailable(capture, state, opportunity))
@@ -593,11 +530,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       throw new ReturnOpportunityUnavailable(
         "The historical opportunity is no longer supported by its departure capture.",
       );
-    const calendar = capturedSceneCalendar({ startedAt: opportunity.startsAt }, state.timeZone);
-    if (relationship && !dueRelationshipAnswers(state, calendar, opportunity.actorIds).owners.length)
-      throw new ReturnOpportunityUnavailable("No relationship blurb is due.");
-    const source = relationship || followup ? state : { ...state, ...structuredClone(capture.world) };
-    if (!relationship && !followup)
+    const source = followup ? state : { ...state, ...structuredClone(capture.world) };
+    if (!followup)
       planRoutineDays(
         source,
         new ZonedDate(opportunity.startsAt, source.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
@@ -617,9 +551,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         moments,
       };
     }
-    const checkRecall = await recallCheck(state, opportunity);
+    const checkRecall = await recallCheck(state);
     const input = fitOptionalRecall((share) => {
-      const context = contextFor(source, opportunity, !relationship && !followup, share);
+      const context = contextFor(source, opportunity, !followup, share);
       if (followupContext) context.activity = followupContext;
       checkRecall(context, share);
       return readResidentPlanningInput({
@@ -642,14 +576,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       seed: state.seed,
       revision: batchId + ":" + opportunity.id,
       finite: false,
-      label: relationship ? "Relationship blurbs" : "Return catch-up",
+      label: "Return catch-up",
       automaticDate: batch.budgetDate,
       input,
     });
   }
   async function fitPlanningRequest(input: ResidentPlanningInput, retry?: GenerationRetry) {
-    const relationship = input.context.narration.opportunity.kind === "relationship",
-      model = await planningModel(relationship),
+    const model = await planningModel(),
       messages = buildResidentPlanningMessages(input.context),
       limitedReply =
         input.catchup && retry?.previousFailure?.cause === "output_limit" ? retry.previousFailure : undefined,
@@ -664,7 +597,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         [{ text: String(messages[0].content) }],
         String(messages[1].content),
         requested,
-        relationship ? "Narration" : "System",
+        "System",
       ),
       maxTokens = Math.min(requested, fitted.maxTokens ?? requested);
     if (
@@ -697,18 +630,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     },
     async generate(raw, retry) {
       const input = readResidentPlanningInput(raw),
-        state = await ports.readVillageState({ memories: true }),
-        relationship = input.context.narration.opportunity.kind === "relationship";
-      if (!input.context.perception || input.catchup) assertCurrent(state, input);
-      else assertHistory(state, input.context);
-      if (relationship && (!input.context.perception || input.catchup))
-        memoryRequire(relationshipContextCurrent(state, input.context), "relationship refresh context changed");
+        state = await ports.readVillageState({ memories: true });
+      assertCurrent(state, input);
       const active = await ports.activeVenueSession(),
         conflicts = absentPlayerConflicts(state, active, new Date(input.context.narration.context.at));
       const overlapsScene =
-        !relationship &&
-        !input.context.personal &&
-        input.context.narration.actors.some((actor) => conflicts.has(actor.id));
+        !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
       if (overlapsScene && input.context.narration.room?.soloEntry)
         throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
       if (input.catchup && overlapsScene) throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
@@ -733,19 +660,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });
             checkOffers(latest);
-            if (!input.context.perception || input.catchup) assertCurrent(latest, input);
-            else assertHistory(latest, input.context);
-            if (relationship && (!input.context.perception || input.catchup))
-              memoryRequire(relationshipContextCurrent(latest, input.context), "relationship refresh context changed");
+            assertCurrent(latest, input);
             const conflicts = absentPlayerConflicts(
               latest,
               await ports.activeVenueSession(),
               new Date(input.context.narration.context.at),
             );
             const overlapsScene =
-              !relationship &&
-              !input.context.personal &&
-              input.context.narration.actors.some((actor) => conflicts.has(actor.id));
+              !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
             if (overlapsScene && input.context.narration.room?.soloEntry)
               throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
             if (input.catchup && overlapsScene)
@@ -803,22 +725,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       if (input.context.activity && state.residentPlans.activities?.[id]?.outcome !== "pending")
         return !!state.residentPlans.activities?.[id];
       if (state.processedActionIds.includes(id)) return true;
-      if (input.context.perception && !input.catchup && !relationshipContextCurrent(state, input.context)) return false;
       assertCurrent(state, input);
-      const capture = input.context.narration;
-      if (
-        capture.opportunity.kind === "relationship" &&
-        !admission?.activityDate &&
-        (!relationshipContextCurrent(state, input.context) ||
-          !dueRelationshipAnswers(
-            state,
-            capture.calendar,
-            capture.relationshipAnswerIds ?? [],
-            undefined,
-            capture.context.continuityRevision,
-          ).owners.length)
-      )
-        return false;
       return (
         !!input.catchup ||
         admission?.activityDate === input.dateKey ||
@@ -839,8 +746,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         capture = input.context.narration,
         opportunity = capture.opportunity,
         replayed = state.processedActionIds.includes(opportunity.id);
-      if (input.context.perception && !input.catchup && (replayed || !relationshipContextCurrent(state, input.context)))
-        return;
       if (input.context.activity && state.residentPlans.activities?.[opportunity.id]?.outcome !== "pending") return;
       memoryRequire(
         typeof saved.responseDigest === "string" && /^[a-f0-9]{64}$/.test(saved.responseDigest),
@@ -910,7 +815,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         }
       } else if (input.context.activity) {
         next.residentPlans.activities![opportunity.id].outcome = "quiet";
-      } else if (opportunity.kind !== "relationship" || relationshipContextCurrent(state, input.context)) {
+      } else {
         const target =
           input.catchup && capture.historical
             ? projectAdmittedHistory(
@@ -923,19 +828,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 ),
               )
             : next;
-        const unchanged = new Set(
-          proposal.keep.flatMap((row) => {
-            const result = unchangedPerception.safeParse(row);
-            return result.success ? [result.data.owner] : [];
-          }),
-        );
         const fiction = {
             ...(proposal.discovery ? { discovery: proposal.discovery } : {}),
             ...(proposal.encounter ? { encounter: proposal.encounter } : {}),
             ...(proposal.reflection ? { reflection: proposal.reflection } : {}),
-            keep: input.context.perception
-              ? proposal.keep.filter((row) => !unchangedPerception.safeParse(row).success)
-              : proposal.keep,
+            keep: proposal.keep,
             requires: proposal.requires,
             commands: proposal.commands,
           },
@@ -953,25 +850,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           };
         }
         next.continuity = target.continuity;
-        if (input.context.perception) {
-          const written = new Set(
-            next.continuity.versions
-              .filter((row) => row.createdRevision > state.continuity.revision && row.relationshipAnswer)
-              .map(({ rootId }) => rootId),
-          );
-          for (const row of input.context.perception) {
-            const resident = next.villagers.find(
-              ({ characterId, incarnation }) => characterId === row.id && incarnation === row.incarnation,
-            )!;
-            if (
-              unchanged.has(row.id) ||
-              next.continuity.records.some(
-                ({ id, owner }) => written.has(id) && owner?.id === row.id && owner.incarnation === row.incarnation,
-              )
-            )
-              resident.perceptionAssessed = row.basis;
-          }
-        }
         next.episodes = target.episodes;
       }
       if (replayed) return;
@@ -1131,16 +1009,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         dateKey: input.dateKey,
         count: (next.planningUsage.dateKey === input.dateKey ? next.planningUsage.count : 0) + 1,
       };
-      if (
-        !input.context.perception ||
-        input.catchup ||
-        input.context.perception.some((row) =>
-          next.villagers.some(
-            (resident) => resident.characterId === row.id && resident.perceptionAssessed === row.basis,
-          ),
-        )
-      )
-        next.processedActionIds = [...next.processedActionIds, opportunity.id].slice(-256);
+      next.processedActionIds = [...next.processedActionIds, opportunity.id].slice(-256);
       if (input.catchup) {
         const tracking = next.returnCatchup,
           record = tracking?.batch?.records?.find((row) => row.opportunityId === opportunity.id);
@@ -1148,10 +1017,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           tracking?.capture && tracking.batch?.id === input.catchup.batchId && record,
           "historical resident record changed",
         );
-        record.outcome =
-          opportunity.kind === "relationship"
-            ? { relationshipBlurbs: next.continuity.versions.length - state.continuity.versions.length }
-            : (encounterOutcome ?? structuredClone(proposal));
+        record.outcome = encounterOutcome ?? structuredClone(proposal);
         record.status = "settled";
         advanceReturnEvidence(tracking.capture, next, matchingReturnEvidence(tracking.capture, state));
       }
@@ -1178,9 +1044,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                       ? "Wrote a letter"
                       : proposal.discovery
                         ? "Noticed something"
-                        : input.context.perception
-                          ? "Considered a relationship"
-                          : "No change";
+                        : "No change";
         const people =
           sent && to
             ? [by, to]

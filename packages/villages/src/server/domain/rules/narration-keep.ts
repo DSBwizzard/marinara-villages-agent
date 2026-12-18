@@ -228,16 +228,10 @@ export function prepareContinuityKeep(
     "a player offer decision requires player confirmation",
   );
   if (sourceContext.exactObservedMemory) {
-    const answerOnly =
-      proposal.relationship?.answer &&
-      !proposal.relationship.impact &&
-      !proposal.relationship.romance &&
-      !proposal.relationship.perception;
-    if (proposal.relationship && !answerOnly) memoryRequire(observed.length, MISSING_RELATIONSHIP_EVENT);
+    if (proposal.relationship) memoryRequire(observed.length, MISSING_RELATIONSHIP_EVENT);
     if (
       otherSubject &&
       owner &&
-      !answerOnly &&
       sourceOwner.class === "perspective" &&
       (!proposal.replace || proposal.text || proposal.relationship)
     )
@@ -256,7 +250,7 @@ export function prepareContinuityKeep(
   // interpretation private and the cited evidence verbatim. Never promote
   // that interpretation to a fact or use it for a shared or inherited head.
   const privateReaction =
-    sourceContext.privateReaction &&
+    (sourceContext.privateReaction || proposal.relationship) &&
     owner &&
     !shared &&
     !record &&
@@ -266,7 +260,8 @@ export function prepareContinuityKeep(
     about?.length === 1 &&
     observed.length &&
     witnessedSubject(observed, owner.id, about[0].id, sourceContext.episodeId) &&
-    sources.some((s) => s.kind === "self" && s.actorId === owner.id);
+    (proposal.relationship || sources.some((s) => s.kind === "self" && s.actorId === owner.id));
+  if (proposal.relationship) memoryRequire(privateReaction, MISSING_RELATIONSHIP_EVENT);
   const exactObservedMemory =
     sourceContext.exactObservedMemory &&
     !privateReaction &&
@@ -350,36 +345,12 @@ export function prepareContinuityKeep(
       proposal.protection.roots.every((id) => admission.protectedRoots.includes(id)),
       "protection root was not fitted",
     );
-  let relationship = proposal.relationship;
-  const answerOffered =
-    about?.length === 1 &&
-    about[0].id === "player" &&
-    admission.relationshipAnswers?.owners.some(
-      (actor) => actor.id === owner?.id && actor.incarnation === owner.incarnation,
-    );
-  if (
-    relationship?.answer &&
-    !answerOffered &&
-    (relationship.impact || relationship.romance || relationship.perception || holders.length > 1)
-  ) {
-    // Scene recovery still needs to recognize older mixed private/shared proposals.
-    if (!(
-      relationship.impact &&
-      !relationship.romance &&
-      !relationship.perception &&
-      holders.length > 1 &&
-      sources.some((source) => source.kind === "self")
-    )) {
-      const { answer: _answer, ...changes } = relationship;
-      relationship = changes.impact || changes.romance || changes.perception ? changes : undefined;
-    }
-  }
   const write: ContinuityWrite = {
     id: header.id,
     holders,
     ...(owner || dialogueOwner ? { owner: owner ?? dialogueOwner } : {}),
     sourceIds: sources.map((source) => source.id),
-    ...(relationship ? { relationship } : {}),
+    ...(proposal.relationship ? { relationship: true } : {}),
     ...(target ? { target } : {}),
     ...(observedText !== undefined
       ? { text: observedText }

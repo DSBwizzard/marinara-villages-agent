@@ -13,10 +13,9 @@ import { captureStartingLore, startingLorePlan, selectLorePassages } from "./sta
 import type { StartingLoreReview } from "../../../shared/contracts/relationships.js";
 import { loreText, LORE_REFERENCE_RULE } from "../../domain/rules/lore-context.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { continuityHolderKey, relationshipKey } from "../../domain/rules/continuity.js";
+import { continuityHolderKey, isPerspective } from "../../domain/rules/continuity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
-import { ROMANCE_THRESHOLDS, WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { retainNativeFact } from "../../domain/rules/native-continuity.js";
 import { nativeEpisodeId } from "../../domain/rules/episode-sources.js";
@@ -179,7 +178,6 @@ const citation = z
     occurrence: z.number().int().positive().safe().optional(),
   })
   .strict();
-const band = z.number().int().min(-4).max(4);
 const noteSchema = z
   .object({
     for: ids,
@@ -189,17 +187,13 @@ const noteSchema = z
       .min(1)
       .refine((text) => text.trim().length > 0 && Buffer.byteLength(text) <= 2400),
     class: z.enum(["experience", "information", "perspective"]),
-    attitude: z.object({ warmth: band, romance: band }).strict().optional(),
     citations: z.array(citation).min(1).max(8),
   })
   .strict();
-const uncitedInformation = noteSchema.omit({ attitude: true }).extend({
+const uncitedInformation = noteSchema.extend({
   class: z.literal("information"),
   citations: z.tuple([]),
 });
-function startingScore(value: number, thresholds: readonly number[]) {
-  return Math.sign(value) * [0, 1, ...thresholds][Math.abs(value)]!;
-}
 const resultSchema = z
   .object({
     covered: z.array(citation).optional(),
@@ -332,7 +326,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
   function validateResult(input: any, parsed: Prepared): Prepared {
     const known = new Set(["player", ...input.source.actors.map((actor: { id: string }) => actor.id)]);
     for (const cite of parsed.covered ?? []) checkedCitation(input.sources, cite);
-    const scored = new Set<string>();
+    const directions = new Set<string>();
     for (const note of parsed.notes) {
       memoryRequire(
         [...note.for, ...note.about].every((id) => known.has(id)),
@@ -344,13 +338,13 @@ export function createStartingTies(ports: StartingTiesPorts) {
         "starting history cannot invent Player perspectives",
       );
       for (const cite of note.citations) checkedCitation(input.sources, cite);
-      if (note.attitude) {
+      if (note.class === "perspective") {
         const key = JSON.stringify([note.for[0], note.about[0]]);
         memoryRequire(
-          note.class === "perspective" && note.about.length === 1 && !scored.has(key),
-          "starting scores need a single private perspective per direction",
+          note.about.length === 1 && isPerspective(note.text) && !directions.has(key),
+          "starting history needs one short private Perspective per direction",
         );
-        scored.add(key);
+        directions.add(key);
       }
     }
     for (const conflict of parsed.conflicts) {
@@ -534,9 +528,9 @@ export function createStartingTies(ports: StartingTiesPorts) {
           {
             role: "system" as const,
             content:
-              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
+              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
               "Focus on pending people and both directions of each tie involving them. Use roster IDs or unique names, always IDs for useId. Never substitute absent people. For shared facts list only real knowers in for and the parties in about. Record each status, obligation or boundary separately. Use experience for past events. For private feelings use one perspective per direction, owner in for, recipient in about. Never infer reciprocity or author the player’s feelings, consent or obligations. Keep existing stances and clarifications. A newcomer’s account of established people is only their belief. " +
-              "For a supported current stance, put attitude on one perspective about exactly one other person. Score the axes independently using signed integer bands. Zero means neutral or unspecified. Positive Warmth 1/2/3/4: open, friendly, close (best friends), devoted even at a cost. Negative: guarded, distant, actively avoidant, hostile even at a cost. Positive Romance 1/2/3/4: curiosity, attraction, wanting to date, wanting partnership. Negative: mild reluctance, avoiding advances, seeking romantic distance, lasting aversion. Friendship, kinship or marriage alone says nothing about attraction; platonic affection alone says nothing about aversion. Distinguish present feelings from past, hypothetical and illustrative dialogue. Omit attitude on history alone. " +
+              "Write the owner’s complete current view in first person in up to three short sentences. Preserve uncertainty and boundaries. Distinguish feelings from history and illustrative dialogue. Friendship, kinship or marriage alone establishes no attraction. " +
               "Keep notes brief. Preserve family, friendships, marriages, boundaries and secrets. Cite short exact clauses. For evidence repeating established ties use optional covered[]. Ask for clarification with both citations only for incompatible claims. " +
               (!reuseReading && input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
                 ? (input.reading
@@ -765,28 +759,6 @@ export function createStartingTies(ports: StartingTiesPorts) {
           about: note.about,
           context,
         });
-        if (note.attitude && (note.attitude.warmth || note.attitude.romance)) {
-          const owner = continuityActor(state, note.for[0])!,
-            subject = continuityActor(state, note.about[0])!;
-          const baselines = state.continuity.relationshipBaselines ?? {};
-          const key = relationshipKey(owner, subject);
-          if (!Object.hasOwn(baselines, key))
-            state.continuity = {
-              ...state.continuity,
-              relationshipBaselines: {
-                ...baselines,
-                [key]: {
-                  owner: { id: owner.id, incarnation: owner.incarnation },
-                  subject: { id: subject.id, incarnation: subject.incarnation },
-                  at: input.admittedAt,
-                  operationId: episodeId,
-                  createdRevision: state.continuity.revision,
-                  relationshipScore: startingScore(note.attitude.warmth, WARMTH_THRESHOLDS),
-                  romanticInterest: startingScore(note.attitude.romance, ROMANCE_THRESHOLDS),
-                },
-              },
-            };
-        }
       }
       for (const actor of input.source.actors)
         if (pending.has(actor.id)) state.startingHistory.reviewed[actor.id] = actor.incarnation;

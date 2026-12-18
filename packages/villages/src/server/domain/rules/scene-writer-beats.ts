@@ -83,17 +83,17 @@ export function personalMemories(
     if (
       signalEntries &&
       object(note) &&
-      (Object.hasOwn(note, "warmth") || Object.hasOwn(note, "romance")) &&
-      only(note, ["owner", "about", "warmth", "romance", "source", "text"])
+      Object.hasOwn(note, "perspective") &&
+      only(note, ["owner", "about", "perspective", "source"])
     ) {
-      const { owner, about, warmth, romance, source } = note;
+      const { owner, about, perspective, source } = note;
       const valid =
         identifier(owner) &&
         owner !== "player" &&
         identifier(about) &&
         owner !== about &&
-        (warmth === undefined || warmth === "warmer" || warmth === "cooler") &&
-        (romance === undefined || ["grows", "fades", "unwelcome", "eases"].includes(String(romance)));
+        typeof perspective === "string" &&
+        !!perspective.trim();
       result.push({
         class: "perspective",
         owner,
@@ -113,10 +113,8 @@ export function personalMemories(
                   : ref;
               })
             : [],
-        relationship: {
-          ...(warmth && { impact: warmth === "warmer" ? "small-positive" : "small-negative" }),
-          ...(romance && { romance }),
-        },
+        relationship: true,
+        text: perspective,
       });
       continue;
     }

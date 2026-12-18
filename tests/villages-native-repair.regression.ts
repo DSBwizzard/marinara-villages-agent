@@ -1287,7 +1287,7 @@ await runCase("native-repair/scores", async () => {
     operationId: "exact-scores",
     recordId: id,
     action: "correct",
-    values: { warmth: 42, romance: 3 },
+    values: { perspective: "I enjoy his company but I still have doubts." },
     knowers: [],
     expectedRecord: (await f.api.inspect(id)).token!,
   };
@@ -1300,9 +1300,9 @@ await runCase("native-repair/scores", async () => {
   assert.deepEqual(await f.read(), saved);
   f.reopen();
   const rows = continuityRelationships(await f.read(), later);
-  assert.equal(rows[0].scores.find((row) => row.person.id === "leo")!.score, 42);
-  assert.equal(rows[0].scores.find((row) => row.person.id === "leo")!.romanticInterest, 3);
-  assert.equal(rows[1].scores.find((row) => row.person.id === "mara")!.score, 0);
+  assert(!JSON.stringify(rows).includes(request.values.perspective));
+  assert.equal((await f.api.inspect(id)).fields[0].value, request.values.perspective);
+  assert.equal((await f.api.inspect(repairId("relationship", "leo", "mara"))).fields[0].value, "");
 });
 
 await runCase("native-repair/snapshot-schedule", async () => {

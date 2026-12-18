@@ -4,9 +4,6 @@ export type ContinuityHolder =
 export type ContinuityClass =
   "experience" | "information" | "perspective" | "desire" | "motivation" | "commitment" | "open-matter";
 
-export type RelationshipImpact = `${"small" | "meaningful" | "turning"}-${"positive" | "negative"}`;
-export const ROMANCE_SHIFTS = ["grows", "fades", "drops", "unwelcome", "strong-aversion", "eases"] as const;
-
 /** A source is supplied by code after exact-source and perception binding. */
 export type ContinuityEvidence = {
   id: string;
@@ -32,22 +29,7 @@ export type ContinuityVersion = {
   text: string;
   class: ContinuityClass;
   agenda?: import("zod").infer<typeof import("../decoding/agenda-codec.js").savedAgendaEvidence>;
-  relationshipScore?: number;
-  romanticInterest?: number;
-  romanticDay?: { date: string; gained: boolean };
-  relationshipDay?: {
-    date: string;
-    start: number;
-    gained: number;
-    lost: number;
-    breach: number;
-    adjustment?: number;
-  };
-  relationshipAnswer?: string;
-  relationshipAnswerScore?: number;
-  relationshipAnswerScene?: string;
-  relationshipMilestone?: true;
-  perceptionChanged?: true;
+  relationship?: true;
   about: { id: string; incarnation: string }[];
   parentId?: string;
   facet?: "reason" | "attention" | "approach" | "connection" | "stance" | "expectation" | "concern" | "boundary";
@@ -105,11 +87,7 @@ export type ContinuityCollection = {
       operationId: string;
       at: string;
       createdRevision: number;
-      relationshipScore: number;
-      romanticInterest: number;
-      relationshipDay?: ContinuityVersion["relationshipDay"];
-      romanticDay?: ContinuityVersion["romanticDay"];
-      answer?: { text: string; at: string; createdRevision: number; score: number };
+      text: string;
     }
   >;
 };
@@ -147,12 +125,7 @@ export type ContinuityWrite = {
   class?: ContinuityClass;
   agenda?: ContinuityVersion["agenda"];
   current?: boolean;
-  relationship?: {
-    impact?: RelationshipImpact;
-    romance?: (typeof ROMANCE_SHIFTS)[number];
-    perception?: true;
-    answer?: string;
-  };
+  relationship?: true;
   about?: { id: string; incarnation: string }[];
   parentId?: string;
   facet?: ContinuityVersion["facet"];
@@ -178,8 +151,6 @@ export type ContinuityAdmission = {
   at: string;
   actors: { id: string; incarnation: string }[];
   relationshipActors?: { id: string; incarnation: string }[];
-  relationshipCalendar?: { date: string; historical: Record<string, string> };
-  relationshipAnswers?: { owners: { id: string; incarnation: string }[]; sceneId?: string; onSceneEnd?: true };
   subjects?: { id: string; incarnation: string }[];
   continuityRevision?: number;
   /** Canonical rosters of the historical source episodes actually fitted in this request. */

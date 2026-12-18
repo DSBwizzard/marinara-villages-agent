@@ -1,15 +1,9 @@
 import type { VillageState } from "../models/world.js";
-import type { PlannerWeek, PlannerEvent, PlannerChange } from "../../../shared/contracts/weekly-planner.js";
+import type { PlannerWeek, PlannerEvent } from "../../../shared/contracts/weekly-planner.js";
 import { plannerDate, plannerMonday } from "../../../shared/contracts/weekly-planner.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { localDateKey } from "./resident-planning.js";
-import {
-  continuityHolderKey,
-  witnessedMemoryText,
-  latestRelationshipScores,
-  latestRomanticInterests,
-  relationshipKey,
-} from "./continuity.js";
+import { continuityHolderKey, witnessedMemoryText, latestPerspectives, relationshipKey } from "./continuity.js";
 import { memoryHash } from "./memory-integrity.js";
 import { badRequest } from "./errors.js";
 
@@ -24,34 +18,17 @@ export function plannerSource(
   planId?: string,
 ) {
   const added = after.continuity.versions.slice(before.continuity.versions.length);
-  const changes: PlannerChange[] = [];
-  const scored = added.filter((v) => v.relationshipScore !== undefined || v.romanticInterest !== undefined);
-  if (scored.length) {
-    const owners = new Map(after.continuity.records.map((r) => [r.id, r.owner]));
-    for (const field of ["relationshipScore", "romanticInterest"] as const) {
-      const scores = field === "relationshipScore" ? latestRelationshipScores : latestRomanticInterests;
-      const prior = scores(before.continuity),
-        next = scores(after.continuity);
-      const seen = new Set<string>();
-      for (const version of scored) {
-        const owner = owners.get(version.rootId),
-          subject = version.about[0];
-        if (!owner || !subject || version[field] === undefined) continue;
-        const key = relationshipKey(owner, subject),
-          start = prior.get(key)?.[field] ?? 0,
-          end = next.get(key)?.[field];
-        if (seen.has(key) || end === undefined || end === start) continue;
-        seen.add(key);
-        changes.push({
-          from: owner.id,
-          to: subject.id,
-          kind: field === "relationshipScore" ? "Warmth" : "Romantic interest",
-          before: start,
-          after: end,
-        });
-      }
-    }
-  }
+  const owners = new Map(after.continuity.records.map((r) => [r.id, r.owner]));
+  const prior = latestPerspectives(before.continuity);
+  const changes = added.flatMap((version) => {
+    const owner = owners.get(version.rootId),
+      subject = version.about[0];
+    if (!version.relationship || !owner || !subject) return [];
+    const start = prior.get(relationshipKey(owner, subject));
+    return [
+      { from: owner.id, to: subject.id, ...(start?.text && start.id ? { before: start.id } : {}), after: version.id },
+    ];
+  });
   const involved = new Set([...people, ...changes.flatMap((c) => [c.from, c.to])]);
   const incarnations = Object.fromEntries(
     after.villagers.filter((v) => involved.has(v.characterId)).map((v) => [v.characterId, v.incarnation]),
@@ -77,7 +54,6 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   "Shared an encounter": ["meeting", "Encounter"],
   "Noticed something": ["plan", "Discovery"],
   "Wrote a letter": ["letter", "Letter"],
-  "Considered a relationship": ["relationship", "Relationship review"],
   "Skipped decision": ["quiet", "Skipped decision"],
   "No change": ["quiet", "Quiet review"],
 };
@@ -227,7 +203,11 @@ export function weeklyPlanner(
       lines,
       facts,
       memories: notes,
-      changes: (source?.changes ?? []).map((c) => ({ ...c, from: who(c.from), to: who(c.to) })),
+      changes: (source?.changes ?? []).flatMap((c) => {
+        const before = c.before && memories([c.before])[0]?.text,
+          after = memories([c.after])[0]?.text;
+        return after ? [{ from: who(c.from), to: who(c.to), ...(before ? { before } : {}), after }] : [];
+      }),
     });
   }
   // Old saves lack links. Only attach a transcript to an unambiguous matching review.

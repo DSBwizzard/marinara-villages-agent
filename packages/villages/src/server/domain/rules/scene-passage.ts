@@ -78,22 +78,12 @@ export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]
 const reaction = z
   .object({
     owner: z.string().min(1).max(200),
-    warmth: z.enum(["warmer", "cooler"]).optional(),
-    romance: z.enum(["grows", "fades", "eases", "unwelcome"]).optional(),
+    perspective: z.string().trim().min(1),
     about: z.string().min(1).max(200).optional(),
     seen: z.number().int().positive().optional(),
     spoken: z.number().int().positive().optional(),
   })
   .strict();
-
-// A field name or value can identify broken formatting. Only a validated
-// directed action below can turn that formatting into a saved change.
-const relationshipLabels = new Set<string>([
-  "warmth",
-  "romance",
-  ...reaction.shape.warmth.unwrap().options,
-  ...reaction.shape.romance.unwrap().options,
-]);
 
 export function readScenePassage(
   content: string,
@@ -153,7 +143,7 @@ export function readScenePassage(
   let prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   let trailer = notes ? raw.slice(notes.index) : "";
   // The shape of a final assessment can identify private data even when
-  // its label is wrong. Only the exact requested label can authorize a score.
+  // its label is wrong. Only the exact requested label can authorize a Perspective.
   function splitAssessment(value: string) {
     const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
@@ -163,7 +153,6 @@ export function readScenePassage(
       rows &&
       rows.every(
         (row) =>
-          (row.warmth || row.romance) &&
           scope.actors.includes(row.owner) &&
           (!row.about || row.about === "player" || scope.actors.includes(row.about)),
       )
@@ -184,7 +173,7 @@ export function readScenePassage(
       return wrapper && Object.keys(wrapper).length === 1;
     });
     if (onlyRecords && allowReaction && scope.contributions?.exchange) {
-      // Two adjacent assessments have no scoring authority. A private object must be keyed by this cast.
+      // Two adjacent assessments cannot update a Perspective. A private object must be keyed by this cast.
       const withoutAssessment = splitAssessment(prose);
       const extra = /\n[ \t]*\[[a-z]+\]:[ \t]*(\{[^\r\n]+\})$/iu.exec(prose);
       const record = extra && parseSceneObject(extra[1]);
@@ -258,9 +247,6 @@ export function readScenePassage(
   const captions =
     !scope.privateGuidance &&
     (scope.publicLines || scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
-  const linked =
-    allowReaction && scope.kind === "room" && scope.contributions?.linked && !scope.privateGuidance && body === prose;
-  const inline: z.infer<typeof reaction>[] = [];
   const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression\]:|[ \t]*action\b[^\]\r\n]*\](?::|(?=\s))))/u);
   const segments: {
     kind: "dialogue" | "narration";
@@ -284,22 +270,8 @@ export function readScenePassage(
       continue;
     const impression = paragraph.startsWith("[impression]:");
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
-    // The performer caused the reaction. The listener owns it. Bind the two at
-    // this public paragraph only, before any wrapping or later dialogue.
-    // An incomplete direction can be removed as formatting, but it cannot
-    // identify the performer or authorize a relationship change.
-    const direction = /^\[(action[ \t]+)?([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\](?::|(?=\s))/u.exec(
-      paragraph,
-    );
-    if (scope.boundedNotes && direction) return invalid;
-    if (direction && !direction[1]) {
-      const known = (id: string) => scope.actors.includes(id) || scope.actors.includes(resolveSpeaker?.(id) ?? "");
-      if (!linked || !known(direction[2]) || !known(direction[3]) || !relationshipLabels.has(direction[4]))
-        return invalid;
-    }
-    const attribution = direction?.[1] ? direction : undefined;
-    const actor = action?.[1] ?? (linked ? attribution?.[2] : undefined);
-    let performer =
+    const actor = action?.[1];
+    const performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
         : undefined;
@@ -312,9 +284,7 @@ export function readScenePassage(
           )
         : undefined;
     let remaining = paragraph
-      .slice(
-        action?.[0].length ?? direction?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0),
-      )
+      .slice(action?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0))
       .trim();
     if (
       /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(remaining.normalize("NFKC"))
@@ -322,30 +292,6 @@ export function readScenePassage(
       return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
-    if (
-      attribution &&
-      linked &&
-      performer &&
-      remaining.length <= NARRATION_SEGMENT_CHARACTERS &&
-      !remaining.includes("\n")
-    ) {
-      const [, , , owner, change] = attribution;
-      const signal = reaction.safeParse({
-        owner,
-        about: performer,
-        seen: segments.length + 1,
-        ...(change === "warmer" || change === "cooler" ? { warmth: change } : { romance: change }),
-      });
-      if (
-        signal.success &&
-        owner !== performer &&
-        scope.actors.includes(owner) &&
-        !owner.startsWith(NPC_PREFIX) &&
-        !performer.startsWith(NPC_PREFIX)
-      )
-        inline.push(signal.data);
-      else performer = undefined;
-    } else if (attribution) performer = undefined;
     const canSpeak = captions && !impression && remaining === paragraph.trim();
     // Identify the speaker only at original boundaries, never after wrapping.
     const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
@@ -425,36 +371,31 @@ export function readScenePassage(
     }
   }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
-  if ((header || inline.length) && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
     const content = header ? trailer.slice(header[0].length).trim() : "";
     const wrapper =
       content.startsWith("[") && content.endsWith("]") ? parseSceneObject('{"rows":' + content + "}") : undefined;
     const notes =
       wrapper && Object.keys(wrapper).length === 1 ? wrapper.rows : content ? [parseSceneObject(content)] : [];
-    const batch = Array.isArray(notes) ? [...inline, ...notes] : inline;
+    const batch = notes;
     if (
       scope.contributions?.exchange &&
       Array.isArray(wrapper?.rows) &&
       wrapper.rows.length === 0 &&
-      Object.keys(wrapper).length === 1 &&
-      !inline.length
+      Object.keys(wrapper).length === 1
     )
       return { value: { segments } };
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
       const pairs = new Set<string>();
       const keep = batch.flatMap((raw) => {
         const data = reaction.safeParse(raw).data;
-        if (!data || (!data.warmth && !data.romance)) return [];
-        const { owner, about = "player", seen, spoken, warmth, romance } = data;
+        if (!data) return [];
+        const { owner, about = "player", seen, spoken, perspective } = data;
         const resident = (id: string) => !id.startsWith(NPC_PREFIX) && scope.actors.includes(id);
         const key = JSON.stringify([owner, about]);
         if (!resident(owner) || owner === about || (about !== "player" && !resident(about)) || pairs.has(key))
           return [];
-        if (
-          !scope.contributions &&
-          (seen || spoken || about !== "player" || romance === "unwelcome" || romance === "eases")
-        )
-          return [];
+        if (!scope.contributions && (seen || spoken || about !== "player")) return [];
         const words = scope.contributions?.words ?? 1;
         const line = seen ? segments[seen - 1] : undefined;
         let evidence = line ? [line] : [];
@@ -485,7 +426,7 @@ export function readScenePassage(
               };
             })
           : [{ spoken: spoken ?? 1 }];
-        return personalMemories({ owner, about, warmth, romance, source }, undefined, []) ?? [];
+        return personalMemories({ owner, about, perspective, source }, undefined, []) ?? [];
       });
       if (keep.length) return { value: { segments, keep } };
     }

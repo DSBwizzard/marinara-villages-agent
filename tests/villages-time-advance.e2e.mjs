@@ -100,8 +100,13 @@ await withBrowser(browser, async () => {
                 { author: "nell", text: "I did." },
               ],
               changes: [
-                { from: "nell", to: "rowan", kind: "Warmth", before: 24, after: 27 },
-                { from: "rowan", to: "nell", kind: "Romantic interest", before: 4, after: 5 },
+                {
+                  from: "nell",
+                  to: "rowan",
+                  before: "I wonder if he remembers.",
+                  after: "I trust him to leave the light on.",
+                },
+                { from: "rowan", to: "nell", after: "I hope she visits again." },
               ],
               memories: [
                 {
@@ -390,7 +395,9 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: ".build-tmp/planner-" + width + ".png" });
     if (width <= 700) await rows.nth(1).click();
     await expect(detail).toContainText("You kept the light on.");
-    await expect(detail).toContainText("24 → 27");
+    await expect(detail).toContainText("I wonder if he remembers.");
+    await expect(detail).toContainText("I trust him to leave the light on.");
+    await expect(detail).toContainText("I hope she visits again.");
     await page.screenshot({ path: ".build-tmp/planner-detail-" + width + ".png" });
     await detail.getByRole("button", { name: "Read full conversation" }).click();
     await expect(detail).toContainText("I did.");

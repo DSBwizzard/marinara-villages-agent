@@ -20,7 +20,6 @@ import { letterFontFamily, useLetterFont } from "../../shared/letter-font-css.js
 import type { RepairController } from "./useRepairController.js";
 import { PagedText, RepairFieldControl, useRepairSpace } from "./RepairFields.js";
 import { REPAIR_STYLES } from "./repair-styles.js";
-import { RELATIONSHIP_METER_STYLES } from "../../shared/RelationshipMeters.js";
 import { ZoneImageControls } from "../../shared/ZoneImageControls.js";
 
 const areas = [
@@ -553,12 +552,7 @@ export function RepairPage({
     ];
   });
   const fieldGroups = useMemo(() => {
-    if (isRelationship) {
-      const scores = fields.filter((field) => field.key === "warmth" || field.key === "romance");
-      const other = fields.filter((field) => !scores.includes(field));
-      if (space.height / space.scale >= 445) return [fields];
-      return [scores, ...other.map((field) => [field])];
-    }
+    if (isRelationship) return [fields];
     if (mainWorldSetting && space.height / space.scale >= (small ? 345 : 355)) {
       return [
         [
@@ -919,7 +913,7 @@ export function RepairPage({
         }
       }}
     >
-      <style>{REPAIR_STYLES + RELATIONSHIP_METER_STYLES}</style>
+      <style>{REPAIR_STYLES}</style>
       <header className="repair-chrome">
         <button
           type="button"

@@ -172,9 +172,8 @@ for (const [reason, code, field = "source"] of [
     "invalid_relationship_record",
     "relationship",
   ],
-  ["romantic interest needs the owner to witness this interaction", "unwitnessed_relationship_interaction"],
   ["the submission has no such spoken line", "unknown_spoken_line"],
-  ["relationship scores require eligible actors", "ineligible_relationship_actor", "relationship"],
+  ["a perspective requires eligible actors", "ineligible_relationship_actor", "relationship"],
 ]) {
   const f = fixture("seed");
   f.scene.submissions[1].acceptance.rejected = [{ id: "memory", reason: "Memory: " + reason }];

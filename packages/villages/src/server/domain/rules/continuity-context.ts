@@ -150,6 +150,7 @@ function assembleContinuityCapture(
       .filter(([id]) => !holders.some((holder) => holder.id === id))
       .map(([id, incarnation]) => ({ kind: "actor" as const, id, incarnation })),
     renderedHistory = { ...history, episodes: interactions };
+  const relationships = relationshipAttitudes(state.continuity, holders, views, provenance);
   const subjects = [
       continuityActor(state, "player")!,
       ...knownCardCharacters(state).map((resident) => continuityActor(state, resident.characterId)!),
@@ -190,7 +191,6 @@ function assembleContinuityCapture(
   for (const scope of scopes)
     protection[continuityContextScopeKey(scope)] = continuityProtectionFingerprint(state.continuity, scope);
   const protections = continuityConstraints(state.continuity, [...holders, ...references]);
-  const relationships = relationshipAttitudes(state.continuity, holders);
   return {
     seed: state.seed,
     setupAt: state.setupAt,

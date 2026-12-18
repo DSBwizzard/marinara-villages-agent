@@ -8,11 +8,11 @@ import type {
   MemoryForgetRequest,
   MemoryCorrectRequest,
 } from "../../../shared/contracts/village.js";
-import type { VillageCardCharacter, VillageState } from "../models/world.js";
+import type { VillageState } from "../models/world.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import type { ContinuityHolder, ContinuityEvidence, ContinuityVersion } from "../models/continuity-model.js";
+import type { ContinuityHolder, ContinuityEvidence } from "../models/continuity-model.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import { continuityActor, relationshipActors } from "./continuity-actors.js";
+import { continuityActor } from "./continuity-actors.js";
 import { cardCharacters, findCardCharacter, knownCardCharacters } from "./visitors.js";
 import {
   actorContinuityEvidence,
@@ -20,9 +20,6 @@ import {
   npcMemoryClass,
   witnessedMemoryText,
   continuityHolderKey,
-  latestRelationshipScores,
-  latestRomanticInterests,
-  relationshipKey,
   continuityProtectionUnits,
   continuityViews,
   continuityVersionId,
@@ -47,7 +44,6 @@ import type {
 } from "../../../shared/contracts/relationships.js";
 import { evaluateZoneAccess, mayInvite } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
-import { capturedSceneCalendar } from "./scene-calendar.js";
 import { protectedGenerationSources } from "./episodes.js";
 import { generationActorViews } from "./continuity-retrieval.js";
 
@@ -282,257 +278,9 @@ function sourceSpeaker(state: VillageState, source: ContinuityEvidence) {
     : { id: source.actorId!, name: "Former resident" };
 }
 
-function relationshipAnswers(
-  state: VillageState,
-  residentIds?: readonly string[],
-  includePending = false,
-  generation?: Set<string>,
-) {
-  const answers = new Map<
-    string,
-    Pick<ContinuityVersion, "createdRevision" | "relationshipAnswer" | "relationshipAnswerScore" | "at"> & {
-      id?: string;
-    }
-  >();
-  const roots = new Map(state.continuity.records.map((record) => [record.id, record]));
-  const player = continuityActor(state, "player")!;
-  const blockedByHolder = new Map<string, ReadonlySet<string>>();
-  for (const version of state.continuity.versions) {
-    if (!version.relationshipAnswer) continue;
-    const record = roots.get(version.rootId);
-    if (!record?.owner || (residentIds && !residentIds.includes(record.owner.id))) continue;
-    const owner = record.owner;
-    const holder = version.id === continuityVersionId(state.seed, version.operationId, owner) ? owner : player;
-    const holderKey = continuityHolderKey(holder);
-    if (!record.heads[holderKey]?.current || record.protection[holderKey]) continue;
-    const concluded = cardCharacters(state).find(
-      ({ characterId, incarnation }) => characterId === owner.id && incarnation === owner.incarnation,
-    )?.relationshipScene;
-    if (
-      !(includePending && version.relationshipAnswerScene) &&
-      version.relationshipAnswerScene &&
-      concluded?.answerSceneId !== version.relationshipAnswerScene
-    )
-      continue;
-    let blocked = blockedByHolder.get(holderKey);
-    if (!blocked) {
-      blocked = continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder));
-      blockedByHolder.set(holderKey, blocked);
-    }
-    if (
-      blocked.has(continuityVersionUnit(version.id)) ||
-      generation?.has(continuityVersionUnit(version.id)) ||
-      version.sources.some((source) => blocked.has(continuitySourceUnit(source)))
-    )
-      continue;
-    const key = relationshipKey(owner, version.about[0]);
-    if ((answers.get(key)?.createdRevision ?? 0) < version.createdRevision) answers.set(key, version);
-  }
-  for (const [key, baseline] of Object.entries(state.continuity.relationshipBaselines ?? {})) {
-    if (!baseline.answer || (residentIds && !residentIds.includes(baseline.owner.id))) continue;
-    if ((answers.get(key)?.createdRevision ?? 0) < baseline.answer.createdRevision)
-      answers.set(key, {
-        ...baseline.answer,
-        relationshipAnswer: baseline.answer.text,
-        relationshipAnswerScore: baseline.answer.score,
-      });
-  }
-  return answers;
-}
-
-export function currentRelationshipAnswerState(
-  state: VillageState,
-  owner: { id: string; incarnation: string },
-  subject: { id: string; incarnation: string },
-) {
-  return relationshipAnswers(state).get(relationshipKey(owner, subject));
-}
-
-function relationshipSceneParticipants(state: VillageState, sceneId: string) {
-  return new Set(
-    state.episodes.records
-      .filter((episode) => episode.sceneId === sceneId && episode.privateInput.trim())
-      .flatMap((episode) =>
-        episode.actors
-          .filter((actor) =>
-            episode.segments.some((line) => line.speakerId === actor.id && line.heardBy?.includes("player")),
-          )
-          .map((actor) => continuityHolderKey({ kind: "actor", ...actor })),
-      ),
-  );
-}
-
-function queuePerception(resident: VillageCardCharacter, id: string, at: string) {
-  if (resident.perceptionDue?.id !== id && (!resident.perceptionDue || resident.perceptionDue.at <= at))
-    resident.perceptionDue = { id, at };
-}
-
-function changedPerceptionOwners(state: VillageState, versions: readonly ContinuityVersion[]) {
-  const changedRoots = new Set(
-    versions.filter((version) => version.perceptionChanged).map((version) => version.rootId),
-  );
-  return new Set(
-    state.continuity.records.flatMap(({ id, owner }) =>
-      owner && changedRoots.has(id) ? [relationshipKey(owner, continuityActor(state, "player")!)] : [],
-    ),
-  );
-}
-
-export function recordLetterPerception(
-  state: VillageState,
-  residentId: string,
-  mailId: string,
-  at: string,
-  hasReply: boolean,
-  priorRevision: number,
-) {
-  const resident = state.villagers.find(({ characterId }) => characterId === residentId);
-  if (!resident) return;
-  const actor = continuityActor(state, residentId)!;
-  const key = relationshipKey(actor, continuityActor(state, "player")!);
-  const changed = changedPerceptionOwners(
-    state,
-    state.continuity.versions.filter(({ createdRevision }) => createdRevision > priorRevision),
-  );
-  const first = hasReply && !resident.relationshipScene && !resident.perceptionDue && !resident.perceptionAssessed;
-  if (first || changed.has(key)) queuePerception(resident, memoryHash(["letter", mailId, actor.incarnation]), at);
-}
-
-export function perceptionBasis(resident: VillageCardCharacter, hasAnswer: boolean): string | undefined {
-  const due =
-    resident.perceptionDue?.id ??
-    (!hasAnswer && resident.relationshipScene
-      ? memoryHash(["scene", resident.relationshipScene.id, resident.incarnation])
-      : undefined);
-  return due !== resident.perceptionAssessed ? due : undefined;
-}
-
-export function perceptionPrompt(state: VillageState, residentIds: readonly string[]) {
-  const answers = relationshipAnswers(
-    state,
-    residentIds,
-    false,
-    protectedGenerationSources(state.continuity, state.episodes),
-  );
-  const scores = latestRelationshipScores(state.continuity);
-  const romance = latestRomanticInterests(state.continuity);
-  const player = continuityActor(state, "player")!;
-  return state.villagers.flatMap((resident) => {
-    if (!residentIds.includes(resident.characterId)) return [];
-    const actor = { id: resident.characterId, incarnation: resident.incarnation };
-    const key = relationshipKey(actor, player);
-    const answer = answers.get(key);
-    const basis = perceptionBasis(resident, !!answer?.relationshipAnswer);
-    return basis
-      ? [
-          {
-            ...actor,
-            basis,
-            fingerprint: continuityContextRevision(state, actor.id),
-            warmth: scores.get(key)?.relationshipScore ?? 0,
-            romance: romance.get(key)?.romanticInterest ?? 0,
-            ...(answer?.relationshipAnswer
-              ? { previous: answer.relationshipAnswer, ...(answer.id ? { previousVersionId: answer.id } : {}) }
-              : {}),
-          },
-        ]
-      : [];
-  });
-}
-
-export function recordClosedRelationshipScene(state: VillageState, scene: { id: string; endedAt: string }) {
-  const participants = relationshipSceneParticipants(state, scene.id);
-  const episodeVersions = new Set(
-    state.episodes.records
-      .filter(({ sceneId }) => sceneId === scene.id)
-      .flatMap(({ continuityVersionIds }) => continuityVersionIds),
-  );
-  const changed = changedPerceptionOwners(
-    state,
-    state.continuity.versions.filter(({ id }) => episodeVersions.has(id)),
-  );
-  if (!participants.size && !changed.size) return;
-  const roots = new Map(state.continuity.records.map(({ id, owner }) => [id, owner]));
-  const answerOwners = new Set(
-    state.continuity.versions.flatMap((version) => {
-      const owner = roots.get(version.rootId);
-      return version.relationshipAnswerScene === scene.id && owner ? [continuityHolderKey(owner)] : [];
-    }),
-  );
-  for (const resident of knownCardCharacters(state)) {
-    const key = continuityHolderKey({ kind: "actor", id: resident.characterId, incarnation: resident.incarnation });
-    const direction = relationshipKey(
-      { id: resident.characterId, incarnation: resident.incarnation },
-      continuityActor(state, "player")!,
-    );
-    const first =
-      participants.has(key) && !resident.relationshipScene && !resident.perceptionDue && !resident.perceptionAssessed;
-    if (state.villagers.some((row) => row === resident) && (first || changed.has(direction)))
-      queuePerception(resident, memoryHash(["scene", scene.id, resident.incarnation]), scene.endedAt);
-    if (!participants.has(key) || (resident.relationshipScene && resident.relationshipScene.endedAt >= scene.endedAt))
-      continue;
-    const answerSceneId = answerOwners.has(key) ? scene.id : resident.relationshipScene?.answerSceneId;
-    resident.relationshipScene = { id: scene.id, endedAt: scene.endedAt, ...(answerSceneId ? { answerSceneId } : {}) };
-  }
-}
-
-export function dueRelationshipAnswers(
-  state: VillageState,
-  calendar: { date: string; timeZone: string; instant: string },
-  residentIds: readonly string[],
-  sceneId?: string,
-  admittedRevision = state.continuity.revision,
-  currentParticipants: readonly { id: string; incarnation: string }[] = [],
-) {
-  const participants = sceneId ? relationshipSceneParticipants(state, sceneId) : undefined;
-  for (const actor of currentParticipants) participants?.add(continuityHolderKey({ kind: "actor", ...actor }));
-  const answers = relationshipAnswers(state, residentIds, true);
-  if (!sceneId)
-    return { owners: perceptionPrompt(state, residentIds).map(({ id, incarnation }) => ({ id, incarnation })) };
-  const scores = latestRelationshipScores(state.continuity);
-  const player = continuityActor(state, "player")!;
-  const owners = cardCharacters(state).flatMap((resident) => {
-    const actor = { id: resident.characterId, incarnation: resident.incarnation };
-    if (
-      !residentIds.includes(actor.id) ||
-      (participants ? !participants.has(continuityHolderKey({ kind: "actor", ...actor })) : !resident.relationshipScene)
-    )
-      return [];
-    const key = relationshipKey(actor, player);
-    const answer = answers.get(key);
-    const score = scores.get(key);
-    if ((answer?.createdRevision ?? 0) > admittedRevision || (score?.createdRevision ?? 0) > admittedRevision)
-      return [];
-    if (!answer?.relationshipAnswer) return [actor];
-    const roots = new Set(
-      state.continuity.records
-        .filter((record) => record.owner?.id === actor.id && record.owner.incarnation === actor.incarnation)
-        .map((record) => record.id),
-    );
-    const milestone = state.continuity.versions.some(
-      (version) =>
-        version.relationshipMilestone &&
-        version.createdRevision > answer.createdRevision &&
-        roots.has(version.rootId) &&
-        version.about[0]?.id === player.id &&
-        version.about[0].incarnation === player.incarnation,
-    );
-    const priorDay = capturedSceneCalendar({ startedAt: answer.at }, calendar.timeZone).date;
-    const days = (Date.parse(calendar.date) - Date.parse(priorDay)) / 86_400_000;
-    const change = Math.abs((score?.relationshipScore ?? 0) - (answer.relationshipAnswerScore ?? 0));
-    return milestone || (days >= 2 && change >= 12) ? [actor] : [];
-  });
-  return { owners, ...(sceneId ? { sceneId } : {}) };
-}
-
 export function continuityRelationships(state: VillageState, at: string): RelationshipProfile[] {
   const holder = continuityActor(state, "player"),
     rows = holder ? projections(state, holder, false, at) : [];
-  const scores = latestRelationshipScores(state.continuity);
-  const interests = latestRomanticInterests(state.continuity);
-  const knownIds = new Set(["player", ...knownCardCharacters(state).map((person) => person.characterId)]);
-  const actors = relationshipActors(state).filter((actor) => knownIds.has(actor.id));
-  const answers = relationshipAnswers(state);
   const visibleRoots = new Set(rows.map((row) => row.record.id));
   const learnedReceipts = new Set(
     state.continuity.versions
@@ -568,21 +316,6 @@ export function continuityRelationships(state: VillageState, at: string): Relati
       choices,
       ...((dating === "date" || dating === "exclusive") && { dating }),
       milestones: history.slice(-5),
-      scores: actors
-        .filter((other) => other.id !== actor.id)
-        .map((other) => {
-          const key = relationshipKey(actor, other);
-          const answer = answers.get(key)?.relationshipAnswer;
-          return {
-            person:
-              other.id === "player" && readPlayerIdentity(state).name
-                ? { id: other.id, name: readPlayerIdentity(state).name }
-                : person(state, other.id),
-            score: scores.get(key)?.relationshipScore ?? 0,
-            romanticInterest: interests.get(key)?.romanticInterest ?? 0,
-            ...(answer ? { answer } : {}),
-          };
-        }),
       entries: rows
         .filter(
           ({ record, version }) =>

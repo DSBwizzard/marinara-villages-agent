@@ -32,7 +32,6 @@ const symbols = {
   invitation: "cal",
   plan: "cal",
   world: "sun",
-  relationship: "heart",
   quiet: "leaf",
 } as const;
 function Icon({ name, size = 18 }: { name: keyof typeof icons; size?: number }) {
@@ -218,21 +217,20 @@ function EventViewer({ week, event, portrait, repair, back }: View & { event: Pl
       {event.changes.length > 0 && (
         <div className="wp-changes">
           {event.changes.map((change, i) => (
-            <div className="wp-row" key={i}>
-              <Icon name={change.kind === "Warmth" ? "sun" : "heart"} size={20} />
-              <div>
-                <b>
-                  {label(change.from)} → {label(change.to)}
-                </b>
-                <small>{change.kind}</small>
-              </div>
-              <span>
-                {change.before} → {change.after} &nbsp;
-                <b>
-                  {change.after > change.before ? "+" : ""}
-                  {change.after - change.before}
-                </b>
-              </span>
+            <div key={i}>
+              <b>
+                {label(change.from)} → {label(change.to)}
+              </b>
+              {change.before && (
+                <p>
+                  <small>Before</small>
+                  {change.before}
+                </p>
+              )}
+              <p>
+                <small>{change.before ? "After" : "Perspective"}</small>
+                {change.after}
+              </p>
             </div>
           ))}
         </div>
@@ -410,8 +408,7 @@ export function WeeklyPlanner({
                   ))}
                 </dl>
                 <small>
-                  Counts cover retained reviews. Personal changes include a new Wish, a private perspective or a
-                  relationship change.
+                  Counts cover retained reviews. Personal changes include a new Wish or a private Perspective.
                 </small>
               </details>
             )}

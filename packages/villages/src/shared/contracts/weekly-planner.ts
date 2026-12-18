@@ -2,16 +2,15 @@
 export type PlannerChange = {
   from: string;
   to: string;
-  kind: "Warmth" | "Romantic interest";
-  before: number;
-  after: number;
+  before?: string;
+  after: string;
 };
 export type PlannerEvent = {
   id: string;
   date: string;
   minute: number;
   title: string;
-  kind: "meeting" | "thought" | "letter" | "invitation" | "world" | "quiet" | "relationship" | "plan";
+  kind: "meeting" | "thought" | "letter" | "invitation" | "world" | "quiet" | "plan";
   people: string[];
   lines: { author?: string; text: string }[];
   facts: string[];

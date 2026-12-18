@@ -199,31 +199,10 @@ function coerceCardCharacter(value: unknown, applySpriteDefaults: boolean): Vill
   if (!cardSnapshot || cardSnapshot.id !== characterId) return null;
   if (typeof raw.letterFontId !== "string" || raw.letterFontId.length > 120)
     throw new Error("This saved resident needs a current writing-style assignment.");
-  const relationshipScene = asRecord(raw.relationshipScene);
-  const relationshipSceneEndedAt = asIsoString(relationshipScene.endedAt);
-  const perceptionDue = asRecord(raw.perceptionDue);
-  const perceptionAt = asIsoString(perceptionDue.at);
   const savedSprites = coerceSpriteManager(raw.spriteManager);
   const spriteManager = applySpriteDefaults ? withMariSpriteDefaults(characterId, savedSprites) : savedSprites;
   return {
     incarnation: raw.incarnation,
-    ...(perceptionAt && typeof perceptionDue.id === "string" && /^[a-f0-9]{64}$/.test(perceptionDue.id)
-      ? { perceptionDue: { id: perceptionDue.id, at: perceptionAt } }
-      : {}),
-    ...(typeof raw.perceptionAssessed === "string" && /^[a-f0-9]{64}$/.test(raw.perceptionAssessed)
-      ? { perceptionAssessed: raw.perceptionAssessed }
-      : {}),
-    ...(relationshipSceneEndedAt && typeof relationshipScene.id === "string" && relationshipScene.id.length <= 180
-      ? {
-          relationshipScene: {
-            id: relationshipScene.id,
-            endedAt: relationshipSceneEndedAt,
-            ...(typeof relationshipScene.answerSceneId === "string" && relationshipScene.answerSceneId.length <= 180
-              ? { answerSceneId: relationshipScene.answerSceneId }
-              : {}),
-          },
-        }
-      : {}),
     characterId,
     letterFontId: raw.letterFontId,
     cardSnapshot,
@@ -1092,8 +1071,6 @@ export function decodeReturnCatchup(
       throw new Error("The saved Village catch-up batch could not be read.");
     if (historical && !["completed", "cancelled"].includes(String(batch.status)))
       throw new Error("The saved Village catch-up history contains unfinished work.");
-    if (batch.relationshipRefresh !== undefined && batch.relationshipRefresh !== true)
-      throw new Error("The saved Village relationship refresh could not be read.");
     if (
       typeof batch.budgetDate !== "string" ||
       !/^\d{4}-\d{2}-\d{2}$/.test(batch.budgetDate) ||
@@ -1143,7 +1120,7 @@ export function decodeReturnCatchup(
         if (
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
-          !["encounter", "routine", "world", "relationship", "activity"].includes(String(row.kind)) ||
+          !["encounter", "routine", "world", "activity"].includes(String(row.kind)) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||
@@ -1159,16 +1136,12 @@ export function decodeReturnCatchup(
             (row.actorIds.length < 2 || !row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
           ((row.kind === "routine" || row.kind === "activity") && (row.actorIds.length !== 1 || !!row.venueId)) ||
           (row.kind === "activity" && row.endsAt !== batch.until) ||
-          (row.kind === "relationship" &&
-            (row.startsAt !== batch.until || !!row.venueId || row.zoneId !== undefined)) ||
           (row.kind === "world" && (!row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
           !Array.isArray(row.facts) ||
           row.facts.some((fact) => typeof fact !== "string")
         )
           throw new Error("The saved Village catch-up opportunities could not be read.");
       }
-      if (batch.opportunities.slice(0, -1).some((row) => asRecord(row).kind === "relationship"))
-        throw new Error("The saved Village relationship refresh must follow catch-up history.");
     }
     if (batch.records !== undefined) {
       if (

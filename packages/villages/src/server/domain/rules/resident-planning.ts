@@ -11,13 +11,10 @@ import {
   OBSERVED_MEMORY_DIRECTION,
   RESIDENT_KEEP,
   NARRATION_SEGMENT_CHARACTERS,
-  RELATIONSHIP_ANSWER,
-  RELATIONSHIP_ANSWER_STYLE,
   RELATIONSHIP_DIRECTION,
   RELATIONSHIP_KEEP,
   residentReflectionSchema,
 } from "./narration-contract.js";
-import { isRelationshipAnswer } from "./continuity.js";
 import { memoryRequire } from "./memory-integrity.js";
 import { readNarrationNativeCommand } from "./narration-command-contract.js";
 import { narrationAccessPrompt } from "./narration-access.js";
@@ -33,7 +30,6 @@ import type {
 } from "../models/world.js";
 import { VILLAGE_SHARED_SETTING_RULE } from "./narrative-grounding.js";
 import { venueZones } from "./venue-zones.js";
-import type { perceptionPrompt } from "./continuity-library.js";
 
 import { PERSONAL_LETTER_INSTRUCTION } from "./personal-letter.js";
 import { renderPlayerBackgroundContext } from "./player-background.js";
@@ -415,7 +411,6 @@ export type ResidentPlanningContext = {
   personal?: z.infer<typeof personalContext>;
   bookedMeeting?: true;
   activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string; unit?: string }[] };
-  perception?: ReturnType<typeof perceptionPrompt>;
   narration: ResidentNarrationCapture;
 };
 const id = z.string().min(1).max(160),
@@ -430,9 +425,7 @@ const personalContext = z
       .max(6),
     reply: pendingInvitation.optional(),
     contacts: z
-      .array(
-        z.object({ id, name: z.string(), warmth: z.number().optional(), interest: z.number().optional() }).strict(),
-      )
+      .array(z.object({ id, name: z.string(), perspective: z.string().max(640).optional() }).strict())
       .max(6)
       .optional(),
     purposeful: z.literal(true).optional(),
@@ -559,14 +552,6 @@ const proposal = z
   .refine((row) => !row.source || !!row[row.source], "The label must match the resident event.")
   .transform(({ type: _format, source: _label, ...value }) => value);
 export type ResidentPlanningProposal = z.infer<typeof proposal>;
-export const unchangedPerception = z.object({ owner: id, unchanged: z.literal(true) }).strict();
-const newPerception = z
-  .object({
-    owner: id,
-    answer: z.array(z.string().refine(isRelationshipAnswer)).length(1),
-    protection: z.unknown().optional(),
-  })
-  .strict();
 
 /** One common fictional source; native scheduling and housing remain explicit code-owned proposals. */
 export function buildResidentPlanningMessages(context: ResidentPlanningContext): CapabilityLanguageModelMessage[] {
@@ -610,7 +595,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   : []),
               ]
             : [
-                "Choose what matters today. Find a concrete next step for an interest, Wish, unfinished business or someone you want to know better. Use only your own knowledge. Match people by id to your memories. Warmth and interest are your feelings. Consider recent time together, refusals, and curiosity about less familiar neighbours. A friendship can continue. Never assume a stranger's interests or availability beyond the options.",
+                "Choose what matters today. Find a concrete next step for an interest, Wish, unfinished business or someone you want to know better. Use only your own knowledge. Match people by id to your memories. Your Perspective is your own view of that person. You cannot know what they privately think of you. Consider recent time together, refusals, and curiosity about less familiar neighbours. A friendship can continue. Never assume a stranger's interests or availability beyond the options.",
                 "Decide what you want first. Would company help, get in the way, or expose something private? Choose a solo option if you would rather do it alone. Only invite a particular person for a reason. Dates are local. A meeting may take place tomorrow.",
                 ...(wishes.length
                   ? [
@@ -734,70 +719,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         }),
       },
     ];
-  if (offered.kind === "relationship") {
-    const { entries, protections, relationships } = capture.context.prompt;
-    const due = new Set(capture.relationshipAnswerIds);
-    const residents = context.residents
-      .filter((row) => due.has(row.characterId))
-      .map((resident) => {
-        const id = resident.characterId;
-        return {
-          ...resident,
-          warmth:
-            context.perception?.find((row) => row.id === id)?.warmth ??
-            relationships?.find((row) => row.for === id && row.about === "player")?.score ??
-            0,
-          romance:
-            context.perception?.find((row) => row.id === id)?.romance ??
-            relationships?.find((row) => row.for === id && row.about === "player")?.romanticInterest ??
-            0,
-          previous: context.perception?.find((row) => row.id === id)?.previous,
-          remembered: entries.filter(
-            (row) => row.for === id && Array.isArray(row.about) && row.about.includes("player"),
-          ),
-          exchanges: Object.values(capture.context.historical)
-            .flatMap((source) =>
-              (source.kind === "speech" || source.kind === "written") &&
-              (source.actorId === id || source.actorId === "player")
-                ? source.perceptions
-                    .filter((row) => row.actorId === id && row.channel === "words")
-                    .map((row) => ({ by: source.actorId, text: row.text }))
-                : [],
-            )
-            .slice(-12),
-          protections: protections
-            .filter((row) => row.for === id)
-            .map(({ id, for: holder, forgotten }) => ({ id, for: holder, forgotten })),
-        };
-      });
-    return [
-      {
-        role: "system",
-        content: [
-          "Write only private Perception blurbs about the player. Return JSON {keep:[{owner:resident ID,answer:[one sentence]}]}. If the previous line still fits, return {owner:resident ID,unchanged:true} for that Villager.",
-          RELATIONSHIP_ANSWER_STYLE,
-          "Consider both the final Warmth and signed Romance scores, the card, and what each Villager personally knows, including prior answers and boundaries. Zero is neutral. Address the player directly without reciting scores or unrelated private facts. Use only each Villager's own known history.",
-          'When protectionRequired is true, include protection:{roots:[applicable supplied protected root IDs, or an empty array],disposition:"clear"} only after checking the lines against the resident’s memory protections.',
-        ].join("\n\n"),
-      },
-      {
-        role: "user",
-        content: JSON.stringify({
-          player: context.playerPersonaName,
-          relationshipAnswersDue: capture.relationshipAnswerIds,
-          residents,
-          protectionRequired: capture.context.protectedRoots.length > 0,
-        }),
-      },
-    ];
-  }
   // An accepted appointment already has a place, participants and attendance.
   // Ask only for the encounter and witnessed reactions. Keep the same evidence pipeline.
   const meeting = context.bookedMeeting;
   const exchange = [
     "Give this exchange a reason to happen. Use the actual place, the purpose of any accepted invitation, each person's own expectations and unfinished interests. Let them do something specific, respond to each other and take the exchange somewhere. Allow a quiet ending.",
-    "For each participant decide independently what they felt before and after. Did trust or enjoyment of this person's company change? Separately, did they feel a new spark, growing attraction, cooling or discomfort with the prospect of romance? Attraction can start from zero before flirting or friendship, be one-sided or coexist with dislike. Friendship, kindness and acceptance alone imply no attraction. Neither feeling needs to change.",
-    'For a lasting personal reaction use a keep row {"for":["witness ID"],"about":["other resident ID"],"text":"one sentence in first person about my own reaction","source":["line ID spoken by the other resident"]}. Never assert another mind or an unwitnessed fact. Use actual IDs. If feelings changed add a relationship object inside the same row. Use impact for Warmth (small-positive, small-negative, meaningful-positive or meaningful-negative) and romance for attraction (grows from neutral or positive, fades toward neutral, unwelcome for aversion, eases to reduce aversion). Include either, both, or neither. Omit unchanged fields and never assign points.',
+    "Weigh each participant independently. What does this change about how they see the other or what they would do next? Feelings can conflict. Preserve unresolved doubts and earlier feelings that still matter. Friendship, intimacy and attraction can develop independently. Routine contact may change nothing.",
+    'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
     'Consider whether something here inspired a specific private Wish beyond the meeting, distinct from enduring traits and current aims. Only if so add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
   ];
   const text = (
@@ -830,7 +758,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
           ...(context.catchup
             ? [
-                "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves. For an optional private impression use class:perspective, for:[one resident], text and source:[IDs of lines they heard]. When about names someone else, the Memory preserves the witnessed words. An ordinary impression needs no relationship score.",
+                "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves. For an optional private impression use class:perspective, for:[one resident], text and source:[IDs of lines they heard]. When about names someone else, the Memory preserves the witnessed words.",
               ]
             : []),
           "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
@@ -844,13 +772,6 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           OBSERVED_MEMORY_DIRECTION,
           RELATIONSHIP_DIRECTION,
           RELATIONSHIP_KEEP,
-          ...(capture.relationshipAnswerIds?.length
-            ? [
-                "Relationship answers can accompany an encounter or private reflection.",
-                RELATIONSHIP_ANSWER,
-                JSON.stringify({ relationshipAnswersDue: capture.relationshipAnswerIds }),
-              ]
-            : []),
           "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; venue.trip with actors,venue and one spoken decision per traveler for an immediate group journey; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; residence approval does not relocate anyone. Reflections and letters perform no native commands.",
           "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Use independent:true for unrelated optional effects. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
           context.catchup
@@ -1201,35 +1122,6 @@ export function readResidentPlanningProposal(
     return value;
   }
   memoryRequire(!value.mail?.keepsake, "Only an Activity follow-up can offer a Keepsake");
-  if (context.narration.opportunity.kind === "relationship") {
-    memoryRequire(
-      !value.encounter &&
-        !value.reflection &&
-        !value.mail &&
-        !value.commands.length &&
-        !value.requires.length &&
-        !value.planId &&
-        !value.planWishId &&
-        !value.routineIdea &&
-        !value.housingRequests.length &&
-        value.keep.length <= 4,
-      "relationship catch-up accepts only private blurbs",
-    );
-    if (context.perception) {
-      const offered = new Map(context.perception.map((row) => [row.id, row]));
-      for (const raw of value.keep) {
-        const change = newPerception.or(unchangedPerception).parse(raw);
-        const resident = offered.get(change.owner);
-        memoryRequire(
-          resident && (!("unchanged" in change) || resident.previous),
-          "Perception result needs one offered Villager and an existing line to keep",
-        );
-        offered.delete(change.owner);
-      }
-      memoryRequire(!offered.size, "Perception result needs a response for each offered Villager");
-    }
-    return value;
-  }
   memoryRequire(
     [value.encounter, value.reflection, value.mail].filter(Boolean).length <= 1,
     "choose one resident fictional source",
@@ -1347,27 +1239,6 @@ const contextSchema = z
     plans: z.array(socialPlanSchema).max(6),
     personal: personalContext.optional(),
     bookedMeeting: z.literal(true).optional(),
-    perception: z
-      .array(
-        z
-          .object({
-            id,
-            incarnation: id,
-            basis: z.string().regex(/^[a-f0-9]{64}$/),
-            fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-            warmth: z.number().int().min(-100).max(100),
-            romance: z.number().int().min(-20).max(20),
-            previous: z.string().max(320).optional(),
-            previousVersionId: z
-              .string()
-              .regex(/^continuity-version-[a-f0-9]{32}$/)
-              .optional(),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(4)
-      .optional(),
     activity: z
       .object({
         purpose: z.string().min(1).max(240).optional(),
@@ -1408,7 +1279,6 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
       !value.catchup &&
         !context.activity &&
         !context.personal &&
-        !context.perception &&
         !context.plans.length &&
         !context.housing.length &&
         capture.opportunity.kind === "encounter" &&
@@ -1439,8 +1309,7 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
       "The private choice changed participants or terms",
     );
   }
-  const relationship = capture.opportunity.kind === "relationship";
-  const historical = !!value.catchup && !relationship && capture.opportunity.kind !== "activity";
+  const historical = !!value.catchup && capture.opportunity.kind !== "activity";
   memoryRequire(
     context.moment.instant === capture.context.at &&
       new Set(context.residents.map((row) => row.characterId)).size === context.residents.length &&
@@ -1457,22 +1326,6 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
           !context.housing.length &&
           !context.plans.length)) &&
       !!capture.historical === historical &&
-      (!relationship ||
-        ((!value.catchup
-          ? !!context.perception && value.reviewBasis !== undefined
-          : value.catchup.until === capture.context.at) &&
-          !value.socialPlan &&
-          !context.housing.length &&
-          !context.plans.length)) &&
-      (!context.perception ||
-        (relationship &&
-          context.perception.length === capture.relationshipAnswerIds?.length &&
-          new Set(context.perception.map(({ id }) => id)).size === context.perception.length &&
-          context.perception.every(
-            (row) =>
-              capture.relationshipAnswerIds?.includes(row.id) &&
-              capture.actors.some((actor) => actor.id === row.id && actor.incarnation === row.incarnation),
-          ))) &&
       (!value.catchup ||
         (value.catchup.world.seed === capture.context.seed && value.catchup.world.setupAt === capture.context.setupAt)),
     "resident planning changed historical world",

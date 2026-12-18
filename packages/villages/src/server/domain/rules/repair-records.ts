@@ -19,7 +19,13 @@ import { badRequest, conflict, repairFieldError } from "./errors.js";
 import { memoryHash, memoryRequire, memoryString, memoryTimestamp } from "./memory-integrity.js";
 import { continuityRepairEntries, changeContinuityMemory } from "./continuity-library.js";
 import { continuityActor } from "./continuity-actors.js";
-import { continuityHolderKey, continuityVersionId, protectContinuity, witnessedMemoryText } from "./continuity.js";
+import {
+  continuityHolderKey,
+  isDirectionalPerspective,
+  continuityVersionId,
+  protectContinuity,
+  witnessedMemoryText,
+} from "./continuity.js";
 import { agendaRepairRecords, applyAgendaRepair, routineRepairRecord, applyRoutineRepair } from "./repair-agenda.js";
 import { homeRepairRecords, applyHomeRepair } from "./repair-homes.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
@@ -135,13 +141,6 @@ const choices = (
   options: { value: string; label: string }[],
 ): RepairField => ({ key, label, value, type: "choice", options });
 const actions = [{ id: "correct", label: "Modify" }];
-const relationshipMeaning = (version: ContinuityVersion) =>
-  version.relationshipScore !== undefined ||
-  version.romanticInterest !== undefined ||
-  version.relationshipAnswer !== undefined ||
-  !!version.relationshipDay ||
-  !!version.romanticDay ||
-  !!version.perceptionChanged;
 type ScopedRepairRecord = RepairRecord & { location?: { kind: "place" | "venue"; id: string; zoneId?: string } };
 
 export function worldRepairRecords(
@@ -152,6 +151,7 @@ export function worldRepairRecords(
   includePlaceScopes = false,
 ): ScopedRepairRecord[] {
   const records: ScopedRepairRecord[] = [];
+  const directions = new Set(state.continuity.versions.filter(isDirectionalPerspective).map((v) => v.rootId));
   records.push(...arrangementRepairRecords(state), ...homeRepairRecords(state, at));
   records.push(...relationshipRepairRecords(state, personId));
   const add = (
@@ -433,7 +433,7 @@ export function worldRepairRecords(
                     !!row.version.agenda ||
                     !!row.version.parentId ||
                     continuityHolderKey(row.record.owner) !== continuityHolderKey(row.holder) ||
-                    relationshipMeaning(row.version),
+                    directions.has(row.record.id),
                 },
               ]
             : []),
@@ -445,7 +445,9 @@ export function worldRepairRecords(
           ).map((field) =>
             row.record.offer ||
             row.version.agenda ||
-            relationshipMeaning(row.version) ||
+            (row.record.owner &&
+              continuityHolderKey(row.record.owner) === continuityHolderKey(row.holder) &&
+              directions.has(row.record.id)) ||
             (field.key === "current" && row.version.closed)
               ? { ...field, readOnly: true }
               : field,
@@ -1162,7 +1164,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
           root.offer ||
           ownershipVersion.parentId ||
           ownershipVersion.agenda ||
-          relationshipMeaning(ownershipVersion) ||
+          state.continuity.versions.some((v) => v.rootId === root.id && isDirectionalPerspective(v)) ||
           !["perspective", "desire", "motivation", "commitment"].includes(str("class")) ||
           !continuityActor(state, newOwner))
       )

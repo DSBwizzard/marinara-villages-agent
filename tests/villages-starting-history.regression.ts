@@ -23,7 +23,7 @@ import { createStartingTies } from "../packages/villages/src/server/features/res
 import { createResidentRoster } from "../packages/villages/src/server/features/residents/resident-roster-service.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
-import { relationshipAttitudes } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -243,7 +243,6 @@ await runCase("starting-history/ten-card-cost", async () => {
             about: ["guest"],
             class: "perspective",
             text: "Mara trusts the keeper.",
-            attitude: { warmth: 3, romance: 0 },
             citations: [{ sourceId: prior.id }, { sourceId: card.id }],
           },
           {
@@ -251,7 +250,6 @@ await runCase("starting-history/ten-card-cost", async () => {
             about: ["mara"],
             class: "perspective",
             text: "The keeper avoids Mara.",
-            attitude: { warmth: -3, romance: 0 },
             citations: [{ sourceId: card.id }],
           },
         ],
@@ -301,13 +299,10 @@ await runCase("starting-history/ten-card-cost", async () => {
     const village = await f.cold();
     assert(startingHistoryReady(village));
     assert.deepEqual(
-      relationshipAttitudes(
-        village.continuity,
-        ["mara", "guest"].map((id) => continuityActor(village, id)!),
-      )
-        .map((row) => row.score)
-        .sort((a, b) => a - b),
-      [-60, 60],
+      captureContinuityContext(village, ["mara", "guest"], "", at)
+        .prompt.relationships?.map((row) => row.perspective)
+        .sort(),
+      ["Mara trusts the keeper.", "The keeper avoids Mara."],
     );
     const source = village.episodes.records.flatMap((episode) => episode.grounding).find((row) => row.excerpt === tie);
     assert(source);
@@ -389,12 +384,11 @@ await runCase("starting-history/existing-save-cost", async () => {
   }
 });
 await runCase("starting-history/later-arrivals", async () => {
-  const note = (owner: string, subject: string, warmth: number, romance: number, text: string, sourceId: string) => ({
+  const note = (owner: string, subject: string, text: string, sourceId: string) => ({
     for: [owner],
     about: [subject],
     class: "perspective",
     text,
-    attitude: { warmth, romance },
     citations: [{ sourceId }],
   });
   const lore = "Mara confía en Ada por encima de casi todos. Ada evita a Mara.";
@@ -402,15 +396,15 @@ await runCase("starting-history/later-arrivals", async () => {
   const f = await fixture(
     (packet) => {
       packets.push(packet.pending);
-      const friendship = note("mara", "player", 3, 0, "The player is Mara's closest friend.", "persona:identity");
+      const friendship = note("mara", "player", "The player is Mara's closest friend.", "persona:identity");
       if (packet.pending.includes("mara")) return { notes: [friendship], conflicts: [] };
       if (packet.pending.includes("ada")) {
         const sourceId = packet.sources.find((row) => row.content.includes(lore))!.id;
         return {
           notes: [
-            note("mara", "ada", 3, 0, "Mara trusts Ada.", sourceId),
-            note("ada", "mara", -3, 0, "Ada avoids Mara.", sourceId),
-            note("ada", "player", 0, 2, "Ada has a crush on the player.", "card:ada:scenario"),
+            note("mara", "ada", "Mara trusts Ada.", sourceId),
+            note("ada", "mara", "Ada avoids Mara.", sourceId),
+            note("ada", "player", "Ada has a crush on the player.", "card:ada:scenario"),
             friendship,
           ],
           conflicts: [],
@@ -418,8 +412,8 @@ await runCase("starting-history/later-arrivals", async () => {
       }
       return {
         notes: [
-          note("john", "ada", 2, 0, "John enjoys Ada's company.", "card:john:scenario"),
-          note("ada", "john", 2, 0, "Ada enjoys John's company.", "card:john:scenario"),
+          note("john", "ada", "John enjoys Ada's company.", "card:john:scenario"),
+          note("ada", "john", "Ada enjoys John's company.", "card:john:scenario"),
         ],
         conflicts: [],
       };
@@ -432,10 +426,9 @@ await runCase("starting-history/later-arrivals", async () => {
   };
   const score = async (owner: string, subject: string) => {
     const state = await f.cold();
-    return relationshipAttitudes(state.continuity, [
-      continuityActor(state, owner)!,
-      continuityActor(state, subject)!,
-    ]).find((entry) => entry.for === owner && entry.about === subject);
+    return captureContinuityContext(state, [owner, subject], "", at).prompt.relationships?.find(
+      (e) => e.for === owner && e.about === subject,
+    )?.perspective;
   };
   try {
     await mutate((state) => {
@@ -459,7 +452,7 @@ await runCase("starting-history/later-arrivals", async () => {
         }),
     });
     await f.feature.prepare();
-    assert.deepEqual(await score("mara", "player"), { for: "mara", about: "player", score: 60, romanticInterest: 0 });
+    assert.equal(await score("mara", "player"), "The player is Mara's closest friend.");
     const firstDay = await f.cold();
     const owner = continuityActor(firstDay, "mara")!,
       subject = continuityActor(firstDay, "player")!;
@@ -475,7 +468,7 @@ await runCase("starting-history/later-arrivals", async () => {
         current: true,
         text: "Mara recoils from the betrayal.",
         sourceIds: ["admission"],
-        relationship: { impact: "turning-negative", romance: "unwelcome" },
+        relationship: true,
       },
       {
         seed: firstDay.seed,
@@ -485,7 +478,6 @@ await runCase("starting-history/later-arrivals", async () => {
         actors: [owner, subject],
         subjects: [subject],
         relationshipActors: [owner, subject],
-        relationshipCalendar: { date: at.slice(0, 10), historical: {} },
         continuityRevision: firstDay.continuity.revision,
         protectedRoots: [],
         supplied: [],
@@ -505,9 +497,7 @@ await runCase("starting-history/later-arrivals", async () => {
       },
     );
     const reaction = afterBreach.versions.at(-1)!;
-    assert.equal(reaction.relationshipDay?.start, 60);
-    assert.equal(reaction.relationshipScore, 50);
-    assert.equal(reaction.romanticInterest, -1);
+    assert.equal(reaction.relationship, true);
     const scope = villageWorldScope(await f.cold());
     await mutate((state) =>
       applyRelationshipRepair(
@@ -516,7 +506,7 @@ await runCase("starting-history/later-arrivals", async () => {
         "player",
         {
           operationId: "changed-since-founding",
-          values: { warmth: -62, romance: -4 },
+          values: { perspective: "I keep my distance." },
         } as Parameters<typeof applyRelationshipRepair>[3],
         at,
       ),
@@ -524,20 +514,16 @@ await runCase("starting-history/later-arrivals", async () => {
     await roster.setVisitor("ada", scope, true);
     await f.service.settleBackgroundWork();
     assert.deepEqual(packets, [["mara", "leo"], ["ada"]]);
-    assert.equal((await score("mara", "player"))?.score, -62);
-    assert.equal((await score("mara", "ada"))?.score, 60);
-    assert.equal((await score("ada", "mara"))?.score, -60);
-    assert.equal((await score("ada", "player"))?.romanticInterest, 4);
+    assert.equal(await score("mara", "player"), "I keep my distance.");
+    assert.equal(await score("mara", "ada"), "Mara trusts Ada.");
+    assert.equal(await score("ada", "mara"), "Ada avoids Mara.");
+    assert.equal(await score("ada", "player"), "Ada has a crush on the player.");
     assert.equal(await score("leo", "ada"), undefined);
-    assert(
-      !continuityRelationships(await f.cold(), at).some(
-        (row) => row.characterId === "ada" || row.scores.some(({ person }) => person.id === "ada"),
-      ),
-    );
+    assert(!continuityRelationships(await f.cold(), at).some((row) => row.characterId === "ada"));
     await roster.addVillager("john");
     await f.service.settleBackgroundWork();
-    assert.equal((await score("john", "ada"))?.score, 25);
-    assert.equal((await score("ada", "john"))?.score, 25);
+    assert.equal(await score("john", "ada"), "John enjoys Ada's company.");
+    assert.equal(await score("ada", "john"), "Ada enjoys John's company.");
     await roster.setVisitor("ada", scope, false);
     await roster.setVisitor("ada", scope, true);
     await mutate((state) => {
@@ -545,8 +531,8 @@ await runCase("starting-history/later-arrivals", async () => {
     });
     await roster.addVillager("ada", undefined, undefined, scope);
     await f.feature.prepare();
-    assert.equal((await score("ada", "player"))?.romanticInterest, 4);
-    assert.equal((await score("mara", "player"))?.score, -62);
+    assert.equal(await score("ada", "player"), "Ada has a crush on the player.");
+    assert.equal(await score("mara", "player"), "I keep my distance.");
     assert.deepEqual(packets, [["mara", "leo"], ["ada"], ["john"]]);
   } finally {
     f.close();
@@ -1207,7 +1193,6 @@ await runCase("starting-history/retained-reading-retry", async () => {
         about: [attempts === 1 ? "Mara" : "player"],
         class: "perspective",
         text: "Mara trusts the player.",
-        attitude: { warmth: 2, romance: 0 },
         citations: [{ sourceId: evidence.id, quote: "Mara trusts the player." }],
       };
       if (attempts === 1) {
@@ -1360,9 +1345,8 @@ await runCase("starting-history/source-validation", async () => {
       if (invalid === "private-player") value.notes[1].for = ["player"];
       if (invalid === "audience") value.notes[0].for = ["outsider"];
       if (["range", "duplicate", "group", "self", "history"].includes(invalid)) {
-        Object.assign(value.notes[invalid === "history" ? 0 : 1], {
-          attitude: { warmth: invalid === "range" ? 5 : 3, romance: 0 },
-        });
+        if (invalid === "range") value.notes[1].text = "X".repeat(641);
+        if (invalid === "history") Object.assign(value.notes[0], { relationship: true });
         if (invalid === "duplicate") value.notes.push(value.notes[1]);
         if (invalid === "group") value.notes[1].about.push("player");
         if (invalid === "self") value.notes[1].about = ["mara"];

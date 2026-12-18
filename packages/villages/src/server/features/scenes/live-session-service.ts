@@ -13,7 +13,6 @@ import { managerResidentSprite } from "../../domain/rules/sprite-manager-model.j
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { completeVisitorIntroduction, PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { queueTrespassReaction } from "../../domain/rules/scene-trespass.js";
@@ -236,7 +235,6 @@ export function createLiveScenes({
         return;
       }
       if (state.seed === session.villageSeed && session.endedAt && ["player", "scene"].includes(session.endReason)) {
-        recordClosedRelationshipScene(state, session);
         recordSceneFollowup(state, session);
       }
     });

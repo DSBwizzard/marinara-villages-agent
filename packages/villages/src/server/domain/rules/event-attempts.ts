@@ -27,7 +27,7 @@ export type EventAttemptLedger = {
       opportunityId: string;
       incarnations: Record<string, string>;
       versions: string[];
-      changes: import("../../../shared/contracts/weekly-planner.js").PlannerChange[];
+      changes: { from: string; to: string; before?: string; after: string }[];
       housing?: string[];
       planId?: string;
     };

@@ -462,7 +462,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     if (captures.length === 1)
       return {
         content:
-          'The sunny site sounds right for your pie stand.\n\n[memories]: {"memories":[{"owner":"mara","about":"player","warmth":"warmer","source":[{"spoken":1}]}]}',
+          'The sunny site sounds right for your pie stand.\n\n[memories]: {"memories":[{"owner":"mara","about":"player","perspective":"I trust them.","source":[{"spoken":1}]}]}',
         finishReason: "stop",
       };
     if (captures.length === 2) {
@@ -534,8 +534,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     const noRecalledNotes = (prompt: string) => {
       assert.equal(prompt.split("[memories]").length, 2);
       assert(!prompt.includes('"memories":['));
-      assert(!prompt.includes('"owner":"mara","about":"player","warmth":"warmer"'));
-      assert(!prompt.replace('{"owner":"listener ID","warmth":"warmer"}', "").includes('"warmth":"warmer"'));
+      assert(!prompt.includes('"owner":"mara","about":"player","perspective"'));
     };
     noRecalledNotes(captures[3]);
     assert.equal(captures.length, 4);

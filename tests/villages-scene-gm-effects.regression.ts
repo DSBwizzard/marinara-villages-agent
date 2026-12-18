@@ -217,7 +217,7 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const response = ++calls;
     if (response > 1) {
       assert.equal(prompt.split("[memories]:").length, 2);
-      assert.match(prompt, /lasting changes only, consider fondness and attraction separately/u);
+      assert.match(prompt, /my complete current view/u);
       assert(!prompt.includes('"memories":['));
       assert(!prompt.includes('"owner":"neighbor"'));
       return {
@@ -308,7 +308,7 @@ await runCase("gm-effects/relationship-answer", async () => {
       const ending = ++calls === 2;
       const fit = messages.map(({ content }) => content).join("\n");
       assert(!fit.includes('"relationshipAnswersDue"'));
-      assert.equal(fit.includes('["mara","player","open to company, some romantic curiosity"]'), ending);
+      assert.equal(fit.includes('["mara","player","I like how they made room for me."]'), ending);
       if (!ending) {
         return {
           content: JSON.stringify({
@@ -323,7 +323,8 @@ await runCase("gm-effects/relationship-answer", async () => {
                   about: ["player"],
                   class: "perspective",
                   current: true,
-                  relationship: { impact: "small-positive", romance: "grows" },
+                  relationship: true,
+                  text: "I like how they made room for me.",
                   source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
                 },
               },
@@ -354,7 +355,7 @@ await runCase("gm-effects/relationship-answer", async () => {
               current: true,
               text: ending ? answer : "I feel a little more at ease with the player.",
               source: ending ? ["self"] : [{ spoken: 1 }],
-              relationship: ending ? { answer } : { impact: "small-positive", answer },
+              relationship: true,
               independent: true,
             },
           ],
@@ -386,24 +387,28 @@ await runCase("gm-effects/relationship-answer", async () => {
     const edge = async () => {
       const response = await host.app.inject({ method: "GET", url: "/api/villages/relationships" });
       assert.equal(response.statusCode, 200, response.body);
-      return response.json().profiles.find((row: { characterId: string }) => row.characterId === "mara").scores[0];
+      assert(!response.body.includes("I like how they made room for me."));
+      return fixtureVillageState(host.records.get("villages-village").data, host.records).continuity.versions.filter(
+        (v) => v.relationship,
+      );
     };
     try {
       assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
       const turn = await send(false);
       assert.equal(turn.statusCode, 200, turn.body);
       const firstEdge = await edge();
-      assert.equal(firstEdge.score, 3);
-      assert.equal(firstEdge.romanticInterest, 1);
-      assert.equal(firstEdge.answer, undefined);
+      assert.deepEqual(
+        firstEdge.map((v) => v.text),
+        ["I like how they made room for me."],
+      );
       const cold = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
       try {
         const scene = (await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
         cold.model.chatComplete = async (messages) => {
           const text = messages.map((row) => row.content).join("\n");
           assert.doesNotMatch(text, /relationshipScore|romanticInterest/);
-          const attitudes = text.split("\n").find((line) => line.includes("Private attitudes"));
-          assert(attitudes && attitudes.includes('["mara","player","open to company, some romantic curiosity"]'));
+          const attitudes = text.split("\n").find((line) => line.includes("Private Perspectives"));
+          assert(attitudes && attitudes.includes('["mara","player","I like how they made room for me."]'));
           assert.doesNotMatch(attitudes, /\["player","mara"/);
           return { content: "Mara makes room beside her.", finishReason: "stop" };
         };
@@ -420,7 +425,7 @@ await runCase("gm-effects/relationship-answer", async () => {
           },
         });
         assert.equal(response.statusCode, 200, response.body);
-        assert.doesNotMatch(response.body, /open to company|romantic curiosity/);
+        assert(!response.body.includes("I like how they made room for me."));
       } finally {
         await cold.stop();
       }
@@ -429,10 +434,7 @@ await runCase("gm-effects/relationship-answer", async () => {
       assert.equal(host.scene().status, "closed");
       if (native) assert(host.scene().lines.some((line) => line.content.includes("the light falls across the bench")));
       const closingEdge = await edge();
-      assert.equal(closingEdge.answer, undefined);
-      assert.equal(closingEdge.score, 3);
-      const saved = fixtureVillageState(host.records.get("villages-village").data, host.records);
-      assert.equal(saved.villagers[0].relationshipScene?.id, host.scene().id);
+      assert.deepEqual(closingEdge, firstEdge);
       assert.equal(calls, 2);
       assert(!host.scene().lines.some((line) => line.content.includes(answer)));
     } finally {

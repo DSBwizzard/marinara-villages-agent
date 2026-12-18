@@ -240,7 +240,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
           ...perspective,
           ...fields,
           text: reported,
-          relationship: { impact: "small-positive" },
+          relationship: true,
           source: [observedKettle],
         }),
       ],
@@ -248,8 +248,8 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         assert.deepEqual(episode.rejectedEffects ?? [], []);
         assert.equal(versions.length, 1);
         const [change] = versions;
-        assert.ok(change.relationshipScore > 0);
-        assert.equal(change.text, "You set the kettle on the bench.");
+        assert.equal(change.relationship, true);
+        assert.equal(change.text, reported);
         const record = continuity.records.find((row) => row.id === change.rootId);
         assert.deepEqual(
           Object.values(record.heads).map((head) => head.holder.id),
@@ -258,7 +258,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
       },
       (prompt) => {
         assert.ok(prompt.includes("You set the kettle on the bench."));
-        assert.ok(!prompt.includes(reported));
+        assert.ok(prompt.includes(reported));
       },
     );
   }
@@ -267,11 +267,11 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
       action,
       spoken,
       ...[["player"], ["mara", "player", "stranger"], ["mara", "mara"]].map((recipients) =>
-        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [observedKettle] }),
+        note({ ...perspective, for: recipients, relationship: true, source: [observedKettle] }),
       ),
-      note({ ...perspective, for: ["mara", "player"], relationship: { impact: "small-positive" }, source: ["self"] }),
-      note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: { impact: "small-positive" } }),
-      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [observedKettle] }),
+      note({ ...perspective, for: ["mara", "player"], relationship: true, source: ["self"] }),
+      note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: true }),
+      note({ ...perspective, current: false, relationship: true, source: [observedKettle] }),
     ],
     ({ versions, episode }) => {
       assert.equal(episode.rejectedEffects.length, 6);
@@ -284,8 +284,8 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
       spoken,
       note({ ...perspective, text: reported, source: ["self"] }),
       note({ ...perspective, text: reported, for: ["mara", "player"] }),
-      note({ ...perspective, text: reported, relationship: { impact: "small-positive" } }),
-      note({ ...perspective, text: reported, relationship: { romance: "grows" } }),
+      note({ ...perspective, text: reported, relationship: true }),
+      note({ ...perspective, text: reported, relationship: { invalid: true } }),
       note({ ...perspective, text: reported, source: [observedKettle, "self"] }),
     ],
     ({ versions, episode, session }) => {
@@ -295,7 +295,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         versions.map((v) => v.text),
         ["The kettle is blue.", "The kettle is blue.", "You set the kettle on the bench."],
       );
-      assert.ok(versions.every((v) => v.relationshipScore === undefined && v.romanticInterest === undefined));
+      assert.ok(versions.every((v) => !v.relationship));
     },
     (prompt) => assert.ok(!prompt.includes(reported)),
   );
@@ -445,8 +445,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
               {
                 owner: variant === "unsupported" ? baker : "mara",
                 about: "leo",
-                warmth: variant === "malformed" ? "huge" : "warmer",
-                romance: "grows",
+                perspective: variant === "malformed" ? null : "I feel at ease with him.",
                 source: [{ segment: 1 }],
               },
             ],
@@ -470,11 +469,10 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       assert.equal((await send()).statusCode, 200);
       assert.equal(calls, 1);
       const state = fixtureVillageState(h.records.get("villages-village").data, h.records);
-      const changed = state.continuity.versions.filter((v) => v.relationshipScore !== undefined);
+      const changed = state.continuity.versions.filter((v) => v.relationship);
       assert.equal(changed.length, variant === "saw" ? 1 : 0, variant);
       if (changed.length) {
-        assert.equal(changed[0].relationshipScore, 3);
-        assert.equal(changed[0].romanticInterest, 1);
+        assert.equal(changed[0].text, "I feel at ease with him.");
         assert.deepEqual(
           changed[0].about.map((a) => a.id),
           ["leo"],
@@ -495,13 +493,8 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     about: ["player"],
     text: "The baker privately decided the player would be a perfect apprentice.",
     source: [observedKettle],
-    relationship: { impact: "small-positive" },
   };
-  for (const extra of [
-    {},
-    { class: "viewpoint", current: false, relationship: { impact: "small-positive", perception: true } },
-    { relationship: { romance: "grows", answer: "I feel respected." } },
-  ])
+  for (const extra of [{}, { class: "viewpoint", current: false }])
     await exchange(
       [action, says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
       ({ episode, continuity, versions }) => {
@@ -509,10 +502,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         assert.equal(versions.length, 1);
         const [memory] = versions;
         assert.equal(memory.text, "You set the kettle on the bench.");
-        assert.equal(memory.relationshipScore, undefined);
-        assert.equal(memory.romanticInterest, undefined);
-        assert.equal(memory.perceptionChanged, undefined);
-        assert.equal(memory.relationshipAnswer, undefined);
+        assert.equal(memory.relationship, undefined);
         assert.deepEqual(episode.continuityVersionIds, [memory.id]);
         const root = continuity.records.find((row) => row.id === memory.rootId);
         assert.deepEqual(
@@ -593,7 +583,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       host.model.chatComplete = async (messages) => {
         calls++;
         const prompt = messages.map((message) => message.content).join("\n");
-        assert.ok(prompt.includes("Relationship score owners in this Scene: Mara [mara]."));
+        assert.ok(prompt.includes("Perspective owners in this Scene: Mara [mara]."));
         assert.ok(prompt.includes("Keep future plans and favors conversational"));
         return { content: scene(invalid), finishReason: "stop" };
       };

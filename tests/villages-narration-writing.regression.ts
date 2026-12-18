@@ -938,7 +938,7 @@ await runCase("narration-writing/departed-speaker", async () => {
         { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1 } },
         { kind: "speech", who: present.id, text: "I am still here." },
       ],
-      memories: [{ owner: present.id, about: "player", warmth: "warmer", source: [{ segment }] }],
+      memories: [{ owner: present.id, about: "player", perspective: "I enjoy their company.", source: [{ segment }] }],
     });
   for (const [segment, label] of [
     [1, "ignored-witness-1"],

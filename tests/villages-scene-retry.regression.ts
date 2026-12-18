@@ -110,18 +110,13 @@ await runCase("scene-retry/replace", async () => {
       },
     });
   const retry = (payload: object) => h.app.inject({ method: "POST", url: "/api/villages/rooms/retry", payload });
-  const scores = async () => {
-    const q = await h.app.inject("/api/villages/relationships");
-    const { score, romanticInterest } = q.json().profiles.find((p: { characterId: string }) => p.characterId === "mara")
-      .scores[0];
-    return [score, romanticInterest];
-  };
+  const perspective = () => state().continuity.versions.findLast((v) => v.relationship)?.text;
   const request = async () => ({
     sessionId: "browser",
     token: (await active()).retryReply?.token,
     requestId: randomUUID(),
   });
-  const warm = '\n[memories]: {"owner":"mara","warmth":"warmer","romance":"grows"}';
+  const warm = '\n[memories]: {"owner":"mara","perspective":"I trust you."}';
   let prompt = "",
     calls = 0;
   let answer = "Mara smiles. “The ginger is safe.”" + warm;
@@ -135,7 +130,7 @@ await runCase("scene-retry/replace", async () => {
     h.model.chatComplete = reply;
     const first = await send();
     assert.equal(first.statusCode, 200, first.body.slice(0, 300));
-    assert.deepEqual(await scores(), [3, 1]);
+    assert.equal(perspective(), "I trust you.");
     const firstId = h.scene().submissions.at(-1)!.episodeId;
     const replacement = await request();
     assert(replacement.token);
@@ -143,7 +138,7 @@ await runCase("scene-retry/replace", async () => {
     const newer = await retry(replacement);
     assert.equal(newer.statusCode, 200, newer.body);
     assert.equal(newer.json().saved, true);
-    assert.deepEqual(await scores(), [3, 1]);
+    assert.equal(perspective(), "I trust you.");
     assert.equal((await retry(replacement)).json().saved, true);
     assert.equal(calls, 2);
     assert(!state().episodes.records.some((x) => x.id === firstId));
@@ -152,7 +147,7 @@ await runCase("scene-retry/replace", async () => {
     answer = "Mara steps aside.\n\nMara: “See the apples?”";
     const changed = await retry(again);
     assert.equal(changed.statusCode, 200, changed.body);
-    assert.deepEqual(await scores(), [0, 0]);
+    assert.equal(perspective(), undefined);
     const rejected = await request();
     answer = "{invalid";
     assert.equal((await retry(rejected)).statusCode, 409);

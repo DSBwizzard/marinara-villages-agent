@@ -14,7 +14,6 @@ import {
   rejectedSimulationReply,
 } from "../../domain/rules/work-recovery.js";
 import {
-  appendReturnRelationshipRefresh,
   discoverReturnBatch,
   expirePlayerVisitsOnReturn,
   playerVisitAbsenceElapsed,
@@ -264,15 +263,13 @@ export function createReturnCatchup(ports: Ports) {
         if (
           capture &&
           batch.records?.length &&
-          batch.records.every((row) => ["settled", "rejected"].includes(row.status)) &&
-          !batch.relationshipRefresh
+          batch.records.every((row) => ["settled", "rejected"].includes(row.status))
         ) {
           let completed = false;
           await update(batch.id, (world) => {
             completed = false;
             const live = world.returnCatchup!.batch!;
-            if (live.relationshipRefresh || live.records?.some((row) => !["settled", "rejected"].includes(row.status)))
-              return;
+            if (live.records?.some((row) => !["settled", "rejected"].includes(row.status))) return;
             finishBatch(world, now, nextId, scene, queued);
             completed = true;
           });
@@ -309,9 +306,8 @@ export function createReturnCatchup(ports: Ports) {
           continue;
         }
         const independent = batch.opportunities?.some((row) => row.kind === "world");
-        const relationship = batch.opportunities?.find((row) => row.kind === "relationship");
         let record = batch.records?.find((row) => !["settled", "rejected", "held"].includes(row.status));
-        if (!record || record.opportunityId === relationship?.id) {
+        if (!record) {
           const held = batch.records?.find((row) => row.status === "held");
           if (held && simulationAbsence(state, batch.id) && !lifeRequestAvailable(state, batch.id)) record = held;
           else if (held) {
@@ -322,15 +318,11 @@ export function createReturnCatchup(ports: Ports) {
           }
         }
         if (!record) {
-          let appended = false;
           let completed = false;
           await update(batch.id, (world) => {
-            appended = false;
             completed = false;
             const active = world.returnCatchup!.batch!;
             if (active.records?.some((row) => !["settled", "rejected"].includes(row.status))) return;
-            appended = appendReturnRelationshipRefresh(world, active);
-            if (appended) return;
             if (!active.records?.length && !departureContinuityAvailable(capture, world)) {
               active.reason = "Resident continuity changed before the absence could be verified.";
               active.status = "failed";
@@ -339,7 +331,6 @@ export function createReturnCatchup(ports: Ports) {
             finishBatch(world, now, nextId, scene, queued);
             completed = true;
           });
-          if (appended) continue;
           if (completed && (ports.hasPresence() || continuousLife(state))) await ports.afterSettle?.();
           return;
         }

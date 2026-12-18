@@ -85,11 +85,9 @@ export const PLANNER_STYLES = `
  & .wp-speech p{margin-bottom:0;font-size:18px}
  & .wp-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
  & .wp-changes{border-top:1px solid var(--border);padding-top:13px;gap:18px;flex-wrap:wrap}
- & .wp-changes .wp-row{flex:1 1 235px;gap:8px}
- & .wp-changes svg[data-icon="sun"]{color:var(--wp-gold)}
- & .wp-changes [data-icon="heart"]{color:var(--wp-rose)}
- & .wp-changes span{margin-left:auto;white-space:nowrap}
- & .wp-changes span b{color:var(--wp-dim)}
+  & .wp-changes > div{flex:1 1 235px;min-width:0;overflow-wrap:anywhere;align-self:stretch}
+  & .wp-changes p{line-height:1.45;margin:.5em 0 0}
+  & .wp-changes small{display:block;color:var(--wp-dim);font-style:italic}
  & :is(.wp-header,.wp-planner) button:hover:not(:disabled){filter:brightness(.94)}
  & :is(.wp-list,.wp-read):focus-visible{outline-offset:-2px}
 }
