@@ -244,7 +244,12 @@ async function main() {
     fixedActivities([earlySleep, { kind: "other", startMinute: 800, endMinute: 830, label: "Recharging in sunlight" }]),
     ["Sleeping", "Recharging in sunlight"],
   );
-  assert.throws(() => fixedActivities([{ kind: "other", startMinute: 800, endMinute: 830 }]), /short standalone label/);
+  assert.deepEqual(fixedActivities([{ kind: "other", startMinute: 800, endMinute: 830 }]), ["Resting"]);
+  assert.throws(
+    () => fixedActivities([{ kind: "other", startMinute: 800, endMinute: 830, label: 22 }]),
+    /short standalone label/,
+  );
+  assert.throws(() => fixedActivities([{ kind: "other", startMinute: -1, endMinute: 830 }]), /invalid/);
   assert.throws(() => fixedActivities([[120, 480]]), /valid kind/);
   assert.throws(
     () =>
