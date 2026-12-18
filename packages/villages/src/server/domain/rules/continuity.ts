@@ -45,7 +45,12 @@ export function isDirectionalPerspective(version: ContinuityVersion) {
     (version.class === "perspective" &&
       version.about.length === 1 &&
       version.sources.some(
-        (source) => source.kind === "native" && source.committedReceiptId?.startsWith("starting-history:"),
+        // A cited view about oneself belongs in personal recall, never in the relationship graph.
+        (source) =>
+          source.kind === "native" &&
+          source.committedReceiptId?.startsWith("starting-history:") &&
+          source.perceptions.length === 1 &&
+          source.perceptions[0]!.actorId !== version.about[0]!.id,
       ))
   );
 }

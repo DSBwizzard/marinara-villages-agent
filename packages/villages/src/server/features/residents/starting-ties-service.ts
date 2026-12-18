@@ -333,12 +333,18 @@ export function createStartingTies(ports: StartingTiesPorts) {
         "starting history contains an unknown person",
       );
       memoryRequire(
-        note.class !== "perspective" ||
-          (note.for.length === 1 && note.for[0] !== "player" && note.about.some((id) => id !== note.for[0])),
-        "starting history cannot invent Player perspectives",
+        note.class !== "perspective" || (note.for.length === 1 && note.for[0] !== "player"),
+        "starting history needs one resident to own each private Perspective",
       );
       for (const cite of note.citations) checkedCitation(input.sources, cite);
       if (note.class === "perspective") {
+        // A resident may describe their own disposition from their authored personality.
+        // Do not reinterpret a misdirected relationship from history or shared lore.
+        if (note.about[0] === note.for[0])
+          memoryRequire(
+            note.citations.every((cite) => cite.sourceId === "card:" + note.for[0] + ":personality"),
+            "A self-description must cite the resident's own personality.",
+          );
         const key = JSON.stringify([note.for[0], note.about[0]]);
         memoryRequire(
           note.about.length === 1 && isPerspective(note.text) && !directions.has(key),

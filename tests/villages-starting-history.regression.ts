@@ -42,6 +42,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/starting-history.js";
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { latestPerspectives } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
 const at = "2026-11-09T12:00:00.000Z",
@@ -961,6 +962,51 @@ await runCase("starting-history/cold-authority", async () => {
   }
 });
 await runCase("starting-history/save-recovery", async () => {
+  const self = "I think of myself as a potter.";
+  const history = await fixture(() => ({
+    notes: [
+      ...result().notes,
+      {
+        class: "perspective",
+        for: ["leo"],
+        about: ["leo"],
+        text: self,
+        citations: [{ sourceId: "card:leo:personality", quote: self }],
+      },
+    ],
+    conflicts: [],
+  }));
+  try {
+    await history.repository.mutateAuthority((state) => {
+      state.villagers.find((person) => person.characterId === "leo")!.cardSnapshot.personality = self;
+    });
+    await history.feature.prepare();
+    const village = await history.cold();
+    assert(startingHistoryReady(village), history.job().data.error);
+    assert.equal(history.calls(), 1);
+    const recalls = (id: string) =>
+      continuityViews(village.continuity, continuityActor(village, id)!, at, new Set()).some(
+        (row) => row.version.text === self,
+      );
+    assert(recalls("leo"));
+    assert(!recalls("mara"));
+    assert.deepEqual(
+      captureContinuityContext(village, ["mara", "leo"], "", at).prompt.relationships?.map((row) => row.perspective),
+      [result().notes[1]!.text],
+    );
+    assert.equal(latestPerspectives(village.continuity).size, 1);
+  } finally {
+    history.close();
+  }
+  for (const owners of [["player"], ["mara", "leo"]]) {
+    const invalid = await fixture(() => ({ notes: [{ ...result().notes[1], for: owners }], conflicts: [] }));
+    try {
+      await invalid.feature.prepare();
+      assert(!startingHistoryReady(await invalid.cold()));
+    } finally {
+      invalid.close();
+    }
+  }
   for (const fault of ["before", "after"] as const) {
     const f = await fixture();
     try {
