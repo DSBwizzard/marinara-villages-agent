@@ -66,6 +66,7 @@ import {
   recordSocialAttendance,
   socialContinuationValid,
   socialPlanCandidates,
+  socialPlanValid,
 } from "../../domain/rules/social-rules.js";
 import { venueZones } from "../../domain/rules/venue-zones.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
@@ -577,10 +578,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       limitedReply =
         input.catchup && retry?.previousFailure?.cause === "output_limit" ? retry.previousFailure : undefined,
       sourceRetry = input.catchup && isResidentSourceFailure(retry?.previousFailure),
-      reasoningEffort =
-        limitedReply?.responseDiagnostics?.responseLength === 0 || (sourceRetry && retry?.previousReasoning === "none")
-          ? ("none" as const)
-          : undefined,
+      reasoningEffort = "none" as const,
       previousLimit =
         limitedReply?.requestedOutputTokens ?? limitedReply?.responseDiagnostics?.requestedOutputTokens ?? 4096,
       output = limitedReply || sourceRetry ? 8192 : 4096,
@@ -596,7 +594,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     if (
       limitedReply &&
       (maxTokens < previousLimit ||
-        (maxTokens === previousLimit && (!reasoningEffort || retry?.previousReasoning === reasoningEffort)))
+        (maxTokens === previousLimit &&
+          (limitedReply.responseDiagnostics?.responseLength !== 0 || retry?.previousReasoning === reasoningEffort)))
     )
       throw new WorkFailureError({
         cause: "insufficient_budget",
@@ -635,10 +634,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
       if (input.catchup && overlapsScene) throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
       memoryRequire(!overlapsScene, "resident entered a live Scene");
+      // A pre-freeze save may already have passed the appointment before the player retried.
+      // Keep the immutable capture for recovery, but never offer an expired slot to a new generation.
+      if (!input.catchup && input.context.narration.opportunity.id.startsWith("initiative-"))
+        input.context = {
+          ...input.context,
+          plans: input.context.plans.filter((plan) => socialPlanValid(state, plan, villageNow())),
+        };
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
         completion = await ports.completeWithRoom(model, messages, maxTokens, {
           responseFormat: { type: "json_object" },
-          ...(reasoningEffort ? { reasoningEffort } : {}),
+          reasoningEffort,
           checkpointId: "resident-planning:gm:" + input.context.narration.opportunity.id,
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });

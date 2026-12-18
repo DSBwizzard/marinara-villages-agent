@@ -535,7 +535,7 @@ await runCase("resident-planning/catchup", async () => {
   f.payload(wrappedReply);
   const result = await f.service.handler.generate(input, { previousFailure: emptyAtLimit });
   assert.deepEqual(f.outputLimits, [4096, 6000], "the explicit retry honors the model’s smaller output ceiling");
-  assert.deepEqual(f.reasoningHints, [undefined, "none"], "only the explicit empty reply retry changes reasoning");
+  assert.deepEqual(f.reasoningHints, ["none", "none"], "resident reviews request a direct answer on both attempts");
   assert.deepEqual(result.proposal, readResidentPlanningProposal(reply, input.context));
   const recovered = f.service.handler.recoverSavedResult(input, [
     {
@@ -1135,7 +1135,17 @@ async function verifyInitiative(simulation: boolean) {
       readResidentPlanningProposal({ invitation: { ...invitation, answer: "counter" } }, input.context),
     );
     assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
-    f.payload({ invitation });
+    const simple = { offer: invitation.offer, answer: "accept" };
+    assert.deepEqual(readResidentPlanningProposal(simple, input.context).invitation, invitation);
+    assert.throws(() => readResidentPlanningProposal({ ...simple, to: by }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ ...simple, thought: "Only me." }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ keep: [{ source: ["reflection"] }] }, input.context));
+    const wish = readResidentPlanningProposal({ thought: "I want to make a kite.", wish: true }, input.context);
+    assert.equal(wish.reflection?.actorId, by);
+    assert.deepEqual(wish.keep, [
+      { for: [by], owner: by, text: wish.reflection?.text, source: ["reflection"], class: "desire" },
+    ]);
+    f.payload(simple);
     const result = await f.service.handler.generate(input);
     f.service.handler.apply(f.state, input, result, { retrying: false, simulation, simulationId: step });
     assert.equal(f.state.eventAttempts?.decisions?.at(-1)?.simulationId, step);

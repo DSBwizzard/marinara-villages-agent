@@ -69,6 +69,7 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   "Noticed something": ["plan", "Discovery"],
   "Wrote a letter": ["letter", "Letter"],
   "Considered a relationship": ["relationship", "Relationship review"],
+  "Skipped decision": ["quiet", "Skipped decision"],
   "No change": ["quiet", "Quiet review"],
 };
 

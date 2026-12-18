@@ -80,6 +80,7 @@ export function createNarrative(ports: Ports) {
       "System",
     );
     const completion = await ports.complete(model, fitted.messages, fitted.maxTokens ?? allowance, {
+      reasoningEffort: "none",
       responseFormat: { type: "json_object" },
       temperature: 0.8,
     });

@@ -139,6 +139,8 @@ export type BackgroundWork = {
   savedHistoryDigest?: string;
   supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
+  simulation?: true;
+  canSkip?: true;
   updatedAt?: string;
   failedAt?: string;
   failure?: {

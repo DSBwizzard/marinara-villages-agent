@@ -1,4 +1,4 @@
-import { advanceSimulation } from "../../domain/rules/event-attempts.js";
+import { releaseFinishedSimulation, advanceSimulation } from "../../domain/rules/event-attempts.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
 import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
@@ -47,6 +47,7 @@ export interface WorldCoordinationPorts {
   mutateMemoryAuthority: (update: (state: VillageState) => void) => Promise<void>;
   reconcileResidentPlanning?: (now: Date) => Promise<void>;
   reconcileWeeklyAgenda?: (state: VillageState, now: Date, returning?: boolean) => Promise<void>;
+  simulationPending?: () => Promise<boolean>;
   reconcileNarrative?: (now: Date, simulationStep?: string) => Promise<void>;
   settleResidentAttendance?: (now: Date) => Promise<void>;
   readVillageState: typeof readVillageState;
@@ -72,6 +73,7 @@ export function createWorldCoordination({
   reconcileResidentPlanning,
   reconcileWeeklyAgenda,
   reconcileNarrative,
+  simulationPending,
   settleResidentAttendance,
   readVillageState,
   mutateVillageState,
@@ -130,6 +132,7 @@ export function createWorldCoordination({
   }
   async function reconcileAt(options: ReconcileOptions): Promise<VillageSnapshot> {
     if (options.realTime) {
+      if (await simulationPending?.()) throw conflict("Finish or skip the simulation decision before changing time.");
       const change = options.realTime;
       const reset = () => returnVillageClockToRealTime(change);
       await (withClockReturn ? withClockReturn(reset, { settleScene: false }) : reset());
@@ -174,6 +177,8 @@ export function createWorldCoordination({
       const receipt =
         initial.clock?.advanceReceipts?.find((entry) => entry.actionId === request.actionId) ??
         (initial.clock?.lastAdvance?.actionId === request.actionId ? initial.clock.lastAdvance : undefined);
+      if (!receipt && (await simulationPending?.()))
+        throw conflict("Finish or skip the simulation decision before changing time.");
       await (withClockReturn && !receipt ? withClockReturn(advance) : advance(null));
     }
     let recorded = await readVillageState();
@@ -210,10 +215,25 @@ export function createWorldCoordination({
     });
 
     const current = await readVillageState();
-    if (calendarReplay(current, now)) return buildVillageSnapshot(now);
+    async function snapshotAfterStep() {
+      const snapshot = await buildVillageSnapshot(now);
+      const run = current.eventAttempts?.simulation;
+      if (
+        current.clock?.simulationAt !== undefined &&
+        run &&
+        (run.step === run.steps || (run.limit > 0 && run.used >= run.limit)) &&
+        !snapshot.backgroundWork.some((row) => row.simulation && !["completed", "obsolete"].includes(row.status))
+      ) {
+        await mutateVillageState((state) => releaseFinishedSimulation(state, run.actionId));
+        return buildVillageSnapshot(now);
+      }
+      return snapshot;
+    }
+
+    if (calendarReplay(current, now)) return snapshotAfterStep();
     await settleResidentAttendance?.(now);
     // Founding owns its optional requests; ordinary pulses must not retry them.
-    if (!foundingReadyForPlay(current)) return buildVillageSnapshot(now);
+    if (!foundingReadyForPlay(current)) return snapshotAfterStep();
     // Discover optional paid work only after deterministic advancement has committed.
     // Initial space preparation retains the founding generation path; begin it only after local advancement.
     outsideVenueOperation(() => {
@@ -224,14 +244,16 @@ export function createWorldCoordination({
       villagesLogger().warn("[villages] could not queue weekly Agendas: %s", String(error));
     });
     // Clock notifications and presence polling can also wake the scheduler between steps.
-    // Only this fresh step may start a review. A closed panel leaves no lasting pause.
+    // Only a fresh step starts a review while the DEBUG clock is held.
     const lastStep = current.eventAttempts?.simulation?.advancedAt;
-    if (simulationStep || (!options.advanceTime && (!lastStep || Date.now() - lastStep >= 180_000)))
+    if (
+      simulationStep ||
+      (!current.clock?.simulationAt && !options.advanceTime && (!lastStep || Date.now() - lastStep >= 180_000))
+    )
       await reconcileNarrative?.(now, simulationStep);
     await reconcileResidentPlanning?.(now);
-    return buildVillageSnapshot(now);
+    return snapshotAfterStep();
   }
-
   async function buildVillageMemories(input: MemoryQuery = {}): Promise<MemoryLibrary> {
     const state = await readVillageAuthority({ memories: true });
     return continuityMemoryLibrary(state, input, villageNow(state.clock?.advanceMs ?? 0).toISOString());

@@ -29,6 +29,8 @@ export type BackgroundSummary = {
   foundingTask?: true;
   savedHistoryDigest?: string;
   savedWork?: true;
+  simulation?: true;
+  canSkip?: true;
   supportDiagnostic?: import("../../../shared/contracts/support-diagnostic.js").SupportDiagnostic;
   failure?: WorkFailure;
   updatedAt?: string;
@@ -97,6 +99,7 @@ export type Job = BackgroundInput & {
   error: string;
   failedStep: number | null;
   retryActions: string[];
+  skipPending?: true;
   automaticRetryUsed?: true;
   retrying: boolean;
   connectionId: string;

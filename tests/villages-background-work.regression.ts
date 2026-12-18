@@ -1331,7 +1331,7 @@ async function main() {
       }
     }
     for (const kind of ["world-development", "resident-planning"] as const) {
-      for (const limit of [1, 2]) {
+      for (const limit of [1, 2, 3]) {
         await reset();
         await mutateVillageState((state) => {
           state.backgroundPace = "off";
@@ -1356,7 +1356,7 @@ async function main() {
         await villageBackgroundPresence("debug-only", true);
         const subject = "simulation-" + kind;
         responsePlans.set(kind === "world-development" ? "world-gm" : subject, [
-          { content: "", finishReason: "stop" },
+          { content: "", finishReason: limit === 3 ? "length" : "stop" },
           { content: "ready", finishReason: "stop" },
         ]);
         if (kind === "world-development") await queueWorldWork(subject, false, "sim");
@@ -1375,6 +1375,35 @@ async function main() {
           });
         }
         await settleBackgroundWork();
+        if (limit === 3) {
+          const held = await summary(subject);
+          assert.equal(held.status, "failed");
+          assert.equal(held.savedWork, undefined);
+          assert(held.simulation && held.canSkip);
+          const run = (action: "skip" | "recover") =>
+            retryBackgroundJob(
+              held.id,
+              held.attempt,
+              "explicit-" + action,
+              held.instanceId,
+              undefined,
+              undefined,
+              action,
+            );
+          await assert.rejects(run("recover"), /usable saved reply/);
+          conflictingWrites = 100;
+          await assert.rejects(run("skip"));
+          conflictingWrites = 0;
+          await assert.rejects(run("recover"), /skipping/);
+          await run("skip");
+          await run("skip");
+          const after = await readVillageState();
+          assert.equal(after.eventAttempts?.simulation?.used, 1);
+          assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "Skipped decision").length, 1);
+          assert.equal((await summary(subject)).status, "obsolete");
+          assert.equal(calls.length, 1);
+          continue;
+        }
         const saved = await readVillageState();
         assert.equal(calls.length, limit, kind);
         assert.equal(saved.eventAttempts?.simulation?.used, limit, kind);

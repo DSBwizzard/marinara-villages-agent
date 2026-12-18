@@ -109,6 +109,21 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     ...(until && step.step === step.steps ? { finishedAt: until.toISOString() } : {}),
   };
 }
+/** Release a completed step run without adding the time spent waiting for replies. */
+export function releaseFinishedSimulation(state: VillageState, actionId?: string, wall = Date.now()) {
+  const run = state.eventAttempts?.simulation,
+    clock = state.clock;
+  if (
+    !actionId ||
+    run?.actionId !== actionId ||
+    clock?.simulationAt === undefined ||
+    clock.lastAdvance?.actionId !== actionId ||
+    (run.step < run.steps && (!run.limit || run.used < run.limit))
+  )
+    return;
+  clock.advanceMs = Math.max(0, clock.simulationAt - wall);
+  delete clock.simulationAt;
+}
 export function simulationAbsence(state: VillageState, batchId?: string) {
   const run = state.eventAttempts?.simulation;
   return run?.steps === 1 && run.id === batchId ? run : undefined;

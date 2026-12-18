@@ -966,6 +966,10 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     readVillageAuthority: (options) => villageRepository.readAuthority({ ...options, memories: true }),
     // Manual history edits preserve current mechanics and do not reconcile the world.
     mutateMemoryAuthority: (update) => villageRepository.mutateAuthority(update, { memories: true }),
+    simulationPending: async () =>
+      (await backgroundWorkSummaries(true)).some(
+        (row) => row.simulation && !["completed", "obsolete"].includes(row.status),
+      ),
     reconcileNarrative: narrative.reconcile,
     reconcileWeeklyAgenda: weeklyAgenda.reconcile,
     settleResidentAttendance: residentPlanning.settleAttendance,

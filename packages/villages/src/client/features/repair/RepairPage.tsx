@@ -258,7 +258,7 @@ export function RepairPage({
   preparationProblem?: string;
   onRetryPreparation?(target?: { characterId: string; task: "routine"; expectedAttempt: number }): Promise<void>;
   jobs?: BackgroundWork[];
-  onRetryWork?(job: BackgroundWork): Promise<void>;
+  onRetryWork?(job: BackgroundWork, skip?: boolean): Promise<void>;
   artwork?: import("../../shared/ZoneImageControls.js").ZoneArtworkCommands;
   onCharacterTools?(personId: string): void;
 }) {
@@ -870,11 +870,11 @@ export function RepairPage({
           ? ["queued", "running"].includes(job.status)
           : job.status === recoveryFilter),
   );
-  const retry = async (job: BackgroundWork) => {
+  const retry = async (job: BackgroundWork, skip = false) => {
     setRetrying(job.id);
     setProblem("");
     try {
-      await onRetryWork?.(job);
+      await onRetryWork?.(job, skip);
     } catch (cause) {
       setProblem(messageFrom(cause, "Could not retry this work."));
     } finally {
@@ -1921,11 +1921,20 @@ export function RepairPage({
                             <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
                               {retrying === job.id
                                 ? "Queuing…"
-                                : job.status === "paused"
+                                : job.status === "paused" && !job.simulation
                                   ? "Run now"
-                                  : "Retry unfinished work"}
+                                  : job.simulation
+                                    ? job.savedWork
+                                      ? "Apply saved reply for free"
+                                      : "Retry with a paid request"
+                                    : "Retry unfinished work"}
                             </button>
                           ) : null}
+                          {job.canSkip && onRetryWork && (
+                            <button type="button" disabled={!!retrying} onClick={() => void retry(job, true)}>
+                              Skip decision for free
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

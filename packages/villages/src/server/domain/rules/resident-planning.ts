@@ -319,21 +319,25 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       {
         role: "system",
         content: [
-          "Return one JSON object. The first resident has free time. Use their personality, private Wishes, memories and relationships to choose an intention. Each resident knows only their own evidence. They may do nothing ({}).",
-          'A private decision or personal pursuit uses reflection:{actorId,text} for the first resident only, with any grounded personal memory in keep using "source":["reflection"]. Ideas do not establish external results. No dialogue, mail, commands or invented witnesses.',
+          "Choose one private free-time decision for the first resident. Follow their personality, Wishes, relationships, memories and commitments. Each resident knows only their own evidence. Never invent outside results, witnesses, dialogue or player actions. Answer with one JSON object only.",
+          "Choose exactly one of these forms. Use {} for no decision. Do not include any other fields.",
+          'For a private thought, write {"thought":"one short sentence in the first resident’s voice"}. If that thought is itself a new lasting personal Wish, add "wish":true.',
           ...(context.plans.length
             ? [
-                "Instead, if the first resident has a reason to contact the second, choose one private invitation. Use invitation:{by:first resident ID,to:second resident ID,offer:exact plan ID,answer:accept or decline}. Decide the answer independently from the recipient's knowledge and preferences. For a counteroffer use answer:counter, alternative:a different offered plan ID and agreedBy:the first resident ID only if they agree. No other fields. Silence is fine. An invitation shares only the place and time, never private reasons.",
+                'For a private invitation, write {"offer":"one exact offered plan ID","answer":"accept"} or use "decline". Decide the second resident’s answer independently from their own knowledge and preferences. Only place and time are shared. Do not include a thought with an invitation.',
+                ...(context.plans.length > 1
+                  ? [
+                      'For a counteroffer both agree to, use {"offer":"original plan ID","answer":"counter","alternative":"different plan ID","agreed":true}.',
+                    ]
+                  : []),
               ]
             : []),
-          RESIDENT_KEEP,
-          OBSERVED_MEMORY_DIRECTION,
         ].join("\n"),
       },
       {
         role: "user",
         content: JSON.stringify({
-          residents: context.residents,
+          residents: offered.actorIds.map((id) => context.residents.find((person) => person.characterId === id)),
           calendar: context.moment,
           continuity: capture.context.prompt,
           plans: context.plans,
@@ -527,13 +531,44 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
   ];
 }
 
+// Only the captured actors can take part. Use the thought itself as the evidence for its author's Wish.
+const freeTimeChoice = z.union([
+  z
+    .object({ thought: z.string().trim().min(1).max(NARRATION_SEGMENT_CHARACTERS), wish: z.boolean().optional() })
+    .strict(),
+  z.object({ offer: id, answer: z.enum(["accept", "decline"]) }).strict(),
+  z.object({ offer: id, answer: z.literal("counter"), alternative: id, agreed: z.literal(true) }).strict(),
+]);
+function freeTimeProposal(raw: unknown, [by, to]: string[]) {
+  const choice = freeTimeChoice.safeParse(raw);
+  // Previously purchased replies and normalized results still use the full proposal.
+  if (!choice.success) return raw;
+  const value = choice.data;
+  if ("thought" in value)
+    return {
+      reflection: { actorId: by, text: value.thought },
+      ...(value.wish
+        ? { keep: [{ class: "desire", owner: by, for: [by], text: value.thought, source: ["reflection"] }] }
+        : {}),
+    };
+  return {
+    invitation: {
+      by,
+      to,
+      offer: value.offer,
+      answer: value.answer,
+      ...(value.answer === "counter" ? { alternative: value.alternative, agreedBy: by } : {}),
+    },
+  };
+}
+
 export function readResidentPlanningProposal(
   payload: unknown,
   context: ResidentPlanningContext,
 ): ResidentPlanningProposal {
-  const value = proposal.parse(payload),
-    actors = context.narration.opportunity.actorIds;
+  const actors = context.narration.opportunity.actorIds;
   const initiative = context.narration.opportunity.id.startsWith("initiative-");
+  const value = proposal.parse(initiative ? freeTimeProposal(payload, actors) : payload);
   if (initiative)
     memoryRequire(
       !value.encounter &&
@@ -545,6 +580,7 @@ export function readResidentPlanningProposal(
         !value.routineIdea &&
         !value.commands.length &&
         !value.housingRequests.length &&
+        (!!value.reflection || (!value.keep.length && !value.requires.length)) &&
         (!value.reflection || value.reflection.actorId === actors[0]),
       "invalid private decision",
     );

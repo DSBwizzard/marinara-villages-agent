@@ -440,6 +440,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       expectedAttempt?: unknown;
       actionId?: unknown;
       expectedInstanceId?: unknown;
+      simulationAction?: "skip" | "recover" | "retry";
       startingHistoryReview?: unknown;
     };
   }>("/background/retry", async (request, reply) => {
@@ -451,6 +452,11 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         !Number.isInteger(request.body.expectedAttempt)
       )
         throw badRequest("Choose a background job to retry.");
+      if (
+        request.body.simulationAction !== undefined &&
+        !["skip", "recover", "retry"].includes(request.body.simulationAction)
+      )
+        throw badRequest("Choose a simulation action.");
       if (Object.hasOwn(request.body, "startingHistoryReview"))
         throw badRequest("Use the saved starting-history review action.");
       const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
@@ -472,6 +478,9 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         request.body.expectedAttempt as number,
         request.body.actionId,
         request.body.expectedInstanceId,
+        undefined,
+        undefined,
+        request.body.simulationAction,
       );
       return await buildVillageSnapshot();
     } catch (error) {

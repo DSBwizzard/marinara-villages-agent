@@ -34,7 +34,10 @@ export type MenuScreenController = {
   readonly dropPlaceImage: import("../shared/ZoneImageControls.js").ZoneArtworkCommands["dropPlaceImage"];
   readonly placeBusyId: import("../shared/ZoneImageControls.js").ZoneArtworkCommands["placeBusyId"];
   readonly repairController: import("../features/repair/useRepairController.js").RepairController;
-  readonly retryWork?: (job: import("../../shared/contracts/village.js").BackgroundWork) => Promise<void>;
+  readonly retryWork?: (
+    job: import("../../shared/contracts/village.js").BackgroundWork,
+    skip?: boolean,
+  ) => Promise<void>;
   readonly writing: ReturnType<typeof import("../features/settings/WritingSettings.js").useVillageWriting>;
   readonly connections: ReturnType<typeof import("../features/settings/AgentConnections.js").useAgentConnections>;
   readonly busy: boolean;

@@ -95,7 +95,7 @@ function RunReport({ report }: { report: SimulationReport }) {
             attempts: problem?.attempts,
             message: problem
               ? activity +
-                (problem.saved ? " has saved work to review." : " needs attention.") +
+                (problem.saved ? " has a saved reply to review." : " needs attention.") +
                 " Open REPAIR → Recover work → " +
                 (problem.paused ? "Paused." : "Needs attention.") +
                 " Then refresh Activity history."
@@ -519,8 +519,9 @@ export function VillageTimeControl({
               <>
                 <h3>Simulation</h3>
                 <p>
-                  Keep this panel open for 30-minute steps. Absence jumps seven days and reviews the return once. Each
-                  run has its own Pace and paid request limit.{" "}
+                  Keep this panel open for 30-minute steps. Village time holds between steps, including during a pause.
+                  Absence jumps seven days and reviews the return once. Each run has its own Pace and paid request
+                  limit.{" "}
                   {snapshot?.settings.backgroundPace === "off"
                     ? "Normal Village Life stays Off."
                     : "Normal Village Life settings stay unchanged."}
@@ -743,6 +744,7 @@ export function VillageTimeControl({
                 {clock ? (
                   <p>
                     {clock.timeZone}
+                    {clock.simulationHeld ? " (paused between steps)" : ""}
                     {clock.advanceMs
                       ? ` (advanced by ${(clock.advanceMs / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} days)`
                       : " (real time)"}
