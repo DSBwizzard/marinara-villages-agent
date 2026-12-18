@@ -135,7 +135,11 @@ async function fixture() {
     readVillageState,
     mutateVillageState,
     buildVillageSnapshot: async (now = villageNow()) =>
-      ({ village: { instant: now.toISOString() }, clock: await clock.observe() }) as VillageSnapshot,
+      ({
+        village: { instant: now.toISOString() },
+        clock: await clock.observe(),
+        backgroundWork: [],
+      }) as VillageSnapshot,
     villagesLogger: () => ({ warn() {} }),
     completeVillageResidence: async (characterId: string, _force: boolean, now: Date) => {
       completeResidenceMove(state, characterId, false, now);
@@ -196,6 +200,7 @@ async function fixture() {
       });
       assert.equal(f.liveReviews.length, step, "Schedule a live review at each step before another advance");
       assert.equal(f.reviewSteps.at(-1), "simulate-" + step);
+      assert.equal(f.state.clock?.simulationAt !== undefined, step < 2, "Release the clock after the final idle step");
       await f.world.reconcileVillage();
       await f.world.reconcileVillage({
         advanceTime: {
