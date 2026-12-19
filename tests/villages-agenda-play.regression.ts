@@ -9,7 +9,7 @@ import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 // Exercise the packaged routes with a failed planner and a separate working Scene writer.
 mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-21T12:00:00Z") });
 try {
-  for (const action of ["move-in", "renew", "regenerate"] as const) {
+  for (const action of ["move-in", "renew", "fallback", "regenerate"] as const) {
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world, now) {
@@ -32,7 +32,7 @@ try {
             generatedAt: now,
             calendarVersion: 1,
             starterWeekFrom: "2026-12-14",
-            starterWeekThrough: action === "renew" ? "2026-12-20" : "2026-12-27",
+            starterWeekThrough: action === "renew" || action === "fallback" ? "2026-12-20" : "2026-12-27",
             plannedDays: {
               "2026-12-22": [
                 { startMinute: 0, endMinute: 1440, venueId: "", activity: "Polish the table", flexible: true },
@@ -60,6 +60,7 @@ try {
       assert.equal(packet.residents[0].days[0].length, 2);
       assert.equal(options.reasoningEffort, "none");
       plans++;
+      if (action === "fallback") return { content: '{"plans":[}', finishReason: "stop" };
       return { content: "", finishReason: "length" };
     };
     const saved = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
@@ -67,16 +68,24 @@ try {
       if (action === "move-in") await request("visitors/guest/move-in", { scope: (await request("")).worldScope });
       else if (action === "regenerate") await request("agendas/mara/regenerate", { actionId: randomUUID() });
       else await request("background/presence", { sessionId: "agenda-failure", visible: true });
-      const failed = () =>
+      const settled = () =>
         [...host.records.values()].some(
           (row) =>
             row.kind === "background-work" &&
-            row.data.kind === (action === "renew" ? "weekly-agenda" : "agenda") &&
-            row.data.status === "failed",
+            row.data.kind === (action === "renew" || action === "fallback" ? "weekly-agenda" : "agenda") &&
+            row.data.status === (action === "fallback" ? "completed" : "failed"),
         );
-      for (let i = 0; i < 150 && (!failed() || saved().villagers.some((p) => p.agenda?.personalizationPending)); i++)
+      for (let i = 0; i < 150 && (!settled() || saved().villagers.some((p) => p.agenda?.personalizationPending)); i++)
         await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.ok(failed(), action);
+      assert.ok(settled(), action);
+      if (action === "fallback") {
+        const page = await request("debug/weekly-planner?date=2026-12-21");
+        const events = page.events.filter((e: any) => e.title === "Basic Agenda");
+        assert.equal(events.length, 1);
+        assert.deepEqual(events[0].people, ["mara"]);
+        assert.match(events[0].facts.join(" "), /existing commitments/);
+        assert.equal(page.activity.mara.decisions, 0);
+      }
       assert.equal(plans, 1, action);
       if (action === "move-in")
         assert.equal(saved().villagers.find((p) => p.characterId === "guest")?.agenda?.personalizationPending, false);

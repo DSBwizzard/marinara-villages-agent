@@ -315,15 +315,39 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     ]
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 12);
+    // A solo review must cite the owner's unchanged attendance Memory in this request.
+    // A prior assessment consumes it even if that assessment was subsequently forgotten.
+    const reviewed = new Set(
+      state.continuity.versions.flatMap((v) => v.sources.flatMap((s) => (s.kind === "knowledge" ? [s.unitId] : []))),
+    );
     const recent = ownPlans
       .filter((p) => p.status === "completed" && knowsPlan(state, p, eligible, actor, true))
       .slice(-4)
       .flatMap((p) => {
         const venue = state.venues.find((v) => v.id === p.venueId);
         if (!venue) return [];
+        const attendance =
+          !reply &&
+          p.personal &&
+          eligible.find(
+            (v) =>
+              !v.repaired &&
+              !v.version.administrative &&
+              !reviewed.has(v.version.id) &&
+              v.version.sources.some(
+                (s) =>
+                  s.kind === "native" && s.committedReceiptId === p.id + ":attendance" && s.excerpt === v.version.text,
+              ),
+          );
+        const review =
+          attendance &&
+          Object.entries(capture.historical).find(
+            ([, s]) => s.kind === "knowledge" && s.unitId === attendance.version.id && s.actorId === actor,
+          )?.[0];
         return [
           {
             ...details(p),
+            ...(review ? { review } : {}),
             place: [venue.name, venue.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / "),
           },
         ];
@@ -1178,7 +1202,31 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ? invite.offer
             : undefined
         : proposal.planId;
-      acceptSocialPlan(next, input.context.plans, selectedId, now, proposal.planWishId, job?.simulation);
+      const newAim =
+        intent && "visit" in intent && intent.wish && !proposal.planWishId
+          ? next.continuity.versions
+              .slice(state.continuity.versions.length)
+              .find(
+                (v) =>
+                  v.class === "desire" &&
+                  !v.closed &&
+                  !v.parentId &&
+                  next.continuity.records.some(
+                    (record) =>
+                      record.id === v.rootId &&
+                      record.owner?.id === by &&
+                      record.owner.incarnation === capture.actors[0]?.incarnation,
+                  ),
+              )
+          : undefined;
+      acceptSocialPlan(
+        next,
+        input.context.plans,
+        selectedId,
+        now,
+        proposal.planWishId ?? newAim?.rootId,
+        job?.simulation,
+      );
       if (invite) {
         const ids = [invite.by, invite.to],
           plan = input.context.plans.find((p) => p.id === (selectedId ?? invite.offer))!;

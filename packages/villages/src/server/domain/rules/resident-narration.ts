@@ -139,7 +139,16 @@ const personalWish = {
 };
 const meetingWish = z
   .union([
-    z.object({ ...personalWish, text: z.string().trim().min(1), source: z.tuple([z.literal("self")]) }).strict(),
+    z
+      .object({
+        ...personalWish,
+        text: z.string().trim().min(1),
+        replace: id.optional(),
+        retire: z.literal("withdrawn").optional(),
+        source: z.tuple([z.literal("self")]),
+      })
+      .strict()
+      .refine((goal) => !goal.retire || !!goal.replace),
     z.object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.tuple([label]) }).strict(),
   ])
   .refine((w) => w.owner === w.for[0]);
@@ -309,6 +318,7 @@ export function captureResidentNarration(
         opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
         undefined,
         share,
+        true,
       );
   let room: ResidentNarrationCapture["room"];
   if (opportunity.venueId) {
@@ -894,7 +904,7 @@ function prepareResidentNarration(
         if (wish.success && actorIds.includes(wish.data.owner)) {
           const goal = wish.data;
           row =
-            "replace" in goal
+            goal.retire === "fulfilled"
               ? {
                   ...goal,
                   source: [{ segment: goal.source[0], perceive: { kind: "words", by: [goal.owner] } }, "self"],
@@ -937,6 +947,25 @@ function prepareResidentNarration(
       const wishes = proposal.replace
         ? capture.context.prompt.entries.filter((entry) => entry.id === proposal.replace && entry.class === "desire")
         : [];
+      if (value.encounter && proposal.replace && (proposal.class === "desire" || wishes.length)) {
+        memoryRequire(
+          wishes.some(
+            (target) =>
+              target.for === proposal.owner &&
+              target.owner === proposal.owner &&
+              target.current === true &&
+              !target.closed &&
+              !target.parent &&
+              !target.pastOwner,
+          ) &&
+            Array.isArray(proposal.for) &&
+            proposal.for.length === 1 &&
+            proposal.for[0] === proposal.owner &&
+            actorIds.includes(proposal.owner!) &&
+            !capture.context.protectedRoots.includes(proposal.replace),
+          "Only the owner can change their fitted active Wish",
+        );
+      }
       if (proposal.retire === "fulfilled" && (proposal.class === "desire" || wishes.length)) {
         const target = wishes.find((entry) => entry.for === proposal.owner);
         const [ref] = proposal.source;

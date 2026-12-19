@@ -128,6 +128,18 @@ await withBrowser(browser, async () => {
               minute: 1270,
               lines: [{ author: "nell", text: "I wonder if he’ll be there tomorrow." }],
             },
+            {
+              ...common,
+              date: "2026-12-19",
+              minute: 440,
+              people: ["nell"],
+              id: "basic-agenda",
+              title: "Basic Agenda",
+              kind: "plan",
+              facts: [
+                "Weekly personalization was unavailable. Villages kept the usual routine and existing commitments.",
+              ],
+            },
             ...Array.from({ length: 24 }, (_, i) => ({
               ...common,
               date: "2026-12-18",
@@ -423,6 +435,10 @@ await withBrowser(browser, async () => {
     await rows.nth(2).click();
     await expect(detail).toContainText("I wonder if");
     if (width <= 700) await detail.getByRole("button", { name: "Thursday 17" }).click();
+    await days.nth(5).click();
+    await list.getByRole("button", { name: /Basic Agenda/ }).click();
+    await expect(detail).toContainText("Villages kept the usual routine and existing commitments.");
+    if (width <= 700) await detail.getByRole("button", { name: "Saturday 19" }).click();
     await days.nth(4).click();
     await expect(list).toContainText("24 events");
     const scroll = panel.locator(".wp-list");

@@ -57,6 +57,7 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   "Shared an encounter": ["meeting", "Encounter"],
   "Noticed something": ["plan", "Discovery"],
   "Wrote a letter": ["letter", "Letter"],
+  "Used basic Agenda": ["plan", "Basic Agenda"],
   "Skipped decision": ["quiet", "Skipped decision"],
   "No change": ["quiet", "Quiet review"],
 };
@@ -182,6 +183,8 @@ export function weeklyPlanner(
             ? "Villages offered one person to invite."
             : "Villages offered " + row.companions + " people to invite.",
       );
+    if (row.result === "Used basic Agenda")
+      facts.push("Weekly personalization was unavailable. Villages kept the usual routine and existing commitments.");
     if (row.reducedRecall) facts.push("Villages shortened optional recall to fit this request.");
     if (kind === "letter" && id) {
       const message = mailByOpportunity.get(id);

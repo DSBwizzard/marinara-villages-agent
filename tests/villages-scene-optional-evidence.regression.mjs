@@ -1,5 +1,6 @@
 import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.ts";
@@ -37,7 +38,9 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
     assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
     const world = () => fixtureVillageState(h.records.get("villages-village").data, h.records);
     const before = new Set(world().continuity.versions.map((v) => v.id));
-    const date = askAvailability ? (await api("GET", "/rooms/browser/planning?actorId=mara")).json().today : undefined;
+    const today = askAvailability ? (await api("GET", "/rooms/browser/planning?actorId=mara")).json().today : undefined;
+    const date =
+      askAvailability === "tomorrow" ? new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10) : today;
     let calls = 0,
       prompt = "";
     h.model.chatComplete = async (messages) => {
@@ -83,7 +86,13 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
         submissionId: id,
         expectedSceneRevision: h.scene().sceneRevision,
       });
+    if (askAvailability === "rollover") mock.timers.tick(60_000);
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
+    if (askAvailability === "rollover") {
+      assert.equal(first.statusCode, 409, first.body);
+      assert.equal(calls, 0);
+      return;
+    }
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
     assert.ok(!prompt.includes(secret));
@@ -716,100 +725,130 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     {},
     { actorId: "mara", activity: "Drink tea", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  for (const selected of [{ available: true }, { slot: 1 }]) {
-    await exchange(
-      (prompt) => {
-        const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
-        const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
-        assert(share.free.length);
-        return [
-          decision("mara", "agenda", {
-            ...(selected.slot ? selected : { free: true }),
-            line: "The kettle is blue.",
-          }),
-        ];
-      },
-      async ({ versions, episode, session, api, readWorld }) => {
-        const version = versions.find((entry) => entry.agenda?.kind === "told");
-        assert.ok(version);
-        const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
-        assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
-        assert.equal(episode.segments[0].agendaDetail, detail);
-        const agenda = (await api("GET", "/agendas?characterId=mara")).json();
-        const notebook = (await api("GET", "/memories")).json();
-        assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
-        assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
-        const inspected = (await api("GET", "/memories/inspect")).json();
-        assert.ok(inspected.entries.some((entry) => entry.id === version.rootId));
-        const changes = (await api("GET", "/rooms/browser/changes")).json().changes;
-        const notices = changes.find((change) => change.submissionId === "first").notices;
-        assert.deepEqual(
-          notices.map((notice) => notice.text),
-          ["Shared availability"],
-        );
-        const slot = version.agenda.time;
-        if (version.agenda.available) {
-          assert.ok(
-            agenda.disclosures.some(
-              (row) =>
-                row.date === slot.date && row.startMinute === slot.startMinute && row.endMinute === slot.endMinute,
-            ),
-          );
-        } else {
-          const day = agenda.days.find((row) => row.date === slot.date);
-          assert.ok(
-            day?.blocks.some(
-              (block) =>
-                block.source === "told" &&
-                block.activity === version.agenda.activity &&
-                block.startMinute === slot.startMinute &&
-                block.endMinute === slot.endMinute,
-            ),
-          );
-        }
-        assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
-        if (selected.slot) {
-          const correction = "I meant a different afternoon.";
-          const page = await api("GET", "/repair/records?topic=memories");
-          assert.equal(page.statusCode, 200, page.body);
-          const record = page.json().records.find((r) => r.id.includes(version.rootId));
-          assert(record, "Repair exposes the selected existing record");
-          const review = await api("POST", "/repair/review", {
-            recordId: record.id,
-            action: "correct",
-            operationId: "calendar-correction",
-            values: { text: correction },
-            knowers: ["player"],
-            expectedRecord: record.token,
-          });
-          assert.equal(review.statusCode, 200, review.body);
-          const corrected = await api("POST", "/repair/apply", { id: review.json().id, token: review.json().token });
-          assert.equal(corrected.statusCode, 200, corrected.body);
-          assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-18T12:00:00Z") });
+  try {
+    for (const selected of [{ available: true }, { slot: 1 }]) {
+      await exchange(
+        (prompt) => {
+          const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
+          const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+          assert(share.free.length);
+          return [
+            decision("mara", "agenda", {
+              ...(selected.slot ? selected : { free: true }),
+              line: "The kettle is blue.",
+            }),
+          ];
+        },
+        async ({ versions, episode, session, api, readWorld }) => {
+          const version = versions.find((entry) => entry.agenda?.kind === "told");
+          assert.ok(version);
+          const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
+          assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
+          assert.equal(episode.segments[0].agendaDetail, detail);
+          const agenda = (await api("GET", "/agendas?characterId=mara")).json();
           const notebook = (await api("GET", "/memories")).json();
           assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
-          assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
-          const revised = (await api("GET", "/agendas?characterId=mara")).json();
-          assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
-          const world = readWorld();
-          const recalled = actorEpisodeView(
-            episode,
-            world.continuity,
-            continuityActor(world, "player"),
-            world.episodes,
+          assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+          const inspected = (await api("GET", "/memories/inspect")).json();
+          assert.ok(inspected.entries.some((entry) => entry.id === version.rootId));
+          const changes = (await api("GET", "/rooms/browser/changes")).json().changes;
+          const notices = changes.find((change) => change.submissionId === "first").notices;
+          assert.deepEqual(
+            notices.map((notice) => notice.text),
+            [selected.slot ? "Shared schedule" : "Shared availability"],
           );
-          const speech = recalled.segments
-            .filter((segment) => segment.channel === "words")
-            .map((segment) => segment.text);
-          assert.ok(speech.includes("The kettle is blue."));
-        }
-      },
-      (prompt) => {
-        assert(!prompt.includes('"privateContinuity"'));
-      },
-      {},
-      undefined,
-      true,
-    );
+          const slot = version.agenda.time;
+          if (version.agenda.available) {
+            assert.ok(
+              agenda.disclosures.some(
+                (row) =>
+                  row.date === slot.date && row.startMinute === slot.startMinute && row.endMinute === slot.endMinute,
+              ),
+            );
+          } else {
+            const day = agenda.days.find((row) => row.date === slot.date);
+            assert.ok(
+              day?.blocks.some(
+                (block) =>
+                  block.source === "told" &&
+                  block.activity === version.agenda.activity &&
+                  block.startMinute === slot.startMinute &&
+                  block.endMinute === slot.endMinute,
+              ),
+            );
+          }
+          assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
+          if (selected.slot) {
+            const correction = "I meant a different afternoon.";
+            const page = await api("GET", "/repair/records?topic=memories");
+            assert.equal(page.statusCode, 200, page.body);
+            const record = page.json().records.find((r) => r.id.includes(version.rootId));
+            assert(record, "Repair exposes the selected existing record");
+            const review = await api("POST", "/repair/review", {
+              recordId: record.id,
+              action: "correct",
+              operationId: "calendar-correction",
+              values: { text: correction },
+              knowers: ["player"],
+              expectedRecord: record.token,
+            });
+            assert.equal(review.statusCode, 200, review.body);
+            const corrected = await api("POST", "/repair/apply", { id: review.json().id, token: review.json().token });
+            assert.equal(corrected.statusCode, 200, corrected.body);
+            assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+            const notebook = (await api("GET", "/memories")).json();
+            assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
+            assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
+            const revised = (await api("GET", "/agendas?characterId=mara")).json();
+            assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
+            const world = readWorld();
+            const recalled = actorEpisodeView(
+              episode,
+              world.continuity,
+              continuityActor(world, "player"),
+              world.episodes,
+            );
+            const speech = recalled.segments
+              .filter((segment) => segment.channel === "words")
+              .map((segment) => segment.text);
+            assert.ok(speech.includes("The kettle is blue."));
+          }
+        },
+        (prompt) => {
+          assert(!prompt.includes('"privateContinuity"'));
+        },
+        {},
+        undefined,
+        true,
+      );
+    }
+    mock.timers.setTime(new Date("2026-12-18T23:59:38Z").getTime());
+    for (const when of ["today", "tomorrow", "rollover"]) {
+      await exchange(
+        (prompt) => {
+          const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
+          const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+          if (when === "today") {
+            assert.deepEqual(share.free, []);
+            return [says("mara", "It's too late today.")];
+          }
+          assert(share.free.length);
+          return [decision("mara", "agenda", { free: true, line: "Tomorrow works." })];
+        },
+        ({ versions }) => {
+          assert.equal(
+            versions.some((v) => v.agenda?.available),
+            when === "tomorrow",
+          );
+        },
+        undefined,
+        {},
+        undefined,
+        when,
+      );
+    }
+  } finally {
+    mock.timers.reset();
   }
 });

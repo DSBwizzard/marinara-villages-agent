@@ -205,14 +205,28 @@ export function personalPlans(
   };
 
   const today = candidates(false);
-  if (free < 2 || futureFree < 2 || contacts.length < 2) return today;
-  const later = candidates(true);
+  const later = free >= 2 && futureFree >= 2 && contacts.length >= 2 ? candidates(true) : [];
   const companion = (p: (typeof today)[number]) => p.actors.find((a) => a.id !== actor)?.id;
   const distinct = (rows: typeof today) =>
     rows.filter((p, i) => rows.findIndex((x) => companion(x) === companion(p)) === i);
   // Show each companion and solitude before offering a second date or time.
   const pool = [...today, ...later];
-  return [...new Set([...distinct(pool), ...distinct(later), ...pool])].slice(0, 6);
+  const primary = [...new Set([...distinct(pool), ...distinct(later), ...pool])].slice(0, 6);
+  // The limit counts proposals. Keep a usable backup with each proposal even
+  // when other people or tomorrow's options took the last places in the menu.
+  const backups = primary.flatMap((plan) => {
+    if (plan.kind !== "meeting") return [];
+    const backup = pool.find(
+      (p) =>
+        p !== plan &&
+        p.dateKey === plan.dateKey &&
+        p.venueId === plan.venueId &&
+        p.zoneId === plan.zoneId &&
+        companion(p) === companion(plan),
+    );
+    return backup ? [backup] : [];
+  });
+  return [...new Set([...primary, ...backups])];
 }
 function initiativeTurn(
   village: VillageState,
@@ -565,7 +579,7 @@ const personalContext = z
       .array(
         z.object({ id, option: id, place: z.string(), contact: z.string().optional(), person: id.optional() }).strict(),
       )
-      .max(6),
+      .max(12),
     reply: pendingInvitation.optional(),
     contacts: z
       .array(z.object({ id, name: z.string(), perspective: z.string().max(640).optional() }).strict())
@@ -578,6 +592,7 @@ const personalContext = z
             date: z.iso.date(),
             place: z.string(),
             with: z.string().optional(),
+            review: id.optional(),
             purpose: purpose.optional(),
             wish: id.optional(),
           })
@@ -639,10 +654,18 @@ const screening = z
   .strict()
   .optional();
 const privateReason = { why: purpose.optional(), protection: screening };
+const outcome = z
+  .object({
+    visit: id,
+    kind: z.enum(["discovery", "progress", "setback"]),
+    text: purpose,
+  })
+  .strict();
 const intention = z.union([
   z
     .object({
       invite: id,
+      outcome: outcome.optional(),
       activity: purpose,
       alternative: id.optional(),
       flexible: z.boolean().optional(),
@@ -651,7 +674,14 @@ const intention = z.union([
     })
     .strict(),
   z
-    .object({ visit: id, activity: purpose, wish: purpose.optional(), pursue: id.optional(), ...privateReason })
+    .object({
+      visit: id,
+      activity: purpose,
+      outcome: outcome.optional(),
+      wish: purpose.optional(),
+      pursue: id.optional(),
+      ...privateReason,
+    })
     .strict(),
   z.object({ answer: z.enum(["accept", "decline", "alternative"]), ...privateReason }).strict(),
   z.object({ letter: z.string().trim().min(1).max(2000) }).strict(),
@@ -664,6 +694,7 @@ const intention = z.union([
       protection: screening,
     })
     .strict(),
+  z.object({ outcome, protection: screening }).strict(),
   z.object({}).strict(),
 ]);
 const fictionLabel = z.enum(["encounter", "reflection", "mail"]);
@@ -736,6 +767,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     const { choices, reply } = context.personal;
     const time = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
     const wishes = activeWishes(context, offered.actorIds[0]!);
+    const participants = new Map(context.plans.flatMap((p) => p.actors.map((a) => [a.id, a.incarnation] as const)));
     const options = context.plans.map((plan) => {
       const choice = choices.find((p) => p.id === plan.id)!;
       return {
@@ -771,7 +803,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               ]
             : [
                 "Your calendar shows what you already arranged and where you actually went. A booking is unfinished. Give it time before proposing the same thing again. A visit proves attendance alone. Use remembered results to choose a next step, change course, ask someone for help or let the matter rest. If you repeat an outing, what is different this time?",
-                "A suggestion, introduction, promise or warning you heard from the player can matter even while they are away. Decide how much to believe and what to do yourself. An unfamiliar neighbour can be worth meeting out of curiosity or for a shared activity at the offered place. Never give them your private reasons by default.",
+                ...(context.personal.recent?.some((v) => v.review)
+                  ? [
+                      'Consider what you learned on one completed solo visit marked review. If it matters, add "outcome":{"visit":"exact review code","kind":"discovery","text":"one private first-person insight"} alone or with your next invitation or outing. Choose discovery, progress or setback. Ground it in what you remember and what you could work out for yourself. Let it inform your next step, including seeking help. Omit it if nothing changed. This is your private judgment, never new external facts, possessions, other people’s actions, secrets or completion of a Wish.',
+                    ]
+                  : []),
+                "Contact conversations point to your recalled exchanges, including chance encounters. Weigh what you heard and what remains unfinished, even without a booking. A suggestion, introduction, promise or warning you heard from the player can matter even while they are away. Decide how much to believe and what to do yourself. An unfamiliar neighbour can be worth meeting out of curiosity or for a shared activity at the offered place. Never give them your private reasons by default.",
                 ...(context.personal.player && !capture.context.protectedRoots.length
                   ? [
                       'If you have a particular reason to contact the player you know, you may instead send {"letter":"your exact personal letter"} to ask for advice, propose meeting or follow up. Use only what you would share. A letter books nothing. Do not write their answer.',
@@ -794,7 +831,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                       'For a solo outing, choose an option without a companion. Return {"visit":"option code","activity":"one short first-person sentence about what you plan to do"}. A personal project may also include "wish" as a short first-person sentence describing a NEW lasting aim beyond this outing.',
                     ]
                   : []),
-                'Your enduring motivations can inspire more specific Wishes. Consider recent experiences, projects and discoveries. Is there something NEW you now want to accomplish beyond today? Ordinary errands need no Wish. For a new lasting personal aim, return {"thought":"a specific first-person intention","wish":true}. Keep it private. Do not duplicate existing Wishes.',
+                'Your enduring motivations can inspire more specific Wishes. Consider recent experiences, projects and discoveries. Is there something NEW you now want to accomplish beyond today? Ordinary errands need no Wish. For a new lasting personal aim, return {"thought":"a specific first-person intention","wish":true}. Keep it private. Continuing an existing aim needs no new Wish. Use pursue on the next step, even if the wording, place or timing changed.',
                 ...(wishes.length
                   ? [
                       'To reconsider an existing Wish instead, return {"thought":"revised private aim","wish":true,"replace":"W code"}. Add "retire":"withdrawn" only if giving it up. Private plans and attendance cannot establish fulfillment.',
@@ -818,6 +855,20 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           continuity: capture.context.prompt,
           contacts: context.personal.contacts?.map((c) => ({
             ...c,
+            conversations: [
+              ...new Set(
+                Object.values(capture.context.historical).flatMap((e) =>
+                  e.kind === "speech" &&
+                  e.actorId === c.id &&
+                  e.perceptions.some((v) => v.actorId === offered.actorIds[0] && v.channel === "words") &&
+                  capture.context.sourceActors[e.episodeId]?.some(
+                    (a) => a.id === c.id && a.incarnation === participants.get(c.id),
+                  )
+                    ? [e.episodeId]
+                    : [],
+                ),
+              ),
+            ].slice(-3),
             memories: capture.context.prompt.entries
               .filter(
                 (e) =>
@@ -928,7 +979,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "Consider what each learned since the last encounter. A familiar person can surprise, disappoint or earn trust. If an old assumption no longer fits, revise that person's Perspective using the other's words as evidence. Do not force a change.",
     "Weigh each participant independently. What does this change about how they see the other or what they would do next? Feelings can conflict. Preserve unresolved doubts and earlier feelings that still matter. Friendship, intimacy and attraction can develop independently. Routine contact may change nothing.",
     'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
-    'Consider whether something here inspired a specific private Wish beyond the meeting, distinct from enduring traits and current aims. Only if so add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
+    'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
   ];
   const text = (
     meeting
@@ -942,6 +993,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...exchange,
           ...(offered.actorIds.some((actor) => activeWishes(context, actor).length)
             ? [
+                'If their aim changes, revise it in place with {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"their exact active Wish ID","text":"full revised first-person aim","source":["self"]}. To give it up include "retire":"withdrawn". Never copy an existing aim into a new Wish.',
                 'If THIS conversation actually achieves an existing specific Wish, include {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact ID of their current desire","retire":"fulfilled","source":["decisive line ID spoken by the other resident"]} in keep. An offer, attendance or future promise cannot fulfill it. Leave enduring aims open.',
               ]
             : []),
@@ -1000,6 +1052,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         calendar: context.moment,
         environment: context.environment,
         residents: context.residents,
+        ...(meeting
+          ? {
+              activeWishes: offered.actorIds.flatMap((owner) =>
+                activeWishes(context, owner).map(({ id, text }) => ({ owner, id, text })),
+              ),
+            }
+          : {}),
         continuity: {
           ...capture.context.prompt,
           protections: capture.context.prompt.protections.map(({ id, for: holder, forgotten }) => ({
@@ -1091,22 +1150,45 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   const parent = "pursue" in intent && intent.pursue ? wishFor(intent.pursue).id : undefined;
   const reason = ("why" in intent && intent.why) || (parent && "activity" in intent ? intent.activity : undefined);
   const privateNote = (text: string | undefined) => {
-    if (!screened || !text) return {};
-    return {
-      reflection: { actorId: actor, text },
-      keep: [
-        {
-          class: "motivation",
-          independent: true,
-          owner: actor,
-          for: [actor],
-          text,
-          source: ["self"],
-          ...(parent ? { parent, facet: "approach" } : {}),
-          ...(protection ? { protection } : {}),
-        },
-      ],
-    };
+    if (!screened) return {};
+    const result = "outcome" in intent && intent.outcome;
+    const keep: unknown[] = [];
+    if (result) {
+      const visit = context.personal!.recent?.find((v) => v.review === result.visit && !v.with);
+      const anchor = context.narration.context.historical[result.visit];
+      memoryRequire(
+        !reply && visit && anchor?.kind === "knowledge" && anchor.actorId === actor,
+        "An insight needs your own completed solo visit",
+      );
+      const aim = visit.wish && activeWishes(context, actor!).find((e) => e.id === visit.wish);
+      keep.push({
+        class: "motivation",
+        independent: true,
+        owner: actor,
+        for: [actor],
+        text: result.text,
+        source: [result.visit, "self"],
+        ...(aim
+          ? {
+              parent: aim.id,
+              facet: result.kind === "setback" ? "concern" : result.kind === "progress" ? "approach" : "attention",
+            }
+          : {}),
+        ...(protection ? { protection } : {}),
+      });
+    }
+    if (text)
+      keep.push({
+        class: "motivation",
+        independent: true,
+        owner: actor,
+        for: [actor],
+        text,
+        source: ["self"],
+        ...(parent ? { parent, facet: "approach" } : {}),
+        ...(protection ? { protection } : {}),
+      });
+    return keep.length ? { reflection: { actorId: actor, text: result ? result.text : text }, keep } : {};
   };
   const find = (option: string) => {
     const choice = choices.find((c) => c.option === option || c.id === option),
@@ -1164,7 +1246,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   if ("visit" in intent) {
     const plan = find(intent.visit);
     memoryRequire(plan.personal, "Choose a solo outing");
-    const wish = screened ? intent.wish : undefined;
+    const wish = screened && !parent ? intent.wish : undefined;
     const note = privateNote(reason);
     return proposal.parse({
       intent,
@@ -1188,6 +1270,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       ],
     });
   }
+  if ("outcome" in intent) return proposal.parse({ intent, ...privateNote(undefined) });
   if ("thought" in intent && intent.wish) {
     if (!screened) return proposal.parse({ intent: {} });
     const target = intent.replace ? wishFor(intent.replace) : undefined;
@@ -1447,7 +1530,7 @@ const contextSchema = z
           .strict(),
       )
       .max(4),
-    plans: z.array(socialPlanSchema).max(6),
+    plans: z.array(socialPlanSchema).max(12),
     personal: personalContext.optional(),
     bookedMeeting: z.literal(true).optional(),
     inPassing: z.literal(true).optional(),
@@ -1507,6 +1590,7 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
         /^social-plan-[a-f0-9]{32}-encounter$/.test(capture.opportunity.id),
       "Invalid booked meeting capture",
     );
+  memoryRequire(!!context.personal || context.plans.length <= 6, "Too many general plans");
   if (context.personal) {
     const { reply, choices } = context.personal;
     const [actor] = capture.opportunity.actorIds;

@@ -23,6 +23,7 @@ import {
   starterAgendaBase,
   type CompactFoundingResult,
 } from "../../domain/rules/compact-founding-rules.js";
+import { emptyEventAttempts } from "../../domain/rules/event-attempts.js";
 import { conflict } from "../../domain/rules/errors.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { generatedIdentityDescription } from "../../domain/rules/resident-description.js";
@@ -1006,7 +1007,7 @@ export function createWeeklyAgenda(ports: {
       if (input.residents && !input.coverage && !input.weekActionId)
         await reconcile(await ports.readVillageState(), ports.now());
     },
-    apply(state, input: Input, result: (WeeklyAgendaChoice | null)[][] | "basic") {
+    apply(state, input: Input, result: (WeeklyAgendaChoice | null)[][] | "basic", job) {
       const now = agendaCalendar(state, ports.now());
       refreshWorkReservations(state, now);
       for (const [index, plan] of input.residents.entries()) {
@@ -1052,6 +1053,27 @@ export function createWeeklyAgenda(ports: {
                   : first,
               weeklyThrough: (existing.weeklyThrough ?? "") > input.end ? existing.weeklyThrough : input.end,
             };
+            if (result === "basic") {
+              const ledger = (state.eventAttempts ??= emptyEventAttempts());
+              ledger.decisions = [
+                ...(ledger.decisions ?? []),
+                {
+                  at: now.toISOString(),
+                  kind: "Agenda",
+                  result: "Used basic Agenda",
+                  people: [resident.characterId],
+                  historical: false,
+                  updates: 0,
+                  ...(job?.simulationId ? { simulationId: job.simulationId } : {}),
+                  source: {
+                    opportunityId: "agenda-" + resident.incarnation + "-" + input.start,
+                    incarnations: { [resident.characterId]: resident.incarnation },
+                    versions: [],
+                    changes: [],
+                  },
+                },
+              ].slice(-256);
+            }
             continue;
           }
           if (result === "basic") continue;

@@ -1143,6 +1143,23 @@ await runCase("resident-planning/visit", async () => {
     assert(!copy.visitors?.[0]?.firstMetAt);
     assert(!("agenda" in copy.visitors![0]!));
     assert.equal(weeklyPlanner(copy, "2026-12-21").events.filter((e) => e.kind === "meeting").length, 1);
+    const afterChance = fixture(now);
+    Object.assign(afterChance.state, structuredClone(copy));
+    await afterChance.service.reconcile(at(750));
+    const context = readResidentPlanningInput(afterChance.queued[0].input).context;
+    const recalled = JSON.parse(String(buildResidentPlanningMessages(context)[1].content));
+    assert.deepEqual(
+      recalled.contacts[0].conversations,
+      [copy.episodes.records.at(-1)?.id],
+      "A witnessed Visitor conversation counts without an invitation or a separate reaction.",
+    );
+    const returned = structuredClone(context);
+    for (const p of returned.plans)
+      for (const actor of p.actors) if (actor.id === recalled.contacts[0].id) actor.incarnation = "other";
+    assert.deepEqual(
+      JSON.parse(String(buildResidentPlanningMessages(returned)[1].content)).contacts[0].conversations,
+      [],
+    );
     for (const sender of ["mara", "leo"]) {
       const offers = personalPlans(state, sender, now, new Set(), { available: 4, free: 4, futureFree: 4 });
       const plan = offers.find((p) => p.kind === "meeting")!;
@@ -1370,6 +1387,33 @@ await runCase("resident-planning/protected-initiative", async () => {
   const third = structuredClone(state.villagers[0]!);
   third.characterId = "third";
   state.villagers.push(third);
+  for (const population of [3, 6, 12])
+    for (const futureFree of [0, 4]) {
+      const village = structuredClone(state);
+      while (village.villagers.length < population)
+        village.villagers.push({ ...structuredClone(third), characterId: "extra-" + village.villagers.length });
+      const slots = personalPlans(village, "mara", new ZonedDate(noon, "UTC"), new Set(), {
+        available: 4,
+        free: 4,
+        futureFree,
+      });
+      const meetings = slots.filter((s) => s.kind === "meeting");
+      assert(slots.length <= 12);
+      assert(new Set(meetings.flatMap((m) => m.actors.map((a) => a.id))).size >= 3);
+      assert(slots.some((p) => p.personal));
+      for (const m of meetings)
+        assert(
+          meetings.some(
+            (other) =>
+              other.dateKey === m.dateKey &&
+              m.startMinute !== other.startMinute &&
+              m.venueId === other.venueId &&
+              m.zoneId === other.zoneId &&
+              m.actors.every((a) => other.actors.some((b) => b.id === a.id)),
+          ),
+          "Each companion gets a same-place alternative when free all day",
+        );
+    }
   const block = third.agenda!.day[0]!;
   third.agenda!.activeDay = {
     dateKey: "2026-10-15",
@@ -1433,9 +1477,90 @@ await runCase("resident-planning/protected-initiative", async () => {
   assert.equal(pick(720)?.kind, "encounter", "With no recent imbalance a shared encounter still gets a chance");
 });
 await runCase("resident-planning/initiative", async () => {
+  await verifySoloFollowThrough();
   await verifyInitiative(false);
   await verifyInitiative(true);
 });
+async function verifySoloFollowThrough() {
+  let now = new Date("2026-10-15T12:00:00Z");
+  const f = fixture(now);
+  f.state.villagers.pop();
+  f.state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  const owner = continuityActor(f.state, "mara")!;
+  retainNativeFact(
+    f.state,
+    {
+      id: "solo-wish",
+      kind: "initialization",
+      targetId: "mara",
+      revision: 1,
+      text: "I want to learn to draw.",
+      witnesses: ["mara"],
+    },
+    f.at,
+    { class: "desire", owner },
+  );
+  const release = configureVillageClock({ now: () => now, observe: async () => null });
+  const next = async () => {
+    f.state.simulatedThrough = now.toISOString();
+    await f.service.reconcile(now);
+    return readResidentPlanningInput(f.queued.pop().input);
+  };
+  try {
+    const first = await next();
+    const visit = first.context.personal!.choices[0]!.option;
+    const wish = first.context.narration.context.prompt.entries.find((e) => e.class === "desire")!.id;
+    const outcome = { kind: "setback", visit: "h:0", text: "I need help getting the angle right." };
+    assert.throws(() => readResidentPlanningProposal({ outcome }, first.context), /completed solo visit/);
+    f.payload({
+      visit,
+      activity: "I will practise perspective.",
+      pursue: "W1",
+      wish: "I want to improve my drawings.",
+    });
+    f.service.handler.apply(f.state, first, await f.service.handler.generate(first), { retrying: false });
+    const plan = f.state.residentPlans.plans.at(-1)!;
+    assert.equal(plan.wishId, wish);
+    assert.equal(f.state.continuity.versions.filter((v) => v.class === "desire").length, 1);
+    now = new Date("2026-10-15T00:00:00Z");
+    now.setUTCHours(0, plan.startMinute + 1);
+    await f.service.settleAttendance(now);
+    assert.equal(f.state.residentPlans.plans.at(-1)?.status, "completed");
+    now = new Date("2026-10-16T12:00:00Z");
+    const follow = await next();
+    const packet = JSON.parse(String(buildResidentPlanningMessages(follow.context)[1].content));
+    outcome.visit = packet.recentVisits[0].review;
+    assert(outcome.visit);
+    const before = f.calls.length;
+    for (const kind of ["progress", "discovery", "setback"]) {
+      f.payload({
+        outcome: { ...outcome, kind },
+        ...(kind === "progress"
+          ? { visit: follow.context.personal!.choices[0]!.option, activity: "Practise again." }
+          : {}),
+      });
+      const saved = await f.service.handler.generate(follow);
+      const copy = kind === "setback" ? f.state : structuredClone(f.state);
+      f.service.handler.apply(copy, follow, saved, { retrying: false });
+      const after = coerceVillageState(structuredClone(copy));
+      const note = after.continuity.versions.find((v) => v.text === outcome.text)!;
+      assert(note, "Insight persists across reload");
+      assert.equal(note.parentId, wish);
+      assert.equal(note.class, "motivation");
+      assert(note.sources.some((s) => s.kind === "knowledge" && s.actorId === "mara"));
+      assert(!after.continuity.versions.findLast((v) => v.rootId === wish)?.closed);
+      assert(weeklyPlanner(after, "2026-10-16").events.some((e) => e.memories.some((m) => m.text === outcome.text)));
+    }
+    assert.equal(f.calls.length - before, 3, "One existing free-time request for each scenario");
+    assert(!f.views("player").some((v) => v.version.text === outcome.text));
+    now = new Date("2026-10-17T12:00:00Z");
+    const again = await next();
+    assert(!again.context.personal?.recent?.some((v) => v.review));
+    assert(JSON.stringify(buildResidentPlanningMessages(again.context)).includes(outcome.text));
+  } finally {
+    release();
+  }
+}
 async function verifyInitiative(simulation: boolean) {
   const step = simulation ? "step" : undefined;
   const source = new Date("2026-10-15T12:00:00Z");
@@ -1625,6 +1750,7 @@ async function verifyInitiative(simulation: boolean) {
     f.service.handler.apply(side, input, personal, { retrying: false, simulation, simulationId: step });
     assert.equal(side.continuity.versions.at(-1)?.class, "desire");
     assert.equal(side.continuity.records.at(-1)?.owner?.id, by);
+    assert.equal(side.residentPlans.plans.at(-1)?.wishId, side.continuity.records.at(-1)?.id);
     const forgotten = structuredClone(side);
     const record = forgotten.continuity.records.at(-1)!;
     const holder = record.owner!;
@@ -1687,6 +1813,12 @@ async function verifyInitiative(simulation: boolean) {
       );
       assert(decision);
       assert.deepEqual(decision.people, [by, to]);
+      const recall = captureContinuityContext(again, [by!], "invite", now.toISOString(), undefined, undefined, 1, true);
+      assert.equal(
+        recall.prompt.entries.filter((e) => String(e.text).includes("privately invited")).length,
+        1,
+        "The answer supersedes either initial time in planning recall",
+      );
       assert(!decision.facts.join("").includes(why));
       assert(!JSON.stringify(captureContinuityContext(again, [by!], "invite", now.toISOString()).prompt).includes(why));
     }
@@ -1856,6 +1988,41 @@ async function verifyInitiative(simulation: boolean) {
     );
     assert.throws(() => readResidentPlanningProposal({ mail: { senderId: "mara", text: "Hello!" } }, due.context));
     const oldMeeting = f.encounter(due).encounter;
+    const fitted = JSON.parse(String(buildResidentPlanningMessages(due.context)[1].content));
+    assert.equal(fitted.continuity.entries.filter((e: any) => e.text.includes("were both at")).length, 2);
+    assert(
+      !fitted.continuity.entries.some((e: any) => e.text.includes("privately invited")),
+      "The attendance replaces scheduling receipts per witness in model recall only",
+    );
+    const root = fitted.activeWishes.find((w: any) => w.owner === "mara").id;
+    for (const action of ["continue", "revise", "withdraw", "wrong-owner"]) {
+      const owner = action === "wrong-owner" ? "leo" : "mara";
+      const text = "I want to fly my kite at dusk.";
+      f.payload({
+        lines: oldMeeting.lines,
+        keep:
+          action === "continue"
+            ? []
+            : [
+                {
+                  class: "desire",
+                  owner,
+                  for: [owner],
+                  replace: root,
+                  text,
+                  source: ["self"],
+                  ...(action === "withdraw" ? { retire: "withdrawn" } : {}),
+                },
+              ],
+      });
+      const copy = structuredClone(f.state);
+      f.service.handler.apply(copy, due, await f.service.handler.generate(due), opts);
+      const reloaded = coerceVillageState(copy);
+      const goal = reloaded.continuity.versions.findLast((v) => v.rootId === root);
+      assert.equal(goal?.text === text, action === "revise" || action === "withdraw");
+      assert.equal(goal?.closed?.reason, action === "withdraw" ? "withdrawn" : undefined);
+      assert.equal(reloaded.continuity.records.length, f.state.continuity.records.length);
+    }
     for (const ref of ["answer", "hello", "self", "inherited"]) {
       const owner = "mara";
       const replace = due.context.narration.context.prompt.entries.find(

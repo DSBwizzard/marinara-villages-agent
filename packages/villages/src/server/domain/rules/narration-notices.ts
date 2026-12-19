@@ -139,7 +139,7 @@ export function narrationSceneNotices(
   if (action?.kind === "whisper" && action.proposal) {
     result("memory", episode.personalDecision ? personalOutcomes[episode.personalDecision.choice] : "No new agreement");
   } else if (action?.kind === "availability") {
-    if (schedule) result("memory", "Shared availability");
+    if (schedule) result("memory", schedule.version.agenda?.available ? "Shared availability" : "Shared schedule");
   } else if (turn?.plan) {
     result("request", schedule ? "Confirm the appointment to book it" : "No appointment to confirm. Nothing booked.");
   } else if (action?.kind === "room") {

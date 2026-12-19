@@ -310,7 +310,7 @@ export function socialPlanCandidates(
       for (const contact of [...(round ? included : contacts), initiator]) {
         if (!round && contact !== initiator && included.length >= 4) continue;
         const pool = pools.get(contact);
-        if (!pool || chosen.length >= 6) continue;
+        if (!pool) continue; // At most four contacts and one solo option per round.
         const earlier = chosen.find(
           (p) => p.actors.length === (contact === initiator ? 1 : 2) && p.actors.some((a) => a.id === contact),
         );
