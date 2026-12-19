@@ -182,6 +182,7 @@ await runCase("scene-passage/reaction", async () => {
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
+    await checkSharedExperience(trailer);
     const mixed = await packagedSceneServer({ rawCompletion: true });
     try {
       mixed.model.chatComplete = host.model.chatComplete;
@@ -811,6 +812,102 @@ await runCase("scene-passage/shared-date", async () => {
     await h.stop();
   }
 });
+
+async function checkSharedExperience(trailer: string) {
+  for (const scenario of ["pair", "guest", "corrected"]) {
+    const guest = scenario === "guest";
+    const host = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world) {
+        world.spontaneousEvents = false;
+        if (guest) {
+          const mara = world.villagers[0];
+          world.villagers.push({
+            ...structuredClone(mara),
+            characterId: "kit",
+            incarnation: "kit:indoor",
+            cardSnapshot: { ...mara.cardSnapshot!, id: "kit", name: "Kit" },
+          });
+        }
+      },
+      configureScene(scene) {
+        scene.zoneId = "exterior";
+        scene.area = "outside";
+        scene.sceneAttendance!.occupants[0].zoneId = "exterior";
+        scene.accompanying![0].zoneId = "exterior";
+      },
+    });
+    try {
+      let calls = 0;
+      const words = "I kept your first drawing.";
+      const answer = "Even the crooked lighthouse?";
+      host.model.chatComplete = async () => ({
+        content: ++calls === 1 ? "Mara: “" + answer + "”" + trailer : "The rain eases.",
+        finishReason: "stop",
+      });
+      const first = await send(host, "drawing", words);
+      assert.deepEqual(first.activeIds, ["mara"]);
+      assert(first.lines.some((line: { content: string }) => line.content.includes(answer)));
+      const original = episode(host, "drawing");
+      assert(original.view("mara").some((line) => line.text.includes(answer)));
+      assert(original.e.continuityVersionIds.length, "The resident retained a reaction to this exchange.");
+      if (guest) assert.equal(original.view("kit").length, 0);
+      // Leave another, more recent candidate beyond the three-turn encounter recap.
+      await send(host, "paving", "Is the paving wet?");
+      for (const id of ["rain", "sky", "break"]) await send(host, id, "Shall we wait?");
+      const end = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/end",
+        payload: { sessionId: first.id, expectedSceneRevision: host.scene().sceneRevision },
+      });
+      assert.equal(end.statusCode, 200, end.body);
+      const correction = "I kept the letter.";
+      if (scenario === "corrected") {
+        const source = original.e.grounding.find((row) => row.kind === "speech" && row.unitId === "input")!;
+        await createVillageRepository(() => host.documents as never).mutateAuthority(
+          (state) =>
+            repairSceneLine(
+              state,
+              original.e.id + ":" + source.id,
+              correction,
+              "repair-drawing",
+              new Date().toISOString(),
+            ),
+          { memories: true },
+        );
+      }
+      const entry = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms",
+        payload: { venueId: "mill", zoneId: "common" },
+      });
+      assert.equal(entry.statusCode, 200, entry.body);
+      assert.deepEqual(entry.json().session.activeIds.toSorted(), guest ? ["kit", "mara"] : ["mara"]);
+      host.model.chatComplete = async (messages) => {
+        calls++;
+        const prompt = messages.map((m) => m.content).join("\n");
+        assert.equal(prompt.split(words).length, scenario === "pair" ? 2 : 1);
+        assert.equal(prompt.split(answer).length, scenario === "pair" ? 2 : 1);
+        if (scenario === "corrected") assert(prompt.includes(correction));
+        if (scenario === "pair") {
+          assert(prompt.includes("Earlier exchange"));
+          assert(!prompt.includes("Is the paving wet?"));
+        }
+        return { content: "Mara folds her umbrella.", finishReason: "stop" };
+      };
+      await send(host, "inside", "Tea?");
+      assert.equal(calls, 6);
+      host.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        assert(!prompt.includes(answer), "Do not keep prompting a callback in ordinary follow-ups.");
+        return { content: "Mara nods.", finishReason: "stop" };
+      };
+      await send(host, "second", "Milk?");
+    } finally {
+      await host.stop();
+    }
+  }
+}
 
 await runCase("scene-passage/visitor", async () => {
   for (const npc of [false, true]) {

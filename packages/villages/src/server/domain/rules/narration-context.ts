@@ -713,6 +713,40 @@ export function narrationContinuityContext(
     };
   };
   const exchanges = history.episodes.map((view) => historyPart(view, true)).filter((part) => part.block.text);
+  // A relationship can point us to a shared experience elsewhere. Only the
+  // witnessed exchange may travel with the cast, never the private assessment.
+  const sharedExperience = () => {
+    if (!sharedRoom || passage?.kind !== "room" || history.episodes.some((view) => view.sceneId === scene.id))
+      return [];
+    const perspective = views
+      .filter((row) => {
+        const { owner, version: v } = row;
+        return (
+          owner &&
+          writerIds.includes(owner.id) &&
+          continuityGuidesHolder(row) &&
+          row.current &&
+          !row.repaired &&
+          !v.closed &&
+          !v.administrative &&
+          v.class === "perspective" &&
+          v.about.length === 1 &&
+          historyHolders.some((a) => a.id === v.about[0].id && a.incarnation === v.about[0].incarnation)
+        );
+      })
+      .sort((a, b) => b.version.createdRevision - a.version.createdRevision)[0]?.version;
+    const id = perspective?.sources[0]?.episodeId;
+    if (!perspective || !id || history.sceneWindow.has(id)) return [];
+    const moment = history.incidentalSharedRecall?.find((view) => view.id === id && view.sceneId !== scene.id);
+    if (!moment) return [];
+    const { provenance } = historyPart(moment, false);
+    for (const source of perspective.sources) {
+      if (source.episodeId !== moment.id || (source.kind !== "speech" && source.kind !== "observation")) return [];
+      const unit = continuitySourceUnit(source);
+      if (!historyHolders.every((actor) => provenance[continuityHolderKey(actor)]?.includes(unit))) return [];
+    }
+    return [moment];
+  };
   const weight = (part: Part) => estimatedTextTokens(part.block.text);
   const transcript =
     sceneContextWindow === undefined
@@ -1156,6 +1190,7 @@ export function narrationContinuityContext(
         : [
             // A second fuzzy match from the same transcript can compete with the recovered exchange.
             ...rankedRecall,
+            ...sharedExperience(),
             ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : (history.incidentalSharedRecall ?? [])),
           ];
     const recallCandidates = [...new Set([...bookedRecall, ...conversationalRecall])];
