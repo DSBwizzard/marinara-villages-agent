@@ -626,9 +626,7 @@ export function createSceneWriting({
               ]
             : []),
           ...(people.length > 1
-            ? [
-                "Let people pick up on each other's words and actions as their interests draw them in. Others can stay quiet.",
-              ]
+            ? ["Let people pick up on each other's words and actions or stay quiet. Leave room for an intimate answer."]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];

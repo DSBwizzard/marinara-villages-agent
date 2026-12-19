@@ -534,9 +534,9 @@ await runCase("scene-passage/full-room", async () => {
   const promise = "I’ll save you the last slice.";
   try {
     host.model.chatComplete = async (messages) => {
+      assert(messages[0].content.includes("pick up on each other's words and actions or stay quiet"));
       assert.doesNotMatch(messages[0].content, /react in turn/);
-      assert(messages[0].content.includes("pick up on each other's words and actions"));
-      assert(messages[0].content.includes("Others can stay quiet"));
+      assert(messages[0].content.includes("Leave room for an intimate answer"));
       const attitudes = messages.find((row) => row.content.includes("Private Perspectives"))?.content;
       assert(attitudes?.includes('["kit","mara","I still want to make time for her."]'));
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
