@@ -3,6 +3,7 @@ import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import { RecallCapacityError } from "./recall-capacity.js";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { z } from "zod";
+import { asRecord } from "./coerce.js";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
 import { invitationMessage, pendingInvitation, socialPlanSchema } from "../decoding/resident-plans-codec.js";
 import type { ResidentNarrationCapture } from "../models/resident-narration.js";
@@ -45,6 +46,7 @@ import {
   socialPlanValid,
   nextPlanningDay,
   socialPlanCandidates,
+  meetingPeriod,
 } from "./social-rules.js";
 import { agendaBlocksFor } from "./agenda-week.js";
 import { agendaAt, restingAgendaBlock } from "./agenda-plan.js";
@@ -158,6 +160,8 @@ export function personalPlans(
   pending: ReadonlySet<string>,
   reserved?: ReturnType<typeof freePlanningReviews>,
   conflicts: ReadonlySet<string> = pending,
+  windows = false,
+  pendingPeer?: string,
 ) {
   const reviews = reserved ?? freePlanningReviews(state, now);
   const free = reviews.free - (reserved || !state.villageLife ? 0 : visitReserve(state, now, conflicts, reviews.free)),
@@ -177,8 +181,8 @@ export function personalPlans(
           !ledger?.decisions?.some(
             (e) =>
               e.result === "Declined the invitation" &&
-              e.people.includes(actor) &&
-              e.people.includes(r.characterId) &&
+              e.people[0] === actor &&
+              e.people[1] === r.characterId &&
               localDateKey(new ZonedDate(e.at, now.zone)) === date,
           )),
     )
@@ -201,7 +205,15 @@ export function personalPlans(
             [id, actor].every((person) => plan.actors.some((a) => a.id === person)),
         ),
     );
-    return socialPlanCandidates(state, now, !tomorrow && free < 3 ? [actor] : eligible, actor, tomorrow);
+    return socialPlanCandidates(
+      state,
+      now,
+      !tomorrow && free < 3 ? [actor] : eligible,
+      actor,
+      tomorrow,
+      windows,
+      pendingPeer,
+    );
   };
 
   const today = candidates(false);
@@ -226,7 +238,13 @@ export function personalPlans(
     );
     return backup ? [backup] : [];
   });
-  return [...new Set([...primary, ...backups])];
+  const chosen = [...new Set([...primary, ...backups])];
+  if (!windows) return chosen;
+  const people = new Set(chosen.map(companion));
+  return [...new Set([...chosen, ...pool.filter((p) => p.kind === "meeting" && people.has(companion(p)))])].slice(
+    0,
+    60,
+  );
 }
 function initiativeTurn(
   village: VillageState,
@@ -605,7 +623,8 @@ const personalContext = z
       .array(
         z.object({ id, option: id, place: z.string(), contact: z.string().optional(), person: id.optional() }).strict(),
       )
-      .max(12),
+      .max(60),
+    windows: z.literal(true).optional(),
     reply: pendingInvitation.optional(),
     contacts: z
       .array(z.object({ id, name: z.string(), perspective: z.string().max(640).optional() }).strict())
@@ -616,10 +635,13 @@ const personalContext = z
         z
           .object({
             date: z.iso.date(),
+            from: z.string().optional(),
+            until: z.string().optional(),
             place: z.string(),
             with: z.string().optional(),
             review: id.optional(),
             witnessed: z.array(id).max(3).optional(),
+            separateConversation: z.literal(true).optional(),
             purpose: z.string().min(1).max(361).optional(),
             wish: id.optional(),
           })
@@ -632,6 +654,8 @@ const personalContext = z
         z
           .object({
             date: z.iso.date(),
+            from: z.string().optional(),
+            until: z.string().optional(),
             with: z.string().optional(),
             purpose: z.string().max(invitationMessage.maxLength!).optional(),
             wish: id.optional(),
@@ -649,6 +673,17 @@ const personalContext = z
     samePlaceTimes: z.literal(true).optional(),
   })
   .strict();
+function socialWindows(context: ResidentPlanningContext) {
+  const choices = context.personal!.choices;
+  const locations = [...new Set(context.plans.map((p) => JSON.stringify([p.venueId, p.zoneId])))];
+  return context.plans.flatMap((plan, index) => {
+    const choice = choices[index]!;
+    if (!choice.person) return [];
+    const where = "V" + (1 + locations.indexOf(JSON.stringify([plan.venueId, plan.zoneId])));
+    return [{ plan, peer: choice.person, where, place: choice.place, when: meetingPeriod(plan.startMinute) }];
+  });
+}
+
 function activeWishes(context: ResidentPlanningContext, owner: string) {
   const { prompt, protectedRoots } = context.narration.context;
   return prompt.entries.filter(
@@ -688,6 +723,7 @@ const outcome = z.union([
     .object({
       visit: id,
       kind: z.enum(["discovery", "progress", "setback"]),
+      basis: id.optional(),
       text: purpose,
     })
     .strict(),
@@ -696,6 +732,8 @@ const intention = z.union([
   z
     .object({
       invite: id,
+      where: id.optional(),
+      when: z.enum(["morning", "afternoon", "evening", "overnight", "any"]).optional(),
       outcome: outcome.optional(),
       message: invitationMessage.optional(),
       activity: purpose.optional(), // Pending requests captured before direct invitations.
@@ -721,7 +759,20 @@ const intention = z.union([
     // Never turn a separate Wish, competing motive or other action into an outing.
     .refine((row) => !row.thought || (!row.why && !row.wish))
     .transform(({ type: _format, thought, ...row }) => (thought ? { ...row, why: thought } : row)),
-  z.object({ answer: z.enum(["accept", "decline", "alternative"]), ...privateReason }).strict(),
+  z
+    .object({ answer: z.enum(["accept", "decline", "alternative"]), instead: purpose.optional(), ...privateReason })
+    .strict(),
+  z
+    .object({
+      later: id,
+      why: purpose,
+      protection: screening,
+      outcome: outcome.optional(),
+      type: z.literal("json_object").optional(),
+      thought: purpose.optional(),
+    })
+    .strict()
+    .transform(({ type: _type, thought: _extra, ...decision }) => decision),
   z.object({ letter: z.string().trim().min(1).max(2000) }).strict(),
   z
     .object({
@@ -777,6 +828,7 @@ const proposal = z
     planId: id.optional(),
     planAgreement: z.array(effectId).min(2).max(4).optional(),
     planWishId: id.optional(),
+    resolvedOffer: z.object({ id, alternative: id.optional() }).strict().optional(),
     // Old saved responses may still contain this field. Applying a response ignores it.
     routineIdea: z
       .object({
@@ -806,6 +858,8 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     const { choices, reply } = context.personal;
     const time = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
     const wishes = activeWishes(context, offered.actorIds[0]!);
+    const windows = context.personal.windows && !reply ? socialWindows(context) : undefined;
+    const history = asRecord(capture.context.prompt.history);
     const participants = new Map(context.plans.flatMap((p) => p.actors.map((a) => [a.id, a.incarnation] as const)));
     const options = context.plans.map((plan) => {
       const choice = choices.find((p) => p.id === plan.id)!;
@@ -834,6 +888,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(reply
             ? [
                 'Consider the person, the particular activity and its timing separately. Would you actually choose this over your own plans? You can decline a friend and accept a stranger. Decline if you prefer your own time or dislike the proposal. Accept if you genuinely want to go. Return {"answer":"decline"} or {"answer":"accept"}.',
+                ...(context.personal.windows
+                  ? [
+                      'When declining you may add "instead":"one short alternative you propose to them" in your voice. No booking. Keep private reasons in why alone.',
+                    ]
+                  : []),
                 ...(options.length > 1
                   ? [
                       'If the second offered slot suits you better, answer {"answer":"alternative"}. Both slots were offered by the sender.',
@@ -844,7 +903,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 "Your calendar shows what you already arranged and where you actually went. A booking is unfinished. Give it time before proposing the same thing again. A visit proves attendance alone. Use remembered results to choose a next step, change course, ask someone for help or let the matter rest. If you repeat an outing, what is different this time?",
                 ...(context.personal.recent?.some((v) => v.review)
                   ? [
-                      'First assess the solo visit marked review. Compare your intention with the attendance record and any witnessed lines in your recall. Include "outcome":{"visit":"exact review code","kind":"progress","text":"one private first-person conclusion"} for progress, setback or discovery. Discovery means a personal realization. If nothing changed, use "outcome":{"visit":"exact review code","kind":"unchanged"} without text. Then choose your next step. Return the outcome alone or alongside an invitation, outing or Wish decision. Attendance alone proves no success.',
+                      context.personal.windows
+                        ? 'First consider only the reviewed visit within its exact local interval. Attendance proves presence, never completion of a plan. Other episodes may inspire your next action but cannot establish what happened on this visit. For a private feeling or change of intent use "outcome":{"visit":"review code","basis":"self","kind":"progress","text":"one short first-person interpretation"}. Kinds: progress, setback or discovery. Never recount events, actions or dialogue in the text. For a reaction to speech, replace self with an exact code from this visit’s witnessed list. An empty list means no conversation is evidenced for this visit. If separateConversation is true, other speech at this place happened outside the visit. Use only an exact witnessed code or unchanged in this case. Otherwise use "outcome":{"visit":"review code","kind":"unchanged"}. You can include a next decision in the same reply.'
+                        : 'First assess the solo visit marked review. Compare your intention with the attendance record and any witnessed lines in your recall. Include "outcome":{"visit":"exact review code","kind":"progress","text":"one private first-person conclusion"} for progress, setback or discovery. Discovery means a personal realization. If nothing changed, use "outcome":{"visit":"exact review code","kind":"unchanged"} without text. Then choose your next step. Return the outcome alone or alongside an invitation, outing or Wish decision. Attendance alone proves no success.',
                     ]
                   : []),
                 "Contact conversations point to your recalled exchanges, including chance encounters. Weigh what you heard and what remains unfinished, even without a booking. A suggestion, introduction, promise or warning you heard from the player can matter even while they are away. Decide how much to believe and what to do yourself. An unfamiliar neighbour can be worth meeting out of curiosity or for a shared activity at the offered place. Never give them your private reasons by default.",
@@ -854,7 +915,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                     ]
                   : []),
                 "Choose what matters today. Find a concrete next step for an interest, Wish, unfinished business or someone you want to know better. Use only your own knowledge. Match people by id to your memories. Your Perspective is your own view of that person. You cannot know what they privately think of you. Consider recent time together, refusals, and curiosity about less familiar neighbours. A friendship can continue. Never assume a stranger's interests or availability beyond the options.",
-                "Options group available times by person. Each moreTimes entry belongs to that same person or solo outing. Choose any listed option code. Decide what you want first. Would company help, get in the way, or expose something private? Choose a solo option if you would rather do it alone. Only invite a particular person for a reason. Dates are local. A meeting may take place tomorrow.",
+                windows
+                  ? "Decide what you want first. Would company help, get in the way, or expose something private? Consider following up on a counterproposal, a conversation or an unfinished intention. Each person has possible places and local periods. The game will fit the exact time today or tomorrow. A solo outing uses its own visit code."
+                  : "Options group available times by person. Each moreTimes entry belongs to that same person or solo outing. Choose any listed option code. Decide what you want first. Would company help, get in the way, or expose something private? Choose a solo option if you would rather do it alone. Only invite a particular person for a reason. Dates are local. A meeting may take place tomorrow.",
                 ...(wishes.length
                   ? [
                       'For an outing or invitation that advances one of your active Wishes, add "pursue" with its exact W code. Keep the link and why private.',
@@ -862,9 +925,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   : []),
                 ...(options.some((o) => o.with)
                   ? [
-                      context.personal.directInvitations
-                        ? 'To invite someone return {"invite":"option code","message":"your exact invitation addressed to them","why":"your own private intention"}. They read and remember message verbatim. Speak directly to them in your voice. Propose something to do together. Keep any unspoken motive or judgment in why alone. Use one short sentence each for message and why, maximum 180 characters each. Leave dates and times to the game. The game supplies the place and time. Add "flexible":true if you also offer the listed alternative. They decide separately.'
-                        : 'To invite someone return {"invite":"option code","activity":"brief shared purpose"}. Add "flexible":true to offer the alternative.',
+                      windows
+                        ? 'To invite, return {"invite":"person option","where":"listed V code","when":"one listed period","message":"brief personal invitation to the activity","why":"private motive"}. Give them a reason to join you. Use a maximum 180 characters each. Leave all scheduling details including day, time and venue to the game. Add "flexible":true if another time there that day is fine. If no suitable time or place fits, return {"later":"person option","why":"a specific private intention naming the person and your preferred setting and timing"} to remember it without inviting. Each person answers independently.'
+                        : context.personal.directInvitations
+                          ? 'To invite someone return {"invite":"option code","message":"your exact invitation addressed to them","why":"your own private intention"}. They read and remember message verbatim. Speak directly to them in your voice. Propose something to do together. Keep any unspoken motive or judgment in why alone. Use one short sentence each for message and why, maximum 180 characters each. Leave dates and times to the game. The game supplies the place and time. Add "flexible":true if you also offer the listed alternative. They decide separately.'
+                          : 'To invite someone return {"invite":"option code","activity":"brief shared purpose"}. Add "flexible":true to offer the alternative.',
                     ]
                   : []),
                 ...(options.some((o) => !o.with)
@@ -893,7 +958,24 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           booked: context.personal.booked,
           recentVisits: context.personal.recent,
           player: context.personal.player,
-          continuity: capture.context.prompt,
+          continuity:
+            context.personal.windows && Array.isArray(history.episodes)
+              ? {
+                  ...capture.context.prompt,
+                  history: {
+                    ...history,
+                    episodes: history.episodes.map((row: unknown) => {
+                      const e = asRecord(row);
+                      if (typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) return row;
+                      const local = new ZonedDate(e.at, context.moment.timeZone);
+                      return {
+                        ...e,
+                        local: localDateKey(local) + " " + time(local.getHours() * 60 + local.getMinutes()),
+                      };
+                    }),
+                  },
+                }
+              : capture.context.prompt,
           contacts: context.personal.contacts?.map((c) => ({
             ...c,
             conversations: [
@@ -919,23 +1001,41 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               .map((e) => e.id),
           })),
           ...(reply ? { invitation: { from: choices[0]?.contact, message: reply.activity } } : {}),
-          options: reply
-            ? options
-            : [...Map.groupBy(options, (o) => o.person).values()].map(([first, ...rest]) => ({
-                ...first,
-                ...(rest.length
-                  ? {
-                      moreTimes: rest.map(({ option, date, from, until, place, alternative }) => ({
-                        option,
-                        date,
-                        from,
-                        until,
-                        place,
-                        alternative,
-                      })),
-                    }
-                  : {}),
-              })),
+          options: windows
+            ? [...Map.groupBy(options, (o) => o.person).values()].flatMap((group): unknown[] => {
+                const first = group[0]!;
+                if (!first.person) return group;
+                const possible = windows.filter((w) => w.peer === first.person);
+                return [
+                  {
+                    option: first.option,
+                    person: first.person,
+                    with: first.with,
+                    places: [...Map.groupBy(possible, (w) => w.where)].map(([where, rows]) => ({
+                      where,
+                      place: rows[0]!.place,
+                      when: [...new Set(rows.map((w) => w.when))],
+                    })),
+                  },
+                ];
+              })
+            : reply
+              ? options
+              : [...Map.groupBy(options, (o) => o.person).values()].map(([first, ...rest]) => ({
+                  ...first,
+                  ...(rest.length
+                    ? {
+                        moreTimes: rest.map(({ option, date, from, until, place, alternative }) => ({
+                          option,
+                          date,
+                          from,
+                          until,
+                          place,
+                          alternative,
+                        })),
+                      }
+                    : {}),
+                })),
         }),
       },
     ];
@@ -1178,7 +1278,41 @@ function freeTimeProposal(raw: unknown, [by, to]: string[]) {
 function privateProposal(payload: unknown, context: ResidentPlanningContext): ResidentPlanningProposal {
   const { choices, reply } = context.personal!;
   const [actor] = context.narration.opportunity.actorIds;
+  const raw = asRecord(payload);
+  const independent =
+    context.personal.windows &&
+    "outcome" in raw &&
+    Object.keys(raw).some((key) => ["invite", "visit", "later", "thought", "letter"].includes(key));
+  if (independent) {
+    const parsed = outcome.safeParse(raw.outcome);
+    // A letter settles through mail alone. Leave the visit available to review.
+    if ("letter" in raw || !parsed.success || !context.personal.recent?.some((v) => v.review === parsed.data.visit)) {
+      const { outcome: _rejected, ...action } = raw;
+      payload = action;
+    }
+  }
   const intent = intention.parse(payload);
+  // A malformed optional interpretation must not wipe out a valid next action or
+  // trigger a paid retry. The attendance itself is still a completed review.
+  if (!context.personal.windows && "outcome" in intent && intent.outcome && "basis" in intent.outcome)
+    memoryRequire(!intent.outcome.basis, "Unrecognized review source");
+  if (context.personal.windows && "outcome" in intent && intent.outcome && intent.outcome.kind !== "unchanged") {
+    const { visit, basis } = intent.outcome;
+    const reviewed = context.personal.recent?.find((v) => v.review === visit);
+    const line = basis && context.narration.context.historical[basis];
+    if (
+      (basis !== "self" || reviewed?.separateConversation) &&
+      !(
+        basis &&
+        reviewed?.witnessed?.includes(basis) &&
+        line &&
+        line.kind === "speech" &&
+        line.perceptions.some((p) => p.actorId === actor && p.channel === "words")
+      )
+    ) {
+      intent.outcome = { visit, kind: "unchanged" };
+    }
+  }
   const protection = "protection" in intent ? intent.protection : undefined;
   const roots = context.narration.context.protectedRoots;
   const screened =
@@ -1190,7 +1324,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   };
   const parent = "pursue" in intent && intent.pursue ? wishFor(intent.pursue).id : undefined;
   const reason = ("why" in intent && intent.why) || (parent && "activity" in intent ? intent.activity : undefined);
-  const privateNote = (text: string | undefined) => {
+  const privateNote = (text: string | undefined, peer?: string) => {
     const result = "outcome" in intent && intent.outcome;
     const keep: unknown[] = [];
     if (result) {
@@ -1208,7 +1342,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
           owner: actor,
           for: [actor],
           text: result.text,
-          source: [result.visit, "self"],
+          source: [result.visit, "self", ...(result.basis && result.basis !== "self" ? [result.basis] : [])],
           ...(aim
             ? {
                 parent: aim.id,
@@ -1227,6 +1361,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
         for: [actor],
         text,
         source: ["self"],
+        ...(peer && context.narration.context.subjects.some((a) => a.id === peer) ? { about: [peer] } : {}),
         ...(parent ? { parent, facet: "approach" } : {}),
         ...(protection ? { protection } : {}),
       });
@@ -1246,6 +1381,10 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       "Only the intended recipient can answer",
     );
     const answer = (intent as { answer: string }).answer;
+    memoryRequire(
+      !("instead" in intent && intent.instead) || (answer === "decline" && context.personal.windows),
+      "Only a decline can suggest other plans",
+    );
     memoryRequire(answer !== "alternative" || context.plans.length === 2, "No alternative was offered");
     return proposal.parse({
       intent,
@@ -1264,14 +1403,47 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     memoryRequire(context.personal?.player && !roots.length, "No eligible correspondence");
     return proposal.parse({ intent, mail: { senderId: actor, text: intent.letter } });
   }
+  const contactFor = (code: string) => {
+    // Some replies repeat the exact displayed character ID instead of its short
+    // code. A name can only refer to a private intention. Never guess a recipient.
+    const contacts = choices.filter((c) => c.person && choices.find((o) => o.person === c.person) === c);
+    const matches = contacts.filter(
+      (c) => c.option === code || c.person === code || ("later" in intent && c.contact === code),
+    );
+    const choice = matches.length === 1 ? matches[0] : undefined;
+    memoryRequire(
+      choice?.person && choices.find((c) => c.person === choice.person) === choice,
+      "Use the displayed contact",
+    );
+    return choice.person;
+  };
+  if ("later" in intent) {
+    memoryRequire(context.personal.windows, "Only a real contact can be considered");
+    return proposal.parse({ intent, ...privateNote(intent.why, contactFor(intent.later)) });
+  }
   if ("invite" in intent) {
     memoryRequire(
       context.personal!.directInvitations ? intent.message && !intent.activity : intent.activity && !intent.message,
       "An invitation needs exactly the offered message format",
     );
-    const plan = find(intent.invite),
-      other = plan.actors.find((a) => a.id !== actor);
+    const peer = context.personal.windows ? contactFor(intent.invite) : undefined;
+    memoryRequire(peer || !(intent.when || intent.where), "No social windows were offered");
+    const plan = peer
+      ? socialWindows(context).find((w) => w.peer === peer && w.where === intent.where && w.when === intent.when)?.plan
+      : find(intent.invite);
+    if (!plan) {
+      // A preference is not permission to substitute another venue or time.
+      const later = {
+        later: intent.invite,
+        why: intent.why ?? intent.message!.slice(0, 180),
+        protection: intent.protection,
+        outcome: intent.outcome,
+      };
+      return privateProposal(later, context);
+    }
+    const other = plan.actors.find((a) => a.id !== actor);
     memoryRequire(plan.kind === "meeting" && other, "An invitation needs another resident");
+    memoryRequire(!peer || !intent.alternative, "Only the server selects an alternative");
     const second = intent.alternative ?? (intent.flexible ? otherTime(context, plan) : undefined);
     const alternate = second ? find(second) : undefined;
     memoryRequire(!alternate || intent.flexible !== false, "The sender chose a fixed time");
@@ -1288,7 +1460,8 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     return proposal.parse({
       ...privateNote(reason),
       ...(screened && parent ? { planWishId: parent } : {}),
-      intent: { ...intent, invite: plan.id, ...(alternate ? { alternative: alternate.id } : {}) },
+      intent: peer ? intent : { ...intent, invite: plan.id, ...(alternate ? { alternative: alternate.id } : {}) },
+      ...(peer ? { resolvedOffer: { id: plan.id, alternative: alternate?.id } } : {}),
     });
   }
   if ("visit" in intent) {
@@ -1367,7 +1540,7 @@ export function readResidentPlanningProposal(
         ? freeTimeProposal(payload, actors)
         : payload,
   );
-  memoryRequire(!value.intent, "This review has no private decision");
+  memoryRequire(!value.intent && !value.resolvedOffer, "This review has no private decision");
   if (context.bookedMeeting || context.inPassing)
     memoryRequire(
       !value.mail &&
@@ -1579,7 +1752,7 @@ const contextSchema = z
           .strict(),
       )
       .max(4),
-    plans: z.array(socialPlanSchema).max(12),
+    plans: z.array(socialPlanSchema).max(60),
     personal: personalContext.optional(),
     bookedMeeting: z.literal(true).optional(),
     inPassing: z.literal(true).optional(),

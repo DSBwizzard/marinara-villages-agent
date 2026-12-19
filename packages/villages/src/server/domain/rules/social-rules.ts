@@ -168,12 +168,17 @@ export function socialPlanValid(
   );
 }
 /** Feasibility candidates are not character preferences. System chooses a plan or no change. */
+export const meetingPeriod = (minute: number) =>
+  minute < 360 ? "overnight" : minute < 720 ? "morning" : minute < 1020 ? "afternoon" : "evening";
+
 export function socialPlanCandidates(
   village: VillageState,
   now = new Date(),
   offeredActors?: readonly string[],
   initiator?: string,
   tomorrow = false,
+  windows = false,
+  pendingPeer?: string,
 ): SocialPlan[] {
   now = localDate(village, now);
   if (tomorrow && !initiator) return [];
@@ -373,7 +378,7 @@ export function socialPlanCandidates(
     const overlap = rotation.find((id) => crossing(id) && viable(id));
     const contacts = [
       ...new Set(
-        [guest, returning, overlap, ...rotation].filter(
+        [guest, pendingPeer, returning, overlap, ...rotation].filter(
           (id): id is string => !!id && id !== initiator && pools.has(id),
         ),
       ),
@@ -397,6 +402,30 @@ export function socialPlanCandidates(
         if (found) {
           chosen.push(found);
           if (!round && contact !== initiator) included.push(contact);
+        }
+      }
+    // Expand only the private decision being captured, never every scheduler probe.
+    // Keep distinct parts of the day before adding a second location at the same hour.
+    if (windows)
+      for (const peer of included) {
+        const pool = pools.get(peer)!;
+        const covered = new Set<string>();
+        const places = new Set<string>();
+        const mark = (p: SocialPlan) => {
+          covered.add(meetingPeriod(p.startMinute));
+          places.add(p.venueId);
+        };
+        for (const p of chosen) if (p.actors.some((a) => a.id === peer)) mark(p);
+        let extra = 0;
+        for (const byTime of [true, false]) {
+          for (const p of pool) {
+            if (extra >= 4) break;
+            if (byTime ? covered.has(meetingPeriod(p.startMinute)) : places.has(p.venueId)) continue;
+            if (!socialPlanValid(village, p, now)) continue;
+            chosen.push(p);
+            mark(p);
+            extra++;
+          }
         }
       }
     return chosen;

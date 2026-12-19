@@ -57,7 +57,10 @@ try {
       const packet = JSON.parse(messages.at(-1).content);
       assert.equal(packet.residents.length, 1);
       assert.equal(typeof packet.residents[0].characterCard, "object");
-      assert.equal(packet.residents[0].days[0].length, 2);
+      if (action === "renew" || action === "fallback") {
+        assert.equal(packet.residents[0].week.length, 2);
+        assert.equal(packet.residents[0].days, undefined);
+      } else assert.equal(packet.residents[0].days[0].length, 2);
       assert.equal(options.reasoningEffort, "none");
       plans++;
       if (action === "fallback") return { content: '{"plans":[}', finishReason: "stop" };

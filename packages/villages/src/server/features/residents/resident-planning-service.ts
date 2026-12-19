@@ -195,6 +195,28 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
     const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
+    // A private intention gets one chance to bring that person back into a crowded
+    // menu. Only use the original, still-visible version from the owner's last turn.
+    const last = state.eventAttempts?.decisions?.findLast((d) => d.kind === "Free time" && d.people[0] === actor);
+    const pendingPeer =
+      last?.source &&
+      capture.prompt.entries.find((e) => {
+        if (
+          e.for !== actor ||
+          e.owner !== actor ||
+          e.class !== "motivation" ||
+          !e.current ||
+          e.pastSubjects ||
+          !Array.isArray(e.about) ||
+          e.about.length !== 1 ||
+          typeof e.source !== "string" ||
+          typeof e.id !== "string" ||
+          capture.protectedRoots.includes(e.id)
+        )
+          return false;
+        const proof = capture.historical[e.source];
+        return proof?.kind === "knowledge" && proof.actorId === actor && last.source!.versions.includes(proof.unitId);
+      })?.about;
     const plans = reply
       ? reply.offers.filter((p) => socialPlanValid(state, p, now))
       : personalPlans(
@@ -204,13 +226,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           pendingResidents(state),
           undefined,
           conflicts,
+          true,
+          Array.isArray(pendingPeer) && typeof pendingPeer[0] === "string" ? pendingPeer[0] : undefined,
         );
     const choices = plans.map((plan, i) => {
       const venue = state.venues.find((r) => r.id === plan.venueId)!;
       const zone = venue.zones?.find((z) => z.id === plan.zoneId);
       const contact = plan.actors.find((a) => a.id !== actor);
       return {
-        option: "P" + (i + 1),
+        option: (reply ? "P" : contact ? "C" : "S") + (i + 1),
         id: plan.id,
         place: [venue.name, zone?.name].filter(Boolean).join(" / "),
         ...(contact
@@ -264,8 +288,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             !e.closed &&
             !capture.protectedRoots.includes(plan.wishId!),
         );
+      const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
       return {
         date: plan.dateKey,
+        from: clock(plan.startMinute),
+        until: clock(plan.endMinute),
         ...(other ? { with: other.cardSnapshot.name } : {}),
         ...(wish ? { wish: plan.wishId } : {}),
       };
@@ -332,6 +359,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         episode &&
         evidence.find(([, s]) => s.kind === "private" && s.actorId === actor && s.episodeId === episode.id)?.[1]
           .excerpt;
+      let otherConversation = false;
       const witnessed = evidence
         .flatMap(([code, s]) => {
           if (s.kind !== "speech" || !s.perceptions.some((p) => p.actorId === actor && p.channel === "words"))
@@ -350,12 +378,16 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
           );
           const minute = at.getHours() * 60 + at.getMinutes();
-          return localDateKey(at) === plan.dateKey && minute >= plan.startMinute && minute < plan.endMinute
-            ? [code]
-            : [];
+          if (localDateKey(at) !== plan.dateKey) return [];
+          if (minute < plan.startMinute || minute >= plan.endMinute) otherConversation = true;
+          return minute >= plan.startMinute && minute < plan.endMinute ? [code] : [];
         })
         .slice(-3);
-      return { ...(purpose ? { purpose } : {}), ...(witnessed.length ? { witnessed } : {}) };
+      return {
+        ...(purpose ? { purpose } : {}),
+        witnessed,
+        ...(otherConversation ? { separateConversation: true as const } : {}),
+      };
     };
     const completed = ownPlans
       .filter((p) => p.status === "completed" && knowsPlan(state, p, eligible, actor, true))
@@ -394,8 +426,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const recent = completed
       .filter((v) => v !== pending)
       .slice(pending ? -3 : -4)
-      .map(({ date, place, with: peer, wish }) => ({
+      .map(({ date, from, until, place, with: peer, wish }) => ({
         date,
+        from,
+        until,
         place,
         ...(peer ? { with: peer } : {}),
         ...(wish ? { wish } : {}),
@@ -405,6 +439,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       personal: {
         choices,
         contacts: people,
+        windows: true,
         purposeful: true,
         directInvitations: true,
         samePlaceTimes: true,
@@ -1196,13 +1231,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         );
         if (reviewed) reviewed.reviewed = true;
       }
-      const first = input.context.plans.find((p) => p.id === sent?.invite);
+      const first = input.context.plans.find((p) => p.id === (proposal.resolvedOffer?.id ?? sent?.invite));
       const to = first?.actors.find((a) => a.id !== by)?.id;
       const residentName = (id: string) => findCardCharacter(next, id)!.cardSnapshot.name;
       if (sent && to && first) {
         const message = sent.message ?? sent.activity!;
         const offers = input.context.plans
-          .filter((p) => p.id === first.id || p.id === sent.alternative)
+          .filter((p) => p.id === first.id || p.id === (proposal.resolvedOffer?.alternative ?? sent.alternative))
           .sort((a, b) => Number(b.id === first.id) - Number(a.id === first.id));
         const live = offers.filter((p) => socialPlanValid(next, p, now));
         const note = {
@@ -1324,7 +1359,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " to " +
               time(plan.endMinute) +
               "." +
-              (input.context.personal?.reply ? " " + input.context.personal.reply.activity : ""),
+              (input.context.personal?.reply ? " " + input.context.personal.reply.activity : "") +
+              (intent && "instead" in intent && intent.instead
+                ? " " + names[1] + " suggested instead: " + intent.instead
+                : ""),
             witnesses: ids,
             observedBy: ids,
           },

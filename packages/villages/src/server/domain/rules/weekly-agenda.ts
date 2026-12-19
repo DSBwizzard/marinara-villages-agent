@@ -210,6 +210,70 @@ export function hasUnfilledAgendaDate(
 
 export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: boolean };
 
+export type ActivityIdea = {
+  choice: WeeklyAgendaChoice;
+  part?: number;
+  date?: string;
+  rhythm: "habit" | "once" | "sometimes";
+};
+
+// A dated activity stays on its date. A favourite may recur, but not at every
+// opening. Place scarce ideas first and spread the remainder across days.
+export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], ideas: ActivityIdea[], recent: string[]) {
+  const out = slots.map<WeeklyAgendaChoice | null>(() => null);
+  const used = new Map<string, number[]>();
+  const previous = new Set(recent.map(agendaActivityKey));
+  const key = (idea: ActivityIdea) => agendaActivityKey(idea.choice.activity);
+  const dates = [...new Set(slots.map((s) => s.date))];
+  const count = (i: number) => used.get(key(ideas[i]!))?.length ?? 0;
+  const seed = [id, dates[0]].join("/");
+  const ordered = ideas
+    .map((_, i) => i)
+    .sort(
+      (a, b) =>
+        Number(!!ideas[b]!.date) - Number(!!ideas[a]!.date) ||
+        Number(ideas[b]!.part !== undefined) - Number(ideas[a]!.part !== undefined) ||
+        Number(previous.has(key(ideas[a]!))) - Number(previous.has(key(ideas[b]!))) ||
+        hashString(seed + key(ideas[a]!)) - hashString(seed + key(ideas[b]!)),
+    );
+  for (let round = 0; round < 5; round++)
+    for (const i of ordered) {
+      const idea = ideas[i]!;
+      const limit = idea.date || idea.rhythm === "once" ? 1 : idea.rhythm === "habit" ? 5 : 2;
+      if (round >= limit || count(i) !== round) continue;
+      const prior = used.get(key(idea)) ?? [];
+      let best = -1,
+        high = -Infinity;
+      for (const [j, slot] of slots.entries()) {
+        if (out[j] || (idea.date && slot.date !== idea.date)) continue;
+        const day = dates.indexOf(slot.date);
+        const distance = prior.length ? Math.min(...prior.map((n) => Math.abs(n - day))) : 7;
+        if (!distance || (distance === 1 && idea.rhythm !== "habit")) continue;
+        const sameDay = out.filter((x, k) => x && slots[k]!.date === slot.date);
+        if (idea.choice.nap && sameDay.some((x) => x?.nap)) continue;
+        // Slot boundaries can move. Match the actual activity, including short rests.
+        const middle =
+          slot.startMinute + Math.min(slot.endMinute - slot.startMinute, idea.choice.maxMinutes ?? 1440) / 2;
+        if (idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part) continue;
+        const samePlace = idea.choice.venueId && sameDay.some((x) => x?.venueId === idea.choice.venueId);
+        const score =
+          -sameDay.length * 2 -
+          (samePlace ? 3 : 0) +
+          Math.min(distance, 3) +
+          hashString([seed, key(idea), slot.date, slot.startMinute].join("/")) / 2 ** 32;
+        if (score > high) {
+          high = score;
+          best = j;
+        }
+      }
+      if (best >= 0) {
+        out[best] = idea.choice;
+        used.set(key(idea), [...prior, dates.indexOf(slots[best]!.date)]);
+      }
+    }
+  return out;
+}
+
 // Older saved choices marked naps only by their reserved activity title.
 export const weeklyChoiceIsNap = (choice: WeeklyAgendaChoice) => choice.nap ?? choice.activity === AGENDA_NAP_ACTIVITY;
 

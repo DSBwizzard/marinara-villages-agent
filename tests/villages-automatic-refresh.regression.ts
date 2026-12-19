@@ -194,7 +194,8 @@ async function main() {
             }
             if (JSON.parse(String(messages.at(-1)?.content)).residents) {
               weeklyResponses++;
-              assert.equal(options.maxTokens, Math.min(8_192, weeklyOutputLimit));
+              const automatic = !!JSON.parse(String(messages.at(-1)?.content)).residents[0].week;
+              assert.equal(options.maxTokens, Math.min(automatic ? 2048 : 8_192, weeklyOutputLimit));
               if (options.maxTokens < minimumWeeklyReplyTokens)
                 return { content: '{"plans":{', finishReason: "length" };
               const request = String(messages.at(-1)?.content);
@@ -203,12 +204,45 @@ async function main() {
                   name: string;
                   brief?: string;
                   characterCard?: object;
+                  week?: string[];
                   days: [string, number][];
                   slots?: unknown[];
                 }>;
               };
               assert.doesNotMatch(request, /"recent"|"interests"|Reading| pursuit \d+\//);
               assert.doesNotMatch(String(messages[0]?.content), /Tend seedlings|Buy twine/);
+              if (automatic) {
+                const [resident] = input.residents;
+                assert.equal(input.residents.length, 1);
+                const { name, week, days, characterCard } = resident!;
+                const onDay = (offset: number) =>
+                  new Date(Date.parse(week![0]!) + offset * 86400000).toISOString().slice(0, 10);
+                assert.equal(days, undefined);
+                assert.equal(week?.length, 2);
+                assert.match(JSON.stringify(characterCard), /Curious and inventive/);
+                const attempt = (requestsByResident.get(name) ?? 0) + 1;
+                requestsByResident.set(name, attempt);
+                const activities: unknown[] = Array.from({ length: 18 }, (_, i) => ({
+                  label: name + " pursuit " + attempt + "/" + (i + 1),
+                  rhythm: i < 3 ? "habit" : "sometimes",
+                }));
+                if (weeklyResponses === 1)
+                  activities.unshift(
+                    { kind: "nap", minutes: 30, label: "Porch doze", date: onDay(0) },
+                    { kind: "break", minutes: 45, label: "Quiet pause off-duty", date: onDay(1) },
+                    { kind: "nap", minutes: 60, label: "Afternoon catnap", date: onDay(2) },
+                  );
+                if (repeatSameDay)
+                  activities.unshift(
+                    activities[0],
+                    { label: recentSuggestion, date: onDay(1) },
+                    { label: "Try an unavailable venue", place: 999 },
+                  );
+                return {
+                  content: JSON.stringify({ activities: incompleteWeek ? [{ place: 999 }] : activities }),
+                  finishReason: "stop",
+                };
+              }
               const plans: Record<
                 string,
                 Array<string | [string, number] | { kind: string; minutes: number; label?: string }>
@@ -777,7 +811,7 @@ async function main() {
     );
     setToday(28);
     incompleteWeek = false;
-    minimumWeeklyReplyTokens = 4_500;
+    minimumWeeklyReplyTokens = 1_500;
     await mutateVillageState((state) => {
       const agenda = state.villagers.find(({ characterId }) => characterId === "Ari")!.agenda!;
       agenda.plannedDays![agendaDateKey(date(29))] = [
@@ -853,20 +887,18 @@ async function main() {
     assert.equal(repeated.status, "completed");
     assert.equal(repeated.requests, 1);
     const recoveredWeek = (await readVillageState()).villagers[0]!.agenda!;
-    const firstDay = agendaBlocksFor(recoveredWeek, date(43));
-    assert.equal(firstDay.filter(({ activity }) => activity === "Ari pursuit 6/1").length, 1);
-    assert.ok(firstDay.some(({ activity }) => activity === "Ari pursuit 6/3"));
-    const secondDay = agendaBlocksFor(recoveredWeek, date(44));
-    assert.ok(secondDay.some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
-    assert.ok(
-      secondDay.some(({ activity }) => activity === "Ari pursuit 6/1"),
-      "A habit may recur on a different day",
+    const layouts = Array.from({ length: 7 }, (_, i) =>
+      agendaBlocksFor(recoveredWeek, date(43 + i)).map((b) => b.activity),
     );
-    assert.ok(
-      secondDay.some(({ activity }) => activity === recentSuggestion),
-      "A habit can carry over from last week",
-    );
-    assert.ok(secondDay.every(({ activity }) => activity !== "Try an unavailable venue"));
+    for (const rows of layouts) {
+      const labels = rows.filter((l) => l.startsWith("Ari pursuit 6/"));
+      assert.equal(new Set(labels).size, labels.length);
+      assert(!rows.includes("Try an unavailable venue"));
+    }
+    assert.equal(new Set(layouts.map((rows) => rows.join("/"))).size, 7);
+    const visits = layouts.filter((rows) => rows.includes("Ari pursuit 6/1")).length;
+    assert(visits >= 2 && visits <= 5);
+    assert(layouts[1]!.includes(recentSuggestion), "A habit can carry over from last week");
     assert.ok(agendaBlocksFor(recoveredWeek, date(49)).some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
 
     setToday(43);

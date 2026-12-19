@@ -62,6 +62,7 @@ import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zon
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
 import {
+  arrangeWeek,
   agendaCalendar,
   agendaCoverage,
   applyWeeklyAgenda,
@@ -254,6 +255,61 @@ await runCase("weekly-agenda/founding-replies", () => {
   assert.equal(recover(dates.map(() => [{ label: ["Two", "labels"] }])), "basic");
   assert.throws(() => recover(supplied.slice(1), { ...renewal, coverage: false, weekActionId: "manual" }));
   assert.throws(() => recover([], renewal, "length"));
+  // A partial reply covers individual slots. No positional shift or all-week rejection.
+  const ideas = (activities: unknown) =>
+    handler.recoverSavedResult!({ ...renewal, ideas: true }, [
+      {
+        key: "agenda-ideas-v1",
+        status: "completed",
+        fingerprint: "ideas",
+        response: { content: JSON.stringify({ activities }), finishReason: "stop" },
+      },
+    ]);
+  // Identical interests need not produce synchronized timetables across a Village.
+  const openings = dates.flatMap((date) =>
+    [480, 720, 900, 1080].map((startMinute, i) => ({
+      date,
+      part: i === 0 ? 1 : i === 3 ? 3 : 2,
+      startMinute,
+      endMinute: startMinute + 90,
+    })),
+  );
+  const stock = Array.from({ length: 15 }, (_, i) => ({
+    choice: { activity: "Pursuit " + i, venueId: i % 2 ? "mill" : "" },
+    rhythm: i === 0 ? ("habit" as const) : i === 1 ? ("once" as const) : ("sometimes" as const),
+    ...(i === 0 ? { part: 1 } : {}),
+    ...(i === 1 ? { date: dates[2] } : {}),
+  }));
+  const weeks = new Set<string>();
+  for (let n = 0; n < 12; n++) {
+    const who = "resident-" + n;
+    const week = arrangeWeek(who, openings, stock, []);
+    const labels = week.map((v) => v?.activity);
+    assert.deepEqual(week, arrangeWeek(who, openings, stock, []));
+    weeks.add(JSON.stringify(labels));
+    assert.equal(labels.filter((t) => t === "Pursuit 1").length, 1);
+    assert.equal(openings[labels.indexOf("Pursuit 1")]!.date, dates[2]);
+    assert(week.every((v, k) => v?.activity !== "Pursuit 0" || openings[k]!.part === 1));
+    const days = dates.map((date) => labels.filter((title, i) => title && openings[i]!.date === date));
+    assert(days.every((day) => new Set(day).size === day.length && day.length > 0));
+    assert.equal(new Set(days.map((day) => day.join("/"))).size, 7);
+    for (let i = 1; i < days.length; i++) assert(!days[i]!.some((t) => t !== "Pursuit 0" && days[i - 1]!.includes(t)));
+  }
+  assert.equal(weeks.size, 12);
+  const noMorning = ideas([{ label: "Breakfast", when: "morning" }]);
+  assert.deepEqual(noMorning, [slots.map(() => null)], "A morning action never lands overnight");
+  const suggestions = [
+    ...dates.slice(1).map((date) => ({ date, label: "Draw " + date })),
+    { label: "Ambiguous", place: "Mill" },
+    { label: "Wrong", place: 44 },
+  ];
+  const partial = ideas(suggestions);
+  assert.deepEqual(partial, ideas(suggestions));
+  assert.deepEqual(partial, [
+    [null, ...dates.slice(1).map((date) => ({ activity: "Draw " + date, venueId: "", nap: false }))],
+  ]);
+  assert.equal(ideas([{ label: "Nowhere", place: 99 }]), "basic");
+  assert.equal(ideas([{ label: "Out of date", date: "1999-11-01" }]), "basic");
   assert.equal(handler.recoverSavedResult!(renewal, []), undefined);
   assert.deepEqual(
     read(
@@ -431,23 +487,24 @@ await runCase("weekly-agenda/return-refresh", async () => {
     const requests: string[] = [];
     host.model.chatComplete = async (messages: { content: string }[], options?: any) => {
       assert.equal(options.reasoningEffort, "none");
-      assert.equal(options.maxTokens, 8192);
+      assert.equal(options.maxTokens, 2048);
       const { residents } = JSON.parse(messages.at(-1)!.content);
       assert.equal(residents.length, 1);
       const resident = residents[0];
       assert.equal(resident.characterCard.name, resident.name);
+      assert.equal(resident.days, undefined);
       requests.push(resident.name);
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };
       return {
         content: JSON.stringify({
-          plans: resident.days.map(([date, count]: [string, number]) =>
-            Array.from(
-              { length: count },
-              (_, slot) =>
-                ["Check the shutters", "Breakfast", "Water the garden"][slot] ?? `Prepare tray ${date} ${slot}`,
-            ),
-          ),
+          activities: [
+            "Check the shutters",
+            { label: "Breakfast", rhythm: "habit", when: "morning" },
+            "Water the garden",
+            "Repair a tray",
+            "Weed the beds",
+          ],
         }),
         finishReason: "stop",
       };
@@ -568,12 +625,10 @@ await runCase("weekly-agenda/return-refresh", async () => {
       for (const resident of state.villagers) {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
-        for (const date of ["2026-11-11", "2026-11-12", "2026-11-16"]) {
-          assert.ok(
-            resident.agenda?.plannedDays?.[date]?.some((block) => block.activity === "Breakfast"),
-            "Daily habits survive renewal",
-          );
-        }
+        const breakfasts = Object.values(resident.agenda?.plannedDays ?? {}).filter((blocks) =>
+          blocks.some((b) => b.activity === "Breakfast"),
+        );
+        assert(breakfasts.length >= 2 && breakfasts.length <= 5, "A habit recurs without filling every day");
       }
     } finally {
       await host.stop();
