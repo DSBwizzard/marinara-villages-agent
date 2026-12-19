@@ -1,4 +1,4 @@
-// Test cases: scene-proposals/planning, scene-proposals/room-offer, scene-proposals/counter
+// Test cases: scene-proposals/planning, scene-proposals/continued-invitation, scene-proposals/room-offer, scene-proposals/counter
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -139,6 +139,32 @@ await runCase("scene-proposals/room-offer", async () => {
     const state = await world();
     assert(!state.venues[0].access!.workOffers?.length);
     assert(!state.residences.some((move) => move.agreement));
+  } finally {
+    await host.stop();
+  }
+});
+await runCase("scene-proposals/continued-invitation", async () => {
+  const { host, world, send } = await fixture();
+  try {
+    const words = "“I got the maps.” She grins. “At last.”";
+    const question = "“Want to meet later?”";
+    const action = "Mara unfolds a map.";
+    await send("Any news?", "Mara:smile\n\n" + action + "\n\nMara: " + words + " [plan] " + question, ["Mara: [plan]"]);
+    const state = await world();
+    const episode = state.episodes.records.at(-1)!;
+    const invitation = suggestedPlanning(state, host.scene(), "mara")!;
+    assert.equal(invitation.content, words + " " + question);
+    assert.deepEqual(
+      episode.segments.map((s) => s.content),
+      ["smile", action, invitation.content],
+    );
+    assert(host.scene().lines.every((s) => !s.content.includes("[plan]") && !s.content.includes("Mara:smile")));
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(episode, state.continuity, continuityActor(state, id)!, state.episodes);
+      assert(view?.segments.some((s) => "text" in s && s.text === invitation.content));
+    }
+    assert.equal(state.residentPlans.appointments?.length ?? 0, 0);
+    await send("Maybe.", "Mara nods.", [action, invitation.content], ["Mara:smile", " [plan] " + question]);
   } finally {
     await host.stop();
   }

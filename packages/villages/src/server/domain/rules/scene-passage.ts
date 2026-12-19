@@ -75,6 +75,17 @@ function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: stri
 
 export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);
 
+// Accept a cue before the last quotation of one named contribution.
+// Leave quoted text, ambiguous punctuation and additional captions alone.
+function continuedInvitation(text: string) {
+  if (!text.includes("[plan]")) return;
+  const [before, after, extra] = text.split(/[ \t]+\[plan\][ \t]+/u);
+  if (extra !== undefined || !after || !/^["“].*["”]$/u.test(before)) return;
+  if (!/^(?:"[^"“”\\]+"|“[^"“”\\]+”)$/u.test(after)) return;
+  const bridge = before.replace(/"[^"“”\\]+"|“[^"“”\\]+”/gu, "");
+  if (!/[:\[\]"“”\\]/u.test(bridge)) return before + " " + after;
+}
+
 const reaction = z
   .object({
     owner: z.string().min(1).max(200),
@@ -319,7 +330,6 @@ export function readScenePassage(
     let contributorId: string | undefined;
     let localPlan = false;
     for (const rawLine of lines) {
-      // Strip the UI cue only at a real caption. The invitation can accompany a gesture.
       const invitation = canSpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
       const inviter = invitation && passageSpeakerLabel(invitation[1]) && resolveSpeaker?.(invitation[1]);
       const line = invitation ? invitation[1] + ": " + invitation[2] : rawLine;
@@ -338,24 +348,30 @@ export function readScenePassage(
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
         words.replace(/(\*{1,2})[\p{L}\p{M}\p{N}’'-]+\1/gu, "").includes("*")
       ) {
-        // A heading identifies a contribution, never the speaker of every quotation in it.
+        // A compact Name:word may be a terse reply. Preserve the word as
+        // part of a contribution, without inferring speech or an action.
         const heading =
-          scope.kind === "room" && canSpeak && scope.publicLines && /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim());
+          scope.kind === "room" &&
+          canSpeak &&
+          scope.publicLines &&
+          (/^([^:\r\n]+):[ \t]+\S/u.exec(line.trim()) ||
+            (scope.boundedNotes && !scope.privateReply && /^([^:\r\n]+):[\p{L}\p{M}]+$/u.exec(line.trim())));
         const author = heading && passageSpeakerLabel(heading[1]) && resolveSpeaker?.(heading[1]);
         if (heading && !flushLocal()) return limits;
-        if (author && scope.actors.includes(author)) {
+        if (heading && author && scope.actors.includes(author)) {
           contributorId = author;
-          localPlan = suggestsPlan;
-        } else if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
-          contributorId = scope.actors[0];
-        local.push(
-          heading && author && scope.actors.includes(author)
-            ? line
-                .trim()
-                .slice(heading[1].length + 1)
-                .trimStart()
-            : line,
-        );
+          const content = line
+            .trim()
+            .slice(heading[1].length + 1)
+            .trimStart();
+          const continued = !suggestsPlan && scope.planners?.includes(author) && continuedInvitation(content);
+          localPlan = suggestsPlan || !!continued;
+          local.push(continued || content);
+        } else {
+          if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
+            contributorId = scope.actors[0];
+          local.push(line);
+        }
         continue;
       }
       if (!flushLocal() || segments.length >= MAX_PASSAGE_SEGMENTS) return limits;
