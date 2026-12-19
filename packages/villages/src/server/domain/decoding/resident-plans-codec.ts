@@ -31,6 +31,7 @@ export const socialPlanSchema = z
     status: z.enum(["planned", "completed", "cancelled", "missed"]),
     followThrough: z.literal(true).optional(),
     personal: z.literal(true).optional(),
+    privateTime: z.literal(true).optional(),
     reviewed: z.literal(true).optional(),
     wishId: id.optional(),
     purpose: invitationMessage.optional(),
@@ -43,6 +44,7 @@ export const socialPlanSchema = z
       plan.actors.length === (plan.kind === "meeting" ? 2 : 1) &&
       (!plan.followThrough || plan.kind === "meeting" || plan.personal === true) &&
       (!plan.personal || (plan.followThrough === true && plan.kind === "avoidance")) &&
+      (!plan.privateTime || plan.personal === true) &&
       (!plan.reviewed || (plan.personal === true && plan.status === "completed")) &&
       (!plan.wishId || plan.followThrough === true) &&
       (!plan.purpose || (plan.kind === "meeting" && plan.followThrough === true)) &&

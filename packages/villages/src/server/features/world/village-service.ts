@@ -1,4 +1,6 @@
 import { releaseFinishedSimulation, advanceSimulation } from "../../domain/rules/event-attempts.js";
+import { rememberDisplacements } from "../../domain/rules/agenda-week.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
 import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
@@ -210,7 +212,11 @@ export function createWorldCoordination({
     await rollActiveAgendas(now);
     await mutateVillageState((state) => {
       const storedMs = Date.parse(state.simulatedThrough);
-      if (!Number.isFinite(storedMs) || currentMs > storedMs) state.simulatedThrough = moment.instant;
+      if (!Number.isFinite(storedMs) || currentMs > storedMs) {
+        const local = new ZonedDate(currentMs, moment.timeZone);
+        for (const resident of state.villagers) if (resident.agenda) rememberDisplacements(resident.agenda, local);
+        state.simulatedThrough = moment.instant;
+      }
       state.lastKnownTimeZone = moment.timeZone;
     });
 

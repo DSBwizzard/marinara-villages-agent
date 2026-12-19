@@ -1,4 +1,5 @@
 // Test cases: weekly-agenda/personal-renewal, weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
+import { personalPlaces, personalFocus } from "../packages/villages/src/server/domain/rules/life-opportunities.js";
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -42,6 +43,8 @@ import {
 } from "../packages/villages/src/server/domain/rules/agenda-changes.js";
 import {
   activeAgendaSleep,
+  agendaTerms,
+  rememberDisplacements,
   agendaBlocksFor,
   agendaDateKey,
 } from "../packages/villages/src/server/domain/rules/agenda-week.js";
@@ -306,6 +309,153 @@ await runCase("weekly-agenda/personal-renewal", () => {
     { label: "Mount the sketch", project: "art" },
     { label: "Unrelated", date: third },
   ];
+  const room = world.venues[0]!.zones!.find((zone) => zone.kind === "public")!;
+  room.purpose = "Tea and reading";
+  const openings = personalPlaces(world, id, agenda, now, slots);
+  const index = openings.findIndex((p) => p.zoneId === room.id) + 1;
+  assert(index > 0);
+  assert.equal(openings[index - 1]!.use, "Tea and reading");
+  assert(!openings.some((p) => p.zoneId === "exterior"));
+  const life = (activities: unknown[]) => {
+    const result = handler.recoverSavedResult!(
+      {
+        ...input,
+        residents: [
+          {
+            ...input.residents[0]!,
+            life: true,
+            places: openings,
+            renewal: renewalCalendar(agenda, now, days, openings),
+          },
+        ],
+      },
+      [
+        {
+          key: "agenda-ideas-v3",
+          status: "completed",
+          fingerprint: "life",
+          response: { content: JSON.stringify({ activities }), finishReason: "stop" },
+        },
+      ],
+    );
+    assert(result && result !== "basic");
+    return result[0]!;
+  };
+  const leisure = life([
+    { label: "Juggle folded paper birds", place: index, date },
+    { label: "Volunteer to sort books", place: index, date: second, kind: "extra", minutes: 30 },
+    { label: "Phantom shift", place: index, date, kind: "work" },
+    { label: "No job", place: 0, date: third, kind: "extra", minutes: 45 },
+  ]);
+  assert.equal(apply(leisure), 2);
+  const visit = resident.agenda!.plannedDays![date]!.find((b) => b.activity === "Juggle folded paper birds")!;
+  assert.equal(visit.zoneId, room.id);
+  assert.equal(visit.pursuit, "interest");
+  assert(
+    resident.agenda!.plannedDays![second!]!.some(
+      (b) => b.pursuit === "volunteer" && b.endMinute - b.startMinute === 30,
+    ),
+  );
+  assert.deepEqual(resident.agenda!.reservations, saved.reservations);
+  resident.agenda = structuredClone(saved);
+  const managers = room.access!.managerIds;
+  room.access!.managerIds = [id];
+  const during = (m: number) =>
+    new Date(Date.parse(date + "T00:00:00Z") + (visit.startMinute + m) * 60000).toISOString();
+  world.narrative = {
+    version: 1,
+    adoptedAt: at,
+    revision: 1,
+    weatherRevision: 0,
+    weather: null,
+    situations: [],
+    receipts: [],
+    conditions: [
+      {
+        id: "unsafe",
+        revision: 1,
+        venueId: "mill",
+        zoneId: room.id,
+        observation: "Wet floor",
+        restriction: "ordinary-use",
+        remedy: "Wait",
+        situationId: "spill",
+        startsAt: during(10),
+        endsAt: during(20),
+        clearedAt: null,
+      },
+    ],
+  };
+  assert.equal(apply(leisure), 1, "Manager inspection access cannot authorize a leisure visit during a restriction");
+  delete world.narrative;
+  room.access!.managerIds = managers;
+  resident.agenda = structuredClone(saved);
+  const rooms = world.venues[0]!.zones!;
+  world.venues[0]!.zones = rooms.filter((z) => z !== room);
+  assert.equal(apply(leisure), 0, "A disappeared room cannot send someone outside");
+  world.venues[0]!.zones = rooms;
+  resident.agenda = structuredClone(saved);
+  const linked = life(project);
+  assert.equal(apply(linked), 4);
+  resident.agenda.weeklyFrom = date;
+  resident.agenda.weeklyThrough = agendaDateKey(days[6]!);
+  const chain = Object.entries(resident.agenda.plannedDays!).flatMap(([key, blocks]) =>
+    blocks.filter((b) => b.project).map((b) => ({ key, b })),
+  );
+  assert.deepEqual(
+    chain.map((x) => x.b.project!.step),
+    [1, 2, 3],
+  );
+  const interrupted = chain[0]!.b;
+  const laterDay = days.find((day) => agendaDateKey(day) === chain[1]!.key)!;
+  resident.agenda.reservations!.push({
+    ...saved.reservations![1]!,
+    id: "player",
+    dateKey: date,
+    startMinute: interrupted.startMinute,
+    endMinute: interrupted.endMinute,
+  });
+  assert(!agendaBlocksFor(resident.agenda, laterDay).some((b) => b.activity === "Select a sketch"));
+  assert(personalFocus(world, id, days[0]!).some((f) => f.status === "displaced" && f.activity === "Draw from life"));
+  assert(!JSON.stringify(personalFocus(world, id, days[0]!)).includes("Private message"));
+  rememberDisplacements(resident.agenda, agendaCalendar(world, new Date(date + "T00:00:00Z")));
+  const rollover = structuredClone(world);
+  const previous = rollover.villagers[0]!.agenda!;
+  previous.reservations!.at(-1)!.source = "work";
+  previous.reservations!.at(-1)!.startMinute += 5;
+  const priorTerms = agendaTerms(agendaBlocksFor(previous, days[0]!));
+  rememberDisplacements(previous, days[1]!);
+  assert.deepEqual(
+    agendaTerms(agendaBlocksFor(previous, days[0]!)),
+    priorTerms,
+    "A partial overlap leaves in-flight terms intact",
+  );
+  previous.plannedDays![date] = structuredClone(resident.agenda.plannedDays![date]!);
+  planRoutineDays(rollover, days[1]!);
+  const elapsed = coerceVillageState(JSON.parse(JSON.stringify(rollover))).villagers[0]!.agenda!;
+  assert(elapsed.plannedDays![date]!.some((b) => b.project?.displaced));
+  assert(!agendaBlocksFor(elapsed, laterDay).some((b) => b.activity === "Select a sketch"));
+  resident.agenda.reservations!.pop();
+  assert(agendaBlocksFor(resident.agenda, laterDay).some((b) => b.activity === "Select a sketch"));
+  for (const { key, b } of chain.slice(0, 2)) {
+    const i = resident.agenda.plannedDays![key]!.findIndex((x) => x.activity === b.activity);
+    const time = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+    applyAgendaRepair(
+      world,
+      id,
+      key,
+      { ["activity:" + i]: "A new plan", ["start:" + i]: time(b.startMinute), ["end:" + i]: time(b.endMinute) },
+      at,
+      false,
+    );
+    const reloaded = coerceVillageState(JSON.parse(JSON.stringify(world))).villagers[0]!.agenda!;
+    const replacement = reloaded.plannedDays![key]!.find((x) => x.activity === "A new plan")!;
+    assert(replacement && !replacement.project && !replacement.pursuit);
+    assert(!agendaBlocksFor(reloaded, laterDay).some((x) => x.activity === "Select a sketch"));
+    if (key !== date) assert(agendaBlocksFor(reloaded, laterDay).some((x) => x.activity === "A new plan"));
+  }
+  resident.agenda = agenda;
+  Object.assign(agenda, structuredClone(saved));
   const ordered = read(project);
   assert.deepEqual(ordered, read(project));
   const steps = ordered.flatMap((c, i) => (c && c.activity !== "Unrelated" ? [slots[i]!.date] : []));

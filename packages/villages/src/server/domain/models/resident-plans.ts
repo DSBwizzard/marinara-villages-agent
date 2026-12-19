@@ -11,6 +11,8 @@ export type SocialPlan = {
   status: "planned" | "completed" | "cancelled" | "missed";
   followThrough?: true;
   personal?: true;
+  /** Opt out of incidental conversation, never presence or witnessing. */
+  privateTime?: true;
   /** An explicit uneventful review needs no permanent personal Memory. */
   reviewed?: true;
   wishId?: string;

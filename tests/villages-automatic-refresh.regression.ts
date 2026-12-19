@@ -229,7 +229,10 @@ async function main() {
                   !resident!.recent.some((r) => r.label.includes("pursuit") && !r.label.startsWith(name + " pursuit")),
                   "Only this resident's past plans",
                 );
-                if (repeatSameDay) assert(resident!.recent.some((r) => r.label === recentSuggestion));
+                assert(
+                  resident!.recent.length <= 4 && resident!.recent.every((r) => r.days > 1),
+                  "Only a few recurring habits reach the model",
+                );
                 assert.match(JSON.stringify(characterCard), /Curious and inventive/);
                 const attempt = (requestsByResident.get(name) ?? 0) + 1;
                 requestsByResident.set(name, attempt);

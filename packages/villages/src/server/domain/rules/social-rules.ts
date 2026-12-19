@@ -262,7 +262,8 @@ export function socialPlanCandidates(
                 !actorIds.every((actorId) => canEnter(village, venue.id, zone.id, actorId, startsAt))
               )
                 continue;
-              if (group.kind === "avoidance" && venue.id === first.venueId && zone.id === first.zoneId) continue;
+              if (!initiator && group.kind === "avoidance" && venue.id === first.venueId && zone.id === first.zoneId)
+                continue;
               const plan: SocialPlan = {
                 id: "",
                 dateKey,
@@ -348,8 +349,7 @@ export function socialPlanCandidates(
       );
     const rank = (p: SocialPlan) =>
       (p.startMinute < 480 || p.startMinute >= 1320 ? 4 : 0) +
-      (p.kind === "meeting" &&
-      destinations.some(
+      (destinations.some(
         (b) =>
           b.venueId === p.venueId &&
           b.zoneId === p.zoneId &&

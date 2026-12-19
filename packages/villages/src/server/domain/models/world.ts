@@ -42,6 +42,9 @@ export type VillageAgenda = {
 export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned";
 
 export type VillageAgendaBlock = {
+  /** Local planning hints only. Never a receipt, new work agreement or access grant. */
+  pursuit?: "habit" | "interest" | "volunteer";
+  project?: { key: string; step: number; displaced?: true };
   restKind?: "sleep" | "other" | "nap";
   purpose?: AgendaPurpose;
   essential?: boolean;

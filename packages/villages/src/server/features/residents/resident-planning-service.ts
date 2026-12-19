@@ -5,6 +5,7 @@ import { measureAutomaticInput, AUTOMATIC_INPUT_TARGET } from "../../domain/rule
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { plannerSource } from "../../domain/rules/weekly-planner.js";
+import { personalFocus, roomBrief } from "../../domain/rules/life-opportunities.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
@@ -439,6 +440,25 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       personal: {
         choices,
         contacts: people,
+        life: {
+          focus: capture.protectedRoots.length
+            ? []
+            : personalFocus(
+                state,
+                actor,
+                new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+              ),
+          rooms: [
+            ...new Map(
+              plans.flatMap((plan, i) => {
+                const zone = state.venues.find((v) => v.id === plan.venueId)?.zones?.find((z) => z.id === plan.zoneId);
+                const brief = zone && roomBrief(zone);
+                const place = choices[i]!.place;
+                return brief && (brief.use || brief.setting) ? [[place, { place, ...brief }] as const] : [];
+              }),
+            ).values(),
+          ].slice(0, 5),
+        },
         windows: true,
         purposeful: true,
         directInvitations: true,
@@ -1218,8 +1238,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const intent = proposal.intent;
       const sent = intent && "invite" in intent ? intent : undefined;
       const by = opportunity.actorIds[0]!;
-      if (intent && "outcome" in intent && intent.outcome?.kind === "unchanged") {
-        const evidence = capture.context.historical[intent.outcome.visit];
+      // A resident can move on without writing an interpretation. Retire the
+      // prompt once, without inventing a thought or modifying a Wish.
+      const considered = intent && "outcome" in intent ? intent.outcome : undefined;
+      const finished =
+        considered?.kind === "unchanged"
+          ? considered.visit
+          : !considered && input.context.personal?.life && intent && !("letter" in intent)
+            ? input.context.personal.recent?.find((v) => v.review)?.review
+            : undefined;
+      if (finished) {
+        const evidence = capture.context.historical[finished];
         const version = next.continuity.versions.find((v) => v.id === evidence?.unitId);
         const reviewed = next.residentPlans.plans.find(
           (plan) =>
@@ -1320,7 +1349,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : undefined;
       acceptSocialPlan(
         next,
-        input.context.plans,
+        intent && "visit" in intent && intent.company === "private"
+          ? input.context.plans.map((p) =>
+              p.id === selectedId && p.personal ? { ...p, privateTime: true as const } : p,
+            )
+          : input.context.plans,
         selectedId,
         now,
         proposal.planWishId ?? newAim?.rootId,

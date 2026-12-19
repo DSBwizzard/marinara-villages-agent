@@ -51,7 +51,7 @@ import { findCardCharacter, tripParticipant, tripRevision, withVisitorPresence }
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
-import { agendaBlocksFor } from "./agenda-week.js";
+import { agendaBlocksFor, agendaTerms } from "./agenda-week.js";
 import { assertCurrentOfferDecision } from "./agenda-overview.js";
 import type { CapturedAgendaShape } from "./agenda-composition.js";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
@@ -218,7 +218,9 @@ function nativeFingerprint(
               week: actor.agenda.week,
               profile: actor.agenda.routineProfile,
               influence: actor.agenda.scheduleInfluenceSnapshot,
-              sourceDay: agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
+              sourceDay: agendaTerms(
+                agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
+              ),
             },
         }
       );

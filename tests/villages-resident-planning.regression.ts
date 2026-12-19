@@ -22,6 +22,7 @@ import { captureReturnContext } from "../packages/villages/src/server/domain/rul
 import { discoverReturnBatch } from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
 import {
   buildResidentPlanningMessages,
+  sharedVisits,
   freePlanningReviews,
   visitOnArrival,
   personalPlans,
@@ -1566,6 +1567,40 @@ function verifyLargerMenus() {
       assert.equal(week.residentPlans.plans.length, 7);
     }
     const before = contacts(1);
+    const rotated = structuredClone(v);
+    const offered = menu(rotated, 0);
+    assert.deepEqual(menu(rotated, 0), offered);
+    rotated.eventAttempts = {
+      attempts: [],
+      lastAttemptAt: "",
+      highWaterDate: "",
+      decisions: [
+        {
+          at: "2026-10-14T12:00:00Z",
+          kind: "Free time",
+          people: ["mara"],
+          result: "Planned a personal outing",
+          invitationOffered: true,
+          historical: false,
+          updates: 0,
+        },
+      ],
+    };
+    const again = menu(rotated, 0);
+    assert.deepEqual(again.map((p) => p.id).sort(), offered.map((p) => p.id).sort());
+    const firstPeer = (rows: typeof again) =>
+      rows.find((p) => p.kind === "meeting")!.actors.find((a) => a.id !== "mara")!.id;
+    assert.notEqual(firstPeer(again), firstPeer(offered), "Equivalent opportunities rotate without changing the terms");
+    const alone = offered.find((p) => p.personal)!;
+    const groups = new Map([[JSON.stringify([alone.venueId, alone.zoneId]), ["mara", firstPeer(again)]]]);
+    const start = new ZonedDate(alone.dateKey + "T00:00:00Z", "UTC");
+    start.setHours(0, alone.startMinute, 0, 0);
+    rotated.residentPlans.plans = [{ ...alone, status: "planned" }];
+    assert.equal(sharedVisits(rotated, start, groups).length, 1);
+    rotated.residentPlans.plans[0]!.privateTime = true;
+    assert.equal(sharedVisits(rotated, start, groups).length, 0);
+    start.setHours(0, alone.endMinute, 0, 0);
+    assert.equal(sharedVisits(rotated, start, groups).length, 1);
     if (size === 12) {
       const outside = v.villagers.find((r) => !before.has(r.characterId))!.characterId;
       assert(
