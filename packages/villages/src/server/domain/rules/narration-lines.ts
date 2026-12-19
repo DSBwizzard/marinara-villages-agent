@@ -1,6 +1,6 @@
 import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
 import { sceneHearingAudience } from "./scene-record.js";
-import { firstSceneQuote } from "./scene-quoted-passage.js";
+import { firstSceneQuote, inlineSceneCaption } from "./scene-quoted-passage.js";
 import { addressedOccupant, unawareAtStart } from "./scene-trespass.js";
 import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { NpcIdentity } from "../models/places.js";
@@ -181,11 +181,20 @@ export function narrationLines(
     const text = line.content;
     const caption = /^([^:\n]{1,100}):[ \t]+\S/u.exec(text);
     const first = /^([\p{L}\p{M}’-]+?)(?:['’]s)?(?=\s)/u.exec(text)?.[1];
-    const named = caption
-      ? (directory.resolveAlias(caption[1])?.id ?? directory.shortCaption(caption[1]))
-      : first && /["“][^"”]+["”]/u.test(text)
-        ? directory.shortCaption(first)
+    const subject = first && /["“][^"”]+["”]/u.test(text) ? directory.shortCaption(first) : undefined;
+    const resident =
+      room && subject && passage.publicLines && passage.boundedNotes && passage.actors.includes(subject)
+        ? cast.find((p) => p.characterId === subject && !npcIdentity?.(p.characterId))
         : undefined;
+    const repeated =
+      resident &&
+      directory.resolveAlias(resident.name)?.id === subject &&
+      inlineSceneCaption(text, resident.name, "display");
+    const named = repeated
+      ? subject
+      : caption
+        ? (directory.resolveAlias(caption[1])?.id ?? directory.shortCaption(caption[1]))
+        : subject;
     const id =
       named ??
       (caption

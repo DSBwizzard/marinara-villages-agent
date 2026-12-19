@@ -13,7 +13,7 @@ import {
   type selectEpisodeHistory,
 } from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
-import { sceneQuotedPassage } from "./scene-quoted-passage.js";
+import { inlineSceneCaption, sceneQuotedPassage } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
 
 /** Scene and correspondence prompts share exact perception and inherited private-context provenance. */
@@ -354,7 +354,11 @@ export function sharedSceneExchange(
         );
       // Preserve witnessed wording as speech. A caption on a mixed
       // contribution is not testimony that every sentence is a fact.
-      const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : row.text;
+      const caption =
+        line.respondentId && line.name && row.text === line.content
+          ? inlineSceneCaption(row.text, line.name, "history")
+          : undefined;
+      const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : (caption ?? row.text);
       if (words?.prefix) splitAudience = true;
       if (channel === "words") heardSpeech.add(reply.length);
       reply.push(

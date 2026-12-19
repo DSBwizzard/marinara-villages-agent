@@ -18,6 +18,7 @@ import {
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { findLocation } from "./places.js";
 import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
+import { inlineSceneCaption } from "./scene-quoted-passage.js";
 import { sceneParagraphStarts } from "./scene-transcript.js";
 /** The ordinary change feed carries visible notices and recovery controls, never owner diagnostics. */
 export function publicSceneChanges(value: unknown) {
@@ -185,8 +186,13 @@ function publicLine(value: unknown, visible?: Set<string>) {
     ...(owner && typeof line.content === "string"
       ? {
           speakerId: owner,
-          ...(line.respondentId && typeof line.name === "string" && line.content.startsWith(line.name + ": ") && !starts
-            ? { content: line.content.slice(line.name.length + 2) }
+          ...(line.respondentId && typeof line.name === "string" && !starts
+            ? {
+                content: line.content.startsWith(line.name + ": ")
+                  ? line.content.slice(line.name.length + 2)
+                  : ((line.delivery ? undefined : inlineSceneCaption(line.content, line.name, "display")) ??
+                    line.content),
+              }
             : {}),
           kind: line.delivery === "whisper" ? "whisper" : "dialogue",
           ...(line.delivery === "whisper" && { presentation: "main", targetId: "player" }),

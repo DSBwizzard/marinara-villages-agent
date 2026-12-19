@@ -533,6 +533,19 @@ await runCase("scene-passage/full-room", async () => {
   const gesture = "Mara draws the green cup closer.";
   const promise = "I’ll save you the last slice.";
   const aside = "[murmuring] “Still warm” — a pause — “if we're lucky.”";
+  const mixed = "Mara looks up. Mara: “Here?” Mara pauses. Mara: “Really?”";
+  const shown = "Mara looks up. “Here?” Mara pauses. “Really?”";
+  const literal = "Mara reads “A note. Mara: yes.”";
+  const unchanged = [
+    literal,
+    'Mara turns. kit: "Here."',
+    "Mara reads a card: Mara: “Yes.”",
+    "Mara waits. Kit nods. Mara: “Yes.”",
+    "Mara smiles. Mara: “Here?” Kit says “Yes.”",
+    "Mara smiles. Mara: “Here?” Kit nods. Mara: “Really?”",
+    "Mara, I heard Kit say “Wait.”",
+    "Mara laughs. Mara: “Me?” Kit turns. Kit: “Yes.” Mara smiles. Mara: “Really?”",
+  ];
   try {
     host.model.chatComplete = async (messages) => {
       assert.doesNotMatch(messages[0].content, /react in turn/);
@@ -547,7 +560,7 @@ await runCase("scene-passage/full-room", async () => {
       return {
         content:
           "Mara: “Wait.”\n\n" +
-          aside +
+          [aside, mixed, ...unchanged].join("\n\n") +
           "\n\n[action mara]: " +
           gesture +
           "\n\nMara: “" +
@@ -571,8 +584,25 @@ await runCase("scene-passage/full-room", async () => {
       assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
       assert(e.segments.some((s) => s.kind === "narration" && !s.contributorId && s.content === aside));
       assert(first.lines.some((line: { content: string }) => line.content === aside));
+      const saved = e.segments.find((s) => s.content === mixed)!;
+      assert.equal(saved.kind, "narration");
+      assert.equal(saved.respondentId, "mara");
+      assert.equal(saved.contributorId, undefined);
+      assert(!saved.suggestsPlan);
+      assert(
+        first.lines.some((l: { content: string; speakerId: string }) => l.content === shown && l.speakerId === "mara"),
+      );
+      for (const content of unchanged) {
+        assert(e.segments.some((s) => s.content === content));
+        if (content !== literal) assert(!e.segments.find((s) => s.content === content)?.respondentId);
+        assert(first.lines.some((l: { content: string }) => l.content === content));
+      }
       assert(!JSON.stringify(e.segments).includes("[memories]"));
       for (const id of [...first.activeIds, "guest"]) {
+        assert.equal(
+          view(id).some((row) => row.text === mixed),
+          id !== "guest",
+        );
         assert.equal(
           view(id).some((row) => row.text === aside),
           id !== "guest",
@@ -598,6 +628,10 @@ await runCase("scene-passage/full-room", async () => {
         );
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes(aside)));
+        assert(
+          messages.some((row) => row.content.includes("Mara looks up.\nMara: “Here?” Mara pauses.\nMara: “Really?”")),
+        );
+        assert(!messages.some((row) => row.content.includes(mixed)));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
         return {
           content:
