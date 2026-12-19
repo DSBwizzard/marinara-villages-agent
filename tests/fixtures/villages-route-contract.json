@@ -511,6 +511,10 @@
     },
     {
       "method": "get",
+      "path": "/debug/weekly-planner"
+    },
+    {
+      "method": "get",
       "path": "/debug/return-catchup"
     },
     {

@@ -39,7 +39,6 @@ import {
   writeVisitorIntroduction,
 } from "../../domain/rules/visitor-introduction.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
-import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
 import { requireSceneZoneId, sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
 import { assertCurrentSceneGeneration } from "../../domain/rules/scene-writing-contract.js";
 import { claimVisitPermission, evaluateZoneAccess } from "../../domain/rules/venue-access.js";
@@ -1801,7 +1800,6 @@ export function createSceneCommands({
             return;
           }
           if (state.seed === closed.villageSeed && closed.endedAt) {
-            recordClosedRelationshipScene(state, closed);
             recordSceneFollowup(state, closed);
           }
         },

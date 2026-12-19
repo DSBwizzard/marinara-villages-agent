@@ -53,7 +53,7 @@ const episode = z
     placeName: z.string().max(200).optional(),
     explicitNpcIntroduction: z.literal(true).optional(),
     opportunity: z
-      .object({ id, kind: z.enum(["encounter", "routine", "relationship"]), venueId: z.string().max(160), zoneId: id })
+      .object({ id, kind: z.enum(["encounter", "routine"]), venueId: z.string().max(160), zoneId: id })
       .strict()
       .optional(),
     submissionId: id,

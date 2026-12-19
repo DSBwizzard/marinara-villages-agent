@@ -12,6 +12,8 @@ const id = z.string().min(1).max(160),
         new Date(value + "T12:00:00.000Z").toISOString().slice(0, 10) === value,
     ),
   minute = z.number().int().min(0).max(1440);
+// Keep the actual words through reply, booking, reload and later recall.
+export const invitationMessage = z.string().trim().min(1).max(480);
 export const socialPlanSchema = z
   .object({
     id,
@@ -28,7 +30,10 @@ export const socialPlanSchema = z
     kind: z.enum(["meeting", "avoidance"]),
     status: z.enum(["planned", "completed", "cancelled", "missed"]),
     followThrough: z.literal(true).optional(),
+    personal: z.literal(true).optional(),
+    reviewed: z.literal(true).optional(),
     wishId: id.optional(),
+    purpose: invitationMessage.optional(),
   })
   .strict()
   .refine(
@@ -36,12 +41,38 @@ export const socialPlanSchema = z
       plan.endMinute - plan.startMinute >= 30 &&
       plan.endMinute - plan.startMinute <= 60 &&
       plan.actors.length === (plan.kind === "meeting" ? 2 : 1) &&
-      (!plan.followThrough || plan.kind === "meeting") &&
+      (!plan.followThrough || plan.kind === "meeting" || plan.personal === true) &&
+      (!plan.personal || (plan.followThrough === true && plan.kind === "avoidance")) &&
+      (!plan.reviewed || (plan.personal === true && plan.status === "completed")) &&
       (!plan.wishId || plan.followThrough === true) &&
+      (!plan.purpose || (plan.kind === "meeting" && plan.followThrough === true)) &&
       new Set(plan.actors.map((actor) => actor.id)).size === plan.actors.length &&
       plan.actors.every((actor) => actor.id !== "player" && Object.hasOwn(plan.revisions, actor.id)) &&
       Object.keys(plan.revisions).length === plan.actors.length,
   );
+export const pendingInvitation = z
+  .object({
+    id,
+    by: id,
+    to: id,
+    activity: invitationMessage,
+    offers: z.array(socialPlanSchema).min(1).max(2),
+  })
+  .strict()
+  .refine(
+    (x) =>
+      x.by !== x.to &&
+      x.offers.every(
+        (p) =>
+          p.followThrough &&
+          p.kind === "meeting" &&
+          p.status === "planned" &&
+          p.dateKey === x.offers[0]!.dateKey &&
+          p.actors.every((a) => a.id === x.by || a.id === x.to),
+      ) &&
+      new Set(x.offers.map((p) => p.id)).size === x.offers.length,
+  );
+export type PendingInvitation = z.infer<typeof pendingInvitation>;
 const activityResult = {
   sceneId: id,
   endedAt: z.iso.datetime(),
@@ -94,6 +125,7 @@ const residentPlans = z
   .object({
     selectedDate: z.string().refine((value) => value === "" || date.safeParse(value).success),
     plans: z.array(socialPlanSchema).max(64),
+    invitations: z.array(pendingInvitation).max(32).optional(),
     outings: z.record(id, outingPosition).optional(),
     appointments: playerAppointments.optional(),
     appointmentRepairs: z.record(id, z.object({ operationId: id, at: z.iso.datetime() }).strict()).optional(),
@@ -103,6 +135,7 @@ const residentPlans = z
   .refine(
     (value) =>
       new Set(value.plans.map((plan) => plan.id)).size === value.plans.length &&
+      new Set(value.invitations?.map((x) => x.id)).size === (value.invitations?.length ?? 0) &&
       Object.entries(value.activities ?? {}).every(([key, activity]) => key === activity.id) &&
       value.plans.every((plan) => plan.dateKey <= value.selectedDate),
   );

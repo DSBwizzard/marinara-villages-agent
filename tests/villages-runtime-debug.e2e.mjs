@@ -55,6 +55,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
     if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption("progress");
     else await page.getByRole("button", { name: "Debug", exact: true }).click();
+    await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
     const toggle = page.getByRole("checkbox", { name: "Verbose runtime logging", exact: true });
     await expect(toggle).toBeEnabled();
     await expect(toggle).not.toBeChecked();
@@ -66,6 +67,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
     if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption("progress");
     else await page.getByRole("button", { name: "Debug", exact: true }).click();
+    await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
     await expect(toggle).toBeChecked();
     failPatch = true;
     await toggle.click();
@@ -80,6 +82,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
     if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption("progress");
     else await page.getByRole("button", { name: "Debug", exact: true }).click();
+    await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
     await expect(toggle).not.toBeChecked();
     await expect(page.getByText("Terminal logging: on (also enabled by DEBUG_AGENTS).", { exact: true })).toBeVisible();
     const box = await toggle.boundingBox();

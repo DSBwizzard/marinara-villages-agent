@@ -10,23 +10,26 @@ export function useResidentsRetryWork(ports: {
   const { loadAgendas, setSnapshot } = ports;
   const backgroundRetryActions = useRef(new Map<string, { id: string; instanceId: string; attempt: number }>());
   return useCallback(
-    async (job: BackgroundWork) => {
-      let action = backgroundRetryActions.current.get(job.id);
+    async (job: BackgroundWork, skip = false) => {
+      const simulationAction = job.simulation ? (skip ? "skip" : job.savedWork ? "recover" : "retry") : undefined;
+      const key = job.id + "/" + (simulationAction ?? "");
+      let action = backgroundRetryActions.current.get(key);
       if (!action || action.instanceId !== job.instanceId) {
         action = { id: createVillagesClientId(), instanceId: job.instanceId, attempt: job.attempt };
-        backgroundRetryActions.current.set(job.id, action);
+        backgroundRetryActions.current.set(key, action);
       }
       const next = await request<VillageSnapshot>("/background/retry", {
         method: "POST",
         body: JSON.stringify({
           id: job.id,
+          simulationAction,
           expectedInstanceId: action.instanceId,
           expectedAttempt: action.attempt,
           actionId: action.id,
         }),
       });
       setSnapshot(next);
-      if (backgroundRetryActions.current.get(job.id) === action) backgroundRetryActions.current.delete(job.id);
+      if (backgroundRetryActions.current.get(key) === action) backgroundRetryActions.current.delete(key);
       await loadAgendas();
     },
     [loadAgendas, setSnapshot],

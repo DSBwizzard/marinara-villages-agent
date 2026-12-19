@@ -182,7 +182,7 @@ await runCase("weekly-agenda/coverage", () => {
 });
 
 await runCase("weekly-agenda/founding-replies", () => {
-  const { planner } = createWeeklyAgenda(
+  const { planner, handler } = createWeeklyAgenda(
     new Proxy({} as Parameters<typeof createWeeklyAgenda>[0], {
       get() {
         throw new Error("Saved reply recovery must use only the captured request.");
@@ -230,6 +230,31 @@ await runCase("weekly-agenda/founding-replies", () => {
       },
     ])!.starter!.starterWeek!;
   const week = read(days);
+  const extra = [...days, ["After this week"]];
+  const orderedWeek = (rows: unknown[]) => read(rows, "agenda-days-v1");
+  assert.deepEqual(orderedWeek(extra), orderedWeek(days));
+  assert.throws(() => orderedWeek([...extra, []]));
+  assert.throws(() => orderedWeek([...days, { activities: days[0], date: dates[0] }]));
+  assert.throws(() => orderedWeek([[], ...days]));
+  assert.throws(() => orderedWeek(days.slice(1)));
+  const renewal = { dailyPlan: true, coverage: true, start: input.start, end: input.end, residents: input.residents };
+  const recover = (plans: unknown, data: object = renewal, finishReason = "stop") =>
+    handler.recoverSavedResult!(data, [
+      {
+        key: "agenda-days-v1",
+        status: "completed",
+        fingerprint: "saved",
+        response: { content: JSON.stringify({ plans }), finishReason },
+      },
+    ]);
+  const supplied = dates.map((date) => [{ kind: "activity", label: ["Walk " + date], place: 2 }]);
+  assert.deepEqual(recover(supplied), recover(dates.map((date) => [["Walk " + date, 2]])));
+  assert.notEqual(recover(supplied), "basic");
+  assert.equal(recover(supplied.slice(1)), "basic");
+  assert.equal(recover(dates.map(() => [{ label: ["Two", "labels"] }])), "basic");
+  assert.throws(() => recover(supplied.slice(1), { ...renewal, coverage: false, weekActionId: "manual" }));
+  assert.throws(() => recover([], renewal, "length"));
+  assert.equal(handler.recoverSavedResult!(renewal, []), undefined);
   assert.deepEqual(
     read(
       days.map((activities, index) => ({ date: dates[index], activities })),
@@ -553,6 +578,39 @@ await runCase("weekly-agenda/return-refresh", async () => {
     } finally {
       await host.stop();
     }
+
+    const capped = await packagedSceneServer({
+      configure(world) {
+        world.backgroundPace = "off";
+        world.villagers[0]!.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2026-11-09" });
+      },
+    });
+    try {
+      const fit = capped.model.fitContext;
+      capped.model.fitContext = (messages, options) => ({ ...fit(messages, options), estimatedTokensBefore: 16001 });
+      let calls = 0;
+      capped.model.chatComplete = async () => {
+        calls++;
+        throw new Error("Unexpected oversized request");
+      };
+      const presence = await capped.app.inject({
+        method: "POST",
+        url: "/api/villages/background/presence",
+        payload: { sessionId: "blocked-agenda", visible: true },
+      });
+      assert.equal(presence.statusCode, 200, presence.body);
+      await eventually(
+        async () => (await capped.app.inject("/api/villages/background/catchup")).json().agenda === null,
+      );
+      assert.equal(calls, 0);
+      const stats = (await capped.app.inject("/api/villages/debug/return-catchup?simulation=1")).json();
+      assert.equal(stats.blocked, false, "An oversized Agenda retains routines and leaves simulation usable");
+      assert.equal(stats.tokens.preparation.totals.blocked, 1);
+      assert.equal(stats.tokens.preparation.totals.requests, 0);
+      assert.equal(stats.tokens.simulation.totals.blocked, 0);
+    } finally {
+      await capped.stop();
+    }
   } finally {
     mock.timers.reset();
     if (previousTimeZone === undefined) delete process.env.TZ;
@@ -702,21 +760,22 @@ await runCase("weekly-agenda/visibility", () => {
   const player = continuityActor(world, "player")!;
   world.continuity = {
     ...world.continuity,
-    records: [...world.continuity.records, { id: "warmth", owner: actor, revision: 1, heads: {}, protection: {} }],
+    records: [...world.continuity.records, { id: "view", owner: actor, revision: 1, heads: {}, protection: {} }],
     versions: [
       ...world.continuity.versions,
       {
         ...world.continuity.versions[0],
-        id: "warmth-version",
-        rootId: "warmth",
+        id: "view-version",
+        rootId: "view",
         createdRevision: world.continuity.revision + 1,
         about: [player],
-        relationshipScore: 60,
+        relationship: true,
+        text: "I trust the player.",
       },
     ],
   };
-  assert.equal(view().visibility, "known", "Warmth alone never shares a schedule");
-  world.continuity.versions.at(-1)!.relationshipScore = 59;
+  assert.equal(view().visibility, "known", "A private view never shares a schedule");
+  world.continuity.versions.at(-1)!.text = "I still have doubts.";
   assert.equal(view().visibility, "known");
   assert.ok(
     !view()
@@ -1262,9 +1321,9 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert.deepEqual([present?.zoneId, present?.doing], ["common", "Look through maps"]);
       // Fork the confirmed save. A second exchange must not award attendance twice.
       for (const [note, expected] of [
-        ["", 3],
-        [', "romance":"grows"', 3],
-        [', "warmth":"cooler"', -3],
+        ["", undefined],
+        [', "perspective":"I want to ask them out."', "I want to ask them out."],
+        [', "perspective":"I feel uneasy."', "I feel uneasy."],
       ] as const) {
         mock.timers.setTime(Date.parse(tomorrow + "T12:15:00Z"));
         const branch = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
@@ -1292,7 +1351,8 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             const saved = fixtureVillageState(branch.records.get("villages-village").data, branch.records);
             assert.equal(saved.episodes.records.filter((e) => e.attended).length, 1);
             const profile = (await branch.app.inject("/api/villages/relationships")).json().profiles[0];
-            assert.equal(profile.scores[0].score, expected);
+            assert.equal(saved.continuity.versions.findLast((v) => v.relationship)?.text, expected);
+            assert(!("scores" in profile));
           }
         } finally {
           await branch.stop();

@@ -1,3 +1,6 @@
+import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
+import { discoverReturnBatch } from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
+import { villageLifeReviews } from "../packages/villages/src/shared/helpers/activity-policy.js";
 import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
@@ -6,6 +9,9 @@ import {
   coerceVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
+  advanceSimulation,
+  lifeRequestAvailable,
+  reserveLifeRequest,
   activityDate,
   eventAttemptAvailable,
   reserveEventAttempt,
@@ -118,7 +124,16 @@ for (const field of ["budgetDate", "opportunityLimit"]) {
   assert.throws(() => coerceVillageState(partial), /catch-up allowance/);
 }
 
-for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
+for (const evidence of [
+  "unstarted",
+  "paid",
+  "uncertain",
+  "retry",
+  "limit",
+  "limit-retry",
+  "held-limit",
+  "held-uncertain",
+] as const) {
   const state = defaultVillageState();
   state.seed = "return";
   state.setupAt = "2026-10-29T00:00:00Z";
@@ -165,6 +180,66 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
           attemptHistory: evidence === "retry" ? [{ requests: 1 }] : [],
           error: "Saved work needs recovery.",
         };
+  if (evidence === "limit" || evidence === "limit-retry") {
+    state.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
+    reserveLifeRequest(state, job.id, "return");
+    if (evidence === "limit-retry") {
+      state.villageLife.returnLimit = 2;
+      reserveLifeRequest(state, job.id, "return");
+      job.automaticRetryUsed = true;
+    }
+    Object.assign(job, {
+      seed: state.seed,
+      subjectId: opportunity.id,
+      instanceId: "4ea77543-a1bb-4b3f-a104-7b0956154f02",
+      hasResult: false,
+      kind: "resident-planning",
+      requests: 1,
+      usageComplete: true,
+      failedStep: 0,
+      failure: { cause: "invalid_json" },
+      steps: [
+        { fingerprint: "test", status: "completed", timing: { outcome: "complete" }, response: { content: "?" } },
+      ],
+    });
+  }
+  if (evidence.startsWith("held-")) {
+    state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+    state.eventAttempts = {
+      attempts: [],
+      lastAttemptAt: "",
+      highWaterDate: "",
+      simulation: {
+        id: "return",
+        actionId: "return",
+        steps: 1,
+        step: 1,
+        limit: 2,
+        used: 2,
+        advancedAt: Date.now(),
+      },
+    };
+    const batch = state.returnCatchup.batch!;
+    batch.opportunityLimit = 2;
+    batch.opportunities!.push({ ...opportunity, id: "world", kind: "world" });
+    batch.records![0]!.status = "held";
+    batch.records!.push({ opportunityId: "world", status: "settled" });
+    const uncertain = evidence === "held-uncertain";
+    Object.assign(job, {
+      seed: state.seed,
+      subjectId: opportunity.id,
+      instanceId: "4ea77543-a1bb-4b3f-a104-7b0956154f02",
+      hasResult: false,
+      kind: "resident-planning",
+      requests: 1,
+      usageComplete: true,
+      failedStep: 0,
+      failure: { cause: uncertain ? "unknown_request" : "output_limit" },
+      steps: uncertain
+        ? [{ fingerprint: "test", status: "running" }]
+        : [{ fingerprint: "test", status: "completed", timing: { outcome: "complete" }, response: { content: "bad" } }],
+    });
+  }
   const service = createReturnCatchup({
     readSnapshot: async () => structuredClone(state),
     mutate: async (change: any) => {
@@ -176,11 +251,19 @@ for (const evidence of ["unstarted", "paid", "uncertain", "retry"] as const) {
     },
     job: async () => job,
     retryJob: async () => {},
-    hasPresence: () => true,
+    hasPresence: () => !evidence.startsWith("limit"),
     now: () => afterMidnight,
   });
   await service.advance();
-  if (evidence === "unstarted") {
+  if (evidence === "held-uncertain") {
+    assert.equal(state.returnCatchup.batch!.status, "failed");
+    assert.equal(state.returnCatchup.batch!.records![0]!.status, "held");
+    assert.equal(queued, 0);
+  } else if (evidence === "limit" || evidence === "limit-retry" || evidence === "held-limit") {
+    assert.equal(queued, 0);
+    assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
+    assert.equal(state.returnCatchup.batch!.status, "completed");
+  } else if (evidence === "unstarted") {
     assert.equal(queued, 1, "a due review is still admitted after midnight");
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "queued");
     assert.equal(state.returnCatchup.batch!.status, "running");
@@ -217,6 +300,7 @@ const rows = new Map<string, any>();
 const context = createBackgroundContext();
 let calls = 0;
 const model: any = {
+  fitContext: (messages: unknown[]) => ({ messages, estimatedTokensBefore: 50 }),
   connectionId: "fixture",
   model: "fixture",
   chatComplete: async () => {
@@ -281,7 +365,8 @@ const service = createBackgroundWork({
 });
 const stop = service.startBackgroundWork({ now: () => 0 });
 try {
-  await service.villageBackgroundPresence("month-session", true);
+  world.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 2 };
+  assert.equal(service.hasVillagePresence(), false);
   await service.queueBackgroundJob({
     kind: "resident-planning",
     subjectId: "village",
@@ -296,6 +381,7 @@ try {
   const outcome = (await service.backgroundWorkSummaries())[0]!;
   assert.equal(outcome.status, "failed");
   assert.match(outcome.error, /principal request allowance/);
+  assert.equal(world.eventAttempts?.requests?.length, 1, "Continuous can dispatch without browser presence.");
   assert.equal(calls, 1, "A month rollover cannot grant a second principal request.");
   assert.deepEqual(
     world.eventAttempts!.attempts.map((row) => row.id),
@@ -304,4 +390,99 @@ try {
 } finally {
   stop();
   releaseClock();
+}
+
+{
+  const world = defaultVillageState();
+  world.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
+  const wall = Date.parse("2026-10-01T01:00:00Z");
+  for (const [n, scale] of [
+    [1, 1],
+    [3, 2],
+    [6, 3],
+    [9, 4],
+    [12, 5],
+  ] as const)
+    assert.deepEqual(
+      (["quiet", "balanced", "lively"] as const).map((pace) => villageLifeReviews(pace, n)),
+      [scale, 2 * scale, 4 * scale],
+    );
+  reserveLifeRequest(world, "first", "return", wall);
+  assert.throws(() => reserveLifeRequest(world, "retry", "return", wall + 1));
+  reserveLifeRequest(world, "second", undefined, wall + 2);
+  reserveLifeRequest(world, "second", undefined, wall + 3);
+  const reloaded = coerceVillageState(structuredClone(world));
+  assert.equal(lifeRequestAvailable(reloaded, undefined, wall + 86_399_999), false);
+  assert.equal(lifeRequestAvailable(reloaded, undefined, wall + 86_400_000), true);
+  assert.equal(lifeRequestAvailable(reloaded, "return", wall + 86_400_000), false);
+  assert.throws(() => coerceVillageState({ ...world, villageLife: { ...world.villageLife, requestLimit: -1 } }));
+  assert.throws(() => coerceVillageState({ ...world, eventAttempts: { ...world.eventAttempts, requests: [{}] } }));
+}
+
+{
+  const state = socialWorldFixture();
+  state.backgroundPace = "off";
+  state.villageLife = { mode: "visible", requestLimit: 12, returnLimit: 0 };
+  const wall = Date.now();
+  for (let n = 0; n < 12; n++) reserveLifeRequest(state, "normal-" + n, undefined, wall);
+  const ordinary = structuredClone(state.eventAttempts!.requests);
+  const settings = structuredClone(state.villageLife);
+  const action = (step: number, limit = 64) => ({
+    worldId: "test",
+    revision: step,
+    actionId: "test-" + step,
+    milliseconds: 1_800_000,
+    simulation: { pace: "balanced" as const, id: "test-1", steps: 336, step, limit },
+  });
+  for (const invalid of [-1, 321, 1.5, NaN]) assert.throws(() => advanceSimulation(state, action(1, invalid), wall));
+  for (let step = 1; step <= 336; step++) {
+    const request = action(step);
+    if (step === 2) {
+      assert.throws(() =>
+        advanceSimulation(state, { ...action(2), simulation: { ...action(2).simulation, pace: "lively" } }, wall),
+      );
+      assert.throws(() => advanceSimulation(state, action(2, 120), wall));
+      assert.throws(() => advanceSimulation(state, action(3), wall));
+    }
+    advanceSimulation(state, request, wall);
+    const now = Date.parse("2026-10-25T00:00:00Z") + (step - 1) * 1_800_000;
+    const date = activityDate(state, new Date(now));
+    assert.equal(eventAttemptAvailable(state, date, now), false);
+    assert.equal(lifeRequestAvailable(state, undefined, wall, "test-" + (step - 1)), false);
+    if (!eventAttemptAvailable(state, date, now, undefined, request.actionId)) continue;
+    reserveEventAttempt(state, request.actionId, date, now, undefined, "resident", request.actionId);
+    // Every scripted review needs its retry.
+    for (let attempt = 0; attempt < 2; attempt++)
+      reserveLifeRequest(state, request.actionId, undefined, wall, request.actionId);
+  }
+  assert.equal(state.eventAttempts?.simulation?.used, 56, "Seven days with four reviews and one retry each");
+  assert.deepEqual(state.eventAttempts?.requests, ordinary);
+  assert.deepEqual(state.villageLife, settings);
+  const saved = coerceVillageState(structuredClone(state));
+  assert.deepEqual(saved.eventAttempts?.simulation, state.eventAttempts?.simulation);
+  saved.eventAttempts!.simulation!.used = 65;
+  assert.throws(() => coerceVillageState(saved), /spending/);
+  const until = new Date("2026-11-15T12:00:00Z");
+  state.returnCatchup = { capture: captureReturnContext(state, new Date(until.getTime() - 604800000)) };
+  advanceSimulation(
+    state,
+    {
+      ...action(1),
+      actionId: "away",
+      milliseconds: 604800000,
+      simulation: { pace: "balanced", id: "away", step: 1, steps: 1, limit: 2 },
+    },
+    wall,
+  );
+  discoverReturnBatch(state, until, "away");
+  assert.equal(state.returnCatchup.batch?.opportunityLimit, 2);
+  assert.equal(state.returnCatchup.batch?.dailyReviewLimit, 4);
+  assert.equal(state.backgroundPace, "off");
+  assert.equal(lifeRequestAvailable(state, "real-batch", wall), false);
+  assert.equal(lifeRequestAvailable(state, undefined, wall, "test-336"), false);
+  reserveLifeRequest(state, "return", "away", wall);
+  reserveLifeRequest(state, "return", "away", wall);
+  assert.throws(() => reserveLifeRequest(state, "return", "away", wall));
+  assert.deepEqual(state.eventAttempts?.requests, ordinary);
+  assert.deepEqual(state.villageLife, settings);
 }

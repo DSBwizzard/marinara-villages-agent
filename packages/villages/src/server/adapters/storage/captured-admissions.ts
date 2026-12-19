@@ -28,6 +28,14 @@ export function assertCapturedJob(raw: unknown): void {
     raw.responseStorage === 4 && typeof raw.seed === "string" && isBackgroundKind(raw.kind),
     "unsupported captured background format",
   );
+  if (raw.simulationStep !== undefined)
+    memoryRequire(
+      ["world-development", "resident-planning"].includes(raw.kind) &&
+        typeof raw.automaticDate === "string" &&
+        typeof raw.simulationStep === "string" &&
+        /^[a-zA-Z0-9-]{1,100}$/.test(raw.simulationStep),
+      "invalid simulation step",
+    );
   if (
     raw.input === null &&
     ["resident-planning", "personal-mail", "world-development", "weekly-agenda"].includes(raw.kind)

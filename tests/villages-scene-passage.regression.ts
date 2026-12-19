@@ -20,7 +20,6 @@ import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { actorEpisodeView, obsoleteWhisperReport } from "../packages/villages/src/server/domain/rules/episodes.js";
-import { relationshipLosses } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
 import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
 
@@ -60,12 +59,11 @@ function episode(h: Host, id: string) {
   };
 }
 
-const scores = async (h: Host) => {
-  const q = await h.app.inject({ method: "GET", url: "/api/villages/relationships" });
-  assert.equal(q.statusCode, 200, q.body);
-  const { score, romanticInterest } = q.json().profiles.find((p: { characterId: string }) => p.characterId === "mara")
-    .scores[0];
-  return [score, romanticInterest];
+const viewNow = (h: Host, owner = "mara", target = "player") => {
+  const { versions, records } = fixtureVillageState(h.records.get("villages-village").data, h.records).continuity;
+  return versions.findLast(
+    (v) => v.relationship && v.about[0].id === target && records.find((r) => r.id === v.rootId)?.owner?.id === owner,
+  )?.text;
 };
 
 await runCase("scene-passage/reaction", async () => {
@@ -75,17 +73,18 @@ await runCase("scene-passage/reaction", async () => {
     try {
       demo.model.chatComplete = async () => ({
         content:
-          '[action player]: You give Mara your last dry coat.\n\nShe takes it. “I won’t forget this.”\n[memories]: [{"owner":"mara","about":"player","warmth":"warmer"}]',
+          '[action player]: You give Mara your last dry coat.\n\nShe takes it. “I won’t forget this.”\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
         finishReason: "stop",
       });
       await send(demo, "dry-coat", "I give her my coat.", "do");
-      assert.deepEqual(await scores(demo), [3, 0]);
+      assert.equal(viewNow(demo), "I trust them.");
       demo.model.chatComplete = async () => ({
-        content: 'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","warmth":"warmer"}]',
+        content:
+          'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
         finishReason: "stop",
       });
       await send(demo, "uncredited-coat", "I look around.", "do");
-      assert.deepEqual(await scores(demo), [3, 0]);
+      assert.equal(viewNow(demo), "I trust them.");
       const decide = async (proposal: PersonalChoice | undefined, reply: string, id: string) => {
         demo.model.chatComplete = async () => ({ content: reply, finishReason: "stop" });
         const q = await demo.app.inject({
@@ -119,10 +118,10 @@ await runCase("scene-passage/reaction", async () => {
           );
         return episode(demo, id).e.personalDecision?.choice;
       };
-      await decide(undefined, '“Of course.”\n[memories]: {"owner":"mara","romance":"unwelcome"}', "uneasy");
-      assert.deepEqual(await scores(demo), [3, -1]);
-      await decide(undefined, '“It helps.”\n[memories]: {"owner":"mara","romance":"eases"}', "eases");
-      assert.deepEqual(await scores(demo), [3, 0]);
+      await decide(undefined, '“Of course.”\n[memories]: {"owner":"mara","perspective":"I need distance."}', "uneasy");
+      assert.equal(viewNow(demo), "I need distance.");
+      await decide(undefined, '“It helps.”\n[memories]: {"owner":"mara","perspective":"I feel safer."}', "eases");
+      assert.equal(viewNow(demo), "I feel safer.");
       assert.equal(await decide("date", "“I'm not ready.”", "decline"), undefined);
       assert.equal(await decide("date", "[agree] “I was hoping you'd ask.”", "date"), "date");
       const profile = async (h: Host) =>
@@ -158,28 +157,28 @@ await runCase("scene-passage/reaction", async () => {
       assert.equal(await visibility(demo), "known");
       assert.deepEqual((await profile(demo)).choices, ["date"]);
       demo.model.chatComplete = async () => ({
-        content: '“You promised.”\n[memories]: {"owner":"mara","warmth":"cooler"}',
+        content: '“You promised.”\n[memories]: {"owner":"mara","perspective":"I feel betrayed."}',
         finishReason: "stop",
       });
       await send(demo, "breach", "I told everyone.");
 
       demo.model.chatComplete = async (messages) => {
-        assert(messages.some((m) => m.content.includes("Past tension.") && m.content.includes("I told everyone.")));
+        assert(messages.some((m) => m.content.includes("I feel betrayed.")));
         return { content: "She turns away.", finishReason: "stop" };
       };
       await send(demo, "after-breach", "How are we?");
     } finally {
       await demo.stop();
     }
-    const trailer = '\n[memories]: {"owner":"mara","warmth":"warmer","romance":"grows"}';
+    const trailer = '\n[memories]: {"owner":"mara","perspective":"I trust them and want more."}';
     const line = "Mara reaches for my hand. “I knew I could trust you. I love you too.”";
     let calls = 0;
     host.model.chatComplete = async (m) => {
       calls++;
-      const reminder = m.find((row) => row.content.includes("consider fondness"))!.content;
+      const reminder = m.find((row) => row.content.includes("my complete current view"))!.content;
       assert(m.at(-1)!.content.startsWith("[spoken]"));
       assert(!m.at(-1)!.content.includes("lasting trust"));
-      assert.match(reminder, /lasting changes only.*consider fondness and attraction separately/u);
+      assert.match(reminder, /lasting change.*my complete current view/u);
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
@@ -202,7 +201,7 @@ await runCase("scene-passage/reaction", async () => {
         },
       });
       assert.equal(response.statusCode, 200, response.body);
-      assert.deepEqual(await scores(mixed), [3, 1]);
+      assert.equal(viewNow(mixed), "I trust them and want more.");
     } finally {
       await mixed.stop();
     }
@@ -211,16 +210,16 @@ await runCase("scene-passage/reaction", async () => {
     assert(!JSON.stringify(session).includes("[memories]"));
     const { e, view } = episode(host, "changed");
     assert.equal(e.segments[0].content, line);
-    assert(!JSON.stringify(view("player")).includes("warmer"));
-    assert.deepEqual(await scores(host), [3, 1]);
+    assert(!JSON.stringify(view("player")).includes("I trust them"));
+    assert.equal(viewNow(host), "I trust them and want more.");
     const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
     try {
       await send(cold, "changed", "I kept your confidence when they pressed me. I love you, Mara.");
-      assert.deepEqual(await scores(cold), [3, 1]);
+      assert.equal(viewNow(cold), "I trust them and want more.");
       cold.model.chatComplete = async (m) => {
         calls++;
-        assert(!m.some((r) => r.content.includes('"owner":"mara","warmth"')));
-        assert(m.some((r) => r.content.includes("some romantic curiosity")));
+        assert(!m.some((r) => r.content.includes('"owner":"mara","perspective"')));
+        assert(m.some((r) => r.content.includes("I trust them and want more.")));
         return {
           content:
             line +
@@ -230,16 +229,16 @@ await runCase("scene-passage/reaction", async () => {
                 ? trailer + trailer
                 : calls === 4
                   ? trailer
-                  : trailer.replace("warmer", "cooler").replace("grows", "fades")),
+                  : trailer.replace("I trust them and want more.", "I feel betrayed.")),
           finishReason: "stop",
         };
       };
       await send(cold, "absent", "Was that all?");
       await send(cold, "twice", "How are you?");
       await send(cold, "do", "I set the book down.", "do");
-      assert.deepEqual(await scores(cold), [3, 1]);
+      assert.equal(viewNow(cold), "I trust them and want more.");
       await send(cold, "cooler", "I made it up to get you to help me.");
-      assert.deepEqual(await scores(cold), [0, 0]);
+      assert.equal(viewNow(cold), "I feel betrayed.");
       assert.equal(calls, 5);
     } finally {
       await cold.stop();
@@ -297,12 +296,16 @@ await runCase("scene-passage/repair-reply", async () => {
         const next = m.map((r) => r.content).join("\n");
         assert(next.includes(question) && next.includes(correction));
         assert(lines.every((line) => !next.includes(line)));
-        assert(next.includes("lasting changes only"));
-        return { content: '“Pasta. Want some?”\n[memories]: {"owner":"mara","warmth":"warmer"}', finishReason: "stop" };
+        assert(next.includes("lasting change"));
+        return {
+          content: '“Pasta. Want some?”\n[memories]: {"owner":"mara","perspective":"I trust them."}',
+          finishReason: "stop",
+        };
       };
       await send(cold, "follow-correction", "I would love to help. What are you making?");
       const profiles = (await cold.app.inject({ method: "GET", url: "/api/villages/relationships" })).json().profiles;
-      assert.equal(profiles.find((p: { characterId: string }) => p.characterId === "mara").scores[0].score, 3);
+      assert.equal(viewNow(cold), "I trust them.");
+      assert(!JSON.stringify(profiles).includes("I trust them."));
       assert.equal(calls, 2);
       cold.model.chatComplete = async (m) => {
         assert(m.some((q) => q.content.includes("[room]")));
@@ -516,7 +519,7 @@ await runCase("scene-passage/full-room", async () => {
             operationId: owner + "-" + subject,
             recordId: "",
             action: "correct",
-            values: { warmth: 60, romance: 0 },
+            values: { perspective: "I still want to make time for her." },
             knowers: [],
             expectedRecord: "",
           },
@@ -533,8 +536,8 @@ await runCase("scene-passage/full-room", async () => {
     host.model.chatComplete = async (messages) => {
       assert.doesNotMatch(messages[0].content, /react in turn/);
       assert(messages[0].content.includes("Leave room for an intimate answer"));
-      const attitudes = messages.find((row) => row.content.includes("Private attitudes"))?.content;
-      assert(attitudes?.includes('["kit","mara","close, seeks time together"]'));
+      const attitudes = messages.find((row) => row.content.includes("Private Perspectives"))?.content;
+      assert(attitudes?.includes('["kit","mara","I still want to make time for her."]'));
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       assert(messages.some((m) => m.content.includes("Put speech on its own line as below")));
@@ -546,7 +549,7 @@ await runCase("scene-passage/full-room", async () => {
           gesture +
           "\n\nMara: “" +
           promise +
-          '”\n[memories]: [{"owner":"kit","about":"mara","warmth":"warmer"},{"owner":"nell","warmth":"warmer"},{"owner":"guest","warmth":"warmer"}]',
+          '”\n[memories]: [{"owner":"kit","about":"mara","perspective":"I trust them."},{"owner":"nell","perspective":"I trust them."},{"owner":"guest","perspective":"I trust them."}]',
         finishReason: "stop",
       };
     };
@@ -557,13 +560,10 @@ await runCase("scene-passage/full-room", async () => {
     assert.equal(admitted.sceneAttendance?.occupants.find((row) => row.characterId === "guest")?.zoneId, "exterior");
     async function checkWitnesses(h: Host) {
       const profiles = (await h.app.inject("/api/villages/relationships")).json().profiles;
-      const score = (who: string, about: string) =>
-        profiles
-          .find((p: { characterId: string }) => p.characterId === who)
-          ?.scores.find((s: { person: { id: string } }) => s.person.id === about)?.score;
-      assert.equal(score("kit", "mara"), 63);
-      assert.equal(score("nell", "player"), 3);
-      assert(!score("guest", "player"));
+      assert(!JSON.stringify(profiles).includes("I trust them."));
+      assert.equal(viewNow(h, "kit", "mara"), "I trust them.");
+      assert.equal(viewNow(h, "nell"), "I trust them.");
+      assert(!viewNow(h, "guest"));
       const { view, e } = episode(h, "cup-promise");
       assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
       assert(!JSON.stringify(e.segments).includes("[memories]"));
@@ -604,7 +604,7 @@ await runCase("scene-passage/full-room", async () => {
           content:
             "Kit waits.\n\nMara: “Good morning.”\n\n[action mara]: " +
             denial +
-            '\n\n[action nell]: Nell offers a seat.\n[memories]: [{"owner":"kit","about":"mara","warmth":"cooler"},{"owner":"guest","about":"nell","warmth":"warmer"}]',
+            '\n\n[action nell]: Nell offers a seat.\n[memories]: [{"owner":"kit","about":"mara","perspective":"I feel betrayed."},{"owner":"guest","about":"nell","perspective":"I trust them."}]',
           finishReason: "stop",
         };
       };
@@ -612,39 +612,13 @@ await runCase("scene-passage/full-room", async () => {
       assert(result.lines.some((l: { content: string }) => l.content === denial));
       assert(!JSON.stringify(result.lines).includes("->"));
       const profiles = (await cold.app.inject("/api/villages/relationships")).json().profiles;
-      const warmth = (id: string, about: string) =>
-        profiles
-          .find((p: { characterId: string }) => p.characterId === id)
-          ?.scores.find((s: { person: { id: string } }) => s.person.id === about)?.score ?? 0;
-      assert.equal(warmth("kit", "mara"), 60);
-      assert.equal(warmth("mara", "kit"), 0);
-      assert.equal(warmth("guest", "nell"), 0);
-      // Corrections move the baseline in either direction without changing the loss budget.
-      const ledger = structuredClone(
-        fixtureVillageState(cold.records.get("villages-village").data, cold.records).continuity,
-      );
-      const loss = ledger.versions.find((v) => v.relationshipDay?.lost === 3)!;
-      const day = loss.relationshipDay!;
-      let revision = Math.max(...ledger.versions.map((v) => v.createdRevision));
-      for (const [id, score, adjustment, gained, lost, administrative] of [
-        ["down", 20, -40, day.gained, 3, true],
-        ["kind", 21, -40, day.gained + 1, 3, false],
-        ["up", 71, 10, day.gained + 1, 3, true],
-        ["harm", 68, 10, day.gained + 1, 6, false],
-      ] as const)
-        ledger.versions.push({
-          ...loss,
-          id,
-          createdRevision: ++revision,
-          relationshipScore: score,
-          administrative,
-          relationshipDay: { ...day, adjustment, gained, lost },
-        });
-      assert.deepEqual([...relationshipLosses(ledger)], [loss.id, "harm"]);
+      assert(!JSON.stringify(profiles).includes("I feel betrayed."));
+      assert.equal(viewNow(cold, "kit", "mara"), "I feel betrayed.");
+      assert(!viewNow(cold, "mara", "kit") && !viewNow(cold, "guest", "nell"));
       const reopened = await packagedSceneServer({ records: structuredClone(cold.records), rawCompletion: true });
       try {
         reopened.model.chatComplete = async (messages) => {
-          const context = messages.find((m) => m.content.includes("Private attitudes"))?.content;
+          const context = messages.find((m) => m.content.includes("Private Perspectives"))?.content;
           assert(!context?.includes("Past tension."), "Do not blame the greeting for the whole exchange.");
           assert(messages.some((m) => m.content.includes("opened my mail")));
           assert(messages.some((m) => m.content.includes("Good morning.")));
@@ -730,7 +704,7 @@ await runCase("scene-passage/promises", async () => {
       );
       return {
         content:
-          '[action kit]: Kit asks Mara for a kiss. She smiles and leans in.\n\n[action mara]: Mara kisses Kit. Kit draws her closer.\n[memories]: [{"owner":"mara","about":"kit","romance":"grows"},{"owner":"kit","about":"mara","romance":"grows"}]',
+          '[action kit]: Kit asks Mara for a kiss. She smiles and leans in.\n\n[action mara]: Mara kisses Kit. Kit draws her closer.\n[memories]: [{"owner":"mara","about":"kit","perspective":"I want to be closer."},{"owner":"kit","about":"mara","perspective":"I want to be closer."}]',
         finishReason: "stop",
       };
     };
@@ -741,7 +715,7 @@ await runCase("scene-passage/promises", async () => {
       ["kit", "mara"],
     ]) {
       const profile = profiles.find((p: { characterId: string }) => p.characterId === id);
-      assert.equal(profile.scores.find((s: { person: { id: string } }) => s.person.id === other)?.romanticInterest, 1);
+      assert.equal(viewNow(h, id, other), "I want to be closer.");
       assert.equal(profile.dating, "exclusive");
     }
     await agree("mara", "endExclusive", 'Mara: "We can see other people."');
@@ -1595,11 +1569,10 @@ await runCase("scene-passage/voice", async () => {
       undefined,
       true,
     ).value;
-    assert(reply && !("keep" in reply) && reply.segments[0].text === prose);
-    assert(!("actors" in reply.segments[0]), "a rejected direction cannot establish discovery");
+    assert.equal(reply, null);
   }
   const echo = readScenePassage(
-    '[1] Mara looks up.\n\n[player]: The roll rests on a napkin.\n[memories]: [{"owner":"mara","seen":2,"warmth":"warmer"}]',
+    '[1] Mara looks up.\n\n[player]: The roll rests on a napkin.\n[memories]: [{"owner":"mara","seen":2,"perspective":"I trust them."}]',
     room,
     undefined,
     true,
@@ -1728,33 +1701,14 @@ await runCase("scene-passage/trailer", async () => {
     actors: ["mara", "kit"],
     contributions: { words: 1, attempt: false, linked: true as const },
   };
-  assert.deepEqual(readScenePassage("[kit -> mara warmer]: " + words, ordinary, undefined, true).value, {
-    segments: [{ kind: "narration", text: words }],
-  });
   const resolve = (name: string) => name.toLowerCase();
-  for (const prefix of ["[Kit -> Mara warmer]: ", "[Kit -> Mara warmth] ", "[Kit -> Mara romance]: "]) {
-    assert.deepEqual(readScenePassage(prefix + words, ordinary, resolve, true).value, {
-      segments: [{ kind: "narration", text: words }],
-    });
-    assert.equal(readScenePassage(prefix + words, room, resolve, true).value, null);
-    assert.equal(readScenePassage(prefix + words, ordinary, resolve, false).value, null);
-  }
-  for (const prefix of ["[Kit -> Mara private] ", "[Kit -> Stranger warmth] ", "[Kit -> Mara whisper]: "])
+  for (const prefix of ["[kit -> mara private]: ", "[Kit -> Mara change] ", "[Kit -> Mara whisper]: "])
     assert.equal(readScenePassage(prefix + words, ordinary, resolve, true).value, null);
-  const answer = "Kit: “What do you think?”\n\n[Kit -> Mara warmth] " + words + "\n\nMara: “Tomorrow.”";
-  const result = readScenePassage(answer, { ...ordinary, publicLines: true }, resolve, true).value;
-  assert.deepEqual(result, {
-    segments: [
-      { kind: "dialogue", speakerId: "kit", text: "What do you think?" },
-      { kind: "narration", text: words },
-      { kind: "dialogue", speakerId: "mara", text: "Tomorrow." },
-    ],
-  });
   for (const trailer of [" [memories] : broken", " [memories]: broken"])
     assert.deepEqual(readScenePassage(words + trailer, ordinary, undefined, true).value, {
       segments: [{ kind: "narration", text: words }],
     });
-  const note = '[memories]: [{"owner":"mara","warmth":"cooler"}]';
+  const note = '[memories]: [{"owner":"mara","perspective":"I feel betrayed."}]';
   const current = {
     ...room,
     actors: ["mara", "kit"],
@@ -1763,7 +1717,7 @@ await runCase("scene-passage/trailer", async () => {
     boundedNotes: true as const,
   };
   const names = (name: string) => name.toLowerCase();
-  const deed = '\n[memories]: [{"owner":"kit","about":"mara","warmth":"warmer"}]';
+  const deed = '\n[memories]: [{"owner":"kit","about":"mara","perspective":"I trust them."}]';
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
@@ -1864,7 +1818,7 @@ await runCase("scene-passage/trailer", async () => {
   for (const raw of ["[private -> mara warmer]: " + words, words + " [kit -> mara warmer]: Mara waits."])
     assert.equal(readScenePassage(raw, ordinary, undefined, true).value, null);
   assert.equal(readScenePassage(words + "\n[move bad]", room).issue, "invalid_action_option");
-  const signal = '{"owner":"mara","warmth":"warmer"}';
+  const signal = '{"owner":"mara","perspective":"I trust them."}';
   assert.equal(readScenePassage(words + "\n\n[Mara Vale: Yes.]", room, () => "mara").value, null);
   assert.equal(readScenePassage(words + "\n\n[Mara: Yes.]", room, () => undefined).value, null);
   for (const note of [
@@ -1940,7 +1894,7 @@ await runCase("scene-passage/trailer", async () => {
       const saved = episode(cold, "mid-reply");
       for (const who of ["player", "mara"]) assert(saved.view(who).some((l) => l.text === continuation));
       assert.doesNotMatch(JSON.stringify(saved.e.segments), /memories|cooler/);
-      assert.deepEqual(await scores(cold), [0, 0]);
+      assert.equal(viewNow(cold), undefined);
       cold.model.chatComplete = async (messages) => {
         assert(messages.some((m) => m.role === "assistant" && m.content.includes(continuation)));
         assert(!messages.some((m) => m.content.includes(note)));

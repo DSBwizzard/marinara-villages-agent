@@ -19,8 +19,8 @@ import {
   continuityProtectionUnits,
   continuityViews,
   continuityVersionUnit,
-  latestRelationshipScores,
-  latestRomanticInterests,
+  latestPerspectives,
+  isDirectionalPerspective,
   relationshipKey,
 } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
@@ -59,36 +59,33 @@ export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => s
 export function relationshipAttitudes(
   collection: ContinuityCollection,
   actors: Extract<ContinuityHolder, { kind: "actor" }>[],
+  views: ContinuityView[],
+  provenance: Record<string, string[]>,
+  owners = actors,
 ) {
-  const scores = latestRelationshipScores(collection);
-  const interests = latestRomanticInterests(collection);
-  if (!scores.size && !interests.size) return [];
-  return actors
+  const perspectives = latestPerspectives(collection);
+  const eligible = new Set(views.map((v) => v.version.id));
+  const rows = owners
     .filter((owner) => owner.id !== "player")
     .flatMap((owner) =>
       actors.flatMap((subject) => {
         if (owner.id === subject.id) return [];
         const key = relationshipKey(owner, subject);
-        const score = scores.get(key)?.relationshipScore;
-        const romanticInterest = interests.get(key)?.romanticInterest;
-        if (score === undefined && romanticInterest === undefined) return [];
-        return [
-          {
-            for: owner.id,
-            about: subject.id,
-            ...(score !== undefined ? { score } : {}),
-            ...(romanticInterest !== undefined ? { romanticInterest } : {}),
-          },
-        ];
+        const current = perspectives.get(key);
+        if (!current?.text || (current.id && !eligible.has(current.id))) return [];
+        return [{ for: owner.id, about: subject.id, perspective: current.text, owner, version: current.id }];
       }),
     )
-    .sort(
-      (a, b) =>
-        Number(b.about === "player") - Number(a.about === "player") ||
-        Math.max(Math.abs(b.score ?? 0), Math.abs(b.romanticInterest ?? 0) * 5) -
-          Math.max(Math.abs(a.score ?? 0), Math.abs(a.romanticInterest ?? 0) * 5),
-    )
+    .sort((a, b) => Number(b.about === "player") - Number(a.about === "player"))
     .slice(0, 16);
+  return rows.map(({ owner, version, ...row }) => {
+    if (version) {
+      const units = (provenance[continuityHolderKey(owner)] ??= []);
+      const unit = continuityVersionUnit(version);
+      if (!units.includes(unit)) units.push(unit);
+    }
+    return row;
+  });
 }
 
 function targets(views: ContinuityView[]): ContinuityTarget[] {
@@ -462,6 +459,25 @@ export function generationActorViews(
         ),
     );
   }
+  const directions = new Set(collection.versions.filter(isDirectionalPerspective).map((v) => v.rootId));
+  if (directions.size) {
+    const current = new Set([...latestPerspectives(collection).values()].filter((v) => v.text).map((v) => v.id));
+    const key = (v: ContinuityView, id: string) => JSON.stringify([continuityHolderKey(v.holder), id]);
+    const superseded = new Set(
+      views
+        .filter(
+          (v) =>
+            directions.has(v.id) &&
+            v.owner &&
+            continuityHolderKey(v.owner) === continuityHolderKey(v.holder) &&
+            !current.has(v.version.id),
+        )
+        .map((v) => key(v, v.id)),
+    );
+    views = views.filter(
+      (v) => !superseded.has(key(v, v.id)) && !(v.version.parentId && superseded.has(key(v, v.version.parentId))),
+    );
+  }
   return npcs ? eligibleActorRecall(views, npcs, collection) : views;
 }
 
@@ -686,6 +702,16 @@ export function selectActorContinuity(
     required.push(...group.filter((view) => !required.includes(view)));
   }
   for (const row of surplus) take(row);
+  // A resident planning alone needs recent interpretations even when their
+  // subjects are elsewhere. Use the existing optional budget after fair turns.
+  if (holders.length === 1 && initiativeHolders.length && request.includeExtraInitiative !== false) {
+    const personal = all
+      .filter((r) => r.current && !r.version.closed && r.owner?.id === holders[0].id && continuityGuidesHolder(r))
+      .sort((a, b) => b.version.createdRevision - a.version.createdRevision);
+    for (const kind of ["desire", "perspective", "motivation"]) {
+      for (const row of personal.filter((r) => r.version.class === kind).slice(0, 3)) take(row);
+    }
+  }
   for (const holder of request.includeExtraInitiative === false ? initiativeHolders : []) {
     const desire = all.find(
       (row) =>

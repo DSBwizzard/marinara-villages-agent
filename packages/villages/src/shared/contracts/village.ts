@@ -109,6 +109,7 @@ export type VillagerRefreshPreview = {
   sourceAvailable: boolean;
   changed: boolean;
 };
+export type VillageLife = { mode: "visible" | "return" | "continuous"; requestLimit: number; returnLimit: number };
 export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
 export type VillageNarrativeConsequence = "gentle" | "moderate" | "dramatic";
 
@@ -138,6 +139,8 @@ export type BackgroundWork = {
   savedHistoryDigest?: string;
   supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
+  simulation?: true;
+  canSkip?: true;
   updatedAt?: string;
   failedAt?: string;
   failure?: {
@@ -446,6 +449,8 @@ export type VillageSettings = {
   spriteCardFlipEnabled: boolean;
   spriteVariantsEnabled: boolean;
   backgroundPace: VillageBackgroundPace;
+  villageLife?: VillageLife;
+  lifeRequests?: number;
   narrativeConsequence?: VillageNarrativeConsequence;
   backgroundPaces: readonly VillageBackgroundPace[];
   /** How long the village's own name may be, as the founding wizard asks for it. */

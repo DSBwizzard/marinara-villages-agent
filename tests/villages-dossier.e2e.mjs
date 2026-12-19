@@ -207,19 +207,6 @@ await withBrowser(browser, async () => {
       profiles: ["mara", "eli"].map((characterId) => ({
         characterId,
         name: person(characterId).name,
-        scores:
-          characterId === "mara"
-            ? [
-                {
-                  person: { id: "player", name: "Rowan" },
-                  score: 3,
-                  romanticInterest: 7,
-                  answer: "I enjoy when you visit.",
-                },
-                { person: { id: "eli", name: secondName }, score: -10, romanticInterest: -16 },
-                { person: { id: "mina", name: "Mina" }, score: 0, romanticInterest: 0 },
-              ]
-            : [],
         entries: [
           {
             ...memory(characterId + "-perspective", "player", "Mara has expressed an interest in talking again."),
@@ -1257,74 +1244,13 @@ await withBrowser(browser, async () => {
     await chooseSection("Venues");
     await expect(profile.getByText(/Agenda destination/)).toHaveCount(0);
     await chooseSection("Relationships");
-    await expect(profile.getByText("Often reads at the Mill")).toHaveCount(0);
-    const relationshipCards = profile.locator(".villages-relationship-scores > article");
-    await expect(relationshipCards).toHaveCount(2);
-    await expect(relationshipCards.nth(0).getByText("Rowan", { exact: true })).toHaveCount(0);
-    await expect(relationshipCards.nth(0).getByText("I enjoy when you visit.", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(0).getByText("Warmth — Open", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(0).getByText("Romantic interest — Attracted", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByRole("heading", { name: secondName, exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByRole("heading", { name: "Mina", exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByText(/^Warmth\b/u)).toHaveCount(0);
-    await expect(relationshipCards.nth(1).getByText(/^Romantic interest\b/u)).toHaveCount(0);
-    assert(
-      await relationshipCards
-        .nth(0)
-        .locator(".villages-relationship-meters")
-        .evaluate((node) => {
-          const panel = node.getBoundingClientRect();
-          const [warmthLabel, warmth, romanceLabel, romance] = Array.from(node.children, (child) =>
-            child.getBoundingClientRect(),
-          );
-          return [
-            [warmthLabel, warmth],
-            [romanceLabel, romance],
-          ].every(
-            ([label, meter]) =>
-              panel.left < label.left &&
-              label.right <= meter.left &&
-              meter.right < panel.right &&
-              label.top < meter.bottom &&
-              meter.top < label.bottom,
-          );
-        }),
-      "Both player labels and meters fit side by side in the inset panel",
-    );
-    await expect(profile.getByRole("meter", { name: "Warmth toward you", exact: true })).toHaveAttribute(
-      "aria-valuenow",
-      "3",
-    );
-    await expect(profile.getByRole("meter", { name: "Warmth toward " + secondName, exact: true })).toHaveAttribute(
-      "aria-valuenow",
-      "-10",
-    );
-    const romance = profile.getByRole("meter", { name: "Romantic interest toward you", exact: true });
-    await expect(romance).toHaveAttribute("aria-valuemin", "-20");
-    await expect(romance).toHaveAttribute("aria-valuemax", "20");
-    await expect(romance).toHaveAttribute("aria-valuenow", "7");
-    await expect(romance.locator("[data-fill=full]")).toHaveCount(3);
-    await expect(romance.locator("[data-fill=half]")).toHaveCount(1);
-    const negativeRomance = profile.getByRole("meter", { name: "Romantic interest toward " + secondName, exact: true });
-    await expect(negativeRomance).toHaveAttribute("aria-valuenow", "-16");
-    await expect(negativeRomance).toHaveAttribute("data-negative", "true");
-    await expect(negativeRomance.locator("[data-fill=full]")).toHaveCount(8);
-    const neutralRomance = relationshipCards
-      .nth(1)
-      .getByRole("meter", { name: "Romantic interest toward Mina", exact: true });
-    await expect(neutralRomance).toHaveAttribute("aria-valuetext", "Neutral");
-    await expect(neutralRomance.locator("[data-fill=empty]")).toHaveCount(10);
-    for (const hearts of [romance, negativeRomance, neutralRomance]) await expect(hearts).toHaveText(/^[♥\s]+$/u);
-    assert(
-      await negativeRomance.evaluate(
-        (node) =>
-          node.lastElementChild.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right + 1,
-      ),
-    );
-    await expect(profile.getByText("I enjoy when you visit.", { exact: true })).toBeVisible();
+    await expect(profile.getByRole("meter")).toHaveCount(0);
+    await expect(profile.getByText("Mara has expressed an interest in talking again.", { exact: true })).toBeVisible();
+    await expect(profile.getByText("Mara and Eli are friends", { exact: true })).toBeVisible();
     await profile
-      .locator(".villages-relationship-scores")
-      .screenshot({ path: resolve(output, "relationship-meters-" + width + "-" + height + ".png") });
+      .locator(".villages-relationship-entries")
+      .first()
+      .screenshot({ path: resolve(output, "relationship-history-" + width + "-" + height + ".png") });
     await expect(profile.getByText("PRIVATE MARA STANCE", { exact: true })).toBeVisible();
     await expect(profile.getByText("Starting history returned an invalid connection.", { exact: false })).toBeVisible();
     await profile.getByRole("button", { name: "Retry unfinished work", exact: true }).click();

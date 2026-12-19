@@ -46,6 +46,12 @@ export function decodeVillageClock(raw: unknown): VillageClockRecord | null {
   )
     throw new Error("The saved village clock could not be read. Restore it from a backup.");
   if (
+    (value.simulationAt !== undefined &&
+      (!Number.isSafeInteger(value.simulationAt) ||
+        !lastAdvance ||
+        !value.advanceMs ||
+        Number(value.simulationAt) < 0 ||
+        Number(value.simulationAt) > Date.parse(String(value.trustedAt)))) ||
     !Number.isSafeInteger(value.revision) ||
     Number(value.revision) < 1 ||
     typeof value.trustedAt !== "string" ||
@@ -55,6 +61,7 @@ export function decodeVillageClock(raw: unknown): VillageClockRecord | null {
   return {
     revision: Number(value.revision),
     trustedAt: value.trustedAt,
+    ...(typeof value.simulationAt === "number" ? { simulationAt: value.simulationAt } : {}),
     replayUntilDate: typeof value.replayUntilDate === "string" ? value.replayUntilDate : "",
     ...(value.advanceMs !== undefined ? { advanceMs: Number(value.advanceMs) } : {}),
     ...(lastAdvance ? { lastAdvance: { actionId: lastAdvance.actionId, milliseconds: lastAdvance.milliseconds } } : {}),

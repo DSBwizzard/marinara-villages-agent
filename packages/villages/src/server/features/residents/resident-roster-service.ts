@@ -118,7 +118,6 @@ export function createResidentRoster({
           spriteManager: visitor?.spriteManager ?? spriteManager,
           ...(visitor?.sprite ? { sprite: visitor.sprite } : {}),
           ...(visitor?.signature ? { signature: visitor.signature } : {}),
-          ...(visitor?.relationshipScene ? { relationshipScene: visitor.relationshipScene } : {}),
           identityDescription: visitor?.identityDescription ?? initialIdentityDescription(),
           agendaGeneration: "arrival-" + addedAt,
           cardSnapshot: visitor?.cardSnapshot ?? { ...snapshotFromCard(card!, 1), capturedAt: addedAt },

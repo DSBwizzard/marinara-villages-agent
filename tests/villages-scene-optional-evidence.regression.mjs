@@ -1,5 +1,6 @@
 import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.ts";
@@ -37,7 +38,9 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
     assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
     const world = () => fixtureVillageState(h.records.get("villages-village").data, h.records);
     const before = new Set(world().continuity.versions.map((v) => v.id));
-    const date = askAvailability ? (await api("GET", "/rooms/browser/planning?actorId=mara")).json().today : undefined;
+    const today = askAvailability ? (await api("GET", "/rooms/browser/planning?actorId=mara")).json().today : undefined;
+    const date =
+      askAvailability === "tomorrow" ? new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10) : today;
     let calls = 0,
       prompt = "";
     h.model.chatComplete = async (messages) => {
@@ -83,7 +86,13 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
         submissionId: id,
         expectedSceneRevision: h.scene().sceneRevision,
       });
+    if (askAvailability === "rollover") mock.timers.tick(60_000);
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
+    if (askAvailability === "rollover") {
+      assert.equal(first.statusCode, 409, first.body);
+      assert.equal(calls, 0);
+      return;
+    }
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
     assert.ok(!prompt.includes(secret));
@@ -240,7 +249,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
           ...perspective,
           ...fields,
           text: reported,
-          relationship: { impact: "small-positive" },
+          relationship: true,
           source: [observedKettle],
         }),
       ],
@@ -248,8 +257,8 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         assert.deepEqual(episode.rejectedEffects ?? [], []);
         assert.equal(versions.length, 1);
         const [change] = versions;
-        assert.ok(change.relationshipScore > 0);
-        assert.equal(change.text, "You set the kettle on the bench.");
+        assert.equal(change.relationship, true);
+        assert.equal(change.text, reported);
         const record = continuity.records.find((row) => row.id === change.rootId);
         assert.deepEqual(
           Object.values(record.heads).map((head) => head.holder.id),
@@ -258,7 +267,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
       },
       (prompt) => {
         assert.ok(prompt.includes("You set the kettle on the bench."));
-        assert.ok(!prompt.includes(reported));
+        assert.ok(prompt.includes(reported));
       },
     );
   }
@@ -267,11 +276,11 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
       action,
       spoken,
       ...[["player"], ["mara", "player", "stranger"], ["mara", "mara"]].map((recipients) =>
-        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [observedKettle] }),
+        note({ ...perspective, for: recipients, relationship: true, source: [observedKettle] }),
       ),
-      note({ ...perspective, for: ["mara", "player"], relationship: { impact: "small-positive" }, source: ["self"] }),
-      note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: { impact: "small-positive" } }),
-      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [observedKettle] }),
+      note({ ...perspective, for: ["mara", "player"], relationship: true, source: ["self"] }),
+      note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: true }),
+      note({ ...perspective, current: false, relationship: true, source: [observedKettle] }),
     ],
     ({ versions, episode }) => {
       assert.equal(episode.rejectedEffects.length, 6);
@@ -284,8 +293,8 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
       spoken,
       note({ ...perspective, text: reported, source: ["self"] }),
       note({ ...perspective, text: reported, for: ["mara", "player"] }),
-      note({ ...perspective, text: reported, relationship: { impact: "small-positive" } }),
-      note({ ...perspective, text: reported, relationship: { romance: "grows" } }),
+      note({ ...perspective, text: reported, relationship: true }),
+      note({ ...perspective, text: reported, relationship: { invalid: true } }),
       note({ ...perspective, text: reported, source: [observedKettle, "self"] }),
     ],
     ({ versions, episode, session }) => {
@@ -295,7 +304,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         versions.map((v) => v.text),
         ["The kettle is blue.", "The kettle is blue.", "You set the kettle on the bench."],
       );
-      assert.ok(versions.every((v) => v.relationshipScore === undefined && v.romanticInterest === undefined));
+      assert.ok(versions.every((v) => !v.relationship));
     },
     (prompt) => assert.ok(!prompt.includes(reported)),
   );
@@ -445,8 +454,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
               {
                 owner: variant === "unsupported" ? baker : "mara",
                 about: "leo",
-                warmth: variant === "malformed" ? "huge" : "warmer",
-                romance: "grows",
+                perspective: variant === "malformed" ? null : "I feel at ease with him.",
                 source: [{ segment: 1 }],
               },
             ],
@@ -470,11 +478,10 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       assert.equal((await send()).statusCode, 200);
       assert.equal(calls, 1);
       const state = fixtureVillageState(h.records.get("villages-village").data, h.records);
-      const changed = state.continuity.versions.filter((v) => v.relationshipScore !== undefined);
+      const changed = state.continuity.versions.filter((v) => v.relationship);
       assert.equal(changed.length, variant === "saw" ? 1 : 0, variant);
       if (changed.length) {
-        assert.equal(changed[0].relationshipScore, 3);
-        assert.equal(changed[0].romanticInterest, 1);
+        assert.equal(changed[0].text, "I feel at ease with him.");
         assert.deepEqual(
           changed[0].about.map((a) => a.id),
           ["leo"],
@@ -495,13 +502,8 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     about: ["player"],
     text: "The baker privately decided the player would be a perfect apprentice.",
     source: [observedKettle],
-    relationship: { impact: "small-positive" },
   };
-  for (const extra of [
-    {},
-    { class: "viewpoint", current: false, relationship: { impact: "small-positive", perception: true } },
-    { relationship: { romance: "grows", answer: "I feel respected." } },
-  ])
+  for (const extra of [{}, { class: "viewpoint", current: false }])
     await exchange(
       [action, says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
       ({ episode, continuity, versions }) => {
@@ -509,10 +511,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         assert.equal(versions.length, 1);
         const [memory] = versions;
         assert.equal(memory.text, "You set the kettle on the bench.");
-        assert.equal(memory.relationshipScore, undefined);
-        assert.equal(memory.romanticInterest, undefined);
-        assert.equal(memory.perceptionChanged, undefined);
-        assert.equal(memory.relationshipAnswer, undefined);
+        assert.equal(memory.relationship, undefined);
         assert.deepEqual(episode.continuityVersionIds, [memory.id]);
         const root = continuity.records.find((row) => row.id === memory.rootId);
         assert.deepEqual(
@@ -593,7 +592,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       host.model.chatComplete = async (messages) => {
         calls++;
         const prompt = messages.map((message) => message.content).join("\n");
-        assert.ok(prompt.includes("Relationship score owners in this Scene: Mara [mara]."));
+        assert.ok(prompt.includes("Perspective owners in this Scene: Mara [mara]."));
         assert.ok(prompt.includes("Keep future plans and favors conversational"));
         return { content: scene(invalid), finishReason: "stop" };
       };
@@ -726,100 +725,130 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     {},
     { actorId: "mara", activity: "Drink tea", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  for (const selected of [{ available: true }, { slot: 1 }]) {
-    await exchange(
-      (prompt) => {
-        const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
-        const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
-        assert(share.free.length);
-        return [
-          decision("mara", "agenda", {
-            ...(selected.slot ? selected : { free: true }),
-            line: "The kettle is blue.",
-          }),
-        ];
-      },
-      async ({ versions, episode, session, api, readWorld }) => {
-        const version = versions.find((entry) => entry.agenda?.kind === "told");
-        assert.ok(version);
-        const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
-        assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
-        assert.equal(episode.segments[0].agendaDetail, detail);
-        const agenda = (await api("GET", "/agendas?characterId=mara")).json();
-        const notebook = (await api("GET", "/memories")).json();
-        assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
-        assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
-        const inspected = (await api("GET", "/memories/inspect")).json();
-        assert.ok(inspected.entries.some((entry) => entry.id === version.rootId));
-        const changes = (await api("GET", "/rooms/browser/changes")).json().changes;
-        const notices = changes.find((change) => change.submissionId === "first").notices;
-        assert.deepEqual(
-          notices.map((notice) => notice.text),
-          ["Shared availability"],
-        );
-        const slot = version.agenda.time;
-        if (version.agenda.available) {
-          assert.ok(
-            agenda.disclosures.some(
-              (row) =>
-                row.date === slot.date && row.startMinute === slot.startMinute && row.endMinute === slot.endMinute,
-            ),
-          );
-        } else {
-          const day = agenda.days.find((row) => row.date === slot.date);
-          assert.ok(
-            day?.blocks.some(
-              (block) =>
-                block.source === "told" &&
-                block.activity === version.agenda.activity &&
-                block.startMinute === slot.startMinute &&
-                block.endMinute === slot.endMinute,
-            ),
-          );
-        }
-        assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
-        if (selected.slot) {
-          const correction = "I meant a different afternoon.";
-          const page = await api("GET", "/repair/records?topic=memories");
-          assert.equal(page.statusCode, 200, page.body);
-          const record = page.json().records.find((r) => r.id.includes(version.rootId));
-          assert(record, "Repair exposes the selected existing record");
-          const review = await api("POST", "/repair/review", {
-            recordId: record.id,
-            action: "correct",
-            operationId: "calendar-correction",
-            values: { text: correction },
-            knowers: ["player"],
-            expectedRecord: record.token,
-          });
-          assert.equal(review.statusCode, 200, review.body);
-          const corrected = await api("POST", "/repair/apply", { id: review.json().id, token: review.json().token });
-          assert.equal(corrected.statusCode, 200, corrected.body);
-          assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-18T12:00:00Z") });
+  try {
+    for (const selected of [{ available: true }, { slot: 1 }]) {
+      await exchange(
+        (prompt) => {
+          const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
+          const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+          assert(share.free.length);
+          return [
+            decision("mara", "agenda", {
+              ...(selected.slot ? selected : { free: true }),
+              line: "The kettle is blue.",
+            }),
+          ];
+        },
+        async ({ versions, episode, session, api, readWorld }) => {
+          const version = versions.find((entry) => entry.agenda?.kind === "told");
+          assert.ok(version);
+          const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
+          assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
+          assert.equal(episode.segments[0].agendaDetail, detail);
+          const agenda = (await api("GET", "/agendas?characterId=mara")).json();
           const notebook = (await api("GET", "/memories")).json();
           assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
-          assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
-          const revised = (await api("GET", "/agendas?characterId=mara")).json();
-          assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
-          const world = readWorld();
-          const recalled = actorEpisodeView(
-            episode,
-            world.continuity,
-            continuityActor(world, "player"),
-            world.episodes,
+          assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+          const inspected = (await api("GET", "/memories/inspect")).json();
+          assert.ok(inspected.entries.some((entry) => entry.id === version.rootId));
+          const changes = (await api("GET", "/rooms/browser/changes")).json().changes;
+          const notices = changes.find((change) => change.submissionId === "first").notices;
+          assert.deepEqual(
+            notices.map((notice) => notice.text),
+            [selected.slot ? "Shared schedule" : "Shared availability"],
           );
-          const speech = recalled.segments
-            .filter((segment) => segment.channel === "words")
-            .map((segment) => segment.text);
-          assert.ok(speech.includes("The kettle is blue."));
-        }
-      },
-      (prompt) => {
-        assert(!prompt.includes('"privateContinuity"'));
-      },
-      {},
-      undefined,
-      true,
-    );
+          const slot = version.agenda.time;
+          if (version.agenda.available) {
+            assert.ok(
+              agenda.disclosures.some(
+                (row) =>
+                  row.date === slot.date && row.startMinute === slot.startMinute && row.endMinute === slot.endMinute,
+              ),
+            );
+          } else {
+            const day = agenda.days.find((row) => row.date === slot.date);
+            assert.ok(
+              day?.blocks.some(
+                (block) =>
+                  block.source === "told" &&
+                  block.activity === version.agenda.activity &&
+                  block.startMinute === slot.startMinute &&
+                  block.endMinute === slot.endMinute,
+              ),
+            );
+          }
+          assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
+          if (selected.slot) {
+            const correction = "I meant a different afternoon.";
+            const page = await api("GET", "/repair/records?topic=memories");
+            assert.equal(page.statusCode, 200, page.body);
+            const record = page.json().records.find((r) => r.id.includes(version.rootId));
+            assert(record, "Repair exposes the selected existing record");
+            const review = await api("POST", "/repair/review", {
+              recordId: record.id,
+              action: "correct",
+              operationId: "calendar-correction",
+              values: { text: correction },
+              knowers: ["player"],
+              expectedRecord: record.token,
+            });
+            assert.equal(review.statusCode, 200, review.body);
+            const corrected = await api("POST", "/repair/apply", { id: review.json().id, token: review.json().token });
+            assert.equal(corrected.statusCode, 200, corrected.body);
+            assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+            const notebook = (await api("GET", "/memories")).json();
+            assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
+            assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
+            const revised = (await api("GET", "/agendas?characterId=mara")).json();
+            assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
+            const world = readWorld();
+            const recalled = actorEpisodeView(
+              episode,
+              world.continuity,
+              continuityActor(world, "player"),
+              world.episodes,
+            );
+            const speech = recalled.segments
+              .filter((segment) => segment.channel === "words")
+              .map((segment) => segment.text);
+            assert.ok(speech.includes("The kettle is blue."));
+          }
+        },
+        (prompt) => {
+          assert(!prompt.includes('"privateContinuity"'));
+        },
+        {},
+        undefined,
+        true,
+      );
+    }
+    mock.timers.setTime(new Date("2026-12-18T23:59:38Z").getTime());
+    for (const when of ["today", "tomorrow", "rollover"]) {
+      await exchange(
+        (prompt) => {
+          const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
+          const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+          if (when === "today") {
+            assert.deepEqual(share.free, []);
+            return [says("mara", "It's too late today.")];
+          }
+          assert(share.free.length);
+          return [decision("mara", "agenda", { free: true, line: "Tomorrow works." })];
+        },
+        ({ versions }) => {
+          assert.equal(
+            versions.some((v) => v.agenda?.available),
+            when === "tomorrow",
+          );
+        },
+        undefined,
+        {},
+        undefined,
+        when,
+      );
+    }
+  } finally {
+    mock.timers.reset();
   }
 });

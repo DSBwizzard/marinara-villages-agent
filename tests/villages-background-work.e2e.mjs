@@ -206,6 +206,7 @@ await withBrowser(browser, async () => {
   await expect(page.getByRole("button", { name: /^Lorebooks/ })).toBeVisible();
   await expect(page.getByText("Background work", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Debug", exact: true }).click();
+  await page.getByRole("button", { name: "Back to Settings" }).click();
   await expect(page.getByRole("button", { name: "Retry unfinished work" })).toHaveCount(0);
   await page.getByRole("button", { name: "REPAIR", exact: true }).click();
   await expect(page.getByRole("button", { name: "Repair Mara", exact: true })).toBeVisible();

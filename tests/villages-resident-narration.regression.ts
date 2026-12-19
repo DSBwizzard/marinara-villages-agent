@@ -1279,14 +1279,14 @@ await runCase("resident-narration/observed-performer", () => {
         about: ["leo"],
         text: "I was touched by his care.",
         source: [{ segment: "gesture", perceive: { kind: "seen", by: ["mara"] } }],
-        relationship: { romance: "grows" },
+        relationship: true,
       },
     ],
     requires: ["rapport"],
   };
   const result = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
   assert(!result.held && result.episode, JSON.stringify(result.rejected));
-  assert(f.views("mara").some((row) => row.version.romanticInterest === 1));
+  assert(f.views("mara").some((row) => row.version.relationship && row.version.text === "I was touched by his care."));
   const evidence = result.episode.grounding.find((s) => s.kind === "observation" && s.actorId === "leo")!;
   assert(evidence);
   assert.equal(perceivedContinuitySource(evidence, "leo"), false);
@@ -1381,7 +1381,7 @@ await runCase("resident-narration/catchup-dialogue-perspectives", () => {
   const annotated = {
     ...reply,
     keep: [
-      { ...reply.keep[0], about: ["leo"], relationship: { warmth: "grows" } },
+      { ...reply.keep[0], about: ["leo"], relationship: true, source: ["unheard"], independent: true },
       { ...reply.keep[1], source: ["unheard"] },
     ],
   };
@@ -1395,30 +1395,23 @@ await runCase("resident-narration/catchup-dialogue-perspectives", () => {
     const f = fixture();
     const withScore = {
       ...reply,
-      keep: [{ ...reply.keep[0], about: ["leo"], current, relationship: { romance: "grows" } }],
+      keep: [{ ...reply.keep[0], about: ["leo"], current, relationship: true }],
     };
     const applied = acceptResidentNarration(f.state, capture, withScore, memoryHash(withScore), later);
     assert(!applied.held && applied.episode);
-    assert.equal(applied.episode.continuityVersionIds.length, 1);
+    assert.equal(applied.episode.continuityVersionIds.length, Number(current));
     assert.equal(applied.rejected.length, current ? 0 : 1);
     f.cold();
     const stored = f.views("mara").find(({ version }) => version.id === applied.episode!.continuityVersionIds[0]);
-    assert(stored);
-    assert.equal(stored.version.romanticInterest, current ? 1 : undefined);
+    assert.equal(!!stored?.version.relationship, current);
   }
   const witness = fixture();
   const settled = acceptResidentNarration(witness.state, capture, annotated, memoryHash(annotated), later);
   assert(!settled.held && settled.episode, JSON.stringify(settled.rejected));
   assert.equal(settled.episode.segments.length, 2);
-  assert.equal(settled.episode.continuityVersionIds.length, 1);
+  assert.equal(settled.episode.continuityVersionIds.length, 0);
   assert.equal(settled.rejected.length, 2);
   witness.cold();
-  const memory = witness.views("mara").find(({ version }) => version.id === settled.episode!.continuityVersionIds[0]);
-  assert(memory);
-  assert.equal(memory.version.text, reply.encounter.lines[1].text);
-  assert.equal(memory.version.romanticInterest, undefined);
-  for (const other of ["leo", "player"])
-    assert(!witness.views(other).some(({ version }) => version.id === memory.version.id));
   assert(acceptResidentNarration(witness.state, capture, annotated, memoryHash(annotated), later).replayed);
   for (const fields of [{ for: ["player"] }, { for: ["mara", "leo"] }, { source: ["older-episode"] }]) {
     const invalid = { ...reply, keep: [{ ...reply.keep[0], ...fields }, reply.keep[1]] };

@@ -23,6 +23,7 @@ import {
   starterAgendaBase,
   type CompactFoundingResult,
 } from "../../domain/rules/compact-founding-rules.js";
+import { emptyEventAttempts } from "../../domain/rules/event-attempts.js";
 import { conflict } from "../../domain/rules/errors.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { generatedIdentityDescription } from "../../domain/rules/resident-description.js";
@@ -252,7 +253,8 @@ function dailyActivity(row: unknown, places: Input["residents"][number]["places"
   }
   const fields = asRecord(row);
   if (Object.keys(fields).some((key) => !["kind", "label", "place", "minutes"].includes(key))) return null;
-  const { kind, label, place: rawPlace = 0, minutes } = fields;
+  const { kind, label: rawLabel, place: rawPlace = 0, minutes } = fields;
+  const label = Array.isArray(rawLabel) && rawLabel.length === 1 ? rawLabel[0] : rawLabel;
   const place = typeof rawPlace === "string" && /^(0|[1-9]\d*)$/u.test(rawPlace) ? Number(rawPlace) : rawPlace;
   const choice = locatedActivity(label, place, places);
   if (!choice) return null;
@@ -303,6 +305,23 @@ function agendaChoice(
   return choice ? { ...choice, nap: false } : null;
 }
 
+// A completed answer with unusable day lists is distinct from an uncertain request.
+class UnusableWeek extends WorkFailureError {}
+function fallbackWeek(input: Input, error: unknown): "basic" {
+  if (
+    input.coverage &&
+    input.dailyPlan &&
+    !input.atFounding &&
+    !input.bootstrap &&
+    !input.weekActionId &&
+    input.residents.length === 1 &&
+    !input.residents[0]!.setup &&
+    error instanceof UnusableWeek
+  )
+    return "basic";
+  throw error;
+}
+
 function parseWeek(
   reply: unknown,
   input: Input,
@@ -314,7 +333,7 @@ function parseWeek(
       ? "Not enough variety. A day repeated too many activities or the whole week repeated the same day."
       : "Not enough variety. Too many activities repeat recent plans or other suggestions in the reply.";
   function invalid(message = "The model returned too few usable activities for the week."): never {
-    throw new WorkFailureError({
+    throw new UnusableWeek({
       cause: "missing_result",
       stage: KIND,
       message,
@@ -334,8 +353,20 @@ function parseWeek(
     const previous = new Set(resident.recent.map(clean));
     if (step !== SLOT_STEP) {
       const days = agendaDays(resident.slots);
+      // Only the seven positional lists requested for Founding have dates. Never move
+      // a labelled day, or use an extra suggestion to fill a missing or invalid day.
+      const extraDay =
+        individual &&
+        input.atFounding &&
+        input.bootstrap &&
+        days.length === 7 &&
+        ordered &&
+        reply.length === days.length + 1 &&
+        reply.every(Array.isArray);
       const residentDays = ordered
-        ? reply
+        ? extraDay
+          ? reply.slice(0, days.length)
+          : reply
         : daysById
           ? days.map(
               ([date], day) =>
@@ -955,17 +986,28 @@ export function createWeeklyAgenda(ports: {
     ...guards,
     async generate(input: Input) {
       if (input.coverage && input.residents.every(({ slots }) => !slots.length)) return input.residents.map(() => []);
-      return (await planner.generate(input, undefined, input.coverage ? input.residents[0]!.incarnation : SUBJECT))
-        .choices;
+      try {
+        return (await planner.generate(input, undefined, input.coverage ? input.residents[0]!.incarnation : SUBJECT))
+          .choices;
+      } catch (error) {
+        // Preserve dated commitments and ordinary routines if optional weekly personalization is too large.
+        if (input.coverage && error instanceof WorkFailureError && error.failure.stage === "automatic-input")
+          return "basic";
+        return fallbackWeek(input, error);
+      }
     },
     recoverSavedResult(input: Input, steps) {
-      return planner.recoverSavedResult(input, steps)?.choices;
+      try {
+        return planner.recoverSavedResult(input, steps)?.choices;
+      } catch (error) {
+        return fallbackWeek(input, error);
+      }
     },
     async afterApply(input: Input) {
       if (input.residents && !input.coverage && !input.weekActionId)
         await reconcile(await ports.readVillageState(), ports.now());
     },
-    apply(state, input: Input, result: (WeeklyAgendaChoice | null)[][]) {
+    apply(state, input: Input, result: (WeeklyAgendaChoice | null)[][] | "basic", job) {
       const now = agendaCalendar(state, ports.now());
       refreshWorkReservations(state, now);
       for (const [index, plan] of input.residents.entries()) {
@@ -975,6 +1017,7 @@ export function createWeeklyAgenda(ports: {
             : sameResident(row, plan),
         );
         if (resident?.agenda) {
+          if (result === "basic" && !input.coverage) throw new Error("Basic coverage requires a scheduled week.");
           if (input.coverage || (input.weekActionId === undefined && resident.agenda.calendarVersion === 1)) {
             const today = agendaDateKey(now);
             const todayAfter = now.getHours() * 60 + now.getMinutes();
@@ -982,12 +1025,16 @@ export function createWeeklyAgenda(ports: {
             const preserveDate = (date: string) => agendaReadyOn(existing, date);
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
-            applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
-              preserveDate,
-              todayAfter,
-              onPlaced: (date) => placed.add(date),
-            });
-            if (hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate))
+            if (result !== "basic")
+              applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
+                preserveDate,
+                todayAfter,
+                onPlaced: (date) => placed.add(date),
+              });
+            if (
+              result !== "basic" &&
+              hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate)
+            )
               return {
                 cause: "missing_result",
                 stage: KIND,
@@ -1006,8 +1053,30 @@ export function createWeeklyAgenda(ports: {
                   : first,
               weeklyThrough: (existing.weeklyThrough ?? "") > input.end ? existing.weeklyThrough : input.end,
             };
+            if (result === "basic") {
+              const ledger = (state.eventAttempts ??= emptyEventAttempts());
+              ledger.decisions = [
+                ...(ledger.decisions ?? []),
+                {
+                  at: now.toISOString(),
+                  kind: "Agenda",
+                  result: "Used basic Agenda",
+                  people: [resident.characterId],
+                  historical: false,
+                  updates: 0,
+                  ...(job?.simulationId ? { simulationId: job.simulationId } : {}),
+                  source: {
+                    opportunityId: "agenda-" + resident.incarnation + "-" + input.start,
+                    incarnations: { [resident.characterId]: resident.incarnation },
+                    versions: [],
+                    changes: [],
+                  },
+                },
+              ].slice(-256);
+            }
             continue;
           }
+          if (result === "basic") continue;
           if (input.weekActionId === undefined) {
             applyWeeklyAgenda(state, resident, now, plan.slots, result[index]!, {
               preserveThrough: preparedAgendaThrough(resident.agenda),

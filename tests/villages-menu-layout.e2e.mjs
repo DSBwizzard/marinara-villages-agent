@@ -273,13 +273,35 @@ await withBrowser(browser, async () => {
     }
     for (const [name, key] of pages) {
       await selectSection(key);
-      await expect(root).toHaveAttribute("data-page", key);
-      await expect(main).toBeVisible();
+      if (key === "progress") {
+        await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
+      } else {
+        await expect(root).toHaveAttribute("data-page", key);
+        await expect(main).toBeVisible();
+      }
       if (key === "general") {
         const pace = main.getByRole("combobox", { name: "Pace", exact: true });
         await expect(pace).toBeVisible();
         assert.deepEqual(await pace.locator("option").allTextContents(), ["Off", "Quiet", "Average", "Busy"]);
         await expect(pace).toHaveValue("balanced");
+        const life = main.getByRole("combobox", { name: "Village Life", exact: true });
+        const saves = [];
+        const track = (request) => {
+          if (new URL(request.url()).pathname.endsWith("/settings") && request.method() === "PATCH")
+            saves.push(request.postDataJSON());
+        };
+        page.on("request", track);
+        await life.selectOption("continuous");
+        await main.getByRole("spinbutton", { name: "Requests per 24 real hours" }).fill("3");
+        await pace.selectOption("lively");
+        assert.deepEqual(saves, []);
+        await main.getByRole("button", { name: "Apply Village Life" }).click();
+        await expect.poll(() => saves.length).toBe(1);
+        assert.deepEqual(saves[0], {
+          backgroundPace: "lively",
+          villageLife: { mode: "continuous", requestLimit: 3, returnLimit: 8 },
+        });
+        page.off("request", track);
         const consequenceControl = main.getByRole("combobox", { name: "Consequence", exact: true });
         assert.deepEqual(await consequenceControl.locator("option").allTextContents(), [
           "Gentle",
@@ -353,6 +375,7 @@ await withBrowser(browser, async () => {
         await expect(mapName).toHaveCount(0);
       }
       if (key === "progress") {
+        const main = page.getByRole("region", { name: "Development time" });
         await expect(main.getByText(/scene\/synthetic-1/)).toBeVisible();
         assert.equal(progressReads, 1, "opening diagnostics starts one read");
         await main.getByRole("button", { name: "Refresh diagnostics", exact: true }).click();
@@ -369,6 +392,7 @@ await withBrowser(browser, async () => {
         assert.equal(progressReads, 4, "explicit refresh recovers with one read");
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
         progressFails = true;
+        await page.getByRole("button", { name: "Back to Settings" }).click();
         await page
           .getByRole("navigation", { name: "Village navigation" })
           .getByRole("button", { name: "People" })
@@ -378,9 +402,12 @@ await withBrowser(browser, async () => {
           .getByRole("button", { name: mobile ? "More" : "Settings", exact: true })
           .click();
         await selectSection("progress");
+        await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
         await expect(main.getByRole("heading", { name: "Unprocessed saved turns" })).toHaveCount(0);
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
         assert.equal(progressReads, 5, "navigation retains its single-read error policy");
+        await page.getByRole("button", { name: "Back to Settings" }).click();
+        continue;
       }
       if (process.env.VILLAGES_MENU_SCREENSHOTS && ["villagers", "projects", "village", "memories"].includes(key)) {
         await page.screenshot({

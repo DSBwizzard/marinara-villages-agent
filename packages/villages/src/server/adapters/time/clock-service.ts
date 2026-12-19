@@ -35,7 +35,8 @@ export function createVillageClock(
     return {
       revision: cached?.revision ?? 1,
       timeZone: zone,
-      instant: new Date(sources.wall() + (cached?.advanceMs ?? 0)).toISOString(),
+      instant: new Date(cached?.simulationAt ?? sources.wall() + (cached?.advanceMs ?? 0)).toISOString(),
+      ...(cached?.simulationAt !== undefined ? { simulationHeld: true } : {}),
       advanceMs: cached?.advanceMs ?? 0,
       worldId: cachedWorld,
       lastAdvanceActionId: cached?.lastAdvance?.actionId,
@@ -44,7 +45,7 @@ export function createVillageClock(
   async function observeUnlocked(): Promise<VillageClockView> {
     const state = await repository.readAuthority();
     const stored = state.clock;
-    const wall = sources.wall() + (stored?.advanceMs ?? 0);
+    const wall = stored?.simulationAt ?? sources.wall() + (stored?.advanceMs ?? 0);
     const world = JSON.stringify([state.seed, state.setupAt]);
     if (cachedWorld !== world) cached = stored;
     cachedWorld = world;
@@ -64,6 +65,7 @@ export function createVillageClock(
       revision: stored?.revision ?? 1,
       trustedAt: new Date(Math.max(wall, previous)).toISOString(),
       replayUntilDate,
+      ...(stored?.simulationAt !== undefined ? { simulationAt: stored.simulationAt } : {}),
       ...(stored?.advanceMs !== undefined ? { advanceMs: stored.advanceMs } : {}),
       ...(stored?.lastAdvance ? { lastAdvance: stored.lastAdvance } : {}),
       ...(stored?.advanceReceipts ? { advanceReceipts: stored.advanceReceipts } : {}),
@@ -101,7 +103,13 @@ export function createVillageClock(
   }
   return {
     observe: () => serial(observeUnlocked),
-    now: (advanceMs = cached?.advanceMs ?? 0) => new ZonedDate(sources.wall() + advanceMs, zone),
+    now: (advanceMs = cached?.advanceMs ?? 0) =>
+      new ZonedDate(
+        cached?.simulationAt !== undefined && cached.advanceMs === advanceMs
+          ? cached.simulationAt
+          : sources.wall() + advanceMs,
+        zone,
+      ),
     onAdvance(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -127,7 +135,7 @@ export function createVillageClock(
           if (status && status !== "completed" && status !== "cancelled")
             throw conflict("Finish Village catch-up before returning to real time.");
           const wall = sources.wall();
-          const trusted = Math.max(wall + clock.advanceMs, Date.parse(clock.trustedAt));
+          const trusted = Math.max(clock.simulationAt ?? wall + clock.advanceMs, Date.parse(clock.trustedAt));
           const lastDay = villageDateKey(new ZonedDate(trusted, zone));
           const replayUntilDate =
             villageDateKey(new ZonedDate(wall, zone)) < lastDay && clock.replayUntilDate < lastDay
@@ -140,6 +148,7 @@ export function createVillageClock(
             trustedAt: new Date(trusted).toISOString(),
             replayUntilDate,
           };
+          delete state.clock.simulationAt;
           committed = state.clock;
         });
         if (committed) cached = committed;
@@ -180,9 +189,19 @@ export function createVillageClock(
             }
             if (clock.revision !== request.revision)
               throw conflict("Time already changed. Refresh the clock before advancing again.", "CLOCK_CHANGED");
+            if (
+              request.simulation &&
+              request.simulation.step > 1 &&
+              (!clock.advanceMs ||
+                !clock.lastAdvance ||
+                clock.lastAdvance.actionId !== state.eventAttempts?.simulation?.actionId)
+            )
+              throw conflict("Time changed after this simulation. Start a new run.", "CLOCK_CHANGED");
             const wall = sources.wall();
-            const offset = (clock.advanceMs ?? 0) + request.milliseconds;
-            const target = wall + offset;
+            const from = clock.simulationAt ?? wall + (clock.advanceMs ?? 0);
+            const stepped = !!request.simulation && request.simulation.steps !== 1;
+            const target = from + request.milliseconds;
+            const offset = stepped ? (clock.advanceMs ?? 0) + request.milliseconds : Math.max(0, target - wall);
             if (
               !Number.isSafeInteger(offset) ||
               target > MAX_VILLAGE_INSTANT ||
@@ -205,7 +224,9 @@ export function createVillageClock(
                 { actionId: request.actionId, milliseconds: request.milliseconds },
               ],
             };
-            effect?.(state, new Date(wall + (clock.advanceMs ?? 0)), new Date(target));
+            if (stepped) state.clock.simulationAt = target;
+            else delete state.clock.simulationAt;
+            effect?.(state, new Date(from), new Date(target));
             committed = state.clock;
             advanced = true;
           },

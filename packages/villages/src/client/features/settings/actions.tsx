@@ -193,6 +193,7 @@ export function useSaveBackgroundPace(ports: {
     async (
       backgroundPace: VillageBackgroundPace,
       narrativeConsequence?: import("../../../shared/contracts/village.js").VillageNarrativeConsequence,
+      villageLife?: import("../../../shared/contracts/village.js").VillageLife,
     ) => {
       const claim = lifetime.begin();
       if (!claim) return;
@@ -201,7 +202,9 @@ export function useSaveBackgroundPace(ports: {
       try {
         const saved = await request<VillageSnapshot>("/settings", {
           method: "PATCH",
-          body: JSON.stringify(narrativeConsequence === undefined ? { backgroundPace } : { narrativeConsequence }),
+          body: JSON.stringify(
+            narrativeConsequence === undefined ? { backgroundPace, villageLife } : { narrativeConsequence },
+          ),
         });
         if (lifetime.owns(claim)) setSnapshot(saved);
       } catch (cause) {

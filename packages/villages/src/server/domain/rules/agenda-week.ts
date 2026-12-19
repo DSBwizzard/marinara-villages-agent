@@ -257,11 +257,58 @@ export function agendaBlocksFor(
   at: Date,
   capturedShape?: CapturedAgendaShape,
 ): VillageAgendaBlock[] {
+  const ordinary = ordinaryAgendaBlocksFor(agenda, at);
+  const key = agendaDateKey(at);
+  const empty =
+    ordinary.length === 1 &&
+    ordinary[0]!.startMinute === 0 &&
+    ordinary[0]!.endMinute === 1440 &&
+    !scheduledAgendaActivity(ordinary[0]!) &&
+    flexibleAgendaBlock(ordinary[0]!);
+  // A failed starter routine can be an all-day placeholder. Preserve authored nights,
+  // work and prior reservations, even if they cross our default rest window.
+  const basic =
+    !capturedShape &&
+    empty &&
+    !!agenda.personalizationFailure &&
+    !agenda.generatedAt &&
+    !agenda.repairedDays?.includes(key);
+  const fallback = (startMinute: number, endMinute: number, activity: string): VillageAgendaBlock => ({
+    startMinute,
+    endMinute,
+    venueId: "",
+    activity,
+    flexible: true,
+    purpose: "ordinary",
+  });
   const blocks = composeAgenda(
-    ordinaryAgendaBlocksFor(agenda, at),
+    basic
+      ? [
+          fallback(0, 420, "Quiet time"),
+          fallback(420, 600, "Starting the day"),
+          fallback(600, 930, "Personal time"),
+          fallback(930, 1200, "Free time"),
+          fallback(1200, 1380, "Winding down"),
+          fallback(1380, 1440, "Quiet time"),
+        ]
+      : ordinary,
     (agenda.reservations ?? []).filter((reservation) => reservation.dateKey === agendaDateKey(at)),
     capturedShape,
   );
+  // Overlay prior commitments first. Only unreserved night fragments become sleep.
+  if (basic)
+    return blocks.map((block) =>
+      block.flexible && (block.endMinute <= 420 || block.startMinute >= 1380)
+        ? {
+            startMinute: block.startMinute,
+            endMinute: block.endMinute,
+            venueId: "",
+            activity: "Sleeping",
+            purpose: "rest",
+            restKind: "sleep",
+          }
+        : block,
+    );
   if (capturedShape !== "untyped-joined") return blocks;
   return blocks.map(({ purpose, ...row }) =>
     purpose === "unplanned" && row.activity === "Taking care of their own affairs" ? row : { ...row, purpose },

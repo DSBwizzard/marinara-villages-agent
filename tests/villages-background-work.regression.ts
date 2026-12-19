@@ -43,7 +43,7 @@ import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { villagesLanguageModels } from "../packages/villages/src/server/adapters/models/language-models.js";
-import { readUsageLedger } from "../packages/villages/src/server/adapters/models/usage-ledger.js";
+import { readAutomaticReport, readUsageLedger } from "../packages/villages/src/server/adapters/models/usage-ledger.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { completionFailure, WorkFailureError } from "../packages/villages/src/server/domain/rules/work-failure.js";
 
@@ -272,7 +272,7 @@ async function queueCatchupWork(subjectId: string) {
     }),
   });
 }
-async function queueWorldWork(subjectId: string, catchup = false) {
+async function queueWorldWork(subjectId: string, catchup = false, simulationStep?: string) {
   const state = await readVillageState({ memories: true });
   const at = villageNow().toISOString(),
     dateKey = localDateKey(villageNow());
@@ -289,6 +289,7 @@ async function queueWorldWork(subjectId: string, catchup = false) {
     finite: false,
     label: "World activity",
     automaticDate: dateKey,
+    ...(simulationStep ? { simulationStep } : {}),
     input: {
       version: 2,
       grant,
@@ -1169,9 +1170,13 @@ async function main() {
     assert.equal(calls.includes("ordinary-during-return"), false, "The active return holds unrelated recurring work.");
     registerBackgroundHandler("resident-planning", {
       async generate(input) {
-        await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
+        const reply = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
+        if (planningStep(input).startsWith("simulation-")) {
+          const failure = completionFailure(reply, "resident-planning", 100);
+          if (failure) throw new WorkFailureError(failure);
+        }
         return {};
       },
       valid: () => true,
@@ -1278,11 +1283,141 @@ async function main() {
       state.backgroundPace = "balanced";
     });
     await villageBackgroundPresence("one-principal-request", true);
+    // The principal cap also applies outside a simulation.
     await queueWorldWork("principal-cap");
     await settleBackgroundWork();
     assert.equal((await summary("principal-cap")).status, "failed");
     assert.equal((await summary("principal-cap")).requests, 1);
     assert.deepEqual(calls, ["world-gm"], "A second principal request cannot be purchased");
+
+    for (const retry of [false, true]) {
+      await reset();
+      await mutateVillageState((state) => {
+        state.backgroundPace = "off";
+        state.eventAttempts = {
+          highWaterDate: "",
+          lastAttemptAt: "",
+          attempts: [],
+          simulation: {
+            pace: "balanced",
+            id: "sim",
+            actionId: "sim",
+            steps: 336,
+            step: 1,
+            limit: 4,
+            used: 0,
+            advancedAt: Date.now(),
+          },
+        };
+      });
+      await villageBackgroundPresence("debug-oversize", true);
+      const fit = model.fitContext;
+      model.fitContext = (messages: any[], options: any) => ({
+        ...fit(messages, options),
+        estimatedTokensBefore: retry && !calls.length ? 500 : 16001,
+      });
+      try {
+        if (retry) responsePlans.set("world-gm", [{ content: "", finishReason: "stop" }]);
+        await queueWorldWork("too-large", false, "sim");
+        await settleBackgroundWork();
+        const saved = await readVillageState();
+        assert.equal(calls.length, Number(retry), "No paid attempt for an oversized prompt");
+        assert.equal(saved.eventAttempts?.simulation?.used, Number(retry));
+        assert.equal(saved.eventAttempts?.attempts.length, 1, "A skipped prompt still advances review cadence");
+        assert.equal((await summary("too-large")).status, "obsolete");
+        assert.equal((await readAutomaticReport(saved)).simulation.totals.blocked, 1);
+      } finally {
+        model.fitContext = fit;
+      }
+    }
+    for (const kind of ["world-development", "resident-planning"] as const) {
+      for (const limit of [1, 2, 3]) {
+        await reset();
+        await mutateVillageState((state) => {
+          state.backgroundPace = "off";
+          delete state.villageLife;
+          state.eventAttempts = {
+            highWaterDate: "",
+            lastAttemptAt: "",
+            attempts: [],
+            requests: [{ id: "live", wallTime: Date.now() }],
+            simulation: {
+              pace: "balanced",
+              id: "sim",
+              actionId: "sim",
+              steps: 336,
+              step: 1,
+              limit,
+              used: 0,
+              advancedAt: Date.now(),
+            },
+          };
+        });
+        await villageBackgroundPresence("debug-only", true);
+        const subject = "simulation-" + kind;
+        responsePlans.set(kind === "world-development" ? "world-gm" : subject, [
+          { content: "", finishReason: limit === 3 ? "length" : "stop" },
+          { content: "ready", finishReason: "stop" },
+        ]);
+        if (kind === "world-development") await queueWorldWork(subject, false, "sim");
+        else {
+          const state = await readVillageState({ memories: true });
+          await queueBackgroundJob({
+            kind,
+            subjectId: subject,
+            seed: state.seed,
+            revision: subject,
+            finite: false,
+            label: "Residents",
+            automaticDate: localDateKey(villageNow()),
+            simulationStep: "sim",
+            input: residentPlanningInput(state, "a", villageNow().toISOString(), subject),
+          });
+        }
+        await settleBackgroundWork();
+        if (limit === 3) {
+          const held = await summary(subject);
+          assert.equal(held.status, "failed");
+          assert.equal(held.savedWork, undefined);
+          assert(held.simulation && held.canSkip);
+          const run = (action: "skip" | "recover") =>
+            retryBackgroundJob(
+              held.id,
+              held.attempt,
+              "explicit-" + action,
+              held.instanceId,
+              undefined,
+              undefined,
+              action,
+            );
+          await assert.rejects(run("recover"), /usable saved reply/);
+          conflictingWrites = 100;
+          await assert.rejects(run("skip"));
+          conflictingWrites = 0;
+          await assert.rejects(run("recover"), /skipping/);
+          await run("skip");
+          await run("skip");
+          const after = await readVillageState();
+          assert.equal(after.eventAttempts?.simulation?.used, 1);
+          assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "Skipped decision").length, 1);
+          assert.equal((await summary(subject)).status, "obsolete");
+          assert.equal(calls.length, 1);
+          continue;
+        }
+        const saved = await readVillageState();
+        assert.equal(calls.length, limit, kind);
+        assert.equal(saved.eventAttempts?.simulation?.used, limit, kind);
+        assert.equal(saved.backgroundPace, "off");
+        assert.equal(saved.villageLife, undefined);
+        assert.equal(saved.eventAttempts?.requests?.length, 1);
+        assert.equal(saved.eventAttempts?.attempts.length, 1);
+        assert.equal((await summary(subject)).status, limit === 1 ? "obsolete" : "completed", kind);
+      }
+    }
+    await mutateVillageState((state) => {
+      delete state.villageLife;
+      delete state.eventAttempts;
+    });
     await reset();
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
@@ -1558,8 +1693,11 @@ async function main() {
     assert.ok(originalSource?.data.steps[0].responseRef, "a deliberately replaced source keeps its original receipt");
 
     let applySaved = false;
-    const readEncounter = (content: string) => ({
-      proposal: { encounter: { lines: [content] } },
+    const readActivity = (content: string) => ({
+      proposal:
+        content === "local-reflection"
+          ? { reflection: { actorId: "a", text: content } }
+          : { encounter: { lines: [content] } },
       responseDigest: memoryHash(content),
     });
     registerBackgroundHandler("resident-planning", {
@@ -1567,15 +1705,17 @@ async function main() {
         const response = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
-        return readEncounter(response.content);
+        return readActivity(response.content);
       },
       recoverSavedResult(_input, steps) {
-        return readEncounter(steps[0].response!.content);
+        return readActivity(steps[0].response!.content);
       },
       valid: () => true,
       apply(_world, input, result) {
         if (!applySaved) throw new Error("Cannot write the Episode");
-        assert.deepEqual(result.proposal.encounter.lines, ["local-settlement"]);
+        if (planningStep(input) === "local-reflection")
+          assert.equal(result.proposal.reflection.text, "local-reflection");
+        else assert.deepEqual(result.proposal.encounter.lines, ["local-settlement"]);
         effects.push(planningStep(input));
       },
     });
@@ -1612,6 +1752,43 @@ async function main() {
     assert.equal((await summary("local-settlement")).status, "completed");
     assert.equal(calls.filter((step) => step === "local-settlement").length, 1);
     assert.equal(effects.filter((step) => step === "local-settlement").length, 1);
+    applySaved = false;
+    await mutateVillageState((state) => {
+      state.backgroundPace = "off";
+      state.returnCatchup!.batch!.opportunityLimit = 4;
+      state.returnCatchup!.batch!.dailyReviewLimit = 4;
+      state.returnCatchup!.batch!.simulationPace = "balanced";
+      state.eventAttempts!.simulation = {
+        pace: "balanced",
+        id: "return-batch",
+        actionId: "return-batch",
+        steps: 1,
+        step: 1,
+        limit: 1,
+        used: 0,
+        advancedAt: Date.now(),
+      };
+    });
+    await queueCatchupWork("local-reflection");
+    await settleBackgroundWork();
+    const thought = await backgroundJobSnapshot("resident-planning", "local-reflection");
+    const held = savedCatchupApplication(thought);
+    assert(held, "The held reflection must qualify for receipt-bound application");
+    assert.equal((await readVillageState()).eventAttempts?.simulation?.used, 1);
+    applySaved = true;
+    await retryBackgroundJob(
+      (await summary("local-reflection")).id,
+      held.attempt,
+      "apply-thought",
+      held.instanceId,
+      undefined,
+      held.savedReply,
+    );
+    await settleBackgroundWork();
+    assert.equal((await summary("local-reflection")).status, "completed");
+    assert.equal(calls.filter((step) => step === "local-reflection").length, 1);
+    assert.equal(effects.filter((step) => step === "local-reflection").length, 1);
+    assert.equal((await readVillageState()).eventAttempts?.simulation?.used, 1);
     await reset();
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";

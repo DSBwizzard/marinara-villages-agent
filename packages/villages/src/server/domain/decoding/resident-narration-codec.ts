@@ -17,7 +17,7 @@ const capture = z
     opportunity: z
       .object({
         id,
-        kind: z.enum(["encounter", "routine", "relationship", "activity"]),
+        kind: z.enum(["encounter", "routine", "activity"]),
         startsAt: at,
         endsAt: at,
         actorIds: z.array(id).min(1).max(4),
@@ -37,7 +37,6 @@ const capture = z
       .optional(),
     protectionFingerprint: digest,
     historical: z.literal(true).optional(),
-    relationshipAnswerIds: z.array(id).max(4).optional(),
     calendar: z.custom<ResidentNarrationCapture["calendar"]>((value) => {
       try {
         readSceneCalendar(value);
@@ -100,7 +99,14 @@ const capture = z
       JSON.stringify(value.actors.map((actor) => actor.id)) === JSON.stringify(source.actorIds) &&
       (JSON.stringify(value.context.actors.map((actor) => actor.id)) ===
         JSON.stringify(["player", ...source.actorIds]) ||
-        ((value.historical || room?.soloEntry) &&
+        ((value.historical ||
+          source.kind === "encounter" ||
+          room?.soloEntry ||
+          (source.kind === "routine" &&
+            source.id.startsWith("initiative-") &&
+            !source.venueId &&
+            !source.zoneId &&
+            source.actorIds.length <= 2)) &&
           JSON.stringify(value.context.actors.map((actor) => actor.id)) === JSON.stringify(source.actorIds))) &&
       value.actors.every(
         (actor) =>
@@ -111,12 +117,6 @@ const capture = z
       (source.kind !== "encounter" || (value.actors.length >= 2 && !!source.venueId && !!source.zoneId)) &&
       (source.kind !== "activity" ||
         (!value.historical && !source.venueId && !source.zoneId && value.actors.length === 1)) &&
-      (source.kind !== "relationship" ||
-        (!value.historical &&
-          !source.venueId &&
-          !source.zoneId &&
-          !!value.relationshipAnswerIds?.length &&
-          value.relationshipAnswerIds.every((id) => source.actorIds.includes(id)))) &&
       !!room?.soloEntry === (!value.historical && source.kind === "routine" && !!source.venueId) &&
       (!room?.soloEntry ||
         (!value.historical &&

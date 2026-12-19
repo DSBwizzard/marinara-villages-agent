@@ -1,8 +1,9 @@
 import {
   DEFAULT_VILLAGE_BACKGROUND_PACE,
   isVillageBackgroundPace,
-  VILLAGE_ACTIVITY_POLICY,
+  isVillageLife,
 } from "../../../shared/helpers/activity-policy.js";
+import { validSavedSimulation } from "../rules/event-attempts.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
 import { VillagesRequestError } from "../rules/errors.js";
 import { readResidenceAgreement, restoreResidenceRequests } from "../rules/residence-agreement.js";
@@ -198,31 +199,10 @@ function coerceCardCharacter(value: unknown, applySpriteDefaults: boolean): Vill
   if (!cardSnapshot || cardSnapshot.id !== characterId) return null;
   if (typeof raw.letterFontId !== "string" || raw.letterFontId.length > 120)
     throw new Error("This saved resident needs a current writing-style assignment.");
-  const relationshipScene = asRecord(raw.relationshipScene);
-  const relationshipSceneEndedAt = asIsoString(relationshipScene.endedAt);
-  const perceptionDue = asRecord(raw.perceptionDue);
-  const perceptionAt = asIsoString(perceptionDue.at);
   const savedSprites = coerceSpriteManager(raw.spriteManager);
   const spriteManager = applySpriteDefaults ? withMariSpriteDefaults(characterId, savedSprites) : savedSprites;
   return {
     incarnation: raw.incarnation,
-    ...(perceptionAt && typeof perceptionDue.id === "string" && /^[a-f0-9]{64}$/.test(perceptionDue.id)
-      ? { perceptionDue: { id: perceptionDue.id, at: perceptionAt } }
-      : {}),
-    ...(typeof raw.perceptionAssessed === "string" && /^[a-f0-9]{64}$/.test(raw.perceptionAssessed)
-      ? { perceptionAssessed: raw.perceptionAssessed }
-      : {}),
-    ...(relationshipSceneEndedAt && typeof relationshipScene.id === "string" && relationshipScene.id.length <= 180
-      ? {
-          relationshipScene: {
-            id: relationshipScene.id,
-            endedAt: relationshipSceneEndedAt,
-            ...(typeof relationshipScene.answerSceneId === "string" && relationshipScene.answerSceneId.length <= 180
-              ? { answerSceneId: relationshipScene.answerSceneId }
-              : {}),
-          },
-        }
-      : {}),
     characterId,
     letterFontId: raw.letterFontId,
     cardSnapshot,
@@ -950,7 +930,7 @@ export function assertSupportedVillageFormat(raw: Record<string, unknown>): void
 export function decodeReturnCatchup(
   value: unknown,
   holdDamagedDeparture = false,
-  owner?: { seed: string; setupAt: string },
+  owner?: { seed: string; setupAt: string; villageLife?: VillageState["villageLife"] },
 ): VillageState["returnCatchup"] {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value))
@@ -971,6 +951,23 @@ export function decodeReturnCatchup(
       const world = capture.world as Record<string, unknown>;
       if (owner?.seed && owner.setupAt && (world.seed !== owner.seed || world.setupAt !== owner.setupAt))
         throw new Error("The saved Village departure belongs to a different Village.");
+      if (world.visitors !== undefined) {
+        memoryRequire(
+          Array.isArray(world.visitors) && world.visitors.length <= 1 && Array.isArray(world.villagers),
+          "Invalid captured visit",
+        );
+        const [guest] = coerceVisitors(world.visitors, new Set(world.villagers.map((v) => v.characterId)), false);
+        memoryRequire(
+          !guest ||
+            !!(
+              guest.visitsEnabled &&
+              guest.trip &&
+              guest.trip.arrivedAt <= String(capture.at) &&
+              guest.trip.leavesAt > String(capture.at)
+            ),
+          "Invalid captured trip",
+        );
+      }
       readResidentPlans(world.residentPlans);
       readPlaceRegistry(world.worldPlaces);
       if (
@@ -1002,6 +999,7 @@ export function decodeReturnCatchup(
               "playerIdentityRepair",
               "playerPersonaMissing",
               "villagers",
+              "visitors",
               "venues",
               "residences",
               "projects",
@@ -1081,7 +1079,9 @@ export function decodeReturnCatchup(
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new Error("The saved Village catch-up batch could not be read.");
     const batch = value as Record<string, unknown>;
+    const scaled = !!owner?.villageLife || batch.simulationPace !== undefined;
     if (
+      (batch.simulationPace !== undefined && !isVillageBackgroundPace(batch.simulationPace)) ||
       typeof batch.id !== "string" ||
       !/^[a-zA-Z0-9-]{1,100}$/.test(batch.id) ||
       !["queued", "running", "failed", "completed", "cancelled"].includes(String(batch.status))
@@ -1089,18 +1089,16 @@ export function decodeReturnCatchup(
       throw new Error("The saved Village catch-up batch could not be read.");
     if (historical && !["completed", "cancelled"].includes(String(batch.status)))
       throw new Error("The saved Village catch-up history contains unfinished work.");
-    if (batch.relationshipRefresh !== undefined && batch.relationshipRefresh !== true)
-      throw new Error("The saved Village relationship refresh could not be read.");
     if (
       typeof batch.budgetDate !== "string" ||
       !/^\d{4}-\d{2}-\d{2}$/.test(batch.budgetDate) ||
       !Number.isSafeInteger(batch.opportunityLimit) ||
       Number(batch.opportunityLimit) < 0 ||
-      Number(batch.opportunityLimit) > 6 ||
+      Number(batch.opportunityLimit) > (scaled ? 20 : 6) ||
       (batch.dailyReviewLimit !== undefined &&
         (!Number.isSafeInteger(batch.dailyReviewLimit) ||
           Number(batch.dailyReviewLimit) < Number(batch.opportunityLimit) ||
-          Number(batch.dailyReviewLimit) > VILLAGE_ACTIVITY_POLICY.lively.reviews))
+          Number(batch.dailyReviewLimit) > (scaled ? 20 : 12)))
     )
       throw new Error("The saved Village catch-up allowance could not be read.");
     if (batch.labels !== undefined) {
@@ -1129,7 +1127,7 @@ export function decodeReturnCatchup(
     if (batch.opportunities !== undefined) {
       if (
         !Array.isArray(batch.opportunities) ||
-        batch.opportunities.length > 6 ||
+        batch.opportunities.length > (scaled ? 20 : 6) ||
         batch.opportunities.length > Number(batch.opportunityLimit) ||
         typeof batch.from !== "string" ||
         typeof batch.until !== "string"
@@ -1140,7 +1138,7 @@ export function decodeReturnCatchup(
         if (
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
-          !["encounter", "routine", "world", "relationship", "activity"].includes(String(row.kind)) ||
+          !["encounter", "routine", "world", "activity"].includes(String(row.kind)) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||
@@ -1156,16 +1154,12 @@ export function decodeReturnCatchup(
             (row.actorIds.length < 2 || !row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
           ((row.kind === "routine" || row.kind === "activity") && (row.actorIds.length !== 1 || !!row.venueId)) ||
           (row.kind === "activity" && row.endsAt !== batch.until) ||
-          (row.kind === "relationship" &&
-            (row.startsAt !== batch.until || !!row.venueId || row.zoneId !== undefined)) ||
           (row.kind === "world" && (!row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
           !Array.isArray(row.facts) ||
           row.facts.some((fact) => typeof fact !== "string")
         )
           throw new Error("The saved Village catch-up opportunities could not be read.");
       }
-      if (batch.opportunities.slice(0, -1).some((row) => asRecord(row).kind === "relationship"))
-        throw new Error("The saved Village relationship refresh must follow catch-up history.");
     }
     if (batch.records !== undefined) {
       if (
@@ -1308,6 +1302,27 @@ export function coerceVillageState(
     : [];
   const seen = new Set<string>();
 
+  const requestLog = asRecord(raw.eventAttempts).requests;
+  const simulation = asRecord(raw.eventAttempts).simulation;
+  if (
+    (simulation !== undefined && !validSavedSimulation(simulation)) ||
+    (raw.villageLife !== undefined &&
+      (!isVillageLife(raw.villageLife) || !isVillageBackgroundPace(raw.backgroundPace))) ||
+    (requestLog !== undefined &&
+      (!Array.isArray(requestLog) ||
+        requestLog.length > 120 ||
+        requestLog.some((entry) => {
+          const row = asRecord(entry);
+          return (
+            !Number.isSafeInteger(row.wallTime) ||
+            Number(row.wallTime) < 0 ||
+            typeof row.id !== "string" ||
+            !row.id ||
+            (row.batchId !== undefined && typeof row.batchId !== "string")
+          );
+        })))
+  )
+    throw new Error("The saved Village Life spending limits could not be read.");
   const foundedAt = asIsoString(raw.foundedAt) ?? "";
   const continuity = readContinuity(raw.continuity ?? fallback.continuity, asString(raw.seed));
   const episodes = readEpisodes(raw.episodes ?? fallback.episodes, asString(raw.seed));
@@ -1329,6 +1344,7 @@ export function coerceVillageState(
       ? (structuredClone(raw.eventAttempts) as VillageState["eventAttempts"])
       : undefined,
     returnCatchup: decodeReturnCatchup(raw.returnCatchup, holdDamagedDeparture, {
+      villageLife: isVillageLife(raw.villageLife) ? raw.villageLife : undefined,
       seed: asTrimmedString(raw.seed),
       setupAt: asIsoString(raw.setupAt) ?? "",
     }),
@@ -1460,6 +1476,7 @@ export function coerceVillageState(
     lastKnownTimeZone: boundText(raw.lastKnownTimeZone, 100),
     timeZone: validTimeZone(raw.timeZone) ? raw.timeZone : "",
     clock: decodeVillageClock(raw.clock),
+    ...(isVillageLife(raw.villageLife) ? { villageLife: structuredClone(raw.villageLife) } : {}),
     backgroundPace: isVillageBackgroundPace(raw.backgroundPace) ? raw.backgroundPace : DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: ["gentle", "moderate", "dramatic"].includes(String(raw.narrativeConsequence))
       ? (raw.narrativeConsequence as "gentle" | "moderate" | "dramatic")

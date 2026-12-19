@@ -143,7 +143,7 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
     return 0;
 }
 
-/** A finished encounter may be applied again from its purchased reply, without calling the provider. */
+/** A finished encounter or reflection may be applied again from its purchased reply, without calling the provider. */
 export function savedCatchupApplication(job: Job | null) {
   if (
     !job ||
@@ -161,7 +161,7 @@ export function savedCatchupApplication(job: Job | null) {
     job.steps.length !== 1 ||
     !record(job.result) ||
     !record(job.result.proposal) ||
-    !record(job.result.proposal.encounter)
+    (!record(job.result.proposal.encounter) && !record(job.result.proposal.reflection))
   )
     return;
   const step = job.steps[0];
@@ -196,6 +196,31 @@ export function catchupGenerationRetry(job: Job | null): { instanceId: string; a
     !job.replacement
   )
     return { instanceId: job.instanceId, attempt: job.attempt };
+}
+
+/** Only a finished, unusable model response can be retired when a DEBUG allowance runs out. */
+export function rejectedSimulationReply(job: Job): boolean {
+  const step = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  return (
+    job.status === "failed" &&
+    !job.replacement &&
+    !job.partialResult &&
+    !job.hasResult &&
+    backgroundRecoveryState(job) !== "uncertain" &&
+    step?.status === "completed" &&
+    step.timing?.outcome === "complete" &&
+    !!(step.response || step.responseRef) &&
+    [
+      "empty_output",
+      "invalid_json",
+      "invalid_reply",
+      "missing_result",
+      "duplicate_result",
+      "output_limit",
+      "invalid_citation",
+      "unsupported_outcome",
+    ].includes(job.failure?.cause ?? "")
+  );
 }
 
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {

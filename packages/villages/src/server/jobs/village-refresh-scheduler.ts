@@ -1,5 +1,5 @@
 import { copyDate } from "../../shared/helpers/zoned-date.js";
-import { VILLAGE_ACTIVITY_POLICY } from "../../shared/helpers/activity-policy.js";
+import { VILLAGE_ACTIVITY_POLICY, continuousLife } from "../../shared/helpers/activity-policy.js";
 import { createActivationBinding } from "../adapters/engine/activation-scope.js";
 import { villagesLogger } from "../adapters/engine/runtime-host.js";
 import { onVillageClockAdvance, villageNow } from "../adapters/time/clock-gate.js";
@@ -75,7 +75,11 @@ export function villageSchedulerDelayMs(
 }
 
 export function startVillageRefreshScheduler(
-  options: { delayMs?: (now: Date, village: VillageState) => number } = {},
+  options: {
+    continuousWake?: (now: Date, state: VillageState) => Promise<void>;
+    continuousCheckpoint?: (now: Date) => Promise<void>;
+    delayMs?: (now: Date, village: VillageState) => number;
+  } = {},
 ): () => void {
   const delayMs = options.delayMs ?? villageSchedulerDelayMs;
   let stopped = false;
@@ -102,10 +106,15 @@ export function startVillageRefreshScheduler(
       const village = await readVillageSnapshot().catch(() => readVillageAuthority());
       if (stopped || revision !== armRevision) return;
       const now = villageNow();
-      const activityNotBefore = hasVillagePresence()
-        ? lastActivityCheckAt + VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs
-        : Number.POSITIVE_INFINITY;
-      arm(options.delayMs ? delayMs(now, village) : villageSchedulerDelayMs(now, village, activityNotBefore));
+      const continuous = continuousLife(village);
+      const activityNotBefore =
+        hasVillagePresence() || continuous
+          ? lastActivityCheckAt + VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs
+          : Number.POSITIVE_INFINITY;
+      const delay = options.delayMs ? delayMs(now, village) : villageSchedulerDelayMs(now, village, activityNotBefore);
+      arm(
+        continuous ? Math.min(delay, Number.isFinite(lastActivityCheckAt) ? 15 * 60_000 : REFRESH_MIN_DELAY_MS) : delay,
+      );
     } catch (error) {
       villagesLogger().warn("[villages] could not read the next village deadline: %s", String(error));
       if (!stopped && revision === armRevision) arm(REFRESH_MAX_DELAY_MS);
@@ -117,7 +126,18 @@ export function startVillageRefreshScheduler(
       running = true;
       try {
         lastActivityCheckAt = villageNow().getTime();
-        await reconcileVillage();
+        if (options.continuousWake) {
+          const state = await readVillageAuthority();
+          if (continuousLife(state) && !hasVillagePresence()) await options.continuousWake(villageNow(), state);
+        }
+        if (!stopped) await reconcileVillage();
+        if (
+          !stopped &&
+          options.continuousCheckpoint &&
+          !hasVillagePresence() &&
+          continuousLife(await readVillageSnapshot())
+        )
+          await options.continuousCheckpoint(villageNow());
       } catch (error) {
         villagesLogger().warn("[villages] could not reconcile village time: %s", String(error));
       } finally {

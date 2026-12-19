@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import {
+  prepareCurrentReturnCatchup,
+  advanceReturnCatchup,
+  checkpointContinuousLife,
+} from "../features/background/return-catchup.js";
 import { recoverFoundingPreparation } from "../features/founding/preparation.js";
 import {
   bindActivationService,
@@ -64,7 +70,16 @@ const applicationServices: ApplicationServices = {
   stopVenueCoordinator,
   routes: villagesRoutes,
   startBackgroundWork,
-  startRefreshScheduler: startVillageRefreshScheduler,
+  startRefreshScheduler: () =>
+    startVillageRefreshScheduler({
+      continuousCheckpoint: checkpointContinuousLife,
+      async continuousWake(now, state) {
+        const tracking = state.returnCatchup;
+        if (tracking?.capture && now.getTime() - Date.parse(tracking.capture.at) >= 3_600_000)
+          await prepareCurrentReturnCatchup(randomUUID());
+        await advanceReturnCatchup();
+      },
+    }),
   startProgressRecovery,
   startStorageCleanup: startRetainedStorageCleanup,
   startSnapshotScheduler: () =>

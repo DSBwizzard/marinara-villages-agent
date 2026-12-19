@@ -1,7 +1,6 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RepairField, RepairValue } from "../../../shared/contracts/repair.js";
-import { WarmthMeter, RomanticInterest } from "../../shared/RelationshipMeters.js";
 
 export function useRepairSpace() {
   const ref = useRef<HTMLDivElement>(null);
@@ -237,12 +236,8 @@ export function RepairFieldControl({
   hideLabel?: boolean;
 }) {
   const id = "repair-field-" + field.key;
-  const isScore = field.type === "number" && ["warmth", "romance"].includes(field.key);
-  const min = field.min ?? 0;
-  const max = field.max ?? 0;
-  const percent = isScore && max > min ? (100 * (Math.max(min, Math.min(max, Number(value))) - min)) / (max - min) : 50;
   return (
-    <div className="repair-field" data-score={isScore || undefined}>
+    <div className="repair-field">
       <label htmlFor={id} className={hideLabel ? "repair-sr" : undefined}>
         {field.label}
       </label>
@@ -317,41 +312,13 @@ export function RepairFieldControl({
         />
       ) : field.type === "number" ? (
         <>
-          {field.key === "warmth" ? (
-            <WarmthMeter score={Number(value)} target="the selected person" />
-          ) : field.key === "romance" ? (
-            <RomanticInterest score={Number(value)} target="the selected person" />
-          ) : null}
-          {isScore ? (
-            <div
-              className="repair-score-slider"
-              style={{ "--repair-score-position": `${percent}%` } as React.CSSProperties}
-            >
-              <input
-                autoComplete="off"
-                type="range"
-                min={field.min}
-                max={field.max}
-                step={1}
-                value={Number(value)}
-                disabled={disabled}
-                aria-label={`Adjust ${field.label}`}
-                onChange={(e) => onChange(Number(e.target.value))}
-              />
-              <div className="repair-score-axis" aria-hidden="true">
-                <span>{String(min).replace("-", "−")}</span>
-                <span>0</span>
-                <span>+{max}</span>
-              </div>
-            </div>
-          ) : null}
           <input
             autoComplete="off"
             id={id}
             type="number"
             min={field.min}
             max={field.max}
-            step={isScore ? 1 : "any"}
+            step="any"
             value={String(value)}
             disabled={disabled}
             aria-invalid={!!error}
