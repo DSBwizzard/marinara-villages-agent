@@ -91,7 +91,10 @@ type ModelJsonCompletion = {
   finishReason?: string | null;
 };
 
-export function readModelJsonObject(completion: ModelJsonCompletion): ModelJsonReply {
+export function readModelJsonObject(
+  completion: ModelJsonCompletion,
+  repeatedStrings?: ReadonlySet<string>,
+): ModelJsonReply {
   const failed = (jsonIssue: SceneJsonIssue): ModelJsonReply => ({ value: null, repaired: false, edits: 0, jsonIssue });
   if (["length", "max_tokens", "content_filter", "tool_calls"].includes(completion.finishReason ?? ""))
     return failed("unsupported_finish");
@@ -105,9 +108,13 @@ export function readModelJsonObject(completion: ModelJsonCompletion): ModelJsonR
     return failed("unexpected_envelope");
   const candidate = content.slice(start, end + 1);
   let issue: SceneJsonIssue = "invalid_syntax";
-  const strict = parseSceneObject(candidate, (reason) => {
-    issue = reason;
-  });
+  const strict = parseSceneObject(
+    candidate,
+    (reason) => {
+      issue = reason;
+    },
+    repeatedStrings,
+  );
   if (strict) return { value: strict, repaired: false, edits: 0 };
   if (!["stop", "end_turn"].includes(completion.finishReason ?? "")) return failed(issue);
   const originalTokens = tokens(candidate);

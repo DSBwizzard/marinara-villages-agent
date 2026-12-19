@@ -4,25 +4,36 @@ import type { SceneJsonIssue } from "../../../shared/contracts/scene-failure-dia
 export function parseSceneObject(
   text: string,
   onIssue?: (issue: SceneJsonIssue) => void,
+  repeatedStrings?: ReadonlySet<string>,
 ): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const stack: Array<Set<string> | null> = [];
-    const tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:]/gu) ?? [];
+    const stack: Array<Map<string, number> | null> = [];
+    const tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/gu) ?? [];
     for (let index = 0; index < tokens.length; index++) {
       const token = tokens[index]!;
-      if (token === "{") stack.push(new Set());
+      if (token === "{") stack.push(new Map());
       else if (token === "[") stack.push(null);
       else if (token === "}" || token === "]") stack.pop();
       else if (token.startsWith('"') && tokens[index + 1] === ":") {
         const keys = stack.at(-1);
         const key = JSON.parse(token) as string;
-        if (!keys || keys.has(key)) {
+        const earlier = keys?.get(key);
+        if (!keys || earlier !== undefined) {
+          // Only an explicit opt-in can accept a byte-identical string literal.
+          // Commas in the token stream keep other fields from looking like values.
+          if (
+            earlier !== undefined &&
+            repeatedStrings?.has(key) &&
+            tokens[earlier]?.startsWith('"') &&
+            tokens[earlier] === tokens[index + 2]
+          )
+            continue;
           if (keys) onIssue?.("duplicate_key");
           return null;
         }
-        keys.add(key);
+        keys.set(key, index + 2);
       }
     }
     return value as Record<string, unknown>;

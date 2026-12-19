@@ -7,6 +7,7 @@ import { mock } from "node:test";
 import { backgroundSlotId } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import type { Job } from "../packages/villages/src/server/domain/models/background-model.js";
 import { sceneDraftMessage, type ScenePartEnd } from "../packages/villages/src/shared/helpers/scene-composer.js";
+import { readModelJsonObject } from "../packages/villages/src/server/domain/rules/json-reply.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
@@ -320,6 +321,26 @@ await runCase("weekly-agenda/personal-renewal", () => {
   assert.equal(sameHabit.filter(Boolean).length, 3);
   const changedHabit = read([{ label: "Drawing", times: 1 }]);
   assert.equal(changedHabit.filter(Boolean).length, 1);
+  // Preserve the original wire text. Re-serializing JSON would hide duplicate fields.
+  const wire = (content: string) =>
+    handler.recoverSavedResult!({ ...input, dailyPlan: true }, [
+      { key: "agenda-ideas-v2", status: "completed", fingerprint: "raw", response: { content, finishReason: "stop" } },
+    ]);
+  const repeated =
+    '{"activities":[{"label":"Drawing","kind":"personal","days":3,"when":"evening","when":"evening","kind":"personal"},{"label":"Quiet time"}]}';
+  assert.equal(readModelJsonObject({ content: repeated }).jsonIssue, "duplicate_key");
+  assert.deepEqual(wire(repeated), [
+    read([{ label: "Drawing", kind: "personal", days: 3, when: "evening" }, { label: "Quiet time" }]),
+  ]);
+  for (const invalid of [
+    repeated.replace('"kind":"personal"', '"kind":"extra"'),
+    repeated.replace('"when":"evening"', '"when":"morning"'),
+    repeated.replace('"when":"evening"', '"when":0'),
+    repeated.replace('"days":3', '"days":3,"days":3'),
+    repeated.replace('"days":3', '"days":3,"\\u0064ays":1'),
+    repeated.replace('"activities":', '"activities":[],"activities":'),
+  ])
+    assert.equal(wire(invalid), "basic");
   const byDays = read([
     { label: "Drawing", days: 4, minutes: 45 },
     { label: "Reading", days: 2, times: 2 },

@@ -25,7 +25,7 @@ import {
 } from "../../domain/rules/compact-founding-rules.js";
 import { emptyEventAttempts } from "../../domain/rules/event-attempts.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
+import { readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { generatedIdentityDescription } from "../../domain/rules/resident-description.js";
 import { snapshotContent } from "../../domain/rules/resident-card-snapshot.js";
 import { fitVenueWritingMessages } from "../../domain/rules/venue-writing.js";
@@ -605,7 +605,7 @@ function readWeek(
 ) {
   const failed = completionFailure(completion, KIND, output);
   if (failed) throw new WorkFailureError(failed);
-  const reply = extractModelJsonObject(completion);
+  const reply = readModelJsonObject(completion, step === RENEWAL_STEP ? new Set(["when", "kind"]) : undefined).value;
   const prepared = input.residents.map((resident, index) => {
     const setup = input.bootstrap ?? resident.setup;
     if (!setup) return undefined;
