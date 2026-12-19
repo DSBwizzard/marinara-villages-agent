@@ -198,6 +198,7 @@ export function ordinaryAgendaBlocksFor(
   at: Date,
   activating = false,
   captured = false,
+  includeRecurringRest = false,
 ): VillageAgendaBlock[] {
   const key = agendaDateKey(at);
   const weekday = VILLAGE_WEEKDAYS[(at.getDay() + 6) % 7]!;
@@ -209,7 +210,10 @@ export function ordinaryAgendaBlocksFor(
   if (!captured && agendaTracksDatedPlans(agenda) && (!dated || (pending && !preserved))) {
     if (repeating) return repeating;
     const sleep = (agenda.week?.[weekday] ?? []).filter(
-      (row) => row.restKind === "sleep" || (row.activity === "Sleeping" && !flexibleAgendaBlock(row)),
+      (row) =>
+        (includeRecurringRest && fixedRestAgendaBlock(row)) ||
+        row.restKind === "sleep" ||
+        (row.activity === "Sleeping" && !flexibleAgendaBlock(row)),
     );
     return withRecurringRest(agenda, key, sleep, openDay(), 0);
   }

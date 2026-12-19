@@ -205,11 +205,13 @@ async function main() {
                   brief?: string;
                   characterCard?: object;
                   week?: string[];
+                  calendar?: { date: string; free: string[]; booked: string[]; shifts: unknown[] }[];
+                  recent?: { label: string; days: number }[];
                   days: [string, number][];
                   slots?: unknown[];
                 }>;
               };
-              assert.doesNotMatch(request, /"recent"|"interests"|Reading| pursuit \d+\//);
+              if (!automatic) assert.doesNotMatch(request, /"recent"|"interests"|Reading| pursuit \d+\//);
               assert.doesNotMatch(String(messages[0]?.content), /Tend seedlings|Buy twine/);
               if (automatic) {
                 const [resident] = input.residents;
@@ -219,12 +221,20 @@ async function main() {
                   new Date(Date.parse(week![0]!) + offset * 86400000).toISOString().slice(0, 10);
                 assert.equal(days, undefined);
                 assert.equal(week?.length, 2);
+                assert.equal(resident!.calendar?.length, 7);
+                assert.equal(resident!.calendar?.[0]?.date, week![0]);
+                assert(Array.isArray(resident!.recent));
+                assert(
+                  !resident!.recent.some((r) => r.label.includes("pursuit") && !r.label.startsWith(name + " pursuit")),
+                  "Only this resident's past plans",
+                );
+                if (repeatSameDay) assert(resident!.recent.some((r) => r.label === recentSuggestion));
                 assert.match(JSON.stringify(characterCard), /Curious and inventive/);
                 const attempt = (requestsByResident.get(name) ?? 0) + 1;
                 requestsByResident.set(name, attempt);
                 const activities: unknown[] = Array.from({ length: 18 }, (_, i) => ({
                   label: name + " pursuit " + attempt + "/" + (i + 1),
-                  rhythm: i < 3 ? "habit" : "sometimes",
+                  times: i < 3 ? 4 : 2,
                 }));
                 if (weeklyResponses === 1)
                   activities.unshift(

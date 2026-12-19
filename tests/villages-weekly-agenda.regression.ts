@@ -1,4 +1,4 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
+// Test cases: weekly-agenda/personal-renewal, weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -39,7 +39,11 @@ import {
   agendaChangeSources,
   recordAgendaChanges,
 } from "../packages/villages/src/server/domain/rules/agenda-changes.js";
-import { activeAgendaSleep, agendaBlocksFor } from "../packages/villages/src/server/domain/rules/agenda-week.js";
+import {
+  activeAgendaSleep,
+  agendaBlocksFor,
+  agendaDateKey,
+} from "../packages/villages/src/server/domain/rules/agenda-week.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import {
@@ -63,6 +67,9 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
 import {
   arrangeWeek,
+  renewalCalendar,
+  weeklyAgendaSlots,
+  shiftAgendaDate,
   agendaCalendar,
   agendaCoverage,
   applyWeeklyAgenda,
@@ -164,6 +171,180 @@ function fixture({ oldCompactCapture = false, composed = false } = {}) {
 }
 
 const maraReply = (...parts: object[]) => JSON.stringify({ beats: [{ who: "mara", parts }] });
+
+await runCase("weekly-agenda/personal-renewal", () => {
+  const { world, resident } = fixture();
+  const now = agendaCalendar(world, when);
+  const days = Array.from({ length: 7 }, (_, i) => shiftAgendaDate(now, i + 1));
+  const [first, second, third] = days.map(agendaDateKey);
+  const date = first!;
+  const flexible = { startMinute: 420, endMinute: 1320, venueId: "", activity: "Drawing", flexible: true };
+  resident.agenda = agendaFixture({
+    calendarVersion: 1,
+    starterWeekThrough: "2026-11-10",
+    day: [
+      {
+        startMinute: 0,
+        endMinute: 420,
+        venueId: "",
+        activity: "Sleeping",
+        restKind: "sleep",
+        purpose: "rest",
+        essential: true,
+      },
+      { ...flexible, endMinute: 720 },
+      {
+        startMinute: 720,
+        endMinute: 750,
+        venueId: "",
+        activity: "Rest",
+        restKind: "nap",
+        purpose: "rest",
+        essential: true,
+      },
+      { ...flexible, startMinute: 750 },
+      {
+        startMinute: 1320,
+        endMinute: 1440,
+        venueId: "",
+        activity: "Sleeping",
+        restKind: "sleep",
+        purpose: "rest",
+        essential: true,
+      },
+    ],
+    plannedDays: {
+      "2026-11-08": [flexible],
+      "2026-11-09": [flexible],
+      "2026-11-10": [flexible, { ...flexible, activity: "Secret visit", commitmentId: "hidden" }],
+    },
+    reservations: [
+      {
+        id: "job",
+        source: "work",
+        dateKey: date,
+        startMinute: 420,
+        endMinute: 660,
+        venueId: "mill",
+        zoneId: world.venues[0]!.zones!.find((z) => z.kind !== "exterior")!.id,
+        activity: "Run the mill",
+        replaces: "routine",
+      },
+      {
+        id: "promise",
+        source: "appointment",
+        dateKey: date,
+        startMinute: 780,
+        endMinute: 900,
+        venueId: "mill",
+        activity: "Private message",
+        replaces: "flexible",
+      },
+    ],
+  });
+  const agenda = resident.agenda;
+  const places = [{ id: "mill", name: "Mill" }];
+  const renewal = renewalCalendar(agenda, now, days, places);
+  assert.deepEqual(renewal.recent, [{ label: "Drawing", days: 3, last: "2026-11-10" }]);
+  assert.doesNotMatch(JSON.stringify(renewal), /Secret visit|Private message/);
+  assert.deepEqual(renewal.calendar[0]!.booked, ["13:00-15:00"]);
+  assert.deepEqual(renewal.calendar[0]!.shifts, [{ place: 1, job: "Run the mill", hours: "07:00-11:00" }]);
+  assert.deepEqual(renewal.calendar[1]!.shifts, []);
+  assert.deepEqual(renewal.calendar[0]!.free, ["11:00-12:00", "12:30-13:00", "15:00-22:00"]);
+  const id = resident.characterId;
+  const slots = days.flatMap((d) => weeklyAgendaSlots(agenda, d, id, now));
+  const { handler } = createWeeklyAgenda(
+    new Proxy({} as Parameters<typeof createWeeklyAgenda>[0], {
+      get() {
+        throw Error("Reading a captured reply must not make calls");
+      },
+    }),
+  );
+  const input = {
+    coverage: true,
+    ideas: true,
+    start: date,
+    end: agendaDateKey(days[6]!),
+    residents: [
+      { id, name: "Mara", incarnation: "mara-one", generatedAt: at, places, slots, renewal, recent: ["Drawing"] },
+    ],
+  };
+  function read(activities: unknown[]) {
+    const result = handler.recoverSavedResult!(input, [
+      {
+        key: "agenda-ideas-v2",
+        status: "completed",
+        fingerprint: "frozen",
+        response: { content: JSON.stringify({ activities }), finishReason: "stop" },
+      },
+    ]);
+    assert(result && result !== "basic");
+    return result[0]!;
+  }
+  const personal = read([
+    { label: "Bad kind", kind: { toString: null } },
+    { label: "Open the mill", place: 1, when: "morning" },
+    { label: "Cover shift", place: 1, kind: "work" },
+    { label: "No date", place: 1, kind: "extra", minutes: 30 },
+    { label: "Wrong place", place: 0, kind: "extra", minutes: 30, date: second },
+    { label: "Already on duty", place: 1, kind: "extra", minutes: 45, date },
+    { label: "Sketch the wheel", place: 1, kind: "personal", date },
+    { label: "Help miller voluntarily", place: 1, kind: "extra", date: second, minutes: 60 },
+    { label: "Open a sketchbook", place: 0, times: 7, when: "evening" },
+  ]);
+  const titles = personal.flatMap((c) => (c ? [c.activity] : []));
+  assert.deepEqual([...new Set(titles)].sort(), ["Help miller voluntarily", "Open a sketchbook", "Sketch the wheel"]);
+  assert.equal(titles.filter((t) => t === "Open a sketchbook").length, 7);
+  assert.equal(personal.filter((c) => c?.extra).length, 1);
+  const apply = (choices: typeof personal) =>
+    applyWeeklyAgenda(world, resident, now, slots, choices, { renewing: true });
+  const saved = structuredClone(agenda);
+  const project = [
+    { label: "Draw from life", project: "art", date },
+    { label: "Select a sketch", project: "art" },
+    { label: "Mount the sketch", project: "art" },
+    { label: "Unrelated", date: third },
+  ];
+  const ordered = read(project);
+  assert.deepEqual(ordered, read(project));
+  const steps = ordered.flatMap((c, i) => (c && c.activity !== "Unrelated" ? [slots[i]!.date] : []));
+  assert(steps.length === 3 && steps[0] === date && steps[0]! < steps[1]! && steps[1]! < steps[2]!);
+  const broken = read([project[0], { label: "Bad step", project: "art", place: 99 }, project[2], project[3]]);
+  assert(!broken.some((c) => c?.activity === "Mount the sketch"));
+  agenda.repairedDays = [date];
+  assert.equal(apply(ordered), 1, "A player edit blocking the first step leaves only unrelated activities");
+  resident.agenda = structuredClone(saved);
+  assert.equal(apply(ordered), 4);
+  resident.agenda = structuredClone(saved);
+  const sameHabit = read([{ label: "Drawing", rhythm: "habit" }]);
+  assert.equal(sameHabit.filter(Boolean).length, 3);
+  const changedHabit = read([{ label: "Drawing", times: 1 }]);
+  assert.equal(changedHabit.filter(Boolean).length, 1);
+  const rest = read([{ label: "Second nap", kind: "nap", minutes: 45, date: second }]);
+  assert.equal(apply(rest), 0);
+  assert.equal(apply(personal), 9);
+  assert.equal(resident.agenda.reservations!.length, 2, "Optional tasks do not change employment");
+  assert(
+    resident.agenda.plannedDays![second!]!.some(
+      (b) =>
+        b.activity === "Help miller voluntarily" &&
+        b.flexible &&
+        b.purpose === "ordinary" &&
+        b.zoneId === saved.reservations![0]!.zoneId,
+    ),
+  );
+  resident.agenda = structuredClone(saved);
+  resident.agenda.reservations![0]!.zoneId = "unavailable-room";
+  apply(personal);
+  assert(
+    !resident.agenda.plannedDays![second!]!.some((b) => b.activity === "Help miller voluntarily"),
+    "An inaccessible workplace must not fall back to the entrance",
+  );
+  resident.agenda = structuredClone(saved);
+  resident.agenda.reservations!.push({ ...saved.reservations![0]!, dateKey: second! });
+  apply(personal);
+  assert(!resident.agenda.plannedDays![second!]!.some((b) => b.activity === "Help miller voluntarily"));
+});
 
 await runCase("weekly-agenda/coverage", () => {
   const { world, resident } = fixture();
