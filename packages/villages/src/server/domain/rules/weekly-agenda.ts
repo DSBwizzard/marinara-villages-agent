@@ -283,6 +283,8 @@ export type WeeklyAgendaChoice = {
   activity: string;
   venueId: string;
   maxMinutes?: number;
+  flexibleDuration?: true;
+  fallbackSlots?: number[];
   nap?: boolean;
   afterSlot?: number;
   extra?: true;
@@ -385,12 +387,19 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
             ...idea.choice,
             ...(project ? { project } : {}),
             maxMinutes: minutes,
+            ...(idea.choice.pursuit && !idea.choice.maxMinutes && !idea.choice.extra && !idea.choice.nap
+              ? { flexibleDuration: true as const }
+              : {}),
             ...(afterSlot !== undefined ? { afterSlot } : {}),
           };
         }
       }
       if (idea.project) projects.set(idea.project, best);
       if (best >= 0) {
+        if (selected.pursuit && !selected.extra && !selected.nap)
+          selected.fallbackSlots = slots.flatMap((s, i) =>
+            i !== best && s.date === slots[best]!.date && (!idea.available || idea.available.includes(i)) ? [i] : [],
+          );
         out[best] = selected;
         used.set(key(idea), [...prior, dates.indexOf(slots[best]!.date)]);
       }
@@ -487,6 +496,7 @@ export function applyWeeklyAgenda(
     const livePeriods = freeAgendaPeriods(agenda, date, renewing);
     let blocks = ordinaryAgendaBlocksFor(agenda, date, false, false, renewing);
     const before = placed;
+    const used = new Set<number>();
     for (const [index, slot] of offered.entries()) {
       if (slot.date !== key) continue;
       const choice = choices[index];
@@ -515,35 +525,63 @@ export function applyWeeklyAgenda(
         }
         if (choice.nap && blocks.some((b) => b.restKind === "nap")) continue;
       }
-      for (const available of livePeriods) {
-        const startMinute = Math.max(available.startMinute, slot.startMinute, planToday ? todayAfter : 0);
-        const block = weeklyChoiceBlock(choice, startMinute, Math.min(available.endMinute, slot.endMinute));
-        if (workZone) block.zoneId = workZone;
-        const { endMinute } = block;
-        if (
-          endMinute - startMinute < minActivityMinutes ||
-          (choice.extra && choice.pursuit && endMinute - startMinute !== choice.maxMinutes)
-        )
-          continue;
-        if (
-          choice.period !== undefined &&
-          dayParts.findIndex((end) => (startMinute + endMinute) / 2 < end) !== choice.period
-        )
-          continue;
-        const [plan] = validateRoutineDay([block], resident, state, date);
-        if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) continue;
-        blocks = blocks.flatMap((block) =>
-          block.endMinute <= startMinute || block.startMinute >= endMinute
-            ? [block]
-            : [
-                ...(block.startMinute < startMinute ? [{ ...block, endMinute: startMinute }] : []),
-                ...(block.endMinute > endMinute ? [{ ...block, startMinute: endMinute }] : []),
-              ],
-        );
-        blocks.push(plan);
-        applied.add(index);
-        placed++;
-        if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break;
+      // A place may open late or close partway through the offered period.
+      // Refit only flexible plans, within the same day and offered access windows.
+      slots: for (const target of [index, ...(choice.fallbackSlots ?? [])]) {
+        const period = offered[target];
+        if (!period || key !== period.date || used.has(target) || (target !== index && choices[target])) continue;
+        for (const available of livePeriods) {
+          const earliest = Math.max(available.startMinute, period.startMinute, planToday ? todayAfter : 0);
+          const last = Math.min(available.endMinute, period.endMinute);
+          for (let startMinute = earliest; startMinute + minActivityMinutes <= last; startMinute += 15) {
+            const block = weeklyChoiceBlock(choice, startMinute, last);
+            if (workZone) block.zoneId = workZone;
+            if (
+              choice.pursuit &&
+              !choice.flexibleDuration &&
+              choice.maxMinutes &&
+              block.endMinute - startMinute !== choice.maxMinutes
+            )
+              break;
+            for (
+              ;
+              block.endMinute - startMinute >= minActivityMinutes;
+              block.endMinute =
+                block.endMinute - startMinute === minActivityMinutes
+                  ? startMinute
+                  : Math.max(startMinute + minActivityMinutes, block.endMinute - 15)
+            ) {
+              const { endMinute } = block;
+              if (
+                choice.period !== undefined &&
+                dayParts.findIndex((end) => (startMinute + endMinute) / 2 < end) !== choice.period
+              ) {
+                if (!choice.flexibleDuration) break;
+                continue;
+              }
+              const [plan] = validateRoutineDay([block], resident, state, date);
+              if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) {
+                if (!choice.flexibleDuration) break;
+                continue;
+              }
+              blocks = blocks.flatMap((block) =>
+                block.endMinute <= startMinute || block.startMinute >= endMinute
+                  ? [block]
+                  : [
+                      ...(block.startMinute < startMinute ? [{ ...block, endMinute: startMinute }] : []),
+                      ...(block.endMinute > endMinute ? [{ ...block, startMinute: endMinute }] : []),
+                    ],
+              );
+              blocks.push(plan);
+              applied.add(index);
+              placed++;
+              used.add(target);
+              if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break slots;
+              break;
+            }
+            if (!choice.pursuit || choice.extra || choice.nap || used.has(target)) break;
+          }
+        }
       }
     }
     if (placed > before) {

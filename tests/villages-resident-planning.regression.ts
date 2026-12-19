@@ -1,6 +1,6 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: resident-planning/protected-initiative, resident-planning/initiative, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
+// Test cases: resident-planning/protected-initiative, resident-planning/initiative, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -430,13 +430,11 @@ await runCase("resident-planning/mail", async () => {
         "Remember the introduction in the next private decision",
       );
       assert(packet.player, "A witnessed player statement allows independent correspondence");
-      const offer = packet.options.find((o: any) => o.person === "leo");
+      const offer = packet.options.flatMap((o: any) => o.invite ?? []).find((o: any) => o.person === "leo");
       assert(offer);
       const proposal = readResidentPlanningProposal(
         {
           invite: offer.option,
-          where: offer.places[0].where,
-          when: offer.places[0].when[0],
           message: "Shall we compare our river maps?",
         },
         input.context,
@@ -1520,6 +1518,8 @@ await runCase("resident-planning/initiative", async () => {
   verifyLargerMenus();
   verifyCompetingOverlaps();
   await verifySoloFollowThrough();
+});
+await runCase("resident-planning/terms", async () => {
   await verifyInitiative(false);
   await verifyInitiative(true);
 });
@@ -1950,10 +1950,9 @@ async function verifyInitiative(simulation: boolean) {
     );
     assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
     const packetBefore = JSON.parse(String(buildResidentPlanningMessages(input.context)[1].content));
-    const choice = packetBefore.options.find((o: any) => o.person === to);
+    const row = packetBefore.options.find((o: any) => o.invite?.some((c: any) => c.person === to));
+    const choice = row.invite.find((c: any) => c.person === to);
     const simple = {
-      where: choice.places[0].where,
-      when: choice.places[0].when[0],
       invite: input.context.personal!.choices.find((c) => c.id === offered.id)!.option,
       message:
         "Would you like to fly a kite? I have been thinking about our first attempt, and I would love to show you the new design. The wind looks perfect for a second try. I could bring the old one along, too, so we can compare them side by side.",
@@ -1966,7 +1965,7 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(packetBefore.activeWishes.length, 1);
     assert.throws(() => readResidentPlanningProposal({ ...simple, pursue: "other-owner" }, input.context));
     assert.equal(choice.option, simple.invite);
-    const { message, where: _where, when: _when, ...terms } = simple;
+    const { message, ...terms } = simple;
     const oldInvite = { ...terms, activity: "Fly a kite" };
     assert(message.length > 180);
     assert.match(String(buildResidentPlanningMessages(input.context)[0].content), /maximum 180 characters/);
@@ -1980,17 +1979,43 @@ async function verifyInitiative(simulation: boolean) {
         personal: { ...input.context.personal!, directInvitations: undefined, windows: undefined },
       }).intent,
     );
-    assert(choice.places.length);
-    const window = choice.places[0];
-    const selected = readResidentPlanningProposal(
-      { ...simple, where: window.where, when: window.when[0] },
-      input.context,
-    );
+    const selected = readResidentPlanningProposal(simple, input.context);
     assert(selected.intent && "invite" in selected.intent);
-    for (const missing of [{ where: "V999" }, { when: undefined }, { where: undefined }]) {
-      const held = readResidentPlanningProposal({ ...simple, ...missing }, input.context);
-      assert(!held.resolvedOffer && held.intent && "later" in held.intent);
+    assert.equal(row.date, offered.dateKey);
+    assert.equal(
+      row.from.split(":").reduce((h: string, m: string) => Number(h) * 60 + Number(m)),
+      offered.startMinute,
+    );
+    assert(row.visit, "Offer the same outing without the other person");
+    const paired = readResidentPlanningProposal({ visit: row.visit, activity: "I will sketch alone." }, input.context);
+    const alone = input.context.plans.find((p) => p.id === paired.planId)!;
+    for (const field of ["dateKey", "venueId", "zoneId", "startMinute", "endMinute"] as const)
+      assert.equal(alone[field], offered[field]);
+    const reverse = structuredClone(input.context);
+    reverse.plans.reverse();
+    reverse.personal!.choices.reverse();
+    assert.equal(readResidentPlanningProposal({ ...simple, flexible: false }, reverse).resolvedOffer?.id, offered.id);
+    for (const mismatch of [{ where: "V999" }, { when: "morning" }, { invite: "C999" }])
+      assert.throws(() => readResidentPlanningProposal({ ...simple, ...mismatch }, input.context));
+    {
+      const legacy = structuredClone(input.context);
+      delete legacy.personal!.exact;
+      const old = JSON.parse(String(buildResidentPlanningMessages(legacy)[1].content)).options.find(
+        (o: any) => o.person === to,
+      );
+      assert(old.places.length);
+      const oldTerms = { ...simple, where: old.places[0].where, when: old.places[0].when[0] };
+      for (const missing of [{ where: "V999" }, { when: undefined }, { where: undefined }]) {
+        const held = readResidentPlanningProposal({ ...oldTerms, ...missing }, legacy);
+        assert(!held.resolvedOffer && held.intent && "later" in held.intent);
+      }
+      assert.equal(readResidentPlanningProposal({ ...oldTerms, invite: to }, legacy).resolvedOffer?.id, offered.id);
     }
+    assert.equal(
+      readResidentPlanningProposal({ ...simple, why: "x".repeat(401) }, input.context).resolvedOffer?.id,
+      offered.id,
+    );
+    assert.throws(() => readResidentPlanningProposal({ later: choice.option, why: "x".repeat(401) }, input.context));
     assert(selected.resolvedOffer?.id === offered.id);
     assert.throws(() => readResidentPlanningProposal({ ...simple, invite: offered.id }, input.context));
     assert.throws(() => readResidentPlanningProposal({ later: "nonexistent", why: "Another day." }, input.context));
@@ -2000,14 +2025,12 @@ async function verifyInitiative(simulation: boolean) {
       input.context,
     );
     assert(named.reflection && !named.resolvedOffer);
-    assert.equal(
-      readResidentPlanningProposal({ ...simple, invite: choice.person }, input.context).resolvedOffer?.id,
-      offered.id,
-    );
+    assert.throws(() => readResidentPlanningProposal({ ...simple, invite: choice.person }, input.context));
     const labelled = structuredClone(input.context);
     for (const c of labelled.personal!.choices) if (c.person === to) c.contact = "River";
     assert.throws(() => readResidentPlanningProposal({ ...simple, invite: "River" }, labelled));
     assert(readResidentPlanningProposal({ ...futureIntent, later: "River" }, labelled).reflection);
+    futureIntent.why = futureIntent.why.padEnd(192, "!");
     f.payload(futureIntent);
     const deferred = structuredClone(f.state);
     f.service.handler.apply(deferred, input, await f.service.handler.generate(input), opts);
@@ -2020,6 +2043,53 @@ async function verifyInitiative(simulation: boolean) {
         futureIntent.why,
       ),
     );
+    if (!simulation) {
+      // Keep the decision and evidence identical. Only vary whether a real
+      // invitation has already superseded the private intention.
+      const original = now;
+      now = new Date(source.getTime() + 86400000);
+      for (const sent of [false, true]) {
+        const next = fixture(now);
+        Object.assign(next.state, structuredClone(kept));
+        next.state.simulatedThrough = now.toISOString();
+        for (const [i, person] of next.state.villagers.entries()) {
+          person.agenda!.activeDay = {
+            ...structuredClone(f.state.villagers[i]!.agenda!.activeDay!),
+            dateKey: "2026-10-16",
+            weekday: "Friday",
+          };
+        }
+        const decisions = next.state.eventAttempts!.decisions!;
+        decisions.push({
+          kind: "Free time",
+          people: [by!],
+          result: "No change",
+          at: "2026-10-15T14:00:00.000Z",
+          updates: 0,
+          historical: false,
+        });
+        if (sent)
+          decisions.push({
+            kind: "Free time",
+            people: [by!, to],
+            result: "Sent an invitation",
+            at: "2026-10-15T15:00:00.000Z",
+            updates: 0,
+            historical: false,
+          });
+        next.state.processedActionIds.push(initiativeIdentity(next.state.seed, "2026-10-16", to));
+        await next.service.reconcile(now);
+        const follow = readResidentPlanningInput(next.queued.at(-1).input).context;
+        const contact = follow.personal?.contacts?.find((p) => p.id === to);
+        assert(contact, "The same companion should remain eligible in both controls");
+        assert.equal(
+          Boolean(contact.resume),
+          !sent,
+          "Only unresolved private intentions survive a later quiet decision",
+        );
+      }
+      now = original;
+    }
     const fixed = readResidentPlanningProposal({ ...simple, flexible: false }, input.context).intent!;
     assert(!("alternative" in fixed));
     assert.throws(() =>
@@ -2159,6 +2229,35 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(readResidentPlanningProposal({ answer: "decline" }, replyInput.context).invitation?.answer, "decline");
     const instead = "Could we meet for breakfast another morning?";
     assert.throws(() => readResidentPlanningProposal({ answer: "accept", instead }, replyInput.context));
+    assert.throws(() =>
+      readResidentPlanningProposal({ answer: "decline", counter: "T99", instead }, replyInput.context),
+    );
+    assert.throws(() => readResidentPlanningProposal({ answer: "accept", counter: "T1" }, replyInput.context));
+    assert(packet.counters?.length, "A concrete alternative is possible with enough reviews");
+    f.payload({ answer: "decline", instead, counter: packet.counters[0].option });
+    const countered = structuredClone(f.state);
+    f.service.handler.apply(countered, replyInput, await f.service.handler.generate(replyInput), opts);
+    const proposed = coerceVillageState(countered);
+    assert.equal(proposed.residentPlans.plans.length, 0);
+    const counter = proposed.residentPlans.invitations![0]!;
+    assert(counter.counter && counter.by === to && counter.to === by);
+    assert.equal(counter.offers[0]!.id, replyInput.context.personal!.counters![0]!.plan.id);
+    const sender = fixture(now);
+    Object.assign(sender.state, structuredClone(proposed));
+    const priorNow = now;
+    now = new Date(now.getTime() + 30 * 60000);
+    await sender.service.reconcile(now, false, step);
+    const reconsider = readResidentPlanningInput(sender.queued.at(-1)?.input);
+    assert.equal(reconsider.context.personal?.reply?.to, by);
+    assert(!reconsider.context.personal?.counters);
+    assert.throws(() =>
+      readResidentPlanningProposal({ answer: "decline", instead, counter: "T1" }, reconsider.context),
+    );
+    sender.payload({ answer: "accept" });
+    sender.service.handler.apply(sender.state, reconsider, await sender.service.handler.generate(reconsider), opts);
+    assert.equal(sender.state.residentPlans.plans.at(-1)?.id, counter.offers[0]!.id);
+    assert(!sender.state.residentPlans.invitations?.length);
+    now = priorNow;
     f.payload({ answer: "decline", instead });
     const declined = structuredClone(f.state);
     f.service.handler.apply(declined, replyInput, await f.service.handler.generate(replyInput), opts);

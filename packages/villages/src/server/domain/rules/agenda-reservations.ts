@@ -38,6 +38,7 @@ export function refreshAgendaReservations(state: VillageState): void {
         ?.agenda!.reservations!.push({
           id: plan.id,
           source: "social",
+          ...(plan.continuation?.owner === actor.id ? { continues: plan.continuation.key } : {}),
           dateKey: plan.dateKey,
           startMinute: plan.startMinute,
           endMinute: plan.endMinute,

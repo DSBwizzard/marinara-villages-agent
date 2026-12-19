@@ -25,6 +25,7 @@ export type EventAttemptLedger = {
     invitationOffered?: boolean;
     reducedRecall?: true;
     companions?: number;
+    sameOuting?: number;
     source?: {
       opportunityId: string;
       incarnations: Record<string, string>;

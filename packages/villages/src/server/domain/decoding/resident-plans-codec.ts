@@ -30,6 +30,10 @@ export const socialPlanSchema = z
     kind: z.enum(["meeting", "avoidance"]),
     status: z.enum(["planned", "completed", "cancelled", "missed"]),
     followThrough: z.literal(true).optional(),
+    continuation: z
+      .object({ owner: id, key: z.string().regex(/^[a-f0-9]{32}$/) })
+      .strict()
+      .optional(),
     personal: z.literal(true).optional(),
     privateTime: z.literal(true).optional(),
     reviewed: z.literal(true).optional(),
@@ -42,6 +46,7 @@ export const socialPlanSchema = z
       plan.endMinute - plan.startMinute >= 30 &&
       plan.endMinute - plan.startMinute <= 60 &&
       plan.actors.length === (plan.kind === "meeting" ? 2 : 1) &&
+      (!plan.continuation || (plan.followThrough && plan.actors.some((a) => a.id === plan.continuation?.owner))) &&
       (!plan.followThrough || plan.kind === "meeting" || plan.personal === true) &&
       (!plan.personal || (plan.followThrough === true && plan.kind === "avoidance")) &&
       (!plan.privateTime || plan.personal === true) &&
@@ -58,12 +63,14 @@ export const pendingInvitation = z
     by: id,
     to: id,
     activity: invitationMessage,
+    counter: z.literal(true).optional(),
     offers: z.array(socialPlanSchema).min(1).max(2),
   })
   .strict()
   .refine(
     (x) =>
       x.by !== x.to &&
+      (!x.counter || x.offers.length === 1) &&
       x.offers.every(
         (p) =>
           p.followThrough &&

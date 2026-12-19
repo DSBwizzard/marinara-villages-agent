@@ -1,5 +1,5 @@
 import type { VillageAgenda, VillageState, VillageVenueZone, VillageVenue } from "../models/world.js";
-import { agendaDateKey, ordinaryAgendaBlocksFor, projectInterrupted } from "./agenda-week.js";
+import { activityIdentity, agendaDateKey, ordinaryAgendaBlocksFor, projectInterrupted } from "./agenda-week.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarDate, calendarAt } from "../../../shared/helpers/zoned-date.js";
@@ -39,18 +39,25 @@ export function personalPlaces(
   actor: string,
   agenda: VillageAgenda,
   start: Date,
-  slots: readonly { date: string; startMinute: number }[],
+  slots: readonly { date: string; startMinute: number; endMinute: number }[],
 ): PersonalPlace[] {
   const places: PersonalPlace[] = [];
-  const times = slots.map((slot) => calendarAt(start, slot.date, slot.startMinute));
+  const times = slots.map((slot) => {
+    const starts: Date[] = [];
+    for (let m = slot.startMinute; m + 30 <= slot.endMinute; m += 15) starts.push(calendarAt(start, slot.date, m));
+    return starts;
+  });
   for (const venue of state.venues) {
     for (const zone of venueZones(venue)) {
       const role = roomRole(venue, zone, actor);
       if (!role) continue;
-      const available = times.flatMap((at, i) =>
-        !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id) &&
-        canOccupyZone(venue, zone, actor, { at, environment: state.narrative }) &&
-        accessibleVenueRoute(state, venue, actor, zone.id, at)
+      const available = times.flatMap((openings, i) =>
+        openings.some(
+          (at) =>
+            !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id) &&
+            canOccupyZone(venue, zone, actor, { at, environment: state.narrative }) &&
+            accessibleVenueRoute(state, venue, actor, zone.id, at),
+        )
           ? [i]
           : [],
       );
@@ -86,10 +93,12 @@ export function personalFocus(state: VillageState, actor: string, at: Date) {
       const date = agendaDateKey(day);
       return ordinaryAgendaBlocksFor(agenda, day).flatMap((b) => {
         if (!flexibleAgendaBlock(b) || b.purpose === "unplanned" || b.purpose === "work" || b.restKind) return [];
+        const key = activityIdentity(date, b);
         const displaced =
           b.project?.displaced ||
           agenda.reservations?.some(
-            (r) => r.dateKey === date && r.startMinute < b.endMinute && r.endMinute > b.startMinute,
+            (r) =>
+              r.dateKey === date && r.startMinute < b.endMinute && r.endMinute > b.startMinute && r.continues !== key,
           );
         const paused = projectInterrupted(agenda, date, b);
         if ((offset === -1 || (!offset && b.endMinute <= minute)) && !displaced && !b.project) return [];
@@ -98,6 +107,7 @@ export function personalFocus(state: VillageState, actor: string, at: Date) {
         return [
           {
             date,
+            key,
             from: workTime(b.startMinute),
             until: workTime(b.endMinute),
             activity: b.activity.slice(0, 80),

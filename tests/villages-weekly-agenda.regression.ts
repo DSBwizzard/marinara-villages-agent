@@ -359,8 +359,34 @@ await runCase("weekly-agenda/personal-renewal", () => {
   const guest = guests.find((g) => g.zoneId === room.id);
   assert(guest?.slots?.length);
   assert(
-    guest.slots.every((i) => slots[i]!.date === second && slots[i]!.startMinute >= 420 && slots[i]!.startMinute < 960),
+    guest.slots.every((i) => slots[i]!.date === second && slots[i]!.endMinute >= 450 && slots[i]!.startMinute < 960),
   );
+  const window = [
+    { date: second, startMinute: 930, endMinute: 983 },
+    { date: second, startMinute: 600, endMinute: 715 },
+  ];
+  const coffee = {
+    activity: "A warm drink",
+    venueId: "mill",
+    zoneId: room.id,
+    pursuit: "interest" as const,
+    maxMinutes: 75,
+    personal: true,
+  };
+  function fit(choice: typeof coffee & { flexibleDuration?: true; fallbackSlots?: number[] }) {
+    const visitor = { ...structuredClone(resident), characterId: "guest" };
+    const count = applyWeeklyAgenda(world, visitor, now, window, [choice, null], { renewing: true });
+    return { count, placed: visitor.agenda!.plannedDays?.[second]?.find((b) => b.activity === coffee.activity) };
+  }
+  assert.equal(fit(coffee).count, 0, "Explicit durations cannot shrink to fit closing");
+  const short = fit({ ...coffee, flexibleDuration: true });
+  assert.equal(short.count, 1);
+  assert.equal(short.placed?.startMinute, 930);
+  assert.equal(short.placed?.endMinute, 960);
+  assert.equal(fit({ ...coffee, fallbackSlots: [1] }).placed?.startMinute, 600);
+  room.access!.visitorHours = [{ days: ["Thursday"], start: "10:30", end: "13:00" }];
+  assert.deepEqual(personalPlaces(world, "guest", agenda, now, window).find((g) => g.zoneId === room.id)?.slots, [1]);
+  assert.equal(fit({ ...coffee, fallbackSlots: [1], flexibleDuration: true }).placed?.startMinute, 630);
   room.access!.visitorHours = previousHours;
   const available = openings[index - 1]!.slots;
   openings[index - 1]!.slots = guest.slots;
@@ -435,7 +461,12 @@ await runCase("weekly-agenda/personal-renewal", () => {
       },
     ],
   };
-  assert.equal(apply(leisure), 1, "Manager inspection access cannot authorize a leisure visit during a restriction");
+  assert.equal(apply(leisure), 2);
+  const adjusted = resident.agenda.plannedDays![date]!.find((b) => b.activity === visit.activity)!;
+  assert(
+    adjusted.endMinute <= visit.startMinute + 10 || adjusted.startMinute >= visit.startMinute + 20,
+    "Manager access cannot bypass an ordinary-use restriction when refitting a visit",
+  );
   delete world.narrative;
   room.access!.managerIds = managers;
   resident.agenda = structuredClone(saved);
@@ -455,8 +486,31 @@ await runCase("weekly-agenda/personal-renewal", () => {
     chain.map((x) => x.b.project!.step),
     [1, 2, 3],
   );
-  const interrupted = chain[0]!.b;
   const laterDay = days.find((day) => agendaDateKey(day) === chain[1]!.key)!;
+  const interrupted = chain[0]!.b;
+  const same = structuredClone(world);
+  const continued = same.villagers[0]!.agenda!;
+  const link = personalFocus(same, id, days[0]!).find((x) => x.activity === "Draw from life")!.key;
+  continued.reservations!.push({
+    ...saved.reservations![1]!,
+    id: "outing",
+    source: "social",
+    dateKey: date,
+    startMinute: interrupted.startMinute,
+    endMinute: interrupted.endMinute,
+    continues: link,
+  });
+  rememberDisplacements(continued, days[1]!);
+  assert(
+    agendaBlocksFor(continued, laterDay).some((b) => b.activity === "Select a sketch"),
+    "A linked outing carries the project forward",
+  );
+  continued.plannedDays![date]!.find((b) => b.project)!.activity = "Different activity";
+  rememberDisplacements(continued, days[1]!);
+  assert(
+    !agendaBlocksFor(continued, laterDay).some((b) => b.activity === "Select a sketch"),
+    "An edit invalidates the old link",
+  );
   resident.agenda.reservations!.push({
     ...saved.reservations![1]!,
     id: "player",

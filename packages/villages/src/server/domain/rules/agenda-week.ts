@@ -9,6 +9,7 @@ import {
 } from "./agenda-flexibility.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { routineDay } from "./owned-routine.js";
+import { memoryHash } from "./memory-integrity.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 
 export { agendaDateKey } from "../../../shared/helpers/calendar-day.js";
@@ -287,6 +288,21 @@ export function agendaTerms(blocks: VillageAgendaBlock[] | undefined) {
 
 /** Capture elapsed conflicts before the booking cache rolls over. Future
  * bookings remain reversible until their actual overlap starts. */
+// Only the owner can carry this precise flexible activity into a reservation.
+// A later edit changes its identity. This is never proof of completion.
+export function activityIdentity(date: string, b: VillageAgendaBlock) {
+  return memoryHash([
+    date,
+    b.startMinute,
+    b.endMinute,
+    b.activity,
+    b.venueId,
+    b.zoneId,
+    b.project?.key,
+    b.project?.step,
+    b.pursuit,
+  ]).slice(0, 32);
+}
 export function rememberDisplacements(agenda: VillageAgenda, at: Date) {
   const date = agendaDateKey(at);
   const minute = at.getHours() * 60 + at.getMinutes();
@@ -296,7 +312,13 @@ export function rememberDisplacements(agenda: VillageAgenda, at: Date) {
     if (end <= r.startMinute) continue;
     const remember = (blocks?: VillageAgendaBlock[]) => {
       for (const b of blocks ?? [])
-        if (b.project && r.startMinute < b.endMinute && b.startMinute < end) b.project.displaced = true;
+        if (
+          b.project &&
+          r.startMinute < b.endMinute &&
+          b.startMinute < end &&
+          r.continues !== activityIdentity(r.dateKey, b)
+        )
+          b.project.displaced = true;
     };
     remember(agenda.plannedDays?.[r.dateKey]);
     if (agenda.activeDay?.dateKey === r.dateKey) remember(agenda.activeDay.blocks);
@@ -321,7 +343,11 @@ export function projectInterrupted(agenda: VillageAgenda, date: string, block: V
         continue;
       if (
         agenda.reservations?.some(
-          (r) => r.dateKey === day && r.startMinute < item.endMinute && r.endMinute > item.startMinute,
+          (r) =>
+            r.dateKey === day &&
+            r.startMinute < item.endMinute &&
+            r.endMinute > item.startMinute &&
+            r.continues !== activityIdentity(day, item),
         )
       )
         continue;

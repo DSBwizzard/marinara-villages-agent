@@ -191,6 +191,15 @@ export function weeklyPlanner(
             ? "Villages offered one person to invite."
             : "Villages offered " + row.companions + " people to invite.",
       );
+    if (row.sameOuting !== undefined)
+      facts.push(
+        row.sameOuting
+          ? "They could have invited " +
+              row.sameOuting +
+              (row.sameOuting === 1 ? " person" : " people") +
+              " at this exact place and time."
+          : "Villages offered no invitation for this exact outing.",
+      );
     if (row.result === "Used basic Agenda")
       facts.push("Weekly personalization was unavailable. Villages kept the usual routine and existing commitments.");
     if (row.reducedRecall) facts.push("Villages shortened optional recall to fit this request.");

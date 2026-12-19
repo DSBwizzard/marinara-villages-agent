@@ -65,7 +65,11 @@ export function socialPlanValid(
   if (
     plan.status !== "planned" ||
     (plan.dateKey !== agendaDateKey(now) &&
-      !(plan.followThrough && plan.kind === "meeting" && plan.dateKey === agendaDateKey(nextPlanningDay(now)))) ||
+      !(
+        plan.followThrough &&
+        (plan.kind === "meeting" || plan.personal) &&
+        plan.dateKey === agendaDateKey(nextPlanningDay(now))
+      )) ||
     plan.actors.length !== (plan.kind === "meeting" ? 2 : 1) ||
     new Set(plan.actors.map((actor) => actor.id)).size !== plan.actors.length ||
     plan.actors.some(
@@ -428,6 +432,40 @@ export function socialPlanCandidates(
           }
         }
       }
+    if (windows) {
+      const same = (p: SocialPlan, q: SocialPlan) =>
+        p.startMinute === q.startMinute &&
+        p.endMinute === q.endMinute &&
+        p.zoneId === q.zoneId &&
+        p.venueId === q.venueId;
+      // Project a legal shared slot down to a visit. Recheck capacity, since
+      // removing a companion can put them back on their ordinary route.
+      const solos = chosen.filter((p) => p.personal);
+      for (const p of chosen.filter((p) => p.kind === "meeting")) {
+        if (solos.length >= 7 || solos.some((s) => same(p, s))) continue;
+        const solo: SocialPlan = {
+          ...p,
+          id: "",
+          actors: p.actors.filter((a) => a.id === initiator),
+          revisions: { [initiator]: p.revisions[initiator]! },
+          kind: "avoidance",
+          personal: true,
+        };
+        solo.id = "social-plan-" + memoryHash([village.seed, solo]).slice(0, 32);
+        if (!village.residentPlans.plans.some((x) => x.id === solo.id) && socialPlanValid(village, solo, now)) {
+          chosen.push(solo);
+          solos.push(solo);
+        }
+      }
+      // Start with the owner's preferred outing, too. Never add a companion
+      // without a real candidate, including the time needed for an answer.
+      for (const solo of solos)
+        for (const id of included) {
+          if (chosen.some((p) => same(p, solo) && p.actors.some((a) => a.id === id))) continue;
+          const match = pools.get(id)?.find((p) => same(p, solo) && socialPlanValid(village, p, now));
+          if (match) chosen.push(match);
+        }
+    }
     return chosen;
   }
   return (

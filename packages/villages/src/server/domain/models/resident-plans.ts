@@ -10,6 +10,7 @@ export type SocialPlan = {
   kind: "meeting" | "avoidance";
   status: "planned" | "completed" | "cancelled" | "missed";
   followThrough?: true;
+  continuation?: { owner: string; key: string };
   personal?: true;
   /** Opt out of incidental conversation, never presence or witnessing. */
   privateTime?: true;
