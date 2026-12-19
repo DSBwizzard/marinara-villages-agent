@@ -4,7 +4,7 @@ import { RecallCapacityError } from "./recall-capacity.js";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { z } from "zod";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
-import { pendingInvitation, socialPlanSchema } from "../decoding/resident-plans-codec.js";
+import { invitationMessage, pendingInvitation, socialPlanSchema } from "../decoding/resident-plans-codec.js";
 import type { ResidentNarrationCapture } from "../models/resident-narration.js";
 import {
   CHARACTER_DIALOGUE_DIRECTION,
@@ -633,7 +633,7 @@ const personalContext = z
           .object({
             date: z.iso.date(),
             with: z.string().optional(),
-            purpose: z.string().max(240).optional(),
+            purpose: z.string().max(invitationMessage.maxLength!).optional(),
             wish: id.optional(),
           })
           .strict(),
@@ -697,7 +697,7 @@ const intention = z.union([
     .object({
       invite: id,
       outcome: outcome.optional(),
-      message: purpose.optional(),
+      message: invitationMessage.optional(),
       activity: purpose.optional(), // Pending requests captured before direct invitations.
       alternative: id.optional(),
       flexible: z.boolean().optional(),

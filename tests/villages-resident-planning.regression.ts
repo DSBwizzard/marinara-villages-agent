@@ -1818,7 +1818,8 @@ async function verifyInitiative(simulation: boolean) {
     assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
     const simple = {
       invite: input.context.personal!.choices.find((c) => c.id === offered.id)!.option,
-      message: "Would you like to fly a kite?",
+      message:
+        "Would you like to fly a kite? I have been thinking about our first attempt, and I would love to show you the new design. The wind looks perfect for a second try. I could bring the old one along, too, so we can compare them side by side.",
       why: "I am secretly practising for the contest.",
       pursue: "W1",
       flexible: true,
@@ -1830,10 +1831,11 @@ async function verifyInitiative(simulation: boolean) {
     assert.throws(() => readResidentPlanningProposal({ ...simple, pursue: "other-owner" }, input.context));
     const choice = packetBefore.options.find((o: any) => o.option === simple.invite);
     const { message, ...terms } = simple;
-    const oldInvite = { ...terms, activity: message };
+    const oldInvite = { ...terms, activity: "Fly a kite" };
+    assert(message.length > 180);
     assert.match(String(buildResidentPlanningMessages(input.context)[0].content), /maximum 180 characters/);
-    assert.throws(() => readResidentPlanningProposal({ ...simple, message: "x".repeat(181) }, input.context));
-    assert(readResidentPlanningProposal({ ...simple, message: "x".repeat(180) }, input.context).intent);
+    assert.throws(() => readResidentPlanningProposal({ ...simple, message: "x".repeat(481) }, input.context));
+    assert(readResidentPlanningProposal({ ...simple, message: "x".repeat(480) }, input.context).intent);
     assert.throws(() => readResidentPlanningProposal(oldInvite, input.context));
     assert.throws(() => readResidentPlanningProposal({ ...simple, activity: simple.why }, input.context));
     assert(

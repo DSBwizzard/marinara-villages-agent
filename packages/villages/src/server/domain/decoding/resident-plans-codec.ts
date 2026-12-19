@@ -12,6 +12,8 @@ const id = z.string().min(1).max(160),
         new Date(value + "T12:00:00.000Z").toISOString().slice(0, 10) === value,
     ),
   minute = z.number().int().min(0).max(1440);
+// Keep the actual words through reply, booking, reload and later recall.
+export const invitationMessage = z.string().trim().min(1).max(480);
 export const socialPlanSchema = z
   .object({
     id,
@@ -31,7 +33,7 @@ export const socialPlanSchema = z
     personal: z.literal(true).optional(),
     reviewed: z.literal(true).optional(),
     wishId: id.optional(),
-    purpose: z.string().trim().min(1).max(180).optional(),
+    purpose: invitationMessage.optional(),
   })
   .strict()
   .refine(
@@ -53,7 +55,7 @@ export const pendingInvitation = z
     id,
     by: id,
     to: id,
-    activity: z.string().trim().min(1).max(180),
+    activity: invitationMessage,
     offers: z.array(socialPlanSchema).min(1).max(2),
   })
   .strict()
