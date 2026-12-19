@@ -49,12 +49,13 @@ export async function runLiveSceneComparison(config, output) {
   assert.equal(chat.connectionId, config.connectionId);
   assert.equal((await call("/api/villages/connections")).narrationConnectionId, config.connectionId);
   const report = {
-    format: 1,
+    format: 2,
     measurement: "live-engine-usage",
     startedAt: new Date().toISOString(),
     declaredRuntimeIdentity: config.runtimeIdentity ?? null,
     installed: await call("/api/capability-packages/installed"),
     model: connection.model,
+    provider: connection.provider,
     providedRate: config.rate ?? null,
     actualInvoiceCostUsd: null,
     reasoningAccounting:
@@ -111,11 +112,16 @@ export async function runLiveSceneComparison(config, output) {
           });
         turn.errors = events.filter((event) => /error/iu.test(event.type ?? ""));
         const after = rows(await call(`/api/chats/${config.chatId}/messages`));
-        const message = after
-          .filter((row) => row.role === "assistant" && !before.some((old) => old.id === row.id))
-          .at(-1);
-        turn.published = !!message;
-        assert(message, "Game Mode must save a new response");
+        const replies = after.filter((row) => row.role === "assistant" && !before.some((old) => old.id === row.id));
+        turn.published = replies.length > 0;
+        assert(turn.published, "Game Mode must save a new response");
+        if (replies.length > 1) {
+          turn.ambiguousGenerationInfo = replies.map(
+            ({ extra }) => (typeof extra === "string" ? JSON.parse(extra) : extra)?.generationInfo ?? null,
+          );
+          assert.fail("Cannot attribute usage across multiple new assistant messages");
+        }
+        const [message] = replies;
         const extra = (typeof message.extra === "string" ? JSON.parse(message.extra) : message.extra) ?? {};
         const info = extra.generationInfo ?? {};
         turn.gameToolPlanning = extra.gameToolPlanning ?? null;
@@ -134,14 +140,32 @@ export async function runLiveSceneComparison(config, output) {
         turn.promptSha256 = extra.cachedPrompt
           ? createHash("sha256").update(JSON.stringify(extra.cachedPrompt)).digest("hex")
           : null;
-        turn.outputCharacters = message.content.length;
+        const saved = message.content ?? "";
+        turn.savedOutputCharacters = saved.length;
         assert(
           !turn.gameToolPlanning,
           "Use a controlled Game baseline without a separate tool-planning request; its usage is retained for inspection",
         );
         assert.equal(info.model, connection.model, "The comparison must retain the selected model");
+        const provider = info.provider ?? connection.provider;
+        assert.equal(provider, connection.provider, "The comparison must retain the selected provider");
+        // Engine stores native Claude prompt tokens net of reads and writes.
+        // The last request alone cannot represent a multi-request turn.
+        const usage = turn.usage;
+        assert(
+          Object.values(usage).every((n) => Number.isSafeInteger(n) && n >= 0),
+          "Invalid Game token count",
+        );
+        const cache = (usage.cachedPromptTokens ?? 0) + (usage.cacheWritePromptTokens ?? 0);
+        if (usage.promptTokens !== undefined) {
+          if (provider === "anthropic" || provider === "claude_subscription") usage.promptTokens += cache;
+          assert(cache <= usage.promptTokens, "Game cache exceeds total input");
+          if (turn.reportedRequestCount === 1 && info.tokensLastRequestInput != null)
+            assert.equal(usage.promptTokens, info.tokensLastRequestInput, "Inconsistent Game input accounting");
+        }
         turn.ratedCostUsd = price(turn.usage);
         assert.equal(turn.errors.length, 0, "Game Mode reported a generation error");
+        assert(saved.trim(), "Game Mode saved a blank response");
       } else {
         beforeUsage = await call("/api/villages/usage?details=1");
         assert.equal(beforeUsage.running, 0, "Use a quiet isolated world");

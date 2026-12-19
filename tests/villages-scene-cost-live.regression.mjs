@@ -12,6 +12,8 @@ const attempts = [],
   submissions = new Set();
 let generations = 0;
 let baselineProblem = "";
+let provider = "custom";
+let gameUsage = {};
 let resetLedger = false;
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
@@ -21,7 +23,7 @@ const server = createServer(async (request, response) => {
   const send = (value) => response.end(JSON.stringify(value));
   response.setHeader("Content-Type", "application/json");
   if (request.method === "GET" && path === "/api/connections/")
-    return send([{ id: "model", model: "fixture", provider: "custom", profileImportReviewRequired: "false" }]);
+    return send([{ id: "model", model: "fixture", provider, profileImportReviewRequired: "false" }]);
   if (path === "/api/chats/game") return send({ mode: "game", connectionId: "model" });
   if (path === "/api/capability-packages/installed")
     return send([{ id: "villages", version: "0.8.1", status: "active" }]);
@@ -73,7 +75,7 @@ const server = createServer(async (request, response) => {
     messages.push({
       id: "game:" + generations,
       role: "assistant",
-      content: "A reply.",
+      content: baselineProblem === "game-blank" ? " \n " : "A reply.",
       extra: {
         ...(baselineProblem === "planning"
           ? { gameToolPlanning: { usage: { promptTokens: 200, completionTokens: 30 } } }
@@ -86,9 +88,11 @@ const server = createServer(async (request, response) => {
           tokensCachedPrompt: 20,
           tokensReasoning: 30,
           requestCount: 1,
+          ...gameUsage,
         },
       },
     });
+    if (baselineProblem === "game-split") messages.push({ ...messages.at(-1), id: "extra:" + generations });
     return response.end(baselineProblem === "game-error" ? 'data: {"type":"error"}\n\n' : 'data: {"type":"done"}\n\n');
   }
   if (path === "/api/villages/rooms/turn") {
@@ -144,6 +148,8 @@ try {
   const expected = (80 * 0.3 + 20 * 0.006 + 50 * 1.2) / 1_000_000;
   assert.equal(report.turns[0].ratedCostUsd, expected, "Reasoning is already included in completion");
   assert.equal(report.turns[1].ratedCostUsd, expected);
+  assert.equal(report.turns[1].usage.promptTokens, 100);
+  assert.equal(report.turns[1].savedOutputCharacters, 8);
   assert.equal(report.turns[0].firstPassPublished, true);
   assert.equal(report.turns[1].firstPassPublished, true);
   assert.equal(report.turns[2].capabilityAttemptCount, 2);
@@ -156,6 +162,40 @@ try {
   assert.equal(report.turns[2].replayAttempts.length, 0);
   assert.equal(generations, 2);
   assert.equal(report.actualInvoiceCostUsd, null);
+  const compareGameUsage = async () => {
+    const result = await runLiveSceneComparison(
+      {
+        chatId: "game",
+        sessionId: "scene",
+        connectionId: "model",
+        pricingProvider: "custom",
+        rate: { input: 1, cached: 0.1, cacheWrite: 1.25, output: 5 },
+        pairs: [{ id: "accounting", message: "Hello." }],
+      },
+      resolve(".build-tmp", `scene-cost-live-test-${randomUUID()}.json`),
+    );
+    return result.turns[1];
+  };
+  provider = "anthropic";
+  gameUsage = { tokensCacheWritePrompt: 40, tokensLastRequestInput: 160 };
+  const native = await compareGameUsage();
+  assert.equal(native.generationInfo.tokensPrompt, 100);
+  assert.equal(native.usage.promptTokens, 160);
+  assert.equal(native.ratedCostUsd, (100 + 2 + 50 + 250) / 1_000_000);
+  gameUsage = { tokensCacheWritePrompt: 40, tokensLastRequestInput: 80, requestCount: 2 };
+  assert.equal((await compareGameUsage()).usage.promptTokens, 160);
+  provider = "custom";
+  gameUsage = { tokensCachedPrompt: null, tokensCacheWritePrompt: 0 };
+  const partial = await compareGameUsage();
+  assert(!("cachedPromptTokens" in partial.usage));
+  assert.equal(partial.usage.cacheWritePromptTokens, 0);
+  gameUsage = { tokensLastRequestInput: 120 };
+  await assert.rejects(compareGameUsage(), /Inconsistent Game input accounting/);
+  gameUsage = { tokensCachedPrompt: 101 };
+  await assert.rejects(compareGameUsage(), /cache exceeds/);
+  gameUsage = { provider: "different" };
+  await assert.rejects(compareGameUsage(), /selected provider/);
+  gameUsage = {};
   const retried = await runLiveSceneComparison(
     {
       chatId: "game",
@@ -206,6 +246,8 @@ try {
     ["lost-ack", true, /HTTP 500/],
     ["unobserved", null, /HTTP 500/],
     ["game-error", true, /generation error/],
+    ["game-blank", true, /blank response/],
+    ["game-split", true, /multiple new assistant messages/],
     ["game-no-reply", false, /must save a new response/],
   ]) {
     baselineProblem = problem;
@@ -227,9 +269,14 @@ try {
     const failed = JSON.parse(await readFile(output, "utf8")).turns.at(-1);
     assert.equal(failed.status, "failed");
     assert.equal(failed.published, published);
+    if (problem === "game-blank") assert.equal(failed.ratedCostUsd, expected);
+    if (problem === "game-split") {
+      assert.equal(failed.ambiguousGenerationInfo.length, 2);
+      assert.equal(failed.ratedCostUsd, null);
+    }
     assert.equal(
       failed.firstPassPublished,
-      ["game-no-reply", "held-ledger-error", "held-ledger-reset"].includes(problem) ? null : published,
+      ["game-no-reply", "game-split", "held-ledger-error", "held-ledger-reset"].includes(problem) ? null : published,
     );
     assert.deepEqual(
       failed.failedResponseCosts,
