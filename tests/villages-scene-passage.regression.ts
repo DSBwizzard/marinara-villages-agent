@@ -534,8 +534,8 @@ await runCase("scene-passage/full-room", async () => {
   const promise = "I’ll save you the last slice.";
   try {
     host.model.chatComplete = async (messages) => {
-      assert(messages[0].content.includes("pick up on each other's words and actions or stay quiet"));
       assert.doesNotMatch(messages[0].content, /react in turn/);
+      assert(messages[0].content.includes("something of their own to add"));
       assert(messages[0].content.includes("Leave room for an intimate answer"));
       const attitudes = messages.find((row) => row.content.includes("Private Perspectives"))?.content;
       assert(attitudes?.includes('["kit","mara","I still want to make time for her."]'));
@@ -1251,7 +1251,8 @@ await runCase("scene-passage/private-guidance", async () => {
       assert.match(notes[0].content, /Private subtext for the writer only/);
       assert(notes[0].content.includes(JSON.stringify([thought + " "])));
       const [direction, ...playerOnly] = messages.at(-1)!.content.split("\n");
-      assert(direction.includes("If Mara invites"));
+      assert(notes[0].content.includes("If Mara invites"));
+      assert(!direction.includes("[plan]"));
       assert.deepEqual(playerOnly, ['"Hello, Mara."']);
       return { content: reply, finishReason: "stop" };
     };

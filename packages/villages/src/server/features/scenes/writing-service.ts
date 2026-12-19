@@ -461,7 +461,7 @@ export function createSceneWriting({
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const residentDirection =
       "Let the person addressed respond in their own voice. Let their concerns and relationships shape what they notice, say and leave unsaid. Give a moment room to unfold beyond the first reaction when it matters. A quiet gesture can be enough. " +
-      "Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. The game handles access and bookings.";
+      "Keep each person's words their own. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. The game handles access and bookings.";
     const settingProfile = JSON.stringify({
       player: player.name,
       world: village.worldName,
@@ -626,7 +626,7 @@ export function createSceneWriting({
               ]
             : []),
           ...(people.length > 1
-            ? ["Let people pick up on each other's words and actions or stay quiet. Leave room for an intimate answer."]
+            ? ["Let others join when they have something of their own to add. Leave room for an intimate answer."]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
@@ -722,7 +722,7 @@ export function createSceneWriting({
             (planning.length === 1 ? planning[0].name : "a listed resident") +
             " invites the player to meet later or proposes a time, begin that paragraph with " +
             (planning.length === 1 ? planning[0].name : "Name") +
-            ": [plan] “…” so the player can arrange it. Only confirmed appointments are booked."
+            ": [plan] “…” to open planning. Even a booking does not prove attendance."
           : "";
         const submissionText = remote
           ? player.name +
@@ -736,7 +736,6 @@ export function createSceneWriting({
               (writerSubmission[0].kind === "speech"
                 ? " speaks only (no action or handoff)."
                 : " attempts only this action. " + outcome) +
-              (cue ? " " + cue : "") +
               "\n" +
               writerInput
             : passage.privateGuidance || solo
@@ -751,8 +750,7 @@ export function createSceneWriting({
                   ),
                   "",
                   "Continue with the residents and the world only." +
-                    (attempt ? " " + outcome : " No player action or handoff.") +
-                    (cue ? "\n\n" + cue : ""),
+                    (attempt ? " " + outcome : " No player action or handoff."),
                 ].join("\n");
         const changes = reaction
           ? [
@@ -791,8 +789,11 @@ export function createSceneWriting({
             { text: changes },
             {
               text: planning.length
-                ? "Current hours replace earlier claims. Each resident knows their own.\n" +
-                  planning.map((p) => p.text).join("\n")
+                ? [
+                    "For scheduling only. Current hours supersede earlier claims. Each resident knows their own.",
+                    ...planning.map((p) => p.text),
+                    cue,
+                  ].join("\n")
                 : "",
             },
           ],
