@@ -1981,6 +1981,10 @@ async function verifyInitiative(simulation: boolean) {
     );
     const selected = readResidentPlanningProposal(simple, input.context);
     assert(selected.intent && "invite" in selected.intent);
+    assert.deepEqual(readResidentPlanningProposal({ ...simple, type: "json_object" }, input.context), selected);
+    assert.throws(() => readResidentPlanningProposal({ ...simple, type: "visit" }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ ...simple, type: "json_object", visit: "S1" }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ type: "json_object" }, input.context));
     assert.equal(row.date, offered.dateKey);
     assert.equal(
       row.from.split(":").reduce((h: string, m: string) => Number(h) * 60 + Number(m)),
@@ -2132,6 +2136,15 @@ async function verifyInitiative(simulation: boolean) {
     };
     assert.throws(() => readResidentPlanningProposal({ ...outing, why: "A competing reason." }, input.context));
     assert.throws(() => readResidentPlanningProposal({ ...outing, wish: true }, input.context));
+    const repeated = readResidentPlanningProposal(
+      { ...outing, type: "json_object", pursue: "W1", wish: false },
+      input.context,
+    );
+    assert.equal(repeated.planId, solo.id);
+    assert.equal(repeated.planWishId, aim);
+    assert.throws(() =>
+      readResidentPlanningProposal({ ...outing, wish: false, why: "Another reason." }, input.context),
+    );
     assert.throws(() => readResidentPlanningProposal({ ...outing, invite: simple.invite }, input.context));
     assert.throws(() => readResidentPlanningProposal({ ...outing, type: "letter" }, input.context));
     f.payload({ ...outing, ...(simulation ? { type: "json_object", pursue: "W1" } : {}) });
@@ -2227,6 +2240,10 @@ async function verifyInitiative(simulation: boolean) {
     }
     assert.throws(() => readResidentPlanningProposal(simple, replyInput.context));
     assert.equal(readResidentPlanningProposal({ answer: "decline" }, replyInput.context).invitation?.answer, "decline");
+    assert.equal(
+      readResidentPlanningProposal({ answer: "decline", type: "json_object" }, replyInput.context).invitation?.answer,
+      "decline",
+    );
     const instead = "Could we meet for breakfast another morning?";
     assert.throws(() => readResidentPlanningProposal({ answer: "accept", instead }, replyInput.context));
     assert.throws(() =>

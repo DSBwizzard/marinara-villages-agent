@@ -1435,6 +1435,18 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       payload = action;
     }
   }
+  // A provider may echo the requested response format. Strip only that
+  // literal label on an actual choice. Other types and actions stay strict.
+  if (context.personal.exact && raw.type === "json_object" && Object.keys(raw).length > 1) {
+    const { type: _format, ...decision } = asRecord(payload);
+    payload = decision;
+  }
+  // Declining to add a new Wish is compatible with one outing, including a
+  // step towards a separate existing Wish. A positive or competing aim is not.
+  if (context.personal.exact && "visit" in raw && raw.wish === false) {
+    const { wish: _none, ...decision } = asRecord(payload);
+    payload = decision;
+  }
   // Optional private commentary is independent of the selected mechanical terms.
   // Never discard disclosure screening, required motives, targets or competing actions.
   if (
