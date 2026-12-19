@@ -460,7 +460,8 @@ export function createSceneWriting({
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const residentDirection =
-      "Let the person addressed answer in their own voice. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. Improvise feelings, gestures, atmosphere and what people want next. The game handles access and bookings.";
+      "Let the person addressed respond in their own voice. Let their concerns and relationships shape what they notice, say and leave unsaid. Give a moment room to unfold beyond the first reaction when it matters. A quiet gesture can be enough. " +
+      "Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. The game handles access and bookings.";
     const settingProfile = JSON.stringify({
       player: player.name,
       world: village.worldName,
@@ -625,7 +626,9 @@ export function createSceneWriting({
               ]
             : []),
           ...(people.length > 1
-            ? ["Let people respond to each other when it matters. Leave room for an intimate answer."]
+            ? [
+                "Let people pick up on each other's words and actions as their interests draw them in. Others can stay quiet.",
+              ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
