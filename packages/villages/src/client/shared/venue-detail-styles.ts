@@ -1,0 +1,118 @@
+import { ELEMENT_TAG as P } from "./constants.js";
+
+// Live Venue and Location pages share a profile with the separate Founding editor.
+const profile = `.${P}-workspace-content .${P}-venue-profile[data-venue-details]`;
+export const VENUE_DETAIL_STYLES = `
+${profile}{
+ --venue-ink:#f0dfbc;--venue-muted:#e0d2bb;--venue-accent:#b5bc98;--venue-line:#edd7ac50;--venue-tint:#dfcca215;
+ --venue-action-ink:#292938;--venue-warning:#f6beaa;--venue-reading-width:min(100%,clamp(320px,42%,29.2rem));
+ color:var(--venue-ink);padding:clamp(22px,3cqw,36px) clamp(24px,4cqw,48px);font:400 18px/1.45 var(--menu-font);
+}
+${profile}[data-storybook-daylight]{
+ --foreground:#213e36;--venue-ink:#213e36;--venue-muted:#28473f;--venue-line:#416b5755;--venue-tint:#e7efdc66;
+ --venue-accent:#416b57;--venue-action-ink:white;--venue-warning:#802e1d;--menu-field:#e7efdc99;--menu-field-border:#668d81;
+}
+${profile}::before{content:""}
+${profile}[data-storybook-daylight]::before{background:linear-gradient(90deg,#b7d5e2f5,#b7d5e2df 32%,#b7d5e292 46%,transparent 70%)}
+${profile} :is(.${P}-workspace-venue-header,.${P}-venue-sections,.${P}-venue-profile-body){width:var(--venue-reading-width);min-width:0}
+${profile} .${P}-venue-navigation{margin-bottom:20px}
+${profile} .${P}-venue-back{font-size:17px;color:inherit}
+${profile} .${P}-workspace-venue-header{padding-bottom:10px}
+${profile} .${P}-storybook-heading{font-size:clamp(35px,3.6cqw,44px);line-height:1.2;padding:0;border:0;color:inherit}
+${profile} .${P}-venue-sections{gap:clamp(14px,2.4cqw,30px);border-color:var(--venue-line)}
+${profile} .${P}-venue-sections button{position:relative;min-height:52px;border:0;padding:0;color:inherit;font-size:19px}
+${profile} .${P}-venue-sections button[aria-pressed=true]{font-weight:700;color:inherit}
+${profile} .${P}-venue-sections button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 0;height:3px;border-radius:3px;background:var(--venue-accent)}
+${profile} .${P}-venue-profile-body{padding:0}
+${profile} .${P}-venue-summary{font:400 20px/1.6 var(--menu-font)}
+${profile} .${P}-venue-summary p{margin:24px 0 0;white-space:pre-line}
+${profile} .villages-venue-actions{display:flex;gap:22px;align-items:center;margin-top:26px}
+${profile} .villages-venue-actions button,${profile} .${P}-venue-zone-list .villages-people-actions button{
+ display:inline-flex;gap:8px;align-items:center;justify-content:center;padding:0;min-height:44px;border:0;background:none;color:inherit;cursor:pointer;font:400 18px/1.3 var(--menu-font)
+}
+${profile} .villages-venue-actions .${P}-venue-primary{margin:0;min-width:166px;min-height:50px;padding:8px 16px;border-radius:9px;background:var(--venue-accent);color:var(--venue-action-ink);font-weight:700}
+${profile} .villages-venue-actions svg{width:21px;height:21px}
+${profile} :is(.${P}-venue-zone-details,.${P}-venue-connections,.${P}-venue-profile-body>.villages-manage){margin-block-start:16px}
+${profile} .${P}-venue-zone-list .villages-people-actions{justify-content:start;margin:14px 0 0;padding:0}
+${profile} .${P}-venue-zone-picker{grid-template-columns:minmax(0,1fr);gap:0;max-width:none;margin:0}
+${profile} .${P}-venue-zone-picker button{
+ display:flex;flex-wrap:nowrap;gap:14px;align-items:center;text-align:left;font:inherit;min-height:86px;padding:14px 26px 14px 0;
+ border:0;border-bottom:1px solid var(--venue-line);border-radius:0;background:none;color:inherit
+}
+${profile} .${P}-venue-zone-picker .${P}-venue-zone-thumb{
+ display:grid;place-items:center;flex:none;min-width:0;width:84px;height:60px;overflow:hidden;border-radius:7px;
+ background:var(--venue-tint);box-sizing:border-box;border:0;box-shadow:inset 0 0 0 1px var(--venue-line);color:inherit
+}
+${profile} .${P}-venue-zone-thumb img{width:100%;height:100%;object-fit:cover}
+${profile} .${P}-venue-zone-thumb svg{width:23px;height:23px}
+${profile} .${P}-venue-zone-caption{flex:1;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+${profile} .${P}-venue-zone-caption>span{font:600 19px/1.35 var(--menu-font);color:inherit}
+${profile} .${P}-venue-zone-caption small{color:var(--venue-muted);font:500 15px/1.35 system-ui}
+${profile} .${P}-venue-zone-picker [data-restricted] small{color:var(--venue-warning)}
+${profile} .${P}-venue-zone-chevron{right:4px;font-size:26px;line-height:1}
+${profile} .villages-arrangement-summary .${P}-venue-zone-caption{display:flex;align-items:center;flex-wrap:nowrap;gap:8px}
+${profile} .villages-arrangement-summary .${P}-venue-zone-caption>span{flex:0 1 auto}
+${profile} .villages-arrangement-summary .${P}-venue-zone-thumb{width:52px;height:52px;border-radius:50%}
+${profile} .villages-arrangement-summary .${P}-venue-zone-caption>small{font:inherit;color:inherit;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+${profile} .villages-roster-place{display:flex;align-items:center;gap:7px;min-height:52px;border-bottom:1px solid var(--venue-line);overflow-wrap:anywhere}
+${profile} .villages-roster-place svg{flex:none;width:19px;height:19px}
+${profile} .villages-venue-runners-row .${P}-venue-zone-thumb{display:none}
+${profile} .villages-venue-runners-row .${P}-venue-zone-caption>span{font:inherit;flex:none}
+${profile} .villages-venue-runners-row button:disabled{opacity:1;cursor:default}
+${profile} .villages-venue-runners-row button:disabled .${P}-venue-zone-chevron{display:none}
+${profile} .villages-venue-roster .${P}-directory-grid{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;gap:0;padding:0}
+${profile} .villages-venue-roster .${P}-directory-card{
+ flex-flow:row;gap:13px;min-height:86px!important;padding:12px 4px 12px 0!important;justify-content:start;
+ border:0;background:none;box-shadow:none;color:inherit;width:100%;text-align:left;font:inherit
+}
+${profile} .villages-venue-roster .${P}-directory-card+.${P}-directory-card{border-top:1px solid var(--venue-line)}
+${profile} .villages-venue-roster .${P}-directory-card::after{content:"";margin-left:auto;width:8px;height:8px;flex:none;border:solid currentColor;border-width:1.5px 1.5px 0 0;rotate:45deg}
+${profile} .villages-venue-roster .${P}-avatar{width:55px;height:55px;border-radius:50%;overflow:hidden}
+${profile} .villages-venue-roster .${P}-directory-card strong{font-weight:600}
+${profile} .villages-venue-roster .${P}-directory-card .${P}-directory-text{min-width:0;white-space:normal}
+${profile} .villages-profile-fallback svg{width:55%;height:55%}
+${profile} button:focus-visible{outline:2px solid var(--venue-accent);outline-offset:1px}
+@media(hover:hover){
+ ${profile} :is(.${P}-venue-sections,.villages-venue-actions,.villages-people-actions) button:enabled:hover{text-decoration:underline;text-underline-offset:4px}
+ ${profile} :is(.${P}-venue-zone-picker,.villages-venue-roster) button:enabled:hover{background-color:var(--venue-tint)}
+}
+@container (max-width:700px){
+ ${profile}{
+  --venue-reading-width:100%;--venue-art-height:min(62cqh,calc(100cqh - 264px));
+  padding:10px 16px max(18px,calc(var(--venue-art-height) * .63));font-size:16px;
+ }
+ ${profile}::before{content:none}
+ ${profile} .${P}-venue-photo{
+  inset:auto 0 0;height:var(--venue-art-height);
+  mask-image:linear-gradient(180deg,transparent,#0001 12%,#0003 26%,#0009 42%,#000e 59%,black 78%)
+ }
+ ${profile}:has(.${P}-venue-zone-list:not([inert])) .${P}-venue-photo{
+  mask-image:linear-gradient(180deg,transparent,#0001 20%,#0003 31%,#0009 43%,black 68%)
+ }
+ ${profile} .${P}-venue-photo img{object-position:left bottom}
+ ${profile} .${P}-venue-navigation{margin-bottom:14px}
+ ${profile} .${P}-venue-back{font-size:16px}
+ ${profile} .${P}-storybook-heading{font-size:clamp(27px,8.2cqw,32px)}
+ ${profile} .${P}-workspace-venue-header{padding-bottom:8px}
+ ${profile} .${P}-venue-sections{gap:0;flex-wrap:nowrap}
+ ${profile} .${P}-venue-sections button{flex:1;min-height:47px;text-align:center;font-size:clamp(14px,4.4cqw,17px)}
+ ${profile} .${P}-venue-sections button:nth-child(3){flex:1.5}
+ ${profile} .${P}-venue-sections button[aria-pressed=true]::after{inset-inline:10%}
+ ${profile} .${P}-venue-summary{font-size:17px}
+ ${profile} .${P}-venue-summary p{margin-top:21px}
+ ${profile} .villages-venue-actions{gap:13px;margin-top:23px}
+ ${profile} .villages-venue-actions button,${profile} .${P}-venue-zone-list .villages-people-actions button{font-size:16px}
+ ${profile} .villages-venue-actions .${P}-venue-primary{flex:1;min-width:0}
+ ${profile} .${P}-venue-zone-picker button{gap:12px;padding-right:22px;min-height:0}
+ ${profile} .${P}-venue-zone-picker .${P}-venue-zone-thumb{width:72px;height:56px}
+ ${profile} .${P}-venue-zone-caption>span,${profile} .villages-venue-roster .${P}-directory-card strong{font-size:17px}
+ ${profile} .${P}-venue-zone-caption small{font-size:13px}
+ ${profile} .villages-arrangement-summary .${P}-venue-zone-thumb{width:44px;height:44px}
+ ${profile} .villages-venue-runners-row button{min-height:68px}
+ ${profile} .villages-venue-roster .${P}-directory-card{min-height:76px!important}
+ ${profile} .villages-venue-roster .${P}-avatar{width:47px;height:47px}
+}
+@container (max-width:700px) and (max-height:690px){
+ ${profile}{--venue-art-height:max(120px,calc(100cqh - 310px))}
+}
+`;

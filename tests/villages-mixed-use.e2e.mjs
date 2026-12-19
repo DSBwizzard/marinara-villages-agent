@@ -32,6 +32,33 @@ await withBrowser(browser, async () => {
     await expect(home.page.getByRole("button", { name: "Propose changes" })).toHaveCount(0);
     assert.equal(home.requests.length, 0);
     await home.finish();
+    for (const canManage of [true, false]) {
+      const empty = await mount(false, width, {
+        cleanName: true,
+        prepareSeed(seed) {
+          Object.assign(seed.settings.venues[0].accessView, { canManage, managerIds: [] });
+        },
+      });
+      const button = (name) => empty.page.getByRole("button", { name, exact: true });
+      await button("Assignments").click();
+      await button("Workers None").click();
+      const managers = button("Venue managers Unassigned");
+      await expect(managers).toBeVisible();
+      if (canManage) {
+        await managers.click();
+        await button("You").click();
+        await button("Save").click();
+        await expect.poll(() => empty.requests.length).toBe(1);
+        assert.deepEqual(empty.requests[0].body.managerIds, ["player"]);
+        assert.equal(empty.requests[0].body.expectedRevision, 1);
+        await empty.reply(0);
+        await expect(empty.page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
+      } else {
+        await expect(managers).toBeDisabled();
+        assert.equal(empty.requests.length, 0);
+      }
+      await empty.finish();
+    }
     for (const count of [3, 8]) {
       const f = await mount(false, width, {
         page: "edit",
@@ -59,7 +86,13 @@ await withBrowser(browser, async () => {
       await f.page.getByRole("button", { name: /^Workers/ }).click();
       const people = f.page.locator(".marinara-capability-villages-venue-profile");
       const card = people.locator(".marinara-capability-villages-directory-card").first();
-      assert.ok((await card.boundingBox()).width <= 146, "Cards stay compact");
+      const managers = people.getByRole("button", { name: /^Venue managers/ });
+      await expect(managers).toBeVisible();
+      assert.ok((await managers.boundingBox()).y < (await card.boundingBox()).y);
+      await managers.click();
+      await expect(people.getByRole("heading", { name: "Venue managers" })).toBeVisible();
+      await people.getByRole("button", { name: "← Workers", exact: true }).click();
+      await expect(managers).toBeVisible();
       assert.deepEqual(
         await people.locator(".marinara-capability-villages-directory-card strong").allTextContents(),
         f.seed.villagers.map((row) => row.name).slice(0, 4),
@@ -93,7 +126,10 @@ await withBrowser(browser, async () => {
     });
     await f.page.addScriptTag({ content: styles.outputFiles[0].text });
     await f.page.getByRole("button", { name: "About", exact: true }).click();
-    await f.page.getByRole("button", { name: /^Runs this Venue/ }).click();
+    await expect(f.page.getByRole("button", { name: /Runs this Venue|Venue managers/ })).toHaveCount(0);
+    await f.page.getByRole("button", { name: "Assignments", exact: true }).click();
+    await f.page.getByRole("button", { name: /^Workers/ }).click();
+    await f.page.getByRole("button", { name: /^Venue managers/ }).click();
     await f.page.getByRole("button", { name: "Nobody", exact: true }).click();
     await f.page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => f.requests.length).toBe(1);
@@ -103,9 +139,10 @@ await withBrowser(browser, async () => {
     await f.page.evaluate(() => window.h.revision());
     await expect(f.page.getByRole("button", { name: "You", exact: true })).toHaveAttribute("aria-pressed", "true");
     await f.reply(0);
-    await expect(f.page.getByRole("heading", { name: "Runs this Venue", exact: true })).toBeVisible();
+    await expect(f.page.getByRole("heading", { name: "Venue managers", exact: true })).toBeVisible();
     await f.page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await f.page.getByRole("button", { name: "Assignments", exact: true }).click();
+    await expect(f.page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
+    await f.page.getByRole("button", { name: "← Assignments", exact: true }).click();
     await expect(f.page.getByRole("button", { name: /^Visitors/ })).toHaveCount(0);
     await f.page.getByRole("button", { name: "Zones", exact: true }).click();
     await f.page.getByRole("region", { name: "Zones", exact: true }).getByRole("button").first().click();

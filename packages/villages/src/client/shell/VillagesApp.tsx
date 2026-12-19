@@ -563,7 +563,10 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
   if (screen === "home" && !home) setHome(true);
   if (screen === "venue" && !arriving && venueId && venue !== venueId) setVenue(venueId);
   if (screen === "menu" && page !== "villagers" && !menus.includes(page)) setMenus([...menus, page]);
-  const arrival = arriving && venueId ? <VenueScreen key={venueId} controller={controller} fromMap /> : undefined;
+  const arrival =
+    arriving && venueId ? (
+      <VenueScreen key={venueId} controller={controller} fromMap storybookDaylight={daylight} />
+    ) : undefined;
   return (
     <>
       {home ? (

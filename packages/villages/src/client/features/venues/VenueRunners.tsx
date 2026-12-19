@@ -6,12 +6,16 @@ import { ELEMENT_TAG as P } from "../../shared/constants.js";
 import { messageFrom } from "../../shared/api.js";
 
 export function VenueRunnersRow({
+  label = "Runs this Venue",
+  empty = "Nobody",
   ids,
   nameOf,
   disabled,
   onOpen,
 }: {
   ids: readonly string[];
+  label?: string;
+  empty?: string;
   nameOf(id: string): string;
   disabled?: boolean;
   onOpen(): void;
@@ -19,8 +23,8 @@ export function VenueRunnersRow({
   return (
     <nav className={`${P}-venue-zone-picker villages-arrangement-summary villages-venue-runners-row`}>
       <VenueZoneRow
-        name="Runs this Venue"
-        accessLabel={ids.length === 0 ? "Nobody" : ids.length === 1 ? nameOf(ids[0]!) : String(ids.length)}
+        name={label}
+        accessLabel={ids.length === 0 ? empty : ids.length === 1 ? nameOf(ids[0]!) : String(ids.length)}
         disabled={disabled}
         onOpen={onOpen}
       />
@@ -29,6 +33,7 @@ export function VenueRunnersRow({
 }
 
 export function VenueRunners({
+  label = "Runs this Venue",
   ids,
   people,
   disabled,
@@ -37,6 +42,7 @@ export function VenueRunners({
   onBusyChange,
 }: {
   ids: readonly string[];
+  label?: string;
   people: readonly VenuePerson[];
   disabled?: boolean;
   onSave(ids: string[]): Promise<boolean> | boolean;
@@ -51,7 +57,7 @@ export function VenueRunners({
     return () => onBusyChange?.(false);
   }, [busy, onBusyChange]);
   return (
-    <section className="villages-manage" aria-label="Runs this Venue">
+    <section className="villages-manage" aria-label={label}>
       <fieldset disabled={disabled || busy}>
         <button
           type="button"
@@ -62,7 +68,7 @@ export function VenueRunners({
           Nobody
         </button>
         <VenuePeoplePicker
-          title="Runs this Venue"
+          title={label}
           people={people}
           selectedIds={selected}
           onSelect={(id) =>
@@ -85,7 +91,7 @@ export function VenueRunners({
               try {
                 if (await onSave(selected)) onBack();
               } catch (cause) {
-                setError(messageFrom(cause, "Could not save who runs this Venue."));
+                setError(messageFrom(cause, "Could not save Venue managers."));
               } finally {
                 setBusy(false);
               }

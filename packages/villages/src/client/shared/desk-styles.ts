@@ -1,4 +1,5 @@
 import { STORYBOOK_DAY, STORYBOOK_NIGHT } from "./storybook-colors.js";
+import { VENUE_DETAIL_STYLES } from "./venue-detail-styles.js";
 import { VENUE_MANAGE_STYLES } from "./venue-manage-styles.js";
 const P = "marinara-capability-villages";
 
@@ -106,7 +107,7 @@ export const DESK_STYLES = `
 .${P}-venue-profile[data-storybook-daylight] .${P}-storybook-heading{border-color:var(--venue-accent)}
 .${P}-venue-profile[data-storybook-daylight] :is(.${P}-venue-zone-picker small,.${P}-venue-assignments small){color:var(--venue-muted)}
 .${P}-workspace-content .${P}-venue-profile[data-storybook-daylight] :is(.${P}-venue-back,.${P}-venue-sections button[aria-pressed="true"],.${P}-venue-zone-caption>span){color:var(--venue-ink)}
-.${P}-venue-profile[data-storybook-daylight] .${P}-venue-zone-picker button[aria-current="true"]{border-inline-start-color:var(--venue-accent);background:var(--venue-selected)}
+.${P}-venue-profile[data-storybook-daylight]:not(:where([data-venue-details])) .${P}-venue-zone-picker button[aria-current="true"]{border-inline-start-color:var(--venue-accent);background:var(--venue-selected)}
 .${P}-venue-profile[data-storybook-daylight] :is(.${P}-venue-name-field,.${P}-venue-zone-thumb){background:var(--venue-surface);color:var(--venue-ink)}
 .${P}-venue-profile[data-storybook-daylight] .${P}-venue-name-field button{color:var(--venue-accent)}
 .${P}-desk-workspace[data-theme="day"] .${P}-venue-profile:not([data-storybook-daylight]){color:#f0dfbc;--foreground:#f0dfbc;--secondary:#514157;--menu-field:#74536755;--menu-field-border:#b47f92aa;--border:#a39b8460;--menu-tab-line:#d29399}
@@ -250,16 +251,16 @@ export const DESK_STYLES = `
  .${P}-venue-profile::before{background:linear-gradient(180deg,#26213480,#262134b8 145px,#262134a6 320px,#26213485)}
  .${P}-venue-profile[data-room-backdrop="true"]::before{background:linear-gradient(180deg,#262134c2,#262134bd 240px,#262134a6 290px,#26213422 420px,#26213415)}
  .${P}-venue-profile[data-storybook-daylight]::before{background:linear-gradient(180deg,#d9e8e0f7,#d9e8e0ee 260px,#d9e8e0c9 520px,#d9e8e080)}
- .${P}-venue-profile[data-storybook-daylight] .${P}-venue-zone-picker button:not([aria-current="true"]){background:#e7efdce8}
+ .${P}-venue-profile[data-storybook-daylight]:not(:where([data-venue-details])) .${P}-venue-zone-picker button:not([aria-current="true"]){background:#e7efdce8}
  .${P}-venue-profile .${P}-venue-photo{bottom:auto;height:100cqh}
  .${P}-venue-profile .${P}-venue-navigation{margin-bottom:4px}
  .${P}-venue-profile :is(.${P}-workspace-venue-header,.${P}-venue-sections,.${P}-venue-profile-body){width:min(100%,30rem)}
- .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-photo{position:relative;inset:auto;z-index:0;order:1;height:clamp(90px,20cqh,165px);flex:none;margin-block:8px 0;overflow:hidden;border-radius:6px}
- .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-photo:empty{display:none}
- .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-photo img{object-position:50% 55%}
- .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-profile-body{order:2}
- .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-primary{margin-top:0}
- .${P}-venue-profile:has(.${P}-venue-zone-picker:not([inert])){padding-block-end:4px}
+ .${P}-venue-profile:not(:where([data-venue-details])):has(.${P}-workspace-about) .${P}-venue-photo{position:relative;inset:auto;z-index:0;order:1;height:clamp(90px,20cqh,165px);flex:none;margin-block:8px 0;overflow:hidden;border-radius:6px}
+ .${P}-venue-profile:not(:where([data-venue-details])):has(.${P}-workspace-about) .${P}-venue-photo:empty{display:none}
+ .${P}-venue-profile:not(:where([data-venue-details])):has(.${P}-workspace-about) .${P}-venue-photo img{object-position:50% 55%}
+ .${P}-venue-profile:not(:where([data-venue-details])):has(.${P}-workspace-about) .${P}-venue-profile-body{order:2}
+ .${P}-venue-profile:not(:where([data-venue-details])):has(.${P}-workspace-about) .${P}-venue-primary{margin-top:0}
+ .${P}-venue-profile:not(:where([data-venue-details])):has(.${P}-venue-zone-picker:not([inert])){padding-block-end:4px}
  .${P}-venue-zone-picker{max-width:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
  .${P}-venue-zone-picker button{display:grid;grid-template-columns:clamp(38px,12cqw,56px) minmax(0,1fr);gap:6px;min-height:50px;padding:4px 14px 4px 5px;border:1px solid #c2a6a550;border-inline-start:3px solid transparent;border-radius:6px;background:#32273b88}
  .${P}-venue-zone-picker button[aria-current="true"]{background:#5c394ed9}
@@ -315,4 +316,5 @@ export const DESK_STYLES = `
  .${P}-desk-workspace[data-desk="places"] .${P}-home[data-mobile="true"]>.${P}-explore-nav{display:flex}
 }
 ${VENUE_MANAGE_STYLES}
+${VENUE_DETAIL_STYLES}
 `;

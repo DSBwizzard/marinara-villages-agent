@@ -459,6 +459,17 @@ await withBrowser(browser, async () => {
       (await Promise.all([heading.boundingBox(), tabs.boundingBox()])).map(({ x, y }) => [x, y]);
     await page.evaluate(() => document.fonts.ready);
     const aboutPosition = await headerPosition();
+    await expect(venue.getByText("Venue managers", { exact: true })).toHaveCount(0);
+    const photo = venue.locator("." + P + "-venue-photo");
+    if (mobile) {
+      const box = await photo.boundingBox();
+      const arrival = await home.locator("[data-arrival]").boundingBox();
+      assert(box.y > aboutPosition[1][1] && box.height >= 120, "Artwork fades in below the tabs");
+      assert(Math.abs(box.y + box.height - (await venue.boundingBox()).y - (await venue.boundingBox()).height) <= 1);
+      assert(box.height <= arrival.height * 0.63, "The bottom artwork leaves the upper reading area clear");
+      assert.notEqual(await photo.evaluate((node) => getComputedStyle(node).maskImage), "none");
+      await expect(home.locator("." + P + "-explore-nav")).toBeHidden();
+    }
     for (const section of ["Zones", "Assignments", "About"]) {
       await tabs.getByRole("button", { name: section, exact: true }).click();
       if (mobile) {
@@ -468,8 +479,7 @@ await withBrowser(browser, async () => {
       }
       if (section === "Zones") {
         const thumb = venue.locator("." + P + "-venue-zone-thumb").first();
-        if (mobile) await expect(thumb.locator("img")).toBeVisible();
-        else await expect(thumb).toBeHidden();
+        await expect(thumb.locator("img")).toBeVisible();
       }
     }
     if (mobile && height === 580) {
@@ -482,10 +492,9 @@ await withBrowser(browser, async () => {
       await expect(list.locator("." + P + "-venue-zone-caption")).toHaveCount(6);
       const cards = list.getByRole("button").filter({ has: page.locator("." + P + "-venue-zone-caption") });
       const [first, second, third] = await Promise.all([0, 1, 2].map((index) => cards.nth(index).boundingBox()));
-      assert(first.y === second.y && first.x < second.x && third.x === first.x && third.y > first.y);
-      await expect
-        .poll(() => scroller.evaluate((node) => node.scrollHeight - node.clientHeight))
-        .toBeLessThanOrEqual(1);
+      assert(first.x === second.x && first.y < second.y && third.x === first.x && third.y > second.y);
+      assert(first.width > width * 0.8);
+      await expect(list.getByRole("button").first()).toBeInViewport();
       const roomWithArtwork = list.getByRole("button", { name: /^Room 1\b/ });
       await expect(roomWithArtwork.locator("img")).toHaveAttribute("src", roomImage.url);
       await expect(venue.locator("." + P + "-venue-zone-editor")).toHaveCSS("translate", "100%");
@@ -527,7 +536,10 @@ await withBrowser(browser, async () => {
       await expect(roomWithArtwork).toBeFocused();
       await expect(backdrop).toHaveAttribute("src", market.presentation.image.url);
       const lastZone = list.getByRole("button", { name: /^Room 5/ });
+      await lastZone.scrollIntoViewIfNeeded();
       await expect(lastZone).toBeInViewport({ ratio: 1 });
+      const beforeLastZone = await scroller.evaluate((node) => node.scrollTop);
+      assert(beforeLastZone > 0);
       await expect(lastZone.locator("." + P + "-venue-zone-thumb svg")).toBeVisible();
       await lastZone.click();
       await expect(backToZones).toBeFocused();
@@ -539,7 +551,7 @@ await withBrowser(browser, async () => {
       await backToZones.press("Escape");
       await expect(lastZone).toBeFocused();
       await expect(lastZone).toHaveAttribute("aria-current", "true");
-      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(0);
+      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(beforeLastZone);
     }
     await screenshot("arrival");
     await page.keyboard.press("Escape");

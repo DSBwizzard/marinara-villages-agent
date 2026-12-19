@@ -39,10 +39,11 @@ export const EXPLORATION_STYLES = `
   --menu-font:"village-letter-lora",Georgia,serif;
   color:var(--foreground); background:var(--background); font-family:var(--menu-font);
 }
+/* Keep the camera and its surrounding layout stationary beneath the full-height arrival. */
+.${P}-venue-arrival + .${P}-explore-nav { visibility:hidden; }
 /* Map arrivals sit outside the scrolling desk stage. */
 .${P}-venue-arrival .${P}-workspace-body { height:100%; }
 .${P}-venue-arrival .${P}-workspace-content { flex:1; overflow:auto; overscroll-behavior-y:contain; padding:0; }
-.${P}-home-full[data-mobile="true"] .${P}-venue-arrival { bottom:calc(56px + var(--villages-exploration-inset,0px)); }
 @media (prefers-reduced-motion:no-preference) {
   .${P}-venue-arrival { animation:${P}-arrival-fade .2s ease-out both; }
 }

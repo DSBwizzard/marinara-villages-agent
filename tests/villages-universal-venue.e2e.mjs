@@ -301,7 +301,7 @@ await withBrowser(browser, async () => {
     await profile.getByRole("button", { name: /^Residents/ }).click();
     await expect(profile.getByRole("button", { name: "Mara", exact: true })).toBeVisible();
     await expect(profile.getByRole("button", { name: "Eli", exact: true })).toHaveCount(0);
-    await profile.getByRole("button", { name: "← Warehouse home", exact: true }).click();
+    await profile.getByRole("button", { name: "← Assignments", exact: true }).click();
     await tabs.getByRole("button", { name: "About", exact: true }).click();
     await expect(about.getByRole("heading", { name: /Lives here|Works here/ })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();

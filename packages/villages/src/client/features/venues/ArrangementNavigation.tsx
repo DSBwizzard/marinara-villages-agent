@@ -54,8 +54,9 @@ export function ArrangementSummary({
       {(zoneId === "exterior" ? [] : (["home", "work"] as const)).map((kind) => (
         <VenueZoneRow
           key={kind}
+          icon={kind === "home" ? "house" : "work"}
           name={arrangementLabel(kind, !!zoneId)}
-          accessLabel={String(arrangementIds(place, kind, zoneId).length)}
+          accessLabel={String(arrangementIds(place, kind, zoneId).length || "None")}
           disabled={disabled}
           onOpen={() => onOpen(kind)}
         />
