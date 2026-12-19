@@ -244,6 +244,7 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
       const prior = used.get(key(idea)) ?? [];
       let best = -1,
         high = -Infinity;
+      let selected = idea.choice;
       for (const [j, slot] of slots.entries()) {
         if (out[j] || (idea.date && slot.date !== idea.date)) continue;
         const day = dates.indexOf(slot.date);
@@ -251,9 +252,10 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
         if (!distance || (distance === 1 && idea.rhythm !== "habit")) continue;
         const sameDay = out.filter((x, k) => x && slots[k]!.date === slot.date);
         if (idea.choice.nap && sameDay.some((x) => x?.nap)) continue;
-        // Slot boundaries can move. Match the actual activity, including short rests.
-        const middle =
-          slot.startMinute + Math.min(slot.endMinute - slot.startMinute, idea.choice.maxMinutes ?? 1440) / 2;
+        // An unspecified errand should not absorb a whole free morning. Vary its
+        // length by day, keeping replay stable and explicit durations intact.
+        const minutes = idea.choice.maxMinutes ?? 45 + (hashString([seed, slot.date, key(idea)].join("/")) % 4) * 15;
+        const middle = slot.startMinute + Math.min(slot.endMinute - slot.startMinute, minutes) / 2;
         if (idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part) continue;
         const samePlace = idea.choice.venueId && sameDay.some((x) => x?.venueId === idea.choice.venueId);
         const score =
@@ -264,10 +266,11 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
         if (score > high) {
           high = score;
           best = j;
+          selected = { ...idea.choice, maxMinutes: minutes };
         }
       }
       if (best >= 0) {
-        out[best] = idea.choice;
+        out[best] = selected;
         used.set(key(idea), [...prior, dates.indexOf(slots[best]!.date)]);
       }
     }

@@ -305,9 +305,20 @@ await runCase("weekly-agenda/founding-replies", () => {
   ];
   const partial = ideas(suggestions);
   assert.deepEqual(partial, ideas(suggestions));
-  assert.deepEqual(partial, [
-    [null, ...dates.slice(1).map((date) => ({ activity: "Draw " + date, venueId: "", nap: false }))],
-  ]);
+  assert(partial && partial !== "basic");
+  assert.deepEqual(
+    partial[0]!.map((choice) => choice?.activity ?? null),
+    [null, ...dates.slice(1).map((date) => "Draw " + date)],
+  );
+  const habits = ideas([{ label: "Listen to the bells", rhythm: "habit" }]);
+  assert(habits && habits !== "basic");
+  const lengths = habits[0]!.flatMap((choice) => (choice ? [choice.maxMinutes!] : []));
+  assert(lengths.length === 5 && lengths.every((m) => m >= 45 && m <= 90));
+  assert(new Set(lengths).size > 1);
+  assert.deepEqual(habits, ideas([{ label: "Listen to the bells", rhythm: "habit" }]));
+  const project = ideas([{ label: "Paint scenery", minutes: 210, date: dates[0] }]);
+  assert(project && project !== "basic");
+  assert.equal(project[0]![0]?.maxMinutes, 210);
   assert.equal(ideas([{ label: "Nowhere", place: 99 }]), "basic");
   assert.equal(ideas([{ label: "Out of date", date: "1999-11-01" }]), "basic");
   assert.equal(handler.recoverSavedResult!(renewal, []), undefined);
