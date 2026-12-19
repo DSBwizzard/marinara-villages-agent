@@ -532,6 +532,7 @@ await runCase("scene-passage/full-room", async () => {
   });
   const gesture = "Mara draws the green cup closer.";
   const promise = "I’ll save you the last slice.";
+  const aside = "[murmuring] “Still warm” — a pause — “if we're lucky.”";
   try {
     host.model.chatComplete = async (messages) => {
       assert.doesNotMatch(messages[0].content, /react in turn/);
@@ -545,7 +546,9 @@ await runCase("scene-passage/full-room", async () => {
       assert(messages[1].cacheBreakpoint);
       return {
         content:
-          "Mara: “Wait.”\n\n[action mara]: " +
+          "Mara: “Wait.”\n\n" +
+          aside +
+          "\n\n[action mara]: " +
           gesture +
           "\n\nMara: “" +
           promise +
@@ -566,8 +569,14 @@ await runCase("scene-passage/full-room", async () => {
       assert(!viewNow(h, "guest"));
       const { view, e } = episode(h, "cup-promise");
       assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
+      assert(e.segments.some((s) => s.kind === "narration" && !s.contributorId && s.content === aside));
+      assert(first.lines.some((line: { content: string }) => line.content === aside));
       assert(!JSON.stringify(e.segments).includes("[memories]"));
       for (const id of [...first.activeIds, "guest"]) {
+        assert.equal(
+          view(id).some((row) => row.text === aside),
+          id !== "guest",
+        );
         assert.equal(
           view(id).some((row) => row.text.includes(promise)),
           id !== "guest",
@@ -588,6 +597,7 @@ await runCase("scene-passage/full-room", async () => {
           ["user", "assistant"],
         );
         assert(messages.some((row) => row.content.includes("save you the last slice")));
+        assert(messages.some((row) => row.content.includes(aside)));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
         return {
           content:
@@ -1599,6 +1609,17 @@ await runCase("scene-passage/voice", async () => {
     '[1] {"scene":[]}',
   ])
     assert.equal(readScenePassage(text, room, undefined, true).value, null, text);
+  for (const words of ['Which "there" did you mean?', "I heard “come” from here."]) {
+    assert.equal(read(JSON.stringify({ words }))?.segments[0].text, words);
+    assert.equal(read(words), null);
+  }
+  for (const words of [
+    'Did "wait" mean "come" instead?',
+    'Did "wait" mean this? Kit: No.',
+    'Did "wait" mean this? [plan]',
+  ]) {
+    assert.equal(read(JSON.stringify({ words })), null);
+  }
   for (const raw of [answer, "“" + answer + "”", JSON.stringify(answer), JSON.stringify({ words: answer })]) {
     assert.deepEqual(read(raw), {
       segments: [{ kind: "dialogue", speakerId: "aqua", targetId: "player", text: answer }],
@@ -1606,6 +1627,13 @@ await runCase("scene-passage/voice", async () => {
   }
   for (const raw of [
     'Mara lifts the crate. "Ready."',
+    'Aqua whispers "wait" and closes the door.',
+    'She whispers "wait" and closes the door.',
+    "Kit shouts “come” from outside.",
+    'I heard "come over" from here.',
+    'I heard "come" from here. Kit: Yes.',
+    'I heard "come" and "go" from here.',
+    'I heard "come" from here. [private] Wait.',
     "Mara sets it down. ‘All done.’",
     "Mara: I can see you.",
     "Mara： Wait.",
@@ -1639,6 +1667,11 @@ await runCase("scene-passage/voice", async () => {
   const invited = { ...current, kind: "room" as const, planners: ["mara"] };
   const ask = "Mara: [plan] “Tomorrow?”";
   const entrance = { ...invited, boundedNotes: true as const };
+  const lead = "Mara: “Wait.”\n\n";
+  for (const bad of ["[unknown] “Hi.”", "[private] “Hi.”", "[murmuring] “Hi.” [plan]", "[murmuring] “Hi.”\n[aside]"]) {
+    assert.equal(readScenePassage(lead + bad, entrance, identify).value, null);
+  }
+  assert.equal(readScenePassage(lead + "[murmuring] “Hi.”", { ...entrance, privateReply: true }, identify).value, null);
   for (const word of ["wave", "no", "yes"]) {
     const result = readScenePassage("Mara:" + word + '\n\nMara steps down.\n\nMara: "Hello."', entrance, identify);
     assert.deepEqual(result.value?.segments[0], { kind: "narration", contributorId: "mara", text: word });
@@ -2067,8 +2100,9 @@ await runCase("scene-passage/doorway", async () => {
         assert(!text.includes("Write a social scene"));
         assert(!m.some((row) => row.role === "assistant"));
         assert.match(m.at(-1)!.content, /calls to Aqua \(hearing only, no view\): "What did you hear\?"/);
+        assert(text.includes('Return {"words":"…"}'));
         return {
-          content: "Aqua: Just you calling. What happened?",
+          content: JSON.stringify({ words: 'Just you calling. What did "hear" mean?' }),
           finishReason: "stop",
         };
       };
@@ -2096,7 +2130,7 @@ await runCase("scene-passage/doorway", async () => {
       assert(
         episode(cold, "door-answer")
           .view("player")
-          .some((row) => row.speakerId === "aqua" && row.text === "Just you calling. What happened?"),
+          .some((row) => row.speakerId === "aqua" && row.text === 'Just you calling. What did "hear" mean?'),
       );
       cold.model.chatComplete = async () => {
         throw new Error("Duplicate addressed Send purchased another reply");

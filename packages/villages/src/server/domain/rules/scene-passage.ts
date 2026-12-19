@@ -62,14 +62,21 @@ const legacyDoorway = z
 
 // The address fixes the speaker and audience. Never extract a quotation from mixed prose.
 function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: string) => string | undefined) {
-  if (raw.startsWith("{") || raw.startsWith("\x60\x60\x60")) {
+  const explicit = raw.startsWith("{") || raw.startsWith("\x60\x60\x60");
+  if (explicit) {
     const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
-    const legacy = z.object({ words: text }).strict().safeParse(value);
-    if (!legacy.success) return;
-    raw = legacy.data.words;
+    const answer = z.object({ words: text }).strict().safeParse(value);
+    if (!answer.success) return;
+    raw = answer.data.words;
   }
   const label = /^([^:\r\n\[\]{}"“”]+):[ \t]+/u.exec(raw);
   if (label && resolveSpeaker?.(label[1]) === speaker) raw = raw.slice(label[0].length);
+  // Only the explicit words field distinguishes emphasis from a quote
+  // inside narration. Validate the entire line and keep its punctuation.
+  if (explicit) {
+    const check = raw.replace(/(?<=\p{L} )(?:"([\p{L}\p{M}]+)"|“([\p{L}\p{M}]+)”)(?= \p{L})/u, "$1$2");
+    if (check !== raw && !/["“”‘]/u.test(check) && singleSpeakerWords(check)) return text.safeParse(raw).data;
+  }
   return text.safeParse(singleSpeakerWords(raw)).data;
 }
 
@@ -320,7 +327,22 @@ export function readScenePassage(
       /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(remaining.normalize("NFKC"))
     )
       return invalid;
-    if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
+    if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) {
+      // Keep an audible delivery caption as unattributed prose. Unknown
+      // bracket labels may introduce private material or control records.
+      if (
+        scope.kind !== "room" ||
+        !scope.publicLines ||
+        !scope.boundedNotes ||
+        scope.privateReply ||
+        scope.privateGuidance ||
+        remaining !== paragraph.trim() ||
+        !segments.length ||
+        !/^\[murmuring\][ \t]+(?:"[^"“”]+?"|“[^"“”]+?”)/u.test(remaining) ||
+        /[\r\n\u2028\u2029\[\]{}<>\x60]/u.test(remaining.slice("[murmuring]".length).normalize("NFKC"))
+      )
+        return invalid;
+    }
     if (!remaining) return invalid;
     const canSpeak = captions && !impression && remaining === paragraph.trim();
     // Identify the speaker only at original boundaries, never after wrapping.

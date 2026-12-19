@@ -711,7 +711,7 @@ export function createSceneWriting({
           (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
         const format = remote
-          ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
+          ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
