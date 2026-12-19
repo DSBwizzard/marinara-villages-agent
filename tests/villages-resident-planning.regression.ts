@@ -1743,6 +1743,27 @@ async function verifyInitiative(simulation: boolean) {
       { for: [by], owner: by, text: wish.reflection?.text, source: ["reflection"], class: "desire" },
     ]);
     assert.deepEqual(readResidentPlanningProposal({ thought: "I like tea." }, input.context).intent, {});
+    const outing = {
+      visit: solo.id,
+      activity: "I will sketch in the square.",
+      thought: "I need a little quiet to concentrate.",
+    };
+    assert.throws(() => readResidentPlanningProposal({ ...outing, why: "A competing reason." }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ ...outing, wish: true }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ ...outing, invite: simple.invite }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ ...outing, type: "letter" }, input.context));
+    f.payload({ ...outing, ...(simulation ? { type: "json_object", pursue: "W1" } : {}) });
+    const beforeCalls = f.calls.length;
+    const note = await f.service.handler.generate(input);
+    const resultState = structuredClone(f.state);
+    f.service.handler.apply(resultState, input, note, opts);
+    assert.equal(f.calls.length, beforeCalls + 1);
+    assert.equal(resultState.residentPlans.plans.at(-1)?.id, solo.id);
+    assert(!JSON.stringify(resultState.residentPlans).includes(outing.thought));
+    const rationale = resultState.continuity.versions.find((v) => v.text === outing.thought)!;
+    assert.equal(rationale.class, "motivation");
+    const owner = resultState.continuity.records.find((r) => r.id === rationale.rootId)!;
+    assert.deepEqual(Object.keys(owner.heads), [continuityHolderKey(continuityActor(resultState, by!)!)]);
     const project = { visit: solo.id, activity: "I will draw a bird.", wish: "I want to draw every bird in town." };
     f.payload(project);
     const personal = await f.service.handler.generate(input);

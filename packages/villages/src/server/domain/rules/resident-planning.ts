@@ -681,8 +681,14 @@ const intention = z.union([
       wish: purpose.optional(),
       pursue: id.optional(),
       ...privateReason,
+      type: z.literal("json_object").optional(),
+      thought: purpose.optional(),
     })
-    .strict(),
+    .strict()
+    // A single solo decision may carry its private reason under either label.
+    // Never turn a separate Wish, competing motive or other action into an outing.
+    .refine((row) => !row.thought || (!row.why && !row.wish))
+    .transform(({ type: _format, thought, ...row }) => (thought ? { ...row, why: thought } : row)),
   z.object({ answer: z.enum(["accept", "decline", "alternative"]), ...privateReason }).strict(),
   z.object({ letter: z.string().trim().min(1).max(2000) }).strict(),
   z
