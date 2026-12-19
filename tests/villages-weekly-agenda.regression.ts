@@ -353,6 +353,43 @@ await runCase("weekly-agenda/personal-renewal", () => {
     assert(result && result !== "basic");
     return result[0]!;
   };
+  const previousHours = room.access!.visitorHours;
+  room.access!.visitorHours = [{ days: ["Thursday"], start: "07:00", end: "16:00" }];
+  const guests = personalPlaces(world, "guest", agenda, now, slots);
+  const guest = guests.find((g) => g.zoneId === room.id);
+  assert(guest?.slots?.length);
+  assert(
+    guest.slots.every((i) => slots[i]!.date === second && slots[i]!.startMinute >= 420 && slots[i]!.startMinute < 960),
+  );
+  room.access!.visitorHours = previousHours;
+  const available = openings[index - 1]!.slots;
+  openings[index - 1]!.slots = guest.slots;
+  const restricted = life([
+    { label: "Read near the window", place: index, days: [1, 2, 3] },
+    { label: "Stay past closing", place: index, when: "evening" },
+  ]);
+  assert.deepEqual(
+    restricted.flatMap((item, i) => (item ? [[item.activity, slots[i]!.date]] : [])),
+    [["Read near the window", second]],
+  );
+  openings[index - 1]!.slots = available;
+  const repeats = life([
+    { label: "Stretch", kind: "routine", days: [1, 3, 5] },
+    { label: "Sketch", day: second },
+    { label: "Duplicate", days: [1, 1] },
+    { label: "Ambiguous", days: [1, 3], times: 2 },
+    { label: "Invalid", days: [8] },
+    { label: "Wrong day", day: third, date: second },
+  ]);
+  assert.deepEqual(
+    repeats.flatMap((item, i) => (item ? [[item.activity, slots[i]!.date]] : [])),
+    [
+      ["Stretch", date],
+      ["Sketch", second],
+      ["Stretch", third],
+      ["Stretch", agendaDateKey(days[4]!)],
+    ],
+  );
   const leisure = life([
     { label: "Juggle folded paper birds", place: index, date },
     { label: "Volunteer to sort books", place: index, date: second, kind: "extra", minutes: 30 },
