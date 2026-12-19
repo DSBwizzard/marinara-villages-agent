@@ -320,6 +320,23 @@ await runCase("weekly-agenda/personal-renewal", () => {
   assert.equal(sameHabit.filter(Boolean).length, 3);
   const changedHabit = read([{ label: "Drawing", times: 1 }]);
   assert.equal(changedHabit.filter(Boolean).length, 1);
+  const byDays = read([
+    { label: "Drawing", days: 4, minutes: 45 },
+    { label: "Reading", days: 2, times: 2 },
+    { label: "Conflict", days: 3, times: 6 },
+    { label: "Out of range", days: 8 },
+    { label: "Bad count", days: "3" },
+    { label: "Last step", project: "print", days: 3 },
+  ]);
+  assert.deepEqual(
+    byDays,
+    read([
+      { label: "Drawing", times: 4, minutes: 45 },
+      { label: "Reading", times: 2 },
+      { label: "Last step", project: "print" },
+    ]),
+  );
+  assert.equal(byDays.filter((c) => c?.activity === "Drawing").length, 4);
   const rest = read([{ label: "Second nap", kind: "nap", minutes: 45, date: second }]);
   assert.equal(apply(rest), 0);
   assert.equal(apply(personal), 9);

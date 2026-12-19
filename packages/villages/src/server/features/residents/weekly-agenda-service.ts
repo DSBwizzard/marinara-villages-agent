@@ -139,7 +139,7 @@ function renewalIdeas(rows: unknown, resident: Input["residents"][number]) {
   const seen = new Set<string>(),
     blocked = new Set<string>();
   for (const row of Array.isArray(rows) ? rows.slice(0, 32) : []) {
-    const { when = "any", rhythm, date, project, times, kind, ...fields } = asRecord(row);
+    const { when = "any", rhythm, date, project, days, times = days, kind, ...fields } = asRecord(row);
     // A bad middle step cannot leave an apparently independent final step.
     if (project !== undefined) {
       if (typeof project !== "string" || !project.trim() || project.length > 64 || blocked.has(project)) continue;
@@ -148,6 +148,8 @@ function renewalIdeas(rows: unknown, resident: Input["residents"][number]) {
     const part = typeof when === "string" ? DAY_PARTS.indexOf(when) : -1;
     if (when !== "any" && part < 0) continue;
     if (date !== undefined && (typeof date !== "string" || !resident.slots.some((s) => s.date === date))) continue;
+    // A model can echo the "days" count from recent plans. Both forms must agree when supplied together.
+    if (days !== undefined && days !== times) continue;
     if (times !== undefined && (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 7))
       continue;
     if (
