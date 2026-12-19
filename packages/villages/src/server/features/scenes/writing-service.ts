@@ -605,7 +605,7 @@ export function createSceneWriting({
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
           if (label) {
-            labels.push(label + ": “…”");
+            labels.push(label);
             named.push(characterId);
           }
         }
@@ -626,7 +626,9 @@ export function createSceneWriting({
               ]
             : []),
           ...(people.length > 1
-            ? ["Let others join when they have something of their own to add. Leave room for an intimate answer."]
+            ? [
+                "Leave room for an intimate answer. Let a direct question stay between two people unless someone else has a reason to step in.",
+              ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
@@ -659,7 +661,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise the present. Recall only established details from the latest witnessed change or corrected facts. Keep roles and terms exact. Let people be unsure of the rest. Questions supply no facts. Only a completed handoff transfers possession.",
+              text: "Stay here through the last line. Improvise the present. Recall who said, asked or offered what from witnessed words. A question leaves its premise open. For events, follow the latest witnessed change or correction. Keep roles and terms exact. Let people be unsure. Only a completed handoff transfers possession.",
             },
             ...(!remote && !solo
               ? [
@@ -667,10 +669,12 @@ export function createSceneWriting({
                     text:
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
-                        ? (people.length > 1
-                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
-                            : "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n") +
-                          labels.join("\n")
+                        ? people.length > 1
+                          ? "Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate. Available names: " +
+                            JSON.stringify(labels)
+                          : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
+                            labels[0] +
+                            ": “…”"
                         : "Keep private reflections internal."),
                   },
                 ]
@@ -720,9 +724,9 @@ export function createSceneWriting({
         const cue = planning.length
           ? "If " +
             (planning.length === 1 ? planning[0].name : "a listed resident") +
-            " invites the player to meet later or proposes a time, begin that paragraph with " +
+            " invites the player to meet later or suggests when, even with details open, start their line with " +
             (planning.length === 1 ? planning[0].name : "Name") +
-            ": [plan] “…” to open planning. Even a booking does not prove attendance."
+            ": [plan] “…” to let the player arrange it."
           : "";
         const submissionText = remote
           ? player.name +

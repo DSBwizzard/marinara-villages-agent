@@ -535,13 +535,15 @@ await runCase("scene-passage/full-room", async () => {
   try {
     host.model.chatComplete = async (messages) => {
       assert.doesNotMatch(messages[0].content, /react in turn/);
-      assert(messages[0].content.includes("something of their own to add"));
       assert(messages[0].content.includes("Leave room for an intimate answer"));
       const attitudes = messages.find((row) => row.content.includes("Private Perspectives"))?.content;
       assert(attitudes?.includes('["kit","mara","I still want to make time for her."]'));
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
-      assert(messages.some((m) => m.content.includes("Put speech on its own line as below")));
+      const format = messages[1].content;
+      const names = JSON.parse(format.split("Available names: ")[1]);
+      assert.deepEqual(names.sort(), ["Mara", "jay", "kit", "nell"]);
+      assert.equal(format.split(": “…”").length, 2, "One format example, regardless of cast size");
       assert(messages.some((m) => m.content.includes('"about":"speaker ID"') && m.content.includes("[memories]: []")));
       assert(messages[1].cacheBreakpoint);
       return {
@@ -1343,6 +1345,7 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[0].content.includes("Only the player's own words can commit them"));
         assert(messages[0].content.includes("until the player accepts it"));
         const reminder = messages.find((row) => row.cacheBreakpoint)!.content;
+        assert(reminder.includes("who said, asked or offered what"));
         assert(reminder.includes("roles and terms"));
         assert(reminder.includes("completed handoff"));
         assert(!boundary.includes("lasting trust"));

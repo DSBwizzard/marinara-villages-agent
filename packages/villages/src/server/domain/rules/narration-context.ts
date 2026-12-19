@@ -747,11 +747,18 @@ export function narrationContinuityContext(
       ...emptyPart(),
       ...(localHistory && { passageReference: true as const }),
       block: {
-        text: JSON.stringify(
-          localHistory
-            ? { ...(showCalendar && { confirmedAppointments: [] }), ...appointments }
-            : { confirmedAppointments: appointments.confirmedAppointments },
-        ),
+        text:
+          JSON.stringify(
+            localHistory
+              ? { ...(showCalendar && { confirmedAppointments: [] }), ...appointments }
+              : { confirmedAppointments: appointments.confirmedAppointments },
+          ) +
+          (showCalendar && !appointments.confirmedAppointments
+            ? "\nNo current booking shared here. Agreeing to meet leaves the hour open until both accept it."
+            : "") +
+          (showCalendar && (appointments.confirmedAppointments || appointments.recentAppointments)
+            ? "\nA booking does not prove attendance."
+            : ""),
         evidenceId: "confirmed-appointments",
       },
     });

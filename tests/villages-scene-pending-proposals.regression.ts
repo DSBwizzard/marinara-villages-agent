@@ -162,7 +162,7 @@ await runCase("scene-proposals/planning", async () => {
     await send(
       "Would you like to compare maps?",
       "Mara: [plan] “Shall we meet tomorrow and spread them out?”",
-      ["Mara: [plan]", '"confirmedAppointments":[]', "Even a booking does not prove attendance"],
+      ["Mara: [plan]", '"confirmedAppointments":[]', "even with details open"],
       ["agendaDestinations", "Work proposers", "Native housing requests"],
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
@@ -230,6 +230,18 @@ await runCase("scene-proposals/planning", async () => {
     );
     assert.equal((await read("offers")).residents[0].suggestsPlan, true);
     assert.equal((await read("offers")).appointments.length, 0);
+    await send("I'd like to see you.", "Mara: [plan] “How about three?”", []);
+    await send("Where did you find this map?", "Mara: “The attic. I'll bring it at three.”", [
+      "Suggested, not booked.",
+    ]);
+    await send("Did we settle on a time?", "Mara: “I suggested three. Would that work?”", [
+      "How about three?",
+      "Where did you find this map?",
+      "No current booking shared here",
+      "until both accept it",
+    ]);
+    assert.equal((await read("offers")).appointments.length, 0);
+    assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
     await send(
       "Tomorrow at noon?",
       "[decline] I'd prefer to leave that open.",
@@ -313,8 +325,13 @@ await runCase("scene-proposals/planning", async () => {
     await send(
       "What did we arrange?",
       "Mara: “Next week, I think.”",
-      ['"status":"upcoming"', '"when":"tomorrow 12:00', '"activity":"Compare maps"'],
-      ['"confirmedAppointments":[]'],
+      [
+        '"status":"upcoming"',
+        '"when":"tomorrow 12:00',
+        '"activity":"Compare maps"',
+        "A booking does not prove attendance",
+      ],
+      ['"confirmedAppointments":[]', "No current booking shared here"],
     );
     mock.timers.setTime(Date.parse("2026-11-11T10:00:00.000Z"));
     await send("When was that again?", "Mara: “Today at noon.”", ['"when":"today 12:00', "Next week, I think."]);
@@ -329,7 +346,11 @@ await runCase("scene-proposals/planning", async () => {
       { ...plan, time: { ...plan.time, startMinute: 780, endMinute: 810 } },
     );
     mock.timers.setTime(Date.parse("2026-11-11T13:00:00.000Z"));
-    await send("Did we go?", "Mara: “We planned to.”", ['"status":"slot ended"', '"confirmedAppointments":[]']);
+    await send("Did we go?", "Mara: “We planned to.”", [
+      '"status":"slot ended"',
+      '"confirmedAppointments":[]',
+      "A booking does not prove attendance",
+    ]);
     const fit = host.model.fitContext;
     host.model.fitContext = (messages, options) => {
       mock.timers.setTime(Date.parse("2026-11-12T10:00:00.000Z"));
