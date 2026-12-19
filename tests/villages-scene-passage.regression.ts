@@ -891,6 +891,7 @@ async function checkSharedExperience(trailer: string) {
         if (scenario === "corrected") assert(prompt.includes(correction));
         if (scenario === "pair") {
           assert(prompt.includes("Earlier exchange"));
+          assert(prompt.includes('Player: "' + words + '"\n\nMara: “' + answer + "”"));
           assert(!prompt.includes("Is the paving wet?"));
         }
         return { content: "Mara folds her umbrella.", finishReason: "stop" };

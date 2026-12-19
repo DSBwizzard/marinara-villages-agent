@@ -638,7 +638,11 @@ export function narrationContinuityContext(
         uncitedTranscript: true,
         provenance,
         block: {
-          text: [exchange.player, exchange.reply].filter(Boolean).join("\n\n"),
+          // Recalled exchanges share a single message. Keep the speaker with
+          // the quote when there is no separate player turn to identify it.
+          text: [!transcript && exchange.player ? "Player: " + exchange.player : exchange.player, exchange.reply]
+            .filter(Boolean)
+            .join("\n\n"),
           evidenceId: "episode-context:" + view.id,
           optional: "history",
           ...(transcript && {
