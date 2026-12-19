@@ -169,6 +169,14 @@ export function weeklyPlanner(
       author: kind === "thought" ? people[0] : s.kind === "dialogue" ? who(s.speakerId) : undefined,
     }));
     const facts = (episode?.commandReceipts ?? []).map((r) => r.text);
+    // Rejection details can contain raw replies and private evidence. Show safe reasons only.
+    for (const skipped of episode?.rejectedEffects ?? []) {
+      facts.push(
+        skipped.reason === "Memory: A shared Wish needs its owner's current aim and a witnessed contribution"
+          ? "Villages left a Wish open. The owner must hear the other person's contribution and the reply must cite it."
+          : "Villages skipped an optional update that failed validation.",
+      );
+    }
     const invitation = native.get(id + ":invitation");
     if (invitation) facts.push(invitation.r.text);
     if (kind === "meeting" && id)

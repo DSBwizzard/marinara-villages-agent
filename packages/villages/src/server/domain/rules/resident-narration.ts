@@ -149,7 +149,9 @@ const meetingWish = z
       })
       .strict()
       .refine((goal) => !goal.retire || !!goal.replace),
-    z.object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.tuple([label]) }).strict(),
+    z
+      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label).min(1).max(2) })
+      .strict(),
   ])
   .refine((w) => w.owner === w.for[0]);
 const savedPrivatePerspective = z.union([
@@ -248,9 +250,12 @@ export function captureResidentNarration(
   opportunity: ResidentPlanningOpportunity,
   historical = false,
   share?: number,
+  participantsOnly = false,
 ): ResidentNarrationCapture {
   if (share === undefined)
-    return fitOptionalRecall((share) => captureResidentNarration(state, opportunity, historical, share));
+    return fitOptionalRecall((share) =>
+      captureResidentNarration(state, opportunity, historical, share, participantsOnly),
+    );
   memoryRequire(opportunity.kind !== "world", "resident narration cannot admit a world development opportunity");
   memoryRequire(
     opportunity.actorIds.length > 0 &&
@@ -310,7 +315,7 @@ export function captureResidentNarration(
       }
     : captureContinuityContext(
         state,
-        historical || opportunity.id.startsWith("initiative-")
+        historical || participantsOnly || opportunity.id.startsWith("initiative-")
           ? opportunity.actorIds
           : ["player", ...opportunity.actorIds],
         opportunity.facts.join(" "),
@@ -907,7 +912,10 @@ function prepareResidentNarration(
             goal.retire === "fulfilled"
               ? {
                   ...goal,
-                  source: [{ segment: goal.source[0], perceive: { kind: "words", by: [goal.owner] } }, "self"],
+                  source: [
+                    ...goal.source.map((segment) => ({ segment, perceive: { kind: "words", by: [goal.owner] } })),
+                    "self",
+                  ],
                 }
               : goal;
           personal = true;
@@ -968,7 +976,13 @@ function prepareResidentNarration(
       }
       if (proposal.retire === "fulfilled" && (proposal.class === "desire" || wishes.length)) {
         const target = wishes.find((entry) => entry.for === proposal.owner);
-        const [ref] = proposal.source;
+        const speech = proposal.source.flatMap((ref) => {
+          if (typeof ref !== "object" || !("segment" in ref)) return [];
+          const line = lines.find(
+            (l) => l.id === labels[ref.segment] && l.kind === "dialogue" && l.heardBy.includes(proposal.owner!),
+          );
+          return line ? [line] : [];
+        });
         memoryRequire(
           value.encounter &&
             target &&
@@ -981,15 +995,8 @@ function prepareResidentNarration(
             Array.isArray(proposal.for) &&
             proposal.for.length === 1 &&
             proposal.for[0] === proposal.owner &&
-            typeof ref === "object" &&
-            "segment" in ref &&
-            lines.some(
-              (line) =>
-                line.id === labels[ref.segment] &&
-                line.kind === "dialogue" &&
-                line.speakerId !== proposal.owner &&
-                line.heardBy.includes(proposal.owner!),
-            ),
+            speech.some((line) => line.speakerId !== proposal.owner) &&
+            (speech.length === 1 || (speech.length === 2 && speech.some((line) => line.speakerId === proposal.owner))),
           "A shared Wish needs its owner's current aim and a witnessed contribution",
         );
       }

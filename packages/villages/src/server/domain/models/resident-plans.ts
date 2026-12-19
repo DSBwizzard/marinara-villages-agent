@@ -11,6 +11,8 @@ export type SocialPlan = {
   status: "planned" | "completed" | "cancelled" | "missed";
   followThrough?: true;
   personal?: true;
+  /** An explicit uneventful review needs no permanent personal Memory. */
+  reviewed?: true;
   wishId?: string;
   /** Shared invitation terms. The sender's reason stays in their own Memory. */
   purpose?: string;

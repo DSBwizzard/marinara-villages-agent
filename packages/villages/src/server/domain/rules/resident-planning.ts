@@ -319,7 +319,9 @@ function groupsAt(village: VillageState, at: ZonedDate, conflicts: ReadonlySet<s
   return { groups, presence };
 }
 // A tie between simultaneous groups must not depend on the order of the roster.
-function visitPriority(village: VillageState, date: string, actors: string[]) {
+function visitPriority(village: VillageState, at: ZonedDate, actors: string[]) {
+  const date = localDateKey(at),
+    minute = at.getHours() * 60 + at.getMinutes();
   const recent = village.eventAttempts?.decisions ?? [];
   const last = (id: string) =>
     recent.findLastIndex(
@@ -328,10 +330,34 @@ function visitPriority(village: VillageState, date: string, actors: string[]) {
         e.people.includes(id) &&
         (!e.source?.incarnations[id] || e.source.incarnations[id] === findCardCharacter(village, id)?.incarnation),
     );
-  const pair = recent.findLastIndex((e) => e.kind === "encounter" && actors.every((id) => e.people.includes(id)));
+  const pair = recent.findLastIndex(
+    (e) =>
+      (e.kind === "encounter" || e.kind === "Planned meeting") &&
+      e.result === "Shared an encounter" &&
+      actors.every(
+        (id) =>
+          e.people.includes(id) &&
+          (!e.source?.incarnations[id] || e.source.incarnations[id] === findCardCharacter(village, id)?.incarnation),
+      ),
+  );
+  // A short Agenda overlap may be the only chance to follow a player-arranged
+  // introduction. Rank actual presence, never a private suggestion or activity text.
+  const blocks = actors.map((id) =>
+    agendaAt(village.villagers.find((v) => v.characterId === id)?.agenda ?? null, minute, at),
+  );
+  const shared = blocks.every((b) => b?.venueId && b.venueId === blocks[0]?.venueId && b.zoneId === blocks[0]?.zoneId);
+  const brief =
+    shared &&
+    blocks.some(
+      (b) =>
+        b &&
+        (b.purpose === "repair" ||
+          (b.endMinute - minute) * 60000 <= VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs),
+    );
   const guest = village.visitors?.some((v) => actors.includes(v.characterId));
   return (
     (guest && pair < 0 ? -1 : 0) * 1000 +
+    (pair < 0 && shared ? (brief ? -600 : -300) : 0) +
     Math.min(...actors.map(last)) +
     pair / (recent.length + 2) +
     hashString([village.seed, date, ...actors.toSorted()].join("|")) / 2 ** 32 / (recent.length + 2)
@@ -375,7 +401,7 @@ export function sharedVisits(village: VillageState, at: ZonedDate, groups: Map<s
     .sort(
       (a, b) =>
         Number(a.id.startsWith("planning-")) - Number(b.id.startsWith("planning-")) ||
-        visitPriority(village, date, a.actorIds) - visitPriority(village, date, b.actorIds),
+        visitPriority(village, at, a.actorIds) - visitPriority(village, at, b.actorIds),
     );
 }
 
@@ -593,7 +619,8 @@ const personalContext = z
             place: z.string(),
             with: z.string().optional(),
             review: id.optional(),
-            purpose: purpose.optional(),
+            witnessed: z.array(id).max(3).optional(),
+            purpose: z.string().min(1).max(361).optional(),
             wish: id.optional(),
           })
           .strict(),
@@ -618,6 +645,7 @@ const personalContext = z
       .strict()
       .optional(),
     purposeful: z.literal(true).optional(),
+    directInvitations: z.literal(true).optional(),
     samePlaceTimes: z.literal(true).optional(),
   })
   .strict();
@@ -654,19 +682,23 @@ const screening = z
   .strict()
   .optional();
 const privateReason = { why: purpose.optional(), protection: screening };
-const outcome = z
-  .object({
-    visit: id,
-    kind: z.enum(["discovery", "progress", "setback"]),
-    text: purpose,
-  })
-  .strict();
+const outcome = z.union([
+  z.object({ visit: id, kind: z.literal("unchanged") }).strict(),
+  z
+    .object({
+      visit: id,
+      kind: z.enum(["discovery", "progress", "setback"]),
+      text: purpose,
+    })
+    .strict(),
+]);
 const intention = z.union([
   z
     .object({
       invite: id,
       outcome: outcome.optional(),
-      activity: purpose,
+      message: purpose.optional(),
+      activity: purpose.optional(), // Pending requests captured before direct invitations.
       alternative: id.optional(),
       flexible: z.boolean().optional(),
       pursue: id.optional(),
@@ -694,6 +726,7 @@ const intention = z.union([
   z
     .object({
       thought: z.string().trim().min(1).max(NARRATION_SEGMENT_CHARACTERS),
+      outcome: outcome.optional(),
       wish: z.boolean().optional(),
       replace: id.optional(),
       retire: z.literal("withdrawn").optional(),
@@ -811,7 +844,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 "Your calendar shows what you already arranged and where you actually went. A booking is unfinished. Give it time before proposing the same thing again. A visit proves attendance alone. Use remembered results to choose a next step, change course, ask someone for help or let the matter rest. If you repeat an outing, what is different this time?",
                 ...(context.personal.recent?.some((v) => v.review)
                   ? [
-                      'Consider what you learned on one completed solo visit marked review. If it matters, add "outcome":{"visit":"exact review code","kind":"discovery","text":"one private first-person insight"} alone or with your next invitation or outing. Choose discovery, progress or setback. Ground it in what you remember and what you could work out for yourself. Let it inform your next step, including seeking help. Omit it if nothing changed. This is your private judgment, never new external facts, possessions, other people’s actions, secrets or completion of a Wish.',
+                      'First assess the solo visit marked review. Compare your intention with the attendance record and any witnessed lines in your recall. Include "outcome":{"visit":"exact review code","kind":"progress","text":"one private first-person conclusion"} for progress, setback or discovery. Discovery means a personal realization. If nothing changed, use "outcome":{"visit":"exact review code","kind":"unchanged"} without text. Then choose your next step. Return the outcome alone or alongside an invitation, outing or Wish decision. Attendance alone proves no success.',
                     ]
                   : []),
                 "Contact conversations point to your recalled exchanges, including chance encounters. Weigh what you heard and what remains unfinished, even without a booking. A suggestion, introduction, promise or warning you heard from the player can matter even while they are away. Decide how much to believe and what to do yourself. An unfamiliar neighbour can be worth meeting out of curiosity or for a shared activity at the offered place. Never give them your private reasons by default.",
@@ -829,7 +862,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   : []),
                 ...(options.some((o) => o.with)
                   ? [
-                      'To reach out, choose an option with that person. Return {"invite":"option code","activity":"brief shared purpose"}. If your option lists an alternative at the same place, include "flexible":true if you would welcome either time. Otherwise use false. The other person will decide separately. Share only the proposal, never private motives or supposed outcomes.',
+                      context.personal.directInvitations
+                        ? 'To invite someone return {"invite":"option code","message":"your exact invitation addressed to them","why":"your own private intention"}. They read and remember message verbatim. Speak directly to them in your voice. Propose something to do together. Keep any unspoken motive or judgment in why alone. Use one short sentence each for message and why, maximum 180 characters each. Leave dates and times to the game. The game supplies the place and time. Add "flexible":true if you also offer the listed alternative. They decide separately.'
+                        : 'To invite someone return {"invite":"option code","activity":"brief shared purpose"}. Add "flexible":true to offer the alternative.',
                     ]
                   : []),
                 ...(options.some((o) => !o.with)
@@ -843,7 +878,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                       'To reconsider an existing Wish instead, return {"thought":"revised private aim","wish":true,"replace":"W code"}. Add "retire":"withdrawn" only if giving it up. Private plans and attendance cannot establish fulfillment.',
                     ]
                   : []),
-                "Return {} for an ordinary quiet day. Do not send standalone musings. Never invent dialogue, other people’s decisions, discoveries or completed actions.",
+                "Return {} for a quiet day without a review. Do not send standalone musings. Never invent external facts, dialogue from others, their decisions or completed actions.",
               ]),
         ].join("\n"),
       },
@@ -883,7 +918,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               .slice(-4)
               .map((e) => e.id),
           })),
-          ...(reply ? { invitation: { from: choices[0]?.contact, purpose: reply.activity } } : {}),
+          ...(reply ? { invitation: { from: choices[0]?.contact, message: reply.activity } } : {}),
           options: reply
             ? options
             : [...Map.groupBy(options, (o) => o.person).values()].map(([first, ...rest]) => ({
@@ -992,7 +1027,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       ? [
           VILLAGE_SHARED_SETTING_RULE,
           (context.inPassing
-            ? "These people happen to share this place. No meeting was arranged. A brief greeting or no exchange at all is fine. Return {} if nothing happens."
+            ? "These people happen to share this place. No meeting was arranged. Consider an introduction, a shared activity here or a suggestion each person actually heard from the player. Someone can be curious without prior history. A brief greeting or no exchange is fine. Return {} if nothing happens."
             : "Portray this confirmed meeting.") +
             " The player is absent. Keep each resident's knowledge, boundaries, private motives and reactions separate. Never reveal private GM history as common knowledge. Use each card for voice and identity.",
           CHARACTER_DIALOGUE_DIRECTION,
@@ -1000,7 +1035,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(offered.actorIds.some((actor) => activeWishes(context, actor).length)
             ? [
                 'If their aim changes, revise it in place with {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"their exact active Wish ID","text":"full revised first-person aim","source":["self"]}. To give it up include "retire":"withdrawn". Never copy an existing aim into a new Wish.',
-                'If THIS conversation actually achieves an existing specific Wish, include {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact ID of their current desire","retire":"fulfilled","source":["decisive line ID spoken by the other resident"]} in keep. An offer, attendance or future promise cannot fulfill it. Leave enduring aims open.',
+                'When THIS exchange fulfills a specific Wish include {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact active Wish ID","retire":"fulfilled","source":["owner line ID","other speaker line ID"]} in keep. Cite BOTH the action and the other person’s spoken acknowledgment heard by the owner. If the other person’s contribution alone achieves it, cite just that line. Never cite only the owner. Offers, attendance and future promises do not fulfill Wishes. Leave enduring aims open.',
               ]
             : []),
           RELATIONSHIP_DIRECTION,
@@ -1156,7 +1191,6 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   const parent = "pursue" in intent && intent.pursue ? wishFor(intent.pursue).id : undefined;
   const reason = ("why" in intent && intent.why) || (parent && "activity" in intent ? intent.activity : undefined);
   const privateNote = (text: string | undefined) => {
-    if (!screened) return {};
     const result = "outcome" in intent && intent.outcome;
     const keep: unknown[] = [];
     if (result) {
@@ -1166,24 +1200,26 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
         !reply && visit && anchor?.kind === "knowledge" && anchor.actorId === actor,
         "An insight needs your own completed solo visit",
       );
-      const aim = visit.wish && activeWishes(context, actor!).find((e) => e.id === visit.wish);
-      keep.push({
-        class: "motivation",
-        independent: true,
-        owner: actor,
-        for: [actor],
-        text: result.text,
-        source: [result.visit, "self"],
-        ...(aim
-          ? {
-              parent: aim.id,
-              facet: result.kind === "setback" ? "concern" : result.kind === "progress" ? "approach" : "attention",
-            }
-          : {}),
-        ...(protection ? { protection } : {}),
-      });
+      if (result.kind !== "unchanged" && screened) {
+        const aim = visit.wish && activeWishes(context, actor!).find((e) => e.id === visit.wish);
+        keep.push({
+          class: "motivation",
+          independent: true,
+          owner: actor,
+          for: [actor],
+          text: result.text,
+          source: [result.visit, "self"],
+          ...(aim
+            ? {
+                parent: aim.id,
+                facet: result.kind === "setback" ? "concern" : result.kind === "progress" ? "approach" : "attention",
+              }
+            : {}),
+          ...(protection ? { protection } : {}),
+        });
+      }
     }
-    if (text)
+    if (text && screened)
       keep.push({
         class: "motivation",
         independent: true,
@@ -1194,7 +1230,9 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
         ...(parent ? { parent, facet: "approach" } : {}),
         ...(protection ? { protection } : {}),
       });
-    return keep.length ? { reflection: { actorId: actor, text: result ? result.text : text }, keep } : {};
+    return keep.length
+      ? { reflection: { actorId: actor, text: result && result.kind !== "unchanged" ? result.text : text }, keep }
+      : {};
   };
   const find = (option: string) => {
     const choice = choices.find((c) => c.option === option || c.id === option),
@@ -1227,6 +1265,10 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     return proposal.parse({ intent, mail: { senderId: actor, text: intent.letter } });
   }
   if ("invite" in intent) {
+    memoryRequire(
+      context.personal!.directInvitations ? intent.message && !intent.activity : intent.activity && !intent.message,
+      "An invitation needs exactly the offered message format",
+    );
     const plan = find(intent.invite),
       other = plan.actors.find((a) => a.id !== actor);
     memoryRequire(plan.kind === "meeting" && other, "An invitation needs another resident");
@@ -1276,7 +1318,6 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       ],
     });
   }
-  if ("outcome" in intent) return proposal.parse({ intent, ...privateNote(undefined) });
   if ("thought" in intent && intent.wish) {
     if (!screened) return proposal.parse({ intent: {} });
     const target = intent.replace ? wishFor(intent.replace) : undefined;
@@ -1285,6 +1326,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       intent,
       reflection: { actorId: actor, text: intent.thought },
       keep: [
+        ...(privateNote(undefined).keep ?? []),
         {
           class: "desire",
           owner: actor,
@@ -1298,6 +1340,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       ],
     });
   }
+  if ("outcome" in intent && intent.outcome) return proposal.parse({ intent, ...privateNote(undefined) });
   if ("thought" in intent && !intent.wish && context.personal.purposeful) return proposal.parse({ intent: {} });
   if ("thought" in intent) return proposal.parse({ ...(freeTimeProposal(intent, [actor!]) as object), intent });
   return proposal.parse({ intent });
@@ -1575,6 +1618,11 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
     context = value.context;
   memoryRequire(context.format === 1, "unsupported resident planning context");
   const capture = readResidentNarrationCapture(context.narration);
+  if (capture.opportunity.kind === "encounter" && !capture.historical && !context.inPassing && !context.bookedMeeting)
+    memoryRequire(
+      capture.context.actors.some((a) => a.id === "player"),
+      "General resident planning needs its full context",
+    );
   if (context.inPassing)
     memoryRequire(
       !context.bookedMeeting &&

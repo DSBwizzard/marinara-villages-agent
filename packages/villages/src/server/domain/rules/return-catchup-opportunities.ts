@@ -156,7 +156,7 @@ export function returnCatchupOpportunities(
         }
       }
       const instant = at.toISOString();
-      for (const { id: identity, actorIds, venueId, zoneId } of sharedVisits(captured, at, groups)) {
+      for (const { id: identity, actorIds, venueId, zoneId } of sharedVisits(projected, at, groups)) {
         if (seen.has(identity)) continue;
         seen.add(identity);
         candidates.push({

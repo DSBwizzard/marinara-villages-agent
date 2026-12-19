@@ -282,12 +282,20 @@ export function socialPlanCandidates(
   }
   const priority = (plan: SocialPlan) => hashString(plan.id);
   if (initiator) {
-    // Give each available contact a turn before repeating a pair. Solo slots
-    // never displace the first viable invitation, or vice versa.
-    const recent = (id: string) =>
-      village.residentPlans.plans.filter(
-        (p) => p.kind === "meeting" && p.actors.every((a) => a.id === id || a.id === initiator),
-      ).length;
+    // Reserve room for continuity and a temporary guest before rotating through
+    // less familiar contacts. A failed booking is not time spent together.
+    const visits = new Map<string, number>();
+    for (const p of village.residentPlans.plans) {
+      if (
+        p.kind !== "meeting" ||
+        p.status !== "completed" ||
+        !p.actors.some((a) => a.id === initiator) ||
+        !p.actors.every((a) => findCardCharacter(village, a.id)?.incarnation === a.incarnation)
+      )
+        continue;
+      const peer = p.actors.find((a) => a.id !== initiator)!.id;
+      visits.set(peer, (visits.get(peer) ?? 0) + 1);
+    }
     const chosen: SocialPlan[] = [];
     const pools = new Map<string, SocialPlan[]>();
     for (const plan of result) {
@@ -297,14 +305,79 @@ export function socialPlanCandidates(
       pools.set(key, pool);
     }
     const tie = (id: string) => hashString([village.seed, dateKey, initiator, id].join("|"));
-    const contacts = [...pools.keys()]
+    const rotation = [...pools.keys()]
       .filter((k) => k !== initiator)
-      .sort((a, b) => recent(a) - recent(b) || tie(a) - tie(b));
+      .sort((a, b) => (visits.get(a) ?? 0) - (visits.get(b) ?? 0) || tie(a) - tie(b));
+    const guest = tripParticipant(village, now)?.characterId;
+    const own = residents.find((r) => r.characterId === initiator);
+    const destinations = own?.agenda
+      ? agendaBlocksFor(own.agenda, day).filter(
+          (b) => b.venueId && !restingAgendaBlock(b) && (tomorrow || b.endMinute > minute),
+        )
+      : [];
+    const crossing = (id: string) => {
+      const peer = residents.find((r) => r.characterId === id);
+      return (
+        peer?.agenda &&
+        agendaBlocksFor(peer.agenda, day).some(
+          (b) =>
+            !restingAgendaBlock(b) &&
+            destinations.some(
+              (a) =>
+                a.venueId === b.venueId &&
+                a.zoneId === b.zoneId &&
+                Math.max(a.startMinute, b.startMinute, tomorrow ? 0 : minute) < Math.min(a.endMinute, b.endMinute),
+            ),
+        )
+      );
+    };
+    const familiar = (id: string) =>
+      village.episodes.records.some(
+        (e) =>
+          (e.sceneId || e.opportunity?.kind === "encounter") &&
+          [id, initiator].every(
+            (who) =>
+              e.actors.some((a) => a.id === who && a.incarnation === findCardCharacter(village, who)?.incarnation) &&
+              e.segments.some((l) => l.speakerId === who && l.heardBy.includes(who === id ? initiator : id)),
+          ),
+      );
     const rank = (p: SocialPlan) =>
       (p.startMinute < 480 || p.startMinute >= 1320 ? 4 : 0) +
+      (p.kind === "meeting" &&
+      destinations.some(
+        (b) =>
+          b.venueId === p.venueId &&
+          b.zoneId === p.zoneId &&
+          p.startMinute >= b.startMinute &&
+          p.endMinute <= b.endMinute,
+      )
+        ? -1
+        : 0) +
       (p.endMinute - p.startMinute < 60 ? 1 : 0) +
       priority(p) / 2 ** 32;
     for (const pool of pools.values()) pool.sort((a, b) => rank(a) - rank(b));
+    const first = new Map<string, SocialPlan | undefined>();
+    const viable = (id: string) => {
+      if (!first.has(id))
+        first.set(
+          id,
+          pools.get(id)?.find((p) => socialPlanValid(village, p, now)),
+        );
+      return !!first.get(id);
+    };
+    const returning =
+      rotation
+        .filter((id) => visits.has(id))
+        .sort((a, b) => tie(a) - tie(b))
+        .find(viable) ?? rotation.find((id) => familiar(id) && viable(id));
+    const overlap = rotation.find((id) => crossing(id) && viable(id));
+    const contacts = [
+      ...new Set(
+        [guest, returning, overlap, ...rotation].filter(
+          (id): id is string => !!id && id !== initiator && pools.has(id),
+        ),
+      ),
+    ];
     const included: string[] = [];
     for (let round = 0; round < 2; round++)
       for (const contact of [...(round ? included : contacts), initiator]) {
@@ -320,7 +393,7 @@ export function socialPlanCandidates(
           earlier?.kind === "meeting"
             ? pool.find((p) => p.venueId === earlier.venueId && p.zoneId === earlier.zoneId && available(p))
             : undefined;
-        const found = samePlace ?? pool.find(available);
+        const found = !earlier && first.has(contact) ? first.get(contact) : (samePlace ?? pool.find(available));
         if (found) {
           chosen.push(found);
           if (!round && contact !== initiator) included.push(contact);
