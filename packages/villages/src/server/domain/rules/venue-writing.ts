@@ -121,7 +121,10 @@ export function assembleVenueWritingMessages(
   let role: "system" | "user" = "system";
   let transcriptAt: string | undefined;
   let transcriptAudience: string | undefined;
-  for (const block of blocks) {
+  const recap = (b?: VenueWritingBlock) =>
+    b?.optional === "history" && !b.transcript && b.evidenceId?.startsWith("episode-context:");
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
     if (block.optional === "lore" || (block.transcriptHeading && !transcriptEnd)) continue;
     const blockRole = block.role ?? "system";
     if (blockRole !== role && text.length) {
@@ -151,7 +154,13 @@ export function assembleVenueWritingMessages(
       });
       text = [];
     } else {
-      if (block.text) text.push(block.text);
+      // Count adjacent matching projections at render time. Keep every
+      // evidence ID for fitting, without claiming the hidden events matched.
+      const start = i;
+      if (recap(block))
+        while (recap(blocks[i + 1]) && blocks[i + 1].role === block.role && blocks[i + 1].text === block.text) i++;
+      if (block.text)
+        text.push(i === start ? block.text : block.text + "\n(" + (i - start + 1) + " matching excerpts.)");
       if ((block.cacheBreakpoint || block.transcript) && text.length) {
         messages.push({
           role,
