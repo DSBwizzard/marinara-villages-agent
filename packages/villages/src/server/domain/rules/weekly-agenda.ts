@@ -151,7 +151,13 @@ function freeAgendaPeriods(agenda: VillageAgenda, date: Date, renewing = false) 
 
 // Capture only this resident's schedule. Booked time needs no names, messages
 // or private reasons. Recent entries describe plans, never proof of completion.
-export function renewalCalendar(agenda: VillageAgenda, today: Date, days: Date[], places: PersonalPlace[]) {
+export function renewalCalendar(
+  agenda: VillageAgenda,
+  today: Date,
+  days: Date[],
+  places: PersonalPlace[],
+  habitsOnly = false,
+) {
   const local = (from: number, until: number) => workTime(from) + "-" + workTime(until);
   const current = agendaDateKey(today);
   const recent = new Map<string, { label: string; days: number; last: string }>();
@@ -160,6 +166,17 @@ export function renewalCalendar(agenda: VillageAgenda, today: Date, days: Date[]
     const seen = new Set<string>();
     for (const block of agenda.plannedDays?.[date] ?? []) {
       if (!flexibleAgendaBlock(block) || block.purpose === "unplanned" || block.purpose === "work") continue;
+      // Repetition in a starter calendar is not evidence of a chosen
+      // habit. In particular, do not teach a resident an extra shift.
+      if (
+        habitsOnly &&
+        (block.pursuit !== "habit" ||
+          block.project ||
+          agenda.reservations?.some(
+            (r) => r.dateKey === date && r.startMinute < block.endMinute && r.endMinute > block.startMinute,
+          ))
+      )
+        continue;
       const key = agendaActivityKey(block.activity);
       if (!key || seen.has(key)) continue;
       seen.add(key);

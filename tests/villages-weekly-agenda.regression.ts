@@ -250,6 +250,18 @@ await runCase("weekly-agenda/personal-renewal", () => {
   const places = [{ id: "mill", name: "Mill" }];
   const renewal = renewalCalendar(agenda, now, days, places);
   assert.deepEqual(renewal.recent, [{ label: "Drawing", days: 3, last: "2026-11-10" }]);
+  const habits = structuredClone(agenda);
+  for (const blocks of Object.values(habits.plannedDays!)) {
+    blocks.push(
+      { ...flexible, activity: "Study the river", pursuit: "habit" },
+      { ...flexible, activity: "Help at the mill", pursuit: "volunteer" },
+    );
+  }
+  assert.deepEqual(
+    renewalCalendar(habits, now, days, places, true).recent,
+    [{ label: "Study the river", days: 3, last: "2026-11-10" }],
+    "Only chosen habits carry over, never repeated starter labels or extra work",
+  );
   assert.doesNotMatch(JSON.stringify(renewal), /Secret visit|Private message/);
   assert.deepEqual(renewal.calendar[0]!.booked, ["13:00-15:00"]);
   assert.deepEqual(renewal.calendar[0]!.shifts, [{ place: 1, job: "Run the mill", hours: "07:00-11:00" }]);
