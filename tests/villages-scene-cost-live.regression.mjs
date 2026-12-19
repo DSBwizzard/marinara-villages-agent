@@ -162,20 +162,25 @@ try {
   assert.equal(report.turns[2].replayAttempts.length, 0);
   assert.equal(generations, 2);
   assert.equal(report.actualInvoiceCostUsd, null);
-  const compareGameUsage = async () => {
+  const compareGameUsage = async (rate = {}) => {
     const result = await runLiveSceneComparison(
       {
         chatId: "game",
         sessionId: "scene",
         connectionId: "model",
         pricingProvider: "custom",
-        rate: { input: 1, cached: 0.1, cacheWrite: 1.25, output: 5 },
+        rate: { input: 1, cached: 0.1, cacheWrite: 1.25, output: 5, ...rate },
         pairs: [{ id: "accounting", message: "Hello." }],
       },
       resolve(".build-tmp", `scene-cost-live-test-${randomUUID()}.json`),
     );
     return result.turns[1];
   };
+  provider = "claude_subscription";
+  const attemptsBefore = attempts.length;
+  await assert.rejects(compareGameUsage(), /subscription input accounting/);
+  assert.equal(attempts.length, attemptsBefore);
+  assert.equal(generations, 2);
   provider = "anthropic";
   gameUsage = { tokensCacheWritePrompt: 40, tokensLastRequestInput: 160 };
   const native = await compareGameUsage();
@@ -184,6 +189,10 @@ try {
   assert.equal(native.ratedCostUsd, (100 + 2 + 50 + 250) / 1_000_000);
   gameUsage = { tokensCacheWritePrompt: 40, tokensLastRequestInput: 80, requestCount: 2 };
   assert.equal((await compareGameUsage()).usage.promptTokens, 160);
+  assert.equal((await compareGameUsage({ perRequest: 0.02 })).ratedCostUsd, 0.04);
+  assert.equal((await compareGameUsage({ longContext: { above: 120, input: 2 } })).ratedCostUsd, null);
+  gameUsage = { requestCount: null };
+  assert.equal((await compareGameUsage({ perRequest: 0.02 })).ratedCostUsd, null);
   provider = "custom";
   gameUsage = { tokensCachedPrompt: null, tokensCacheWritePrompt: 0 };
   const partial = await compareGameUsage();

@@ -45,6 +45,11 @@ export async function runLiveSceneComparison(config, output) {
     "Prepare the copied connection normally before measurement",
   );
   const chat = await call(`/api/chats/${config.chatId}`);
+  assert.notEqual(
+    connection.provider,
+    "claude_subscription",
+    "The Scene ledger and Game Mode use different subscription input accounting. Use a comparable API connection.",
+  );
   assert.equal(chat.mode, "game");
   assert.equal(chat.connectionId, config.connectionId);
   assert.equal((await call("/api/villages/connections")).narrationConnectionId, config.connectionId);
@@ -158,12 +163,18 @@ export async function runLiveSceneComparison(config, output) {
         );
         const cache = (usage.cachedPromptTokens ?? 0) + (usage.cacheWritePromptTokens ?? 0);
         if (usage.promptTokens !== undefined) {
-          if (provider === "anthropic" || provider === "claude_subscription") usage.promptTokens += cache;
+          if (provider === "anthropic") usage.promptTokens += cache;
           assert(cache <= usage.promptTokens, "Game cache exceeds total input");
           if (turn.reportedRequestCount === 1 && info.tokensLastRequestInput != null)
             assert.equal(usage.promptTokens, info.tokensLastRequestInput, "Inconsistent Game input accounting");
         }
-        turn.ratedCostUsd = price(turn.usage);
+        // Aggregate token counts cannot establish a per-call tier or an unknown call count.
+        const perRequest = config.rate?.perRequest !== undefined;
+        if (perRequest) {
+          const count = turn.reportedRequestCount;
+          const unit = price(usage);
+          if (unit !== null && Number.isSafeInteger(count) && count > 0) turn.ratedCostUsd = count * unit;
+        } else if (!config.rate?.longContext || turn.reportedRequestCount === 1) turn.ratedCostUsd = price(usage);
         assert.equal(turn.errors.length, 0, "Game Mode reported a generation error");
         assert(saved.trim(), "Game Mode saved a blank response");
       } else {
