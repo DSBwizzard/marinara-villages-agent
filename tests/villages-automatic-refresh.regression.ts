@@ -221,6 +221,7 @@ async function main() {
                   new Date(Date.parse(week![0]!) + offset * 86400000).toISOString().slice(0, 10);
                 assert.equal(days, undefined);
                 assert.equal(week?.length, 2);
+                assert.match(String(messages[0]?.content), /\bjson\b/i, "JSON mode needs an explicit format request");
                 assert.equal(resident!.calendar?.length, 7);
                 assert.equal(resident!.calendar?.[0]?.date, week![0]);
                 assert(Array.isArray(resident!.recent));

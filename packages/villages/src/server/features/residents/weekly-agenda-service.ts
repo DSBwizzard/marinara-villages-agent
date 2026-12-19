@@ -123,7 +123,7 @@ function renewalInstructions(count: number) {
   return [
     "Suggest about " +
       size +
-      ' distinct personal activities for this resident. Return only {"activities":[{"label":"short public activity","place":0,"when":"any"}]}. One flat list. Use their interests and this particular week. Include quiet time and varied outings.',
+      ' distinct personal activities for this resident. Return only JSON {"activities":[{"label":"short public activity","place":0,"when":"any"}]}. One flat list. Use their interests and this particular week. Include quiet time and varied outings.',
     "Use a listed place number or 0 for home. Choose when from morning, afternoon, evening, overnight, any. Optional minutes 30 to 240. For a nap use kind nap and 30, 45 or 60 minutes. Respect the local free intervals and existing rest. Leave times out of labels.",
     "Recent entries count days previously planned, never completed actions. Carry forward characteristic habits in the resident's own rhythm, change or drop others. Give each habit times (1 to 7 days, including daily when appropriate). Other ideas occur once. Optional date YYYY-MM-DD for a particular day.",
     'Develop at least one personal interest across days when it suits them. Give related steps the same short "project" name in list order, one per day. Let recent interests inspire a next step. Do not assume success, acquisitions, promises or other people’s actions.',
