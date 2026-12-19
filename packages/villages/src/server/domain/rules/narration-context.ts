@@ -595,6 +595,10 @@ export function narrationContinuityContext(
         )
       : undefined;
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
+  // Outside the live transcript both sides share one message. Keep the actual
+  // player words separate from any guesses or questions in the response.
+  const earlierExchange = ({ player, reply }: { player: string; reply: string }) =>
+    [player && "Player said\n" + player, reply && "Scene reply\n" + reply].filter(Boolean).join("\n\n");
   const historyPart = (
     view: (typeof history.episodes)[number],
     transcript: boolean,
@@ -638,11 +642,7 @@ export function narrationContinuityContext(
         uncitedTranscript: true,
         provenance,
         block: {
-          // Recalled exchanges share a single message. Keep the speaker with
-          // the quote when there is no separate player turn to identify it.
-          text: [!transcript && exchange.player ? "Player: " + exchange.player : exchange.player, exchange.reply]
-            .filter(Boolean)
-            .join("\n\n"),
+          text: transcript ? [exchange.player, exchange.reply].filter(Boolean).join("\n\n") : earlierExchange(exchange),
           evidenceId: "episode-context:" + view.id,
           optional: "history",
           ...(transcript && {
@@ -1422,12 +1422,7 @@ export function narrationContinuityContext(
       const earlier: Part = {
         ...best,
         block: {
-          text:
-            JSON.stringify({ at: transcriptAt }) +
-            "\n" +
-            (sharedExchange?.player
-              ? "Player said\n" + sharedExchange.player + "\n\nScene reply\n" + sharedExchange.reply
-              : text),
+          text: JSON.stringify({ at: transcriptAt }) + "\n" + (sharedExchange ? earlierExchange(sharedExchange) : text),
           evidenceId,
           optional: "history",
         },

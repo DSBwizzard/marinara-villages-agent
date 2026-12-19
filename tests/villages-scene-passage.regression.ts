@@ -893,12 +893,14 @@ async function checkSharedExperience(trailer: string) {
           assert(prompt.includes("Earlier exchange"));
           assert.equal(prompt.split("Shall we wait?").length, 2);
           assert(prompt.includes("(3 matching excerpts.)"));
-          assert(prompt.includes('Player: "' + words + '"\n\nMara: “' + answer + "”"));
+          const recalled = 'Player said\n"' + words + '"\n\nScene reply\nMara: “' + answer + "”";
+          assert(messages.some((m) => m.role === "user" && m.content.includes(recalled)));
+          assert(!prompt.includes('Player said\n"' + answer + '"'));
           assert(!prompt.includes("Is the paving wet?"));
         }
         return { content: "Mara folds her umbrella.", finishReason: "stop" };
       };
-      await send(host, "inside", "Tea?");
+      await send(host, "inside", "What was it you asked about before we came in?");
       assert.equal(calls, 6);
       host.model.chatComplete = async (messages) => {
         const prompt = messages.map((m) => m.content).join("\n");
