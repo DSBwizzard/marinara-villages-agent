@@ -60,7 +60,9 @@ ${profile} .villages-venue-runners-row .${P}-venue-zone-thumb{display:none}
 ${profile} .villages-venue-runners-row .${P}-venue-zone-caption>span{font:inherit;flex:none}
 ${profile} .villages-venue-runners-row button:disabled{opacity:1;cursor:default}
 ${profile} .villages-venue-runners-row button:disabled .${P}-venue-zone-chevron{display:none}
-${profile} .villages-venue-roster .${P}-directory-grid{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;gap:0;padding:0}
+${profile} .villages-manage-people .${P}-directory-grid{height:auto;max-height:none;grid-template-rows:none;grid-auto-rows:auto}
+${profile} .villages-manage fieldset .${P}-directory-grid{grid-template-columns:repeat(2,minmax(0,144px))}
+${profile} .villages-venue-roster .${P}-directory-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0}
 ${profile} .villages-venue-roster .${P}-directory-card{
  flex-flow:row;gap:13px;min-height:86px!important;padding:12px 4px 12px 0!important;justify-content:start;
  border:0;background:none;box-shadow:none;color:inherit;width:100%;text-align:left;font:inherit
