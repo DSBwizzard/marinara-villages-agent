@@ -625,11 +625,6 @@ export function createSceneWriting({
                   ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
             : []),
-          ...(people.length > 1
-            ? [
-                "Leave room for an intimate answer. Let a direct question stay between two people unless someone else has a reason to step in.",
-              ]
-            : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
         return {
@@ -661,7 +656,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise the present. Recall who said, asked or offered what from witnessed words. A question leaves its premise open. For events, follow the latest witnessed change or correction. Keep roles and terms exact. Let people be unsure. Only a completed handoff transfers possession.",
+              text: "Stay here through the last line. Improvise the present. Follow the last exchange. Recall who said, asked or offered what from the original words. A question leaves its premise open. Keep roles and terms exact. Use the latest witnessed change or correction. Leave gaps uncertain. Only a completed handoff transfers possession.",
             },
             ...(!remote && !solo
               ? [
@@ -670,8 +665,10 @@ export function createSceneWriting({
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
                         ? people.length > 1
-                          ? "Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate. Available names: " +
-                            JSON.stringify(labels)
+                          ? "Stay with the exchange that matters. Let a personal answer land. Others may listen in silence, interrupt or draw each other in when it matters to them. Leave room for the player to respond.\n" +
+                            "Available names: " +
+                            JSON.stringify(labels) +
+                            "\nGive speech its own line, separate from gestures and scenery.\nName: “…”"
                           : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
                             labels[0] +
                             ": “…”"
@@ -795,7 +792,12 @@ export function createSceneWriting({
               text: planning.length
                 ? [
                     "For scheduling only. Current hours supersede earlier claims. Each resident knows their own.",
-                    ...planning.map((p) => p.text),
+                    ...(planning[0].opening ? [planning[0].opening] : []),
+                    ...Array.from(
+                      Map.groupBy(planning, (p) => p.text),
+                      ([hours, rows]) =>
+                        (rows.length === 1 ? rows[0].name : JSON.stringify(rows.map((p) => p.name))) + ": " + hours,
+                    ),
                     cue,
                   ].join("\n")
                 : "",

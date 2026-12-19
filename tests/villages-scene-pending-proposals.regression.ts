@@ -202,9 +202,9 @@ await runCase("scene-proposals/planning", async () => {
         replaces: "routine",
       },
     ];
-    const hours = scenePlanningContext(sample, host.scene(), ["mara"], new Date())[0].text;
+    const { opening, text: hours } = scenePlanningContext(sample, host.scene(), ["mara"], new Date())[0];
     assert.match(hours, /Wed work 07:00–16:00/);
-    assert.match(hours, /Public hours here: Wed 07:00–16:00/);
+    assert.match(opening, /Public hours here: Wed 07:00–16:00/);
     assert(!hours.includes("Secret work description"));
     assert.equal(
       suggestedMeetingTimes(sample, host.scene(), "mara", new Date(), places).find((t) => t.date === plan.time.date)

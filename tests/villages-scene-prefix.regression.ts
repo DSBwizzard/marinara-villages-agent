@@ -392,7 +392,7 @@ await runCase("scene-prefix/ordinary-budget", async () => {
         const content = messages.map((row) => row.content).join("\n");
         assert.equal(messages[0].content.includes("what they notice, say and leave unsaid"), !solo);
         assert.equal(messages[0].content.includes("A quiet gesture can be enough"), !solo);
-        assert(!content.includes("Leave room for an intimate answer"));
+        assert(!content.includes("Let a personal answer land"));
         assert(!content.includes('attach choice:"agenda"'));
         assert(!content.includes('For a lasting change use kind:"room"'));
         assert(!content.includes("Open resident proposals"));
