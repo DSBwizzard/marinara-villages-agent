@@ -214,9 +214,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           " invited " +
           guest +
           ". " +
-          (agreement.countered
-            ? guest + " proposed revised terms. " + inviter + " accepted them."
-            : guest + " accepted."),
+          (agreement.countered ? guest + " suggested the final slot. " + inviter + " agreed." : guest + " accepted."),
       );
     }
     return facts;

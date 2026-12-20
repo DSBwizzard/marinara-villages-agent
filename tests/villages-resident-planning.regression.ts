@@ -3081,7 +3081,7 @@ async function verifyInitiative(simulation: boolean) {
       const key = fitted.privateViews.find((row: any) => row.owner === "mara").key;
       const marked = { lines: oldMeeting.lines, afterwards: { [key]: { heard: "answer", view } } };
       const noIds = readResidentPlanningProposal(
-        { lines: oldMeeting.lines.map(({ id: _id, ...l }) => l), afterwards: { [key]: { heard: 1, view } } },
+        { lines: oldMeeting.lines.map(({ id: _id, ...l }) => l), afterwards: { [key]: { view } } },
         due.context,
       );
       assert.deepEqual(noIds.keep, [{ for: ["mara"], about: ["leo"], source: ["segment-1"], text: view }]);
@@ -3100,6 +3100,8 @@ async function verifyInitiative(simulation: boolean) {
       for (const row of [
         null,
         { heard: 0, view },
+        { heard: 1, view },
+        { owner: "leo", view },
         { heard: 2, view },
         { heard: 1.4, view },
         { heard: "missing", view },
@@ -3261,6 +3263,36 @@ async function verifyInitiative(simulation: boolean) {
         here ? "fulfilled" : undefined,
       );
     }
+    {
+      const exchange = [
+        ...oldMeeting.lines,
+        { speakerId: "mara", text: "Would you like a little quiet?" },
+        { speakerId: "leo", text: "I would love to sit and listen to the birds." },
+      ];
+      const reaction = "He wants company that will let him listen.";
+      const reverse = "She gave me room to breathe.";
+      const response = { lines: exchange, afterwards: { mara: { view: reaction }, leo: { view: reverse } } };
+      assert.equal(readResidentPlanningProposal(response, { ...due.context, groundedChoices: 4 }).keep.length, 0);
+      f.payload(response);
+      const replay = structuredClone(f.state);
+      const saved = await f.service.handler.generate(due);
+      f.service.handler.apply(replay, due, JSON.parse(JSON.stringify(saved)), opts);
+      const event = weeklyPlanner(coerceVillageState(replay), plan.dateKey).events.find((e) => e.kind === "meeting")!;
+      assert.equal(event.changes.length, 2);
+      for (const [owner, peer, text] of [
+        ["mara", "leo", reaction],
+        ["leo", "mara", reverse],
+      ]) {
+        const memory = event.memories.find((m) => m.owner === owner && m.text === text);
+        assert.equal(
+          memory?.evidence,
+          exchange
+            .filter((l) => l.speakerId === peer)
+            .map((l) => l.text)
+            .join("\n"),
+        );
+      }
+    }
     const wishText = "I want to fly a kite of my own design.";
     for (const privateReaction of [
       "I felt drawn to his quiet honesty.",
@@ -3271,7 +3303,6 @@ async function verifyInitiative(simulation: boolean) {
         lines: oldMeeting.lines,
         afterwards: {
           [fitted.privateViews.find((r: any) => r.owner === "mara").key]: {
-            heard: 1,
             view: privateReaction,
             wish: wishText,
           },

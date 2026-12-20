@@ -1706,7 +1706,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "Consider what each learned since the last encounter. A familiar person can surprise, disappoint or earn trust. If an old assumption no longer fits, revise that person's Perspective using the other's words as evidence. Do not force a change.",
     "Weigh each participant independently. What does this change about how they see the other or what they would do next? Feelings can conflict. Preserve unresolved doubts and earlier feelings that still matter. Friendship, intimacy and attraction can develop independently. Routine contact may change nothing.",
     review && current
-      ? 'After the dialogue, consider A and B separately in afterwards. Speak privately AS that person ABOUT their peer. If the exchange changes how you see the other person, give {"heard":1,"view":"my complete first-person impression and why, keeping what still matters"}. Count only the OTHER person’s spoken lines starting at 1. Use the number of the one that changed your mind. An enjoyable conversation can leave a view unchanged.'
+      ? 'After the dialogue, consider A and B separately in afterwards. Speak privately AS that person ABOUT their peer. If the exchange changes how you see the other person, give {"view":"my complete first-person impression and why, keeping what still matters"}. Base it on what you actually heard them say here. The game attaches their words. Omit citations and line numbers. An enjoyable conversation can leave a view unchanged.'
       : review && !ordered
         ? 'After writing the dialogue, consider both privateViews separately. For each key, speak privately AS that resident ABOUT the other. What surprised you, reassured you, or changed your expectations of them? Return null if nothing lasting shifted. Otherwise give {"heard":"one exact line ID spoken by the other person","view":"my complete current first-person view of them and why, in one to three short sentences"}. Keep what still holds from previous. Cite only their words here. Never switch viewpoints.'
         : review
@@ -1733,7 +1733,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 'For a new Wish that specifically requires being in THIS Zone, include "requireHere":true. Omit it for portable goals. Only fulfill a Wish when every essential part has actually happened here. A helpful step, a similar outing elsewhere or a missing condition leaves it open. Never fulfill a Wish marked requiresOtherPlace.',
                 ...(current
                   ? [
-                      "Use the confirmed invitation roles. The player may have inspired a plan without arranging it or promising to attend. Never invent prior visits, travel, promises or who first suggested an idea. Check saidBy and daysAgo before mentioning earlier events. If unknown, stay with what is happening here.",
+                      "Start in the moment. Invitation roles are background. Do not recap scheduling. The invitation establishes only the activity, time and location. A player suggestion leaves everyone free to choose. Never invent prior visits, travel, promises or who first suggested an idea. Check saidBy and daysAgo before mentioning earlier events. If unknown, stay with what is happening here.",
                     ]
                   : []),
                 ...(review && !current
@@ -2384,15 +2384,11 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               ? responses[owner]
               : undefined,
         );
-        const { view, requireHere } = response;
-        let heard = response.heard;
+        const { view, requireHere, heard } = response;
         if (context.groundedChoices === 5) {
+          if (!Object.keys(response).every((k) => ["wish", "requireHere", "view", "heard"].includes(k))) return [];
           const wish = purpose.safeParse(response.wish);
-          if (
-            wish.success &&
-            (requireHere === undefined || typeof requireHere === "boolean") &&
-            Object.keys(response).every((k) => ["wish", "requireHere", "view", "heard"].includes(k))
-          ) {
+          if (wish.success && (requireHere === undefined || typeof requireHere === "boolean")) {
             wishes.push({
               class: "desire",
               owner,
@@ -2402,9 +2398,22 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               ...(requireHere ? { requireHere: true } : {}),
             });
           }
-          if (typeof heard === "number" && Number.isSafeInteger(heard) && heard > 0) {
-            const spoken = evidence.filter((l) => l.speakerId === peer && (!l.kind || l.kind === "dialogue"));
-            heard = spoken[heard - 1]?.id;
+          // In a two-person conversation the listener has exactly one peer.
+          // Bind all of that peer's speech in order. Narration admission still
+          // verifies the exact speaker, words, room and witness on every line.
+          if (!("heard" in response) && typeof view === "string" && view.trim() && view.length <= 640) {
+            const source = evidence
+              .filter((l) => l.speakerId === peer && (!l.kind || l.kind === "dialogue"))
+              .map((l) => l.id);
+            if (
+              !source.length ||
+              source.length > 7 ||
+              !source.every(
+                (id): id is string => typeof id === "string" && evidence.filter((l) => l.id === id).length === 1,
+              )
+            )
+              return [];
+            return [{ for: [owner], about: [peer], text: view.trim(), source }];
           }
         }
         if (typeof heard !== "string" || typeof view !== "string" || !view.trim() || view.length > 640) return [];
