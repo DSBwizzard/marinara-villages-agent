@@ -58,7 +58,12 @@ export function planningMenu(context: ResidentPlanningContext) {
     memoryRequire(slot, "A public visit needs a personal opening");
     return { code: "V" + (i + 1), person: people.get(v.who), basis: v.basis, where: slot.where, when: slot.when };
   });
-  return { slots, menu, people, visits };
+  // Use only personal openings from this capture. Multiple exact slots in
+  // one period retain the same Agenda-continuation rules as before.
+  const soloOutings = menu
+    .flatMap((room) => room.openings.filter((o) => o.solo).map((o) => ({ where: room.where, when: o.when })))
+    .map((o, i) => ({ code: "S" + (i + 1), ...o }));
+  return { slots, menu, people, visits, soloOutings };
 }
 
 export function currentMotives(context: ResidentPlanningContext) {
@@ -126,7 +131,9 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
             : []),
           ...(personal.choices.some((c) => !c.person)
             ? [
-                'For an opening with solo use {"visit":"place","when":"period","activity":"my first-person plan"}. You may meet people by chance. Add "company":"private" only to avoid conversation. A new lasting aim may go in "wish" as a sentence.',
+                personal.initiative?.soloCodes
+                  ? 'For an outing on your own choose {"visit":"one S code from soloOutings","activity":"my first-person plan"}. Only the listed soloOutings are available alone. The code supplies the exact place and period. You may meet people by chance. Add "company":"private" only to avoid conversation. A new lasting aim may go in "wish" as a sentence.'
+                  : 'For an opening with solo use {"visit":"place","when":"period","activity":"my first-person plan"}. You may meet people by chance. Add "company":"private" only to avoid conversation. A new lasting aim may go in "wish" as a sentence.',
               ]
             : []),
         ]
@@ -151,7 +158,7 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
 // Convert a preference to the internal codes used by admission, replay and
 // settlement. A missing joint option must never become an outing on its own.
 export function resolvePreference(context: ResidentPlanningContext, raw: Record<string, unknown>) {
-  const { slots, people } = planningMenu(context);
+  const { slots, people, soloOutings } = planningMenu(context);
   const { next, review, intention, type, why, continue: reference, ...extra } = raw;
   // Extra commentary attached to an explicit decision to rest cannot create a Wish.
   if (next === "rest" && extra.wish === false && typeof extra.thought === "string") {
@@ -182,6 +189,14 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     );
     action.visit = slot.where;
     action.when = slot.when;
+  } else if ("visit" in action && context.personal?.initiative?.soloCodes) {
+    const outing = soloOutings.find((o) => o.code === action.visit);
+    memoryRequire(
+      outing && !("when" in action || "where" in action || "invite" in action),
+      "Choose one listed solo outing",
+    );
+    action.visit = outing.where;
+    action.when = outing.when;
   }
   if ("follow" in action) {
     memoryRequire(

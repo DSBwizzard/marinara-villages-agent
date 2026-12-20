@@ -667,6 +667,7 @@ const personalContext = z
     intentions: z.array(id).max(3).optional(),
     initiative: z
       .object({
+        soloCodes: z.literal(true).optional(),
         since: z.array(z.string().datetime()).max(3),
         visits: z
           .array(
@@ -1256,8 +1257,16 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 },
               }
             : {}),
+          ...(social?.soloCodes
+            ? {
+                rooms: preferences.menu.map(({ openings: _openings, ...room }) => room),
+                soloOutings: preferences.soloOutings,
+              }
+            : {}),
           options: preferences
-            ? preferences.menu
+            ? social?.soloCodes
+              ? undefined
+              : preferences.menu
             : activities
               ? activities
               : windows
@@ -1589,6 +1598,23 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     const { why: _why, ...action } = asRecord(payload);
     payload = action;
   }
+  const subjectFor = (name: string) => {
+    const id = [...planningMenu(context).people].find(([, label]) => label === name)?.[0];
+    return id && context.narration.context.subjects.some((s) => s.id === id) ? id : undefined;
+  };
+  // Discard only an invalid optional new note. Never suppress a change to
+  // a prior intention, disclosure protection or any part of the booking.
+  if (context.personal.initiative?.soloCodes && ("invite" in raw || "visit" in raw) && raw.intention !== undefined) {
+    const note = asRecord(raw.intention);
+    if (
+      "text" in note &&
+      Object.keys(note).every((k) => k === "text" || k === "about") &&
+      (!direction.safeParse(note).success || (typeof note.about === "string" && !subjectFor(note.about)))
+    ) {
+      const { intention: _ignored, ...decision } = asRecord(payload);
+      payload = decision;
+    }
+  }
   const intent = intention.parse(payload);
   // A malformed optional interpretation must not wipe out a valid next action or
   // trigger a paid retry. The attendance itself is still a completed review.
@@ -1673,15 +1699,8 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       const code = "drop" in change ? change.drop : "take" in change ? change.take : change.replace;
       const previous = code ? currentMotives(context).find((m) => m.code === code) : undefined;
       memoryRequire(!code || previous, "Select a current private intention");
-      const subject =
-        "about" in change && change.about
-          ? [...planningMenu(context).people].find(([, name]) => name === change.about)?.[0]
-          : undefined;
-      memoryRequire(
-        !("about" in change && change.about) ||
-          (subject && context.narration.context.subjects.some((s) => s.id === subject)),
-        "The contact must be known to this resident",
-      );
+      const subject = "about" in change && change.about ? subjectFor(change.about) : undefined;
+      memoryRequire(!("about" in change && change.about) || subject, "The contact must be known to this resident");
       const ending = "drop" in change || "take" in change;
       if ("take" in change) {
         const about = previous?.about;
