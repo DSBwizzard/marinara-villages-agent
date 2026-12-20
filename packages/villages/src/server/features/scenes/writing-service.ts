@@ -811,12 +811,12 @@ export function createSceneWriting({
             ),
           ],
         });
-        const spoken = writerSubmission.some((part) => part.kind === "speech");
-        if (spoken && selectedContext.transcriptExcerpt) blocks.push(selectedContext.transcriptExcerpt);
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          reaction ? (spoken ? "[spoken] " : "[action] ") + submissionText : submissionText,
+          reaction
+            ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
+            : submissionText,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {

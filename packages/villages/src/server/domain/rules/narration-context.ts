@@ -78,7 +78,6 @@ type Part = {
   plainRecall?: true;
   readOnly?: true;
   uncitedTranscript?: true;
-  witnessedLines?: ReturnType<typeof sharedSceneExchange>["lines"];
 };
 
 function sharedLoreWords(
@@ -637,7 +636,7 @@ export function narrationContinuityContext(
       : undefined;
     if (passage || publicRequest) {
       const episode = state.episodes.records[episodeOrder.get(view.id)!];
-      const { exchange, provenance, splitAudience, lines } = sharedSceneExchange(
+      const { exchange, provenance, splitAudience } = sharedSceneExchange(
         state,
         episode,
         view,
@@ -657,7 +656,6 @@ export function narrationContinuityContext(
         episodeIds: [episode.id],
         uncitedTranscript: true,
         provenance,
-        ...(paired && { witnessedLines: lines }),
         block: {
           text: paired ? [exchange.player, exchange.reply].filter(Boolean).join("\n\n") : earlierExchange(exchange),
           evidenceId: "episode-context:" + view.id,
@@ -1196,9 +1194,6 @@ export function narrationContinuityContext(
       }),
     },
   });
-  // An unknown context window can omit the original mention before fitting.
-  const excerpt =
-    sceneContextWindow && sharedRoom && passage?.kind === "room" && !passage.privateGuidance ? echoedLine() : undefined;
   function selectParts(transcript: Part[], compactOlderRecall = false, earlier?: Part, searched = !!earlier) {
     const transcriptIds = new Set(transcript.map((part) => part.episodeIds[0]));
     const sceneParts = [...parts.slice(0, transcriptAfter), ...transcript, ...parts.slice(transcriptAfter)];
@@ -1367,13 +1362,6 @@ export function narrationContinuityContext(
       !continuityConstraints(state.continuity, roomReferences).length;
     return {
       parts: bounded,
-      transcriptExcerpt:
-        excerpt &&
-        !corrections.length &&
-        hasWritingEvidence(excerpt, evidenceIds) &&
-        recallTokens + estimatedTextTokens(excerpt.text) <= recallBudget
-          ? excerpt
-          : undefined,
       protections,
       codeRequestedMemory,
       roomReferences: readOnlyRoomContext(state, roomReferences),
@@ -1384,46 +1372,6 @@ export function narrationContinuityContext(
         .filter(({ text }) => text.length <= 4000)
         .slice(-6),
     };
-  }
-  function echoedLine(): VenueWritingBlock | undefined {
-    const terms = new Set(
-      recallTerms(recallInput).filter((t) => t.length > 1 && !speakers.resolveAlias(t) && !speakers.shortCaption(t)),
-    );
-    if (!terms.size) return;
-    // Search once before fitting. Dropping the first mention must never
-    // promote a later retelling, including across a break in the conversation.
-    const mentions = new Map<string, { block: VenueWritingBlock; first?: string; count: number; total: number }>();
-    for (const { block, witnessedLines } of transcript) {
-      for (const line of witnessedLines ?? []) {
-        for (const term of new Set(recallTerms(line.text))) {
-          if (!terms.has(term)) continue;
-          const prior = mentions.get(term);
-          if (!prior) mentions.set(term, { block, first: line.attributed, count: 1, total: 1 });
-          else {
-            prior.total++;
-            if (prior.block === block) prior.count++;
-          }
-        }
-      }
-    }
-    let best: VenueWritingBlock | undefined;
-    let strength = 0;
-    for (const { block, first, count, total } of mentions.values()) {
-      if (!first || block.beforeBreak || !block.evidenceId || !block.transcriptAt || estimatedTextTokens(first) > 64)
-        continue;
-      // The original and two echoes in separate lines, concentrated in
-      // one exchange. A word recurring throughout the visit is a poor cue.
-      if (count < 3 || count * 2 <= total || count < strength) continue;
-      strength = count;
-      best = {
-        role: "user",
-        text: "From the transcript (" + block.transcriptAt + ")\n" + first,
-        requiresEvidence: [[block.evidenceId]],
-        optional: "history",
-        pruningPriority: -1,
-      };
-    }
-    return best;
   }
   function recallAfterFit(ids: ReadonlySet<string>) {
     const kept = transcript.filter(({ block }) => ids.has(block.evidenceId!));

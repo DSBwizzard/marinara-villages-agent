@@ -295,8 +295,7 @@ export function fitSceneWritingMessages(
           : (a.pruningPriority ?? 0) - (b.pruningPriority ?? 0),
       );
     for (let i = 0; i < rows.length;) {
-      // Try dropping a duplicate excerpt on its own before trimming actual history.
-      const count = kind === "history" && (rows[i].pruningPriority ?? 0) >= 0 ? Math.ceil((rows.length - i) / 4) : 1;
+      const count = kind === "history" ? Math.ceil((rows.length - i) / 4) : 1;
       const drop = new Set(rows.slice(i, i + count));
       i += count;
       optional = completeEvidence(optional.filter((block) => !drop.has(block)));

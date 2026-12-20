@@ -240,9 +240,6 @@ export function sharedSceneExchange(
   }
   let splitAudience = false;
   const inputs = new Map<string, { words: string; speech: string }>();
-  // Search the projected wording, never captions. Only unambiguous lines can
-  // stand on their own. The rest still count as mentions of a subject.
-  const lines: { text: string; attributed?: string }[] = [];
   const provenance: Record<string, string[]> = {};
   const add = (key: string, unit: string) => {
     (provenance[key] ??= []).push(unit);
@@ -278,9 +275,7 @@ export function sharedSceneExchange(
     if (words.prefix) splitAudience = true;
     // Keep the search cue independent of the captions and the witness list.
     const quoted = JSON.stringify(row.text);
-    const speech = words.prefix + playerLabel + ": " + quoted;
-    inputs.set(row.id, { words: quoted, speech });
-    lines.push({ text: row.text, attributed: speech });
+    inputs.set(row.id, { words: quoted, speech: words.prefix + playerLabel + ": " + quoted });
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
@@ -392,8 +387,6 @@ export function sharedSceneExchange(
           : (words?.prefix ?? "") +
               ((channel === "words" || contribution) && line.name ? line.name + ": " + content : content),
       );
-      const speaker = channel === "words" && line.name && performerLabel(line.speakerId) === line.name;
-      lines.push({ text: row.text, ...((performer || speaker) && { attributed: reply.at(-1)! }) });
     } else if (heard) {
       heardSound = true;
       reply.push("Sound only: " + sound);
@@ -403,7 +396,6 @@ export function sharedSceneExchange(
   if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
   return {
     splitAudience,
-    lines: splitAudience || heardSound ? [] : lines,
     exchange: {
       player: [...inputs.values()].map((input) => input.words).join("\n"),
       speech: [...inputs.values()].map((input) => input.speech).join("\n"),

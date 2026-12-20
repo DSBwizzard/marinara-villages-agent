@@ -1,4 +1,4 @@
-// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/echoes
+// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import {
   personalOutcomes,
@@ -16,7 +16,6 @@ import { repairSceneLine } from "../packages/villages/src/server/domain/rules/sc
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
-import { configureSceneCostWorld } from "./fixtures/scene-cost.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
@@ -514,92 +513,6 @@ await runCase("scene-passage/listener", async () => {
     assert(!view("mara").some((row) => row.text === "Nobody answers."));
   } finally {
     await host.stop();
-  }
-});
-
-await runCase("scene-passage/echoes", async () => {
-  const h = await packagedSceneServer({
-    rawCompletion: true,
-    configure(world, now) {
-      configureSceneCostWorld(world, now, "multi-resident");
-      world.playerPersonaName = "Rin";
-    },
-  });
-  const title = "I suggest Nightfall for the play.";
-  const alternative = "I’d call it Kestrel.";
-  const heading = "From the transcript (";
-  const requests: { content: string; role: string; cacheBreakpoint?: boolean }[][] = [];
-  const replies = [
-    "Bryn: “Nightfall sounds grim.”\nMara: “I like Nightfall.”",
-    "Mara: “" + alternative + "”\nBryn: “Kestrel?”\nMara: “Yes, Kestrel.”",
-    "Bryn: “Mara did.”",
-    "Mara: “Either would work.”",
-    "Bryn: “Nightfall was your suggestion.”\nMara: “Nightfall again?”",
-    "Mara: “I’m coming round to it.”",
-    "Bryn: “I still prefer the other one.”",
-  ];
-  try {
-    h.model.chatComplete = async (messages) => {
-      requests.push(messages);
-      return { content: replies[requests.length - 1] + "\n[memories]: []", finishReason: "stop" };
-    };
-    await send(h, "suggest", title);
-    await send(h, "consider", "Bryn, whose idea was Nightfall?");
-    await send(h, "other", "Who proposed Kestrel?");
-    await send(h, "new-topic", "Shall we eat?");
-    const prefix = (rows: (typeof requests)[number]) => rows.slice(0, rows.findLastIndex((m) => m.cacheBreakpoint) + 1);
-    for (const [i, original] of [
-      [1, "Rin (player): " + JSON.stringify(title)],
-      [2, "mara: “" + alternative + "”"],
-    ] as const) {
-      const rows = requests[i];
-      const history = prefix(rows);
-      assert.deepEqual(
-        history.filter((m) => m.cacheBreakpoint).map((m) => m.role),
-        ["user", "assistant"],
-      );
-      assert(history.some((m) => m.content.includes(original)));
-      assert(!history.some((m) => m.content.includes(heading)));
-      assert(rows.at(-3)!.content.endsWith("\n" + original));
-      assert(rows.at(-3)!.content.includes(heading));
-      const content = ({ role, content }: (typeof history)[number]) => ({ role, content });
-      assert.deepEqual(
-        prefix(requests[i + 1])
-          .slice(0, history.length)
-          .map(content),
-        history.map(content),
-      );
-    }
-    assert(!requests[3].some((m) => m.content.includes(heading)));
-    const fit = h.model.fitContext;
-    let refused = false;
-    h.model.fitContext = (messages, options) => {
-      const result = fit(messages, options);
-      if (!messages.some((m) => m.content.includes(heading))) return result;
-      refused = true;
-      return { ...result, messages: [], trimmed: true };
-    };
-    await send(h, "tight", "Who mentioned Nightfall?");
-    assert(refused);
-    assert.equal(requests.length, 5);
-    assert(!requests[4].some((m) => m.content.includes(heading)));
-    assert(requests[4].some((m) => m.content.includes(title)));
-    h.model.fitContext = fit;
-    await send(h, "recurring", "Do you still like Nightfall?");
-    assert(!requests[5].some((m) => m.content.includes(heading)));
-    h.model.maxContext = 0;
-    await send(h, "unknown-window", "What about Kestrel?");
-    assert(!requests[6].some((m) => m.content.includes(heading)));
-    assert(requests[6].some((m) => m.content.includes(alternative)));
-    assert.equal(episode(h, "other").e.segments.length, 1);
-    assert.equal(
-      episode(h, "suggest")
-        .view("bryn")
-        .filter((s) => s.text.includes("Nightfall")).length,
-      2,
-    );
-  } finally {
-    await h.stop();
   }
 });
 
