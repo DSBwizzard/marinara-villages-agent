@@ -179,6 +179,10 @@ await runCase("scene-passage/reaction", async () => {
       assert(m.at(-1)!.content.startsWith("[spoken]"));
       assert(!m.at(-1)!.content.includes("lasting trust"));
       assert.match(reminder, /lasting change.*my complete current view/u);
+      assert.equal(
+        reminder.includes('Use "about":"player" only for a witnessed result'),
+        m.at(-1)!.content.includes("I offer my hand."),
+      );
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
@@ -540,24 +544,25 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       const format = messages[1].content;
-      assert(format.includes("Stay with a personal exchange long enough for the answer to unfold"));
-      assert(format.includes("their own conversation or cut in when it matters to them"));
-      assert(format.includes("the speaker’s name, a colon and their words in quotation marks."));
-      assert(format.includes("Put gestures and scenery on separate lines.\nAvailable names: "));
-      const names = JSON.parse(format.split("Available names: ")[1]);
-      assert.deepEqual(names.sort(), ["Mara", "jay", "kit", "nell"]);
+      assert(messages[0].content.includes("relationships shape who joins in"));
+      assert(!format.includes("Stay with a personal exchange"));
+      const names = ["Mara", "jay", "kit", "nell"];
+      assert.deepEqual(
+        format.split("Keep gestures and scenery in separate paragraphs.\n")[1].split("\n").sort(),
+        names.map((name) => name + ": “…”"),
+      );
       assert(!messages.some((m) => m.content.includes("Name: ")), "Do not model a placeholder speaker");
       assert(messages.some((m) => m.content.includes("put [plan] between the speaker’s colon and the opening quote")));
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
       assert.equal(sharedHours.length, 1);
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
       const changes = messages.find((m) => m.content.includes("[memories]"))!.content;
-      assert(changes.includes("The owner is the resident whose feelings changed"));
-      assert(changes.includes("For the player’s words use only the listener and the change"));
-      assert(changes.includes('Optional private final line [memories]: [{"owner":"listener ID","warmth":"warmer"}]'));
-      assert(changes.includes('include "about" with that resident’s ID'));
+      assert(changes.includes('"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"'));
+      assert(changes.includes("Omit about for player speech."));
       assert(!changes.includes('"about":"player"'));
-      assert(!changes.includes("[memories]: []"));
+      assert(changes.includes("[memories]: [] unless a lasting view changed"));
+      const invitation = changes.indexOf("Keep the invitation in that spoken line.");
+      assert(invitation >= 0 && invitation < changes.indexOf("one private line after all dialogue"));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
@@ -603,7 +608,7 @@ await runCase("scene-passage/full-room", async () => {
         ["kit", "Who left the lid off my kettle?"],
         ["jay", "Your kettle? Read the initials."],
         ["nell", "Those are mine. Both of you, out of my kitchen."],
-        ["Mara", "Still want to sit with me?"],
+        ["Mara", "Tea tomorrow, just us?"],
       ];
       cold.model.chatComplete = async (messages) => {
         assert.deepEqual(
@@ -629,12 +634,18 @@ await runCase("scene-passage/full-room", async () => {
         assert.doesNotMatch(JSON.stringify(messages), /hiding place|code is amber/);
         assert(messages.some((m) => m.content.includes("Mara puts the kettle on.")));
         return {
-          content: tea.map(([name, words]) => name + ": “" + words + "”").join("\n") + "\n[memories]: []",
+          content:
+            tea
+              .map(([name, words], i) => name + (i === tea.length - 1 ? ": [plan] “" : ": “") + words + "”")
+              .join("\n") + "\n[memories]: []",
           finishReason: "stop",
         };
       };
       const visit = await send(cold, "cup-return", "Mara, is there still time for tea?");
       const { e, view } = episode(cold, "cup-return");
+      const offers = (await cold.app.inject("/api/villages/rooms/browser/offers")).json();
+      assert.equal(offers.residents.find((r: { id: string }) => r.id === "mara").suggestsPlan, true);
+      assert.equal(offers.appointments.length, 0);
       const expected = tea.map(([name, words]) => [name.toLowerCase(), words]);
       assert.deepEqual(
         e.segments.map((s) => [s.speakerId, s.content]),
@@ -653,6 +664,7 @@ await runCase("scene-passage/full-room", async () => {
       const denial = "Mara pushes Kit’s gift back across the table. “You shouldn’t have opened my mail.”";
       cold.model.chatComplete = async (messages) => {
         const exchange = messages.findLast((row) => row.role === "assistant")!.content;
+        assert.doesNotMatch(exchange, /\[plan\]|\[memories\]/u);
         for (const [name, words] of tea) assert(exchange.includes(name + ": “" + words + "”"));
         assert(messages.some((row) => row.content.includes("[action ID]:")));
         assert(!messages.some((row) => row.content.includes(" -> listenerID")));

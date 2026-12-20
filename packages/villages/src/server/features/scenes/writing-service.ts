@@ -460,7 +460,7 @@ export function createSceneWriting({
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const residentDirection =
-      "Let the person addressed respond in their own voice. Let their concerns and relationships shape what they notice, say and leave unsaid. Give a moment room to unfold beyond the first reaction when it matters. A quiet gesture can be enough. " +
+      "Let the person addressed respond in their own voice. Let their concerns and relationships shape who joins in and what they notice, say and leave unsaid. Give a moment room to unfold beyond the first reaction when it matters. A quiet gesture can be enough. " +
       "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const settingProfile = JSON.stringify({
       player: player.name,
@@ -605,7 +605,7 @@ export function createSceneWriting({
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
           if (label) {
-            labels.push(label);
+            labels.push(label + ": “…”");
             named.push(characterId);
           }
         }
@@ -664,13 +664,10 @@ export function createSceneWriting({
                     text:
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
-                        ? people.length > 1
-                          ? "Stay with a personal exchange long enough for the answer to unfold. Leave room for the player to respond. Others can be absorbed in their own conversation or cut in when it matters to them.\n" +
-                            "Start each spoken line with the speaker’s name, a colon and their words in quotation marks. Put gestures and scenery on separate lines.\nAvailable names: " +
-                            JSON.stringify(labels)
-                          : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
-                            labels[0] +
-                            ": “…”"
+                        ? (people.length > 1
+                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
+                            : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
+                          labels.join("\n")
                         : "Keep private reflections internal."),
                   },
                 ]
@@ -724,7 +721,7 @@ export function createSceneWriting({
             (planning.length === 1
               ? "start their line with " + planning[0].name + ": [plan] “…”"
               : "put [plan] between the speaker’s colon and the opening quote") +
-            " to let the player arrange it."
+            ". Keep the invitation in that spoken line."
           : "";
         const submissionText = remote
           ? player.name +
@@ -757,12 +754,12 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End with a private line [memories]: [] unless a lasting view changed. For a change use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}] based on their words or [action ID]: deed.'
+                ? 'End your reply with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. For a change use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}] based on their words or [action ID]: deed.'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
-              ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
+              ...(attempt ? ['Use "about":"player" only for a witnessed result marked [action player]:.'] : []),
               "Once per direction. Write in first person in one or two short sentences. Keep what still matters from before, including conflicting feelings or boundaries. Never assume another mind.",
             ].join(" ")
           : "";
@@ -788,7 +785,6 @@ export function createSceneWriting({
                   JSON.stringify(asides.map((part) => part.text))
                 : "",
             },
-            { text: changes },
             {
               text: planning.length
                 ? [
@@ -803,6 +799,7 @@ export function createSceneWriting({
                   ].join("\n")
                 : "",
             },
+            { text: changes },
           ],
           circumstances: [
             ...references.map(({ block }) => block),
