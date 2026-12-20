@@ -1,5 +1,5 @@
 import { residentPlanningFixture } from "./helpers/resident-planning.fixture.js";
-// Test cases: resident-planning/protected-initiative, resident-planning/initiative, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
+// Test cases: resident-planning/protected-initiative, resident-planning/initiative/follow-through, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -1732,7 +1732,7 @@ await runCase("resident-planning/protected-initiative", async () => {
   state.processedActionIds = [];
   assert.equal(pick(720)?.kind, "encounter", "With no recent imbalance a shared encounter still gets a chance");
 });
-await runCase("resident-planning/initiative", async () => {
+await runCase("resident-planning/initiative/follow-through", async () => {
   verifyCompetingOverlaps();
   await verifySoloFollowThrough();
 });
