@@ -39,6 +39,10 @@ export const socialPlanSchema = z
     reviewed: z.literal(true).optional(),
     wishId: id.optional(),
     purpose: invitationMessage.optional(),
+    agreement: z
+      .object({ invitedBy: id, countered: z.literal(true).optional(), requireHere: z.literal(true).optional() })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine(
@@ -52,6 +56,7 @@ export const socialPlanSchema = z
       (!plan.privateTime || plan.personal === true) &&
       (!plan.reviewed || (plan.personal === true && plan.status === "completed")) &&
       (!plan.wishId || plan.followThrough === true) &&
+      (!plan.agreement || (!!plan.purpose && plan.actors.some((a) => a.id === plan.agreement?.invitedBy))) &&
       (!plan.purpose || (plan.kind === "meeting" && plan.followThrough === true)) &&
       new Set(plan.actors.map((actor) => actor.id)).size === plan.actors.length &&
       plan.actors.every((actor) => actor.id !== "player" && Object.hasOwn(plan.revisions, actor.id)) &&

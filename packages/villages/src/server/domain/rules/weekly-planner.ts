@@ -52,6 +52,7 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   "Planned a personal outing": ["thought", "Personal outing"],
   "Pursued a Wish": ["thought", "Personal intention"],
   "Declined the invitation": ["invitation", "Invitation declined"],
+  "Proposed a different arrangement": ["invitation", "Counteroffer sent"],
   "Agreed to a counteroffer": ["invitation", "Counteroffer accepted"],
   "Accepted the invitation": ["invitation", "Invitation accepted"],
   "Considered a private intention": ["thought", "Private thought"],
@@ -113,6 +114,7 @@ export function weeklyPlanner(
   const person = (id: string, incarnation?: string) => (incarnation && current.get(id) !== incarnation ? "" : id);
   const venue = (id?: string) => state.venues.find((v) => v.id === id)?.name;
   const versions = new Map(state.continuity.versions.map((v) => [v.id, v]));
+  const wishes = new Set(state.continuity.versions.filter((v) => v.class === "desire").map((v) => v.rootId));
   const roots = new Map(state.continuity.records.map((r) => [r.id, r]));
   function memories(ids: string[]): PlannerEvent["memories"] {
     return ids.flatMap((id) => {
@@ -136,7 +138,12 @@ export function weeklyPlanner(
           ...(evidence ? { evidence } : {}),
           ...(latest ? { rootId: root.id } : {}),
           ...(v.closed ? { status: v.closed.reason } : {}),
-          kind: v.class === "desire" ? "Wish" : v.class,
+          kind:
+            v.class === "desire"
+              ? "Wish"
+              : v.facet === "approach" && v.parentId && wishes.has(v.parentId)
+                ? "Pursued a Wish"
+                : v.class,
           owner: root.owner && person(root.owner.id, root.owner.incarnation),
         },
       ];

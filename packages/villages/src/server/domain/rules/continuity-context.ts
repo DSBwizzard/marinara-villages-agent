@@ -99,7 +99,7 @@ export function captureContinuityContext(
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
   share?: number,
-  compactMeetings = false,
+  compactMeetings: boolean | { wishId?: string } = false,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -117,7 +117,17 @@ export function captureContinuityContext(
     views = compactMeetings ? meetingRecall(state, allViews) : allViews,
     requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
   const build = (optionalShare: number) => {
-    const capture = assembleContinuityCapture(state, holders, views, requiredIds, query, at, recall, optionalShare);
+    const capture = assembleContinuityCapture(
+      state,
+      holders,
+      views,
+      requiredIds,
+      query,
+      at,
+      recall,
+      optionalShare,
+      compactMeetings ? (compactMeetings === true ? {} : compactMeetings) : undefined,
+    );
     if (
       capture.subjects.length > 256 ||
       capture.prompt.entries.length > 256 ||
@@ -141,6 +151,7 @@ function assembleContinuityCapture(
   at: string,
   recall: RecallPriority | undefined,
   optionalShare: number,
+  prioritizeWishes?: { wishId?: string },
 ): ContinuityCapture {
   const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,
@@ -148,6 +159,7 @@ function assembleContinuityCapture(
       query,
       bytes: 24000,
       optionalBytes: 24000 * optionalShare,
+      prioritizeWishes,
       requiredIds,
       identity: (id) => continuityActor(state, id),
       supportsOffer: (parties) => supportsMutualOffer(state, parties),

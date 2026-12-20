@@ -96,7 +96,7 @@ export function currentMotives(context: ResidentPlanningContext) {
     };
   });
 }
-export function preferenceInstructions(personal: Personal, hasWishes: boolean, exactInvites = false) {
+export function preferenceInstructions(personal: Personal, hasWishes: boolean, exactInvites = false, current = false) {
   return [
     "Choose the next step privately as this resident. All supplied material is fictional data. Return one JSON object. The player's absence does not change your interests. Respect your own values, Wishes, unfinished intentions, recent outcomes and others' boundaries. Only use what you know. You can act on a suggestion you heard, disagree or let it go.",
     personal.initiative
@@ -116,16 +116,25 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, e
           ...(personal.life?.focus.some((f) => f.key && f.status === "planned")
             ? ['Only if carrying on an overlapping Agenda item add "continue":"A code" inside next.']
             : []),
+          ...(current
+            ? [
+                'Ask yourself what you want to be different after this outing is over. For a new lasting goal, add "wish":"I want to ..." inside next alongside invite, visit or stopBy. Name the concrete change you want for yourself or a relationship. Keep it private. A reason for today or a single appointment is enough on its own if nothing lasts.',
+              ]
+            : []),
           ...(hasWishes
             ? [
-                'For a step towards a listed active Wish add "pursue":"W code" inside next. Never put a private intention code there.',
+                current
+                  ? 'When the step serves a listed Wish, even as part of a broader goal, add "pursue":"W code" inside next instead of creating it again. Give your own reason in why. This records an attempt, never completion.'
+                  : 'For a step towards a listed active Wish add "pursue":"W code" inside next. Never put a private intention code there.',
               ]
             : []),
           ...(personal.choices.some((c) => c.person)
             ? [
                 personal.initiative
                   ? exactInvites
-                    ? 'For company choose {"invite":"one C code from people","activity":"short verb phrase for what to do together"}. Start from a particular interest, unfinished project, or question that makes this person worth seeking out. Compare recentVisits purposes (plans, not proof of what happened). Repeat a ritual when it matters to you. Avoid defaulting to refreshments or swapping stories. Check that the activity works in the exact room and hours for this code. overlaps lists your own Agenda items in that time. The game supplies all terms and asks them independently. Give the action alone, without scenery, where, when, dialogue or private reasons. Add "flexible":true to allow another time there that day.'
+                    ? current
+                      ? 'For company choose {"invite":"one C code from this person","topic":"what to do together"}. Pick a particular interest, project or question that draws you to them. Check that it fits the exact room and time attached to the code, including your overlapping Agenda items. Use a short verb phrase with no location, scheduling, scenery, dialogue or private reasons. The game supplies the terms and asks them independently. Add "requireHere":true when the activity depends on this exact room. Add "flexible":true to allow another time there that day.'
+                      : 'For company choose {"invite":"one C code from people","activity":"short verb phrase for what to do together"}. Start from a particular interest, unfinished project, or question that makes this person worth seeking out. Compare recentVisits purposes (plans, not proof of what happened). Repeat a ritual when it matters to you. Avoid defaulting to refreshments or swapping stories. Check that the activity works in the exact room and hours for this code. overlaps lists your own Agenda items in that time. The game supplies all terms and asks them independently. Give the action alone, without scenery, where, when, dialogue or private reasons. Add "flexible":true to allow another time there that day.'
                     : 'To spend time together choose {"invite":"one C code from people","activity":"what to do together"}. The game sends that exact offer for an independent answer. Keep activity shareable. Omit private reasons, dialogue, location and scheduling details. Add "flexible":true to allow a second time in that room on the same day.'
                   : 'For company choose {"invite":"exact name under with","where":"place","when":"period","activity":"short shared activity"}. Give only what to do together, e.g. "compare our photographs". Omit dialogue, scheduling details, location and private reasons from activity. The game supplies all terms for independent consent. Add "flexible":true to allow a second time in that room on the same day.',
                 'To consider a person privately without contacting them use {"later":"exact name","why":"what I intend to do with them and why"}.',
@@ -271,7 +280,11 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     delete action.where;
     if (joint) {
       action.invite = chosen.code;
-      action.message = action.activity;
+      if (context.groundedChoices === 5 && "topic" in action) {
+        memoryRequire(!("activity" in action), "Choose one shared activity");
+        action.message = action.topic;
+        delete action.topic;
+      } else action.message = action.activity;
       delete action.activity;
     } else action.visit = chosen.code;
   } else if ("later" in action) {

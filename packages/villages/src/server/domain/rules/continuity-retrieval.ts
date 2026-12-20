@@ -571,6 +571,7 @@ export function selectActorContinuity(
     requiredOfferHolders?: ReadonlyMap<string, ReadonlySet<string>>;
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
+    prioritizeWishes?: { wishId?: string };
     views?: ContinuityView[];
     supportingNpcs?: Readonly<Record<string, unknown>>;
     recall?: RecallPriority;
@@ -690,6 +691,23 @@ export function selectActorContinuity(
     }
     if (available[1] && request.includeExtraInitiative !== false) surplus.push(available[1]);
   }
+  // Fit one open goal per participant after everyone's guaranteed initiative.
+  // Optional recall can shrink all the way to zero under the input ceiling.
+  if (request.prioritizeWishes)
+    for (const holder of initiativeHolders) {
+      const eligible = all.filter(
+        (row) =>
+          row.current &&
+          row.version.class === "desire" &&
+          !row.version.closed &&
+          !row.version.parentId &&
+          continuityHolderKey(row.holder) === continuityHolderKey(holder) &&
+          row.owner?.id === holder.id &&
+          row.owner.incarnation === holder.incarnation,
+      );
+      const wish = eligible.find((v) => v.id === request.prioritizeWishes?.wishId) ?? eligible[0];
+      if (wish) take(wish);
+    }
   for (const holder of initiativeHolders) {
     const foreground = all.find(
       (row) =>
