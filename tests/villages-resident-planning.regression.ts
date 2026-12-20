@@ -268,6 +268,14 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
         assert(room);
         const joint = room.openings.find((w: any) => w.solo && w.with.includes("leo"));
         const invite = { invite: "leo", when: joint.when, where: room.where, activity: "Compare maps" };
+        const later = { later: "leo", why: "I intend to ask leo about the coastline." };
+        const once = readResidentPlanningProposal(
+          { next: later, intention: { text: later.why, about: "leo" } },
+          input.context,
+        );
+        assert.equal(once.keep?.length, 1);
+        if (mode === "shared")
+          assert(!readResidentPlanningProposal({ next: { later: "leo", why: shared } }, input.context).keep?.length);
         const proposal = readResidentPlanningProposal({ next: invite }, input.context);
         assert(proposal.resolvedOffer);
         if (expected.length)
@@ -298,8 +306,11 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
               ? together
               : mode === "dropped"
                 ? { drop: "I1" }
-                : undefined;
-      f.payload({ next: "rest", ...(intention ? { intention } : {}) });
+                : mode === "private"
+                  ? { text: alone }
+                  : together;
+      // Repeating the same private aim cannot create a second active copy.
+      f.payload({ next: "rest", intention });
       const result = await f.service.handler.generate(input);
       f.service.handler.apply(f.state, input, result, { retrying: false });
       Object.assign(f.state, coerceVillageState(structuredClone(f.state)));
@@ -2623,6 +2634,14 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(due.context.bookedMeeting, true);
     const actualVenue = f.state.venues.find((v) => v.id === plan.venueId)!;
     assert.equal(due.context.presentPlace.venue, actualVenue.name);
+    const locationPrompt = String(buildResidentPlanningMessages(due.context)[0].content);
+    assert(!locationPrompt.includes(JSON.stringify(due.context.presentPlace)));
+    assert.equal(
+      Object.keys(JSON.parse(String(buildResidentPlanningMessages(due.context)[1].content))).at(-1),
+      "presentPlace",
+    );
+    assert(!locationPrompt.includes(simple.message));
+    assert(!locationPrompt.includes(simple.why));
     assert.equal(due.context.presentPlace.zone, actualVenue.zones!.find((z) => z.id === plan.zoneId)!.name);
     assert(
       due.context.narration.opportunity.facts.includes(
