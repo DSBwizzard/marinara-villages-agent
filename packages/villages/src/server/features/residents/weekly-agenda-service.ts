@@ -90,6 +90,13 @@ const inclusiveRest = (step: string) =>
   step === DAILY_STEP ||
   usesIdeas(step);
 const keyedWeek = (step: string) => step === KEYED_STEP || inclusiveRest(step);
+// Historical formats are needed only to recover a purchased step by its original key.
+function completedAgendaStep(steps: readonly Step[]) {
+  return steps.find(
+    ({ key, status }) =>
+      status === "completed" && (key === SLOT_STEP || key === DAY_STEP || key === PROFILE_STEP || keyedWeek(key ?? "")),
+  );
+}
 const DAY_PARTS = ["overnight", "morning", "afternoon", "evening"];
 type Input = {
   start: string;
@@ -364,13 +371,15 @@ function captureWeek(
   authority: VillageState,
   today: Date,
   start: Date,
-  characterId?: string,
-  coverage = false,
-  fullVillage = authority,
-  renewing = false,
-  life = false,
-  fitOpenings = false,
+  options:
+    { characterId: string; fullVillage?: VillageState } | { renew: true; fullVillage: VillageState; retry?: Input },
 ): Input {
+  const coverage = "renew" in options;
+  const retry = coverage ? options.retry : undefined;
+  const renewing = coverage && (!retry || !!retry.residents[0]?.renewal);
+  const life = renewing && (!retry || !!retry.residents[0]?.life);
+  const characterId = coverage ? undefined : options.characterId;
+  const fullVillage = options.fullVillage ?? authority;
   const state = relationshipPlayView(authority);
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, index) => shiftAgendaDate(start, index));
   const since = shiftAgendaDate(today, -AGENDA_WEEK_DAYS);
@@ -387,14 +396,13 @@ function captureWeek(
       const agenda = renewing ? { ...resident.agenda } : resident.agenda;
       if (renewing) refreshWorkReservations({ villagers: [{ ...resident, agenda }], venues: state.venues }, today);
       const slots = days.flatMap((day) =>
-        characterId === undefined &&
-        (coverage ? agendaReadyOn(agenda, agendaDateKey(day)) : agendaDateKey(day) <= preparedAgendaThrough(agenda))
+        coverage && agendaReadyOn(agenda, agendaDateKey(day))
           ? []
           : weeklyAgendaSlots(agenda, day, resident.characterId, renewing ? today : undefined),
       );
       if (!slots.length && !coverage) return [];
       const places = life
-        ? personalPlaces(fullVillage, resident.characterId, agenda, start, slots, fitOpenings)
+        ? personalPlaces(fullVillage, resident.characterId, agenda, start, slots, !retry || !!retry.fitOpenings)
         : weeklyAgendaVenues(state, resident.characterId, start).map(({ id, name }) => ({ id, name }));
       const recent = [
         ...new Set(
@@ -817,9 +825,7 @@ export function createWeeklyAgenda(ports: {
       { ...state, villagers: [{ ...resident, agenda }] },
       agendaCalendar(state, ports.now()),
       start,
-      residentId,
-      false,
-      state,
+      { characterId: residentId, fullVillage: state },
     );
     if (!input.residents.length) throw conflict("There is no flexible time to plan this Agenda.");
     input.residents[0]!.lore = lore;
@@ -868,7 +874,7 @@ export function createWeeklyAgenda(ports: {
       throw conflict("Wait for Village time to catch up before regenerating this Agenda.");
     refreshWorkReservations(state, today);
     const input: Input = {
-      ...captureWeek(state, today, shiftAgendaDate(today, 1), characterId),
+      ...captureWeek(state, today, shiftAgendaDate(today, 1), { characterId }),
       weekActionId: actionId,
     };
     if (!input.residents.length) throw conflict("There is no flexible time to regenerate in the next seven days.");
@@ -929,17 +935,7 @@ export function createWeeklyAgenda(ports: {
       const prior = await ports.job(KIND, subjectId);
       if (!weeklyAgendaDue(prior, state.seed, startKey)) continue;
       const input: Input = {
-        ...captureWeek(
-          { ...authority, villagers: [resident] },
-          today,
-          start,
-          undefined,
-          true,
-          authority,
-          true,
-          true,
-          true,
-        ),
+        ...captureWeek({ ...authority, villagers: [resident] }, today, start, { renew: true, fullVillage: authority }),
         coverage: true,
         ideas: true,
         fitOpenings: true,
@@ -977,17 +973,11 @@ export function createWeeklyAgenda(ports: {
         const { today } = agendaCoverage(state, ports.now());
         const start = calendarAt(today, input.start, 720);
         const refreshed = {
-          ...captureWeek(
-            { ...state, villagers: [resident] },
-            today,
-            start,
-            undefined,
-            true,
-            state,
-            !!input.residents[0]?.renewal,
-            !!input.residents[0]?.life,
-            !!input.fitOpenings,
-          ),
+          ...captureWeek({ ...state, villagers: [resident] }, today, start, {
+            renew: true,
+            fullVillage: state,
+            retry: input,
+          }),
           dailyPlan: input.dailyPlan,
           ideas: input.ideas,
           ...(input.fitOpenings ? { fitOpenings: true as const } : {}),
@@ -1052,15 +1042,7 @@ export function createWeeklyAgenda(ports: {
           ? await ports.job("agenda", input.residents[0]!.id)
           : await ports.job(KIND, subject);
       // Completed checkpoints need their original messages to match the saved request fingerprint.
-      const legacy = saved?.steps.find(
-        ({ key, status }) =>
-          status === "completed" &&
-          (key === SLOT_STEP ||
-            key === DAY_STEP ||
-            key === PROFILE_STEP ||
-            key === KEYED_STEP ||
-            inclusiveRest(key ?? "")),
-      );
+      const legacy = completedAgendaStep(saved?.steps ?? []);
       const step =
         legacy?.key ??
         (input.ideas
@@ -1267,15 +1249,7 @@ export function createWeeklyAgenda(ports: {
       return readWeek(completion, input, maxTokens, step);
     },
     recoverSavedResult(input: Input, steps: readonly Step[]) {
-      const step = steps.find(
-        (row) =>
-          (row.key === SLOT_STEP ||
-            row.key === DAY_STEP ||
-            row.key === PROFILE_STEP ||
-            row.key === KEYED_STEP ||
-            inclusiveRest(row.key ?? "")) &&
-          row.status === "completed",
-      );
+      const step = completedAgendaStep(steps);
       if (step?.response && step.key)
         return readWeek(step.response, input, step.timing?.requestedOutputTokens ?? 0, step.key);
     },

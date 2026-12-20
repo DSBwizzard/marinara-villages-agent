@@ -71,7 +71,7 @@ export function discoverReturnBatch(
   const used = state.eventAttempts?.attempts.filter((row) => row.date === date).length ?? 0;
   const absence = simulationAbsence(state, id);
   const planning = planningView(state, absence?.pace);
-  const dailyReviewLimit = planningAllowance(planning.backgroundPace, state.seed, date, planning);
+  const dailyReviewLimit = planningAllowance(planning);
   const remaining = Math.max(
     0,
     planning.villageLife ? optionalPlanningReviews(planning, now, new Set(), true) : dailyReviewLimit - used,

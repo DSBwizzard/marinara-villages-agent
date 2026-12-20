@@ -1,3 +1,4 @@
+import { decisionCode, decisionLabel } from "./resident-decisions.js";
 import type { VillageState } from "../models/world.js";
 import type { PlannerWeek, PlannerEvent } from "../../../shared/contracts/weekly-planner.js";
 import { plannerDate, plannerMonday } from "../../../shared/contracts/weekly-planner.js";
@@ -47,21 +48,21 @@ export function plannerSource(
 }
 const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   Invitation: ["invitation", "Invitation"],
-  "Sent an invitation": ["invitation", "Invitation sent"],
-  "Planned a visit": ["thought", "Planned a visit"],
-  "Planned a personal outing": ["thought", "Personal outing"],
-  "Pursued a Wish": ["thought", "Personal intention"],
-  "Declined the invitation": ["invitation", "Invitation declined"],
-  "Proposed a different arrangement": ["invitation", "Counteroffer sent"],
-  "Agreed to a counteroffer": ["invitation", "Counteroffer accepted"],
-  "Accepted the invitation": ["invitation", "Invitation accepted"],
-  "Considered a private intention": ["thought", "Private thought"],
-  "Shared an encounter": ["meeting", "Encounter"],
-  "Noticed something": ["plan", "Discovery"],
-  "Wrote a letter": ["letter", "Letter"],
+  invite: ["invitation", "Invitation sent"],
+  stopBy: ["thought", "Planned a visit"],
+  outing: ["thought", "Personal outing"],
+  wish: ["thought", "Personal intention"],
+  decline: ["invitation", "Invitation declined"],
+  counter: ["invitation", "Counteroffer sent"],
+  agreeCounter: ["invitation", "Counteroffer accepted"],
+  accept: ["invitation", "Invitation accepted"],
+  intention: ["thought", "Private thought"],
+  conversation: ["meeting", "Encounter"],
+  discovery: ["plan", "Discovery"],
+  letter: ["letter", "Letter"],
   "Used basic Agenda": ["plan", "Basic Agenda"],
   "Skipped decision": ["quiet", "Skipped decision"],
-  "No change": ["quiet", "Quiet review"],
+  quiet: ["quiet", "Quiet review"],
 };
 
 export function weeklyPlanner(
@@ -82,7 +83,11 @@ export function weeklyPlanner(
     return { date: localDateKey(at), minute: at.getHours() * 60 + at.getMinutes() };
   };
   const today = stamp(clockAt).date;
-  const log = state.eventAttempts?.decisions ?? [];
+  const log = (state.eventAttempts?.decisions ?? []).map((row) => ({
+    ...row,
+    kind: decisionCode(row.kind),
+    result: decisionCode(row.result),
+  }));
   const records = state.episodes.records.filter((e) => !e.sceneId);
   const episodes = records.filter((e) => e.opportunity);
   const letters = Object.values(state.mailbox.messages).filter(
@@ -236,7 +241,7 @@ export function weeklyPlanner(
       (m) => !facts.includes(m.text),
     );
     if (!lines.length && !facts.length && !notes.length)
-      facts.push(kind === "quiet" ? "The review ended without a change." : row.result + ".");
+      facts.push(kind === "quiet" ? "The review ended without a change." : decisionLabel(row.result) + ".");
     events.push({
       ...when,
       id: "decision-" + index,
@@ -259,7 +264,7 @@ export function weeklyPlanner(
   function soloResult(e: (typeof episodes)[number]) {
     const line = e.segments[0];
     if (e.segments.length !== 1 || line.kind !== "narration" || line.heardBy?.length !== 1) return;
-    return line.performedBy ? "Noticed something" : "Considered a private intention";
+    return line.performedBy ? "discovery" : "intention";
   }
   const matches = (row: Decision, e: (typeof episodes)[number]) => {
     if (row.at !== e.capturedAt || linked.has(e.opportunity!.id)) return false;
@@ -278,14 +283,14 @@ export function weeklyPlanner(
     if (solo) return row.result === solo;
     return e.segments.length
       ? kind === "meeting"
-      : kind !== "meeting" && kind !== "thought" && row.result !== "Noticed something";
+      : kind !== "meeting" && kind !== "thought" && row.result !== "discovery";
   };
   log.forEach((row, index) => {
     if (row.source) {
       decision(row, index, byId.get(row.source.opportunityId));
       return;
     }
-    if (row.result === "Wrote a letter") {
+    if (row.result === "letter") {
       const candidates = letters.filter(
         (m) => !linked.has(m.requestId) && m.at === row.at && row.people.includes(m.from.id),
       );
@@ -301,7 +306,7 @@ export function weeklyPlanner(
   for (const m of letters) {
     if (!included.has(m.requestId))
       decision(
-        { at: m.at, people: [m.from.id], kind: "routine", result: "Wrote a letter", updates: 0, historical: false },
+        { at: m.at, people: [m.from.id], kind: "routine", result: "letter", updates: 0, historical: false },
         log.length + events.length,
         undefined,
         m.requestId,
@@ -320,7 +325,7 @@ export function weeklyPlanner(
           : solo
             ? solo
             : e.segments.length
-              ? "Shared an encounter"
+              ? "conversation"
               : "Resident activity",
         updates: 0,
         historical: false,
@@ -419,22 +424,19 @@ export function weeklyPlanner(
       const rows = log.filter(
         (r) => within(stamp(r.at).date) && r.people.includes(id) && person(id, r.source?.incarnations[id]),
       );
-      const decisions = rows.filter((r) => r.kind === "Free time" && r.people[0] === id);
-      const opportunities = decisions.some(
-        (r) => r.invitationOffered === undefined && r.result !== "Sent an invitation",
-      )
+      const decisions = rows.filter((r) => r.kind === "freeTime" && r.people[0] === id);
+      const opportunities = decisions.some((r) => r.invitationOffered === undefined && r.result !== "invite")
         ? null
-        : decisions.filter((r) => r.invitationOffered || r.result === "Sent an invitation").length;
+        : decisions.filter((r) => r.invitationOffered || r.result === "invite").length;
       return [
         id,
         {
           decisions: decisions.length,
           opportunities,
-          sent: decisions.filter((r) => r.result === "Sent an invitation").length,
-          received: rows.filter((r) => r.result === "Sent an invitation" && r.people[1] === id).length,
-          outings: decisions.filter((r) => r.result === "Planned a personal outing" || r.result === "Planned a visit")
-            .length,
-          encounters: rows.filter((r) => r.result === "Shared an encounter").length,
+          sent: decisions.filter((r) => r.result === "invite").length,
+          received: rows.filter((r) => r.result === "invite" && r.people[1] === id).length,
+          outings: decisions.filter((r) => r.result === "outing" || r.result === "stopBy").length,
+          encounters: rows.filter((r) => r.result === "conversation").length,
           developments: rows.filter(
             (r) =>
               r.source?.changes.some((c) => c.from === id) ||

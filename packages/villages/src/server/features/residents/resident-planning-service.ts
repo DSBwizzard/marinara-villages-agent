@@ -1,3 +1,5 @@
+import { decisionCode, type ResidentDecision } from "../../domain/rules/resident-decisions.js";
+import { planningClock as clock, focusOverlap } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { cardCharacters, findCardCharacter, tripParticipant } from "../../domain/rules/visitors.js";
@@ -44,7 +46,7 @@ import {
   answerIdentity,
   personalPlans,
   initiativeContacts,
-  optionalPlanningReviews,
+  planningTurn,
   buildResidentPlanningMessages,
   localDateKey,
   planningAllowance,
@@ -294,9 +296,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         .reverse()
         .flatMap((d) => {
           if (
-            d.kind !== "Free time" ||
+            decisionCode(d.kind) !== "freeTime" ||
             d.people[0] !== actor ||
-            d.result !== "Considered a private intention" ||
+            decisionCode(d.result) !== "intention" ||
             !d.source ||
             now.getTime() - Date.parse(d.at) > 7 * 86400000
           )
@@ -327,7 +329,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 later.at > d.at &&
                 later.people.includes(actor) &&
                 later.people.includes(peer) &&
-                (later.result === "Sent an invitation" || later.kind === "Invitation reply"),
+                (decisionCode(later.result) === "invite" || decisionCode(later.kind) === "reply"),
             )
           )
             return [];
@@ -463,7 +465,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const ownPlans = state.residentPlans.plans.filter((p) =>
       p.actors.some((a) => a.id === actor && a.incarnation === owner.incarnation),
     );
-    const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
     const details = (plan: (typeof ownPlans)[number]) => {
       const peer = plan.actors.find((a) => a.id !== actor);
       const other =
@@ -951,7 +952,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const live = await ports.readVillageState({ memories: true }),
       state = planningView(live, stepPace(live, simulationStep)),
       dateKey = activityDate(state, now),
-      allowance = planningAllowance(state.backgroundPace, state.seed, dateKey, state);
+      allowance = planningAllowance(state);
     if (!foundingActivityReady(state) || !allowance) return;
     const moment = deriveVillageMoment({
         foundedAt: state.foundedAt,
@@ -1000,8 +1001,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         )
       )
         continue;
-      const protectedTurn =
-        state.villageLife && !due && !dueOnly && optionalPlanningReviews(state, now, pending, false, conflicts) <= 0;
+      const turn = state.villageLife && !due && !dueOnly ? planningTurn(state, now, pending, conflicts) : undefined;
+      const protectedTurn = turn && turn.optional() <= 0;
       const independent =
         state.villageLife &&
         !due &&
@@ -1009,7 +1010,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         (protectedTurn ||
           used % 2 === 0 ||
           state.residentPlans.invitations?.some((note) => note.offers.some((p) => socialPlanValid(state, p, now))))
-          ? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending)
+          ? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending, turn)
           : null;
       if (protectedTurn && !independent) return;
       let followup;
@@ -1063,7 +1064,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               venueId: "",
               facts: [],
             }
-          : (independent ?? residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending));
+          : (independent ??
+            residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending, turn));
       if (!opportunity || state.processedActionIds.includes(opportunity.id)) continue;
       // A shared Zone can become visible just before attendance settles.
       // Only the booking path may admit a conversation for a reserved meeting.
@@ -1263,8 +1265,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       if (input.catchup) await fitPlanningRequest(input, retry);
     },
     async generate(raw, retry) {
-      const input = readResidentPlanningInput(raw),
-        state = await ports.readVillageState({ memories: true });
+      const input = readResidentPlanningInput(raw);
+      // Historical formats can replay a purchased result, never issue a mismatched request.
+      const { personal, bookedMeeting, inPassing, groundedChoices } = input.context;
+      if (
+        (personal || bookedMeeting || inPassing) &&
+        (groundedChoices !== 5 ||
+          (personal && (!personal.intentions || (!personal.reply && !personal.initiative?.soloCodes))))
+      ) {
+        throw new ObsoleteBackgroundWork("This planning request belongs to an earlier preview.");
+      }
+      const state = await ports.readVillageState({ memories: true });
       assertCurrent(state, input);
       const active = await ports.activeVenueSession(),
         conflicts = absentPlayerConflicts(state, active, new Date(input.context.narration.context.at));
@@ -1294,11 +1305,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           throw new ObsoleteBackgroundWork("The offered times changed.");
       };
       checkOffers(state);
-      if (!input.context.personal && !input.catchup && input.context.narration.opportunity.id.startsWith("initiative-"))
-        input.context = {
-          ...input.context,
-          plans: input.context.plans.filter((plan) => socialPlanValid(state, plan, villageNow())),
-        };
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
         completion = await ports.completeWithRoom(model, messages, maxTokens, {
           responseFormat: { type: "json_object" },
@@ -1560,14 +1566,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         personal?.exact && intent && "continue" in intent && intent.continue
           ? personal.life?.focus.find((_, i) => intent.continue === "A" + (i + 1))
           : undefined;
-      const clock = (minute: number) =>
-        String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0");
-      const overlaps = (p: (typeof input.context.plans)[number]) =>
-        focus?.key &&
-        focus.status === "planned" &&
-        p.dateKey === focus.date &&
-        focus.from < clock(p.endMinute) &&
-        clock(p.startMinute) < focus.until;
+      const overlaps = (p: (typeof input.context.plans)[number]) => focus && focusOverlap(p, focus) > 0;
       const carries = input.context.plans.some(
         (p) => p.id === (proposal.resolvedOffer?.id ?? sent?.invite ?? proposal.planId) && overlaps(p),
       );
@@ -1621,7 +1620,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         if (live.length) next.residentPlans.invitations = [...pending, note];
         const slot = live[0] ?? first;
         const place = planLocation(next, slot);
-        const when = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
         retainNativeFact(
           next,
           {
@@ -1638,9 +1636,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " on " +
               slot.dateKey +
               " from " +
-              when(slot.startMinute) +
+              clock(slot.startMinute) +
               " to " +
-              when(slot.endMinute) +
+              clock(slot.endMinute) +
               ". " +
               message +
               (live.length ? "" : " The time passed before an answer."),
@@ -1718,8 +1716,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           plan = input.context.plans.find((p) => p.id === (selectedId ?? invite.offer))!;
         const names = ids.map(residentName);
         const place = planLocation(next, plan);
-        const time = (minute: number) =>
-          String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0");
         retainNativeFact(
           next,
           {
@@ -1741,9 +1737,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               ", " +
               plan.dateKey +
               " " +
-              time(plan.startMinute) +
+              clock(plan.startMinute) +
               " to " +
-              time(plan.endMinute) +
+              clock(plan.endMinute) +
               "." +
               (input.context.personal?.reply ? " " + input.context.personal.reply.activity : "") +
               (intent && "instead" in intent && intent.instead && (!counter || counterOpen)
@@ -1828,31 +1824,31 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       if (next.villageLife || job?.simulation) {
         next.eventAttempts ??= emptyEventAttempts();
         const history = next.eventAttempts.decisions ?? [];
-        const decision = counterOpen
-          ? "Proposed a different arrangement"
+        const decision: ResidentDecision = counterOpen
+          ? "counter"
           : sent
-            ? "Sent an invitation"
+            ? "invite"
             : intent && "visit" in intent
               ? intent.stopBy
-                ? "Planned a visit"
-                : "Planned a personal outing"
+                ? "stopBy"
+                : "outing"
               : intent && "thought" in intent && intent.wish
-                ? "Pursued a Wish"
+                ? "wish"
                 : invite
                   ? invite.answer === "decline"
-                    ? "Declined the invitation"
+                    ? "decline"
                     : invite.answer === "counter" || (input.context.groundedChoices === 5 && personal?.reply?.counter)
-                      ? "Agreed to a counteroffer"
-                      : "Accepted the invitation"
+                      ? "agreeCounter"
+                      : "accept"
                   : proposal.reflection
-                    ? "Considered a private intention"
+                    ? "intention"
                     : proposal.encounter
-                      ? "Shared an encounter"
+                      ? "conversation"
                       : proposal.mail
-                        ? "Wrote a letter"
+                        ? "letter"
                         : proposal.discovery
-                          ? "Noticed something"
-                          : "No change";
+                          ? "discovery"
+                          : "quiet";
         const people =
           sent && to
             ? [by, to]
@@ -1893,11 +1889,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               : {}),
             at: opportunity.endsAt,
             kind: input.context.personal?.reply
-              ? "Invitation reply"
+              ? "reply"
               : opportunity.id.startsWith("initiative-")
-                ? "Free time"
+                ? "freeTime"
                 : opportunity.id.endsWith("encounter")
-                  ? "Planned meeting"
+                  ? "meeting"
                   : opportunity.kind,
             people,
             source: plannerSource(

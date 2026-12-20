@@ -224,10 +224,7 @@ export function nextEventAttemptAt(state: VillageState, now: Date): number | nul
   if (date < ledger.highWaterDate) return null;
   const last = Date.parse(ledger.lastAttemptAt);
   let next = Number.isFinite(last) ? last + policy.intervalMs : now.getTime();
-  if (
-    ledger.attempts.filter((row) => row.date === date).length >=
-    planningAllowance(state.backgroundPace, state.seed, date, state)
-  ) {
+  if (ledger.attempts.filter((row) => row.date === date).length >= planningAllowance(state)) {
     const midnight = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
     midnight.setDate(midnight.getDate() + 1);
     midnight.setHours(0, 0, 0, 0);
@@ -253,9 +250,7 @@ export function eventAttemptAvailable(
       batch.status === "running" &&
       batch.budgetDate === date &&
       (batch.dailyReviewLimit ??
-        (state.backgroundPace === "off"
-          ? VILLAGE_ACTIVITY_POLICY.lively.reviews
-          : planningAllowance(state.backgroundPace, state.seed, date, state))) >
+        (state.backgroundPace === "off" ? VILLAGE_ACTIVITY_POLICY.lively.reviews : planningAllowance(state))) >
         ledger.attempts.filter((row) => row.date === date).length &&
       batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length
     );
@@ -294,8 +289,7 @@ export function eventAttemptAvailable(
         new ZonedDate(new Date(now).toISOString(), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       ) &&
     date >= ledger.highWaterDate &&
-    planningAllowance(planning.backgroundPace, state.seed, date, planning) >
-      ledger.attempts.filter((row) => row.date === date).length &&
+    planningAllowance(planning) > ledger.attempts.filter((row) => row.date === date).length &&
     (overlapping ||
       !ledger.lastAttemptAt ||
       now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[planning.backgroundPace].intervalMs)

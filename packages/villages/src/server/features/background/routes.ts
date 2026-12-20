@@ -1,3 +1,4 @@
+import { decisionLabel } from "../../domain/rules/resident-decisions.js";
 import type { FastifyInstance } from "fastify";
 import type { Job } from "../../domain/models/background-model.js";
 import { isResidentSourceFailure, supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
@@ -343,8 +344,8 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
           events: (state.eventAttempts?.decisions ?? [])
             .map(({ simulationId, at, kind, people, result, updates, historical }) => ({
               at,
-              kind,
-              result,
+              kind: decisionLabel(kind),
+              result: decisionLabel(result),
               updates,
               historical,
               people: names(people),
