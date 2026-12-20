@@ -15,6 +15,8 @@ export type PersonalPlace = {
   use?: string;
   setting?: string;
   slots?: number[];
+  // Only partially open slots need additional bounds. No provider text.
+  access?: Record<number, [number, number][]>;
 };
 
 export function roomRole(venue: VillageVenue, zone: VillageVenueZone, actor: string) {
@@ -40,27 +42,46 @@ export function personalPlaces(
   agenda: VillageAgenda,
   start: Date,
   slots: readonly { date: string; startMinute: number; endMinute: number }[],
+  fitOpenings = false,
 ): PersonalPlace[] {
   const places: PersonalPlace[] = [];
   const times = slots.map((slot) => {
-    const starts: Date[] = [];
-    for (let m = slot.startMinute; m + 30 <= slot.endMinute; m += 15) starts.push(calendarAt(start, slot.date, m));
-    return starts;
+    const samples: { minute: number; start: Date; end?: Date }[] = [];
+    for (let m = slot.startMinute; m + (fitOpenings ? 1 : 30) <= slot.endMinute; m += 15)
+      samples.push({
+        minute: m,
+        start: calendarAt(start, slot.date, m),
+        ...(fitOpenings ? { end: calendarAt(start, slot.date, Math.min(m + 15, slot.endMinute) - 1) } : {}),
+      });
+    return samples;
   });
   for (const venue of state.venues) {
     for (const zone of venueZones(venue)) {
       const role = roomRole(venue, zone, actor);
       if (!role) continue;
-      const available = times.flatMap((openings, i) =>
-        openings.some(
-          (at) =>
-            !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id) &&
-            canOccupyZone(venue, zone, actor, { at, environment: state.narrative }) &&
-            accessibleVenueRoute(state, venue, actor, zone.id, at),
-        )
-          ? [i]
-          : [],
-      );
+      const open = (at: Date) =>
+        !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id) &&
+        canOccupyZone(venue, zone, actor, { at, environment: state.narrative }) &&
+        accessibleVenueRoute(state, venue, actor, zone.id, at);
+      // Sample contiguous public access on the same quarter-hour grid used for
+      // placement. Exact live access, routes and capacity still govern admission.
+      const access: NonNullable<PersonalPlace["access"]> = {};
+      const available = times.flatMap((samples, i) => {
+        if (!fitOpenings) return samples.some((s) => open(s.start)) ? [i] : [];
+        const slot = slots[i]!;
+        const intervals: [number, number][] = [];
+        for (const { minute, start, end } of samples) {
+          if (!open(start) || !open(end!)) continue;
+          const last = intervals.at(-1),
+            until = Math.min(slot.endMinute, minute + 15);
+          if (last?.[1] === minute) last[1] = until;
+          else intervals.push([minute, until]);
+        }
+        const fits = intervals.filter(([from, until]) => until - from >= 30);
+        if (!fits.length) return [];
+        if (fits[0]![0] !== slot.startMinute || fits[0]![1] !== slot.endMinute) access[i] = fits;
+        return [i];
+      });
       if (!available.length) continue;
       places.push({
         id: venue.id,
@@ -69,6 +90,7 @@ export function personalPlaces(
         role,
         ...roomBrief(zone),
         slots: available,
+        ...(Object.keys(access).length ? { access } : {}),
       });
     }
   }

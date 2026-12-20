@@ -71,6 +71,7 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
 import {
   arrangeWeek,
+  fitsAgendaOpening,
   renewalCalendar,
   weeklyAgendaSlots,
   shiftAgendaDate,
@@ -387,6 +388,14 @@ await runCase("weekly-agenda/personal-renewal", () => {
   room.access!.visitorHours = [{ days: ["Thursday"], start: "10:30", end: "13:00" }];
   assert.deepEqual(personalPlaces(world, "guest", agenda, now, window).find((g) => g.zoneId === room.id)?.slots, [1]);
   assert.equal(fit({ ...coffee, fallbackSlots: [1], flexibleDuration: true }).placed?.startMinute, 630);
+  const partial = personalPlaces(world, "guest", agenda, now, window, true).find((g) => g.zoneId === room.id)!;
+  assert.deepEqual(partial.access, { 1: [[630, 715]] }, "Do not promise the whole interval before opening");
+  room.access!.visitorHours = [{ days: ["Thursday"], start: "12:00", end: "13:00" }];
+  const noon = { date: second, startMinute: 660, endMinute: 765, part: 1 };
+  const midday = personalPlaces(world, "guest", agenda, now, [noon], true).find((g) => g.zoneId === room.id)!;
+  assert(!fitsAgendaOpening(noon, 30, 1, midday.access![0]));
+  assert(fitsAgendaOpening(noon, 45, 2, midday.access![0]));
+  assert(!fitsAgendaOpening(noon, 60, 2, midday.access![0]));
   room.access!.visitorHours = previousHours;
   const available = openings[index - 1]!.slots;
   openings[index - 1]!.slots = guest.slots;
@@ -752,6 +761,42 @@ await runCase("weekly-agenda/founding-replies", () => {
     ...(i === 0 ? { part: 1 } : {}),
     ...(i === 1 ? { date: dates[2] } : {}),
   }));
+  // A long idea once lost its only usable slot to a repeatable activity.
+  const constrained = [
+    { date: dates[0]!, part: 1, startMinute: 480, endMinute: 510 },
+    { date: dates[1]!, part: 1, startMinute: 480, endMinute: 600 },
+    { date: dates[2]!, part: 1, startMinute: 480, endMinute: 510 },
+  ];
+  const variety = arrangeWeek(
+    "a",
+    constrained,
+    [
+      { choice: { activity: "My ritual", venueId: "", pursuit: "habit" }, rhythm: "habit", times: 3 },
+      {
+        choice: { activity: "Paint mural", venueId: "", pursuit: "interest", maxMinutes: 90 },
+        rhythm: "once",
+        part: 1,
+      },
+    ],
+    [],
+    true,
+  );
+  assert.deepEqual(
+    variety.map((c) => c?.activity),
+    ["My ritual", "Paint mural", "My ritual"],
+  );
+  const two = arrangeWeek(
+    "a",
+    openings,
+    [{ choice: { activity: "Sketch", venueId: "", pursuit: "interest" }, rhythm: "once", available: [4, 5, 7] }],
+    [],
+    true,
+  );
+  const chosen = two.findIndex(Boolean);
+  assert.deepEqual(
+    two[chosen]!.fallbackSlots,
+    [4, 5, 7].filter((i) => i !== chosen),
+  );
   const weeks = new Set<string>();
   for (let n = 0; n < 12; n++) {
     const who = "resident-" + n;

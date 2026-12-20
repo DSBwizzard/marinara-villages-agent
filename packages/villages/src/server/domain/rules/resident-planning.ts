@@ -651,6 +651,8 @@ export type ResidentPlanningContext = {
   housing: { characterId: string; destinations: { id: string; name: string }[] }[];
   plans: SocialPlan[];
   personal?: z.infer<typeof personalContext>;
+  // Queued reviews retain their original instructions and reply shape.
+  groundedChoices?: true;
   bookedMeeting?: true;
   presentPlace?: { venue: string; zone: string; use?: string; setting?: string };
   inPassing?: true;
@@ -969,6 +971,56 @@ const proposal = z
   .transform(({ type: _format, source: _label, ...value }) => value);
 export type ResidentPlanningProposal = z.infer<typeof proposal>;
 
+// Label existing speech only. A returning resident with the same character ID
+// cannot take credit for an earlier incarnation's words.
+function attributedHistory(context: ResidentPlanningContext) {
+  const { context: memory, actors } = context.narration;
+  const history = asRecord(memory.prompt.history);
+  if (!Array.isArray(history.episodes)) return {};
+  return {
+    history: {
+      ...history,
+      episodes: history.episodes.map((raw) => {
+        const e = asRecord(raw);
+        if (typeof e.id !== "string" || !Array.isArray(e.segments)) return raw;
+        const participants = memory.sourceActors[e.id];
+        return {
+          ...e,
+          segments: e.segments.map((s: unknown) => {
+            const line = asRecord(s);
+            if (line.kind !== "dialogue") return s;
+            const speaker = actors.find(
+              (a) =>
+                a.id === line.speakerId && participants?.some((p) => p.id === a.id && p.incarnation === a.incarnation),
+            );
+            const name = speaker && context.residents.find((r) => r.characterId === speaker.id)?.name;
+            return name ? { ...line, saidBy: name } : s;
+          }),
+        };
+      }),
+    },
+  };
+}
+
+function counterActivity(context: ResidentPlanningContext, plan: SocialPlan) {
+  const original = context.plans[0]!;
+  // Only a change of time preserves the original activity. Never carry the
+  // sender's scenery or instructions into a proposal at a different place.
+  return plan.venueId === original.venueId && plan.zoneId === original.zoneId
+    ? context.personal!.reply!.activity
+    : "Spend time together.";
+}
+
+function listenerReactions(context: ResidentPlanningContext) {
+  const n = context.narration;
+  return (
+    context.groundedChoices &&
+    n.opportunity.actorIds.length === 2 &&
+    !n.context.protectedRoots.length &&
+    !n.room?.protections.length
+  );
+}
+
 /** One common fictional source; native scheduling and housing remain explicit code-owned proposals. */
 export function buildResidentPlanningMessages(context: ResidentPlanningContext): CapabilityLanguageModelMessage[] {
   const capture = readResidentNarrationCapture(context.narration),
@@ -1008,6 +1060,31 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             .map((s) => ({ code: s.code, where: s.where, when: s.when })),
         };
       });
+    // Show a concrete opening for a less familiar contact. Only use the
+    // resident's own fitted recall and public options already in this menu.
+    const introductions =
+      context.groundedChoices && preferences && people && people.length > 1
+        ? people.flatMap((person) => {
+            if (person.heard || person.myView) return [];
+            const knownPlace = preferences.visits.find((v) => v.person === person.name);
+            const option =
+              person.invitations.find((i) => i.where === knownPlace?.where) ??
+              person.invitations.find((i) => preferences.menu.some((room) => room.where === i.where && room.use)) ??
+              person.invitations[0];
+            if (!option) return [];
+            const room = preferences.menu.find((r) => r.where === option.where);
+            return [
+              {
+                person: person.name,
+                invite: option.code,
+                where: option.where,
+                when: option.when,
+                use: room?.use,
+                ...(knownPlace?.where === option.where ? { connection: knownPlace.basis } : {}),
+              },
+            ];
+          })
+        : undefined;
     const options = context.plans.map((plan) => {
       const choice = choices.find((p) => p.id === plan.id)!;
       return {
@@ -1054,6 +1131,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         content: preferences
           ? [
               ...preferenceInstructions(context.personal, wishes.length > 0),
+              ...(introductions?.length
+                ? [
+                    "Consider what you could do with each person in considerTogether before returning to familiar company. Use your own interests or an introduction you heard. A gap in recall says nothing about their character, availability or willingness. These examples do not limit your choices.",
+                  ]
+                : []),
               ...(context.personal.player && !capture.context.protectedRoots.length
                 ? [
                     'For correspondence use {"next":{"letter":"private letter to the player"}}. A letter cannot commit the player. Send it alone.',
@@ -1096,11 +1178,15 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                           "Only the listed calendar terms establish the place and time. The invitation provides a shared activity. Decide whether those terms suit you.",
                         ]
                       : []),
-                    'Consider the person, the particular activity and its timing separately. Would you actually choose this over your own plans? You can decline a friend and accept a stranger. Decline if you prefer your own time or dislike the proposal. Accept if you genuinely want to go. Return {"answer":"decline"} or {"answer":"accept"}.',
+                    context.groundedChoices
+                      ? 'Decide first whether you want this particular company and activity today. A friendly relationship or an earlier meeting creates no obligation. If you prefer your own plans, want space or simply lack interest, return {"answer":"decline"} and stop. If you actively want these terms return {"answer":"accept"}. Treat a revised offer as a fresh decision.'
+                      : 'Consider the person, the particular activity and its timing separately. Would you actually choose this over your own plans? You can decline a friend and accept a stranger. Decline if you prefer your own time or dislike the proposal. Accept if you genuinely want to go. Return {"answer":"decline"} or {"answer":"accept"}.',
                     ...(counters?.length
                       ? [
                           fitted
-                            ? 'If the terms do not fit, propose one listed alternative with {"answer":"decline","counter":"T code","instead":"brief shared activity only"}. The original sender must agree. Omit times, locations and dialogue from instead.'
+                            ? context.groundedChoices
+                              ? 'Only if you want to meet and a specific obstacle rules out the invitation, you may return {"answer":"decline","counter":"one T code"}. Use the exact alternative including its activity. Do not write instead. A change of room offers time together without promising the original activity. The sender may refuse.'
+                              : 'If the terms do not fit, propose one listed alternative with {"answer":"decline","counter":"T code","instead":"brief shared activity only"}. The original sender must agree. Omit times, locations and dialogue from instead.'
                             : 'If the idea appeals but another listed arrangement suits you better, you may return {"answer":"decline","counter":"T code","instead":"your new invitation to them"}. The original sender must answer separately. Only the listed counter terms can be sent.',
                         ]
                       : []),
@@ -1171,7 +1257,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         role: "user",
         content: JSON.stringify({
           resident: context.residents[0],
-          ...(social ? { people, ...(preferences.visits.length ? { visits: preferences.visits } : {}) } : {}),
+          ...(social
+            ? {
+                ...(introductions?.length ? { considerTogether: introductions } : {}),
+                people,
+                ...(preferences.visits.length ? { visits: preferences.visits } : {}),
+              }
+            : {}),
           ...(fitted ? { intentions: currentMotives(context).map(({ id: _id, ...m }) => m) } : {}),
           ...(!reply && wishes.length
             ? {
@@ -1189,6 +1281,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           },
           counters: counters?.map(({ place, plan: p }, i) => ({
             option: "T" + (i + 1),
+            ...(context.groundedChoices ? { activity: counterActivity(context, p) } : {}),
             date: p.dateKey,
             from: time(p.startMinute),
             until: time(p.endMinute),
@@ -1392,7 +1485,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "Give this exchange a reason to happen. Use the actual place, the purpose of any accepted invitation, each person's own expectations and unfinished interests. Let them do something specific, respond to each other and take the exchange somewhere. Allow a quiet ending.",
     "Consider what each learned since the last encounter. A familiar person can surprise, disappoint or earn trust. If an old assumption no longer fits, revise that person's Perspective using the other's words as evidence. Do not force a change.",
     "Weigh each participant independently. What does this change about how they see the other or what they would do next? Feelings can conflict. Preserve unresolved doubts and earlier feelings that still matter. Friendship, intimacy and attraction can develop independently. Routine contact may change nothing.",
-    'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
+    meeting && listenerReactions(context)
+      ? "If a spoken line changes how the OTHER person sees its speaker, put listenerView on that line alongside text. Write the listener’s complete private view of the speaker in first person, including the reason. Use at most once per listener. The game supplies the listener, speaker and evidence. Never put a reaction in speech or repeat it in keep. Leave routine dialogue alone."
+      : 'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
     'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
   ];
   const text = (
@@ -1422,7 +1517,14 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
           }),
-          "Put any private reactions or new Wishes in keep alongside lines. Otherwise omit keep.",
+          ...(context.groundedChoices
+            ? [
+                "Only speakersHere are present. Address the person facing the speaker. Avoid unnecessary names in greetings. History can mention absent people. Check who said and who heard each earlier remark before recalling it. Never transfer a listener's own idea to the other person.",
+              ]
+            : []),
+          listenerReactions(context)
+            ? "Use keep only for Wishes. Omit it otherwise."
+            : "Put any private reactions or new Wishes in keep alongside lines. Otherwise omit keep.",
         ]
       : [
           VILLAGE_SHARED_SETTING_RULE,
@@ -1484,6 +1586,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           : {}),
         continuity: {
           ...capture.context.prompt,
+          ...(meeting && context.groundedChoices ? attributedHistory(context) : {}),
           protections: capture.context.prompt.protections.map(({ id, for: holder, forgotten }) => ({
             id,
             for: holder,
@@ -1521,6 +1624,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           plans: context.plans,
           housing: context.housing,
         }),
+        ...(meeting && context.groundedChoices
+          ? { speakersHere: context.residents.map(({ characterId, name }) => ({ speakerId: characterId, name })) }
+          : {}),
         ...(bookedPlace && { presentPlace: context.presentPlace }),
       }),
     },
@@ -1777,17 +1883,26 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     );
     const answer = (intent as { answer: string }).answer;
     memoryRequire(
-      !("instead" in intent && intent.instead) || (answer === "decline" && context.personal.windows),
+      !("instead" in intent && intent.instead) ||
+        (answer === "decline" &&
+          context.personal.windows &&
+          (!context.groundedChoices || ("counter" in intent && intent.counter))),
       "Only a decline can suggest other plans",
     );
     if ("counter" in intent && intent.counter) {
+      const offered = context.personal.counters?.find((_, i) => intent.counter === "T" + (i + 1));
       memoryRequire(
-        !reply.counter &&
-          answer === "decline" &&
-          intent.instead &&
-          context.personal.counters?.some((_, i) => intent.counter === "T" + (i + 1)),
+        !reply.counter && answer === "decline" && offered && (context.groundedChoices || intent.instead),
         "Choose an available counterproposal",
       );
+      if (context.groundedChoices) {
+        const activity = counterActivity(context, offered.plan);
+        memoryRequire(
+          intent.instead === undefined || intent.instead === activity,
+          "Use the exact alternative activity",
+        );
+        intent.instead = activity;
+      }
     }
     memoryRequire(answer !== "alternative" || context.plans.length === 2, "No alternative was offered");
     return proposal.parse({
@@ -1939,10 +2054,47 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
 }
 // The server already holds the exact appointment. Reuse the same validator
 // for a flat meeting reply and an earlier saved encounter envelope.
-function meetingProposal(payload: unknown, opportunityId: string) {
+function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
+  const { id: opportunityId, actorIds } = context.narration.opportunity;
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || !("lines" in payload)) return payload;
   const { lines, ...rest } = payload;
   memoryRequire(!("encounter" in rest), "Duplicate meeting transcript");
+  if (listenerReactions(context) && Array.isArray(lines)) {
+    const notes: unknown[] = [];
+    const seen = new Set<string>();
+    const speech = lines.map((line) => {
+      if (!line || typeof line !== "object" || Array.isArray(line) || !("listenerView" in line)) return line;
+      const { listenerView, ...said } = line;
+      if (
+        typeof listenerView !== "string" ||
+        !listenerView.trim() ||
+        listenerView.length > 640 ||
+        typeof said.id !== "string" ||
+        (said.kind && said.kind !== "dialogue")
+      )
+        return said;
+      const owner = actorIds.find((a) => a !== said.speakerId);
+      memoryRequire(
+        owner && actorIds.includes(said.speakerId),
+        "A listener reaction needs one line by the other speaker",
+      );
+      if (seen.has(owner)) return said;
+      seen.add(owner);
+      notes.push({ for: [owner], about: [said.speakerId], text: listenerView, source: [said.id] });
+      return said;
+    });
+    const extra = asRecord(rest).keep;
+    if (
+      !notes.length ||
+      (extra !== undefined && (!Array.isArray(extra) || extra.some((k) => asRecord(k).class !== "desire")))
+    )
+      return { ...rest, encounter: { opportunityId, lines: speech } };
+    return {
+      ...rest,
+      keep: [...(Array.isArray(extra) ? extra : []), ...notes],
+      encounter: { opportunityId, lines: speech },
+    };
+  }
   return { ...rest, encounter: { opportunityId, lines } };
 }
 export function readResidentPlanningProposal(
@@ -1957,7 +2109,7 @@ export function readResidentPlanningProposal(
   if (context.personal) return privateProposal(payload, context);
   const value = proposal.parse(
     context.bookedMeeting || context.inPassing
-      ? meetingProposal(payload, context.narration.opportunity.id)
+      ? meetingProposal(payload, context)
       : initiative
         ? freeTimeProposal(payload, actors)
         : payload,
@@ -2176,6 +2328,7 @@ const contextSchema = z
       .max(4),
     plans: z.array(socialPlanSchema).max(60),
     personal: personalContext.optional(),
+    groundedChoices: z.literal(true).optional(),
     bookedMeeting: z.literal(true).optional(),
     presentPlace: z
       .object({ venue: z.string(), zone: z.string(), use: z.string().optional(), setting: z.string().optional() })

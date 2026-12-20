@@ -378,7 +378,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 p.actors.some((a) => a.id === reply.by) &&
                 !reply.offers.some((o) => o.id === p.id),
             )
-            .sort((a, b) => Number(a.venueId !== plans[0]!.venueId) - Number(b.venueId !== plans[0]!.venueId))
+            .sort((a, b) => {
+              const distance = (p: typeof a) =>
+                p.venueId !== plans[0]!.venueId ? 2 : p.zoneId !== plans[0]!.zoneId ? 1 : 0;
+              return distance(a) - distance(b);
+            })
             .slice(0, 3)
             .map((plan) => {
               const venue = state.venues.find((v) => v.id === plan.venueId)!;
@@ -681,6 +685,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
+      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: true as const } : {}),
       ...(inPassing ? { inPassing: true as const } : {}),
       ...(booked ? { bookedMeeting: true as const } : {}),
       ...(venue && zone ? { presentPlace: { venue: venue.name, zone: zone.name, ...roomBrief(zone) } } : {}),

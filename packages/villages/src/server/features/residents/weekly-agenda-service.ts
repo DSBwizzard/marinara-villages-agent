@@ -43,6 +43,7 @@ import {
   maxActivityMinutes,
   minActivityMinutes,
   arrangeWeek,
+  fitsAgendaOpening,
   renewalCalendar,
   type ActivityIdea,
   applyWeeklyAgenda,
@@ -101,6 +102,7 @@ type Input = {
   atFounding?: true;
   dailyPlan?: true;
   ideas?: true;
+  fitOpenings?: true;
   residents: Array<{
     id: string;
     incarnation: string;
@@ -136,7 +138,20 @@ function renewalInstructions(count: number) {
   ].join("\n");
 }
 
-function openingPeriods(plan: Input["residents"][number], available?: number[]) {
+function openingPeriods(plan: Input["residents"][number], available?: number[], access?: PersonalPlace["access"]) {
+  if (available && access) {
+    const periods = DAY_PARTS.flatMap((label, part) => {
+      const days = plan.renewal!.calendar.flatMap(({ date }, index) =>
+        available.some(
+          (i) => plan.slots[i]!.date === date && fitsAgendaOpening(plan.slots[i]!, minActivityMinutes, part, access[i]),
+        )
+          ? [index + 1]
+          : [],
+      );
+      return days.length ? [[label, days]] : [];
+    });
+    return Object.fromEntries(periods);
+  }
   if (!available || available.length === plan.slots.length) return;
   const dates = plan.renewal!.calendar.map((d) => d.date);
   return Object.fromEntries(
@@ -161,7 +176,7 @@ function lifeInstructions(count: number) {
   ].join("\n");
 }
 
-function renewalIdeas(rows: unknown, resident: Input["residents"][number]) {
+function renewalIdeas(rows: unknown, resident: Input["residents"][number], fitOpenings = false) {
   const { calendar, recent } = resident.renewal!;
   const jobs = new Set(calendar.flatMap((day) => day.shifts.map((s) => s.place).filter(Boolean)));
   const ideas: ActivityIdea[] = [];
@@ -253,6 +268,12 @@ function renewalIdeas(rows: unknown, resident: Input["residents"][number]) {
             available: (room?.slots ?? resident.slots.map((_, i) => i)).filter((i) => {
               const slot = resident.slots[i]!;
               if (numbered && !numbered.some((n) => calendar[n - 1]!.date === slot.date)) return false;
+              if (
+                fitOpenings &&
+                room?.access?.[i] &&
+                !fitsAgendaOpening(slot, choice.maxMinutes ?? minActivityMinutes, choice.period, room.access[i])
+              )
+                return false;
               return !choice.extra || slot.endMinute - slot.startMinute >= choice.maxMinutes!;
             }),
           }
@@ -265,7 +286,7 @@ function renewalIdeas(rows: unknown, resident: Input["residents"][number]) {
     });
   }
   if (!ideas.length) throw new UnusableWeek({ cause: "missing_result", stage: KIND, message: "No usable activities." });
-  return [arrangeWeek(resident.id, resident.slots, ideas, resident.recent)];
+  return [arrangeWeek(resident.id, resident.slots, ideas, resident.recent, fitOpenings)];
 }
 
 function ideaInstructions(count: number) {
@@ -348,6 +369,7 @@ function captureWeek(
   fullVillage = authority,
   renewing = false,
   life = false,
+  fitOpenings = false,
 ): Input {
   const state = relationshipPlayView(authority);
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, index) => shiftAgendaDate(start, index));
@@ -372,7 +394,7 @@ function captureWeek(
       );
       if (!slots.length && !coverage) return [];
       const places = life
-        ? personalPlaces(fullVillage, resident.characterId, agenda, start, slots)
+        ? personalPlaces(fullVillage, resident.characterId, agenda, start, slots, fitOpenings)
         : weeklyAgendaVenues(state, resident.characterId, start).map(({ id, name }) => ({ id, name }));
       const recent = [
         ...new Set(
@@ -694,7 +716,7 @@ function readWeek(
     return prepareStarter(input.start, resident, profile, setup.describe);
   });
   const choices = renewed(step)
-    ? renewalIdeas(reply?.activities, input.residents[0]!)
+    ? renewalIdeas(reply?.activities, input.residents[0]!, input.fitOpenings)
     : step === IDEAS_STEP
       ? ideaWeek(reply?.activities, input)
       : parseWeek(
@@ -907,9 +929,20 @@ export function createWeeklyAgenda(ports: {
       const prior = await ports.job(KIND, subjectId);
       if (!weeklyAgendaDue(prior, state.seed, startKey)) continue;
       const input: Input = {
-        ...captureWeek({ ...authority, villagers: [resident] }, today, start, undefined, true, authority, true, true),
+        ...captureWeek(
+          { ...authority, villagers: [resident] },
+          today,
+          start,
+          undefined,
+          true,
+          authority,
+          true,
+          true,
+          true,
+        ),
         coverage: true,
         ideas: true,
+        fitOpenings: true,
         distinctDailyActivities: true,
       };
       if (!input.residents.length) continue;
@@ -953,9 +986,11 @@ export function createWeeklyAgenda(ports: {
             state,
             !!input.residents[0]?.renewal,
             !!input.residents[0]?.life,
+            !!input.fitOpenings,
           ),
           dailyPlan: input.dailyPlan,
           ideas: input.ideas,
+          ...(input.fitOpenings ? { fitOpenings: true as const } : {}),
           coverage: true as const,
           distinctDailyActivities: true as const,
         };
@@ -1056,7 +1091,10 @@ export function createWeeklyAgenda(ports: {
       );
       const instruction =
         step === LIFE_STEP
-          ? lifeInstructions(count)
+          ? lifeInstructions(count) +
+            (input.fitOpenings
+              ? "\nReserve repeats for personal rituals. For a flexible interest choose any instead of crowding one part of the day. Check each step against its room openings and the length of the free interval. Give a project enough separate days to finish."
+              : "")
           : step === RENEWAL_STEP
             ? renewalInstructions(count)
             : step === IDEAS_STEP
@@ -1162,12 +1200,17 @@ export function createWeeklyAgenda(ports: {
             ...(inclusiveRest(step) && plan.facts?.length ? { facts: plan.facts } : {}),
             ...(inclusiveRest(step) && plan.lore?.length ? { lore: plan.lore } : {}),
             ...(plan.setup ? { setup: { id: String(resident + 1), describe: plan.setup.describe } } : {}),
-            places: plan.places.map(({ name, role, use, setting, slots }, index) =>
+            places: plan.places.map(({ name, role, use, setting, slots, access }, index) =>
               step === LIFE_STEP
                 ? [
                     index + 1,
                     name,
-                    { role: role === "public" ? "guest" : role, use, setting, openings: openingPeriods(plan, slots) },
+                    {
+                      role: role === "public" ? "guest" : role,
+                      use,
+                      setting,
+                      openings: openingPeriods(plan, slots, access),
+                    },
                   ]
                 : [index + 1, name],
             ),

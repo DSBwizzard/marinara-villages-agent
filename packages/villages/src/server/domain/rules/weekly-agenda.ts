@@ -302,9 +302,27 @@ export type ActivityIdea = {
   project?: string;
 };
 
+// Apply the same midpoint convention as placement, including slots whose
+// flexible boundaries cross noon or another part of the day.
+export function fitsAgendaOpening(slot: WeeklyAgendaSlot, minutes: number, part?: number, access?: [number, number][]) {
+  return (access ?? [[slot.startMinute, slot.endMinute]]).some(([from, until]) => {
+    if (until - from < minutes) return false;
+    if (part === undefined) return true;
+    const first = from + minutes / 2;
+    const last = first + 15 * Math.floor((until - from - minutes) / 15);
+    return first < dayParts[part]! && last >= (dayParts[part - 1] ?? 0);
+  });
+}
+
 // A dated activity stays on its date. A favourite may recur, but not at every
 // opening. Place scarce ideas first and spread the remainder across days.
-export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], ideas: ActivityIdea[], recent: string[]) {
+export function arrangeWeek(
+  id: string,
+  slots: readonly WeeklyAgendaSlot[],
+  ideas: ActivityIdea[],
+  recent: string[],
+  fitOpenings = false,
+) {
   const out = slots.map<WeeklyAgendaChoice | null>(() => null);
   const used = new Map<string, number[]>();
   const previous = new Set(recent.map(agendaActivityKey));
@@ -321,12 +339,25 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
       sequences.set(idea.project, list);
     }
   });
+  // A room can be available on the requested day but only for a short
+  // interval. Save those scarce openings for the ideas that need them.
+  // Older captures keep their original slot selection and replay behavior.
+  const feasible = fitOpenings
+    ? ideas.map((idea) =>
+        slots.flatMap((slot, j) => {
+          if ((idea.available && !idea.available.includes(j)) || (idea.date && slot.date !== idea.date)) return [];
+          if (!fitsAgendaOpening(slot, idea.choice.maxMinutes ?? minActivityMinutes, idea.part)) return [];
+          return [j];
+        }),
+      )
+    : undefined;
   const ordered = ideas
     .map((_, i) => i)
     .sort(
       (a, b) =>
         (ideas[a]!.project && ideas[b]!.project ? a - b : Number(!!ideas[b]!.project) - Number(!!ideas[a]!.project)) ||
         Number(!!ideas[b]!.date) - Number(!!ideas[a]!.date) ||
+        (feasible ? feasible[a]!.length - feasible[b]!.length : 0) ||
         Number(!!ideas[b]!.times) - Number(!!ideas[a]!.times) ||
         Number(ideas[b]!.part !== undefined) - Number(ideas[a]!.part !== undefined) ||
         Number(previous.has(key(ideas[a]!))) - Number(previous.has(key(ideas[b]!))) ||
@@ -360,7 +391,12 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
         high = -Infinity;
       let selected = idea.choice;
       for (const [j, slot] of slots.entries()) {
-        if (out[j] || (idea.available && !idea.available.includes(j)) || (idea.date && slot.date !== idea.date))
+        if (
+          out[j] ||
+          (feasible
+            ? !feasible[i]!.includes(j)
+            : (idea.available && !idea.available.includes(j)) || (idea.date && slot.date !== idea.date))
+        )
           continue;
         if (afterSlot !== undefined && slot.date <= slots[afterSlot]!.date) continue;
         const day = dates.indexOf(slot.date);
@@ -372,10 +408,11 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
         // length by day, keeping replay stable and explicit durations intact.
         const minutes = idea.choice.maxMinutes ?? 45 + (hashString([seed, slot.date, key(idea)].join("/")) % 4) * 15;
         const middle = slot.startMinute + Math.min(slot.endMinute - slot.startMinute, minutes) / 2;
-        if (idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part) continue;
+        if (!feasible && idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part) continue;
         const samePlace = idea.choice.venueId && sameDay.some((x) => x?.venueId === idea.choice.venueId);
         const score =
           (project ? -Math.abs(day - target) * 6 - (day > latest ? 48 : 0) : idea.project ? -day * 12 : 0) -
+          (feasible && idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part ? 4 : 0) -
           sameDay.length * 2 -
           (samePlace ? 3 : 0) +
           Math.min(distance, 3) +
@@ -397,8 +434,12 @@ export function arrangeWeek(id: string, slots: readonly WeeklyAgendaSlot[], idea
       if (idea.project) projects.set(idea.project, best);
       if (best >= 0) {
         if (selected.pursuit && !selected.extra && !selected.nap)
-          selected.fallbackSlots = slots.flatMap((s, i) =>
-            i !== best && s.date === slots[best]!.date && (!idea.available || idea.available.includes(i)) ? [i] : [],
+          selected.fallbackSlots = slots.flatMap((s, j) =>
+            j !== best &&
+            s.date === slots[best]!.date &&
+            (feasible ? feasible[i]!.includes(j) : !idea.available || idea.available.includes(j))
+              ? [j]
+              : [],
           );
         out[best] = selected;
         used.set(key(idea), [...prior, dates.indexOf(slots[best]!.date)]);
