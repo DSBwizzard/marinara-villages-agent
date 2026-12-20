@@ -2108,6 +2108,25 @@ async function verifyInitiative(simulation: boolean) {
     const when = day + period;
     const next = { invite: choice.with, where: row.place, when, activity: "Fly a kite", why: "I want some fresh air." };
     assert(offeredPlace.openings.some((o: any) => o.when === when && o.with.includes(next.invite)));
+    const agenda = structuredClone(input.context);
+    agenda.personal!.life!.focus = [
+      {
+        date: "2026-10-15",
+        from: "12:00",
+        until: "13:00",
+        activity: "Finish the painting",
+        status: "planned",
+        key: "a".repeat(32),
+      },
+    ];
+    assert.deepEqual(
+      readResidentPlanningProposal({ next: { continue: "A1" } }, agenda),
+      readResidentPlanningProposal({ next: "rest" }, agenda),
+    );
+    assert.throws(() => readResidentPlanningProposal({ next: { continue: "A2" } }, agenda));
+    assert.throws(() => readResidentPlanningProposal({ next: { continue: "A1", where: row.place } }, agenda));
+    delete agenda.personal!.life!.focus[0]!.key;
+    assert.throws(() => readResidentPlanningProposal({ next: { continue: "A1" } }, agenda));
     const resolved = readResidentPlanningProposal({ next }, input.context);
     assert.equal(resolved.resolvedOffer?.id, offered.id);
     assert.throws(() => readResidentPlanningProposal({ next: { ...next, where: "Other town" } }, input.context));

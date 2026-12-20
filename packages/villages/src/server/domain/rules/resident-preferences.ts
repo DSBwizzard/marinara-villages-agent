@@ -152,6 +152,19 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     );
     action.continue = reference;
   }
+  // Keeping an existing Agenda item as-is requires no visit, reservation,
+  // claim of progress or change of location. A new outing is checked below.
+  if ("continue" in action && Object.keys(action).every((k) => k === "continue" || k === "why")) {
+    const kept = context.personal?.life?.focus.find(
+      (f, i) => f.key && f.status === "planned" && action.continue === "A" + (i + 1),
+    );
+    memoryRequire(
+      kept && (action.why === undefined || typeof action.why === "string"),
+      "Only a listed Agenda activity can stay in place",
+    );
+    delete action.continue;
+    delete action.why;
+  }
   const person = (label: unknown) => {
     const peer = [...people].find(([, name]) => name === label);
     memoryRequire(peer, "Use one displayed companion");
