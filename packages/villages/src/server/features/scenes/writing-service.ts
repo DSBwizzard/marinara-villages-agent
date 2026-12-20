@@ -666,7 +666,7 @@ export function createSceneWriting({
                       (labels.length
                         ? people.length > 1
                           ? "Let a personal answer land without a round of comments. Others can listen, carry on with each other or cut in for reasons of their own. Leave room for the player to reply.\n" +
-                            "Give each spoken line its speaker’s name. Put gestures and scenery on separate lines.\nName: “…”\nAvailable names: " +
+                            "Give each spoken line its speaker’s name. Put gestures and scenery on separate lines.\nAvailable names: " +
                             JSON.stringify(labels)
                           : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
                             labels[0] +
@@ -720,9 +720,11 @@ export function createSceneWriting({
         const cue = planning.length
           ? "If " +
             (planning.length === 1 ? planning[0].name : "a listed resident") +
-            " invites the player to meet later or suggests when, even with details open, start their line with " +
-            (planning.length === 1 ? planning[0].name : "Name") +
-            ": [plan] “…” to let the player arrange it."
+            " invites the player to meet later or suggests when, even with details open, " +
+            (planning.length === 1
+              ? "start their line with " + planning[0].name + ": [plan] “…”"
+              : "put [plan] between the speaker’s colon and the opening quote") +
+            " to let the player arrange it."
           : "";
         const submissionText = remote
           ? player.name +

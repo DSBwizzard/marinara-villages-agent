@@ -542,15 +542,20 @@ await runCase("scene-passage/full-room", async () => {
       const format = messages[1].content;
       assert(format.includes("Let a personal answer land without a round of comments"));
       assert(format.includes("carry on with each other or cut in for reasons of their own"));
-      assert(format.includes("Put gestures and scenery on separate lines.\nName: “…”\nAvailable names: "));
+      assert(format.includes("Put gestures and scenery on separate lines.\nAvailable names: "));
       const names = JSON.parse(format.split("Available names: ")[1]);
       assert.deepEqual(names.sort(), ["Mara", "jay", "kit", "nell"]);
-      assert.equal(format.split(": “…”").length, 2, "One format example, regardless of cast size");
+      assert(!messages.some((m) => m.content.includes("Name: ")), "Do not model a placeholder speaker");
+      assert(messages.some((m) => m.content.includes("put [plan] between the speaker’s colon and the opening quote")));
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
       assert.equal(sharedHours.length, 1);
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
       const changes = messages.find((m) => m.content.includes("[memories]: []"))!.content;
-      assert(changes.includes('[{"owner":"listener ID","warmth":"warmer"}] for the player’s words'));
+      assert(
+        changes.includes(
+          'For the player’s words omit "about": [memories]: [{"owner":"listener ID","warmth":"warmer"}]',
+        ),
+      );
       assert(changes.includes('Add "about":"speaker ID" for a resident’s own spoken line'));
       assert(!changes.includes('"about":"player"'));
       assert(messages[1].cacheBreakpoint);
