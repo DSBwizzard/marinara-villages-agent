@@ -540,19 +540,19 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       const format = messages[1].content;
-      assert(messages[0].content.includes("Stay with a personal exchange even in company"));
-      assert(messages[0].content.includes("what people want or are already doing"));
-      assert(!format.includes("side conversations"));
-      assert(
-        format.includes("Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate."),
-      );
+      assert(format.includes("Let a personal answer land without a round of comments"));
+      assert(format.includes("carry on with each other or cut in for reasons of their own"));
+      assert(format.includes("Put gestures and scenery on separate lines.\nName: “…”\nAvailable names: "));
       const names = JSON.parse(format.split("Available names: ")[1]);
       assert.deepEqual(names.sort(), ["Mara", "jay", "kit", "nell"]);
       assert.equal(format.split(": “…”").length, 2, "One format example, regardless of cast size");
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
       assert.equal(sharedHours.length, 1);
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
-      assert(messages.some((m) => m.content.includes('"about":"speaker ID"') && m.content.includes("[memories]: []")));
+      const changes = messages.find((m) => m.content.includes("[memories]: []"))!.content;
+      assert(changes.includes('[{"owner":"listener ID","warmth":"warmer"}] for the player’s words'));
+      assert(changes.includes('Add "about":"speaker ID" for a resident’s own spoken line'));
+      assert(!changes.includes('"about":"player"'));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
