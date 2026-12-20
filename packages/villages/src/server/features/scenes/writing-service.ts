@@ -618,6 +618,11 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : residentDirection + " " + publicView,
+          ...(!remote && people.length > 1
+            ? [
+                "Stay with a personal exchange even in company. Let the room carry on around it. Let interruptions and side conversations grow from what people want or are already doing. Leave room for the player to reply.",
+              ]
+            : []),
           ...(!remote && unaware.size
             ? [
                 "These occupants have not noticed the intrusion: " +
@@ -665,8 +670,7 @@ export function createSceneWriting({
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
                         ? people.length > 1
-                          ? "Let a personal answer land without a round of comments. Others can listen, carry on with each other or cut in for reasons of their own. Leave room for the player to reply.\n" +
-                            "Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate. Available names: " +
+                          ? "Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate. Available names: " +
                             JSON.stringify(labels)
                           : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
                             labels[0] +

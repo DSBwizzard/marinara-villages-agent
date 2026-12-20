@@ -540,8 +540,9 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       const format = messages[1].content;
-      assert(format.includes("Let a personal answer land without a round of comments"));
-      assert(format.includes("carry on with each other or cut in for reasons of their own"));
+      assert(messages[0].content.includes("Stay with a personal exchange even in company"));
+      assert(messages[0].content.includes("what people want or are already doing"));
+      assert(!format.includes("side conversations"));
       assert(
         format.includes("Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate."),
       );
