@@ -48,6 +48,7 @@ export function plannerSource(
 const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   Invitation: ["invitation", "Invitation"],
   "Sent an invitation": ["invitation", "Invitation sent"],
+  "Planned a visit": ["thought", "Planned a visit"],
   "Planned a personal outing": ["thought", "Personal outing"],
   "Pursued a Wish": ["thought", "Personal intention"],
   "Declined the invitation": ["invitation", "Invitation declined"],
@@ -424,7 +425,8 @@ export function weeklyPlanner(
           opportunities,
           sent: decisions.filter((r) => r.result === "Sent an invitation").length,
           received: rows.filter((r) => r.result === "Sent an invitation" && r.people[1] === id).length,
-          outings: decisions.filter((r) => r.result === "Planned a personal outing").length,
+          outings: decisions.filter((r) => r.result === "Planned a personal outing" || r.result === "Planned a visit")
+            .length,
           encounters: rows.filter((r) => r.result === "Shared an encounter").length,
           developments: rows.filter(
             (r) =>

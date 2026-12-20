@@ -5,7 +5,7 @@ import { measureAutomaticInput, AUTOMATIC_INPUT_TARGET } from "../../domain/rule
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { plannerSource } from "../../domain/rules/weekly-planner.js";
-import { personalFocus, roomBrief } from "../../domain/rules/life-opportunities.js";
+import { personalFocus, roomBrief, roomRole } from "../../domain/rules/life-opportunities.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
@@ -14,7 +14,7 @@ import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } 
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { continuityHolderKey, continuityProtectionFingerprint } from "../../domain/rules/continuity.js";
 import { continuityContextScopeKey } from "../../domain/rules/continuity-context.js";
-import { episodeContextRooms } from "../../domain/rules/episode-sources.js";
+import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import {
@@ -39,6 +39,7 @@ import {
 import {
   answerIdentity,
   personalPlans,
+  initiativeContacts,
   optionalPlanningReviews,
   buildResidentPlanningMessages,
   localDateKey,
@@ -194,6 +195,61 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ? ["Shared purpose only. Use presentPlace for location. " + plan.purpose]
       : [];
   }
+  // A resident can try a public room without knowing anyone else's
+  // timetable. Neither a prospective visitor nor a worker is booked here.
+  function possibleVisits(
+    state: VillageState,
+    actor: string,
+    now: Date,
+    capture: ResidentPlanningContext["narration"]["context"],
+    plans: ResidentPlanningContext["plans"],
+  ) {
+    const local = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const owner = findCardCharacter(state, actor)!;
+    const available = initiativeContacts(state, actor, local, pendingResidents(state));
+    const evidence = Object.values(capture.historical);
+    const visits: NonNullable<NonNullable<ResidentPlanningContext["personal"]>["initiative"]>["visits"] = [];
+    for (const who of available) {
+      if (who === actor || who === "player" || visits.length >= 6) continue;
+      const person = findCardCharacter(state, who)!;
+      const met = evidence.flatMap((e) => {
+        if (
+          e.kind !== "speech" ||
+          e.actorId !== who ||
+          !e.perceptions.some((p) => p.actorId === actor && p.channel === "words")
+        )
+          return [];
+        const ep = state.episodes.records.find((ep) => ep.id === e.episodeId);
+        if (
+          !ep ||
+          ![owner, person].every((v) =>
+            ep.actors.some((a) => a.id === v.characterId && a.incarnation === v.incarnation),
+          )
+        )
+          return [];
+        return [
+          { venue: ep.opportunity?.venueId ?? ep.room?.placeId, zone: witnessedMeetingRoom(ep, e.unitId, actor, who) },
+        ];
+      });
+      for (const plan of plans) {
+        if (!plan.personal) continue;
+        const venue = state.venues.find((v) => v.id === plan.venueId);
+        const zone = venue?.zones?.find((z) => z.id === plan.zoneId);
+        if (!venue || !zone || roomRole(venue, zone, actor) !== "public") continue;
+        const work = state.villagers.some((v) => v.characterId === who) && venue.workerIds?.includes(who);
+        if (!work && !met.some((m) => m.venue === venue.id && m.zone === zone.id)) continue;
+        visits.push({
+          who,
+          name: person.cardSnapshot.name,
+          incarnation: person.incarnation,
+          plan: plan.id,
+          basis: work ? "workplace" : "met here",
+        });
+        break;
+      }
+    }
+    return visits;
+  }
   function personalOptions(
     state: VillageState,
     opportunity: ResidentPlanningOpportunity,
@@ -280,7 +336,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const index = state.continuity.versions.findIndex((v) => v.id === evidence?.unitId);
         if (index < 0 || state.continuity.versions[index]!.id !== record.heads[continuityHolderKey(holder)]!.versionId)
           return [];
-        return [{ id: e.id, index, peer }];
+        return [{ id: e.id, index, peer, at: state.continuity.versions[index]!.at }];
       })
       .sort((a, b) => b.index - a.index)
       .slice(0, 3);
@@ -551,6 +607,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
+        ...(!reply
+          ? {
+              initiative: {
+                since: motives.map((m) => m.at),
+                visits: possibleVisits(state, actor, now, capture, plans),
+              },
+            }
+          : {}),
         ...(counters.length ? { counters } : {}),
         contacts: people,
         life: {
@@ -748,6 +812,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         context.plans.some((p) => p.actors.some((a) => findCardCharacter(state, a.id)?.incarnation !== a.incarnation))
       )
         throw new ObsoleteBackgroundWork("A potential participant changed.");
+      if (context.personal?.initiative?.visits.length) {
+        const possible = possibleVisits(
+          state,
+          context.narration.opportunity.actorIds[0]!,
+          new Date(context.moment.instant),
+          context.narration.context,
+          context.plans,
+        );
+        if (memoryHash(possible) !== memoryHash(context.personal.initiative.visits))
+          throw new ObsoleteBackgroundWork("A public visit changed.");
+      }
       const reply = context.personal?.reply;
       if (reply)
         memoryRequire(
@@ -1639,7 +1714,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : sent
             ? "Sent an invitation"
             : intent && "visit" in intent
-              ? "Planned a personal outing"
+              ? intent.stopBy
+                ? "Planned a visit"
+                : "Planned a personal outing"
               : intent && "thought" in intent && intent.wish
                 ? "Pursued a Wish"
                 : invite

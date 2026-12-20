@@ -3,6 +3,7 @@ import type {
   ContinuityCollection,
   ContinuityHolder,
   ContinuityTarget,
+  ContinuityVersion,
   ContinuityView,
 } from "../models/continuity-model.js";
 import type { EpisodeCollection } from "../models/episode-model.js";
@@ -423,6 +424,29 @@ export function unavailableEvidenceVersions(
   return withheld;
 }
 
+// A resident's deferred next step expires after seven days. Keep the
+// historical account, Wishes, their facets and administrative corrections.
+export function elapsedIntention(v: ContinuityVersion, actor: string, episodes: EpisodeCollection, at: string) {
+  return (
+    v.class === "motivation" &&
+    !v.administrative &&
+    !v.parentId &&
+    Date.parse(at) - Date.parse(v.at) >= 7 * 86400000 &&
+    v.sources.some(
+      (s) =>
+        s.kind === "self" &&
+        s.actorId === actor &&
+        episodes.records.some(
+          (ep) =>
+            ep.id === s.episodeId &&
+            ep.opportunity?.kind === "routine" &&
+            ep.opportunity.id.startsWith("initiative-") &&
+            !ep.opportunity.id.startsWith("initiative-answer-"),
+        ),
+    )
+  );
+}
+
 /** Protect generated descendants across evidence holders without changing their historical playback. */
 export function generationActorViews(
   collection: ContinuityCollection,
@@ -443,6 +467,14 @@ export function generationActorViews(
         ...continuityProtectionUnits(collection, holder, episodeSourceGraph(episodes.records, holder)),
       ]),
     ),
+  );
+  views = views.map((view) =>
+    view.current &&
+    !view.repaired &&
+    view.holder.kind === "actor" &&
+    elapsedIntention(view.version, view.holder.id, episodes, at)
+      ? { ...view, current: false }
+      : view,
   );
   if (withheld?.size) {
     const hiddenParents = new Set(

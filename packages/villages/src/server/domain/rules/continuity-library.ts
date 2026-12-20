@@ -45,7 +45,7 @@ import type {
 import { evaluateZoneAccess, mayInvite } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
 import { protectedGenerationSources } from "./episodes.js";
-import { generationActorViews } from "./continuity-retrieval.js";
+import { elapsedIntention, generationActorViews } from "./continuity-retrieval.js";
 
 export function continuityContextRevision(state: VillageState, actorId: string) {
   const holder = continuityActor(state, actorId),
@@ -246,7 +246,8 @@ function projections(
       forgotten: !!protection?.forgotten,
       playerCorrection: !!protection?.repair,
     };
-    return [{ entry, record, head, version, view }];
+    const expired = head.current && !protection?.repair && elapsedIntention(version, holder.id, state.episodes, at);
+    return [{ entry, record, head: expired ? { ...head, current: false } : head, version, view }];
   });
 }
 

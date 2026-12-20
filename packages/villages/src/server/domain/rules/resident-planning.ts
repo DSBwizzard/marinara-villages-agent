@@ -154,22 +154,10 @@ export function visitOnArrival(state: VillageState, placeId: string, zoneId: str
   return recent ? { recentlyTogether: recent.actors.map((a) => a.id) } : undefined;
 }
 
-export function personalPlans(
-  state: VillageState,
-  actor: string,
-  now: ZonedDate,
-  pending: ReadonlySet<string>,
-  reserved?: ReturnType<typeof freePlanningReviews>,
-  conflicts: ReadonlySet<string> = pending,
-  windows = false,
-  pendingPeer?: string,
-) {
-  const reviews = reserved ?? freePlanningReviews(state, now);
-  const free = reviews.free - (reserved || !state.villageLife ? 0 : visitReserve(state, now, conflicts, reviews.free)),
-    futureFree = reviews.futureFree;
+export function initiativeContacts(state: VillageState, actor: string, now: ZonedDate, pending: ReadonlySet<string>) {
   const date = localDateKey(now),
     ledger = state.eventAttempts;
-  const contacts = planningPeople(state, now)
+  return planningPeople(state, now)
     .filter(
       (r) =>
         r.characterId === actor ||
@@ -188,6 +176,24 @@ export function personalPlans(
           )),
     )
     .map((r) => r.characterId);
+}
+
+export function personalPlans(
+  state: VillageState,
+  actor: string,
+  now: ZonedDate,
+  pending: ReadonlySet<string>,
+  reserved?: ReturnType<typeof freePlanningReviews>,
+  conflicts: ReadonlySet<string> = pending,
+  windows = false,
+  pendingPeer?: string,
+) {
+  const reviews = reserved ?? freePlanningReviews(state, now);
+  const free = reviews.free - (reserved || !state.villageLife ? 0 : visitReserve(state, now, conflicts, reviews.free)),
+    futureFree = reviews.futureFree;
+  const date = localDateKey(now),
+    ledger = state.eventAttempts;
+  const contacts = initiativeContacts(state, actor, now, pending);
   const candidates = (tomorrow: boolean) => {
     const target = tomorrow ? localDateKey(nextPlanningDay(now)) : date;
     // Filter before the bounded menu so an already booked pair never hides a viable contact.
@@ -658,6 +664,25 @@ const personalContext = z
     exact: z.literal(true).optional(),
     // Older jobs keep the choice format and sampling settings they captured.
     intentions: z.array(id).max(3).optional(),
+    initiative: z
+      .object({
+        since: z.array(z.string().datetime()).max(3),
+        visits: z
+          .array(
+            z
+              .object({
+                plan: id,
+                who: id,
+                name: z.string(),
+                incarnation: id,
+                basis: z.enum(["workplace", "met here"]),
+              })
+              .strict(),
+          )
+          .max(6),
+      })
+      .strict()
+      .optional(),
     counters: z
       .array(z.object({ plan: socialPlanSchema, place: z.string() }).strict())
       .max(3)
@@ -715,7 +740,7 @@ const personalContext = z
             review: id.optional(),
             witnessed: z.array(id).max(3).optional(),
             separateConversation: z.literal(true).optional(),
-            purpose: z.string().min(1).max(361).optional(),
+            purpose: z.string().min(1).max(480).optional(),
             wish: id.optional(),
           })
           .strict(),
@@ -794,6 +819,7 @@ const motivation = z.string().trim().min(1).max(400);
 const direction = z.union([
   z.object({ text: motivation, about: id.optional(), replace: id.optional() }).strict(),
   z.object({ drop: id }).strict(),
+  z.object({ take: id }).strict(),
 ]);
 const privateReason = { why: motivation.optional(), protection: screening, intention: direction.optional() };
 const outcome = z.union([
@@ -826,6 +852,7 @@ const intention = z.union([
   z
     .object({
       visit: id,
+      stopBy: id.optional(),
       continue: id.optional(),
       activity: purpose,
       company: z.enum(["open", "private"]).optional(),
@@ -954,6 +981,31 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     const windows = !exact && context.personal.windows && !reply ? socialWindows(context) : undefined;
     const history = asRecord(capture.context.prompt.history);
     const participants = new Map(context.plans.flatMap((p) => p.actors.map((a) => [a.id, a.incarnation] as const)));
+    const social = preferences && context.personal.initiative;
+    const people =
+      social &&
+      context.personal.contacts?.map((c) => {
+        const heard = Object.values(capture.context.historical)
+          .filter(
+            (e) =>
+              e.kind === "speech" &&
+              e.actorId === c.id &&
+              capture.context.sourceActors[e.episodeId]?.some(
+                (a) => a.id === c.id && a.incarnation === participants.get(c.id),
+              ) &&
+              e.perceptions.some((p) => p.actorId === offered.actorIds[0] && p.channel === "words"),
+          )
+          .at(-1);
+        const words = heard?.perceptions.find((p) => p.actorId === offered.actorIds[0] && p.channel === "words")?.text;
+        return {
+          name: preferences.people.get(c.id),
+          myView: c.perspective,
+          ...(words ? { heard: words.slice(0, 240) } : {}),
+          invitations: preferences.slots
+            .filter((s) => s.plan.kind === "meeting" && s.plan.actors.some((a) => a.id === c.id))
+            .map((s) => ({ code: s.code, where: s.where, when: s.when })),
+        };
+      });
     const options = context.plans.map((plan) => {
       const choice = choices.find((p) => p.id === plan.id)!;
       return {
@@ -1117,6 +1169,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         role: "user",
         content: JSON.stringify({
           resident: context.residents[0],
+          ...(social ? { people, ...(preferences.visits.length ? { visits: preferences.visits } : {}) } : {}),
           ...(fitted ? { intentions: currentMotives(context).map(({ id: _id, ...m }) => m) } : {}),
           ...(!reply && wishes.length
             ? {
@@ -1146,6 +1199,15 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             context.personal.windows && Array.isArray(history.episodes)
               ? {
                   ...capture.context.prompt,
+                  ...(social
+                    ? {
+                        entries: capture.context.prompt.entries.filter(
+                          (e) =>
+                            !context.personal?.intentions?.some((id) => id === e.id) &&
+                            (!wishes.some((w) => w.id === e.id) || !!e.pastSubjects || !!e.about),
+                        ),
+                      }
+                    : {}),
                   history: {
                     ...history,
                     episodes: history.episodes.map((row: unknown) => {
@@ -1579,6 +1641,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
           owner: actor,
           for: [actor],
           text: result.text,
+          ...(context.personal?.initiative && !aim ? { current: false } : {}),
           source: [result.visit, "self", ...(result.basis && result.basis !== "self" ? [result.basis] : [])],
           ...(aim
             ? {
@@ -1606,7 +1669,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     };
     let reflection = text;
     if (change && screened) {
-      const code = "drop" in change ? change.drop : change.replace;
+      const code = "drop" in change ? change.drop : "take" in change ? change.take : change.replace;
       const previous = code ? currentMotives(context).find((m) => m.code === code) : undefined;
       memoryRequire(!code || previous, "Select a current private intention");
       const subject =
@@ -1618,8 +1681,28 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
           (subject && context.narration.context.subjects.some((s) => s.id === subject)),
         "The contact must be known to this resident",
       );
-      const ending = "drop" in change;
-      const account = ending ? "I have let go of my earlier intention and no longer plan to act on it." : change.text;
+      const ending = "drop" in change || "take" in change;
+      if ("take" in change) {
+        const about = previous?.about;
+        const target =
+          "invite" in intent
+            ? choices.find((c) => c.option === intent.invite)?.person
+            : "visit" in intent
+              ? context.personal?.initiative?.visits.find((_, i) => intent.stopBy === "V" + (i + 1))?.who
+              : undefined;
+        memoryRequire(
+          context.personal?.initiative &&
+            ("invite" in intent || "visit" in intent) &&
+            (!Array.isArray(about) || !about.length || (about.length === 1 && about[0] === target)),
+          "Only a matching step can act on an intention",
+        );
+      }
+      const account =
+        "take" in change
+          ? "I decided to act on my earlier intention."
+          : "drop" in change
+            ? "I have let go of my earlier intention and no longer plan to act on it."
+            : change.text;
       const repeated = !previous && alreadyHeld(account, subject);
       if (!repeated) {
         reflection ??= account;
@@ -1630,6 +1713,13 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
           for: [actor],
           source: ["self"],
           text: account,
+          // A reason attached to a booking belongs to this decision.
+          // A deferred action or an explicit revision can survive it.
+          ...(context.personal?.initiative &&
+          !previous &&
+          ("invite" in intent || "visit" in intent || "thought" in intent)
+            ? { current: false }
+            : {}),
           ...(previous ? { replace: previous.id } : {}),
           ...(ending ? { retire: "ended" } : {}),
           ...(subject ? { about: [subject] } : {}),
@@ -1770,13 +1860,19 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   if ("visit" in intent) {
     const plan = find(intent.visit);
     memoryRequire(plan.personal, "Choose a solo outing");
+    const stop = context.personal.initiative?.visits.find((_, i) => intent.stopBy === "V" + (i + 1));
+    memoryRequire(
+      !intent.stopBy || (stop && stop.plan === plan.id && intent.company !== "private"),
+      "Choose one public visit from the offered options",
+    );
+    const activity = stop ? "I hope to see " + stop.name.slice(0, 90) + ". " + intent.activity : intent.activity;
     const wish = screened && !parent ? intent.wish : undefined;
     const note = privateNote(reason);
     return proposal.parse({
       intent,
       planId: plan.id,
       ...(screened && parent ? { planWishId: parent } : {}),
-      reflection: { actorId: actor, text: wish ? intent.activity + " " + wish : intent.activity },
+      reflection: { actorId: actor, text: wish ? activity + " " + wish : activity },
       keep: [
         ...(note.keep ?? []),
         ...(wish
@@ -2131,6 +2227,25 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
   if (context.personal) {
     const { reply, choices, counters } = context.personal;
     if (context.personal.intentions) currentMotives(context as ResidentPlanningContext);
+    const initiative = context.personal.initiative;
+    if (initiative)
+      memoryRequire(
+        !reply &&
+          initiative.since.length === context.personal.intentions?.length &&
+          initiative.visits.every(
+            (v) =>
+              v.who !== "player" &&
+              v.who !== capture.opportunity.actorIds[0] &&
+              context.plans.some(
+                (p) =>
+                  p.personal &&
+                  p.id === v.plan &&
+                  p.actors.length === 1 &&
+                  p.actors[0]!.id === capture.opportunity.actorIds[0],
+              ),
+          ),
+        "Invalid private initiative",
+      );
     if (counters)
       memoryRequire(
         reply &&
