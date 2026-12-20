@@ -542,6 +542,7 @@ await runCase("scene-passage/full-room", async () => {
       const format = messages[1].content;
       assert(format.includes("Let a personal answer land without a round of comments"));
       assert(format.includes("carry on with each other or cut in for reasons of their own"));
+      assert(format.includes("the speaker’s name, a colon and their words in quotation marks."));
       assert(format.includes("Put gestures and scenery on separate lines.\nAvailable names: "));
       const names = JSON.parse(format.split("Available names: ")[1]);
       assert.deepEqual(names.sort(), ["Mara", "jay", "kit", "nell"]);

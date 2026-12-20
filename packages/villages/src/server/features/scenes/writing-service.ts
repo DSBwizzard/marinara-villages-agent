@@ -622,7 +622,7 @@ export function createSceneWriting({
             ? [
                 "These occupants have not noticed the intrusion: " +
                   JSON.stringify([...unaware]) +
-                  ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
+                  ". They can remain unaware. For discovery, give them a separate spoken line with their name or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
@@ -666,7 +666,7 @@ export function createSceneWriting({
                       (labels.length
                         ? people.length > 1
                           ? "Let a personal answer land without a round of comments. Others can listen, carry on with each other or cut in for reasons of their own. Leave room for the player to reply.\n" +
-                            "Give each spoken line its speaker’s name. Put gestures and scenery on separate lines.\nAvailable names: " +
+                            "Start each spoken line with the speaker’s name, a colon and their words in quotation marks. Put gestures and scenery on separate lines.\nAvailable names: " +
                             JSON.stringify(labels)
                           : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
                             labels[0] +
@@ -1265,7 +1265,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. Stay in the player’s viewpoint. Put each stretch of speech on its own line as Name: “words”, using a listed speaker. Put gestures and other narration in separate paragraphs. Repeat the name when speech resumes. Player Do is an attempt."
+            ? "Write plain paragraphs. Stay in the player’s viewpoint. Start each spoken line with a listed speaker’s name, a colon and their words in quotation marks. Put gestures and other narration in separate paragraphs. Repeat the name when speech resumes. Player Do is an attempt."
             : roomChange
               ? "On success start the first line with [room] followed by the lasting physical fact." +
                 (changedRoom
