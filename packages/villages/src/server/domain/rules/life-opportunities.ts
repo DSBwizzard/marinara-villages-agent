@@ -1,5 +1,11 @@
 import type { VillageAgenda, VillageState, VillageVenueZone, VillageVenue } from "../models/world.js";
-import { activityIdentity, agendaDateKey, ordinaryAgendaBlocksFor, projectInterrupted } from "./agenda-week.js";
+import {
+  activityIdentity,
+  agendaBlocksFor,
+  agendaDateKey,
+  ordinaryAgendaBlocksFor,
+  projectInterrupted,
+} from "./agenda-week.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarDate, calendarAt } from "../../../shared/helpers/zoned-date.js";
@@ -105,17 +111,40 @@ export function personalPlaces(
 
 // Only the resident's own flexible intentions. A scheduled step is never
 // evidence of what happened, or a source of facts about someone else's day.
-export function personalFocus(state: VillageState, actor: string, at: Date) {
+export function personalFocus(
+  state: VillageState,
+  actor: string,
+  at: Date,
+  offers: readonly { dateKey: string; startMinute: number; endMinute: number }[] = [],
+) {
   const agenda = state.villagers.find((v) => v.characterId === actor)?.agenda;
   if (!agenda) return [];
   const minute = at.getHours() * 60 + at.getMinutes();
+  const priority = (f: { date: string; from: string; until: string; status: string }) => {
+    const i = offers.findIndex(
+      (p) =>
+        f.status === "planned" &&
+        f.date === p.dateKey &&
+        f.from < workTime(p.endMinute) &&
+        workTime(p.startMinute) < f.until,
+    );
+    return i < 0 ? offers.length : i;
+  };
   return [0, -1, 1]
     .flatMap((offset) => {
       const day = calendarDate(at, at.getFullYear(), at.getMonth(), at.getDate() + offset, 12);
       const date = agendaDateKey(day);
-      return ordinaryAgendaBlocksFor(agenda, day).flatMap((b) => {
+      // For a reply, an earlier appointment only displaced its own minutes.
+      // A remaining fragment can still compete with the proposed meeting.
+      const ordinary = ordinaryAgendaBlocksFor(agenda, day);
+      const blocks = offers.length ? agendaBlocksFor(agenda, day) : ordinary;
+      return blocks.flatMap((b) => {
         if (!flexibleAgendaBlock(b) || b.purpose === "unplanned" || b.purpose === "work" || b.restKind) return [];
-        const key = activityIdentity(date, b);
+        const source = offers.length
+          ? ordinary.find((o) => o.startMinute <= b.startMinute && o.endMinute >= b.endMinute)
+          : b;
+        if (!source) return [];
+        const key = activityIdentity(date, source);
         const displaced =
           b.project?.displaced ||
           agenda.reservations?.some(
@@ -142,7 +171,10 @@ export function personalFocus(state: VillageState, actor: string, at: Date) {
       });
     })
     .sort(
-      (a, b) => Number(a.status === "planned") - Number(b.status === "planned") || Number(!!b.step) - Number(!!a.step),
+      (a, b) =>
+        priority(a) - priority(b) ||
+        Number(a.status === "planned") - Number(b.status === "planned") ||
+        Number(!!b.step) - Number(!!a.step),
     )
     .slice(0, 4);
 }

@@ -30,6 +30,7 @@ export type ContinuityVersion = {
   class: ContinuityClass;
   agenda?: import("zod").infer<typeof import("../decoding/agenda-codec.js").savedAgendaEvidence>;
   relationship?: true;
+  wishPlace?: { placeId: string; zoneId: string };
   about: { id: string; incarnation: string }[];
   parentId?: string;
   facet?: "reason" | "attention" | "approach" | "connection" | "stance" | "expectation" | "concern" | "boundary";
@@ -126,6 +127,7 @@ export type ContinuityWrite = {
   agenda?: ContinuityVersion["agenda"];
   current?: boolean;
   relationship?: true;
+  wishPlace?: ContinuityVersion["wishPlace"];
   about?: { id: string; incarnation: string }[];
   parentId?: string;
   facet?: ContinuityVersion["facet"];
@@ -150,6 +152,8 @@ export type ContinuityAdmission = {
   episodeId: string;
   at: string;
   actors: { id: string; incarnation: string }[];
+  /** Bound by the resident service to one witnessed utterance during a private review. */
+  reconsideredSpeechId?: string;
   relationshipActors?: { id: string; incarnation: string }[];
   subjects?: { id: string; incarnation: string }[];
   continuityRevision?: number;

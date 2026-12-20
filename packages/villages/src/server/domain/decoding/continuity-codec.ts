@@ -103,6 +103,7 @@ const version = z
     class: z.enum(["experience", "information", "perspective", "desire", "motivation", "commitment", "open-matter"]),
     agenda: savedAgendaEvidence.optional(),
     relationship: z.literal(true).optional(),
+    wishPlace: z.object({ placeId: id, zoneId: id }).strict().optional(),
     about: z
       .array(actorReference)
       .max(32)
@@ -137,6 +138,7 @@ const version = z
       .optional(),
   })
   .strict()
+  .refine((value) => !value.wishPlace || (value.class === "desire" && !value.room && !value.parentId))
   .refine(
     (value) =>
       ((value.room || completeNativeMeaning(value)) && Buffer.byteLength(value.text) <= ROOM_CONTINUITY_TEXT_BYTES) ||

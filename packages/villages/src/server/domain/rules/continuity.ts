@@ -273,10 +273,16 @@ export const MISSING_RELATIONSHIP_EVENT = "relationship change needs a current e
 export const INELIGIBLE_RELATIONSHIP_ACTOR = "a perspective requires eligible actors";
 export const INVALID_RELATIONSHIP_RECORD =
   "relationship change needs a current villager-owned perspective about one person";
-export function witnessedSubject(sources: ContinuityEvidence[], owner: string, subject: string, episodeId: string) {
+export function witnessedSubject(
+  sources: ContinuityEvidence[],
+  owner: string,
+  subject: string,
+  episodeId: string,
+  reconsideredSpeechId?: string,
+) {
   return sources.some(
     (source) =>
-      source.episodeId === episodeId &&
+      (source.episodeId === episodeId || (source.kind === "speech" && source.id === reconsideredSpeechId)) &&
       source.actorId === subject &&
       isRelationshipEvent(source) &&
       source.perceptions.some((row) => row.actorId === owner && (row.channel === "words" || row.channel === "sight")),
@@ -802,7 +808,24 @@ export function applyContinuityWrite(
       "perspective changed since admission or already changed in this exchange",
     );
     memoryRequire(write.holders.length === 1 && !original && isPerspective(write.text), INVALID_RELATIONSHIP_RECORD);
-    memoryRequire(witnessedSubject(sources, owner.id, subject.id, context.episodeId), MISSING_RELATIONSHIP_EVENT);
+    if (context.reconsideredSpeechId) {
+      const priorLine = sources.find((s) => s.id === context.reconsideredSpeechId && s.kind === "speech");
+      memoryRequire(
+        priorLine &&
+          subject.id !== "player" &&
+          context.actors.length === 1 &&
+          context.sourceActors?.[priorLine.episodeId]?.some(
+            (a) => a.id === subject.id && a.incarnation === subject.incarnation,
+          ) &&
+          sources.some((s) => s.kind === "self" && s.actorId === owner.id && s.episodeId === context.episodeId) &&
+          priorLine.perceptions.some((p) => p.actorId === owner.id && p.channel === "words"),
+        MISSING_RELATIONSHIP_EVENT,
+      );
+    }
+    memoryRequire(
+      witnessedSubject(sources, owner.id, subject.id, context.episodeId, context.reconsideredSpeechId),
+      MISSING_RELATIONSHIP_EVENT,
+    );
   }
   if (owner && !original)
     memoryRequire(
@@ -855,7 +878,17 @@ export function applyContinuityWrite(
     memoryRequire(!prior?.closed || write.current !== true, "closed continuity cannot be reopened");
     const parentId = observedNpcDesire ? undefined : (write.parentId ?? prior?.parentId);
     const facet = parentId ? (write.facet ?? prior?.facet) : undefined;
+    const wishPlace = write.wishPlace ?? prior?.wishPlace;
+    if (wishPlace) {
+      memoryRequire(kind === "desire" && !parentId && !room, "Only a Wish can require a place");
+      if (write.wishPlace || write.retire === "fulfilled")
+        memoryRequire(
+          context.room?.placeId === wishPlace.placeId && context.room.zoneId === wishPlace.zoneId,
+          "This Wish requires its chosen Zone",
+        );
+    }
     const version: ContinuityVersion = {
+      ...(wishPlace ? { wishPlace: { ...wishPlace } } : {}),
       id: continuityVersionId(context.seed, operationId, holder),
       rootId,
       createdRevision: collection.revision + 1,

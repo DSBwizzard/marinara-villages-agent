@@ -22,6 +22,8 @@ import {
   CONTINUITY_TEXT_BYTES,
   continuityHolderKey,
   continuityKnowledge,
+  latestPerspectives,
+  relationshipKey,
   continuityProtectionUnits,
   continuitySourceUnit,
   continuityVersionUnit,
@@ -407,6 +409,63 @@ export function narrationContinuityContext(
       sceneHearingAudience(scene).every(
         ([id, zone]) => zone !== scene.zoneId || id === writerIds[0] || id === "player",
       ));
+  // The visitor can ask about someone who is elsewhere. Only the local speaker's
+  // own account can guide this turn. Never extend the audience or transcript.
+  if (
+    privatePair &&
+    dialogueOnlyHistory &&
+    passage?.kind === "room" &&
+    !passage.privateGuidance &&
+    !focusedActorId &&
+    actors.length === 2 &&
+    sceneHearingAudience(scene).every(([id]) => actorIds.includes(id))
+  ) {
+    const owner = actors.find((a) => a.id === writerIds[0]);
+    if (owner && state.villagers.some((v) => v.characterId === owner.id)) {
+      const subjects = state.villagers
+        .filter((v) => v.characterId !== owner.id)
+        .map((v) => continuityActor(state, v.characterId)!);
+      const latest = latestPerspectives(state.continuity);
+      const recent = subjects
+        .flatMap((subject) => {
+          const current = latest.get(relationshipKey(owner, subject));
+          if (!current?.id || !current.text) return [];
+          const view = views.find(
+            (v) =>
+              v.version.id === current.id &&
+              v.current &&
+              v.holder.kind === "actor" &&
+              v.holder.id === owner.id &&
+              !v.version.closed &&
+              !v.repaired,
+          );
+          if (!view) return [];
+          const name = findCardCharacter(state, subject.id)!.cardSnapshot.name;
+          const score = recall?.(name + "\n" + current.text, 1) ?? 0;
+          if (score <= 0 && Date.parse(at) - Date.parse(view.version.at) > 7 * 86400000) return [];
+          return [{ name, score, view }];
+        })
+        .sort((a, b) => b.score - a.score || b.view.version.createdRevision - a.view.version.createdRevision)[0];
+      if (recent) {
+        const key = continuityHolderKey(owner);
+        const { view, name } = recent;
+        parts.push({
+          ...emptyPart(),
+          passageReference: true,
+          targets: [{ id: view.id, recordRevision: view.recordRevision, heads: { [key]: view.headRevision } }],
+          provenance: { [key]: [continuityVersionUnit(view.version.id)] },
+          block: {
+            text:
+              "Private guidance for the resident alone. This person is elsewhere. Let the resident decide what to share if relevant. This cue alone gives the player no knowledge. Respect earlier disclosures. " +
+              JSON.stringify({ for: owner.id, about: name, view: view.version.text }),
+            evidenceId: "absent-perspective",
+            optional: "memory",
+            pruningPriority: 1,
+          },
+        });
+      }
+    }
+  }
   if (privatePair) {
     const { dating, units } = personalDecisions(state, writerIds[0]);
     if (units.size) {

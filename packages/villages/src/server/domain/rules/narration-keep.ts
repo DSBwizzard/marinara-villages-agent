@@ -237,7 +237,7 @@ export function prepareContinuityKeep(
     )
       memoryRequire(
         (about ?? prior?.about ?? []).some((subject) =>
-          witnessedSubject(observed, owner.id, subject.id, sourceContext.episodeId),
+          witnessedSubject(observed, owner.id, subject.id, sourceContext.episodeId, admission.reconsideredSpeechId),
         ) ||
           (!proposal.relationship &&
             observed.some(
@@ -259,7 +259,7 @@ export function prepareContinuityKeep(
     proposal.text &&
     about?.length === 1 &&
     observed.length &&
-    witnessedSubject(observed, owner.id, about[0].id, sourceContext.episodeId) &&
+    witnessedSubject(observed, owner.id, about[0].id, sourceContext.episodeId, admission.reconsideredSpeechId) &&
     (proposal.relationship || sources.some((s) => s.kind === "self" && s.actorId === owner.id));
   if (proposal.relationship) memoryRequire(privateReaction, MISSING_RELATIONSHIP_EVENT);
   const exactObservedMemory =

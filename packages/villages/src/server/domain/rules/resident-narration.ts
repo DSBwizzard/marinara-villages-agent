@@ -21,6 +21,7 @@ import {
 } from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
+  actorContinuityEvidence,
   assertContinuityKnowledge,
   assertContinuityProvenance,
   continuityConstraints,
@@ -33,7 +34,7 @@ import {
   continuityVersionUnit,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode, protectedGenerationSources } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources, recallEpisodeSpeech } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
   readContinuityProposal,
@@ -142,6 +143,7 @@ const meetingWish = z
     z
       .object({
         ...personalWish,
+        requireHere: z.boolean().optional(),
         text: z.string().trim().min(1),
         replace: id.optional(),
         retire: z.literal("withdrawn").optional(),
@@ -890,7 +892,8 @@ function prepareResidentNarration(
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
     let personal = false,
-      privateReaction = false;
+      privateReaction = false,
+      requireHere = false;
     if (value.encounter) {
       const parsed = witnessedReaction.safeParse(raw);
       if (parsed.success) {
@@ -910,6 +913,10 @@ function prepareResidentNarration(
         const wish = meetingWish.safeParse(raw);
         if (wish.success && actorIds.includes(wish.data.owner)) {
           const goal = wish.data;
+          if ("requireHere" in goal) {
+            requireHere = goal.requireHere === true;
+            delete goal.requireHere;
+          }
           row =
             goal.retire === "fulfilled"
               ? {
@@ -1006,68 +1013,120 @@ function prepareResidentNarration(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
       );
-      return prepareContinuityKeep(candidate, ordinal, state.continuity, admission, {
-        seed: state.seed,
-        episodeId,
-        operationId: episodeId,
-        actors,
-        subjects: admission.subjects,
-        exactObservedMemory: true,
-        privateReaction,
-        bindSource(raw, owner) {
-          const ref = narrationSourceSchema.parse(raw);
-          if (typeof ref === "string" && ref.startsWith("native:")) {
-            const receipt = receipts[ref.slice(7)];
-            memoryRequire(receipt, "native resident source was not validated");
-            return bindNarrationReceipt(receipt, communication, owner);
-          }
-          if (ref === "self") {
-            memoryRequire(
-              owner.holder.kind === "actor" &&
-                actorIds.includes(owner.holder.id) &&
-                (!reflector || owner.holder.id === reflector),
-              "resident self belongs only to its portrayed actor",
+      // A private planning turn can revisit one exact, fitted utterance. It
+      // cannot turn a private interpretation into another person's action.
+      let reconsideredSpeechId: string | undefined;
+      if (reflector && proposal.relationship) {
+        const [ref, self] = proposal.source;
+        const line = typeof ref === "string" ? historical[ref] : undefined;
+        const past = line && state.episodes.records.find((e) => e.id === line.episodeId);
+        const original = past?.grounding.find((s) => s.id === line?.id);
+        const recalled = original
+          ? actorContinuityEvidence(original, reflector)
+          : past &&
+            line &&
+            recallEpisodeSpeech(
+              past,
+              line.unitId,
+              state.continuity,
+              continuityActor(state, reflector)!,
+              state.episodes,
             );
-            return continuitySelfSource({ seed: state.seed, episodeId, operationId: episodeId }, owner);
-          }
-          if (typeof ref === "string" && ref.startsWith("h:")) {
-            memoryRequire(Object.hasOwn(historical, ref), "resident historical source was not fitted");
-            return structuredClone(historical[ref]);
-          }
-          memoryRequire(
-            typeof ref === "string" || "segment" in ref,
-            "resident narration cannot invent player input evidence",
-          );
-          // Older resident prompts gave this literal source for the one private reflection.
-          const label = reflector && ref === "segment:reflection" ? "reflection" : ref;
-          let segmentRef = typeof label === "string" ? { segment: label } : label;
-          if (reflector) {
+        memoryRequire(
+          capture.opportunity.id.startsWith("initiative-") &&
+            !capture.historical &&
+            capture.actors.length === 1 &&
+            proposal.owner === reflector &&
+            !admission.protectedRoots.length &&
+            proposal.source.length === 2 &&
+            self === "self" &&
+            line?.kind === "speech" &&
+            past?.opportunity?.kind === "encounter" &&
+            past.capturedAt < capture.context.at &&
+            recalled?.id === line.id &&
+            recalled.fingerprint === line.fingerprint &&
+            recalled.actorId === line.actorId &&
+            recalled.perceptions.some((p) => p.actorId === reflector && p.channel === "words"),
+          "A second look requires the listener's own witnessed conversation",
+        );
+        reconsideredSpeechId = line.id;
+      }
+      const preparedKeep = prepareContinuityKeep(
+        candidate,
+        ordinal,
+        state.continuity,
+        reconsideredSpeechId ? { ...admission, reconsideredSpeechId } : admission,
+        {
+          seed: state.seed,
+          episodeId,
+          operationId: episodeId,
+          actors,
+          subjects: admission.subjects,
+          exactObservedMemory: true,
+          privateReaction,
+          bindSource(raw, owner) {
+            const ref = narrationSourceSchema.parse(raw);
+            if (typeof ref === "string" && ref.startsWith("native:")) {
+              const receipt = receipts[ref.slice(7)];
+              memoryRequire(receipt, "native resident source was not validated");
+              return bindNarrationReceipt(receipt, communication, owner);
+            }
+            if (ref === "self") {
+              memoryRequire(
+                owner.holder.kind === "actor" &&
+                  actorIds.includes(owner.holder.id) &&
+                  (!reflector || owner.holder.id === reflector),
+                "resident self belongs only to its portrayed actor",
+              );
+              return continuitySelfSource({ seed: state.seed, episodeId, operationId: episodeId }, owner);
+            }
+            if (typeof ref === "string" && ref.startsWith("h:")) {
+              memoryRequire(Object.hasOwn(historical, ref), "resident historical source was not fitted");
+              return structuredClone(historical[ref]);
+            }
             memoryRequire(
-              !segmentRef.act &&
-                (!segmentRef.perceive ||
-                  (segmentRef.perceive.kind === "private" &&
-                    segmentRef.perceive.by.length === 1 &&
-                    segmentRef.perceive.by[0] === reflector)),
-              "reflection cannot establish an external observation or decision",
+              typeof ref === "string" || "segment" in ref,
+              "resident narration cannot invent player input evidence",
             );
-            segmentRef = { ...segmentRef, perceive: { kind: "private", by: [reflector] } };
-          }
-          return bindNarrationSegment(
-            segmentRef,
-            {
-              seed: state.seed,
-              episodeId,
-              actors,
-              room: capture.room?.holder,
-              privateActorIds: reflector ? [reflector] : actorIds,
-              lines,
-              labels,
-              positions: () => Object.fromEntries(capture.actors.map((actor) => [actor.id, actor.zoneId])),
-            },
-            owner,
-          );
+            // Older resident prompts gave this literal source for the one private reflection.
+            const label = reflector && ref === "segment:reflection" ? "reflection" : ref;
+            let segmentRef = typeof label === "string" ? { segment: label } : label;
+            if (reflector) {
+              memoryRequire(
+                !segmentRef.act &&
+                  (!segmentRef.perceive ||
+                    (segmentRef.perceive.kind === "private" &&
+                      segmentRef.perceive.by.length === 1 &&
+                      segmentRef.perceive.by[0] === reflector)),
+                "reflection cannot establish an external observation or decision",
+              );
+              segmentRef = { ...segmentRef, perceive: { kind: "private", by: [reflector] } };
+            }
+            return bindNarrationSegment(
+              segmentRef,
+              {
+                seed: state.seed,
+                episodeId,
+                actors,
+                room: capture.room?.holder,
+                privateActorIds: reflector ? [reflector] : actorIds,
+                lines,
+                labels,
+                positions: () => Object.fromEntries(capture.actors.map((actor) => [actor.id, actor.zoneId])),
+              },
+              owner,
+            );
+          },
         },
-      });
+      );
+      if (requireHere) {
+        memoryRequire(
+          !proposal.replace && capture.room && proposal.class === "desire",
+          "Only a new Wish can name this Zone",
+        );
+        preparedKeep.write.wishPlace = { placeId: capture.room.holder.placeId, zoneId: capture.room.holder.zoneId };
+      }
+      return preparedKeep;
     };
     try {
       const keep = prepare(row);

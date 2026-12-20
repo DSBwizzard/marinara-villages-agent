@@ -14,6 +14,8 @@ import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } 
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import {
   continuityHolderKey,
+  latestPerspectives,
+  relationshipKey,
   continuityProtectionFingerprint,
   continuityVersionUnit,
 } from "../../domain/rules/continuity.js";
@@ -440,6 +442,51 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         },
       ];
     });
+    // Offer one recent, witnessed exchange once, even if this peer is
+    // unavailable for an invitation. Never reopen an older impression.
+    const since = decisions.findLast((d) => d.kind === "Free time" && d.people[0] === actor)?.at;
+    const lastTalk =
+      !reply &&
+      !capture.protectedRoots.length &&
+      state.episodes.records.findLast(
+        (e) =>
+          e.opportunity?.kind === "encounter" &&
+          e.capturedAt < capture.at &&
+          (!since || e.capturedAt > since) &&
+          Date.parse(capture.at) - Date.parse(e.capturedAt) <= 7 * 86400000 &&
+          e.actors.some((a) => a.id === actor && a.incarnation === owner.incarnation),
+      );
+    const latest = lastTalk ? latestPerspectives(state.continuity) : undefined;
+    const reconsider = lastTalk
+      ? lastTalk.actors.flatMap((a) => {
+          const peer = state.villagers.find((v) => v.characterId === a.id && v.incarnation === a.incarnation);
+          if (!peer || a.id === actor) return [];
+          const previous = latest?.get(relationshipKey(owner, a));
+          if (
+            previous &&
+            (!previous.text ||
+              previous.at > lastTalk.capturedAt ||
+              !eligible.some((v) => v.version.id === previous.id && !v.repaired))
+          )
+            return [];
+          const lines = Object.entries(capture.historical)
+            .flatMap(([ref, line]) =>
+              line.kind === "speech" &&
+              line.episodeId === lastTalk.id &&
+              line.actorId === a.id &&
+              line.perceptions.some((p) => p.actorId === actor && p.channel === "words")
+                ? [ref]
+                : [],
+            )
+            .slice(-6);
+          if (!lines.length) return [];
+          return [{ peer: a.id, name: peer.cardSnapshot.name, lines, previous: previous?.text }];
+        })[0]
+      : undefined;
+    if (reconsider)
+      relationshipAttitudes(state.continuity, [continuityActor(state, reconsider.peer)!], eligible, provenance, [
+        owner,
+      ]);
     const ownPlans = state.residentPlans.plans.filter((p) =>
       p.actors.some((a) => a.id === actor && a.incarnation === owner.incarnation),
     );
@@ -635,6 +682,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
+        ...(reconsider ? { reconsider } : {}),
         ...(!reply
           ? {
               initiative: {
@@ -653,6 +701,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 state,
                 actor,
                 new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+                reply ? [...plans, ...counters.map((c) => c.plan)] : [],
               ),
           rooms: [
             ...new Map(
@@ -709,7 +758,30 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
-      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 3 as const } : {}),
+      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 4 as const } : {}),
+      ...(dialogueOnly
+        ? {
+            awayWishes: narration.context.prompt.entries.flatMap((e) => {
+              if (
+                e.class !== "desire" ||
+                !e.current ||
+                e.pastOwner ||
+                typeof e.id !== "string" ||
+                typeof e.owner !== "string"
+              )
+                return [];
+              const owner = narration.context.actors.find((a) => a.id === e.owner);
+              if (!owner) return [];
+              const head = state.continuity.records.find((r) => r.id === e.id)?.heads[
+                continuityHolderKey({ kind: "actor", id: owner.id, incarnation: owner.incarnation })
+              ];
+              const required = head && state.continuity.versions.find((v) => v.id === head.versionId)?.wishPlace;
+              return required && (required.placeId !== opportunity.venueId || required.zoneId !== opportunity.zoneId)
+                ? [e.id]
+                : [];
+            }),
+          }
+        : {}),
       ...(inPassing ? { inPassing: true as const } : {}),
       ...(booked ? { bookedMeeting: true as const } : {}),
       ...(venue && zone ? { presentPlace: { venue: venue.name, zone: zone.name, ...roomBrief(zone) } } : {}),
@@ -1327,8 +1399,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     },
     apply(state, raw, saved, job) {
       const input = readResidentPlanningInput(raw),
+        choice = saved.proposal as { intent?: object; reconsider?: unknown },
         proposal = readResidentPlanningProposal(
-          input.context.personal ? (saved.proposal as { intent?: unknown }).intent : saved.proposal,
+          input.context.personal
+            ? choice.reconsider
+              ? { ...choice.intent, reconsider: choice.reconsider }
+              : choice.intent
+            : saved.proposal,
           input.context,
           "saved-intent",
         ),
