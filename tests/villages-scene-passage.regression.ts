@@ -1434,6 +1434,7 @@ await runCase("scene-passage/cup", async () => {
     const failed = "The cup catches on the warped board and stays where it was. Mara catches the saucer.";
     h.model.chatComplete = async (messages) => {
       assert(messages.at(-1)!.content.includes("Show its outcome once"));
+      assert(messages.at(-1)!.content.includes("who did what as far as witnesses can tell"));
       assert(messages.at(-1)!.content.includes("It can fail"));
       assert(messages.at(-1)!.content.includes("hidden coin"));
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
@@ -1455,6 +1456,7 @@ await runCase("scene-passage/cup", async () => {
       assert(messages[cause - 1].content.includes("Witnessed events follow."));
       assert(messages.slice(0, cause).some((m) => m.content.includes("latest witnessed change")));
       assert(!messages.some((m) => m.content.includes("hidden coin")));
+      assert(!messages.at(-1)!.content.includes("who did what as far as witnesses can tell"));
       assert(messages.at(-1)!.content.includes("Was it my push"));
       assert(messages.at(-1)!.content.startsWith("[spoken]"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));

@@ -716,7 +716,7 @@ export function createSceneWriting({
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
-          "Show its outcome once through reactions or observable changes. It can fail. Keep concealed details private.";
+          "Show its outcome once. It can fail. Make clear who did what as far as witnesses can tell. Keep concealed details private.";
         const cue = planning.length
           ? "If " +
             (planning.length === 1 ? planning[0].name : "a listed resident") +
