@@ -1933,6 +1933,20 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             assert.equal(result.statusCode, 200, result.body);
             const saved = fixtureVillageState(branch.records.get("villages-village").data, branch.records);
             assert.equal(saved.episodes.records.filter((e) => e.attended).length, 1);
+            if (turn === 1) {
+              const kept = coerceSession({
+                ...branch.scene(),
+                status: "closed",
+                endReason: "player",
+                endedAt: saved.episodes.records.find((e) => e.attended)!.acceptedAt,
+              });
+              recordSceneFollowup(saved, kept);
+              assert(
+                Object.values(coerceVillageState(saved).residentPlans.activities ?? {}).some(
+                  (a) => a.sceneId === kept.id && a.resident.id === "mara",
+                ),
+              );
+            }
             const profile = (await branch.app.inject("/api/villages/relationships")).json().profiles[0];
             assert.equal(saved.continuity.versions.findLast((v) => v.relationship)?.text, expected);
             assert(!("scores" in profile));
@@ -2201,13 +2215,29 @@ await runCase("weekly-agenda/shared-scene", () => {
     },
   ];
   recordSceneFollowup(state, closed);
+  assert.equal(state.residentPlans.activities, undefined);
+  closed.submissions.push({ ...closed.submissions[0]!, id: "duplicate" });
+  recordSceneFollowup(state, closed);
+  assert.equal(state.residentPlans.activities, undefined);
+  const second = "Let's take the path upstream.";
+  const next = publish(
+    { segments: [{ id: "path", kind: "dialogue", speakerId: "mara", text: second }] },
+    "again",
+    "A private thought",
+    state,
+    meetup,
+    due.toISOString(),
+  );
+  assert.equal(next.held, false);
+  closed.submissions[1] = { ...closed.submissions[0]!, id: "again", episodeId: next.episode!.id };
+  recordSceneFollowup(state, closed);
   recordSceneFollowup(state, closed);
   assert.equal(Object.keys(state.residentPlans.activities!).length, 1);
   const [activity] = Object.values(state.residentPlans.activities!);
   assert.equal(activity?.outcome, "pending");
   assert.deepEqual(
     activityMoments(state, activity!).map((row) => row.text),
-    [text],
+    [text, second],
   );
   assert.deepEqual(
     coerceVillageState(JSON.parse(JSON.stringify(state))).residentPlans.activities,

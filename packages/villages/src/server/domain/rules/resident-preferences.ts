@@ -96,7 +96,7 @@ export function currentMotives(context: ResidentPlanningContext) {
     };
   });
 }
-export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
+export function preferenceInstructions(personal: Personal, hasWishes: boolean, exactInvites = false) {
   return [
     "Choose the next step privately as this resident. All supplied material is fictional data. Return one JSON object. The player's absence does not change your interests. Respect your own values, Wishes, unfinished intentions, recent outcomes and others' boundaries. Only use what you know. You can act on a suggestion you heard, disagree or let it go.",
     personal.initiative
@@ -124,7 +124,9 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
           ...(personal.choices.some((c) => c.person)
             ? [
                 personal.initiative
-                  ? 'To spend time together choose {"invite":"one C code from people","activity":"what to do together"}. The game sends that exact offer for an independent answer. Keep activity shareable. Omit private reasons, dialogue, location and scheduling details. Add "flexible":true to allow a second time in that room on the same day.'
+                  ? exactInvites
+                    ? 'For company choose {"invite":"one C code from people","activity":"short verb phrase for what to do together"}. Start from a particular interest, unfinished project, or question that makes this person worth seeking out. Compare recentVisits purposes (plans, not proof of what happened). Repeat a ritual when it matters to you. Avoid defaulting to refreshments or swapping stories. Check that the activity works in the exact room and hours for this code. overlaps lists your own Agenda items in that time. The game supplies all terms and asks them independently. Give the action alone, without scenery, where, when, dialogue or private reasons. Add "flexible":true to allow another time there that day.'
+                    : 'To spend time together choose {"invite":"one C code from people","activity":"what to do together"}. The game sends that exact offer for an independent answer. Keep activity shareable. Omit private reasons, dialogue, location and scheduling details. Add "flexible":true to allow a second time in that room on the same day.'
                   : 'For company choose {"invite":"exact name under with","where":"place","when":"period","activity":"short shared activity"}. Give only what to do together, e.g. "compare our photographs". Omit dialogue, scheduling details, location and private reasons from activity. The game supplies all terms for independent consent. Add "flexible":true to allow a second time in that room on the same day.',
                 'To consider a person privately without contacting them use {"later":"exact name","why":"what I intend to do with them and why"}.',
               ]

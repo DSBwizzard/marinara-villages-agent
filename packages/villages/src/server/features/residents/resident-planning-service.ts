@@ -12,7 +12,11 @@ import { calendarReplay } from "../../domain/rules/clock-state.js";
 import type { GenerationRetry, Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { continuityHolderKey, continuityProtectionFingerprint } from "../../domain/rules/continuity.js";
+import {
+  continuityHolderKey,
+  continuityProtectionFingerprint,
+  continuityVersionUnit,
+} from "../../domain/rules/continuity.js";
 import { continuityContextScopeKey } from "../../domain/rules/continuity-context.js";
 import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
@@ -147,17 +151,31 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   }
   // Recall a plan only through a still-visible native record. A correction,
   // forgotten account or replacement participant cannot recover the old terms.
-  function knowsPlan(
+  type PlanView = ReturnType<typeof generationActorViews>[number];
+  function rememberPlan(capture: ResidentPlanningContext["narration"]["context"], view: PlanView) {
+    const units = (capture.provenance[continuityHolderKey(view.holder)] ??= []);
+    const unit = continuityVersionUnit(view.version.id);
+    if (!units.includes(unit)) units.push(unit);
+  }
+  function planEvidence(
     state: VillageState,
     plan: VillageState["residentPlans"]["plans"][number],
     views: ReturnType<typeof generationActorViews>,
     actor: string,
     attendance: boolean,
   ) {
-    return views.some(
+    // A declined slot can be offered again with a different purpose. Resolve
+    // the booking's last answer before checking this witness's own recall.
+    const isOffer = (c: VillageState["episodes"]["records"][number]["commandReceipts"][number]) =>
+      c.kind === "meeting" && c.targetId === plan.id && c.id.endsWith(":invitation");
+    const episode = attendance ? undefined : state.episodes.records.findLast((e) => e.commandReceipts.some(isOffer));
+    const answer = episode?.commandReceipts.findLast(isOffer);
+    if (!attendance && (!answer?.id.startsWith("initiative-answer-") || !answer.witnesses.includes(actor))) return;
+    return views.find(
       (v) =>
         v.holder.kind === "actor" &&
         v.holder.id === actor &&
+        !v.repaired &&
         !v.version.administrative &&
         v.version.sources.some(
           (s) =>
@@ -165,18 +183,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             s.excerpt === v.version.text &&
             (attendance
               ? s.committedReceiptId === plan.id + ":attendance"
-              : state.episodes.records.some(
-                  (e) =>
-                    e.id === s.episodeId &&
-                    e.commandReceipts.some(
-                      (c) =>
-                        c.kind === "meeting" &&
-                        c.targetId === plan.id &&
-                        c.id === s.committedReceiptId &&
-                        c.id.endsWith(":invitation") &&
-                        c.text === s.excerpt,
-                    ),
-                )),
+              : episode?.id === s.episodeId && answer?.id === s.committedReceiptId && answer?.text === s.excerpt),
         ),
     );
   }
@@ -191,9 +198,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       state.worldPlaces.npcs,
       unavailableEvidenceVersions(state.continuity, state.episodes, actors),
     );
-    return actors.every((a) => knowsPlan(state, plan, views, a.id, false))
-      ? ["Shared purpose only. Use presentPlace for location. " + plan.purpose]
-      : [];
+    const sources = actors.map((a) => planEvidence(state, plan, views, a.id, false));
+    return sources.every((s): s is PlanView => !!s) ? sources : [];
   }
   // A resident can try a public room without knowing anyone else's
   // timetable. Neither a prospective visitor nor a worker is booked here.
@@ -500,7 +506,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     }
     const booked = [
       ...ownPlans
-        .filter((p) => p.status === "planned" && (p.personal || knowsPlan(state, p, eligible, actor, false)))
+        .filter((p) => {
+          if (p.status !== "planned") return false;
+          if (p.personal) return true;
+          const invitation = planEvidence(state, p, eligible, actor, false);
+          if (invitation) rememberPlan(capture, invitation);
+          return !!invitation;
+        })
         .map((p) => ({ ...details(p), place: planLocation(state, p), purpose: p.purpose })),
       ...appointments.map((a) => ({
         date: a.time.date,
@@ -561,7 +573,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
     };
     const completed = ownPlans
-      .filter((p) => p.status === "completed" && knowsPlan(state, p, eligible, actor, true))
+      .filter((p) => p.status === "completed" && planEvidence(state, p, eligible, actor, true))
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.startMinute - b.startMinute)
       .flatMap((p) => {
         const venue = state.venues.find((v) => v.id === p.venueId);
@@ -587,24 +599,36 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           )?.[0];
         return [
           {
-            ...details(p),
-            ...(review ? { review, ...visitEvidence(p) } : {}),
-            place: [venue.name, venue.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / "),
+            plan: p,
+            row: {
+              ...details(p),
+              ...(review ? { review, ...visitEvidence(p) } : {}),
+              place: [venue.name, venue.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / "),
+            },
           },
         ];
       });
-    const pending = completed.findLast((v) => v.review && v.wish) ?? completed.findLast((v) => v.review);
+    const pending =
+      completed.findLast(({ row }) => row.review && row.wish) ?? completed.findLast(({ row }) => row.review);
     const recent = completed
       .filter((v) => v !== pending)
       .slice(pending ? -3 : -4)
-      .map(({ date, from, until, place, with: peer, wish }) => ({
-        date,
-        from,
-        until,
-        place,
-        ...(peer ? { with: peer } : {}),
-        ...(wish ? { wish } : {}),
-      }));
+      .map(({ plan, row: { date, from, until, place, with: peer, wish } }) => {
+        // Compaction can replace the invitation with attendance. Keep the
+        // original dependency when the inviter's purpose is still available.
+        const invitation =
+          peer && plan.purpose && !capture.protectedRoots.length && planEvidence(state, plan, eligible, actor, false);
+        if (invitation) rememberPlan(capture, invitation);
+        return {
+          date,
+          from,
+          until,
+          place,
+          ...(peer ? { with: peer } : {}),
+          ...(invitation ? { purpose: plan.purpose } : {}),
+          ...(wish ? { wish } : {}),
+        };
+      });
     return {
       plans,
       personal: {
@@ -646,7 +670,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         directInvitations: true,
         samePlaceTimes: true,
         booked,
-        recent: pending ? [...recent, pending] : recent,
+        recent: pending ? [...recent, pending.row] : recent,
         ...(!reply && knowsPlayer ? { player: { name: readPlayerIdentity(state).name, perspective } } : {}),
         ...(reply ? { reply } : {}),
       },
@@ -685,7 +709,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
-      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: true as const } : {}),
+      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 2 as const } : {}),
       ...(inPassing ? { inPassing: true as const } : {}),
       ...(booked ? { bookedMeeting: true as const } : {}),
       ...(venue && zone ? { presentPlace: { venue: venue.name, zone: zone.name, ...roomBrief(zone) } } : {}),
@@ -978,6 +1002,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         prior = await ports.backgroundJobSnapshot("resident-planning", subjectId);
       if (prior?.seed === state.seed && ["queued", "running", "failed", "interrupted", "paused"].includes(prior.status))
         continue;
+      const sources = due ? sharedPurpose(state, due, now) : [];
       const opportunity = due
         ? {
             id: due.id + (due.followThrough ? "-encounter" : ":encounter"),
@@ -987,7 +1012,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             actorIds: due.actors.map((actor) => actor.id),
             venueId: due.venueId,
             zoneId: due.zoneId,
-            facts: ["An accepted free-time plan is happening now.", ...sharedPurpose(state, due, now)],
+            facts: [
+              "An accepted free-time plan is happening now.",
+              ...(sources.length ? ["Shared purpose only. Use presentPlace for location. " + due.purpose] : []),
+            ],
           }
         : followup
           ? {
@@ -1007,6 +1035,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const checkRecall = await recallCheck(state);
       const input = fitOptionalRecall((share) => {
         const context = contextFor(state, opportunity, false, share, conflicts, !!due?.followThrough);
+        for (const source of sources) rememberPlan(context.narration.context, source);
         if (followup)
           context.activity = {
             ...(followup.purpose ? { purpose: followup.purpose } : {}),
