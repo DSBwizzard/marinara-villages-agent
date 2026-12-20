@@ -3,6 +3,7 @@ import { readNarrationReply } from "../packages/villages/src/server/domain/rules
 import { completeSceneObject } from "../packages/villages/src/server/domain/rules/scene-writing-contract.js";
 import {
   assembleVenueWritingMessages,
+  fitSceneWritingMessages,
   fitVenueWritingMessages,
   type VenueWritingBlock,
 } from "../packages/villages/src/server/domain/rules/venue-writing.js";
@@ -77,6 +78,39 @@ assert(
 );
 assert.equal(fitted.messages.at(-1)?.content, input);
 assert.deepEqual(blocks, frozen, "Fitting leaves saved source blocks intact");
+
+// An optional copy must never cost a distinct source, even at a batch boundary.
+const supporting = history.slice(0, 4);
+const excerpt: VenueWritingBlock = {
+  text: "Original words",
+  requiresEvidence: [[supporting[0].evidenceId!]],
+  optional: "history",
+  pruningPriority: -1,
+};
+const withoutDuplicate = (rows: VenueWritingBlock[]) =>
+  fitSceneWritingMessages(
+    {
+      fitContext(messages, options) {
+        const trimmed = messages.some((m) => m.content.includes(excerpt.text));
+        if (!rows.length) assert(!trimmed, "the source was already absent");
+        return {
+          ...options,
+          messages: trimmed ? [] : messages,
+          trimmed,
+          estimatedTokensBefore: 100,
+          estimatedTokensAfter: 100,
+        };
+      },
+    },
+    [required, ...rows, excerpt],
+    input,
+    4096,
+  );
+assert.deepEqual(
+  withoutDuplicate(supporting).evidenceIds,
+  [required, ...supporting].map((r) => r.evidenceId),
+);
+assert(!withoutDuplicate([]).messages.some((m) => m.content.includes(excerpt.text)));
 
 const transcript = { ...shared, evidenceId: "transcript", transcript: true as const };
 const transcriptLimit = [required.text, transcript.text].join("\n\n").length + input.length;
