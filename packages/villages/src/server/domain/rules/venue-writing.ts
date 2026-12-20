@@ -43,7 +43,8 @@ export type VenueWritingBlock = {
   transcriptHeading?: true;
   transcriptAt?: string;
   beforeBreak?: true;
-  previousVisit?: true;
+  /** Internal grouping only. Never include the session ID in a message. */
+  previousVisit?: string;
   sinceBreak?: string;
   sharedElapsed?: string;
   transcriptOrdinal?: number;
@@ -116,6 +117,7 @@ export function assembleVenueWritingMessages(
   const lore = blocks.filter((block) => block.optional === "lore").map((block) => block.text);
   const transcriptEnd = blocks.findLast((block) => block.transcript);
   const breakAfter = blocks.findLast((block) => block.beforeBreak);
+  let previousVisit: string | undefined;
   const messages: CapabilityLanguageModelMessage[] = [];
   let text: string[] = [];
   let role: "system" | "user" = "system";
@@ -133,6 +135,13 @@ export function assembleVenueWritingMessages(
     }
     role = blockRole;
     if (block.transcript) {
+      // Visit boundaries survive later breaks. Keep shifting elapsed times
+      // and the latest within-visit pause outside the cached conversation.
+      if (previousVisit && previousVisit !== block.previousVisit) {
+        text.push("New visit. Intervening events unknown.");
+        transcriptAt = undefined;
+      }
+      previousVisit = block.previousVisit;
       const at = block.transcriptAt === transcriptAt ? undefined : block.transcriptAt;
       const audience = block.transcriptAudience && JSON.stringify(block.transcriptAudience);
       const audienceChanged = audience !== undefined && audience !== transcriptAudience;
@@ -145,7 +154,7 @@ export function assembleVenueWritingMessages(
       const { player, reply } = block.sharedExchange;
       // An empty input may be a concealed attempt. Keep the witnessed result
       // without describing a hidden action or attributing words to the player.
-      text.push(player || "No shared player words. Witnessed events follow.");
+      text.push(player ? "Player said\n" + player : "No shared player words. Witnessed events follow.");
       messages.push({ role: "user", content: text.join("\n\n") });
       messages.push({
         role: "assistant",
@@ -173,7 +182,7 @@ export function assembleVenueWritingMessages(
     // Only timestamp an exchange that survived audience filtering and fitting.
     if (block === transcriptEnd && block.sharedElapsed && !block.beforeBreak)
       messages.push({ role: "user", content: "Last shared exchange: " + block.sharedElapsed + "." });
-    if (block === transcriptEnd && breakAfter?.transcriptAt)
+    if (block === transcriptEnd && breakAfter?.transcriptAt && (breakAfter === block || !breakAfter.previousVisit))
       messages.push({
         role: "user",
         content:

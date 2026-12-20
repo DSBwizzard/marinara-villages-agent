@@ -226,6 +226,7 @@ await runCase("scene-prefix/current-native-context", async () => {
       assert(groupPrefixes[1].at(-1)?.role === "assistant");
       assert(groupPrefixes[1].at(-1)?.content.includes("Morning."));
       assert(groupPrefixes[1].at(-2)?.role === "user");
+      assert(groupPrefixes[1].at(-2)?.content.endsWith('Player said\n"Hello."'));
       assert.deepEqual(
         groupPrefixes[2].slice(0, groupPrefixes[1].length),
         groupPrefixes[1],
@@ -531,6 +532,13 @@ await runCase("scene-prefix/returning-resident", async () => {
       "Why did you leave last time, and when did you say you'd be back?",
     );
     assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
+    const gap = "New visit. Intervening events unknown.";
+    assert.equal(captures[3].split(gap).length, 2);
+    assert(captures[3].includes("No fixed hour."));
+    assert(captures[3].indexOf("No fixed hour.") < captures[3].indexOf(gap));
+    assert(captures[3].includes('Player said\n"How do you take your tea?"'));
+    assert(captures[3].indexOf(gap) < captures[3].indexOf("How do you take your tea?"));
+    assert(!captures[3].includes("Previous visit after"));
     const noRecalledNotes = (prompt: string) => {
       assert.equal(prompt.split("[memories]").length, 2);
       assert(!prompt.includes('"memories":['));

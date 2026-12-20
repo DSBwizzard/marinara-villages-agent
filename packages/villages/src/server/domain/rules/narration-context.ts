@@ -619,7 +619,7 @@ export function narrationContinuityContext(
             ? {
                 beforeBreak: true as const,
                 sinceBreak: sceneElapsed(when, calendar),
-                ...(view.sceneId !== scene.id && { previousVisit: true as const }),
+                ...(view.sceneId !== scene.id && { previousVisit: view.sceneId }),
               }
             : {}),
         }

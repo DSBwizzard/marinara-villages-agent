@@ -132,4 +132,29 @@ const twice = assembleVenueWritingMessages([old, { ...yesterday, beforeBreak: tr
 assert.deepEqual(once.slice(0, 2), twice.slice(0, 2), "A new gap leaves the prior transcript and marker intact.");
 assert(once[2].content.includes(first.transcriptAt) && twice[2].content.includes(yesterday.transcriptAt));
 assert(!assembleVenueWritingMessages([yesterday], input).some((m) => m.content.includes("last break")));
+// Same-minute visits still have distinct boundaries. Only retained visits count.
+const visits = [
+  { ...old, previousVisit: "private-first" },
+  { ...old, previousVisit: "private-second", text: "Rosa: second visit" },
+  { ...second, text: "Rosa: third visit" },
+];
+const visitMessages = assembleVenueWritingMessages(visits, input);
+const boundary = "New visit. Intervening events unknown.";
+assert(!JSON.stringify(visitMessages).includes("private-"));
+assert(!visitMessages[0].content.includes(boundary));
+for (const i of [1, 2]) {
+  assert(visitMessages[i].content.startsWith(boundary));
+  assert(visitMessages[i].content.includes(first.transcriptAt));
+  assert(visitMessages[i].content.endsWith(visits[i].text));
+}
+assert.equal(visitMessages.length, 4);
+assert(visitMessages[2].cacheBreakpoint);
+const trimmed = assembleVenueWritingMessages(visits.slice(1), input);
+assert.equal(trimmed[0].content, audienceHeader + "\n\n" + visits[1].text);
+assert.deepEqual(trimmed.slice(1), visitMessages.slice(2));
+const nextVisit = assembleVenueWritingMessages(
+  [...visits.slice(0, 2), { ...old, previousVisit: "private-third", text: visits[2].text }],
+  input,
+);
+assert.deepEqual(nextVisit.slice(0, 3), visitMessages.slice(0, 3));
 console.log("Sparse narration parsing and bounded exact prompt fitting passed.");
