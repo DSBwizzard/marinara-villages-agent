@@ -1387,6 +1387,25 @@ await runCase("resident-planning/visit", async () => {
       "A witnessed Visitor conversation counts without an invitation or a separate reaction.",
     );
     assert(recalled.people[0].heard);
+    const contact = recalled.contacts[0];
+    const discussion = recalled.continuity.history.episodes.find((e: any) => e.id === contact.conversations[0]);
+    assert.equal(discussion.segments.find((l: any) => l.speakerId === contact.id).saidBy, contact.name);
+    const reordered = structuredClone(context);
+    const recall = reordered.narration.context;
+    const history = recall.prompt.history as { episodes: Array<{ id: string; segments: any[] }> };
+    const episode = history.episodes.find((e) => e.id === discussion.id)!;
+    const previous = episode.segments.find((l) => l.speakerId === contact.id);
+    const extra = structuredClone(Object.values(recall.historical).find((e) => e.unitId === previous.id)!);
+    extra.unitId = previous.id + "-later";
+    extra.id += "-later";
+    extra.excerpt = "Would you show me again?";
+    for (const v of extra.perceptions) v.text = extra.excerpt;
+    episode.segments.push({ ...previous, id: extra.unitId, text: extra.excerpt });
+    recall.historical = { "h:900": extra, ...recall.historical };
+    assert.equal(
+      JSON.parse(String(buildResidentPlanningMessages(reordered)[1].content)).people[0].heard,
+      extra.excerpt,
+    );
     assert(recalled.visits?.some((v: any) => v.basis === "met here" && v.person === recalled.contacts[0].name));
     const returned = structuredClone(context);
     for (const p of returned.plans)
@@ -1394,6 +1413,14 @@ await runCase("resident-planning/visit", async () => {
     assert.deepEqual(
       JSON.parse(String(buildResidentPlanningMessages(returned)[1].content)).contacts[0].conversations,
       [],
+    );
+    const swapped = JSON.parse(String(buildResidentPlanningMessages(returned)[1].content));
+    assert.equal(swapped.people[0].heard, undefined);
+    assert.equal(
+      swapped.continuity.history.episodes
+        .find((e: any) => e.id === discussion.id)
+        .segments.find((s: any) => s.speakerId === contact.id).saidBy,
+      undefined,
     );
     for (const sender of ["mara", "leo"]) {
       const offers = personalPlans(
@@ -2781,7 +2808,35 @@ async function verifyInitiative(simulation: boolean) {
         assert.deepEqual(stripped.encounter, oldMeeting);
         assert.deepEqual(stripped.keep, []);
       }
-      f.payload(marked);
+      const mistaken = {
+        class: "desire",
+        owner: "mara",
+        for: ["leo"],
+        source: ["self"],
+        text: "I want to make him a print.",
+      };
+      const byId = { lines: marked.lines, afterwards: { mara: { heard: "answer", view } }, keep: [mistaken] };
+      assert.deepEqual(
+        readResidentPlanningProposal(byId, due.context),
+        readResidentPlanningProposal(marked, due.context),
+      );
+      assert.deepEqual(
+        readResidentPlanningProposal({ ...byId, afterwards: { ...byId.afterwards, [key]: null } }, due.context).keep,
+        [],
+      );
+      const saved = readResidentPlanningProposal(marked, due.context);
+      const protectedPair = structuredClone(due.context);
+      protectedPair.narration.context.protectedRoots.push("private");
+      const validWish = { ...mistaken, for: "mara" };
+      assert.deepEqual(
+        readResidentPlanningProposal({ lines: marked.lines, keep: [mistaken, validWish] }, protectedPair).keep,
+        [validWish],
+      );
+      assert.deepEqual(
+        readResidentPlanningProposal({ ...saved, keep: [mistaken, ...saved.keep] }, protectedPair, "saved-intent"),
+        saved,
+      );
+      f.payload(byId);
       const testState = structuredClone(f.state);
       const conversation = await f.service.handler.generate(due);
       assert.deepEqual(conversation.proposal.keep, [{ for: ["mara"], about: ["leo"], source: ["answer"], text: view }]);

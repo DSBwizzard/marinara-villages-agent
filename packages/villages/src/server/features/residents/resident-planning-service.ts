@@ -709,7 +709,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
-      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 2 as const } : {}),
+      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 3 as const } : {}),
       ...(inPassing ? { inPassing: true as const } : {}),
       ...(booked ? { bookedMeeting: true as const } : {}),
       ...(venue && zone ? { presentPlace: { venue: venue.name, zone: zone.name, ...roomBrief(zone) } } : {}),
