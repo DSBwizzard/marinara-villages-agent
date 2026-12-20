@@ -206,6 +206,113 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
   };
 }
 
+async function intentionCase(mode: "private" | "shared" | "revised" | "conflict" | "dropped") {
+  const alone = "I want to sketch the river alone. I need a quiet outing to finish the map in private.";
+  const shared = "I want to invite leo to compare our river maps on our next outing. His perspective matters to me.";
+  const now = new Date("2026-10-15T12:00:00Z");
+  const f = fixture(now);
+  f.state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  f.state.backgroundPace = "balanced";
+  const other = f.state.venues.find((v) => v.id !== "square" && v.zones?.some((z) => z.kind !== "exterior"))!;
+  Object.assign(f.state.villagers[1]!.agenda!.day[0]!, {
+    venueId: other.id,
+    zoneId: other.zones!.find((z) => z.kind !== "exterior")!.id,
+  });
+  const release = configureVillageClock({ now: () => now, observe: async () => null });
+  try {
+    for (const weekday of ["Thursday", "Friday", "Saturday"] as const) {
+      const dateKey = now.toISOString().slice(0, 10);
+      f.state.simulatedThrough = now.toISOString();
+      f.state.processedActionIds.push(initiativeIdentity(f.state.seed, dateKey, "leo"));
+      for (const person of f.state.villagers)
+        person.agenda!.activeDay = {
+          dateKey,
+          weekday,
+          scheduleInformed: false,
+          blocks: person.agenda!.day.map((b) => ({ ...b, flexible: true })),
+        };
+      await f.service.reconcile(now);
+      const input = readResidentPlanningInput(f.queued.at(-1).input);
+      assert.equal(input.context.moment.instant, now.toISOString());
+      const packet = JSON.parse(String(buildResidentPlanningMessages(input.context)[1].content));
+      assert.equal(packet.resident.name, "mara");
+      const expected =
+        weekday === "Thursday"
+          ? []
+          : weekday === "Friday"
+            ? [mode === "shared" || mode === "dropped" ? shared : alone]
+            : mode === "dropped"
+              ? []
+              : mode === "conflict"
+                ? [shared, alone]
+                : [mode === "private" ? alone : shared];
+      assert.deepEqual(
+        packet.intentions.map((v: any) => v.text),
+        expected,
+        mode + " on " + weekday,
+      );
+      assert.throws(() => readResidentPlanningProposal({ next: "rest", intention: { drop: "I9" } }, input.context));
+      if (weekday === "Saturday") {
+        if (mode === "dropped") {
+          const last = JSON.stringify(packet.continuity.history.episodes.at(-1).segments);
+          assert(last.includes("let go") && !last.includes(shared));
+        }
+        assert(!String(buildResidentPlanningMessages(input.context)[0].content).includes("pursue"));
+        assert.deepEqual(
+          readResidentPlanningProposal({ next: "rest", why: "I want an early night." }, input.context).intent,
+          {},
+        );
+        assert.throws(() => readResidentPlanningProposal({ next: {} }, input.context));
+        assert.throws(() => readResidentPlanningProposal({ next: "rest", why: { invite: "leo" } }, input.context));
+        const room = packet.options.find((o: any) => o.openings.some((w: any) => w.solo && w.with.includes("leo")));
+        assert(room);
+        const joint = room.openings.find((w: any) => w.solo && w.with.includes("leo"));
+        const invite = { invite: "leo", when: joint.when, where: room.where, activity: "Compare maps" };
+        const proposal = readResidentPlanningProposal({ next: invite }, input.context);
+        assert(proposal.resolvedOffer);
+        if (expected.length)
+          assert.deepEqual(readResidentPlanningProposal({ next: invite, continue: "I1" }, input.context), proposal);
+        for (const code of ["A99", "I9"])
+          assert.throws(() => readResidentPlanningProposal({ next: invite, continue: code }, input.context));
+        assert.deepEqual(
+          readResidentPlanningProposal({ next: "rest", thought: "I decided to stay.", wish: false }, input.context)
+            .intent,
+          {},
+        );
+        assert.throws(() =>
+          readResidentPlanningProposal({ next: "rest", thought: "A competing choice.", wish: true }, input.context),
+        );
+        for (const wrong of [{ where: "Not a real room" }, { when: "last night" }, { invite: "player" }])
+          assert.throws(() => readResidentPlanningProposal({ next: { ...invite, ...wrong } }, input.context));
+        return input.context;
+      }
+      const together = { text: shared, about: "leo" };
+      const intention =
+        weekday === "Thursday"
+          ? mode === "shared" || mode === "dropped"
+            ? together
+            : { text: alone }
+          : mode === "revised"
+            ? { ...together, replace: "I1" }
+            : mode === "conflict"
+              ? together
+              : mode === "dropped"
+                ? { drop: "I1" }
+                : undefined;
+      f.payload({ next: "rest", ...(intention ? { intention } : {}) });
+      const result = await f.service.handler.generate(input);
+      f.service.handler.apply(f.state, input, result, { retrying: false });
+      Object.assign(f.state, coerceVillageState(structuredClone(f.state)));
+      const peer = JSON.stringify(captureContinuityContext(f.state, ["leo"], "other", now.toISOString()).prompt);
+      assert(!peer.includes(shared) && !peer.includes(alone));
+      now.setUTCDate(now.getUTCDate() + 1);
+    }
+    throw Error("No Saturday review");
+  } finally {
+    release();
+  }
+}
+
 await runCase("resident-planning/one-gm", async () => {
   const held = fixture();
   await held.service.reconcile(held.now);
@@ -430,25 +537,26 @@ await runCase("resident-planning/mail", async () => {
         "Remember the introduction in the next private decision",
       );
       assert(packet.player, "A witnessed player statement allows independent correspondence");
-      const offer = packet.options.flatMap((o: any) => o.invite ?? []).find((o: any) => o.person === "leo");
-      assert(offer);
+      const place = packet.options.find((r: any) => r.openings.some((w: any) => w.with.includes("leo")));
+      const window = place.openings.find((w: any) => w.with.includes("leo"));
       const proposal = readResidentPlanningProposal(
-        {
-          invite: offer.option,
-          message: "Shall we compare our river maps?",
-        },
+        { next: { invite: "leo", where: place.where, when: window.when, activity: "Compare river maps" } },
         input.context,
       );
       assert(proposal.intent && "invite" in proposal.intent);
-      assert.deepEqual(readResidentPlanningProposal({}, input.context).intent, {}, "Mara can ignore the suggestion");
+      assert.deepEqual(
+        readResidentPlanningProposal({ next: "rest" }, input.context).intent,
+        {},
+        "Mara can ignore the suggestion",
+      );
       const letter = "Will you meet me at the mill to compare our maps?";
       const combined = readResidentPlanningProposal(
-        { letter, outcome: { visit: "h:1", kind: "unchanged" } },
+        { next: { letter }, review: { visit: "h:1", kind: "unchanged" } },
         input.context,
       );
       assert.equal(combined.mail?.text, letter);
       assert.deepEqual(combined.intent, { letter });
-      f.payload({ letter });
+      f.payload({ next: { letter } });
       const reply = await f.service.handler.generate(input);
       f.service.handler.apply(f.state, input, reply, { retrying: false });
       const sent = Object.values(f.state.mailbox.messages).at(-1)!;
@@ -615,6 +723,11 @@ await runCase("resident-planning/catchup", async () => {
   };
   await f.service.queueReturnOpportunity("return", opportunity, capture);
   const input = f.queued[0].input;
+  const messages = buildResidentPlanningMessages(input.context);
+  const actual = JSON.parse(String(messages[1].content)).presentPlace;
+  assert.equal(actual.venue, "Square");
+  assert.equal(actual.zone, f.state.venues[0].zones!.find((z) => z.id === f.zone)!.name);
+  assert(String(messages[0].content).includes("presentPlace"));
   assert.throws(
     () => readResidentPlanningProposal({ keep: [{ for: ["mara"], source: ["older-episode"] }] }, input.context),
     /lasting resident meaning needs its actual encounter or reflection/,
@@ -1520,6 +1633,7 @@ await runCase("resident-planning/initiative", async () => {
   await verifySoloFollowThrough();
 });
 await runCase("resident-planning/terms", async () => {
+  for (const mode of ["private", "shared", "revised", "conflict", "dropped"] as const) await intentionCase(mode);
   await verifyInitiative(false);
   await verifyInitiative(true);
 });
@@ -1717,15 +1831,25 @@ async function verifySoloFollowThrough() {
   };
   try {
     const first = await next();
-    const visit = first.context.personal!.choices[0]!.option;
+    function soloVisit(context: typeof first.context) {
+      const room = JSON.parse(String(buildResidentPlanningMessages(context)[1].content)).options.find((r: any) =>
+        r.openings.some((o: any) => o.solo),
+      );
+      return { visit: room.where, when: room.openings.find((o: any) => o.solo).when };
+    }
     const wish = first.context.narration.context.prompt.entries.find((e) => e.class === "desire")!.id;
     const outcome = { kind: "setback", visit: "h:0", basis: "self", text: "I need help getting the angle right." };
-    assert.throws(() => readResidentPlanningProposal({ outcome }, first.context), /completed solo visit/);
+    assert.throws(
+      () => readResidentPlanningProposal({ next: "rest", review: outcome }, first.context),
+      /completed solo visit/,
+    );
     f.payload({
-      visit,
-      activity: "I will practise perspective.",
-      pursue: "W1",
-      wish: "I want to improve my drawings.",
+      next: {
+        ...soloVisit(first.context),
+        activity: "I will practise perspective.",
+        pursue: "W1",
+        wish: "I want to improve my drawings.",
+      },
     });
     f.service.handler.apply(f.state, first, await f.service.handler.generate(first), { retrying: false });
     const plan = f.state.residentPlans.plans.at(-1)!;
@@ -1748,7 +1872,10 @@ async function verifySoloFollowThrough() {
     const separate = structuredClone(follow.context);
     separate.personal!.recent!.find((v) => v.review === review.review)!.separateConversation = true;
     const confused = readResidentPlanningProposal(
-      { outcome: { ...outcome, basis: "self", text: "The evening brought a conversation with my neighbour." } },
+      {
+        next: "rest",
+        review: { ...outcome, basis: "self", text: "The evening brought a conversation with my neighbour." },
+      },
       separate,
     );
     assert(!confused.reflection);
@@ -1758,7 +1885,7 @@ async function verifySoloFollowThrough() {
       { visit: outcome.visit, kind: "unchanged", text: "bad" },
     ]) {
       const valid = readResidentPlanningProposal(
-        { outcome: bad, visit: follow.context.personal!.choices[0]!.option, activity: "I will draw." },
+        { review: bad, next: { ...soloVisit(follow.context), activity: "I will draw." } },
         follow.context,
       );
       assert(valid.planId);
@@ -1766,19 +1893,22 @@ async function verifySoloFollowThrough() {
     }
     for (const basis of [undefined, "h:unknown", outcome.visit]) {
       const invented = { ...outcome, basis, text: "That earlier conversation happened on this outing." };
-      const response = readResidentPlanningProposal({ outcome: invented }, follow.context);
+      const response = readResidentPlanningProposal({ next: "rest", review: invented }, follow.context);
       assert.equal(response.reflection, undefined);
       assert.deepEqual(response.intent, { outcome: { kind: "unchanged", visit: outcome.visit } });
     }
     assert.equal(packet.recentVisits[0].purpose, "I will practise perspective.");
-    f.payload({ outcome: { kind: "unchanged", visit: outcome.visit } });
+    f.payload({ next: "rest", review: { kind: "unchanged", visit: outcome.visit } });
     const quiet = structuredClone(f.state);
     f.service.handler.apply(quiet, follow, await f.service.handler.generate(follow), { retrying: false });
     assert(coerceVillageState(quiet).residentPlans.plans.at(-1)?.reviewed);
     assert.equal(quiet.continuity.versions.length, f.state.continuity.versions.length);
     for (const retire of [undefined, "withdrawn"]) {
       const changed = structuredClone(f.state);
-      f.payload({ outcome, thought: "I want to try drawing landscapes instead.", wish: true, replace: "W1", retire });
+      f.payload({
+        review: outcome,
+        next: { thought: "I want to try drawing landscapes instead.", wish: true, replace: "W1", retire },
+      });
       f.service.handler.apply(changed, follow, await f.service.handler.generate(follow), { retrying: false });
       const after = coerceVillageState(changed);
       assert(after.continuity.versions.some((v) => v.text === outcome.text));
@@ -1789,10 +1919,8 @@ async function verifySoloFollowThrough() {
     const before = f.calls.length;
     for (const kind of ["progress", "discovery", "setback"]) {
       f.payload({
-        outcome: { ...outcome, kind },
-        ...(kind === "progress"
-          ? { visit: follow.context.personal!.choices[0]!.option, activity: "Practise again." }
-          : {}),
+        review: { ...outcome, kind },
+        next: kind === "progress" ? { ...soloVisit(follow.context), activity: "Practise again." } : "rest",
       });
       const saved = await f.service.handler.generate(follow);
       const copy = kind === "setback" ? f.state : structuredClone(f.state);
@@ -1949,7 +2077,10 @@ async function verifyInitiative(simulation: boolean) {
       readResidentPlanningProposal({ invitation: { ...invitation, answer: "counter" } }, input.context),
     );
     assert.throws(() => readResidentPlanningProposal({ invitation, ...f.encounter(input) }, input.context));
-    const packetBefore = JSON.parse(String(buildResidentPlanningMessages(input.context)[1].content));
+    const preferred = JSON.parse(String(buildResidentPlanningMessages(input.context)[1].content));
+    const oldCapture = structuredClone(input.context);
+    delete oldCapture.personal!.intentions;
+    const packetBefore = JSON.parse(String(buildResidentPlanningMessages(oldCapture)[1].content));
     const row = packetBefore.options.find((o: any) => o.invite?.some((c: any) => c.person === to));
     const choice = row.invite.find((c: any) => c.person === to);
     const simple = {
@@ -1964,6 +2095,29 @@ async function verifyInitiative(simulation: boolean) {
     const aim = packetBefore.activeWishes[0].id;
     assert.equal(packetBefore.activeWishes.length, 1);
     assert.throws(() => readResidentPlanningProposal({ ...simple, pursue: "other-owner" }, input.context));
+    const offeredPlace = preferred.options.find((o: any) => o.where === row.place);
+    const day = offered.dateKey === "2026-10-15" ? "today " : "tomorrow ";
+    const period =
+      offered.startMinute < 360
+        ? "overnight"
+        : offered.startMinute < 720
+          ? "morning"
+          : offered.startMinute < 1020
+            ? "afternoon"
+            : "evening";
+    const when = day + period;
+    const next = { invite: choice.with, where: row.place, when, activity: "Fly a kite", why: "I want some fresh air." };
+    assert(offeredPlace.openings.some((o: any) => o.when === when && o.with.includes(next.invite)));
+    const resolved = readResidentPlanningProposal({ next }, input.context);
+    assert.equal(resolved.resolvedOffer?.id, offered.id);
+    assert.throws(() => readResidentPlanningProposal({ next: { ...next, where: "Other town" } }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ next: { ...next, when: "another week" } }, input.context));
+    assert.throws(() => readResidentPlanningProposal({ next: { ...next, invite: "stranger" } }, input.context));
+    assert.throws(() => readResidentPlanningProposal(simple, input.context));
+    assert.throws(() => readResidentPlanningProposal({ visit: row.visit, activity: "I will sketch." }, input.context));
+    const fresh = input.context;
+    // Previously admitted work keeps the exact option format it captured.
+    input.context = oldCapture;
     assert.equal(choice.option, simple.invite);
     const { message, ...terms } = simple;
     const oldInvite = { ...terms, activity: "Fly a kite" };
@@ -2004,6 +2158,7 @@ async function verifyInitiative(simulation: boolean) {
     {
       const legacy = structuredClone(input.context);
       delete legacy.personal!.exact;
+      delete legacy.personal!.intentions;
       const old = JSON.parse(String(buildResidentPlanningMessages(legacy)[1].content)).options.find(
         (o: any) => o.person === to,
       );
@@ -2181,7 +2336,8 @@ async function verifyInitiative(simulation: boolean) {
     );
     assert(!JSON.stringify(weeklyPlanner(forgotten, "2026-10-15")).includes(project.wish));
     assert.equal(weeklyPlanner(side, "2026-10-15").activity?.[by!]!.developments, 1);
-    f.payload(simple);
+    input.context = fresh;
+    f.payload({ next: { ...next, activity: simple.message, why: simple.why, pursue: simple.pursue, flexible: true } });
     const result = await f.service.handler.generate(input);
     f.service.handler.apply(f.state, input, result, { retrying: false, simulation, simulationId: step });
     assert.equal(f.state.eventAttempts?.decisions?.at(-1)?.simulationId, step);
@@ -2208,7 +2364,7 @@ async function verifyInitiative(simulation: boolean) {
       replyInput.context.narration.context.actors.map((a) => a.id),
       [to],
     );
-    assert.equal(packet.invitation.message, simple.message);
+    assert.equal(packet.invitation.activity, simple.message);
     assert(!JSON.stringify(packet).includes(simple.why));
     assert(!JSON.stringify(packet).includes(aim));
     assert.equal(packet.options.length, 2);
@@ -2446,7 +2602,14 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(f.queued.at(-1).input.context.narration.opportunity.id, plan.id + "-encounter");
     const due = f.queued.at(-1).input;
     assert.equal(due.context.bookedMeeting, true);
-    assert(due.context.narration.opportunity.facts.includes("Agreed activity: " + simple.message));
+    const actualVenue = f.state.venues.find((v) => v.id === plan.venueId)!;
+    assert.equal(due.context.presentPlace.venue, actualVenue.name);
+    assert.equal(due.context.presentPlace.zone, actualVenue.zones!.find((z) => z.id === plan.zoneId)!.name);
+    assert(
+      due.context.narration.opportunity.facts.includes(
+        "Shared purpose only. Use presentPlace for location. " + simple.message,
+      ),
+    );
     assert.equal(JSON.parse(String(buildResidentPlanningMessages(due.context)[1].content)).immediateTravel, undefined);
     assert.throws(() =>
       readResidentPlanningProposal({ ...f.encounter(due), commands: [{ type: "venue.trip" }] }, due.context),

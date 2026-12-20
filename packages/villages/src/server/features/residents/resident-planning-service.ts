@@ -109,6 +109,11 @@ export type ResidentPlanningPorts = {
   completeWithRoom: typeof import("../generation/model-requests.js").completeWithRoom;
 };
 
+function planLocation(state: VillageState, p: VillageState["residentPlans"]["plans"][number]) {
+  const venue = state.venues.find((v) => v.id === p.venueId);
+  return [venue?.name, venue?.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / ");
+}
+
 /** One captured GM choice and its native/continuity consequences share the job's Village CAS. */
 export function createResidentPlanning(ports: ResidentPlanningPorts) {
   function pendingResidents(state: VillageState) {
@@ -185,7 +190,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       state.worldPlaces.npcs,
       unavailableEvidenceVersions(state.continuity, state.episodes, actors),
     );
-    return actors.every((a) => knowsPlan(state, plan, views, a.id, false)) ? ["Agreed activity: " + plan.purpose] : [];
+    return actors.every((a) => knowsPlan(state, plan, views, a.id, false))
+      ? ["Shared purpose only. Use presentPlace for location. " + plan.purpose]
+      : [];
   }
   function personalOptions(
     state: VillageState,
@@ -246,6 +253,37 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             return [];
           return [{ peer, source: e.id }];
         })[0];
+    // Reuse the private continuity heads. Neither DEBUG nor an old version
+    // can resurrect forgotten, superseded, shared or closed intentions.
+    const motives = capture.prompt.entries
+      .flatMap((e) => {
+        if (
+          e.for !== actor ||
+          e.owner !== actor ||
+          !e.current ||
+          e.class !== "motivation" ||
+          e.parent ||
+          e.closed ||
+          e.pastSubjects ||
+          e.pastOwner ||
+          typeof e.text !== "string" ||
+          typeof e.id !== "string" ||
+          capture.protectedRoots.includes(e.id)
+        )
+          return [];
+        const record = state.continuity.records.find((r) => r.id === e.id);
+        const holder = continuityActor(state, actor);
+        if (!holder || !record || Object.keys(record.heads).length !== 1 || !record.heads[continuityHolderKey(holder)])
+          return [];
+        const peer = Array.isArray(e.about) && typeof e.about[0] === "string" ? e.about[0] : undefined;
+        const evidence = typeof e.source === "string" ? capture.historical[e.source] : undefined;
+        const index = state.continuity.versions.findIndex((v) => v.id === evidence?.unitId);
+        if (index < 0 || state.continuity.versions[index]!.id !== record.heads[continuityHolderKey(holder)]!.versionId)
+          return [];
+        return [{ id: e.id, index, peer }];
+      })
+      .sort((a, b) => b.index - a.index)
+      .slice(0, 3);
     const plans = reply
       ? reply.offers.filter((p) => socialPlanValid(state, p, now))
       : personalPlans(
@@ -256,7 +294,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           undefined,
           conflicts,
           true,
-          unfinished ? unfinished.peer : undefined,
+          unfinished ? unfinished.peer : motives.find((m) => m.peer && m.peer !== "player")?.peer,
         );
     // Releasing the original offer for this calculation allows its reserved
     // share to fund the reply. A new offer still needs an answer and attendance.
@@ -339,6 +377,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const ownPlans = state.residentPlans.plans.filter((p) =>
       p.actors.some((a) => a.id === actor && a.incarnation === owner.incarnation),
     );
+    const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
     const details = (plan: (typeof ownPlans)[number]) => {
       const peer = plan.actors.find((a) => a.id !== actor);
       const other =
@@ -354,7 +393,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             !e.closed &&
             !capture.protectedRoots.includes(plan.wishId!),
         );
-      const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
       return {
         date: plan.dateKey,
         from: clock(plan.startMinute),
@@ -403,8 +441,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const booked = [
       ...ownPlans
         .filter((p) => p.status === "planned" && (p.personal || knowsPlan(state, p, eligible, actor, false)))
-        .map((p) => ({ ...details(p), purpose: p.purpose })),
-      ...appointments.map((a) => ({ date: a.time.date, with: readPlayerIdentity(state).name, purpose: a.activity })),
+        .map((p) => ({ ...details(p), place: planLocation(state, p), purpose: p.purpose })),
+      ...appointments.map((a) => ({
+        date: a.time.date,
+        from: clock(a.time.startMinute),
+        until: clock(a.time.endMinute),
+        place: a.place,
+        with: readPlayerIdentity(state).name,
+        purpose: a.activity,
+      })),
     ]
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 12);
@@ -505,6 +550,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       personal: {
         choices,
         exact: true,
+        intentions: motives.map((m) => m.id),
         ...(counters.length ? { counters } : {}),
         contacts: people,
         life: {
@@ -565,11 +611,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       dialogueOnly = inPassing || booked,
       limited = catchup || opportunity.kind === "activity" || dialogueOnly,
       narration = captureResidentNarration(state, opportunity, catchup, share, dialogueOnly);
+    const venue = opportunity.kind === "encounter" && play.venues.find((v) => v.id === opportunity.venueId);
+    const zone = venue && venue.zones?.find((z) => z.id === opportunity.zoneId);
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
       ...(inPassing ? { inPassing: true as const } : {}),
       ...(booked ? { bookedMeeting: true as const } : {}),
+      ...(venue && zone ? { presentPlace: { venue: venue.name, zone: zone.name, ...roomBrief(zone) } } : {}),
       village: state.name,
       setting: villageCurrentSetting(play),
       playerBackground: play.playerBackground,
@@ -1104,7 +1153,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             memoryRequire(!overlapsScene, "resident entered a live Scene");
           },
           usagePurpose: "background",
-          temperature: 0.85,
+          temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
         }),
         payload = extractModelJsonObject(completion),
         failure = completionFailure(completion, "resident-planning", maxTokens);
@@ -1171,6 +1220,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         proposal = readResidentPlanningProposal(
           input.context.personal ? (saved.proposal as { intent?: unknown }).intent : saved.proposal,
           input.context,
+          "saved-intent",
         ),
         capture = input.context.narration,
         opportunity = capture.opportunity,
@@ -1375,7 +1425,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         // Sending does not grant consent or reserve either calendar.
         if (live.length) next.residentPlans.invitations = [...pending, note];
         const slot = live[0] ?? first;
-        const place = next.venues.find((v) => v.id === slot.venueId)?.name;
+        const place = planLocation(next, slot);
         const when = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
         retainNativeFact(
           next,
@@ -1472,7 +1522,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const ids = [invite.by, invite.to],
           plan = input.context.plans.find((p) => p.id === (selectedId ?? invite.offer))!;
         const names = ids.map(residentName);
-        const venue = next.venues.find((row) => row.id === plan.venueId)!;
+        const place = planLocation(next, plan);
         const time = (minute: number) =>
           String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0");
         retainNativeFact(
@@ -1493,7 +1543,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   ? "They agreed on a different slot."
                   : "They agreed.") +
               " " +
-              venue.name +
+              place +
               ", " +
               plan.dateKey +
               " " +
