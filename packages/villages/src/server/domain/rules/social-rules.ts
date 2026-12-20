@@ -184,6 +184,7 @@ export function socialPlanCandidates(
   tomorrow = false,
   windows = false,
   pendingPeer?: string,
+  spareVisits?: SocialPlan[],
 ): SocialPlan[] {
   now = localDate(village, now);
   if (tomorrow && !initiator) return [];
@@ -442,23 +443,6 @@ export function socialPlanCandidates(
       // Project a legal shared slot down to a visit. Recheck capacity, since
       // removing a companion can put them back on their ordinary route.
       const solos = chosen.filter((p) => p.personal);
-      // Retain up to two public workplaces in the owner's own pool. Never
-      // consult whether anyone who works there will actually be on duty.
-      for (const candidate of pools.get(initiator) ?? []) {
-        if (solos.length >= 4) break;
-        if (!candidate.personal || solos.some((s) => s.venueId === candidate.venueId)) continue;
-        const venue = village.venues.find((v) => v.id === candidate.venueId);
-        const zone = venue?.zones?.find((z) => z.id === candidate.zoneId);
-        if (
-          !venue?.workerIds?.some((id) => id !== initiator && id !== "player") ||
-          !zone ||
-          roomRole(venue, zone, initiator) !== "public" ||
-          !socialPlanValid(village, candidate, now)
-        )
-          continue;
-        chosen.push(candidate);
-        solos.push(candidate);
-      }
       for (const p of chosen.filter((p) => p.kind === "meeting")) {
         if (solos.length >= 7 || solos.some((s) => same(p, s))) continue;
         const solo: SocialPlan = {
@@ -483,6 +467,27 @@ export function socialPlanCandidates(
           const match = pools.get(id)?.find((p) => same(p, solo) && socialPlanValid(village, p, now));
           if (match) chosen.push(match);
         }
+      // Sample extra destinations only after preserving the original choices.
+      // Retain up to two public workplaces in the owner's own pool. Never
+      // consult whether anyone who works there will actually be on duty.
+      if (!spareVisits) return chosen;
+      let added = 0;
+      for (const candidate of pools.get(initiator) ?? []) {
+        if (added >= 2) break;
+        if (!candidate.personal || solos.some((s) => s.venueId === candidate.venueId)) continue;
+        const venue = village.venues.find((v) => v.id === candidate.venueId);
+        const zone = venue?.zones?.find((z) => z.id === candidate.zoneId);
+        if (
+          !venue?.workerIds?.some((id) => id !== initiator && id !== "player") ||
+          !zone ||
+          roomRole(venue, zone, initiator) !== "public" ||
+          !socialPlanValid(village, candidate, now)
+        )
+          continue;
+        spareVisits.push(candidate);
+        solos.push(candidate);
+        added++;
+      }
     }
     return chosen;
   }

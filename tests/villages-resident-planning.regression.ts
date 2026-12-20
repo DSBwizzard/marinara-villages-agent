@@ -1764,6 +1764,23 @@ function verifyLargerMenus() {
       true,
       pendingPeer,
     );
+  // A public job can add an informal destination, never displace an
+  // existing evening outing or tomorrow's invitation from a bounded menu.
+  const town = structuredClone(state);
+  for (let i = 0; i < 7; i++)
+    town.venues.push(venueFixture({ id: "shop-" + i, name: "Shop " + i, category: "public" }));
+  for (const day of [0, 1]) {
+    const ordinary = menu(town, day);
+    const staffed = structuredClone(town);
+    for (const venue of staffed.venues) if (venue.id.startsWith("shop-")) venue.workerIds = ["leo"];
+    const expanded = menu(staffed, day);
+    assert(expanded.length <= 60);
+    assert(
+      ordinary.every((p) => expanded.some((q) => q.id === p.id)),
+      "Staffing a venue must preserve earlier choices",
+    );
+    assert(expanded.length > ordinary.length, "A spare opening can suggest a visit to a public workplace");
+  }
   const prior = menu(state, 0).find((p) => p.kind === "meeting" && p.dateKey === "2026-10-15")!;
   assert(prior);
   for (const size of [3, 6, 12]) {

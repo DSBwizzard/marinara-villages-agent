@@ -194,6 +194,7 @@ export function personalPlans(
   const date = localDateKey(now),
     ledger = state.eventAttempts;
   const contacts = initiativeContacts(state, actor, now, pending);
+  const spareVisits: SocialPlan[] = [];
   const candidates = (tomorrow: boolean) => {
     const target = tomorrow ? localDateKey(nextPlanningDay(now)) : date;
     // Filter before the bounded menu so an already booked pair never hides a viable contact.
@@ -220,6 +221,7 @@ export function personalPlans(
       tomorrow,
       windows,
       pendingPeer,
+      spareVisits,
     );
   };
 
@@ -248,10 +250,9 @@ export function personalPlans(
   const chosen = [...new Set([...primary, ...backups])];
   if (!windows) return chosen;
   const people = new Set(chosen.map(companion));
-  const included = [...new Set([...chosen, ...pool.filter((p) => p.personal || people.has(companion(p)))])].slice(
-    0,
-    60,
-  );
+  const included = [
+    ...new Set([...chosen, ...pool.filter((p) => p.personal || people.has(companion(p))), ...spareVisits]),
+  ].slice(0, 60);
   // Inclusion protects Visitors, continuity and short overlaps. Presentation must
   // not turn those priorities into a recommendation. Keep each person's slots in
   // their original order so period selection and alternate times are unchanged.
