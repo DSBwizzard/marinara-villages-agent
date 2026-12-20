@@ -1,4 +1,4 @@
-// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries
+// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/placeholder
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import {
   personalOutcomes,
@@ -1875,6 +1875,75 @@ await runCase("scene-passage/assessment-boundaries", async () => {
     assert(!viewNow(h) && !viewNow(h, "kit"));
   } finally {
     await h.stop();
+  }
+});
+
+await runCase("scene-passage/placeholder", async () => {
+  for (const name of ["Kit", "Name"]) {
+    const h = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world) {
+        const mara = world.villagers[0];
+        world.villagers.push({
+          ...structuredClone(mara),
+          characterId: "kit",
+          incarnation: "kit:first",
+          cardSnapshot: { ...mara.cardSnapshot!, id: "kit", name },
+        });
+      },
+    });
+    const words = "One more song?";
+    const label = "Name: “" + words + "”";
+    const mixed = 'Name: "Just one." The music stops.';
+    const sign = "The form reads Name: “Rin”.";
+    const field = "Name: “Rin” is written here.";
+    const player = "Name: “Mara” is already written there.";
+    try {
+      h.model.chatComplete = async () => ({ content: [label, mixed, sign, field].join("\n\n"), finishReason: "stop" });
+      const shown = await send(h, "label", player);
+      const { e, view } = episode(h, "label");
+      const before = structuredClone(e.segments);
+      assert.equal(e.commandReceipts.length, 0);
+      if (name === "Kit") {
+        assert(e.segments.every((s) => s.kind === "narration" && !s.contributorId && !s.performedBy));
+        assert(shown.lines.some((l: { content: string }) => l.content === label));
+        for (const who of ["player", "mara", "kit"])
+          assert.deepEqual(
+            view(who).map((s) => s.text),
+            [label, mixed, sign, field],
+          );
+      } else {
+        assert.equal(e.segments[0].speakerId, "kit");
+        assert.equal(e.segments[0].content, words);
+      }
+      let past = "";
+      let input = "";
+      h.model.chatComplete = async (messages) => {
+        past = messages.findLast((m) => m.role === "assistant" && m.cacheBreakpoint)?.content ?? "";
+        input = messages
+          .filter((m) => m.role === "user")
+          .map((m) => m.content)
+          .join("\n");
+        return { content: "Mara waits.", finishReason: "stop" };
+      };
+      await send(h, "song", "Which one?");
+      assert(past.includes(sign), past);
+      assert(
+        input.includes(JSON.stringify(player)),
+        input
+          .split("\n")
+          .filter((line) => line.includes("already"))
+          .join("\n"),
+      );
+      if (name === "Kit") {
+        assert.doesNotMatch(past, /^Name:/mu);
+        for (const line of [label, mixed, field])
+          assert(past.includes("Unattributed text: " + JSON.stringify(line)), past);
+      } else assert(past.includes(label), past);
+      assert.deepEqual(episode(h, "label").e.segments, before);
+    } finally {
+      await h.stop();
+    }
   }
 });
 

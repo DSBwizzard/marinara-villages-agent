@@ -357,7 +357,15 @@ export function sharedSceneExchange(
       const caption =
         line.respondentId && line.name && row.text === line.content
           ? inlineSceneCaption(row.text, line.name, "history")
-          : undefined;
+          : channel === "sight" &&
+              !line.contributorId &&
+              !line.performedBy &&
+              !line.respondentId &&
+              /^Name: ["“]/u.test(row.text)
+            ? // Older replies copied the example caption. Preserve the whole
+              // passage as text without modeling an unidentified speaker.
+              "Unattributed text: " + JSON.stringify(row.text)
+            : undefined;
       const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : (caption ?? row.text);
       if (words?.prefix) splitAudience = true;
       if (channel === "words") heardSpeech.add(reply.length);
