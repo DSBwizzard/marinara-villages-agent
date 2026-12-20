@@ -516,7 +516,98 @@ await runCase("scene-passage/listener", async () => {
   }
 });
 
+async function checkGroupRecall() {
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      const resident = world.villagers[0];
+      world.villagers.push({
+        ...structuredClone(resident),
+        characterId: "kit",
+        incarnation: "kit:first",
+        cardSnapshot: { ...resident.cardSnapshot!, id: "kit", name: "Kit" },
+      });
+    },
+  });
+  const prompt = "That ribbon was my idea.";
+  const gesture = "Kit moves the button.";
+  const label = "Mentions in one exchange, in order: ";
+  try {
+    host.model.chatComplete = async () => ({
+      content: [
+        "[action kit]: " + gesture,
+        "A pin lies nearby.",
+        "Mara: “The ribbon, the pin or the button?”",
+        "Kit: “The pin and the button.”",
+      ].join("\n\n"),
+      finishReason: "stop",
+    });
+    await send(host, "notions", prompt);
+    let history: unknown;
+    for (const [term, expected] of [
+      ["button", ["action by Kit", "Mara spoke", "Kit spoke"]],
+      ["pin", ["narration", "Mara spoke", "Kit spoke"]],
+      ["ribbon", ["Player spoke", "Mara spoke"]],
+      ["Mara", undefined],
+      ["trimmed", undefined],
+    ] as const) {
+      const h = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+      try {
+        let sent: { role: string; content: string; cacheBreakpoint?: boolean }[] = [];
+        let dropped = false;
+        if (term === "trimmed") {
+          const fit = h.model.fitContext;
+          h.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            if (!messages.some((m) => m.content.includes(label))) return result;
+            dropped = true;
+            return { ...result, messages: [], trimmed: true };
+          };
+        }
+        h.model.chatComplete = async (messages) => {
+          sent = messages;
+          return { content: "Mara waits.", finishReason: "stop" };
+        };
+        await send(h, "ask", "What about the " + (term === "trimmed" ? "button" : term) + "?");
+        const cut = sent.findLastIndex((m) => m.cacheBreakpoint);
+        assert.equal(sent[cut].role, "assistant");
+        const prefix = sent.slice(0, cut + 1);
+        history ??= prefix;
+        assert.deepEqual(prefix, history);
+        const text = sent.map((m) => m.content).join("\n");
+        assert.equal(text.split(prompt).length, 2);
+        assert.equal(text.split(gesture).length, 2);
+        const order = text.split("\n").filter((line) => line.startsWith(label));
+        assert.deepEqual(order, expected ? [label + JSON.stringify({ [term]: expected })] : []);
+        assert.equal(dropped, term === "trimmed");
+      } finally {
+        await h.stop();
+      }
+    }
+    // An echo cannot become unique because the original exchange no longer fits.
+    host.model.chatComplete = async () => ({ content: "Kit: “Which button?”", finishReason: "stop" });
+    await send(host, "echo", "I saw a button.");
+    const fit = host.model.fitContext;
+    host.model.fitContext = (messages, options) => {
+      const result = fit(messages, options);
+      return messages.some((m) => m.content.includes(gesture)) ? { ...result, messages: [], trimmed: true } : result;
+    };
+    let fitted = "";
+    host.model.chatComplete = async (messages) => {
+      fitted = messages.map((m) => m.content).join("\n");
+      return { content: "Mara waits.", finishReason: "stop" };
+    };
+    await send(host, "source", "Who mentioned the button?");
+    assert(fitted.includes("Which button?"));
+    assert(!fitted.includes(gesture));
+    assert(!fitted.includes(label));
+  } finally {
+    await host.stop();
+  }
+}
+
 await runCase("scene-passage/full-room", async () => {
+  await checkGroupRecall();
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world, now) {

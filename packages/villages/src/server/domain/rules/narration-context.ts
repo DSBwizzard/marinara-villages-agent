@@ -75,6 +75,7 @@ type Part = {
   offered: NarrationReadset["offered"];
   sharedLoreWords?: string[];
   passageReference?: true;
+  mentions?: Map<string, string[]>;
   plainRecall?: true;
   readOnly?: true;
   uncitedTranscript?: true;
@@ -604,6 +605,14 @@ export function narrationContinuityContext(
             .map((p) => [p.characterId, p.name]),
         )
       : undefined;
+  const topics =
+    sceneContextWindow && names && !passage?.meetLocal
+      ? new Set(recallTerms(recallInput).filter((word) => word.length >= 3))
+      : undefined;
+  if (topics) {
+    for (const name of [playerName, ...scene.participants.map((p) => p.name)])
+      for (const term of recallTerms(name)) topics.delete(term);
+  }
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
   // Outside the live transcript both sides share one message. Keep the actual
   // player words separate from any guesses or questions in the response.
@@ -636,7 +645,7 @@ export function narrationContinuityContext(
       : undefined;
     if (passage || publicRequest) {
       const episode = state.episodes.records[episodeOrder.get(view.id)!];
-      const { exchange, provenance, splitAudience } = sharedSceneExchange(
+      const { exchange, provenance, splitAudience, mentions } = sharedSceneExchange(
         state,
         episode,
         view,
@@ -647,12 +656,14 @@ export function narrationContinuityContext(
         stamp && !stamp.beforeBreak && episode.room?.placeId === scene.placeId && episode.room.zoneId === scene.zoneId
           ? names
           : undefined,
+        stamp && !stamp.beforeBreak ? topics : undefined,
       );
       // Only a paired exchange gets separate chat roles. A lone voice or a
       // surviving player line needs its audience and caption in the text itself.
       const paired = transcript && passage?.kind !== "voice" && !!exchange.reply;
       return {
         ...emptyPart(),
+        ...(paired && mentions?.size && { mentions }),
         episodeIds: [episode.id],
         uncitedTranscript: true,
         provenance,
@@ -730,6 +741,15 @@ export function narrationContinuityContext(
     };
   };
   const exchanges = history.episodes.map((view) => historyPart(view, true)).filter((part) => part.block.text);
+  // Count every projected occurrence before fitting, including older visits,
+  // split audiences and player-only lines. Trimming cannot turn a retelling
+  // into the sole exchange on a topic.
+  const unique = new Map<string, Part | undefined>();
+  if (topics?.size && exchanges.some((part) => part.mentions)) {
+    for (const part of exchanges)
+      for (const word of new Set(recallTerms(part.block.text)))
+        if (topics.has(word)) unique.set(word, unique.has(word) ? undefined : part);
+  }
   // A relationship can point us to a shared experience elsewhere. Only the
   // witnessed exchange may travel with the cast, never the private assessment.
   const sharedExperience = () => {
@@ -1360,8 +1380,24 @@ export function narrationContinuityContext(
       requestedMemory?.recipientId &&
       !protections.length &&
       !continuityConstraints(state.continuity, roomReferences).length;
+    // One topic from one witnessed exchange. Use only spare recall space.
+    // If the same word recurs in other exchanges, leave the chronology to the transcript.
+    let mentionOrder: VenueWritingBlock | undefined;
+    if (topics?.size && !corrections.length && !protections.length) {
+      for (const term of topics) {
+        const part = unique.get(term);
+        const order = part?.mentions?.get(term);
+        if (!part || !order || !transcript.includes(part)) continue;
+        if (new Set(order.filter((source) => source !== "narration")).size < 2) continue;
+        const text = "Mentions in one exchange, in order: " + JSON.stringify({ [term]: order });
+        if (estimatedTextTokens(text) + recallTokens <= recallBudget)
+          mentionOrder = { text, optional: "hint", requiresEvidence: [[part.block.evidenceId!]] };
+        break;
+      }
+    }
     return {
       parts: bounded,
+      mentionOrder,
       protections,
       codeRequestedMemory,
       roomReferences: readOnlyRoomContext(state, roomReferences),

@@ -54,7 +54,7 @@ export type VenueWritingBlock = {
   /** Each group needs at least one retained source. */
   requiresEvidence?: string[][];
   pruningPriority?: number;
-  optional?: "history" | "memory" | "lore";
+  optional?: "hint" | "history" | "memory" | "lore";
   lore?: LoreUse;
 };
 
@@ -286,7 +286,7 @@ export function fitSceneWritingMessages(
   let fitted = tryFit(optional);
   if (fitted) return fitted;
 
-  for (const kind of ["history", "memory", "lore"] as const) {
+  for (const kind of ["hint", "history", "memory", "lore"] as const) {
     const rows = optional
       .filter((block) => !block.transcript && block.optional === kind && !mandatory.has(block))
       .sort((a, b) =>
@@ -358,7 +358,7 @@ export function fitVenueWritingMessages(
       };
     }
     const optional =
-      ["history", "memory", "lore", "transcript"]
+      ["hint", "history", "memory", "lore", "transcript"]
         .map((kind) =>
           kept
             .map((block, index) => ({ block, index }))
