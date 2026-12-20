@@ -541,8 +541,10 @@ await runCase("scene-passage/full-room", async () => {
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       const format = messages[1].content;
       assert(format.includes("Let a personal answer land"));
-      assert(format.endsWith("\nName: “…”"));
-      const names = JSON.parse(format.split("Available names: ")[1].split("\n")[0]);
+      assert(
+        format.includes("Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate."),
+      );
+      const names = JSON.parse(format.split("Available names: ")[1]);
       assert.deepEqual(names.sort(), ["Mara", "jay", "kit", "nell"]);
       assert.equal(format.split(": “…”").length, 2, "One format example, regardless of cast size");
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
