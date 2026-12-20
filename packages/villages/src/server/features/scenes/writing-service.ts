@@ -665,7 +665,7 @@ export function createSceneWriting({
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
                         ? people.length > 1
-                          ? "Stay with the exchange that matters. Let a personal answer land. Others may listen in silence, interrupt or draw each other in when it matters to them. Leave room for the player to respond.\n" +
+                          ? "Let a personal answer land without a round of comments. Others can listen, carry on with each other or cut in for reasons of their own. Leave room for the player to reply.\n" +
                             "Give each spoken line its speaker’s name, Name: “…” Keep gestures and scenery separate. Available names: " +
                             JSON.stringify(labels)
                           : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +
