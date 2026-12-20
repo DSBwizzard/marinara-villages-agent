@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { mock } from "node:test";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
+import { narrationContinuityContext } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { repairSceneLine } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -69,7 +70,12 @@ const viewNow = (h: Host, owner = "mara", target = "player") => {
 await runCase("scene-passage/reaction", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
   try {
-    const demo = await packagedSceneServer({ rawCompletion: true });
+    const demo = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world) {
+        world.playerPersonaName = "Rin";
+      },
+    });
     try {
       demo.model.chatComplete = async () => ({
         content:
@@ -78,11 +84,37 @@ await runCase("scene-passage/reaction", async () => {
       });
       await send(demo, "dry-coat", "I give her my coat.", "do");
       assert.equal(viewNow(demo), "I trust them.");
-      demo.model.chatComplete = async () => ({
-        content:
-          'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
-        finishReason: "stop",
-      });
+      // A new Send can refresh the visit. Check the already captured request
+      // separately against a later persona edit, without refreshing the Scene.
+      const world = fixtureVillageState(demo.records.get("villages-village")!.data, demo.records);
+      const captured = narrationContinuityContext(
+        { ...world, playerPersonaName: "Later name" },
+        demo.scene(),
+        world.venues[0],
+        "captured-coat",
+        "Who gave you that?",
+        new Date().toISOString(),
+        true,
+        true,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        "mara",
+      );
+      assert(captured.parts.some(({ block }) => block.sharedExchange?.reply.startsWith("Action by Rin (player): ")));
+      const coat = episode(demo, "dry-coat");
+      assert.equal(coat.e.segments[0].performedBy, "player");
+      assert.equal(coat.view("mara")[0].text, "You give Mara your last dry coat.");
+      demo.model.chatComplete = async (messages) => {
+        const result = messages.findLast((m) => m.role === "assistant")!;
+        assert(result.content.startsWith("Action by Rin (player): You give Mara your last dry coat."));
+        assert(!messages.some((m) => m.content.includes("I give her my coat.")));
+        return {
+          content: 'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
+          finishReason: "stop",
+        };
+      };
       await send(demo, "uncredited-coat", "I look around.", "do");
       assert.equal(viewNow(demo), "I trust them.");
       const decide = async (proposal: PersonalChoice | undefined, reply: string, id: string) => {
@@ -588,6 +620,10 @@ await runCase("scene-passage/full-room", async () => {
           messages.filter((row) => row.cacheBreakpoint).map((row) => row.role),
           ["user", "assistant"],
         );
+        const witnessed = messages.findLast((m) => m.role === "assistant")!.content;
+        assert(witnessed.includes("Action by Mara: " + gesture));
+        assert(witnessed.includes("Mara: “" + promise + "”"));
+        assert(!witnessed.includes("Action by Mara: “" + promise));
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
         return {
@@ -820,6 +856,7 @@ async function checkSharedExperience(trailer: string) {
       rawCompletion: true,
       configure(world) {
         world.spontaneousEvents = false;
+        world.playerPersonaName = "Rin";
         if (guest) {
           const mara = world.villagers[0];
           world.villagers.push({
@@ -893,9 +930,9 @@ async function checkSharedExperience(trailer: string) {
           assert(prompt.includes("Earlier exchange"));
           assert.equal(prompt.split("Shall we wait?").length, 2);
           assert(prompt.includes("(3 matching excerpts.)"));
-          const recalled = 'Player said\n"' + words + '"\n\nScene reply\nMara: “' + answer + "”";
+          const recalled = 'Rin (player): "' + words + '"\n\nScene reply\nMara: “' + answer + "”";
           assert(messages.some((m) => m.role === "user" && m.content.includes(recalled)));
-          assert(!prompt.includes('Player said\n"' + answer + '"'));
+          assert(!prompt.includes('Rin (player): "' + answer + '"'));
           assert(!prompt.includes("Is the paving wet?"));
         }
         return { content: "Mara folds her umbrella.", finishReason: "stop" };
@@ -1592,6 +1629,7 @@ await runCase("scene-passage/late-arrival", async () => {
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(w, now) {
+      w.playerPersonaName = "Rin";
       w.timeZone = "America/Los_Angeles";
       const saved = w.villagers[0];
       const other = w.venues[1].id;
@@ -1643,7 +1681,8 @@ await runCase("scene-passage/late-arrival", async () => {
         const text = m.map((row) => row.content).join("\n");
         assert(!text.includes(before));
         assert(!text.includes("garden key"));
-        assert(text.includes('[Heard by player and Mara before Tess joined] Player: "I saved it for you."'));
+        assert(text.includes('[Heard by player and Mara before Tess joined] Rin (player): "I saved it for you."'));
+        assert.equal(text.split("I saved it for you.").length, 2);
         return { content: "Tess looks from the bench to Mara.", finishReason: "stop" };
       };
       await send(cold, "after-arrival", "What did you see before you got here?");

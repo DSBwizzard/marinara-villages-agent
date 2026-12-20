@@ -15,7 +15,8 @@ import { narrationPlaceContext } from "./narration-place.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { coerceSession } from "../decoding/scene-codec.js";
-import type { ScenePassage } from "./scene-passage.js";
+import { passageSpeakerLabel, type ScenePassage } from "./scene-passage.js";
+import { readPlayerIdentity } from "./player-identity.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import {
@@ -586,6 +587,15 @@ export function narrationContinuityContext(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
   const speakers = sceneSpeakerDirectory(scene, undefined, npcCandidates);
+  const playerName = readPlayerIdentity(captured).name;
+  const playerLabel =
+    playerName && playerName !== "Player" && passageSpeakerLabel(playerName) ? playerName + " (player)" : "Player";
+  const performerLabel = (id: string) => {
+    if (id === "player") return playerLabel;
+    if (!writerIds.includes(id) || !findCardCharacter(captured, id)) return;
+    const name = scene.participants.find((p) => p.characterId === id)?.name;
+    return name && passageSpeakerLabel(name) && speakers.resolveAlias(name)?.id === id ? name : undefined;
+  };
   const names =
     passage?.kind === "room" && !passage.privateGuidance && sharedRoom && audience.length > 2
       ? new Map(
@@ -597,8 +607,8 @@ export function narrationContinuityContext(
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
   // Outside the live transcript both sides share one message. Keep the actual
   // player words separate from any guesses or questions in the response.
-  const earlierExchange = ({ player, reply }: { player: string; reply: string }) =>
-    [player && "Player said\n" + player, reply && "Scene reply\n" + reply].filter(Boolean).join("\n\n");
+  const earlierExchange = ({ player, speech, reply }: NonNullable<VenueWritingBlock["sharedExchange"]>) =>
+    [speech ?? (player && "Player said\n" + player), reply && "Scene reply\n" + reply].filter(Boolean).join("\n\n");
   const historyPart = (
     view: (typeof history.episodes)[number],
     transcript: boolean,
@@ -632,17 +642,22 @@ export function narrationContinuityContext(
         view,
         audience,
         transcript ? contextScopes : new Map(contextScopes),
+        playerLabel,
+        performerLabel,
         stamp && !stamp.beforeBreak && episode.room?.placeId === scene.placeId && episode.room.zoneId === scene.zoneId
           ? names
           : undefined,
       );
+      // Only a paired exchange gets separate chat roles. A lone voice or a
+      // surviving player line needs its audience and caption in the text itself.
+      const paired = transcript && passage?.kind !== "voice" && !!exchange.reply;
       return {
         ...emptyPart(),
         episodeIds: [episode.id],
         uncitedTranscript: true,
         provenance,
         block: {
-          text: transcript ? [exchange.player, exchange.reply].filter(Boolean).join("\n\n") : earlierExchange(exchange),
+          text: paired ? [exchange.player, exchange.reply].filter(Boolean).join("\n\n") : earlierExchange(exchange),
           evidenceId: "episode-context:" + view.id,
           optional: "history",
           ...(transcript && {
@@ -650,9 +665,7 @@ export function narrationContinuityContext(
             transcriptOrdinal: history.ordinal?.get(view.id),
             transcriptAudience: splitAudience ? "everyone here unless marked" : audience,
             ...stamp,
-            // A lone voice may have heard somebody else's line. Keep the witnessed
-            // transcript as reference instead of asking that voice to continue it.
-            ...(passage?.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),
+            ...(paired && { sharedExchange: exchange }),
           }),
         },
       };

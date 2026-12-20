@@ -208,6 +208,8 @@ export function sharedSceneExchange(
   view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
   audience: readonly string[],
   scopes: Map<string, string>,
+  playerLabel: string,
+  performerLabel: (id: string) => string | undefined,
   currentRoomNames?: ReadonlyMap<string, string>,
 ) {
   // A later arrival cannot erase public words. A missing projection alone is never proof of arrival:
@@ -237,7 +239,7 @@ export function sharedSceneExchange(
     };
   }
   let splitAudience = false;
-  const inputs = new Map<string, string>();
+  const inputs = new Map<string, { words: string; speech: string }>();
   const provenance: Record<string, string[]> = {};
   const add = (key: string, unit: string) => {
     (provenance[key] ??= []).push(unit);
@@ -271,7 +273,9 @@ export function sharedSceneExchange(
     )
       continue;
     if (words.prefix) splitAudience = true;
-    inputs.set(row.id, (words.prefix ? words.prefix + "Player: " : "") + JSON.stringify(row.text));
+    // Keep the search cue independent of the captions and the witness list.
+    const quoted = JSON.stringify(row.text);
+    inputs.set(row.id, { words: quoted, speech: words.prefix + playerLabel + ": " + quoted });
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
@@ -345,6 +349,26 @@ export function sharedSceneExchange(
       add(continuityHolderKey(holder), episodeUnit(episode, line.id));
     }
     if (visible && "text" in row) {
+      // Only a jointly witnessed action can identify a performer. A portrait,
+      // a paragraph heading and the original Do attempt cannot supply one.
+      const actor = line.performedBy;
+      const performer =
+        channel === "sight" &&
+        actor &&
+        audience.includes(actor) &&
+        row.text === line.content &&
+        episode.actors.some((a) => a.id === actor && a.incarnation === continuityActor(state, actor)?.incarnation) &&
+        audience.every((id) =>
+          episode.grounding.some(
+            (source) =>
+              source.unitId === line.id &&
+              source.kind === "observation" &&
+              source.actorId === actor &&
+              source.perceptions.some((p) => p.actorId === id && p.channel === "sight" && p.text === line.content),
+          ),
+        )
+          ? performerLabel(actor)
+          : undefined;
       const contribution =
         line.contributorId &&
         row.text === line.content &&
@@ -358,8 +382,10 @@ export function sharedSceneExchange(
       if (words?.prefix) splitAudience = true;
       if (channel === "words") heardSpeech.add(reply.length);
       reply.push(
-        (words?.prefix ?? "") +
-          ((channel === "words" || contribution) && line.name ? line.name + ": " + content : content),
+        performer
+          ? "Action by " + performer + ": " + content
+          : (words?.prefix ?? "") +
+              ((channel === "words" || contribution) && line.name ? line.name + ": " + content : content),
       );
     } else if (heard) {
       heardSound = true;
@@ -371,7 +397,8 @@ export function sharedSceneExchange(
   return {
     splitAudience,
     exchange: {
-      player: [...inputs.values()].join("\n"),
+      player: [...inputs.values()].map((input) => input.words).join("\n"),
+      speech: [...inputs.values()].map((input) => input.speech).join("\n"),
       reply: reply.join("\n\n"),
     },
     provenance,
