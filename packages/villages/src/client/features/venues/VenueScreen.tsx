@@ -1,5 +1,4 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { VillageIcon } from "../../shared/VillageIcon.js";
 import {
   ArrangementSummary,
   arrangementBack,
@@ -29,48 +28,8 @@ import { VenueLayoutEditor } from "./VenueLayoutEditor.js";
 import { VenueZoneRow } from "../../shared/VenueNavigation.js";
 import { VenueProfile } from "../../shared/VenueProfile.js";
 
-function VenueName({ place, controller }: { place: VillageVenue; controller: VenueScreenController }) {
-  const id = useId();
-  const { venueEditDraft, setVenueEditDraft, venueEditBusy, venueEditError, saveVenueName } = controller;
-  const name = venueEditDraft?.id === place.id ? venueEditDraft.name : place.name;
-  return (
-    <form
-      autoComplete="off"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!venueEditBusy && name.trim() && name.trim() !== place.name) void saveVenueName(place, name);
-      }}
-    >
-      <label htmlFor={id}>Venue name</label>
-      <div className={`${ELEMENT_TAG}-venue-name-field`}>
-        <input
-          id={id}
-          autoComplete="off"
-          aria-describedby={venueEditError ? `${id}-error` : undefined}
-          value={name}
-          maxLength={controller.snapshot.settings.maxVenueNameLength}
-          onChange={(event) => {
-            if (venueEditError) controller.setVenueEditError("");
-            setVenueEditDraft((current) => ({
-              ...(current?.id === place.id ? current : place),
-              name: event.target.value,
-            }));
-          }}
-        />
-        <button
-          type="submit"
-          aria-label="Save name"
-          disabled={venueEditBusy || !name.trim() || name.trim() === place.name}
-        >
-          <span aria-hidden="true">✓</span>
-        </button>
-      </div>
-      {venueEditError ? <ErrorNotice id={`${id}-error`} action="venue" message={venueEditError} /> : null}
-    </form>
-  );
-}
-
-function ZoneName({
+function NameEditor({
+  headingRef,
   place,
   zone,
   controller,
@@ -78,16 +37,34 @@ function ZoneName({
   saveRef,
 }: {
   place: VillageVenue;
-  zone: VenueDisplayZone;
+  zone?: VenueDisplayZone;
+  headingRef?: Ref<HTMLHeadingElement>;
   controller: VenueScreenController;
   onDirtyChange(dirty: boolean): void;
   saveRef: Ref<{ save(): Promise<boolean> }>;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState<string | null>(null);
-  const name = draft ?? zone.name;
+  const [zoneDraft, setZoneDraft] = useState<string | null>(null);
+  const venueDraft = controller.venueEditDraft;
+  const draft = zone ? zoneDraft : venueDraft?.id === place.id ? venueDraft.name : null;
+  const savedName = zone?.name ?? place.name;
+  const name = draft ?? savedName;
+  const kind = zone ? "Zone" : "Venue";
+  const editVersion = useRef(0);
+  const setDraft = (value: string | null) => {
+    editVersion.current++;
+    if (zone) {
+      setZoneDraft(value);
+      onDirtyChange(value !== null && value !== savedName);
+    } else {
+      controller.setVenueEditError("");
+      controller.setVenueEditDraft(value === null ? null : { ...place, name: value });
+    }
+    setError("");
+  };
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [validationError, setError] = useState("");
+  const error = validationError || (!zone && controller.venueEditError);
   const pending = useRef<Promise<boolean> | null>(null);
   useLayoutEffect(() => {
     pending.current = null;
@@ -95,14 +72,24 @@ function ZoneName({
   const lifetime = useVillageMutationLifetime(controller.snapshot.isFounded, setBusy);
   const save = (): Promise<boolean> => {
     if (pending.current) return pending.current;
-    if (name.trim() === zone.name) {
+    if (name.trim() === savedName) {
       setDraft(null);
-      onDirtyChange(false);
       return Promise.resolve(true);
     }
     if (!name.trim()) {
-      setError("Give the Zone a name.");
+      setError("Give the " + kind + " a name.");
       return Promise.resolve(false);
+    }
+    if (!zone) {
+      const version = editVersion.current;
+      const operation = controller
+        .saveVenueName(place, name)
+        .then((saved) => saved && version === editVersion.current)
+        .finally(() => {
+          if (pending.current === operation) pending.current = null;
+        });
+      pending.current = operation;
+      return operation;
     }
     const claim = lifetime.begin();
     if (!claim) return Promise.resolve(false);
@@ -117,7 +104,6 @@ function ZoneName({
         if (!lifetime.owns(claim)) return false;
         if (saved) {
           setDraft(null);
-          onDirtyChange(false);
         } else setError("The Zone name could not be saved.");
         return saved;
       } catch {
@@ -145,31 +131,40 @@ function ZoneName({
         if (draft !== null && !event.currentTarget.contains(event.relatedTarget)) void save();
       }}
     >
-      <h1 className={`${ELEMENT_TAG}-storybook-heading`} aria-label={name}>
+      <h1
+        className={`${ELEMENT_TAG}-storybook-heading`}
+        aria-label={name}
+        ref={headingRef}
+        tabIndex={headingRef ? -1 : undefined}
+      >
+        <span aria-hidden="true">{name}</span>
         <input
-          aria-label="Zone name"
+          aria-label={kind + " name"}
           autoComplete="off"
           aria-describedby={error ? `${id}-error` : undefined}
           maxLength={controller.snapshot.settings.maxVenueNameLength}
           value={name}
           disabled={busy}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            onDirtyChange(event.target.value.trim() !== zone.name);
-            setError("");
-          }}
+          onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || draft === null) return;
             event.preventDefault();
             setDraft(null);
-            setError("");
-            onDirtyChange(false);
           }}
         />
       </h1>
       {error ? <ErrorNotice action="venue" message={error} id={`${id}-error`} /> : null}
     </form>
   );
+}
+
+function artworkStatus(zone: VenueDisplayZone) {
+  if (zone.pictureUpdating) return "Updating artwork…";
+  if (zone.pictureRetryAvailable) return "The artwork update failed.";
+  if (zone.pictureProblem) return zone.pictureProblem;
+  if (zone.pictureOutdated) return "Artwork is out of date.";
+  if (zone.nightPending && zone.image && zone.daylightReady) return "Only the Day image is available.";
+  return "";
 }
 
 function ZoneArtwork({
@@ -185,7 +180,10 @@ function ZoneArtwork({
   zone: VenueDisplayZone;
   controller: VenueScreenController;
 }) {
-  const { busy, placeBusyId, drawPlaceImage, keepPlaceImage, dropPlaceImage } = controller;
+  const { busy, placeBusyId, placeProblem, drawPlaceImage, keepPlaceImage, dropPlaceImage } = controller;
+  const [generating, setGenerating] = useState(false);
+  const requestProblem = placeProblem?.id === place.id && placeProblem.zoneId === zone.id ? placeProblem.text : "";
+  const status = generating ? "Generating image…" : requestProblem || artworkStatus(zone);
   const disabled = busy || !!placeBusyId;
   return (
     <ZoneImageControls
@@ -194,7 +192,14 @@ function ZoneArtwork({
       disabled={disabled}
       editable={editable}
       canGenerate={zone.pictureGenerateAvailable !== false}
-      onGenerate={() => void drawPlaceImage(place.id, zone.id)}
+      onGenerate={async () => {
+        setGenerating(true);
+        try {
+          await drawPlaceImage(place.id, zone.id);
+        } finally {
+          setGenerating(false);
+        }
+      }}
       onUpload={(file) => void keepPlaceImage(place.id, zone.id, file)}
       onRemove={() => void dropPlaceImage(place.id, zone.id)}
     >
@@ -211,11 +216,7 @@ function ZoneArtwork({
             />
             Automatic artwork updates
           </label>
-          {(zone.pictureProblem || zone.pictureUpdating || zone.nightPending || zone.pictureOutdated) && (
-            <p role="status">
-              {zone.pictureProblem || (zone.pictureOutdated ? "Artwork is out of date." : "Artwork pending")}
-            </p>
-          )}
+          {status && <p role="status">{status}</p>}
         </div>
       )}
     </ZoneImageControls>
@@ -237,11 +238,10 @@ export function VenueScreen({
   const [arrangementPage, setArrangementPage] = useState<ArrangementPage | null>(null);
   const [arrangementBusy, setArrangementBusy] = useState(false);
   const [editingConnections, setEditingConnections] = useState(false);
-  const [editingAbout, setEditingAbout] = useState(false);
   const [zoneDetails, setZoneDetails] = useState<"open" | "closed" | null>(null);
   const zoneDetailsOpen = zoneDetails === "open";
   const [zoneNameDirty, setZoneNameDirty] = useState(false);
-  const zoneNameEditor = useRef<{ save(): Promise<boolean> }>(null);
+  const nameEditor = useRef<{ save(): Promise<boolean> }>(null);
   const profile = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const connectionsButton = useRef<HTMLButtonElement>(null);
@@ -312,24 +312,18 @@ export function VenueScreen({
   const navigationBusy = controller.venueEditBusy || arrangementBusy;
   const canLeave = async (keepLayout = false) => {
     if (arrangementBusy) return false;
-    if (navigationBusy) return false;
     const draft = controller.venueEditDraft;
     const venueNameDirty = !!draft && draft.id === place?.id && draft.name !== place.name;
+    if (controller.venueEditBusy && !venueNameDirty) return false;
     const layout = !keepLayout && place ? controller.venueLayouts[place.id] : undefined;
     if (!venueNameDirty && !zoneNameDirty && !layout) return true;
     const claim = navigation.begin();
     if (!claim) return false;
-    if (zoneNameDirty && !(await zoneNameEditor.current?.save())) {
+    if ((zoneNameDirty || venueNameDirty) && !(await nameEditor.current?.save())) {
       navigation.finish(claim);
       return false;
     }
     if (!navigation.owns(claim)) return false;
-    const accepted = !venueNameDirty || (await confirmVillages("Discard unsaved changes?"));
-    if (!navigation.owns(claim)) return false;
-    if (!accepted) {
-      navigation.finish(claim);
-      return false;
-    }
     if (layout && place) {
       const invalid = connectionProblem(layout.change.connections);
       if (invalid) {
@@ -351,7 +345,6 @@ export function VenueScreen({
       if (!navigation.owns(claim)) return false;
     }
     navigation.finish(claim);
-    if (venueNameDirty) controller.setVenueEditDraft(null);
     return true;
   };
   const activeScene = !!room && room.status !== "closed";
@@ -413,7 +406,6 @@ export function VenueScreen({
       mobile && !fromMap ? row.closest<HTMLElement>(`.${ELEMENT_TAG}-desk-stage`) : profile.current?.parentElement;
     zoneReturn.current = { row, scrollArea: scrollArea ?? null, scrollTop: scrollArea?.scrollTop ?? 0 };
     setVenueZoneKey(id);
-    setEditingAbout(false);
     setZoneDetails("open");
   };
   const closeZoneDetails = async () => {
@@ -441,14 +433,15 @@ export function VenueScreen({
               : place.name
         }
         heading={
-          !arrangementPage && zoneDetailsOpen && venue ? (
-            <ZoneName
-              key={place.id + selected.id}
+          !arrangementPage && venue && (zoneDetailsOpen || about) ? (
+            <NameEditor
+              key={zoneDetailsOpen ? "zone:" + selected.id : "venue:" + place.id}
+              headingRef={fromMap && about ? heading : undefined}
               place={place}
-              zone={selected}
+              zone={zoneDetailsOpen ? selected : undefined}
               controller={controller}
               onDirtyChange={setZoneNameDirty}
-              saveRef={zoneNameEditor}
+              saveRef={nameEditor}
             />
           ) : undefined
         }
@@ -485,7 +478,7 @@ export function VenueScreen({
                   : "Back to map"
                 : undefined
             }
-            disabled={navigationBusy}
+            disabled={arrangementBusy}
             onClick={
               arrangementPage
                 ? () => {
@@ -514,7 +507,7 @@ export function VenueScreen({
           section: venueSection,
           zone: zoneDetailsOpen,
           manage: !!venue,
-          disabled: navigationBusy,
+          disabled: arrangementBusy,
           onSelect: async (section) => {
             if (section === venueSection) {
               if (zoneDetailsOpen) await closeZoneDetails();
@@ -523,7 +516,6 @@ export function VenueScreen({
             }
             if (!(await canLeave())) return;
             setEditingConnections(false);
-            setEditingAbout(false);
             setZoneDetails(null);
             zoneReturn.current = null;
             setZoneNameDirty(false);
@@ -531,7 +523,11 @@ export function VenueScreen({
           },
         }}
       >
-        {navigationBusy ? <p role="status">Saving…</p> : null}
+        {navigationBusy ? (
+          <p className={controller.venueEditBusy ? ELEMENT_TAG + "-sr-only" : undefined} role="status">
+            Saving…
+          </p>
+        ) : null}
         {about && !arrangementPage ? (
           <section
             className={`${ELEMENT_TAG}-workspace-about`}
@@ -545,33 +541,15 @@ export function VenueScreen({
                     type="button"
                     className={`${ELEMENT_TAG}-venue-primary`}
                     aria-label={roomBusy ? undefined : venue ? "Visit venue" : "Visit location"}
-                    disabled={roomBusy || agendaWaiting || activeScene}
-                    onClick={() => void openRoom(place, exterior?.id)}
+                    disabled={arrangementBusy || roomBusy || agendaWaiting || activeScene}
+                    onClick={async () => {
+                      if (await canLeave()) void openRoom(place, exterior?.id);
+                    }}
                   >
                     {roomBusy ? "Opening Scene…" : "Visit"}
                   </button>
                 ) : null}
-
-                {venue && (
-                  <button
-                    type="button"
-                    disabled={navigationBusy}
-                    onClick={async () => {
-                      if (await canLeave(true)) setEditingAbout(!editingAbout);
-                    }}
-                  >
-                    {!editingAbout && <VillageIcon name="pencil" />}
-                    {editingAbout ? "Done" : "Edit"}
-                  </button>
-                )}
               </div>
-              {venue && editingAbout && (
-                <section className="villages-manage">
-                  <div className="villages-manage-form">
-                    <VenueName place={place} controller={controller} />
-                  </div>
-                </section>
-              )}
               {!venue && detail?.visited && detail.prepared ? (
                 <button
                   type="button"

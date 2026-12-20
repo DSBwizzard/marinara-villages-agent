@@ -504,7 +504,7 @@ await withBrowser(browser, async () => {
       await expect(venue.getByRole("textbox", { name: "Zone name" })).toHaveValue("Room 1");
       await expect(editor.getByText("Zone name", { exact: true })).toHaveCount(0);
       await expect(editor.getByRole("heading", { name: "Room 1", exact: true })).toHaveCount(0);
-      await expect(editor.getByRole("status").filter({ hasText: "Artwork pending" })).toBeVisible();
+      await expect(editor.getByRole("status").filter({ hasText: "Updating artwork…" })).toBeVisible();
       await editor.getByRole("switch", { name: "Automatic artwork updates" }).scrollIntoViewIfNeeded();
       await expect(editor.getByRole("switch", { name: "Automatic artwork updates" })).toBeInViewport({ ratio: 1 });
       assert(

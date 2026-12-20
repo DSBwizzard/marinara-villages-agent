@@ -2,6 +2,7 @@ import { ELEMENT_TAG as P } from "./constants.js";
 
 // Live Venue and Location pages share a profile with the separate Founding editor.
 const profile = `.${P}-workspace-content .${P}-venue-profile[data-venue-details]`;
+const insetProfile = `.${P}-desk-workspace[data-venue="true"] ${profile}`;
 export const VENUE_DETAIL_STYLES = `
 ${profile}{
  --venue-ink:#f0dfbc;--venue-muted:#e0d2bb;--venue-accent:#b5bc98;--venue-line:#edd7ac50;--venue-tint:#dfcca215;
@@ -18,7 +19,7 @@ ${profile} :is(.${P}-workspace-venue-header,.${P}-venue-sections,.${P}-venue-pro
 ${profile} .${P}-venue-navigation{margin-bottom:20px}
 ${profile} .${P}-venue-back{font-size:17px;color:inherit}
 ${profile} .${P}-workspace-venue-header{padding-bottom:10px}
-${profile} .${P}-storybook-heading{font-size:clamp(35px,3.6cqw,44px);line-height:1.2;padding:0;border:0;color:inherit}
+${profile} .${P}-storybook-heading{position:relative;min-height:44px;font-size:clamp(35px,3.6cqw,44px);line-height:1.2;padding:0;border:0;color:inherit}
 ${profile} .${P}-venue-sections{gap:clamp(14px,2.4cqw,30px);border-color:var(--venue-line)}
 ${profile} .${P}-venue-sections button{position:relative;min-height:52px;border:0;padding:0;color:inherit;font-size:19px}
 ${profile} .${P}-venue-sections button[aria-pressed=true]{font-weight:700;color:inherit}
@@ -26,12 +27,11 @@ ${profile} .${P}-venue-sections button[aria-pressed=true]::after{content:"";posi
 ${profile} .${P}-venue-profile-body{padding:0}
 ${profile} .${P}-venue-summary{font:400 20px/1.6 var(--menu-font)}
 ${profile} .${P}-venue-summary p{margin:24px 0 0;white-space:pre-line}
-${profile} .villages-venue-actions{display:flex;gap:22px;align-items:center;margin-top:26px}
+${profile} .villages-venue-actions{display:flex;align-items:center;margin-top:26px}
 ${profile} .villages-venue-actions button,${profile} .${P}-venue-zone-list .villages-people-actions button{
  display:inline-flex;gap:8px;align-items:center;justify-content:center;padding:0;min-height:44px;border:0;background:none;color:inherit;cursor:pointer;font:400 18px/1.3 var(--menu-font)
 }
 ${profile} .villages-venue-actions .${P}-venue-primary{margin:0;min-width:166px;min-height:50px;padding:8px 16px;border-radius:9px;background:var(--venue-accent);color:var(--venue-action-ink);font-weight:700}
-${profile} .villages-venue-actions svg{width:21px;height:21px}
 ${profile} :is(.${P}-venue-zone-details,.${P}-venue-connections,.${P}-venue-profile-body>.villages-manage){margin-block-start:16px}
 ${profile} .${P}-venue-zone-list .villages-people-actions{justify-content:start;margin:14px 0 0;padding:0}
 ${profile} .${P}-venue-zone-picker{grid-template-columns:minmax(0,1fr);gap:0;max-width:none;margin:0}
@@ -78,18 +78,39 @@ ${profile} button:focus-visible{outline:2px solid var(--venue-accent);outline-of
  ${profile} :is(.${P}-venue-sections,.villages-venue-actions,.villages-people-actions) button:enabled:hover{text-decoration:underline;text-underline-offset:4px}
  ${profile} :is(.${P}-venue-zone-picker,.villages-venue-roster) button:enabled:hover{background-color:var(--venue-tint)}
 }
+/* Feather only the inset artwork and its tint. Keep text and controls sharp. */
+${insetProfile}{
+ background:transparent;
+ --feather:clamp(20px,5cqw,72px);
+ --edge-mask:linear-gradient(to right,transparent,black var(--feather),black calc(100% - var(--feather)),transparent),
+  linear-gradient(to bottom,transparent,black var(--feather),black calc(100% - var(--feather)),transparent);
+}
+${insetProfile}::before,:where(.${P}-desk-workspace[data-venue="true"]) ${profile} .${P}-venue-photo{
+ mask-image:var(--edge-mask);mask-composite:intersect;
+}
 @container (max-width:700px){
  ${profile}{
   --venue-reading-width:100%;--venue-art-height:min(62cqh,calc(100cqh - 264px));
   padding:10px 16px max(18px,calc(var(--venue-art-height) * .63));font-size:16px;
  }
  ${profile}::before{content:none}
+ .${P}-desk-workspace[data-venue="true"] :is(.${P}-workspace-body,.${P}-workspace-content){height:100%}
+ ${insetProfile}{
+  --venue-art-height:clamp(120px,calc(100cqh - 440px),51cqh);
+  padding-bottom:calc(var(--venue-art-height) * .52)
+ }
+ ${insetProfile}::before{content:"";z-index:-3;background:#302d47}
+ ${insetProfile}[data-storybook-daylight]::before{background:#b7d5e2}
+ ${insetProfile} .${P}-venue-photo img{mask-image:var(--edge-mask);mask-composite:intersect}
  ${profile} .${P}-venue-photo{
   inset:auto 0 0;height:var(--venue-art-height);
   mask-image:linear-gradient(180deg,transparent,#0001 12%,#0003 26%,#0009 42%,#000e 59%,black 78%)
  }
  ${profile}:has(.${P}-venue-zone-list:not([inert])) .${P}-venue-photo{
   mask-image:linear-gradient(180deg,transparent,#0001 20%,#0003 31%,#0009 43%,black 68%)
+ }
+ ${insetProfile}[data-zone-profile] .${P}-venue-photo{
+  mask-image:linear-gradient(180deg,transparent 8%,#0002 36%,#0005 49%,#000d 70%,black 84%)
  }
  ${profile} .${P}-venue-photo img{object-position:left bottom}
  ${profile} .${P}-venue-navigation{margin-bottom:14px}
@@ -102,7 +123,7 @@ ${profile} button:focus-visible{outline:2px solid var(--venue-accent);outline-of
  ${profile} .${P}-venue-sections button[aria-pressed=true]::after{inset-inline:10%}
  ${profile} .${P}-venue-summary{font-size:17px}
  ${profile} .${P}-venue-summary p{margin-top:21px}
- ${profile} .villages-venue-actions{gap:13px;margin-top:23px}
+ ${profile} .villages-venue-actions{margin-top:23px}
  ${profile} .villages-venue-actions button,${profile} .${P}-venue-zone-list .villages-people-actions button{font-size:16px}
  ${profile} .villages-venue-actions .${P}-venue-primary{flex:1;min-width:0}
  ${profile} .${P}-venue-zone-picker button{gap:12px;padding-right:22px;min-height:0}
