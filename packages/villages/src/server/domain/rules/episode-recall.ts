@@ -280,7 +280,6 @@ export function sharedSceneExchange(
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
   const reply: string[] = [];
-  let leadingActions = 0;
   const heardSpeech = new Set<number>();
   let heardSound = false;
   for (const row of view.segments) {
@@ -370,7 +369,6 @@ export function sharedSceneExchange(
         )
           ? performerLabel(actor)
           : undefined;
-      if (performer && leadingActions === reply.length) leadingActions++;
       const contribution =
         line.contributorId &&
         row.text === line.content &&
@@ -396,16 +394,11 @@ export function sharedSceneExchange(
   }
   // Distinguish a spoken cue from a sound actually heard, using only the shared projection.
   if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
-  // Keep witnessed events that prompted a response with the situation, before
-  // the speakers who react to them. Never reorder a later action or empty the reply.
-  const witnessedActions =
-    leadingActions && leadingActions < reply.length ? reply.splice(0, leadingActions).join("\n\n") : "";
   return {
     splitAudience,
     exchange: {
       player: [...inputs.values()].map((input) => input.words).join("\n"),
       speech: [...inputs.values()].map((input) => input.speech).join("\n"),
-      ...(witnessedActions && { witnessedActions }),
       reply: reply.join("\n\n"),
     },
     provenance,

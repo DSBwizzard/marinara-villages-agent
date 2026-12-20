@@ -49,7 +49,7 @@ export type VenueWritingBlock = {
   sharedElapsed?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[] | "everyone here unless marked";
-  sharedExchange?: { player: string; speech?: string; witnessedActions?: string; reply: string };
+  sharedExchange?: { player: string; speech?: string; reply: string };
   evidenceId?: string;
   /** Each group needs at least one retained source. */
   requiresEvidence?: string[][];
@@ -151,12 +151,10 @@ export function assembleVenueWritingMessages(
       if (audience !== undefined) transcriptAudience = audience;
     }
     if (block.sharedExchange) {
-      const { player, speech, witnessedActions, reply } = block.sharedExchange;
+      const { player, speech, reply } = block.sharedExchange;
       // An empty input may be a concealed attempt. Keep the witnessed result
       // without describing a hidden action or attributing words to the player.
-      if (speech || player) text.push(speech || "Player said\n" + player);
-      else if (!witnessedActions) text.push("No shared player words. Witnessed events follow.");
-      if (witnessedActions) text.push(witnessedActions);
+      text.push(speech || (player ? "Player said\n" + player : "No shared player words. Witnessed events follow."));
       messages.push({ role: "user", content: text.join("\n\n") });
       messages.push({
         role: "assistant",

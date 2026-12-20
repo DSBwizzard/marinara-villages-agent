@@ -607,15 +607,8 @@ export function narrationContinuityContext(
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
   // Outside the live transcript both sides share one message. Keep the actual
   // player words separate from any guesses or questions in the response.
-  const earlierExchange = ({
-    player,
-    speech,
-    witnessedActions,
-    reply,
-  }: NonNullable<VenueWritingBlock["sharedExchange"]>) =>
-    [speech ?? (player && "Player said\n" + player), witnessedActions, reply && "Scene reply\n" + reply]
-      .filter(Boolean)
-      .join("\n\n");
+  const earlierExchange = ({ player, speech, reply }: NonNullable<VenueWritingBlock["sharedExchange"]>) =>
+    [speech ?? (player && "Player said\n" + player), reply && "Scene reply\n" + reply].filter(Boolean).join("\n\n");
   const historyPart = (
     view: (typeof history.episodes)[number],
     transcript: boolean,
@@ -664,9 +657,7 @@ export function narrationContinuityContext(
         uncitedTranscript: true,
         provenance,
         block: {
-          text: paired
-            ? [exchange.player, exchange.witnessedActions, exchange.reply].filter(Boolean).join("\n\n")
-            : earlierExchange(exchange),
+          text: paired ? [exchange.player, exchange.reply].filter(Boolean).join("\n\n") : earlierExchange(exchange),
           evidenceId: "episode-context:" + view.id,
           optional: "history",
           ...(transcript && {

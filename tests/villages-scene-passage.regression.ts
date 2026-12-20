@@ -102,24 +102,18 @@ await runCase("scene-passage/reaction", async () => {
         undefined,
         "mara",
       );
-      assert(
-        captured.parts.some(({ block }) =>
-          block.sharedExchange?.witnessedActions?.startsWith("Action by Rin (player): "),
-        ),
-      );
+      assert(captured.parts.some(({ block }) => block.sharedExchange?.reply.startsWith("Action by Rin (player): ")));
       const coat = episode(demo, "dry-coat");
       assert.equal(coat.e.segments[0].performedBy, "player");
       assert.equal(coat.view("mara")[0].text, "You give Mara your last dry coat.");
       demo.model.chatComplete = async (messages) => {
-        const reply = messages.findLastIndex((m) => m.role === "assistant");
-        const result = messages[reply - 1];
-        assert.equal(result.role, "user");
-        assert(result.content.endsWith("Action by Rin (player): You give Mara your last dry coat."));
-        assert(!messages[reply].content.includes("Action by"));
-        assert(messages[reply].content.includes("I won’t forget this."));
+        const result = messages.findLast((m) => m.role === "assistant")!;
+        assert(result.content.startsWith("Action by Rin (player): You give Mara your last dry coat."));
+        assert(result.content.includes("I won’t forget this."));
         assert(!messages.some((m) => m.content.includes("I give her my coat.")));
         return {
-          content: 'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
+          content:
+            'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
           finishReason: "stop",
         };
       };
@@ -560,11 +554,17 @@ async function checkGroupRecall() {
         const situation = messages[cut - 1];
         const reply = messages[cut];
         assert.equal(situation.role, "user");
-        assert(situation.content.endsWith('Player: "' + prompt + '"\n\nAction by Kit: ' + gesture));
+        assert(situation.content.endsWith('Player: "' + prompt + '"'));
         assert.equal(reply.role, "assistant");
         assert.equal(
           reply.content,
-          ["A pin lies nearby.", question, "Action by Mara: Mara points at the pin.", response].join("\n\n"),
+          [
+            "Action by Kit: " + gesture,
+            "A pin lies nearby.",
+            question,
+            "Action by Mara: Mara points at the pin.",
+            response,
+          ].join("\n\n"),
         );
         const fitted = messages.map((m) => m.content).join("\n");
         for (const fact of [prompt, gesture, question, response]) assert.equal(fitted.split(fact).length, 2);
