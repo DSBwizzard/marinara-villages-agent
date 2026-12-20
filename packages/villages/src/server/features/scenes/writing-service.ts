@@ -461,7 +461,7 @@ export function createSceneWriting({
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const residentDirection =
       "Let the person addressed respond in their own voice. Let their concerns and relationships shape what they notice, say and leave unsaid. Give a moment room to unfold beyond the first reaction when it matters. A quiet gesture can be enough. " +
-      "Keep each person's words their own. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. The game handles access and bookings.";
+      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const settingProfile = JSON.stringify({
       player: player.name,
       world: village.worldName,
@@ -656,7 +656,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise the present. Follow the last exchange. Recall who said, asked or offered what from the original words. A question leaves its premise open. Keep roles and terms exact. Use the latest witnessed change or correction. Leave gaps uncertain. Only a completed handoff transfers possession.",
+              text: "Stay here through the last line. Improvise the present. Follow the last exchange. Recall who said, asked or offered what from the original words. Distinguish an idea from someone repeating it. Keep roles and terms exact. A question leaves its premise open. Keep offers, acceptance and follow-through separate. Use the latest witnessed change or correction. Only a completed handoff transfers possession. Leave gaps uncertain.",
             },
             ...(!remote && !solo
               ? [
@@ -665,7 +665,7 @@ export function createSceneWriting({
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
                         ? people.length > 1
-                          ? "Let a personal answer land without a round of comments. Others can listen, carry on with each other or cut in for reasons of their own. Leave room for the player to reply.\n" +
+                          ? "Stay with a personal exchange long enough for the answer to unfold. Leave room for the player to respond. Others can be absorbed in their own conversation or cut in when it matters to them.\n" +
                             "Start each spoken line with the speaker’s name, a colon and their words in quotation marks. Put gestures and scenery on separate lines.\nAvailable names: " +
                             JSON.stringify(labels)
                           : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n" +

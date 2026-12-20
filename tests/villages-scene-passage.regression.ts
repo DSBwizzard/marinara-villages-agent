@@ -540,8 +540,8 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       const format = messages[1].content;
-      assert(format.includes("Let a personal answer land without a round of comments"));
-      assert(format.includes("carry on with each other or cut in for reasons of their own"));
+      assert(format.includes("Stay with a personal exchange long enough for the answer to unfold"));
+      assert(format.includes("their own conversation or cut in when it matters to them"));
       assert(format.includes("the speaker’s name, a colon and their words in quotation marks."));
       assert(format.includes("Put gestures and scenery on separate lines.\nAvailable names: "));
       const names = JSON.parse(format.split("Available names: ")[1]);
@@ -551,14 +551,13 @@ await runCase("scene-passage/full-room", async () => {
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
       assert.equal(sharedHours.length, 1);
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
-      const changes = messages.find((m) => m.content.includes("[memories]: []"))!.content;
-      assert(
-        changes.includes(
-          'For the player’s words omit "about": [memories]: [{"owner":"listener ID","warmth":"warmer"}]',
-        ),
-      );
-      assert(changes.includes('Add "about":"speaker ID" for a resident’s own spoken line'));
+      const changes = messages.find((m) => m.content.includes("[memories]"))!.content;
+      assert(changes.includes("The owner is the resident whose feelings changed"));
+      assert(changes.includes("For the player’s words use only the listener and the change"));
+      assert(changes.includes('Optional private final line [memories]: [{"owner":"listener ID","warmth":"warmer"}]'));
+      assert(changes.includes('include "about" with that resident’s ID'));
       assert(!changes.includes('"about":"player"'));
+      assert(!changes.includes("[memories]: []"));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
@@ -1389,11 +1388,12 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[frame].content.includes('"zone":"Common"'));
         assert(!messages[frame].content.includes("workshop"));
         assert(messages[0].content.includes("Only the player's own words can commit them"));
-        assert(messages[0].content.includes("until the player accepts it"));
+        assert(messages[0].content.includes("The game handles access and bookings"));
         const reminder = messages.find((row) => row.cacheBreakpoint)!.content;
         assert(reminder.includes("Follow the last exchange"));
         assert(reminder.includes("who said, asked or offered what from the original words"));
         assert(reminder.includes("roles and terms"));
+        assert(reminder.includes("Keep offers, acceptance and follow-through separate"));
         assert(reminder.includes("completed handoff"));
         assert(!boundary.includes("lasting trust"));
         assert(!boundary.includes("wait for the player to act"));
@@ -1798,6 +1798,11 @@ await runCase("scene-passage/trailer", async () => {
     assert.equal(readScenePassage(invite + bad + deed, group, names, true).value, null);
   const neutral = readScenePassage(invite + "\n[memories]: []", group, names, true);
   assert(neutral.value && !neutral.value.keep && !neutral.issue);
+  assert.deepEqual(readScenePassage(invite, group, names, true), neutral);
+  const misdirected = deed.replace('"about":"mara"', '"about":"player"');
+  const unfounded = readScenePassage(invite + misdirected, group, names, true);
+  assert(unfounded.value && !unfounded.value.keep);
+  assert.deepEqual(unfounded.value.segments, neutral.value.segments);
   const wrongLabel = deed.replace("[memories]", "[assessment]");
   const isolated = readScenePassage(invite + wrongLabel, group, names, true);
   const emptyFooter = readScenePassage(invite + "\n\n[assessment]: []", group, names, true);
