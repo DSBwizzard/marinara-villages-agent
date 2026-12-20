@@ -102,13 +102,21 @@ await runCase("scene-passage/reaction", async () => {
         undefined,
         "mara",
       );
-      assert(captured.parts.some(({ block }) => block.sharedExchange?.reply.startsWith("Action by Rin (player): ")));
+      assert(
+        captured.parts.some(({ block }) =>
+          block.sharedExchange?.witnessedActions?.startsWith("Action by Rin (player): "),
+        ),
+      );
       const coat = episode(demo, "dry-coat");
       assert.equal(coat.e.segments[0].performedBy, "player");
       assert.equal(coat.view("mara")[0].text, "You give Mara your last dry coat.");
       demo.model.chatComplete = async (messages) => {
-        const result = messages.findLast((m) => m.role === "assistant")!;
-        assert(result.content.startsWith("Action by Rin (player): You give Mara your last dry coat."));
+        const reply = messages.findLastIndex((m) => m.role === "assistant");
+        const result = messages[reply - 1];
+        assert.equal(result.role, "user");
+        assert(result.content.endsWith("Action by Rin (player): You give Mara your last dry coat."));
+        assert(!messages[reply].content.includes("Action by"));
+        assert(messages[reply].content.includes("I won’t forget this."));
         assert(!messages.some((m) => m.content.includes("I give her my coat.")));
         return {
           content: 'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
@@ -531,60 +539,43 @@ async function checkGroupRecall() {
   });
   const prompt = "That ribbon was my idea.";
   const gesture = "Kit moves the button.";
-  const label = "Mentions in one exchange, in order: ";
+  const question = "Mara: “The ribbon, the pin or the button?”";
+  const response = "Kit: “The pin and the button.”";
   try {
     host.model.chatComplete = async () => ({
       content: [
         "[action kit]: " + gesture,
         "A pin lies nearby.",
-        "Mara: “The ribbon, the pin or the button?”",
-        "Kit: “The pin and the button.”",
+        question,
+        "[action mara]: Mara points at the pin.",
+        response,
       ].join("\n\n"),
       finishReason: "stop",
     });
     await send(host, "notions", prompt);
-    let history: unknown;
-    for (const [term, expected] of [
-      ["button", ["action by Kit", "Mara spoke", "Kit spoke"]],
-      ["pin", ["narration", "Mara spoke", "Kit spoke"]],
-      ["ribbon", ["Player spoke", "Mara spoke"]],
-      ["Mara", undefined],
-      ["trimmed", undefined],
-    ] as const) {
-      const h = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
-      try {
-        let sent: { role: string; content: string; cacheBreakpoint?: boolean }[] = [];
-        let dropped = false;
-        if (term === "trimmed") {
-          const fit = h.model.fitContext;
-          h.model.fitContext = (messages, options) => {
-            const result = fit(messages, options);
-            if (!messages.some((m) => m.content.includes(label))) return result;
-            dropped = true;
-            return { ...result, messages: [], trimmed: true };
-          };
-        }
-        h.model.chatComplete = async (messages) => {
-          sent = messages;
-          return { content: "Mara waits.", finishReason: "stop" };
-        };
-        await send(h, "ask", "What about the " + (term === "trimmed" ? "button" : term) + "?");
-        const cut = sent.findLastIndex((m) => m.cacheBreakpoint);
-        assert.equal(sent[cut].role, "assistant");
-        const prefix = sent.slice(0, cut + 1);
-        history ??= prefix;
-        assert.deepEqual(prefix, history);
-        const text = sent.map((m) => m.content).join("\n");
-        assert.equal(text.split(prompt).length, 2);
-        assert.equal(text.split(gesture).length, 2);
-        const order = text.split("\n").filter((line) => line.startsWith(label));
-        assert.deepEqual(order, expected ? [label + JSON.stringify({ [term]: expected })] : []);
-        assert.equal(dropped, term === "trimmed");
-      } finally {
-        await h.stop();
-      }
+    const h = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+    try {
+      h.model.chatComplete = async (messages) => {
+        const cut = messages.findLastIndex((m) => m.cacheBreakpoint);
+        const situation = messages[cut - 1];
+        const reply = messages[cut];
+        assert.equal(situation.role, "user");
+        assert(situation.content.endsWith('Player: "' + prompt + '"\n\nAction by Kit: ' + gesture));
+        assert.equal(reply.role, "assistant");
+        assert.equal(
+          reply.content,
+          ["A pin lies nearby.", question, "Action by Mara: Mara points at the pin.", response].join("\n\n"),
+        );
+        const fitted = messages.map((m) => m.content).join("\n");
+        for (const fact of [prompt, gesture, question, response]) assert.equal(fitted.split(fact).length, 2);
+        assert(!fitted.includes("Mentions in one exchange"));
+        return { content: "Mara waits.", finishReason: "stop" };
+      };
+      await send(h, "ask", "Whose idea was the ribbon? Who moved the button?");
+    } finally {
+      await h.stop();
     }
-    // An echo cannot become unique because the original exchange no longer fits.
+    // Dropping the exchange also drops its attribution, even if a later speaker echoes the same word.
     host.model.chatComplete = async () => ({ content: "Kit: “Which button?”", finishReason: "stop" });
     await send(host, "echo", "I saw a button.");
     const fit = host.model.fitContext;
@@ -600,7 +591,9 @@ async function checkGroupRecall() {
     await send(host, "source", "Who mentioned the button?");
     assert(fitted.includes("Which button?"));
     assert(!fitted.includes(gesture));
-    assert(!fitted.includes(label));
+    assert(!fitted.includes(prompt));
+    assert(!fitted.includes("Action by Kit"));
+    assert(!fitted.includes(question));
   } finally {
     await host.stop();
   }

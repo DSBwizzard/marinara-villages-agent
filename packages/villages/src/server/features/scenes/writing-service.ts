@@ -779,9 +779,6 @@ export function createSceneWriting({
                 ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
               }),
             },
-            ...(singleSpeech && !attempt && !unaware.size && selectedContext.mentionOrder
-              ? [selectedContext.mentionOrder]
-              : []),
           ],
           metadata: [
             {

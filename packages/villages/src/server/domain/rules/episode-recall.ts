@@ -4,7 +4,6 @@ import type { VillageState } from "../models/world.js";
 import { actorContinuityEvidence, continuityHolderKey, continuitySourceUnit } from "./continuity.js";
 import { continuityActor } from "./continuity-actors.js";
 import { episodeUnit } from "../decoding/episode-codec.js";
-import { recallTerms } from "./text-recall.js";
 import { episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import {
   actorEpisodeView,
@@ -212,7 +211,6 @@ export function sharedSceneExchange(
   playerLabel: string,
   performerLabel: (id: string) => string | undefined,
   currentRoomNames?: ReadonlyMap<string, string>,
-  topics?: ReadonlySet<string>,
 ) {
   // A later arrival cannot erase public words. A missing projection alone is never proof of arrival:
   // someone already present may have missed a line or had it corrected in Repair.
@@ -240,19 +238,6 @@ export function sharedSceneExchange(
       prefix: "[Heard by player and " + names(present) + " before " + names(later) + " joined] ",
     };
   }
-  // Index only the same projections as the transcript. An appearance in a
-  // passage establishes neither who originated an idea nor who owns an object.
-  const mentions = new Map<string, string[]>();
-  const note = (text: string, source: string) => {
-    if (!topics?.size) return;
-    for (const term of new Set(recallTerms(text))) {
-      if (!topics.has(term)) continue;
-      const order = mentions.get(term) ?? [];
-      if (order.at(-1) !== source) order.push(source);
-      mentions.set(term, order);
-    }
-  };
-  let ordered = true;
   let splitAudience = false;
   const inputs = new Map<string, { words: string; speech: string }>();
   const provenance: Record<string, string[]> = {};
@@ -291,12 +276,11 @@ export function sharedSceneExchange(
     // Keep the search cue independent of the captions and the witness list.
     const quoted = JSON.stringify(row.text);
     inputs.set(row.id, { words: quoted, speech: words.prefix + playerLabel + ": " + quoted });
-    if (proof.moment?.index !== 0 || proof.moment.side !== "before") ordered = false;
-    note(row.text, playerLabel + " spoke");
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
   const reply: string[] = [];
+  let leadingActions = 0;
   const heardSpeech = new Set<number>();
   let heardSound = false;
   for (const row of view.segments) {
@@ -386,11 +370,7 @@ export function sharedSceneExchange(
         )
           ? performerLabel(actor)
           : undefined;
-      if (performer) note(row.text, "action by " + performer);
-      else if (channel === "words" && line.name && line.name === performerLabel(line.speakerId))
-        note(row.text, line.name + " spoke");
-      else if (channel === "words" || actor) ordered = false;
-      else note(row.text, "narration");
+      if (performer && leadingActions === reply.length) leadingActions++;
       const contribution =
         line.contributorId &&
         row.text === line.content &&
@@ -416,12 +396,16 @@ export function sharedSceneExchange(
   }
   // Distinguish a spoken cue from a sound actually heard, using only the shared projection.
   if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
+  // Keep witnessed events that prompted a response with the situation, before
+  // the speakers who react to them. Never reorder a later action or empty the reply.
+  const witnessedActions =
+    leadingActions && leadingActions < reply.length ? reply.splice(0, leadingActions).join("\n\n") : "";
   return {
     splitAudience,
-    mentions: ordered && !splitAudience && !heardSound ? mentions : undefined,
     exchange: {
       player: [...inputs.values()].map((input) => input.words).join("\n"),
       speech: [...inputs.values()].map((input) => input.speech).join("\n"),
+      ...(witnessedActions && { witnessedActions }),
       reply: reply.join("\n\n"),
     },
     provenance,

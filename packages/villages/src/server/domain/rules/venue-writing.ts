@@ -49,12 +49,12 @@ export type VenueWritingBlock = {
   sharedElapsed?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[] | "everyone here unless marked";
-  sharedExchange?: { player: string; speech?: string; reply: string };
+  sharedExchange?: { player: string; speech?: string; witnessedActions?: string; reply: string };
   evidenceId?: string;
   /** Each group needs at least one retained source. */
   requiresEvidence?: string[][];
   pruningPriority?: number;
-  optional?: "hint" | "history" | "memory" | "lore";
+  optional?: "history" | "memory" | "lore";
   lore?: LoreUse;
 };
 
@@ -151,10 +151,12 @@ export function assembleVenueWritingMessages(
       if (audience !== undefined) transcriptAudience = audience;
     }
     if (block.sharedExchange) {
-      const { player, speech, reply } = block.sharedExchange;
+      const { player, speech, witnessedActions, reply } = block.sharedExchange;
       // An empty input may be a concealed attempt. Keep the witnessed result
       // without describing a hidden action or attributing words to the player.
-      text.push(speech || (player ? "Player said\n" + player : "No shared player words. Witnessed events follow."));
+      if (speech || player) text.push(speech || "Player said\n" + player);
+      else if (!witnessedActions) text.push("No shared player words. Witnessed events follow.");
+      if (witnessedActions) text.push(witnessedActions);
       messages.push({ role: "user", content: text.join("\n\n") });
       messages.push({
         role: "assistant",
@@ -286,7 +288,7 @@ export function fitSceneWritingMessages(
   let fitted = tryFit(optional);
   if (fitted) return fitted;
 
-  for (const kind of ["hint", "history", "memory", "lore"] as const) {
+  for (const kind of ["history", "memory", "lore"] as const) {
     const rows = optional
       .filter((block) => !block.transcript && block.optional === kind && !mandatory.has(block))
       .sort((a, b) =>
@@ -358,7 +360,7 @@ export function fitVenueWritingMessages(
       };
     }
     const optional =
-      ["hint", "history", "memory", "lore", "transcript"]
+      ["history", "memory", "lore", "transcript"]
         .map((kind) =>
           kept
             .map((block, index) => ({ block, index }))
