@@ -165,6 +165,17 @@ await runCase("scene-proposals/continued-invitation", async () => {
     }
     assert.equal(state.residentPlans.appointments?.length ?? 0, 0);
     await send("Maybe.", "Mara nods.", [action, invitation.content], ["Mara:smile", " [plan] " + question]);
+    await send("Another idea?", "[plan] Mara: “Tea next week?”", ["Mara: [plan]"]);
+    const later = await world();
+    const tea = suggestedPlanning(later, host.scene(), "mara")!;
+    assert.equal(tea.content, "Tea next week?");
+    assert.equal(later.residentPlans.appointments?.length ?? 0, 0);
+    const last = later.episodes.records.at(-1)!;
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(last, later.continuity, continuityActor(later, id)!, later.episodes);
+      assert(view?.segments.some((s) => s.id === tea.id && "text" in s && s.text === tea.content));
+    }
+    await send("Let me think.", "Mara waits.", [tea.content], ["[plan] Mara:"]);
   } finally {
     await host.stop();
   }

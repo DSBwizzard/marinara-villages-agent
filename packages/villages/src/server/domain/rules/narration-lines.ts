@@ -190,10 +190,25 @@ export function narrationLines(
       resident &&
       directory.resolveAlias(resident.name)?.id === subject &&
       inlineSceneCaption(text, resident.name, "display");
+    // A delivery aside can be part of the caption. Keep it in the text.
+    // This can select a portrait only, never a speaker for saved evidence.
+    const quotation = caption && text.slice(caption[1].length + 1).trim();
+    const delivery =
+      room &&
+      passage.publicLines &&
+      passage.boundedNotes &&
+      caption &&
+      quotation &&
+      firstSceneQuote(quotation) === quotation &&
+      /^([^,:]+), ([\p{Ll}\p{Lo}\p{M}, ’'-]+)$/u.exec(caption[1]);
+    const unambiguous =
+      delivery && !cast.some((person) => npcNameInText(delivery[2], person.name.trim().split(/\s+/u)[0].toLowerCase()));
     const named = repeated
       ? subject
       : caption
-        ? (directory.resolveAlias(caption[1])?.id ?? directory.shortCaption(caption[1]))
+        ? (directory.resolveAlias(caption[1])?.id ??
+          directory.shortCaption(caption[1]) ??
+          (unambiguous ? directory.resolveAlias(delivery[1])?.id : undefined))
         : subject;
     const id =
       named ??

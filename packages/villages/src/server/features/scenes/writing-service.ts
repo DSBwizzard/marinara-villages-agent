@@ -542,6 +542,7 @@ export function createSceneWriting({
           }),
         },
         ...(reaction && { privateRelationshipAudience: true, personalSceneNotes: "optional" }),
+        ...(reaction && passage && passage.actors.length > 1 && player.name && { prosePlayerName: player.name }),
         taggedSceneReply: true,
         strictSceneReply: true,
         explicitSceneEvidence: true,

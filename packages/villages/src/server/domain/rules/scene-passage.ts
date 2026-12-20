@@ -108,6 +108,7 @@ export function readScenePassage(
   scope: ScenePassage,
   resolveSpeaker?: (name: string, exact?: boolean) => string | undefined,
   allowReaction = false,
+  playerName?: string,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -162,6 +163,12 @@ export function readScenePassage(
   let trailer = notes ? raw.slice(notes.index) : "";
   // The shape of a final assessment can identify private data even when
   // its label is wrong. Only the exact requested label can authorize a Perspective.
+  const publicRoom = scope.kind === "room" && scope.publicLines && !scope.privateReply && !scope.privateGuidance;
+  function assessmentActor(label: string) {
+    if (scope.actors.includes(label)) return true;
+    const actor = publicRoom && passageSpeakerLabel(label) && resolveSpeaker?.(label, true);
+    return !!actor && scope.actors.includes(actor);
+  }
   function splitAssessment(value: string) {
     const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
@@ -171,8 +178,11 @@ export function readScenePassage(
       rows &&
       rows.every(
         (row) =>
-          scope.actors.includes(row.owner) &&
-          (!row.about || row.about === "player" || scope.actors.includes(row.about)),
+          assessmentActor(row.owner) &&
+          (!row.about ||
+            row.about === "player" ||
+            (publicRoom && row.about === playerName) ||
+            assessmentActor(row.about)),
       )
     )
       return value.slice(0, footer.index).trimEnd();
@@ -206,13 +216,7 @@ export function readScenePassage(
       ) {
         prose = prose.slice(0, extra.index).trimEnd();
         trailer = "";
-      } else if (
-        scope.kind === "room" &&
-        scope.publicLines &&
-        !scope.privateGuidance &&
-        !scope.privateReply &&
-        lines.length === 1
-      ) {
+      } else if (publicRoom && lines.length === 1) {
         // A writer can echo its private input format immediately before the assessment.
         // Drop both together. Never resume public text after an unlabelled note.
         for (let i = 0; i < scope.actors.length; i++) {
@@ -295,7 +299,17 @@ export function readScenePassage(
     actors?: string[];
     id?: string;
   }[] = [];
-  for (const [index, paragraph] of paragraphs.entries()) {
+  for (const [index, original] of paragraphs.entries()) {
+    // A transposed planning cue can only introduce one complete, named
+    // quotation. Route it through the same invitation and eligibility checks.
+    const prefix =
+      publicRoom && scope.boundedNotes && scope.planners && /^\[plan\][ \t]+([^:\r\n]+):[ \t]+(.+)$/u.exec(original);
+    let paragraph = original;
+    if (prefix) {
+      const speaker = passageSpeakerLabel(prefix[1]) && resolveSpeaker?.(prefix[1], true);
+      if (!speaker || !scope.planners?.includes(speaker) || !scope.actors.includes(speaker)) return invalid;
+      paragraph = prefix[1] + ": [plan] " + prefix[2];
+    }
     // Earlier writers appended a separate player report after the character's answer.
     // It has no place in a private response. Never infer a recap from the prose itself.
     if (
@@ -324,7 +338,10 @@ export function readScenePassage(
       .slice(action?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0))
       .trim();
     if (
-      /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(remaining.normalize("NFKC"))
+      /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(
+        remaining.normalize("NFKC"),
+      ) ||
+      (scope.boundedNotes && /\[[^\[\]\r\n]+\]\s*:/u.test(remaining.normalize("NFKC")))
     )
       return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) {
@@ -370,6 +387,7 @@ export function readScenePassage(
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
         words.replace(/(\*{1,2})[\p{L}\p{M}\p{N}’'-]+\1/gu, "").includes("*")
       ) {
+        if (prefix) return invalid;
         // A compact Name:word may be a terse reply. Preserve the word as
         // part of a contribution, without inferring speech or an action.
         const heading =

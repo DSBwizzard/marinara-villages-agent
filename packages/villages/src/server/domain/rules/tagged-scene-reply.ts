@@ -417,6 +417,7 @@ export function decodeTaggedSceneReply(
       readset.scenePassage,
       (name, exact) => directory.resolveAlias(name)?.id ?? (exact ? undefined : directory.shortCaption(name)),
       readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+      readset.prosePlayerName,
     );
     if (!meet || !answer.value || !readset.localNpcBeats) return answer;
     const name = meet[1].trim(),
