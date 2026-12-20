@@ -11,6 +11,8 @@ import {
   captureSceneAttendance,
   liveSceneEncounterConflicts,
 } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { refreshAgendaReservations } from "../packages/villages/src/server/domain/rules/agenda-reservations.js";
+import { activityIdentity } from "../packages/villages/src/server/domain/rules/agenda-week.js";
 import { residentPlanningOpportunity } from "../packages/villages/src/server/domain/rules/resident-planning.js";
 import { deriveVillageMoment } from "../packages/villages/src/server/domain/rules/village-clock.js";
 import {
@@ -205,6 +207,36 @@ try {
     assert.equal(conversation.scene.doorwayContacts?.length, interruption === "none" ? 1 : 0, interruption);
   }
   now = new Date("2026-11-02T09:50:00Z");
+  // Another resident continued an Agenda activity before this unrelated Scene.
+  const linked = fixture();
+  const dateKey = "2026-11-01";
+  const key = activityIdentity(dateKey, linked.world.villagers[1]!.agenda!.day[1]!);
+  linked.world.residentPlans.selectedDate = dateKey;
+  linked.world.residentPlans.plans.push({
+    id: "read-in-garden",
+    dateKey,
+    actors: [{ id: "jimmy", incarnation: "one" }],
+    venueId: "garden",
+    zoneId: "community",
+    startMinute: 690,
+    endMinute: 750,
+    revisions: { jimmy: "a".repeat(64) },
+    kind: "avoidance",
+    status: "completed",
+    followThrough: true,
+    personal: true,
+    continuation: { owner: "jimmy", key },
+  });
+  refreshAgendaReservations(linked.world);
+  linked.scene.continuity = captureSceneContinuity(linked.world, linked.scene, now.getTime());
+  linked.restart();
+  const reservation = sceneContinuityView(linked.world, linked.scene).villagers[1]!.agenda!.reservations![0]!;
+  assert.equal(reservation.continues, key);
+  for (const invalid of [{ continues: "invalid" }, { source: "work" }, { unknown: true }]) {
+    const corrupted = JSON.parse(JSON.stringify(linked.scene));
+    Object.assign(corrupted.continuity.facts.villagers[1].agenda.reservations[0], invalid);
+    assert.throws(() => coerceSession(corrupted), /invalid saved Agenda reservations/);
+  }
   const f = fixture();
   const nativeCapture = structuredClone(f.scene.continuity),
     liveBefore = structuredClone(f.world);

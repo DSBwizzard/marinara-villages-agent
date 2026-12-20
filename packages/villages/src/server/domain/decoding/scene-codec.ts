@@ -4,7 +4,7 @@ import type { ActiveVenue, VenueScene } from "../models/scene-model.js";
 import { asRecord, asString, asTrimmedString } from "../rules/coerce.js";
 import { conflict } from "../rules/errors.js";
 import { z } from "zod";
-import { outingPosition } from "./resident-plans-codec.js";
+import { agendaActivityKey, outingPosition } from "./resident-plans-codec.js";
 
 import { sceneContinuityFields, type SceneContinuity } from "../rules/scene-continuity.js";
 import { readSceneLayout } from "../rules/scene-layout.js";
@@ -39,10 +39,11 @@ const frozenReservations = z.array(
       venueId: z.string(),
       zoneId: z.string().optional(),
       activity: z.string(),
+      continues: agendaActivityKey.optional(),
       replaces: z.enum(["routine", "flexible"]),
     })
     .strict()
-    .refine((row) => row.startMinute < row.endMinute),
+    .refine((row) => row.startMinute < row.endMinute && (row.continues === undefined || row.source === "social")),
 );
 
 function readSceneContinuity(value: unknown): SceneContinuity | undefined {

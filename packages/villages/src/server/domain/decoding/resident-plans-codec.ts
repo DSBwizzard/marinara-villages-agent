@@ -14,6 +14,7 @@ const id = z.string().min(1).max(160),
   minute = z.number().int().min(0).max(1440);
 // Keep the actual words through reply, booking, reload and later recall.
 export const invitationMessage = z.string().trim().min(1).max(480);
+export const agendaActivityKey = z.string().regex(/^[a-f0-9]{32}$/);
 export const socialPlanSchema = z
   .object({
     id,
@@ -30,10 +31,7 @@ export const socialPlanSchema = z
     kind: z.enum(["meeting", "avoidance"]),
     status: z.enum(["planned", "completed", "cancelled", "missed"]),
     followThrough: z.literal(true).optional(),
-    continuation: z
-      .object({ owner: id, key: z.string().regex(/^[a-f0-9]{32}$/) })
-      .strict()
-      .optional(),
+    continuation: z.object({ owner: id, key: agendaActivityKey }).strict().optional(),
     personal: z.literal(true).optional(),
     privateTime: z.literal(true).optional(),
     reviewed: z.literal(true).optional(),
