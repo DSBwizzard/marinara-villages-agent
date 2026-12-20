@@ -19,6 +19,10 @@ ${profile} :is(.${P}-workspace-venue-header,.${P}-venue-sections,.${P}-venue-pro
 ${profile} .${P}-venue-navigation{margin-bottom:20px}
 ${profile} .${P}-venue-back{font-size:17px;color:inherit}
 ${profile} .${P}-workspace-venue-header{padding-bottom:10px}
+${profile} .${P}-workspace-venue-header form{margin:0;min-width:0;width:100%}
+.${P}-venue-profile:where([data-venue-details]) .${P}-workspace-venue-header h1 input{position:absolute;inset:0;font:inherit;letter-spacing:inherit;color:transparent;background:transparent;border:0;border-radius:0;padding:0;margin:0;min-width:0;height:100%;width:100%;outline:none}
+.${P}-venue-profile:where([data-venue-details]) .${P}-workspace-venue-header h1 input:focus{color:inherit;box-shadow:0 2px var(--venue-accent)}
+${profile} .${P}-workspace-venue-header form h1:has(input:focus)>span{visibility:hidden}
 ${profile} .${P}-storybook-heading{position:relative;min-height:44px;font-size:clamp(35px,3.6cqw,44px);line-height:1.2;padding:0;border:0;color:inherit}
 ${profile} .${P}-venue-sections{gap:clamp(14px,2.4cqw,30px);border-color:var(--venue-line)}
 ${profile} .${P}-venue-sections button{position:relative;min-height:52px;border:0;padding:0;color:inherit;font-size:19px}

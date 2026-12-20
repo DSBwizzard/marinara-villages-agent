@@ -371,9 +371,13 @@ await withBrowser(browser, async () => {
     await expect.poll(() => storybook.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
     await screenshot("venue-fallback");
     assert.equal(sceneRequests.length, 0, "selecting and reading a Venue never starts a Scene");
-    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
-    await showPlaces();
-    if (!mobile) await expect(placesSearch).toHaveValue("Unplaced Venue");
+    if (mobile) {
+      await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+      await showPlaces();
+    } else {
+      await page.getByRole("button", { name: "← Locations", exact: true }).click();
+      await expect(placesSearch).toHaveValue("Unplaced Venue");
+    }
     await page.setViewportSize({ width: mobile ? 1100 : 390, height: 844 });
     await expect(home).toHaveAttribute("data-mobile", String(!mobile));
     await showPlaces();
