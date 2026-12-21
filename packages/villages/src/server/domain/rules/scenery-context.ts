@@ -5,6 +5,7 @@ import { MAX_IMAGE_PROMPT_LENGTH } from "./image-generation-rules.js";
 import { VILLAGE_SHARED_SETTING_RULE } from "./narrative-grounding.js";
 import { RESIDENT_CONTINUITY_RULE } from "./resident-admission.js";
 import { resolveVenueZone } from "./venue-zones.js";
+import { familiarWithZone } from "./venue-model.js";
 import { observableRoomDescription } from "./zone-picture.js";
 import { usableRoomObservation } from "./zone-observation.js";
 
@@ -76,18 +77,28 @@ export function sceneryCardsContext(
     })
     .join("\n");
 }
-export function sceneryCharacterContext(village: VillageState, venue: VillageVenue, ownerId = ""): string {
+function sceneryResidents(village: VillageState, venue: VillageVenue, zoneId: string, ownerId?: string) {
+  return village.villagers.filter(({ characterId }) => {
+    if (ownerId) return characterId === ownerId;
+    if (zoneId !== "exterior") return familiarWithZone(venue, zoneId, characterId);
+    return venue.residentIds?.includes(characterId) || venue.workerIds?.includes(characterId);
+  });
+}
+
+export function sceneryCharacterContext(village: VillageState, venue: VillageVenue, zoneId: string): string {
+  const zone = resolveVenueZone(venue, zoneId);
+  const ownerId = zone?.kind === "personal" ? zone.ownerId : "";
   if (!ownerId && !(venue.imageContext?.useAssignedVillagerContext ?? village.personalizeVenueImagesByDefault))
     return "";
   if (ownerId === "player")
     return [readPlayerIdentity(village).name, readPlayerIdentity(village).description.slice(0, 900)]
       .filter(Boolean)
       .join("; ");
-  const ids = ownerId ? [ownerId] : [...(venue.residentIds ?? []), ...(venue.workerIds ?? [])];
   return sceneryCardsContext(
-    village.villagers
-      .filter((person) => ids.includes(person.characterId))
-      .map((person) => ({ ...person.cardSnapshot, admission: person.admission })),
+    sceneryResidents(village, venue, zoneId, ownerId).map((person) => ({
+      ...person.cardSnapshot,
+      admission: person.admission,
+    })),
   );
 }
 
@@ -101,7 +112,6 @@ export function sceneryImageKey(village: VillageState, venue: VillageVenue, at: 
   const ownerId = zone?.kind === "personal" ? zone.ownerId : "";
   const personality =
     !!ownerId || (venue.imageContext?.useAssignedVillagerContext ?? village.personalizeVenueImagesByDefault);
-  const ids = ownerId ? [ownerId] : [...(venue.residentIds ?? []), ...(venue.workerIds ?? [])];
   return JSON.stringify([
     village.seed,
     village.foundedAt,
@@ -120,11 +130,9 @@ export function sceneryImageKey(village: VillageState, venue: VillageVenue, at: 
       ? [village.playerPersonaId, readPlayerIdentity(village).name, readPlayerIdentity(village).description]
       : [],
     personality
-      ? village.villagers
-          .filter((person) => ids.includes(person.characterId))
-          .map((person) =>
-            person.admission ? { ...person.cardSnapshot, admission: person.admission } : person.cardSnapshot,
-          )
+      ? sceneryResidents(village, venue, zoneId, ownerId).map((person) =>
+          person.admission ? { ...person.cardSnapshot, admission: person.admission } : person.cardSnapshot,
+        )
       : [],
     venue.name,
     venue.venueType,
@@ -147,10 +155,9 @@ export function sceneryImageKey(village: VillageState, venue: VillageVenue, at: 
   ]);
 }
 
-export function sceneryAdmissionContext(village: VillageState, venue: VillageVenue): string[] {
+export function sceneryAdmissionContext(village: VillageState, venue: VillageVenue, zoneId: string): string[] {
   if (!(venue.imageContext?.useAssignedVillagerContext ?? village.personalizeVenueImagesByDefault)) return [];
-  const ids = [...(venue.residentIds ?? []), ...(venue.workerIds ?? [])];
-  const people = village.villagers.filter((person) => ids.includes(person.characterId));
+  const people = sceneryResidents(village, venue, zoneId);
   if (!people.length) return [];
   return [
     RESIDENT_CONTINUITY_RULE,

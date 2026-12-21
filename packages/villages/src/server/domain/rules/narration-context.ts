@@ -1098,6 +1098,7 @@ export function narrationContinuityContext(
     }
     parts.push(packet);
   }
+  const plainRoom = localHistory || (opening && scene.visitEvent);
   for (const entry of roomSelection.packet.entries) {
     const target = roomSelection.supplied.find((row) => row.id === entry.id)!;
     const versionId = state.continuity.records.find((row) => row.id === entry.id)!.heads[continuityHolderKey(room)]
@@ -1109,7 +1110,7 @@ export function narrationContinuityContext(
       targets: [target],
       provenance: { [continuityHolderKey(room)]: [continuityVersionUnit(versionId)] },
       block: {
-        text: JSON.stringify({ roomEntry: localHistory ? { text: entry.text } : entry }),
+        text: JSON.stringify({ roomEntry: plainRoom ? { text: entry.text } : entry }),
         evidenceId: "room-context:" + entry.id,
         ...(!required ? { optional: "memory" as const } : {}),
       },
