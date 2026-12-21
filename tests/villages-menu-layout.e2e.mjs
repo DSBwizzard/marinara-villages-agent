@@ -95,6 +95,7 @@ const snapshot = {
 
 const pages = [
   ["General Preferences", "general"],
+  ["Simulation", "simulation"],
   ["World Configuration", "village"],
   ["Visual Settings", "visual"],
   ["Advanced", "advanced"],
@@ -114,6 +115,12 @@ await withBrowser(browser, async () => {
     const errors = [];
     let progressReads = 0;
     let consequence = "gentle";
+    const legacy = height === 500;
+    const activity = {
+      backgroundPace: legacy ? "balanced" : "off",
+      lifeRequests: 1,
+      ...(legacy ? { villageLife: { mode: "visible", requestLimit: 12, returnLimit: 0 } } : {}),
+    };
     let progressFails = false;
     let connectionSettings = {
       systemConnectionId: "talk",
@@ -156,6 +163,7 @@ await withBrowser(browser, async () => {
       if (path.endsWith("/settings") && route.request().method() === "PATCH") {
         const body = route.request().postDataJSON();
         if (body.narrativeConsequence) consequence = body.narrativeConsequence;
+        if (body.backgroundPace) Object.assign(activity, body);
       }
       if (path.endsWith("/connections") && route.request().method() === "PUT") {
         const patch = route.request().postDataJSON();
@@ -193,7 +201,10 @@ await withBrowser(browser, async () => {
                           }
                         : path.endsWith("/rooms/active")
                           ? { session: null, debugDiscardEnabled: true }
-                          : { ...snapshot, settings: { ...snapshot.settings, narrativeConsequence: consequence } };
+                          : {
+                              ...snapshot,
+                              settings: { ...snapshot.settings, ...activity, narrativeConsequence: consequence },
+                            };
       return fulfill(route, { status: 200, contentType: "application/json", body: JSON.stringify(response) });
     });
     await page.route("**/api/connections", (route) =>
@@ -279,29 +290,55 @@ await withBrowser(browser, async () => {
         await expect(root).toHaveAttribute("data-page", key);
         await expect(main).toBeVisible();
       }
-      if (key === "general") {
-        const pace = main.getByRole("combobox", { name: "Pace", exact: true });
-        await expect(pace).toBeVisible();
-        assert.deepEqual(await pace.locator("option").allTextContents(), ["Off", "Quiet", "Average", "Busy"]);
-        await expect(pace).toHaveValue("balanced");
-        const life = main.getByRole("combobox", { name: "Village Life", exact: true });
+      if (key === "simulation") {
+        const group = main.getByRole("group", { name: "Activity" });
+        const only = group.getByRole("button", { name: /^Agendas only/ });
+        await expect(group.getByRole("button")).toHaveCount(4);
+        await expect(only).toHaveAttribute("aria-pressed", String(!legacy));
+        const limit = main.getByRole("spinbutton", { name: /Spending limit/ });
+        const apply = main.getByRole("button", { name: "Apply changes" });
+        if (legacy) {
+          await expect(main.getByText(/automatic catch-up disabled/)).toBeVisible();
+          await expect(main.getByText(/Apply to allow reviews/)).toBeVisible();
+          assert.equal(activity.villageLife.mode, "visible");
+        } else {
+          await expect(limit).toHaveCount(0);
+          await expect(main.getByText(/generates weekly Agendas/)).toBeVisible();
+        }
         const saves = [];
         const track = (request) => {
           if (new URL(request.url()).pathname.endsWith("/settings") && request.method() === "PATCH")
             saves.push(request.postDataJSON());
         };
         page.on("request", track);
-        await life.selectOption("continuous");
-        await main.getByRole("spinbutton", { name: "Requests per 24 real hours" }).fill("3");
-        await pace.selectOption("lively");
+        await group.getByRole("button", { name: /^Quiet/ }).click();
+        await expect(limit).toHaveValue("12");
+        for (const bad of ["", "0", "101", "1.5"]) {
+          await limit.fill(bad);
+          await expect(apply).toBeDisabled();
+        }
+        await limit.fill("3");
+        await group.getByRole("button", { name: /^Busy/ }).click();
         assert.deepEqual(saves, []);
-        await main.getByRole("button", { name: "Apply Village Life" }).click();
+        await apply.click();
         await expect.poll(() => saves.length).toBe(1);
         assert.deepEqual(saves[0], {
           backgroundPace: "lively",
-          villageLife: { mode: "continuous", requestLimit: 3, returnLimit: 8 },
+          villageLife: { mode: "continuous", requestLimit: 3, returnLimit: legacy ? 0 : 8 },
         });
+        await expect(main.getByText("Last 24 hours")).toBeVisible();
+        await expect(main.getByText("1 of 3")).toBeVisible();
+        await only.click();
+        await expect(limit).toHaveCount(0);
+        assert.deepEqual(saves[1], { backgroundPace: "off" });
+        await group.getByRole("button", { name: /^Average/ }).click();
+        await expect(limit).toHaveValue("3");
+        await only.click();
+        assert.equal(saves.length, 2);
         page.off("request", track);
+      }
+      if (key === "general") {
+        await expect(main.getByRole("group", { name: "Activity" })).toHaveCount(0);
         const consequenceControl = main.getByRole("combobox", { name: "Consequence", exact: true });
         assert.deepEqual(await consequenceControl.locator("option").allTextContents(), [
           "Gentle",

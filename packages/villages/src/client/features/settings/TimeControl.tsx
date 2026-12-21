@@ -523,7 +523,7 @@ export function VillageTimeControl({
                   Absence jumps seven days and reviews the return once. Each run has its own Pace and paid request
                   limit.{" "}
                   {snapshot?.settings.backgroundPace === "off"
-                    ? "Normal Village Life stays Off."
+                    ? "Normal activity stays on Agendas only."
                     : "Normal Village Life settings stay unchanged."}
                 </p>
                 <label className={ELEMENT_TAG + "-label"} htmlFor={ELEMENT_TAG + "-simulation-pace"}>

@@ -1,11 +1,4 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { useState } from "react";
-import type { VillageBackgroundPace, VillageLife } from "../../../shared/contracts/village.js";
-import {
-  DEFAULT_VILLAGE_LIFE,
-  villageLifeReviews,
-  VILLAGE_ACTIVITY_POLICY,
-} from "../../../shared/helpers/activity-policy.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { AgentConnectionsControls } from "./AgentConnections.js";
 import type { GeneralSettingsPagePorts } from "./page-contracts.js";
@@ -92,10 +85,6 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
 
           {snapshot ? (
             <div className={`${ELEMENT_TAG}-field`}>
-              <LifeControls
-                key={JSON.stringify([snapshot.settings.villageLife, snapshot.settings.backgroundPace])}
-                {...ports}
-              />
               <label className={`${ELEMENT_TAG}-label`} htmlFor={`${ELEMENT_TAG}-consequence`}>
                 Consequence
               </label>
@@ -163,136 +152,5 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
         <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
       ) : null}
     </section>
-  );
-}
-
-function LifeControls({ snapshot, busy, saveBackgroundPace }: GeneralSettingsPagePorts) {
-  const [life, edit] = useState<VillageLife>(snapshot?.settings.villageLife ?? DEFAULT_VILLAGE_LIFE);
-  const [pace, setPace] = useState<VillageBackgroundPace>(snapshot?.settings.backgroundPace ?? "off");
-  if (!snapshot) return null;
-  const saved = snapshot.settings.villageLife;
-  const active = snapshot.settings.backgroundPace !== "off";
-  const valid =
-    Number.isInteger(life.requestLimit) &&
-    life.requestLimit >= 1 &&
-    life.requestLimit <= 100 &&
-    Number.isInteger(life.returnLimit) &&
-    life.returnLimit >= 0 &&
-    life.returnLimit <= 20;
-  const changePace = (next: VillageBackgroundPace) => {
-    if (next === "off" && active) {
-      void saveBackgroundPace("off");
-      return;
-    }
-    setPace(next);
-  };
-  return (
-    <>
-      <label className={ELEMENT_TAG + "-label"} htmlFor={ELEMENT_TAG + "-life-mode"}>
-        Village Life
-      </label>
-      <select
-        id={ELEMENT_TAG + "-life-mode"}
-        disabled={busy}
-        value={pace === "off" ? "off" : life.mode}
-        onChange={(event) => {
-          const next = event.target.value;
-          if (next === "off") {
-            changePace("off");
-            return;
-          }
-          edit({ ...life, mode: next as VillageLife["mode"] });
-          if (pace === "off") setPace("balanced");
-        }}
-      >
-        <option value="off">Off</option>
-        <option value="visible">While playing</option>
-        <option value="return">While playing + Catch-up</option>
-        <option value="continuous">Continuous</option>
-      </select>
-      <label className={ELEMENT_TAG + "-label"} htmlFor={ELEMENT_TAG + "-background-pace"}>
-        Pace
-      </label>
-      <select
-        id={ELEMENT_TAG + "-background-pace"}
-        value={pace}
-        disabled={busy}
-        onChange={(event) => changePace(event.target.value as VillageBackgroundPace)}
-      >
-        {snapshot.settings.backgroundPaces.map((p) => (
-          <option key={p} value={p}>
-            {VILLAGE_ACTIVITY_POLICY[p].label}
-          </option>
-        ))}
-      </select>
-      <p role="status" className={ELEMENT_TAG + "-empty"}>
-        {!active
-          ? "Off. Schedules and commitments continue."
-          : saved
-            ? "Active " +
-              (saved.mode === "continuous"
-                ? "even with Villages closed"
-                : saved.mode === "return"
-                  ? "during play and catch-up"
-                  : "during play") +
-              ". Reserved " +
-              (snapshot.settings.lifeRequests ?? 0) +
-              " of " +
-              saved.requestLimit +
-              " requests in the past 24 real hours."
-            : "This Village uses its original Pace limits until you apply Village Life."}
-      </p>
-      {pace !== "off" && (
-        <>
-          <label className={ELEMENT_TAG + "-label"}>
-            Requests per 24 real hours
-            <input
-              autoComplete="off"
-              type="number"
-              min={1}
-              max={100}
-              disabled={busy}
-              value={life.requestLimit || ""}
-              onChange={(event) => edit({ ...life, requestLimit: Number(event.target.value) })}
-            />
-          </label>
-          {life.mode !== "visible" && (
-            <label className={ELEMENT_TAG + "-label"}>
-              Requests per catch-up
-              <input
-                autoComplete="off"
-                type="number"
-                min={0}
-                max={20}
-                disabled={busy}
-                value={life.returnLimit}
-                onChange={(event) => edit({ ...life, returnLimit: Number(event.target.value) })}
-              />
-            </label>
-          )}
-          <p className={ELEMENT_TAG + "-empty"}>
-            {life.mode === "continuous"
-              ? "Continuous can spend while Marinara runs, even when you close Villages. "
-              : "Villages starts reviews while you have it open. "}
-            {life.mode !== "visible" && "After an hour away, catch-up considers the latest seven days. "}These limits
-            include retries for automatic resident and world reviews. Up to{" "}
-            {villageLifeReviews(pace, snapshot.villagers.length)} reviews each Village day with{" "}
-            {snapshot.villagers.length} residents.
-          </p>
-          <button
-            className={ELEMENT_TAG + "-button"}
-            type="button"
-            disabled={busy || !valid}
-            onClick={() => void saveBackgroundPace(pace, undefined, life)}
-          >
-            Apply Village Life
-          </button>
-        </>
-      )}
-      <p className={ELEMENT_TAG + "-empty"}>
-        Off stops new reviews immediately. Admitted work can finish. Weekly Agendas, pictures and spontaneous events
-        have separate controls.
-      </p>
-    </>
   );
 }

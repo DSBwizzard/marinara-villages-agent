@@ -329,7 +329,7 @@ await withBrowser(browser, async () => {
     assert.equal(clock.advanceMs, 0);
     await tab("Simulation");
     await expect(pace).toHaveValue("balanced");
-    await expect(panel).toContainText("Normal Village Life stays Off.");
+    await expect(panel).toContainText("Normal activity stays on Agendas only.");
     await panel.getByRole("button", { name: "Simulate 1 hour", exact: true }).click();
     await panel.getByRole("button", { name: "Start with up to 4 requests" }).click();
     await expect(panel.getByRole("status").first()).toContainText("Simulated 1 of 1");

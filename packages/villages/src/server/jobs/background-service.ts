@@ -737,6 +737,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           throw new Error("Letter processing is unavailable. Try again when Villages is running.");
         return;
       }
+      // A failed storage recovery needs an explicit recovery before a timer can resume a week.
+      if (recoveryError && work.kind === "weekly-agenda" && work.automaticDate) return;
       const residentWeek = work.kind === "agenda" && typeof asRecord(work.input).weekActionId === "string";
       const rebuild = work.kind === "weekly-agenda" && typeof asRecord(work.input).rebuildActionId === "string";
       if (residentWeek || rebuild) {
@@ -1042,8 +1044,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const dispatchState = await readForJob(job!);
         const continuous = (state: typeof dispatchState) =>
           !!job!.automaticDate &&
-          ["resident-planning", "world-development"].includes(job!.kind) &&
-          continuousLife(state);
+          (job!.kind === "weekly-agenda" ||
+            (["resident-planning", "world-development"].includes(job!.kind) && continuousLife(state)));
         if ((!job!.finite || catchupBatchId(job!)) && !hasVillagePresence() && !continuous(dispatchState))
           throw new Paused("Waiting until Villages is visible.");
         if (pausedConnections.has(model.connectionId) && !job!.retrying) {
@@ -1117,7 +1119,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             if (superseded.has(runInstanceId)) throw new Obsolete("This job was replaced.");
             if (state.seed !== job!.seed) throw new Obsolete("Village identity changed.");
             if (!catchupBatchId(job!) && reviewPace(state, job!.simulationStep) === "off")
-              throw new Paused("Pace is Off. Turn it on to resume automatic reviews.");
+              throw new Paused("Activity is set to Agendas only. Choose Quiet, Average or Busy to resume reviews.");
             const actual = new ZonedDate(
               villageNow().toISOString(),
               state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,

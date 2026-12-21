@@ -693,7 +693,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     }),
   );
   const weeklyAgenda = createWeeklyAgenda({
-    presence: hasVillagePresence,
     job: backgroundJobSnapshot,
     queue: queueBackgroundJob,
     models: villagesLanguageModels,
@@ -1054,7 +1053,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     job: backgroundJobSnapshot,
     decidingAutomaticRetry,
     retryJob: retryBackgroundJob,
-    afterSettle: () => reconcileVillage({ returning: true }),
+    afterSettle: () => reconcileVillage(),
     settleScene: settleReturnScene,
     withReturnAdmission,
     stillSettled: returnSceneStillSettled,

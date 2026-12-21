@@ -13,7 +13,7 @@ import { readBool } from "../../domain/rules/village-projections.js";
 import { readVillageName } from "../../domain/rules/world-input.js";
 
 export function readVillageBackgroundPace(value: unknown) {
-  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Off, Quiet, Average or Busy for Pace.");
+  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Agendas only, Quiet, Average or Busy for Activity.");
   return value;
 }
 

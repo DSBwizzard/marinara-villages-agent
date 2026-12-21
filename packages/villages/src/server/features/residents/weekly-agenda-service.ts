@@ -57,7 +57,7 @@ import {
   type WeeklyAgendaSlot,
 } from "../../domain/rules/weekly-agenda.js";
 import { personalPlaces, type PersonalPlace } from "../../domain/rules/life-opportunities.js";
-import type { backgroundJobSnapshot, hasVillagePresence, queueBackgroundJob } from "../../jobs/background-work.js";
+import type { backgroundJobSnapshot, queueBackgroundJob } from "../../jobs/background-work.js";
 import type { completeWithRoom } from "../generation/model-requests.js";
 import type { villagesConnectionIdFor } from "../settings/connections.js";
 import type { readVillageState } from "../world/village-store.js";
@@ -796,7 +796,6 @@ function starterResult(
 }
 
 export function createWeeklyAgenda(ports: {
-  presence: typeof hasVillagePresence;
   job: typeof backgroundJobSnapshot;
   queue: typeof queueBackgroundJob;
   models: typeof villagesLanguageModels;
@@ -901,12 +900,12 @@ export function createWeeklyAgenda(ports: {
     return admit(() => queueResidentWeekOnce(state, characterId, actionId));
   }
 
-  function reconcile(state: VillageState, now: Date, returning = false) {
-    return admit(() => reconcileOnce(state, now, returning));
+  function reconcile(state: VillageState, now: Date) {
+    return admit(() => reconcileOnce(state, now));
   }
 
-  async function reconcileOnce(state: VillageState, now: Date, returning: boolean) {
-    if ((!returning && !ports.presence()) || !state.villagers.length) return;
+  async function reconcileOnce(state: VillageState, now: Date) {
+    if (!state.villagers.length) return;
     const batch = state.returnCatchup?.batch;
     if (batch && !["completed", "cancelled"].includes(batch.status)) return;
     const covered = agendaCoverage(state, now);
@@ -933,7 +932,21 @@ export function createWeeklyAgenda(ports: {
       )
         continue;
       const prior = await ports.job(KIND, subjectId);
-      if (!weeklyAgendaDue(prior, state.seed, startKey)) continue;
+      const due = weeklyAgendaDue(prior, state.seed, startKey);
+      // Catch-up can pause an admitted week, even after the provider replied.
+      // Requeue the identical job so the worker reuses its saved steps and result.
+      if (
+        prior?.seed === state.seed &&
+        prior.status === "paused" &&
+        prior.automaticDate &&
+        !prior.connectionPaused &&
+        !prior.replacement &&
+        !due
+      ) {
+        await ports.queue({ ...prior, expectedAttempt: prior.attempt, expectedInstanceId: prior.instanceId });
+        continue;
+      }
+      if (!due) continue;
       const input: Input = {
         ...captureWeek({ ...authority, villagers: [resident] }, today, start, { renew: true, fullVillage: authority }),
         coverage: true,

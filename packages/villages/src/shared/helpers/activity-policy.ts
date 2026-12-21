@@ -2,7 +2,7 @@ import type { VillageBackgroundPace, VillageLife } from "../contracts/village.js
 
 /** One policy for automatic activity. */
 export const VILLAGE_ACTIVITY_POLICY = {
-  off: { label: "Off", reviews: 0, intervalMs: 0 },
+  off: { label: "Agendas only", reviews: 0, intervalMs: 0 },
   quiet: { label: "Quiet", reviews: 2, intervalMs: 60 * 60_000 },
   balanced: { label: "Average", reviews: 6, intervalMs: 30 * 60_000 },
   lively: { label: "Busy", reviews: 12, intervalMs: 15 * 60_000 },
@@ -17,7 +17,7 @@ export function isVillageBackgroundPace(value: unknown): value is VillageBackgro
 
 // Eight calendar dates, up to 20 reviews per date, each with at most one automatic retry.
 export const MAX_SIMULATION_REQUESTS = 320;
-export const DEFAULT_VILLAGE_LIFE: VillageLife = { mode: "return", requestLimit: 12, returnLimit: 8 };
+export const DEFAULT_VILLAGE_LIFE: VillageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
 export function isVillageLife(value: unknown): value is VillageLife {
   if (!value || typeof value !== "object") return false;
   const settings = value as VillageLife;

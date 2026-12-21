@@ -9,6 +9,7 @@ import { nextEventAttemptAt } from "../domain/rules/event-attempts.js";
 import { arrangementActivityAt } from "../domain/rules/activity-arbitration.js";
 import { nextEnvironmentDeadline } from "../domain/rules/narrative-environment.js";
 import { nextClockChangeAt } from "../domain/rules/village-clock.js";
+import { agendaCoverage } from "../domain/rules/weekly-agenda.js";
 import { readVillageAuthority, readVillageSnapshot } from "../features/world/village-store.js";
 import { reconcileVillage } from "../features/world/village.js";
 import { hasVillagePresence } from "./background-work.js";
@@ -112,9 +113,13 @@ export function startVillageRefreshScheduler(
           ? lastActivityCheckAt + VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs
           : Number.POSITIVE_INFINITY;
       const delay = options.delayMs ? delayMs(now, village) : villageSchedulerDelayMs(now, village, activityNotBefore);
-      arm(
-        continuous ? Math.min(delay, Number.isFinite(lastActivityCheckAt) ? 15 * 60_000 : REFRESH_MIN_DELAY_MS) : delay,
-      );
+      // Only overdue work needs an early wake. Leave unrelated Scene clocks alone.
+      const coverage =
+        !Number.isFinite(lastActivityCheckAt) && !continuous && village?.setupAt ? agendaCoverage(village, now) : null;
+      const initial = continuous
+        ? !Number.isFinite(lastActivityCheckAt)
+        : coverage && coverage.residents.length > coverage.prepared.length;
+      arm(initial ? Math.min(delay, REFRESH_MIN_DELAY_MS) : continuous ? Math.min(delay, 15 * 60_000) : delay);
     } catch (error) {
       villagesLogger().warn("[villages] could not read the next village deadline: %s", String(error));
       if (!stopped && revision === armRevision) arm(REFRESH_MAX_DELAY_MS);

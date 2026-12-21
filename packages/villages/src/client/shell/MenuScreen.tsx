@@ -9,6 +9,7 @@ import { RepairPage } from "../features/repair/RepairPage.js";
 import { renderGeneralSettingsPage } from "../features/settings/GeneralSettingsPage.js";
 import type { LocalDraftStatus, ReportLocalDraftStatus } from "../features/settings/local-draft-status.js";
 import { VillagesRuntimeDebug } from "../features/settings/RuntimeDebug.js";
+import { SimulationSettingsPage } from "../features/settings/SimulationSettingsPage.js";
 import { VillageTimeControl } from "../features/settings/TimeControl.js";
 import { renderVillageSettingsPage } from "../features/settings/VillageSettingsPage.js";
 import { ELEMENT_TAG } from "../shared/constants.js";
@@ -59,7 +60,9 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
     snapshot,
     startOver,
   } = controller;
-  const [localDrafts, setLocalDrafts] = useState<Partial<Record<"world" | "map", NonNullable<LocalDraftStatus>>>>({});
+  const [localDrafts, setLocalDrafts] = useState<
+    Partial<Record<Parameters<ReportLocalDraftStatus>[0], NonNullable<LocalDraftStatus>>>
+  >({});
   const reportLocalDraftStatus = useCallback<ReportLocalDraftStatus>((key, status) => {
     setLocalDrafts((current) => {
       if (!status && !current[key]) return current;
@@ -139,6 +142,7 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
       );
     const sections: { page: MenuPage; label: string }[] = [
       { page: "general", label: "General Preferences" },
+      { page: "simulation", label: "Simulation" },
       { page: "village", label: "World Configuration" },
       { page: "visual", label: "Visual Settings" },
       { page: "advanced", label: "Advanced" },
@@ -209,6 +213,15 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
                 ? "The village could not be loaded. Return to the village and try again."
                 : "Loading village menu…"}
             </section>
+          ) : menuPage === "simulation" && snapshot ? (
+            <SimulationSettingsPage
+              key={JSON.stringify([snapshot.settings.villageLife, snapshot.settings.backgroundPace])}
+              snapshot={snapshot}
+              busy={busy}
+              settingsError={settingsError}
+              saveBackgroundPace={saveBackgroundPace}
+              reportLocalDraftStatus={reportLocalDraftStatus}
+            />
           ) : ["index", "general", "advanced"].includes(menuPage) ? (
             renderGeneralSettingsPage({
               connections,

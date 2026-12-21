@@ -270,7 +270,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       const snapshot = await villageBackgroundPresence(request.body.sessionId, request.body.visible, {
         beforeResume: async () => {
           await prepareCurrentReturnCatchup(randomUUID());
-          return reconcileVillage({ returning: true });
+          return reconcileVillage();
         },
         onVisible: () => recordReturnVisibility(villageNow()),
         onHidden: () => recordReturnVisibility(villageNow(), false),
@@ -427,7 +427,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
     try {
       const view = await agendaView();
       if (!view?.expired || !view.admissionPending) throw badRequest("No Agenda preparation needs to start.");
-      await reconcileVillage({ returning: true });
+      await reconcileVillage();
       return { agenda: await agendaView() };
     } catch (error) {
       return fail(reply, error, "starting today’s Agendas");

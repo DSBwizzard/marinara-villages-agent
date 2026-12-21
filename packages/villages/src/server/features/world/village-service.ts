@@ -48,7 +48,7 @@ export interface WorldCoordinationPorts {
   readVillageAuthority: typeof import("./village-store.js").readVillageAuthority;
   mutateMemoryAuthority: (update: (state: VillageState) => void) => Promise<void>;
   reconcileResidentPlanning?: (now: Date) => Promise<void>;
-  reconcileWeeklyAgenda?: (state: VillageState, now: Date, returning?: boolean) => Promise<void>;
+  reconcileWeeklyAgenda?: (state: VillageState, now: Date) => Promise<void>;
   simulationPending?: () => Promise<boolean>;
   reconcileNarrative?: (now: Date, simulationStep?: string) => Promise<void>;
   settleResidentAttendance?: (now: Date) => Promise<void>;
@@ -119,7 +119,6 @@ export function createWorldCoordination({
     now?: Date;
     advanceTime?: VillageTimeAdvance;
     realTime?: VillageClockRevision;
-    returning?: boolean;
   };
   function reconcileVillage(options: ReconcileOptions = {}): Promise<VillageSnapshot> {
     const result = reconciliation.then(async () => {
@@ -246,7 +245,7 @@ export function createWorldCoordination({
       void preparePrivateSpaces().catch(() => {});
     });
     const ready = await queuePendingAgendas(await readVillageState(), now);
-    await reconcileWeeklyAgenda?.(ready, now, options.returning).catch((error) => {
+    await reconcileWeeklyAgenda?.(ready, now).catch((error) => {
       villagesLogger().warn("[villages] could not queue weekly Agendas: %s", String(error));
     });
     // Clock notifications and presence polling can also wake the scheduler between steps.

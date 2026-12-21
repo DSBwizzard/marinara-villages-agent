@@ -58,9 +58,8 @@ async function main() {
   const { updateVillageVenue } = await import(moduleUrl("packages/villages/src/server/features/venues/services.ts"));
   const { rollActiveAgendas } = await import("../packages/villages/src/server/features/residents/resident-agendas.ts");
   const { workingAgendaWeek } = await import(moduleUrl("packages/villages/src/server/domain/rules/agenda-week.ts"));
-  const { REFRESH_MAX_DELAY_MS, REFRESH_MIN_DELAY_MS, villageSchedulerDelayMs } = await import(
-    moduleUrl("packages/villages/src/server/jobs/village-refresh-scheduler.ts")
-  );
+  const { REFRESH_MAX_DELAY_MS, REFRESH_MIN_DELAY_MS, villageSchedulerDelayMs, startVillageRefreshScheduler } =
+    await import(moduleUrl("packages/villages/src/server/jobs/village-refresh-scheduler.ts"));
 
   const at = (hour: number, minute: number, second = 0) => new Date(2026, 8, 22, hour, minute, second, 0);
   const before = deriveVillageMoment({ foundedAt: "2026-09-01T00:00:00.000Z", seed: "fixture", now: at(11, 59) });
@@ -149,6 +148,8 @@ async function main() {
   let failWednesday = false;
   const agendaRequests: string[] = [];
   let weeklyResponses = 0;
+  const renewalStarted = Promise.withResolvers<void>();
+  const finishRenewal = Promise.withResolvers<void>();
   const requestsByResident = new Map<string, number>();
   let weeklyOutputLimit = 12_288;
   let minimumWeeklyReplyTokens = 0;
@@ -194,6 +195,10 @@ async function main() {
             }
             if (JSON.parse(String(messages.at(-1)?.content)).residents) {
               weeklyResponses++;
+              if (weeklyResponses === 9) {
+                renewalStarted.resolve();
+                await finishRenewal.promise;
+              }
               const automatic = !!JSON.parse(String(messages.at(-1)?.content)).residents[0].week;
               assert.equal(options.maxTokens, Math.min(automatic ? 2048 : 8_192, weeklyOutputLimit));
               if (options.maxTokens < minimumWeeklyReplyTokens)
@@ -874,18 +879,62 @@ async function main() {
     setToday(35);
     await mutateVillageState((state) => {
       state.villagers = state.villagers.filter(({ characterId }) => characterId === "Ari");
+      state.backgroundPace = "off";
+      state.villageLife = { mode: "visible", requestLimit: 1, returnLimit: 0 };
+      state.eventAttempts = {
+        attempts: [],
+        lastAttemptAt: "",
+        highWaterDate: "",
+        requests: [{ id: "already-used", wallTime: Date.now() }],
+      };
     });
     await villageBackgroundPresence("visible-story-fixture", false);
-    await reconcileVillage({ now: date(35), returning: true });
+    const stopTimer = startVillageRefreshScheduler();
+    const timeout = setTimeout(() => renewalStarted.reject(new Error("Hidden activation missed renewal")), 8000);
+    try {
+      await renewalStarted.promise;
+      await assert.rejects(
+        clearVillagerAgenda("Ari", "later-personal-week"),
+        /weekly Agenda preparation is already in progress/i,
+      );
+      await mutateVillageState((state) => {
+        state.returnCatchup = {
+          batch: {
+            id: "scheduled-return",
+            status: "running",
+            opportunityLimit: 1,
+            budgetDate: agendaDateKey(date(35)),
+          },
+        };
+      });
+    } finally {
+      clearTimeout(timeout);
+      stopTimer();
+      finishRenewal.resolve();
+    }
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 8, "A queued automatic week waits for browser presence.");
-    await assert.rejects(
-      clearVillagerAgenda("Ari", "later-personal-week"),
-      /weekly Agenda preparation is already in progress/i,
+    assert.equal(
+      (await backgroundWorkSummaries()).find((job) => job.kind === "weekly-agenda" && job.subjectId === "Ari-1")
+        ?.status,
+      "paused",
     );
+    await mutateVillageState((state) => {
+      delete state.returnCatchup;
+    });
+    await reconcileVillage({ now: date(35) });
+    await settleBackgroundWork();
+    assert.equal(weeklyResponses, 9, "Agendas only renews without browser presence even at the request limit.");
+    const hidden = await readVillageState();
+    assert.equal(hidden.villagers[0]!.agenda!.weeklyThrough, agendaDateKey(date(42)));
+    assert.deepEqual(
+      hidden.eventAttempts?.requests?.map((row) => row.id),
+      ["already-used"],
+    );
+    assert.equal(hidden.eventAttempts?.attempts.length, 0);
+    await reconcileVillage({ now: date(35) });
     await villageBackgroundPresence("visible-story-fixture", true);
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 9, "The pending automatic job resumes after the player returns.");
+    assert.equal(weeklyResponses, 9, "Neither another wake nor a return buys the same week twice.");
 
     setToday(42);
     recentSuggestion = agendaBlocksFor((await readVillageState()).villagers[0]!.agenda!, date(42)).find(
