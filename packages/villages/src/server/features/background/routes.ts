@@ -154,7 +154,8 @@ export function registerBackgroundRoutes(
       expired,
       completed: finished.length,
       total: residents.length,
-      ...(legacySummary?.status === "running" || relevant.some(({ job }) => job.status === "running")
+      ...(legacySummary?.status === "running" ||
+      relevant.some(({ job }) => job.status === "running" || job.status === "queued")
         ? { working: true as const }
         : {}),
       ...(retryReason ? { automaticRetryReason: retryReason } : {}),
@@ -331,7 +332,10 @@ export function registerBackgroundRoutes(
           through &&
           calendarReplay(state, today) &&
           !(state.eventAttempts?.simulation?.repeatOf && state.clock?.simulationAt !== undefined);
+        const coverage = agendaCoverage(state, today);
+        const missingAgendas = coverage.residents.length - coverage.ready.length;
         return {
+          ...(missingAgendas ? { missingAgendas } : {}),
           ...(replaying ? { replayThrough: through } : {}),
           ...(state.eventAttempts?.simulation?.steps === 336 &&
           state.eventAttempts.simulation.startingPoint &&

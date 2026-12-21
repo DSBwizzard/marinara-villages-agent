@@ -1,3 +1,4 @@
+import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
 import { decisionCode } from "./resident-decisions.js";
 import { villageLifeReviews } from "../../../shared/helpers/activity-policy.js";
@@ -51,6 +52,7 @@ import { unreadRoomWriting } from "./continuity-retrieval.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import {
   witnessedConversation,
+  publicVisitsAt,
   sceneMeeting,
   socialPlanValid,
   nextPlanningDay,
@@ -186,6 +188,36 @@ export function initiativeContacts(state: VillageState, actor: string, now: Zone
     .map((r) => r.characterId);
 }
 
+function canBookPair(state: VillageState, actor: string, id: string, now: ZonedDate, target: string) {
+  const date = localDateKey(now);
+  return !state.residentPlans.plans.some(
+    (plan) =>
+      plan.kind === "meeting" &&
+      plan.status !== "missed" &&
+      plan.status !== "cancelled" &&
+      (plan.dateKey === target ||
+        (plan.status === "planned" &&
+          (plan.dateKey > date ||
+            (plan.dateKey === date && plan.endMinute > now.getHours() * 60 + now.getMinutes())))) &&
+      [id, actor].every((person) => plan.actors.some((a) => a.id === person)),
+  );
+}
+export function spokenMeeting(
+  state: VillageState,
+  now: ZonedDate,
+  pair: string[],
+  here: { venueId: string; zoneId: string },
+) {
+  if (
+    pair.length !== 2 ||
+    freePlanningReviews(state, now).futureFree <= 0 ||
+    !canBookPair(state, pair[0]!, pair[1]!, now, localDateKey(nextPlanningDay(now))) ||
+    !pair.every((actor, i) => initiativeContacts(state, actor, now, new Set()).includes(pair[1 - i]!))
+  )
+    return;
+  return socialPlanCandidates(state, now, pair, pair[0], here)[0];
+}
+
 export function personalPlans(
   state: VillageState,
   actor: string,
@@ -206,21 +238,7 @@ export function personalPlans(
   const candidates = (tomorrow: boolean) => {
     const target = tomorrow ? localDateKey(nextPlanningDay(now)) : date;
     // Filter before the bounded menu so an already booked pair never hides a viable contact.
-    const eligible = contacts.filter(
-      (id) =>
-        id === actor ||
-        !state.residentPlans.plans.some(
-          (plan) =>
-            plan.kind === "meeting" &&
-            plan.status !== "missed" &&
-            plan.status !== "cancelled" &&
-            (plan.dateKey === target ||
-              (plan.status === "planned" &&
-                (plan.dateKey > date ||
-                  (plan.dateKey === date && plan.endMinute > now.getHours() * 60 + now.getMinutes())))) &&
-            [id, actor].every((person) => plan.actors.some((a) => a.id === person)),
-        ),
-    );
+    const eligible = contacts.filter((id) => id === actor || canBookPair(state, actor, id, now, target));
     return socialPlanCandidates(
       state,
       now,
@@ -475,8 +493,24 @@ export function sharedVisits(village: VillageState, at: ZonedDate, groups: Map<s
           .slice(0, 4)
           .map((r) => r.id);
       }
-      return [...active, undefined].flatMap((plan) => {
-        const actorIds = plan ? plan.actors.map((a) => a.id) : others;
+      // A newcomer gets a fresh conversation only after the scheduled exchange.
+      // Do not expand the original cast or grant access to its earlier dialogue.
+      const crossings = active.flatMap((p) =>
+        village.processedActionIds.includes(p.id + "-encounter")
+          ? publicVisitsAt(village, at, p, ids)
+              .filter((v) => eligible.includes(v.actors[0]!.id))
+              .map((v) => [...p.actors, ...v.actors].map((a) => a.id))
+              .filter(
+                (group) =>
+                  !village.residences.some((row) => row.status !== "current" && group.includes(row.characterId)),
+              )
+          : [],
+      );
+      const parties = [
+        ...active.map((plan) => ({ plan, actorIds: plan.actors.map((a) => a.id) })),
+        ...[...crossings, others].map((actorIds) => ({ plan: undefined, actorIds })),
+      ];
+      return parties.flatMap(({ plan, actorIds }) => {
         if (actorIds.length < 2 || !actorIds.every((id) => ids.includes(id))) return [];
         const id = plan
           ? plan.id + "-encounter"
@@ -613,7 +647,15 @@ export function residentPlanningOpportunity(
       kind: "encounter",
       startsAt,
       endsAt: moment.instant,
-      facts: [moment.localTime + " local time", "Residents currently share this Zone."],
+      facts: [
+        moment.localTime + " local time",
+        "Residents currently share this Zone.",
+        ...(visit.actorIds.length > 2
+          ? [
+              "Begin a fresh exchange. Anyone arriving now can see who is here but did not hear earlier private conversation.",
+            ]
+          : []),
+      ],
     };
   if (turn) {
     const { free } = turn;
@@ -1450,6 +1492,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
   // Ask only for the encounter and witnessed reactions. Keep the same evidence pipeline.
   const meeting = context.bookedMeeting || context.inPassing;
   const review = meeting && shared && listenerReactions(context);
+  const again = context.inPassing && context.plans[0];
   const exchange = [
     ...(context.presentPlace
       ? [
@@ -1479,6 +1522,17 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           'For a new Wish that specifically requires being in THIS Zone, include "requireHere":true. Omit it for portable goals. Only fulfill a Wish when every essential part has actually happened here. A helpful step, a similar outing elsewhere or a missing condition leaves it open. Never fulfill a Wish marked requiresOtherPlace.',
           "Start in the moment. Invitation roles are background. Do not recap scheduling. The invitation establishes only the activity, time and location. A player suggestion leaves everyone free to choose. Never invent prior visits, travel, promises or who first suggested an idea. Check saidBy and daysAgo before mentioning earlier events. If unknown, stay with what is happening here.",
           ...exchange,
+          ...(again
+            ? [
+                "Optional only if both want to meet again. The one opening is here tomorrow, " +
+                  again.dateKey +
+                  " from " +
+                  clock(again.startMinute) +
+                  " to " +
+                  clock(again.endMinute) +
+                  '. Decide for each person separately. If one offers those exact terms aloud and the other clearly accepts, include "meetAgain":{"offer":"offering line ID","accept":"accepting line ID"}. Leave it out for vague interest, refusal or no plans.',
+              ]
+            : []),
           ...(offered.actorIds.some((actor) => activeWishes(context, actor).length)
             ? [
                 'If their aim changes, revise it in place with {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"their exact active Wish ID","text":"full revised first-person aim","source":["self"]}. To give it up include "retire":"withdrawn". Never copy an existing aim into a new Wish.',
@@ -2022,12 +2076,30 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
 function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
   const { id: opportunityId, actorIds } = context.narration.opportunity;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  if (context.inPassing)
+    memoryRequire(!("planId" in payload) && !("planAgreement" in payload), "Use the spoken offer and acceptance");
   if (!("lines" in payload)) {
     if (typeof context.groundedChoices === "number" && listenerReactions(context))
       memoryRequire(!("encounter" in payload), "Return dialogue as lines");
     return payload;
   }
   const { lines, ...rest } = payload;
+  if ("meetAgain" in rest && context.inPassing && context.plans.length === 1) {
+    const { offer, accept } = asRecord(rest.meetAgain);
+    delete (rest as Record<string, unknown>).meetAgain;
+    if (Array.isArray(lines) && typeof offer === "string" && typeof accept === "string") {
+      const speech = lines.map(asRecord);
+      const a = speech.findIndex((l) => l.id === offer),
+        b = speech.findIndex((l) => l.id === accept);
+      if (
+        a >= 0 &&
+        b > a &&
+        speech[a].speakerId !== speech[b].speakerId &&
+        [speech[a], speech[b]].every((l) => !l.kind || l.kind === "dialogue")
+      )
+        Object.assign(rest, { planId: context.plans[0]!.id, planAgreement: [offer, accept] });
+    }
+  }
   memoryRequire(!("encounter" in rest), "Duplicate meeting transcript");
   if (listenerReactions(context) && Array.isArray(lines)) {
     if (typeof context.groundedChoices === "number") {
@@ -2233,8 +2305,7 @@ export function readResidentPlanningProposal(
         !value.invitation &&
         !value.discovery &&
         !value.reflection &&
-        !value.planId &&
-        !value.planAgreement &&
+        (context.inPassing || (!value.planId && !value.planAgreement)) &&
         !value.planWishId &&
         !value.routineIdea &&
         !value.housingRequests.length &&
@@ -2308,6 +2379,9 @@ export function readResidentPlanningProposal(
       Array.isArray(lines) &&
         agreement.size === plan.actors.length &&
         agreement.size === value.planAgreement?.length &&
+        (!context.inPassing ||
+          lines.findIndex((l) => l?.id === value.planAgreement?.[0]) <
+            lines.findIndex((l) => l?.id === value.planAgreement?.[1])) &&
         plan.actors.every(({ id }) =>
           lines.some(
             (line) =>
@@ -2451,9 +2525,26 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
       !context.bookedMeeting &&
         !context.personal &&
         !context.activity &&
-        !context.plans.length &&
         !context.housing.length &&
-        capture.opportunity.kind === "encounter",
+        capture.opportunity.kind === "encounter" &&
+        (!context.plans.length ||
+          (!value.catchup &&
+            context.groundedChoices === 5 &&
+            context.plans.length === 1 &&
+            capture.opportunity.actorIds.length === 2 &&
+            context.plans.every(
+              (p) =>
+                p.kind === "meeting" &&
+                p.followThrough &&
+                p.dateKey ===
+                  localDateKey(
+                    nextPlanningDay(new ZonedDate(capture.opportunity.endsAt, String(context.moment.timeZone))),
+                  ) &&
+                p.venueId === capture.opportunity.venueId &&
+                p.zoneId === capture.opportunity.zoneId &&
+                p.actors.length === 2 &&
+                p.actors.every((a) => capture.actors.some((c) => c.id === a.id && c.incarnation === a.incarnation)),
+            ))),
       "Invalid spontaneous exchange",
     );
   if (context.recalledTerms)

@@ -60,7 +60,7 @@ import { personalPlaces, type PersonalPlace } from "../../domain/rules/life-oppo
 import type { backgroundJobSnapshot, queueBackgroundJob } from "../../jobs/background-work.js";
 import type { completeWithRoom } from "../generation/model-requests.js";
 import type { villagesConnectionIdFor } from "../settings/connections.js";
-import type { readVillageState } from "../world/village-store.js";
+import type { mutateVillageState, readVillageState } from "../world/village-store.js";
 
 const KIND = "weekly-agenda";
 const SUBJECT = "village";
@@ -110,6 +110,7 @@ type Input = {
   dailyPlan?: true;
   ideas?: true;
   fitOpenings?: true;
+  historyRun?: string;
   residents: Array<{
     id: string;
     incarnation: string;
@@ -795,7 +796,36 @@ function starterResult(
   };
 }
 
+function recordBasicAgenda(
+  state: VillageState,
+  resident: VillageState["villagers"][number],
+  now: Date,
+  start: string,
+  simulationId?: string,
+) {
+  const ledger = (state.eventAttempts ??= emptyEventAttempts());
+  ledger.decisions = [
+    ...(ledger.decisions ?? []),
+    {
+      at: now.toISOString(),
+      kind: "Agenda",
+      result: "Used basic Agenda",
+      people: [resident.characterId],
+      historical: false,
+      updates: 0,
+      ...(simulationId ? { simulationId } : {}),
+      source: {
+        opportunityId: "agenda-" + resident.incarnation + "-" + start,
+        incarnations: { [resident.characterId]: resident.incarnation },
+        versions: [],
+        changes: [],
+      },
+    },
+  ].slice(-256);
+}
+
 export function createWeeklyAgenda(ports: {
+  mutateVillageState?: typeof mutateVillageState;
   job: typeof backgroundJobSnapshot;
   queue: typeof queueBackgroundJob;
   models: typeof villagesLanguageModels;
@@ -900,11 +930,11 @@ export function createWeeklyAgenda(ports: {
     return admit(() => queueResidentWeekOnce(state, characterId, actionId));
   }
 
-  function reconcile(state: VillageState, now: Date) {
-    return admit(() => reconcileOnce(state, now));
+  function reconcile(state: VillageState, now: Date, localOnly = false) {
+    return admit(() => reconcileOnce(state, now, localOnly));
   }
 
-  async function reconcileOnce(state: VillageState, now: Date) {
+  async function reconcileOnce(state: VillageState, now: Date, localOnly: boolean) {
     if (!state.villagers.length) return;
     const batch = state.returnCatchup?.batch;
     if (batch && !["completed", "cancelled"].includes(batch.status)) return;
@@ -912,6 +942,9 @@ export function createWeeklyAgenda(ports: {
     if (covered.residents.length === covered.prepared.length) return;
     const authority = await ports.readVillageState({ memories: true });
     if (authority.seed !== state.seed) return;
+    const run = authority.clock?.simulationAt !== undefined ? authority.eventAttempts?.simulation : undefined;
+    // A repeat held for its first step still owns the upcoming renewal.
+    if (run?.repeatOf && run.step === 0) return;
     const { today, start, residents, prepared } = agendaCoverage(authority, now);
     const startKey = agendaDateKey(start);
     const endKey = agendaDateKey(shiftAgendaDate(start, AGENDA_WEEK_DAYS - 1));
@@ -937,6 +970,7 @@ export function createWeeklyAgenda(ports: {
       // Catch-up can pause an admitted week, even after the provider replied.
       // Requeue the identical job so the worker reuses its saved steps and result.
       if (
+        !localOnly &&
         prior?.seed === state.seed &&
         prior.status === "paused" &&
         prior.automaticDate &&
@@ -947,10 +981,66 @@ export function createWeeklyAgenda(ports: {
         await ports.queue({ ...prior, expectedAttempt: prior.attempt, expectedInstanceId: prior.instanceId });
         continue;
       }
-      if (!due) continue;
+      if (localOnly || !due) {
+        // Restoring an earlier world can leave a completed renewal in the spending
+        // history without its dated plans. Never buy that interval a second time.
+        if (
+          !due &&
+          prior?.status === "completed" &&
+          !prior.replacement &&
+          prior.automaticDate &&
+          prior.highWaterDate &&
+          ports.mutateVillageState
+        ) {
+          const last = agendaDateKey(
+            shiftAgendaDate(calendarAt(start, prior.highWaterDate, 720), AGENDA_WEEK_DAYS - 1),
+          );
+          const through = last < endKey ? last : endKey;
+          await ports.mutateVillageState((live) => {
+            if (
+              live.seed !== state.seed ||
+              live.setupAt !== state.setupAt ||
+              live.clock?.revision !== authority.clock?.revision ||
+              live.returnCatchup?.batch?.status !== batch?.status
+            )
+              return;
+            const person = live.villagers.find((p) => p.characterId === id && p.incarnation === subjectId);
+            const agenda = person?.agenda;
+            if (
+              !person ||
+              !agenda ||
+              agenda.personalizationPending ||
+              person.agendaGeneration !== resident.agendaGeneration ||
+              agenda.generatedAt !== resident.agenda?.generatedAt ||
+              agendaReadyOn(agenda, startKey) ||
+              through < startKey
+            )
+              return;
+            // Keep existing blocks, sleep, repairs, work and bookings. Only cover the gap.
+            const adjacent = agendaDateKey(shiftAgendaDate(start, -1));
+            if (
+              !agenda.weeklyFrom ||
+              agenda.weeklyFrom > startKey ||
+              !agenda.weeklyThrough ||
+              agenda.weeklyThrough < adjacent
+            )
+              agenda.weeklyFrom = startKey;
+            if (!agenda.weeklyThrough || agenda.weeklyThrough < through) agenda.weeklyThrough = through;
+            recordBasicAgenda(
+              live,
+              person,
+              now,
+              startKey,
+              live.clock?.simulationAt !== undefined ? live.eventAttempts?.simulation?.id : undefined,
+            );
+          });
+        }
+        continue;
+      }
       const input: Input = {
         ...captureWeek({ ...authority, villagers: [resident] }, today, start, { renew: true, fullVillage: authority }),
         coverage: true,
+        ...(run?.id ? { historyRun: run.id } : {}),
         ideas: true,
         fitOpenings: true,
         distinctDailyActivities: true,
@@ -993,6 +1083,7 @@ export function createWeeklyAgenda(ports: {
             fullVillage: state,
             retry: input,
           }),
+          ...(input.historyRun ? { historyRun: input.historyRun } : {}),
           dailyPlan: input.dailyPlan,
           ideas: input.ideas,
           ...(input.fitOpenings ? { fitOpenings: true as const } : {}),
@@ -1344,25 +1435,7 @@ export function createWeeklyAgenda(ports: {
               weeklyThrough: (existing.weeklyThrough ?? "") > input.end ? existing.weeklyThrough : input.end,
             };
             if (result === "basic" || (input.ideas && !placed.size)) {
-              const ledger = (state.eventAttempts ??= emptyEventAttempts());
-              ledger.decisions = [
-                ...(ledger.decisions ?? []),
-                {
-                  at: now.toISOString(),
-                  kind: "Agenda",
-                  result: "Used basic Agenda",
-                  people: [resident.characterId],
-                  historical: false,
-                  updates: 0,
-                  ...(job?.simulationId ? { simulationId: job.simulationId } : {}),
-                  source: {
-                    opportunityId: "agenda-" + resident.incarnation + "-" + input.start,
-                    incarnations: { [resident.characterId]: resident.incarnation },
-                    versions: [],
-                    changes: [],
-                  },
-                },
-              ].slice(-256);
+              recordBasicAgenda(state, resident, now, input.start, job?.simulationId ?? input.historyRun);
             }
             continue;
           }

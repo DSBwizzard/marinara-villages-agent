@@ -41,6 +41,7 @@ type SimulationReport = {
   requests: number;
   simulation?: Run;
   replayThrough?: string;
+  missingAgendas?: number;
   canRepeat?: boolean;
   problem?: { kind: string; paused: boolean; saved: boolean; diagnostic?: unknown; attempts: number };
   events: {
@@ -1131,11 +1132,19 @@ export function VillageTimeControl({
       <div className="conclusion">
         <div className="check">
           <Icon name="done" size={26} />
-          Simulation complete
+          {history?.missingAgendas ? "Missing Agendas" : "Simulation complete"}
         </div>
         <h2>
           Your {period} in {snapshot?.village.name}
         </h2>
+        {history?.missingAgendas ? (
+          <p>
+            Missing today’s Agendas for {history.missingAgendas}{" "}
+            {history.missingAgendas === 1 ? "villager" : "villagers"}. Check Agendas before continuing.
+          </p>
+        ) : events.some((e) => e.result === "Used basic Agenda") ? (
+          <p>Some villagers used basic routines. See History for details.</p>
+        ) : null}
         <p>{span(run?.startedAt, timeZone, (run?.steps === 1 ? 336 : (run?.steps ?? 0)) * 1800000)}</p>
         <section className="summary">
           <Total

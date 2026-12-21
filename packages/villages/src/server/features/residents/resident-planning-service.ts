@@ -46,6 +46,7 @@ import {
   personalPlans,
   initiativeContacts,
   planningTurn,
+  spokenMeeting,
   buildResidentPlanningMessages,
   localDateKey,
   activityUsed,
@@ -718,6 +719,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       dialogueOnly = inPassing || booked,
       limited = catchup || opportunity.kind === "activity" || dialogueOnly,
       narration = captureResidentNarration(state, opportunity, catchup, share, dialogueOnly);
+    // In a chance conversation both people can decide now. Offer one real
+    // opening here tomorrow, without either person's private planning context.
+    const again =
+      inPassing &&
+      !catchup &&
+      state.villageLife &&
+      opportunity.kind === "encounter" &&
+      spokenMeeting(state, now, opportunity.actorIds, { venueId: opportunity.venueId, zoneId: opportunity.zoneId });
     const venue = opportunity.kind === "encounter" && play.venues.find((v) => v.id === opportunity.venueId);
     const zone = venue && venue.zones?.find((z) => z.id === opportunity.zoneId);
     return {
@@ -791,7 +800,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   .map(({ id, name }) => ({ id, name })),
               })),
       ...(limited
-        ? { plans: [] }
+        ? { plans: again ? [again] : [] }
         : opportunity.id.startsWith("initiative-")
           ? personalOptions(state, opportunity, now, narration.context, conflicts)
           : { plans: state.villageLife ? [] : socialPlanCandidates(state, now, opportunity.actorIds) }),
@@ -1684,13 +1693,16 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ];
       }
       const invite = proposal.invitation;
-      const selectedId = invite
-        ? invite.answer === "counter"
-          ? invite.alternative
-          : invite.answer === "accept"
-            ? invite.offer
-            : undefined
-        : proposal.planId;
+      const selectedId =
+        input.context.inPassing && proposal.planId && !socialPlanValid(next, input.context.plans[0]!, now)
+          ? undefined
+          : invite
+            ? invite.answer === "counter"
+              ? invite.alternative
+              : invite.answer === "accept"
+                ? invite.offer
+                : undefined
+            : proposal.planId;
       acceptSocialPlan(
         next,
         intent && "visit" in intent

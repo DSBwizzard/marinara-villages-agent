@@ -693,6 +693,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     }),
   );
   const weeklyAgenda = createWeeklyAgenda({
+    mutateVillageState,
     job: backgroundJobSnapshot,
     queue: queueBackgroundJob,
     models: villagesLanguageModels,

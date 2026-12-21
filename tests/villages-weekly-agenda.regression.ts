@@ -1,4 +1,4 @@
-// Test cases: weekly-agenda/personal-renewal, weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
+// Test cases: weekly-agenda/restored-renewal, weekly-agenda/personal-renewal, weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
 import { personalPlaces, personalFocus } from "../packages/villages/src/server/domain/rules/life-opportunities.js";
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -667,6 +667,48 @@ await runCase("weekly-agenda/coverage", () => {
   resident.agenda.weeklyThrough = "2026-11-17";
   const restored = coerceVillageState(world);
   assert.equal(todayAgendasPending(restored, after), false);
+});
+
+await runCase("weekly-agenda/restored-renewal", async () => {
+  const { world, resident } = fixture();
+  world.timeZone = "America/Los_Angeles";
+  Object.assign(resident.agenda, { calendarVersion: 1, starterWeekThrough: "2026-11-10" });
+  const before = structuredClone(resident.agenda);
+  const prior = {
+    seed: world.seed,
+    status: "completed",
+    automaticDate: "2026-11-11",
+    highWaterDate: "2026-11-11",
+  } as Job;
+  const service = createWeeklyAgenda({
+    job: async (k, id) => (k === "weekly-agenda" && id === resident.incarnation ? prior : null),
+    readVillageState: async () => structuredClone(world),
+    mutateVillageState: async (change) => {
+      change(world);
+      return world;
+    },
+    queue: async () => {
+      throw Error("Do not buy a restored week twice");
+    },
+  } as Parameters<typeof createWeeklyAgenda>[0]);
+  const now = new Date("2026-11-14T19:00:00Z");
+  assert(todayAgendasPending(world, now));
+  const held = {
+    ...world,
+    clock: { ...world.clock, simulationAt: now.getTime() },
+    eventAttempts: { simulation: { step: 0, repeatOf: "saved" } },
+  } as typeof world;
+  const paused = createWeeklyAgenda({ readVillageState: async () => held } as Parameters<typeof createWeeklyAgenda>[0]);
+  await paused.reconcile(held, now, true);
+  assert(todayAgendasPending(world, now));
+  await service.reconcile(world, now, true);
+  assert(!todayAgendasPending(world, now));
+  await service.reconcile(world, now);
+  await service.reconcile(world, new Date("2026-11-18T19:00:00Z"), true);
+  assert.deepEqual(resident.agenda, { ...before, weeklyFrom: "2026-11-14", weeklyThrough: "2026-11-17" });
+  assert.equal(world.eventAttempts?.decisions?.filter((d) => d.result === "Used basic Agenda").length, 1);
+  assert(!todayAgendasPending(coerceVillageState(world), now));
+  assert(weeklyAgendaDue(prior, world.seed, "2026-11-18"));
 });
 
 await runCase("weekly-agenda/founding-replies", () => {

@@ -181,13 +181,14 @@ export function socialPlanCandidates(
   now = new Date(),
   offeredActors?: readonly string[],
   initiator?: string,
-  tomorrow = false,
+  tomorrow: boolean | { venueId: string; zoneId: string } = false,
   windows = false,
   pendingPeer?: string,
   spareVisits?: SocialPlan[],
 ): SocialPlan[] {
   now = localDate(village, now);
   if (tomorrow && !initiator) return [];
+  const here = typeof tomorrow === "object" ? tomorrow : undefined;
   const day = tomorrow ? nextPlanningDay(now) : now;
   const dateKey = agendaDateKey(day);
   if (!village.villageLife && village.residentPlans.selectedDate >= dateKey) return [];
@@ -229,17 +230,18 @@ export function socialPlanCandidates(
           Math.max(b.startMinute, minute + lead) < b.endMinute &&
           minute + lead < 1440,
       );
-    const earliestAnswer = canAnswerToday
-      ? -lead
-      : receiver < 0
-        ? minute
-        : Math.min(
-            ...blocks[receiver]!.map((b) =>
-              Math.max(b.startMinute, tomorrow ? 0 : minute + lead) < b.endMinute
-                ? Math.max(b.startMinute, tomorrow ? 0 : minute + lead)
-                : Infinity,
-            ),
-          );
+    const earliestAnswer =
+      here || canAnswerToday
+        ? -lead
+        : receiver < 0
+          ? minute
+          : Math.min(
+              ...blocks[receiver]!.map((b) =>
+                Math.max(b.startMinute, tomorrow ? 0 : minute + lead) < b.endMinute
+                  ? Math.max(b.startMinute, tomorrow ? 0 : minute + lead)
+                  : Infinity,
+              ),
+            );
     const revisions = Object.fromEntries(
       group.actors.map((actor) => [
         actor.characterId,
@@ -263,6 +265,7 @@ export function socialPlanCandidates(
           const startsAt = calendarAt(now, dateKey, startMinute);
           for (const venue of village.venues)
             for (const zone of venueZones(venue)) {
+              if (here && (venue.id !== here.venueId || zone.id !== here.zoneId)) continue;
               if (
                 zone.kind === "exterior" ||
                 !actorIds.every((actorId) => canEnter(village, venue.id, zone.id, actorId, startsAt))
@@ -646,10 +649,45 @@ export function sceneMeeting(state: VillageState, plan: SocialPlan) {
     : undefined;
 }
 
+/** Only a deliberate public visit can cross an ongoing meeting. Presence
+ * is checked again at the observation, even if one plan began earlier. */
+export function publicVisitsAt(village: VillageState, at: Date, meeting: SocialPlan, present: readonly string[]) {
+  const venue = village.venues.find((v) => v.id === meeting.venueId);
+  const zone = venue && resolveVenueZone(venue, meeting.zoneId);
+  const minute = at.getHours() * 60 + at.getMinutes();
+  const here = (p: SocialPlan) =>
+    p.followThrough &&
+    p.status === "completed" &&
+    p.dateKey === agendaDateKey(at) &&
+    p.venueId === meeting.venueId &&
+    p.zoneId === meeting.zoneId &&
+    p.startMinute <= minute &&
+    minute < p.endMinute &&
+    p.actors.every(
+      (a) =>
+        present.includes(a.id) &&
+        findCardCharacter(village, a.id)?.incarnation === a.incarnation &&
+        canEnter(village, p.venueId, p.zoneId, a.id, at),
+    );
+  if (
+    !village.villageLife ||
+    meeting.kind !== "meeting" ||
+    !here(meeting) ||
+    !venue ||
+    !zone ||
+    roomRole(venue, zone, meeting.actors[0]!.id) !== "public"
+  )
+    return [];
+  return village.residentPlans.plans.filter(
+    (p) => p.personal && !p.privateTime && here(p) && !meeting.actors.some((a) => a.id === p.actors[0]!.id),
+  );
+}
+
 /** The schedule can establish attendance, never a conversation or fulfillment. */
 export function recordSocialAttendance(village: VillageState, now: Date, conflicts: ReadonlySet<string>): void {
   const at = localDate(village, now);
   const minute = at.getHours() * 60 + at.getMinutes();
+  const arrivals = new Set<string>();
   for (const plan of village.residentPlans.plans) {
     if (!plan.followThrough || !socialContinuationValid(village, plan.id, plan, at)) continue;
     const ids = plan.actors.map(({ id }) => id);
@@ -662,6 +700,46 @@ export function recordSocialAttendance(village: VillageState, now: Date, conflic
     const presence = withVisitorPresence(village, at, villagePresence(village, minute, at));
     if (!ids.every((id) => presence.get(id)?.id === plan.venueId && presence.get(id)?.zoneId === plan.zoneId)) continue;
     recordAttendance(village, village, plan, at);
+    arrivals.add(plan.id);
+  }
+  if (!arrivals.size || !village.villageLife) return;
+  const presence = withVisitorPresence(village, at, villagePresence(village, minute, at));
+  for (const meeting of village.residentPlans.plans) {
+    if (meeting.kind !== "meeting" || meeting.status !== "completed") continue;
+    const present = [...presence]
+      .filter(([id, v]) => !conflicts.has(id) && v?.id === meeting.venueId && v.zoneId === meeting.zoneId)
+      .map(([id]) => id);
+    for (const visit of publicVisitsAt(village, at, meeting, present)) {
+      if (!arrivals.has(meeting.id) && !arrivals.has(visit.id)) continue;
+      const ids = [...meeting.actors, ...visit.actors].map((a) => a.id);
+      const names = ids.map((id) => findCardCharacter(village, id)!.cardSnapshot.name);
+      const venue = village.venues.find((v) => v.id === meeting.venueId)!;
+      const zone = resolveVenueZone(venue, meeting.zoneId)!;
+      retainNativeFact(
+        village,
+        {
+          id: memoryHash([meeting.id, visit.id]) + ":crossing",
+          kind: "meeting",
+          targetId: visit.id,
+          revision: 1,
+          text:
+            names[0] +
+            ", " +
+            names[1] +
+            " and " +
+            names[2] +
+            " saw each other at " +
+            venue.name +
+            " (" +
+            zone.name +
+            ").",
+          witnesses: ids,
+          observedBy: ids,
+        },
+        at.toISOString(),
+        { about: ids, current: false },
+      );
+    }
   }
 }
 

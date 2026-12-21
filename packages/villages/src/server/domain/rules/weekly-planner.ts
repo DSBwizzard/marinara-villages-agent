@@ -383,13 +383,18 @@ export function weeklyPlanner(
           memories: [],
         });
     }
-    if (!key.endsWith(":attendance") || plans.some((p) => p.id === r.targetId) || meetings.has(r.targetId)) continue;
+    const crossing = key.endsWith(":crossing");
+    if (
+      !crossing &&
+      (!key.endsWith(":attendance") || plans.some((p) => p.id === r.targetId) || meetings.has(r.targetId))
+    )
+      continue;
     const when = stamp(e.capturedAt);
     if (within(when.date))
       events.push({
         ...when,
         id: "attendance-" + key,
-        title: "Meeting completed",
+        title: crossing ? "Crossed paths" : "Meeting completed",
         kind: "plan",
         people: r.witnesses.map((id) => person(id, e.actors.find((a) => a.id === id)?.incarnation)),
         lines: [],

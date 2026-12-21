@@ -24,6 +24,8 @@ await withBrowser(browser, async () => {
     let held = false,
       missing = false,
       replayThrough,
+      missingAgendas,
+      basic = false,
       repeatPlan;
     const receipts = new Map();
     let failure = "stale";
@@ -198,6 +200,7 @@ await withBrowser(browser, async () => {
         value = {
           busy: false,
           replayThrough,
+          missingAgendas,
           canRepeat: !!simulation?.startingPoint,
           blocked: held && simulation?.steps === 336,
           problem: held
@@ -215,7 +218,7 @@ await withBrowser(browser, async () => {
                     newWishes: 2,
                     people: "Mara",
                     kind: "Free time",
-                    result: "Considered a private intention",
+                    result: basic ? "Used basic Agenda" : "Considered a private intention",
                     updates: 1,
                   },
                 ]
@@ -431,6 +434,17 @@ await withBrowser(browser, async () => {
     await expect(panel).toContainText("28 of 28 updates used");
     await expect(panel.locator(".summary strong")).toHaveText(["1", "3", "2"]);
     await page.screenshot({ path: ".build-tmp/week-complete-" + width + ".png" });
+    missingAgendas = 3;
+    await tab("Tools");
+    await tab("Simulate");
+    await expect(panel).toContainText("Missing today’s Agendas for 3 villagers");
+    await expect(panel).not.toContainText("Simulation complete");
+    missingAgendas = undefined;
+    basic = true;
+    await tab("Tools");
+    await tab("Simulate");
+    await expect(panel).toContainText("Some villagers used basic routines");
+    basic = false;
     let mark = actions.length;
     await button("Repeat week").click();
     await expect(panel).toContainText("Repeat this week?");

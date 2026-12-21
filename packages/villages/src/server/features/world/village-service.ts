@@ -49,7 +49,7 @@ export interface WorldCoordinationPorts {
   readVillageAuthority: typeof import("./village-store.js").readVillageAuthority;
   mutateMemoryAuthority: (update: (state: VillageState) => void) => Promise<void>;
   reconcileResidentPlanning?: (now: Date) => Promise<void>;
-  reconcileWeeklyAgenda?: (state: VillageState, now: Date) => Promise<void>;
+  reconcileWeeklyAgenda?: (state: VillageState, now: Date, localOnly?: boolean) => Promise<void>;
   simulationPending?: () => Promise<boolean>;
   reconcileNarrative?: (now: Date, simulationStep?: string) => Promise<void>;
   settleResidentAttendance?: (now: Date, simulationStep?: string) => Promise<void>;
@@ -238,7 +238,10 @@ export function createWorldCoordination({
       return snapshot;
     }
 
-    if (calendarReplay(current, now) && !repeatingWeek(current, simulationStep)) return snapshotAfterStep();
+    if (calendarReplay(current, now) && !repeatingWeek(current, simulationStep)) {
+      await reconcileWeeklyAgenda?.(current, now, true);
+      return snapshotAfterStep();
+    }
     await settleResidentAttendance?.(now, simulationStep);
     // Founding owns its optional requests; ordinary pulses must not retry them.
     if (!foundingReadyForPlay(current)) return snapshotAfterStep();

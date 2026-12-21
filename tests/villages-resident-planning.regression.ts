@@ -1,5 +1,5 @@
 import { residentPlanningFixture } from "./helpers/resident-planning.fixture.js";
-// Test cases: resident-planning/private-continuity, resident-planning/protected-initiative, resident-planning/initiative/follow-through, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
+// Test cases: resident-planning/public-arrival, resident-planning/meet-again, resident-planning/private-continuity, resident-planning/protected-initiative, resident-planning/initiative/follow-through, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -24,6 +24,7 @@ import {
   buildResidentPlanningMessages,
   freePlanningReviews,
   sharedVisits,
+  spokenMeeting,
   visitOnArrival,
   personalPlans,
   initiativeIdentity,
@@ -1611,6 +1612,131 @@ await runCase("resident-planning/visit", async () => {
   } finally {
     release();
   }
+});
+
+await runCase("resident-planning/meet-again", async () => {
+  const now = new ZonedDate("2026-12-21T12:00:00Z", "UTC"),
+    f = fixture(now),
+    { state } = f;
+  state.villageLife = { mode: "continuous", returnLimit: 4 };
+  state.venues = state.venues.slice(0, 1);
+  const release = configureVillageClock({ now: () => now, observe: async () => null });
+  try {
+    await f.service.reconcile(now);
+    const input = readResidentPlanningInput(f.queued[0].input);
+    const plan = input.context.plans[0]!;
+    assert(input.context.inPassing && plan?.followThrough && plan.dateKey === "2026-12-22");
+    const lines = f.encounter(input).encounter.lines;
+    lines[0]!.text = "Shall we meet back here tomorrow at " + Math.floor(plan.startMinute / 60) + "?";
+    lines[1]!.text = "Yes, I’ll be here.";
+    for (const choice of [undefined, { offer: "hello", accept: "hello" }, { offer: "answer", accept: "hello" }]) {
+      assert(!readResidentPlanningProposal({ lines, meetAgain: choice }, input.context).planId);
+    }
+    assert.throws(() =>
+      readResidentPlanningProposal({ lines, planId: plan.id, planAgreement: ["hello", "answer"] }, input.context),
+    );
+    const raw = readResidentPlanningProposal({ lines, meetAgain: { offer: "hello", accept: "answer" } }, input.context);
+    assert.throws(() =>
+      readResidentPlanningProposal({ ...raw, planAgreement: ["answer", "hello"] }, input.context, "saved-intent"),
+    );
+    f.payload({ lines, meetAgain: { offer: "hello", accept: "answer" } });
+    const result = await f.service.handler.generate(input);
+    f.service.handler.apply(state, input, result, { retrying: false });
+    assert.equal(f.calls.length, 1);
+    assert.equal(state.residentPlans.plans[0]?.id, plan.id);
+    assert(!spokenMeeting(state, now, ["mara", "leo"], plan));
+    const declined = structuredClone(state);
+    declined.residentPlans.plans = [];
+    declined.eventAttempts!.decisions = [
+      {
+        at: now.toISOString(),
+        result: "decline",
+        people: ["leo", "mara"],
+        kind: "reply",
+        updates: 0,
+        historical: false,
+      },
+    ];
+    assert(!spokenMeeting(declined, now, ["mara", "leo"], plan));
+    assert(!state.residentPlans.invitations?.length);
+    assert.equal(coerceVillageState(state).residentPlans.plans.length, 1);
+    assert(weeklyPlanner(state, "2026-12-21").events.some((e) => e.facts.some((t) => t.includes("Planned a meeting"))));
+  } finally {
+    release();
+  }
+});
+
+await runCase("resident-planning/public-arrival", async () => {
+  const base = new ZonedDate("2026-12-21T12:00:00Z", "UTC"),
+    f = fixture(base),
+    { state } = f;
+  state.villageLife = { mode: "continuous", returnLimit: 4 };
+  state.venues = state.venues.slice(0, 1);
+  const newcomer = structuredClone(state.villagers[0]!);
+  newcomer.characterId = "alex";
+  newcomer.incarnation = "alex";
+  newcomer.cardSnapshot.name = "Alex";
+  state.villagers.push(newcomer);
+  const pair = ["mara", "leo"];
+  const meeting = socialPlanCandidates(state, base, pair).find((p) => p.kind === "meeting")!;
+  const visit = socialPlanCandidates(state, base, ["alex"], "alex").find((p) => p.personal)!;
+  assert(meeting && visit);
+  visit.startMinute = meeting.startMinute;
+  visit.endMinute = meeting.endMinute;
+  acceptSocialPlan(state, [meeting], meeting.id, base);
+  acceptSocialPlan(state, [visit], visit.id, base);
+  const at = new ZonedDate(base.getTime() + (meeting.startMinute - 720 + 1) * 60000, "UTC");
+  const group = new Map([[JSON.stringify(["square", f.zone]), [...pair, "alex"]]]);
+  const paths = (world: typeof state) =>
+    weeklyPlanner(world, meeting.dateKey).events.filter((e) => e.title === "Crossed paths");
+  for (const mode of ["private", "scene", "ordinary"]) {
+    const copy = structuredClone(state);
+    if (mode === "private") copy.residentPlans.plans[1]!.privateTime = true;
+    if (mode === "ordinary") copy.residentPlans.plans.pop();
+    recordSocialAttendance(copy, at, new Set(mode === "scene" ? ["alex"] : []));
+    assert.equal(paths(copy).length, 0);
+    copy.processedActionIds.push(meeting.id + "-encounter");
+    assert.equal(sharedVisits(copy, at, group).length, 0);
+  }
+  recordSocialAttendance(state, at, new Set());
+  recordSocialAttendance(state, at, new Set());
+  assert.deepEqual(
+    sharedVisits(state, at, group).map((v) => v.actorIds),
+    [pair],
+  );
+  const seen = paths(coerceVillageState(state));
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.people.length, 3);
+  assert.equal(seen[0]!.lines.length, 0);
+  assert(!seen[0]!.facts.join("").includes("planned"));
+  const release = configureVillageClock({ now: () => at, observe: async () => null });
+  try {
+    await f.service.reconcile(at, true);
+    const input = readResidentPlanningInput(f.queued[0].input);
+    const lines = f.encounter(input).encounter.lines;
+    lines[0]!.text = "My private code is bluebell.";
+    f.payload({ lines });
+    const result = await f.service.handler.generate(input);
+    f.service.handler.apply(state, input, result, { retrying: false });
+    assert(state.episodes.records.some((e) => e.segments.some((l) => l.content.includes("bluebell"))));
+    await f.service.reconcile(at);
+    const next = readResidentPlanningInput(f.queued[1].input);
+    assert(next.context.inPassing);
+    assert.deepEqual(next.context.narration.opportunity.actorIds, [...pair, "alex"]);
+    assert(!JSON.stringify(buildResidentPlanningMessages(next.context)).includes("bluebell"));
+  } finally {
+    release();
+  }
+  const moving = structuredClone(state);
+  moving.residences.push({ characterId: "alex", status: "pending" } as any);
+  assert.equal(sharedVisits(moving, at, group).length, 0);
+  const fresh = sharedVisits(state, at, group);
+  assert.deepEqual(
+    fresh.map((v) => v.actorIds),
+    [[...pair, "alex"]],
+  );
+  state.processedActionIds.push(fresh[0]!.id);
+  assert.equal(sharedVisits(state, at, group).length, 0);
 });
 
 await runCase("resident-planning/parallel-meetings", async () => {
