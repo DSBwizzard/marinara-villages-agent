@@ -13,7 +13,10 @@ import { residenceProposal } from "../packages/villages/src/server/domain/rules/
 import assert from "node:assert/strict";
 import { configureVillageClock, villageNow } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { createVillageClock } from "../packages/villages/src/server/adapters/time/clock-service.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  coerceVillageState,
+  defaultVillageState,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
 import { agendaDateKey } from "../packages/villages/src/server/domain/rules/agenda-week.js";
@@ -191,7 +194,7 @@ async function fixture() {
       const clock = await f.clock.observe();
       await f.world.reconcileVillage({
         advanceTime: {
-          simulation: { pace: "balanced", id: "simulate-1", step, steps: 2, limit: 0 },
+          simulation: { pace: "off", id: "simulate-1", step, steps: 2 },
           worldId: clock.worldId!,
           revision: clock.revision,
           actionId: "simulate-" + step,
@@ -208,7 +211,7 @@ async function fixture() {
           revision: clock.revision,
           actionId: "simulate-" + step,
           milliseconds: 1_800_000,
-          simulation: { pace: "balanced", id: "simulate-1", step, steps: 2, limit: 64 },
+          simulation: { pace: "balanced", id: "simulate-1", step, steps: 2 },
         },
       });
       assert.equal(f.liveReviews.length, step, "Clock wakes and replayed actions cannot start another review");
@@ -218,7 +221,7 @@ async function fixture() {
     f.release();
   }
 }
-for (const reset of [true, false]) {
+for (const reset of [true, false, "finish"] as const) {
   const f = await fixture();
   try {
     const first = await f.clock.observe();
@@ -227,11 +230,39 @@ for (const reset of [true, false]) {
       revision: first.revision,
       actionId: "resume-1",
       milliseconds: 1800000,
-      simulation: { pace: "balanced" as const, id: "resume-1", step: 1, steps: 336, limit: 64 },
+      simulation: { pace: "balanced" as const, id: "resume-1", step: 1, steps: 336 },
     };
     await f.world.reconcileVillage({ advanceTime: advance });
     const after = await f.clock.observe();
-    if (reset) await f.world.reconcileVillage({ realTime: { worldId: first.worldId!, revision: after.revision } });
+    if (reset === "finish") {
+      for (const [limit, used, expected] of [
+        [64, 2, 28],
+        [3, 1, 3],
+        [64, 30, 30],
+      ] as const) {
+        const legacy = structuredClone(f.state);
+        const run = legacy.eventAttempts!.simulation!;
+        delete run.startedAt;
+        Object.assign(run, { limit, used });
+        const resumed = coerceVillageState(legacy).eventAttempts!.simulation!;
+        assert.equal(resumed.used, used);
+        assert.equal(resumed.limit, expected);
+        assert.equal(resumed.startedAt, new Date(legacy.clock!.simulationAt! - 1_800_000).toISOString());
+      }
+      await assert.rejects(
+        f.world.reconcileVillage({
+          realTime: { worldId: first.worldId!, revision: after.revision, finishSimulation: "stale" },
+        }),
+        /simulation changed/,
+      );
+      await f.world.reconcileVillage({
+        realTime: { worldId: first.worldId!, revision: after.revision, finishSimulation: "resume-1" },
+      });
+      const released = await f.clock.observe();
+      assert.equal(released.simulationHeld, undefined);
+      assert.equal(released.advanceMs, after.advanceMs);
+    } else if (reset)
+      await f.world.reconcileVillage({ realTime: { worldId: first.worldId!, revision: after.revision } });
     else
       await f.world.reconcileVillage({
         advanceTime: { worldId: first.worldId!, revision: after.revision, actionId: "manual", milliseconds: 60_000 },

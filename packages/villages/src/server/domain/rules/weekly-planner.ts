@@ -20,6 +20,11 @@ export function plannerSource(
   planId?: string,
 ) {
   const added = after.continuity.versions.slice(before.continuity.versions.length);
+  const newWishes = new Set(
+    added
+      .filter((v) => v.class === "desire" && !before.continuity.records.some((r) => r.id === v.rootId))
+      .map((v) => v.rootId),
+  ).size;
   const owners = new Map(after.continuity.records.map((r) => [r.id, r.owner]));
   const prior = latestPerspectives(before.continuity);
   const changes = added.flatMap((version) => {
@@ -39,6 +44,7 @@ export function plannerSource(
   );
   return {
     opportunityId,
+    ...(newWishes ? { newWishes } : {}),
     incarnations,
     versions: added.map((v) => v.id),
     changes,
@@ -455,6 +461,11 @@ export function weeklyPlanner(
     residents,
     events,
     complete:
-      !!run && run.steps === 336 && run.step === run.steps && !!run.finishedAt && within(stamp(run.finishedAt).date),
+      !!run &&
+      !run.restored &&
+      run.steps === 336 &&
+      run.step === run.steps &&
+      !!run.finishedAt &&
+      within(stamp(run.finishedAt).date),
   };
 }

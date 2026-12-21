@@ -4,11 +4,11 @@ import { badRequest, conflict } from "./errors.js";
 import {
   DEFAULT_VILLAGE_LIFE,
   isVillageBackgroundPace,
-  MAX_SIMULATION_REQUESTS,
+  simulationAllowance,
   VILLAGE_ACTIVITY_POLICY,
 } from "../../../shared/helpers/activity-policy.js";
 import type { VillageState } from "../models/world.js";
-import { localDateKey, planningAllowance } from "./resident-planning.js";
+import { activityUsed, localDateKey, planningAllowance } from "./resident-planning.js";
 
 export type EventAttemptLedger = {
   highWaterDate: string;
@@ -17,6 +17,10 @@ export type EventAttemptLedger = {
     pace?: SimulationStep["pace"];
     actionId: string;
     used: number;
+    limit: number;
+    startedAt?: string;
+    restored?: true;
+    meetings?: number;
     advancedAt: number;
     finishedAt?: string;
   };
@@ -28,6 +32,7 @@ export type EventAttemptLedger = {
     sameOuting?: number;
     source?: {
       opportunityId: string;
+      newWishes?: number;
       incarnations: Record<string, string>;
       versions: string[];
       changes: { from: string; to: string; before?: string; after: string }[];
@@ -48,6 +53,7 @@ export type EventAttemptLedger = {
     date: string;
     at: string;
     meeting?: string;
+    retries?: number;
     batchId?: string;
     origin?: "resident" | "world" | "scene";
   }[];
@@ -62,10 +68,9 @@ function validStep(step: Omit<SimulationStep, "pace"> & { pace?: SimulationStep[
     Number.isSafeInteger(step.step) &&
     step.step >= 1 &&
     step.step <= step.steps &&
-    Number.isSafeInteger(step.limit) &&
-    step.limit >= 0 &&
-    step.limit <= MAX_SIMULATION_REQUESTS &&
-    (step.pace === undefined || (isVillageBackgroundPace(step.pace) && (step.pace !== "off" || step.limit === 0)))
+    (step.startingPoint === undefined ||
+      (typeof step.startingPoint === "string" && step.startingPoint.length <= 256)) &&
+    (step.pace === undefined || isVillageBackgroundPace(step.pace))
   );
 }
 export function validSavedSimulation(raw: unknown) {
@@ -77,6 +82,12 @@ export function validSavedSimulation(raw: unknown) {
     (run.step === 1) === (run.id === run.actionId) &&
     Number.isSafeInteger(run.used) &&
     run.used >= 0 &&
+    // Earlier previews allowed up to 320 requests in a saved run.
+    Number.isSafeInteger(run.limit) &&
+    run.limit <= 320 &&
+    (run.pace !== "off" || run.limit === 0) &&
+    (run.startedAt === undefined ||
+      (typeof run.startedAt === "string" && Number.isFinite(Date.parse(run.startedAt)))) &&
     run.used <= run.limit &&
     Number.isSafeInteger(run.advancedAt) &&
     run.advancedAt >= 0
@@ -88,34 +99,39 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
   if (
     !step ||
     !validStep(step) ||
+    "limit" in step ||
     !isVillageBackgroundPace(step.pace) ||
     request.milliseconds !== (step.steps === 1 ? 604_800_000 : 1_800_000)
   )
-    throw badRequest("Choose a simulation length, Pace and request allowance.");
+    throw badRequest("Choose a simulation length and Activity.");
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   const prior = ledger.simulation;
   if (step.step === 1) {
     if (request.actionId !== step.id) throw conflict("Start a new simulation.");
   } else if (
     !prior ||
+    prior.restored ||
     step.id !== prior.id ||
-    step.limit !== prior.limit ||
+    step.startingPoint !== prior.startingPoint ||
     step.pace !== prior.pace ||
     step.steps !== prior.steps ||
     step.step !== prior.step + 1 ||
-    prior.id === request.actionId ||
-    (prior.limit && prior.used >= prior.limit)
+    prior.id === request.actionId
   ) {
-    throw conflict("This simulation changed or reached its request limit. Start a new run.");
+    throw conflict("This simulation changed. Refresh Debug.");
   }
   ledger.simulation = {
     id: step.id,
     pace: step.pace,
     steps: step.steps,
     step: step.step,
-    limit: step.limit,
+    limit: step.step === 1 ? simulationAllowance(step.pace, state.villagers.length, step.steps) : prior!.limit,
+    startingPoint: step.startingPoint,
+    startedAt:
+      step.step === 1 && until ? new Date(until.getTime() - request.milliseconds).toISOString() : prior?.startedAt,
     actionId: request.actionId,
     used: step.step === 1 ? 0 : prior!.used,
+    meetings: step.step === 1 ? 0 : (prior!.meetings ?? 0),
     advancedAt,
     ...(until && step.step === step.steps ? { finishedAt: until.toISOString() } : {}),
   };
@@ -129,7 +145,7 @@ export function releaseFinishedSimulation(state: VillageState, actionId?: string
     run?.actionId !== actionId ||
     clock?.simulationAt === undefined ||
     clock.lastAdvance?.actionId !== actionId ||
-    (run.step < run.steps && (!run.limit || run.used < run.limit))
+    run.step < run.steps
   )
     return;
   clock.advanceMs = Math.max(0, clock.simulationAt - wall);
@@ -157,57 +173,73 @@ export function planningView(state: VillageState, pace?: SimulationStep["pace"])
         villageLife: state.villageLife ?? { ...DEFAULT_VILLAGE_LIFE, mode: "visible" },
       };
 }
-export function recentLifeRequests(state: VillageState, wallTime = Date.now()) {
-  return (state.eventAttempts?.requests ?? []).filter((row) => row.wallTime > wallTime - 86_400_000);
-}
+/** A retry shares the original opportunity identity, but needs another Activity slot. */
 export function lifeRequestAvailable(
   state: VillageState,
   batchId?: string,
-  wallTime = Date.now(),
   simulationStep?: string,
+  date?: string,
 ): boolean {
-  const run = state.eventAttempts?.simulation;
-  if (
-    batchId &&
-    state.returnCatchup?.batch?.id === batchId &&
-    state.returnCatchup.batch.simulationPace !== undefined &&
-    simulationAbsence(state, batchId)?.pace !== state.returnCatchup.batch.simulationPace
-  )
-    return false;
-  if (simulationStep !== undefined || simulationAbsence(state, batchId))
+  const ledger = state.eventAttempts;
+  const batch = batchId && state.returnCatchup?.batch?.id === batchId ? state.returnCatchup.batch : undefined;
+  const absence = simulationAbsence(state, batchId);
+  if (batch?.simulationPace !== undefined && absence?.pace !== batch.simulationPace) return false;
+  if (simulationStep !== undefined || absence) {
+    const run = ledger?.simulation;
+    if (
+      !run ||
+      run.restored ||
+      run.pace === "off" ||
+      run.used >= run.limit ||
+      (batchId ? !absence : run.steps === 1 || simulationStep !== run.actionId)
+    )
+      return false;
+  }
+  if (batch) {
+    const used = ledger?.attempts.reduce((n, a) => n + (a.batchId === batch.id ? 1 + (a.retries ?? 0) : 0), 0) ?? 0;
+    if (!(used < batch.opportunityLimit)) return false;
+    if (date && date !== batch.budgetDate) return false;
     return (
-      !!run &&
-      run.pace !== "off" &&
-      (batchId ? run.steps === 1 && run.id === batchId : run.steps !== 1) &&
-      (simulationStep === undefined || simulationStep === run.actionId) &&
-      run.used < run.limit
+      activityUsed(state, batch.budgetDate) <
+      (batch.dailyReviewLimit ??
+        (state.backgroundPace === "off" ? VILLAGE_ACTIVITY_POLICY.lively.reviews : planningAllowance(state)))
     );
-  const life = state.villageLife;
-  if (!life) return true;
+  }
+  if (batchId && !absence) return false;
+  if (!date) return true;
   return (
-    recentLifeRequests(state, wallTime).length < life.requestLimit &&
-    (!batchId ||
-      (state.eventAttempts?.requests ?? []).filter((row) => row.batchId === batchId).length < life.returnLimit)
+    date >= (ledger?.highWaterDate ?? "") &&
+    activityUsed(state, date) < planningAllowance(planningView(state, stepPace(state, simulationStep)))
   );
 }
+
+/** Called in the same transaction as reserveEventAttempt. First sends already own their slot. */
 export function reserveLifeRequest(
   state: VillageState,
   id: string,
   batchId?: string,
-  wallTime = Date.now(),
   simulationStep?: string,
+  retry = false,
+  wallTime = Date.now(),
 ) {
-  if (!lifeRequestAvailable(state, batchId, wallTime, simulationStep))
-    throw new Error("Village Life has reached its request limit.");
+  const ledger = state.eventAttempts!;
+  const attempt = ledger.attempts.find((a) => a.id === id);
+  if (!attempt || attempt.batchId !== batchId) throw new Error("The Activity reservation changed.");
+  if (retry) {
+    if (!lifeRequestAvailable(state, batchId, simulationStep, attempt.date))
+      throw new Error("Activity allowance reached.");
+    attempt.retries = (attempt.retries ?? 0) + 1;
+  }
   if (simulationStep !== undefined || simulationAbsence(state, batchId)) {
-    state.eventAttempts!.simulation!.used++;
+    const run = ledger.simulation;
+    if (!run || run.used >= run.limit || (batchId ? run.id !== batchId : run.actionId !== simulationStep))
+      throw new Error("The simulation changed.");
+    run.used++;
     return;
   }
   if (!state.villageLife) return;
-  const ledger = (state.eventAttempts ??= emptyEventAttempts());
-  ledger.requests = (ledger.requests ?? []).filter(
-    (row) => row.wallTime > wallTime - 86_400_000 || (batchId && row.batchId === batchId),
-  );
+  // Short diagnostic history only. Spending is governed by Village dates, never wall time.
+  ledger.requests = (ledger.requests ?? []).filter((row) => row.wallTime > wallTime - 86_400_000).slice(-119);
   ledger.requests.push({ id, wallTime, ...(batchId ? { batchId } : {}) });
 }
 export function activityDate(state: Pick<VillageState, "timeZone">, now: Date): string {
@@ -224,7 +256,7 @@ export function nextEventAttemptAt(state: VillageState, now: Date): number | nul
   if (date < ledger.highWaterDate) return null;
   const last = Date.parse(ledger.lastAttemptAt);
   let next = Number.isFinite(last) ? last + policy.intervalMs : now.getTime();
-  if (ledger.attempts.filter((row) => row.date === date).length >= planningAllowance(state)) {
+  if (activityUsed(state, date) >= planningAllowance(state)) {
     const midnight = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
     midnight.setDate(midnight.getDate() + 1);
     midnight.setHours(0, 0, 0, 0);
@@ -249,15 +281,12 @@ export function eventAttemptAvailable(
       batch.id === batchId &&
       batch.status === "running" &&
       batch.budgetDate === date &&
-      (batch.dailyReviewLimit ??
-        (state.backgroundPace === "off" ? VILLAGE_ACTIVITY_POLICY.lively.reviews : planningAllowance(state))) >
-        ledger.attempts.filter((row) => row.date === date).length &&
-      batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length
+      lifeRequestAvailable(state, batchId, simulationStep, date)
     );
-  if (active || !lifeRequestAvailable(state, undefined, Date.now(), simulationStep)) return false;
+  if (active || !lifeRequestAvailable(state, undefined, simulationStep, date)) return false;
   const planning = planningView(state, stepPace(state, simulationStep));
   // A second attended booking in the same interval owns its own review. Only
-  // timing changes. Per-day, real-time and simulation limits all remain binding.
+  // timing changes. Each meeting still needs an Activity slot.
   let overlapping = false;
   if (meeting) {
     const at = new ZonedDate(new Date(now), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -289,7 +318,6 @@ export function eventAttemptAvailable(
         new ZonedDate(new Date(now).toISOString(), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       ) &&
     date >= ledger.highWaterDate &&
-    planningAllowance(planning) > ledger.attempts.filter((row) => row.date === date).length &&
     (overlapping ||
       !ledger.lastAttemptAt ||
       now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[planning.backgroundPace].intervalMs)

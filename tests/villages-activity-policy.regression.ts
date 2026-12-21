@@ -1,3 +1,4 @@
+import { WorkFailureError } from "../packages/villages/src/server/domain/rules/work-failure.js";
 import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
 import { discoverReturnBatch } from "../packages/villages/src/server/domain/rules/return-catchup-state.js";
 import { villageLifeReviews } from "../packages/villages/src/shared/helpers/activity-policy.js";
@@ -181,11 +182,14 @@ for (const evidence of [
           error: "Saved work needs recovery.",
         };
   if (evidence === "limit" || evidence === "limit-retry") {
-    state.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
+    state.villageLife = { mode: "continuous", returnLimit: 1 };
+    state.returnCatchup.batch!.dailyReviewLimit = 2;
+    if (evidence === "limit-retry") state.returnCatchup.batch!.opportunityLimit = 2;
+    reserveEventAttempt(state, job.id, activityDate(state, returned), returned.getTime(), "return");
     reserveLifeRequest(state, job.id, "return");
     if (evidence === "limit-retry") {
       state.villageLife.returnLimit = 2;
-      reserveLifeRequest(state, job.id, "return");
+      reserveLifeRequest(state, job.id, "return", undefined, true);
       job.automaticRetryUsed = true;
     }
     Object.assign(job, {
@@ -204,7 +208,7 @@ for (const evidence of [
     });
   }
   if (evidence.startsWith("held-")) {
-    state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+    state.villageLife = { mode: "continuous", returnLimit: 8 };
     state.eventAttempts = {
       attempts: [],
       lastAttemptAt: "",
@@ -299,6 +303,7 @@ const releaseClock = configureVillageClock({
 const rows = new Map<string, any>();
 const context = createBackgroundContext();
 let calls = 0;
+let scenario = "month";
 const model: any = {
   fitContext: (messages: unknown[]) => ({ messages, estimatedTokensBefore: 50 }),
   connectionId: "fixture",
@@ -349,6 +354,15 @@ const service = createBackgroundWork({
         async generate() {
           const complete = context.backgroundCalls.getStore()!;
           await complete(model, [{ role: "user", content: "first" }], 100, { checkpointId: "first", debugMode: false });
+          if (scenario === "success") return {};
+          if (scenario !== "month") {
+            if (scenario === "midnight") instant = new Date("2026-11-04T00:01:00Z");
+            throw new WorkFailureError({
+              cause: "invalid_json",
+              stage: "resident-planning",
+              message: "Unreadable reply",
+            });
+          }
           instant = new Date("2026-11-01T00:31:00Z");
           reserveEventAttempt(world, "next-month", "2026-11-01", instant.getTime());
           assert.equal(world.eventAttempts!.attempts.length, 1, "The new month retires the old ledger row.");
@@ -365,7 +379,7 @@ const service = createBackgroundWork({
 });
 const stop = service.startBackgroundWork({ now: () => 0 });
 try {
-  world.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 2 };
+  world.villageLife = { mode: "continuous", returnLimit: 2 };
   assert.equal(service.hasVillagePresence(), false);
   await service.queueBackgroundJob({
     kind: "resident-planning",
@@ -387,6 +401,38 @@ try {
     world.eventAttempts!.attempts.map((row) => row.id),
     ["next-month"],
   );
+  const send = async (subjectId: string) => {
+    await service.queueBackgroundJob({
+      kind: "resident-planning",
+      subjectId,
+      seed: world.seed,
+      revision: instant.toISOString(),
+      finite: false,
+      label: "Activity",
+      automaticDate: activityDate(world, instant),
+      input: residentPlanningInput(world, "actor", instant.toISOString(), subjectId),
+    });
+    await service.settleBackgroundWork();
+    return service.backgroundJobSnapshot("resident-planning", subjectId);
+  };
+  world.backgroundPace = "quiet";
+  instant = new Date("2026-11-02T10:00:00Z");
+  scenario = "last";
+  assert.equal((await send("final-slot"))?.status, "obsolete");
+  assert.equal(calls, 2, "One Quiet slot cannot buy a retry");
+  world = coerceVillageState(structuredClone(world));
+  assert.equal((await send("lost-race"))?.status, "obsolete");
+  assert.equal(calls, 2, "Losing the final slot does not park or send a queued request");
+  scenario = "midnight";
+  world.backgroundPace = "balanced";
+  instant = new Date("2026-11-03T23:59:00Z");
+  assert.equal((await send("final-slot"))?.status, "obsolete");
+  assert.equal(calls, 3, "A retry cannot use yesterday's allowance after midnight");
+  instant = new Date("2026-11-04T00:31:00Z");
+  scenario = "success";
+  const nextDay = await send("final-slot");
+  assert.equal(nextDay?.status, "completed", nextDay?.error);
+  assert.equal(calls, 4, "An unusable last answer does not block the next day");
 } finally {
   stop();
   releaseClock();
@@ -394,7 +440,7 @@ try {
 
 {
   const world = defaultVillageState();
-  world.villageLife = { mode: "continuous", requestLimit: 3, returnLimit: 1 };
+  world.villageLife = { mode: "continuous", returnLimit: 1 };
   const wall = Date.parse("2026-10-01T01:00:00Z");
   for (const [n, scale] of [
     [1, 1],
@@ -407,14 +453,24 @@ try {
       (["quiet", "balanced", "lively"] as const).map((pace) => villageLifeReviews(pace, n)),
       [scale, 2 * scale, 4 * scale],
     );
-  reserveLifeRequest(world, "first", "return", wall);
-  assert.throws(() => reserveLifeRequest(world, "retry", "return", wall + 1));
-  reserveLifeRequest(world, "second", undefined, wall + 2);
-  reserveLifeRequest(world, "second", undefined, wall + 3);
-  const reloaded = coerceVillageState(structuredClone(world));
-  assert.equal(lifeRequestAvailable(reloaded, undefined, wall + 86_399_999), false);
-  assert.equal(lifeRequestAvailable(reloaded, undefined, wall + 86_400_000), true);
-  assert.equal(lifeRequestAvailable(reloaded, "return", wall + 86_400_000), false);
+  const three = socialWorldFixture();
+  three.villageLife = { mode: "continuous", returnLimit: 8 };
+  three.backgroundPace = "balanced";
+  const date = activityDate(three, new Date(wall));
+  for (const [i, origin] of (["resident", "world"] as const).entries()) {
+    const id = "attempt-" + i;
+    reserveEventAttempt(three, id, date, wall + i * 3600000, undefined, origin);
+    reserveLifeRequest(three, id);
+    reserveLifeRequest(three, id, undefined, undefined, true);
+  }
+  const reloaded = coerceVillageState(structuredClone(three));
+  assert.equal(lifeRequestAvailable(reloaded, undefined, undefined, date), false);
+  assert.throws(() => reserveLifeRequest(reloaded, "attempt-1", undefined, undefined, true));
+  assert.equal(eventAttemptAvailable(reloaded, date, wall + 7200000), false);
+  assert.equal(
+    eventAttemptAvailable(reloaded, activityDate(reloaded, new Date(wall + 86400000)), wall + 86400000),
+    true,
+  );
   assert.throws(() => coerceVillageState({ ...world, villageLife: { ...world.villageLife, requestLimit: -1 } }));
   assert.throws(() => coerceVillageState({ ...world, eventAttempts: { ...world.eventAttempts, requests: [{}] } }));
 }
@@ -422,19 +478,31 @@ try {
 {
   const state = socialWorldFixture();
   state.backgroundPace = "off";
-  state.villageLife = { mode: "visible", requestLimit: 12, returnLimit: 0 };
+  state.villageLife = { mode: "visible", returnLimit: 0 };
   const wall = Date.now();
-  for (let n = 0; n < 12; n++) reserveLifeRequest(state, "normal-" + n, undefined, wall);
+  state.eventAttempts = {
+    attempts: [],
+    lastAttemptAt: "",
+    highWaterDate: "",
+    requests: Array.from({ length: 12 }, (_, n) => ({ id: "normal-" + n, wallTime: wall })),
+  };
   const ordinary = structuredClone(state.eventAttempts!.requests);
   const settings = structuredClone(state.villageLife);
-  const action = (step: number, limit = 64) => ({
+  const action = (step: number, limit?: number) => ({
     worldId: "test",
     revision: step,
     actionId: "test-" + step,
     milliseconds: 1_800_000,
-    simulation: { pace: "balanced" as const, id: "test-1", steps: 336, step, limit },
+    simulation: {
+      pace: "balanced" as const,
+      id: "test-1",
+      steps: 336,
+      step,
+      ...(limit === undefined ? {} : { limit }),
+    },
   });
-  for (const invalid of [-1, 321, 1.5, NaN]) assert.throws(() => advanceSimulation(state, action(1, invalid), wall));
+  for (const invalid of [-1, 321, 1.5, NaN, 64, 0])
+    assert.throws(() => advanceSimulation(state, action(1, invalid), wall));
   for (let step = 1; step <= 336; step++) {
     const request = action(step);
     if (step === 2) {
@@ -445,23 +513,27 @@ try {
       assert.throws(() => advanceSimulation(state, action(3), wall));
     }
     advanceSimulation(state, request, wall);
+    if (step === 1) state.eventAttempts!.simulation!.meetings = 1;
+    assert.equal(state.eventAttempts!.simulation!.meetings, 1);
     const now = Date.parse("2026-10-25T00:00:00Z") + (step - 1) * 1_800_000;
     const date = activityDate(state, new Date(now));
     assert.equal(eventAttemptAvailable(state, date, now), false);
-    assert.equal(lifeRequestAvailable(state, undefined, wall, "test-" + (step - 1)), false);
+    assert.equal(lifeRequestAvailable(state, undefined, "test-" + (step - 1)), false);
     if (!eventAttemptAvailable(state, date, now, undefined, request.actionId)) continue;
     reserveEventAttempt(state, request.actionId, date, now, undefined, "resident", request.actionId);
     // Every scripted review needs its retry.
     for (let attempt = 0; attempt < 2; attempt++)
-      reserveLifeRequest(state, request.actionId, undefined, wall, request.actionId);
+      reserveLifeRequest(state, request.actionId, undefined, request.actionId, attempt === 1);
   }
-  assert.equal(state.eventAttempts?.simulation?.used, 56, "Seven days with four reviews and one retry each");
+  assert.equal(state.eventAttempts?.simulation?.used, 28, "Every retry counts against four calls a day");
   assert.deepEqual(state.eventAttempts?.requests, ordinary);
   assert.deepEqual(state.villageLife, settings);
   const saved = coerceVillageState(structuredClone(state));
   assert.deepEqual(saved.eventAttempts?.simulation, state.eventAttempts?.simulation);
-  saved.eventAttempts!.simulation!.used = 65;
-  assert.throws(() => coerceVillageState(saved), /spending/);
+  assert.equal(saved.eventAttempts!.simulation!.limit, 28);
+  assert.equal(saved.eventAttempts!.simulation!.step, 336);
+  saved.eventAttempts!.simulation!.used = 29;
+  assert.throws(() => coerceVillageState(saved), /Activity history/);
   const until = new Date("2026-11-15T12:00:00Z");
   state.returnCatchup = { capture: captureReturnContext(state, new Date(until.getTime() - 604800000)) };
   advanceSimulation(
@@ -470,19 +542,25 @@ try {
       ...action(1),
       actionId: "away",
       milliseconds: 604800000,
-      simulation: { pace: "balanced", id: "away", step: 1, steps: 1, limit: 2 },
+      simulation: { pace: "balanced", id: "away", step: 1, steps: 1 },
     },
     wall,
   );
   discoverReturnBatch(state, until, "away");
-  assert.equal(state.returnCatchup.batch?.opportunityLimit, 2);
+  assert.equal(state.returnCatchup.batch?.opportunityLimit, 4);
   assert.equal(state.returnCatchup.batch?.dailyReviewLimit, 4);
   assert.equal(state.backgroundPace, "off");
-  assert.equal(lifeRequestAvailable(state, "real-batch", wall), false);
-  assert.equal(lifeRequestAvailable(state, undefined, wall, "test-336"), false);
-  reserveLifeRequest(state, "return", "away", wall);
-  reserveLifeRequest(state, "return", "away", wall);
-  assert.throws(() => reserveLifeRequest(state, "return", "away", wall));
+  assert.equal(lifeRequestAvailable(state, "real-batch"), false);
+  assert.equal(lifeRequestAvailable(state, undefined, "test-336"), false);
+  state.returnCatchup.batch!.status = "running";
+  for (const id of ["first", "second"]) {
+    reserveEventAttempt(state, id, state.returnCatchup.batch!.budgetDate!, until.getTime(), "away");
+    reserveLifeRequest(state, id, "away");
+    reserveLifeRequest(state, id, "away", undefined, true);
+  }
+  assert.equal(state.eventAttempts!.simulation!.used, 4);
+  assert.equal(lifeRequestAvailable(state, "away"), false);
+  assert.throws(() => reserveLifeRequest(state, "second", "away", undefined, true));
   assert.deepEqual(state.eventAttempts?.requests, ordinary);
   assert.deepEqual(state.villageLife, settings);
 }

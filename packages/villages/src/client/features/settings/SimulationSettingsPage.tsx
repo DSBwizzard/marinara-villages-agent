@@ -23,16 +23,12 @@ export function SimulationSettingsPage({
   settingsError,
   reportLocalDraftStatus,
 }: Props) {
-  const { backgroundPace: current, villageLife: saved, lifeRequests = 0 } = snapshot.settings;
-  const limit = saved?.requestLimit ?? DEFAULT_VILLAGE_LIFE.requestLimit;
+  const { backgroundPace: current, villageLife: saved } = snapshot.settings;
   const [pace, setPace] = useState(current);
-  const [requests, setRequests] = useState(String(limit));
-  const maximum = Number(requests);
-  const valid = Number.isSafeInteger(maximum) && maximum >= 1 && maximum <= 100;
   const agendasOnly = pace === "off";
   // A previous play-only preference must never become permission for unattended reviews on load.
   const legacy = current !== "off" && saved?.mode !== "continuous";
-  const dirty = pace !== current || maximum !== limit;
+  const dirty = pace !== current;
   const applying = !agendasOnly && (dirty || legacy);
   useLayoutEffect(() => {
     reportLocalDraftStatus("simulation", { dirty, busy });
@@ -45,19 +41,16 @@ export function SimulationSettingsPage({
         void saveBackgroundPace("off");
         return;
       }
-      setRequests(String(limit));
     }
     setPace(next);
   }
   function apply() {
-    if (!applying || !valid) return;
+    if (!applying) return;
     void saveBackgroundPace(pace, undefined, {
       mode: "continuous",
-      requestLimit: maximum,
       returnLimit: saved?.returnLimit ?? DEFAULT_VILLAGE_LIFE.returnLimit,
     });
   }
-  const shownLimit = valid ? maximum : limit;
   return (
     <section className={`${ELEMENT_TAG}-panel ${ELEMENT_TAG}-menu-content`} role="main">
       <style>{SIMULATION_STYLES}</style>
@@ -105,7 +98,7 @@ export function SimulationSettingsPage({
                     {VILLAGE_ACTIVITY_POLICY[key].label}
                   </strong>
                   <span>
-                    {count} {count === 1 ? "review" : "reviews"} <span className="sim-period">per day</span>
+                    {count} {count === 1 ? "request" : "requests"} <span className="sim-period">per day</span>
                   </span>
                 </button>
               );
@@ -114,55 +107,31 @@ export function SimulationSettingsPage({
         </div>
         {agendasOnly ? (
           <p className="sim-card" role="status">
-            <strong>No new reviews.</strong> Schedules and commitments continue. Requests in progress can finish.
+            <strong>Agendas only.</strong> Schedules and commitments continue. Requests in progress can finish.
           </p>
         ) : (
           <>
-            <div className="sim-group sim-row">
-              <label htmlFor={ELEMENT_TAG + "-simulation-limit"}>
-                <strong>Spending limit</strong>
-                <span>AI requests per 24 real hours</span>
-              </label>
-              <input
-                type="number"
-                id={ELEMENT_TAG + "-simulation-limit"}
-                value={requests}
-                autoComplete="off"
-                disabled={busy}
-                min={1}
-                max={100}
-                required
-                aria-invalid={!valid}
-                onChange={(e) => setRequests(e.target.value)}
-              />
-            </div>
-            {!valid && <p role="alert">Enter a whole number from 1 to 100.</p>}
-            <div className="sim-card" role="status">
-              <div className="sim-row">
-                <strong>{applying ? "After you apply" : "Last 24 hours"}</strong>
-                <span>
-                  <b>
-                    {lifeRequests} of {shownLimit}
-                  </b>{" "}
-                  requests used
-                </span>
-              </div>
-              <div className="sim-meter" aria-hidden="true">
-                <div style={{ width: Math.min(100, (lifeRequests / shownLimit) * 100) + "%" }} />
-              </div>
-            </div>
+            <p className="sim-card" role="status">
+              Retries and catch-up count toward the daily total. Weekly Agendas use separate AI requests.
+            </p>
             {applying && (
               <div className="sim-row sim-actions">
                 <span>
                   {legacy ? (
-                    "Apply to allow reviews while Villages is closed."
+                    <>
+                      Apply to allow activity while Villages is closed.
+                      {!saved &&
+                        " Current maximum while playing is " +
+                          VILLAGE_ACTIVITY_POLICY[current].reviews +
+                          " requests per day."}
+                    </>
                   ) : (
                     <>
                       Currently <b>{VILLAGE_ACTIVITY_POLICY[current].label}</b>
                     </>
                   )}
                 </span>
-                <button type="button" disabled={busy || !valid} onClick={apply}>
+                <button type="button" disabled={busy} onClick={apply}>
                   Apply changes
                 </button>
               </div>

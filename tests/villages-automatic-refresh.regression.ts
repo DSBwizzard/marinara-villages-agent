@@ -880,7 +880,7 @@ async function main() {
     await mutateVillageState((state) => {
       state.villagers = state.villagers.filter(({ characterId }) => characterId === "Ari");
       state.backgroundPace = "off";
-      state.villageLife = { mode: "visible", requestLimit: 1, returnLimit: 0 };
+      state.villageLife = { mode: "visible", returnLimit: 0 };
       state.eventAttempts = {
         attempts: [],
         lastAttemptAt: "",

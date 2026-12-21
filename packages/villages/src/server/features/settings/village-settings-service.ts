@@ -44,8 +44,7 @@ export function createVillageSettings({
   /** Set the allowance for optional resident planning and new Wishes. */
   async function setVillageBackgroundPace(value: unknown, life?: unknown): Promise<VillageSnapshot> {
     const pace = readVillageBackgroundPace(value);
-    if (life !== undefined && !isVillageLife(life))
-      throw badRequest("Choose a Village Life mode and valid request limits.");
+    if (life !== undefined && !isVillageLife(life)) throw badRequest("Choose a valid Activity setting.");
     const state = await mutateVillageState((state) => {
       const catchup = state.returnCatchup?.batch?.status;
       if (catchup === "queued" || catchup === "running")
@@ -58,7 +57,7 @@ export function createVillageSettings({
         );
       if (isVillageLife(life)) {
         if (batch?.status === "failed") throw conflict("Resolve catch-up before changing Village Life.");
-        state.villageLife = { mode: life.mode, requestLimit: life.requestLimit, returnLimit: life.returnLimit };
+        state.villageLife = { mode: life.mode, returnLimit: life.returnLimit };
       }
       if (pace === "off" && state.villageLife) state.villageLife.mode = "visible";
       state.backgroundPace = pace;

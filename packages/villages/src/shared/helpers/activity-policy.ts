@@ -15,17 +15,19 @@ export function isVillageBackgroundPace(value: unknown): value is VillageBackgro
   return typeof value === "string" && Object.hasOwn(VILLAGE_ACTIVITY_POLICY, value);
 }
 
-// Eight calendar dates, up to 20 reviews per date, each with at most one automatic retry.
-export const MAX_SIMULATION_REQUESTS = 320;
-export const DEFAULT_VILLAGE_LIFE: VillageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+export const DEFAULT_VILLAGE_LIFE: VillageLife = { mode: "continuous", returnLimit: 8 };
+export function simulationAllowance(pace: VillageBackgroundPace, residents: number, steps: number) {
+  // Absence reviews one return. A week of steps spends at most seven days, even across eight dates.
+  return villageLifeReviews(pace, residents) * (steps === 336 ? 7 : 1);
+}
 export function isVillageLife(value: unknown): value is VillageLife {
   if (!value || typeof value !== "object") return false;
-  const settings = value as VillageLife;
+  const settings = value as VillageLife & { requestLimit?: number };
   return (
     ["visible", "return", "continuous"].includes(settings.mode) &&
-    Number.isSafeInteger(settings.requestLimit) &&
-    settings.requestLimit >= 1 &&
-    settings.requestLimit <= 100 &&
+    // Old saves can carry the retired real-time limit. Do not accept a malformed save.
+    (settings.requestLimit === undefined ||
+      (Number.isSafeInteger(settings.requestLimit) && settings.requestLimit >= 1 && settings.requestLimit <= 100)) &&
     Number.isSafeInteger(settings.returnLimit) &&
     settings.returnLimit >= 0 &&
     settings.returnLimit <= 20

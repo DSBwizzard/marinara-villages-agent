@@ -299,7 +299,7 @@ await withBrowser(browser, async () => {
         const apply = main.getByRole("button", { name: "Apply changes" });
         if (legacy) {
           await expect(main.getByText(/automatic catch-up disabled/)).toBeVisible();
-          await expect(main.getByText(/Apply to allow reviews/)).toBeVisible();
+          await expect(main.getByText(/Apply to allow activity/)).toBeVisible();
           assert.equal(activity.villageLife.mode, "visible");
         } else {
           await expect(limit).toHaveCount(0);
@@ -312,27 +312,22 @@ await withBrowser(browser, async () => {
         };
         page.on("request", track);
         await group.getByRole("button", { name: /^Quiet/ }).click();
-        await expect(limit).toHaveValue("12");
-        for (const bad of ["", "0", "101", "1.5"]) {
-          await limit.fill(bad);
-          await expect(apply).toBeDisabled();
-        }
-        await limit.fill("3");
+        await expect(limit).toHaveCount(0);
         await group.getByRole("button", { name: /^Busy/ }).click();
         assert.deepEqual(saves, []);
         await apply.click();
         await expect.poll(() => saves.length).toBe(1);
         assert.deepEqual(saves[0], {
           backgroundPace: "lively",
-          villageLife: { mode: "continuous", requestLimit: 3, returnLimit: legacy ? 0 : 8 },
+          villageLife: { mode: "continuous", returnLimit: legacy ? 0 : 8 },
         });
-        await expect(main.getByText("Last 24 hours")).toBeVisible();
-        await expect(main.getByText("1 of 3")).toBeVisible();
+        await expect(main.getByText(/Retries and catch-up/)).toBeVisible();
+        await expect(apply).toHaveCount(0);
         await only.click();
         await expect(limit).toHaveCount(0);
         assert.deepEqual(saves[1], { backgroundPace: "off" });
         await group.getByRole("button", { name: /^Average/ }).click();
-        await expect(limit).toHaveValue("3");
+        await expect(limit).toHaveCount(0);
         await only.click();
         assert.equal(saves.length, 2);
         page.off("request", track);

@@ -2,6 +2,7 @@ import {
   DEFAULT_VILLAGE_BACKGROUND_PACE,
   isVillageBackgroundPace,
   isVillageLife,
+  simulationAllowance,
 } from "../../../shared/helpers/activity-policy.js";
 import { validSavedSimulation } from "../rules/event-attempts.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
@@ -1303,9 +1304,15 @@ export function coerceVillageState(
   const seen = new Set<string>();
 
   const requestLog = asRecord(raw.eventAttempts).requests;
+  const attempts = asRecord(raw.eventAttempts).attempts;
   const simulation = asRecord(raw.eventAttempts).simulation;
   if (
     (simulation !== undefined && !validSavedSimulation(simulation)) ||
+    (attempts !== undefined &&
+      (!Array.isArray(attempts) ||
+        attempts.some(
+          (row) => row?.retries !== undefined && (!Number.isSafeInteger(row.retries) || row.retries < 0),
+        ))) ||
     (raw.villageLife !== undefined &&
       (!isVillageLife(raw.villageLife) || !isVillageBackgroundPace(raw.backgroundPace))) ||
     (requestLog !== undefined &&
@@ -1322,7 +1329,7 @@ export function coerceVillageState(
           );
         })))
   )
-    throw new Error("The saved Village Life spending limits could not be read.");
+    throw new Error("The saved Activity history could not be read.");
   const foundedAt = asIsoString(raw.foundedAt) ?? "";
   const continuity = readContinuity(raw.continuity ?? fallback.continuity, asString(raw.seed));
   const episodes = readEpisodes(raw.episodes ?? fallback.episodes, asString(raw.seed));
@@ -1625,6 +1632,21 @@ export function coerceVillageState(
       }
       agenda.calendarVersion = 1;
     }
+  }
+  // Bring held runs from the old Debug screen under Activity without granting extra calls.
+  const run = state.eventAttempts?.simulation;
+  if (
+    run?.pace &&
+    !run.startedAt &&
+    run.step < run.steps &&
+    state.clock?.simulationAt !== undefined &&
+    state.clock.lastAdvance?.actionId === run.actionId
+  ) {
+    run.limit = Math.max(
+      run.used,
+      Math.min(run.limit, simulationAllowance(run.pace, state.villagers.length, run.steps)),
+    );
+    run.startedAt = new Date(state.clock.simulationAt - run.step * 1_800_000).toISOString();
   }
   return state;
 }

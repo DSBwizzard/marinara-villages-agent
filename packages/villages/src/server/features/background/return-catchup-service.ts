@@ -347,7 +347,8 @@ export function createReturnCatchup(ports: Ports) {
                 canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }))) &&
             !ports.decidingAutomaticRetry?.(job) &&
             !savedCatchupApplication(job) &&
-            ((job.status === "paused" && job.error === "Village Life reached its request limit.") ||
+            ((job.status === "paused" &&
+              ["Activity allowance reached.", "Village Life reached its request limit."].includes(job.error ?? "")) ||
               (job.status === "failed" &&
                 (canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }) ||
                   !!catchupGenerationRetry(job) ||
@@ -401,7 +402,7 @@ export function createReturnCatchup(ports: Ports) {
           await update(batch.id, (world) => {
             const pending = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === opportunity.id)!;
             pending.status = "rejected";
-            pending.error = "Village Life reached its request limit.";
+            pending.error = "Activity allowance reached.";
           });
           continue;
         }
@@ -469,7 +470,7 @@ export function createReturnCatchup(ports: Ports) {
       const job = await ports.job(kind, subjectId);
       const savedReply = "savedReply" in expected ? expected.savedReply : undefined;
       if (savedReply === undefined && !lifeRequestAvailable(state, batch.id))
-        throw conflict("Village Life reached its request limit.");
+        throw conflict("Activity allowance reached.");
       if ("opportunityId" in expected) {
         if (job || !opportunity || opportunity.id !== expected.opportunityId)
           throw conflict("Catch-up preparation changed. Refresh its status.");

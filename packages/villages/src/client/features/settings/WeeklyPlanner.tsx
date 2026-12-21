@@ -99,6 +99,8 @@ export function DebugHeader({
                   <span className="wp-wide">Token usage</span>
                   <span className="wp-phone">Usage</span>
                 </>
+              ) : tab === "Simulation" ? (
+                "Simulate"
               ) : (
                 tab
               )}

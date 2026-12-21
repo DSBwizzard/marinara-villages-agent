@@ -128,10 +128,10 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
               else void controller.repairController.chooseTopic("world", "", "circumstances");
             },
           }}
+          runtime={<VillagesRuntimeDebug />}
+          catchup={<ReturnCatchupDebug snapshot={snapshot} />}
           tools={
             <>
-              <VillagesRuntimeDebug />
-              <ReturnCatchupDebug snapshot={snapshot} />
               {debugDiscardEnabled ? renderProgressDebugPage({ error, progressDebug, loadProgressDebug }) : null}
               {settingsError ? (
                 <ErrorNotice action="settings" message={settingsError} className={ELEMENT_TAG + "-error"} />

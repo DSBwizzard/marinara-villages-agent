@@ -1754,6 +1754,15 @@ export function createRepairService(ports: RepairPorts) {
       const savedDecisions = restored.eventAttempts?.decisions;
       advanceRestoredRevisions(restored, state);
       if (restored.eventAttempts) {
+        if (restored.eventAttempts.simulation) {
+          // A restored world cannot resume the discarded run. Keep its usage and identity.
+          restored.eventAttempts.simulation.restored = true;
+          if (restored.clock?.simulationAt !== undefined) {
+            restored.clock.advanceMs = Math.max(0, restored.clock.simulationAt - Date.now());
+            delete restored.clock.simulationAt;
+            restored.clock.revision++;
+          }
+        }
         if (savedDecisions) restored.eventAttempts.decisions = savedDecisions;
         else delete restored.eventAttempts.decisions;
       }

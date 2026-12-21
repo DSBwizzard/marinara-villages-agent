@@ -11,7 +11,7 @@ import { ZonedDate } from "../../packages/villages/src/shared/helpers/zoned-date
 export function planningMenuFixture() {
   const now = new Date("2026-10-15T12:00:00Z");
   const { state } = residentPlanningFixture(now);
-  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  state.villageLife = { mode: "continuous", returnLimit: 4 };
   state.backgroundPace = "balanced";
   const menu = (v: VillageState, day: number, pendingPeer?: string) =>
     personalPlans(

@@ -19,6 +19,7 @@ await withBrowser(browser, async () => {
     };
     const actions = [];
     let simulation;
+    let saves = 0;
     let opened;
     let held = false;
     const receipts = new Map();
@@ -38,7 +39,8 @@ await withBrowser(browser, async () => {
       snapshot.clock = structuredClone(clock);
       snapshot.village.instant = clock.instant;
       let value = snapshot;
-      if (path.endsWith("/repair"))
+      if (path.endsWith("/repair/checkpoints")) value = { id: "starting-" + ++saves };
+      else if (path.endsWith("/repair"))
         value = {
           seed: "world",
           identity: "world",
@@ -188,6 +190,8 @@ await withBrowser(browser, async () => {
                   {
                     at: clock.instant,
                     lastRun: true,
+                    outcome: "conversation",
+                    newWishes: 2,
                     people: "Mara",
                     kind: "Free time",
                     result: "Considered a private intention",
@@ -217,11 +221,20 @@ await withBrowser(browser, async () => {
           assert.equal(new URL(route.request().url()).searchParams.get("simulate"), "1");
           if (action.simulation.step === 1) {
             assert.equal(action.actionId, action.simulation.id);
-            simulation = { ...action.simulation, used: 0 };
+            assert.equal("limit" in action.simulation, false);
+            assert.equal(action.simulation.startingPoint, "starting-" + saves);
+            simulation = {
+              ...action.simulation,
+              startedAt: clock.instant,
+              limit: action.simulation.steps === 336 ? 28 : 4,
+              used: 0,
+              meetings: 3,
+            };
           } else assert.equal(action.simulation.id, simulation.id);
           simulation.step = action.simulation.step;
           simulation.actionId = action.actionId;
-          simulation.used++;
+          simulation.used = Math.min(simulation.limit, simulation.used + 1);
+          clock.simulationHeld = simulation.step < simulation.steps;
         }
         actions.push(action);
         if (failure === "stale") {
@@ -275,6 +288,7 @@ await withBrowser(browser, async () => {
     await tab("Tools");
     const advance = panel.getByRole("button", { name: "Advance time", exact: true });
     await expect(advance).toBeEnabled();
+    await panel.getByRole("combobox", { name: "Time unit" }).selectOption("days");
     await panel.getByRole("spinbutton", { name: "Time amount", exact: true }).fill("2.5");
     await advance.click();
     await expect(panel.getByRole("alert")).toContainText("Time already changed");
@@ -310,7 +324,10 @@ await withBrowser(browser, async () => {
       3_960_000,
       "Decimal hours round to milliseconds instead of failing on binary floating-point residue.",
     );
-    const pace = panel.getByRole("combobox", { name: "Simulation Pace" });
+    const button = (name) => panel.getByRole("button", { name, exact: typeof name === "string" });
+    const start = button(/^Start simulation/);
+    const history = button("Refresh progress");
+    const resume = button("Resume simulation");
 
     for (const control of [
       advance,
@@ -324,23 +341,24 @@ await withBrowser(browser, async () => {
     const realtime = panel.getByRole("button", { name: "Return to real time", exact: true });
     await realtime.click();
     await expect(panel.getByRole("status").first()).toHaveText("Village time is back to real time.");
-    await expect(panel).toContainText("UTC (real time)");
-    await expect(realtime).toHaveCount(0);
+    await expect(realtime).toBeDisabled();
     assert.equal(clock.advanceMs, 0);
-    await tab("Simulation");
-    await expect(pace).toHaveValue("balanced");
-    await expect(panel).toContainText("Normal activity stays on Agendas only.");
-    await panel.getByRole("button", { name: "Simulate 1 hour", exact: true }).click();
-    await panel.getByRole("button", { name: "Start with up to 4 requests" }).click();
-    await expect(panel.getByRole("status").first()).toContainText("Simulated 1 of 1");
+    await tab("Simulate");
+    await expect(button(/^Average/)).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.getByRole("spinbutton")).toHaveCount(0);
+    await expect(start).toBeEnabled();
+    await page.screenshot({ path: ".build-tmp/debug-setup-" + width + ".png" });
+    await button("1 hour").click();
+    await start.click();
+    await expect(panel).toContainText("Simulation complete");
+    assert.equal(saves, 1);
     assert.deepEqual(
       actions.slice(-2).map((row) => row.milliseconds),
       [1800000, 1800000],
     );
     assert.notEqual(actions.at(-1).actionId, actions.at(-2).actionId);
-    await expect(panel).toContainText("2 of 4 simulation requests");
+    await expect(panel).toContainText("2 of 4 requests used");
     await tab(width > 700 ? "Token usage" : "Usage");
-    await expect(panel).toContainText("12 requests in 24 real hours");
     await panel.getByText("Last simulation by activity", { exact: true }).click();
     await expect(panel.getByText("Personal plans and invitations", { exact: true })).toBeVisible();
     const stats = panel.locator("dl").filter({ hasText: "Largest input" }).first();
@@ -352,46 +370,40 @@ await withBrowser(browser, async () => {
       "The breakdown fits the panel.",
     );
     await page.screenshot({ path: ".build-tmp/token-usage-" + width + ".png" });
-    await tab("Simulation");
-    const history = panel.getByRole("button", { name: "Activity history" });
+    await tab("Simulate");
     await expect(panel).toContainText("Simulation complete");
+    await button("New simulation").click();
     held = true;
-    await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
-    await panel.getByRole("button", { name: "Start with up to 64 requests" }).click();
+    await button("7 days").click();
+    await start.click();
     await expect(panel).toContainText("Simulation blocked");
-    await expect(panel).toContainText("1 of 336 steps");
     await expect(panel.getByRole("alert")).toContainText("Recover work");
-    const resume = panel.getByRole("button", { name: "Continue simulation" });
     await expect(resume).toHaveCount(0);
-    await expect(panel).not.toContainText("Week complete");
     const prior = actions.at(-1);
     const paid = actions.length;
     held = false;
     await history.click();
-    await resume.click();
-    await expect(pace).toBeDisabled();
-    await expect(panel).toContainText("Continue at step 2");
+    await expect(resume).toBeEnabled();
+    await page.screenshot({ path: ".build-tmp/debug-paused-" + width + ".png" });
     assert.equal(actions.length, paid);
-    await panel.getByRole("button", { name: "Continue with up to 63 more requests" }).click();
-    await expect(panel.getByRole("status").first()).toContainText("Request limit reached", { timeout: 30000 });
+    await resume.click();
+    await expect(button("Pause simulation")).toBeVisible();
+    await page.screenshot({ path: ".build-tmp/debug-running-" + width + ".png" });
+    await expect.poll(() => actions.length).toBeGreaterThan(paid);
+    await button("Pause simulation").click();
+    await expect(resume).toBeEnabled();
     assert.equal(actions[paid].simulation.id, prior.simulation.id);
     assert.equal(actions[paid].simulation.step, 2);
-    assert.equal(actions[paid].simulation.limit, 64);
-    assert.equal(actions.length, paid + 63);
-    await expect(resume).toHaveCount(0);
-    await expect(panel).not.toContainText("Week complete");
+    assert.equal(saves, 2, "Resume preserves the original starting point");
+    // Reload the last completed step. The server tests exercise all 336 individual steps.
     simulation.step = 336;
-    held = true;
-    await history.click();
-    await expect(panel).toContainText("Simulation blocked");
-    await expect(panel).not.toContainText("Week complete");
-    held = false;
-    await history.click();
-    await expect(panel).toContainText("Week complete");
-    await expect(panel).toContainText("336 of 336 steps (168 of 168 hours)");
-    await expect(panel).toContainText("1 recent resident decision in this run.");
-
-    await panel.getByText("Week complete", { exact: true }).scrollIntoViewIfNeeded();
+    simulation.used = 28;
+    clock.simulationHeld = false;
+    await tab("Tools");
+    await tab("Simulate");
+    await expect(panel).toContainText("Simulation complete");
+    await expect(panel).toContainText("28 of 28 requests used");
+    await expect(panel.locator(".summary strong")).toHaveText(["1", "3", "2"]);
     await page.screenshot({ path: ".build-tmp/week-complete-" + width + ".png" });
     const mark = actions.length;
     await tab("History");
@@ -452,40 +464,25 @@ await withBrowser(browser, async () => {
     await expect(list).toContainText("24 events");
     await panel.getByRole("button", { name: "New simulation" }).click();
     assert.equal(actions.length, mark);
-    await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
-    const allowance = panel.getByRole("spinbutton", { name: "Requests for this run" });
-    await expect(allowance).toHaveValue("64");
-    await pace.selectOption("lively");
-    await expect(allowance).toHaveValue("128");
-    await pace.selectOption("off");
-    await expect(allowance).toHaveCount(0);
-    await expect(panel.getByRole("button", { name: "Start routine only" })).toBeEnabled();
-    await pace.selectOption("quiet");
-    await expect(allowance).toHaveValue("32");
-    await pace.selectOption("balanced");
-    await expect(allowance).toHaveValue("64");
-    await allowance.fill("321");
-    await expect(panel.getByRole("button", { name: /^Start / })).toBeDisabled();
-    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    await button("7 days").click();
+    await button(/^Busy/).click();
+    await expect(panel.getByRole("spinbutton")).toHaveCount(0);
+    await button(/^Agendas only/).click();
+    await expect(start).toHaveText("Start simulation");
+    await button(/^Quiet/).click();
+    await button("Simulate a week away").click();
+    await page.screenshot({ path: ".build-tmp/debug-away-" + width + ".png" });
     assert.equal(actions.length, mark);
-    await panel.getByRole("button", { name: "Simulate 7 days", exact: true }).click();
-    await allowance.fill("1");
-    await panel.getByRole("button", { name: "Start with up to 1 request" }).click();
-    await expect(panel.getByRole("status").first()).toContainText("Request limit reached");
-    assert.equal(actions.length, mark + 1);
-    assert.equal(actions.at(-1).simulation.steps, 336);
-    assert.equal(actions.at(-1).simulation.pace, "balanced");
-    await pace.selectOption("quiet");
-    await panel.getByRole("button", { name: "Simulate absence (7 days)", exact: true }).click();
-    await panel.getByRole("button", { name: "Start with up to 4 requests" }).click();
-    await expect(panel.getByRole("status").first()).toContainText("Simulated 7 days away");
+    await button(/^Simulate absence/).click();
+    await expect(panel).toContainText("Simulation complete");
     assert.equal(actions.at(-1).simulation.steps, 1);
     assert.equal(actions.at(-1).simulation.pace, "quiet");
     assert.equal(actions.at(-1).milliseconds, 604800000);
     failure = "after-save";
-    await panel.getByRole("button", { name: "Simulate 1 hour", exact: true }).click();
-    await panel.getByRole("button", { name: /Start with up to/ }).click();
-    await expect(panel).toContainText("Refresh Activity history to check");
+    await button("New simulation").click();
+    await button("1 hour").click();
+    await start.click();
+    await expect(history).toBeVisible();
     const afterLost = actions.length;
     await history.click();
     await expect(resume).toBeEnabled();

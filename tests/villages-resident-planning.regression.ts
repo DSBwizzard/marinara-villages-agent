@@ -31,6 +31,7 @@ import {
   optionalPlanningReviews,
   readResidentPlanningInput,
   readResidentPlanningProposal,
+  planningAllowance,
 } from "../packages/villages/src/server/domain/rules/resident-planning.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -170,7 +171,7 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
   const shared = "I want to invite leo to compare our river maps on our next outing. His perspective matters to me.";
   const now = new Date("2026-10-15T12:00:00Z");
   const f = fixture(now);
-  f.state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  f.state.villageLife = { mode: "continuous", returnLimit: 4 };
   f.state.backgroundPace = "balanced";
   if (mode === "shared") f.state.venues[0]!.workerIds = ["leo"];
   const other = f.state.venues.find((v) => v.id !== "square" && v.zones?.some((z) => z.kind !== "exterior"))!;
@@ -624,7 +625,7 @@ await runCase("resident-planning/mail", async () => {
       f.state.venues.push(square);
       f.state.startingHistory.reviewed.leo = leo.incarnation;
       f.state.simulatedThrough = at.toISOString();
-      f.state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+      f.state.villageLife = { mode: "continuous", returnLimit: 4 };
       f.state.backgroundPace = "balanced";
       for (const person of f.state.villagers) {
         const a = person.agenda!;
@@ -928,7 +929,7 @@ await runCase("resident-planning/private-continuity", async () => {
   const f = fixture(now),
     s = f.state;
   s.backgroundPace = "balanced";
-  s.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  s.villageLife = { mode: "continuous", returnLimit: 4 };
   const before = "I can trust Leo to point out mistakes before I get lost.";
   const reverse = "I am afraid Mara will get lost if I give her my map.";
   const revised = "I trust his honesty, but I will wait for him to check the crossing.";
@@ -1470,7 +1471,7 @@ await runCase("resident-planning/visit", async () => {
   const now = new ZonedDate("2026-12-21T12:00:00Z", "UTC"),
     f = fixture(now),
     { state } = f;
-  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+  state.villageLife = { mode: "continuous", returnLimit: 8 };
   for (const r of state.villagers) r.cardSnapshot.capturedAt = f.at;
   const { agenda: _, ...guest } = state.villagers.pop()!;
   state.visitors = [
@@ -1617,7 +1618,7 @@ await runCase("resident-planning/parallel-meetings", async () => {
     f = fixture(base),
     { state } = f;
   const at = (m: number) => new ZonedDate(base.getTime() + (m - 720) * 60000, "UTC");
-  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 8 };
+  state.villageLife = { mode: "continuous", returnLimit: 8 };
   state.venues = state.venues.slice(0, 1);
   const pairs = [
     ["mara", "leo"],
@@ -1710,7 +1711,15 @@ await runCase("resident-planning/parallel-meetings", async () => {
     release();
   }
   state.eventAttempts!.requests = Array.from({ length: 12 }, (_, i) => ({ id: String(i), wallTime: Date.now() }));
-  assert(!eventAttemptAvailable(state, date, moment, undefined, undefined, two));
+  assert(
+    eventAttemptAvailable(state, date, moment, undefined, undefined, two),
+    "Yesterday's calls do not block today's meeting.",
+  );
+  state.eventAttempts!.attempts[0]!.retries = planningAllowance(state) - 1;
+  assert(
+    !eventAttemptAvailable(state, date, moment, undefined, undefined, two),
+    "Today's retries use Activity slots too.",
+  );
 });
 
 await runCase("resident-planning/protected-initiative", async () => {
@@ -1722,7 +1731,7 @@ await runCase("resident-planning/protected-initiative", async () => {
     const start = new Date("2026-10-15T12:00:00Z");
     const { state } = fixture(start);
     state.backgroundPace = "balanced";
-    state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+    state.villageLife = { mode: "continuous", returnLimit: 4 };
     state.eventAttempts = {
       lastAttemptAt: "",
       highWaterDate: "",
@@ -1803,7 +1812,7 @@ await runCase("resident-planning/protected-initiative", async () => {
   const noon = new Date("2026-10-15T12:00:00Z");
   const { state } = fixture(noon);
   state.backgroundPace = "balanced";
-  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  state.villageLife = { mode: "continuous", returnLimit: 4 };
   const third = structuredClone(state.villagers[0]!);
   third.characterId = "third";
   state.villagers.push(third);
@@ -1926,7 +1935,7 @@ await runCase("resident-planning/terms", async () => {
 function verifyCompetingOverlaps() {
   const now = new Date("2026-10-15T12:00:00Z");
   const { state } = fixture(now);
-  state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  state.villageLife = { mode: "continuous", returnLimit: 4 };
   state.backgroundPace = "balanced";
   const other = state.venues[1]!;
   const block = state.villagers[0]!.agenda!.day[0]!;
@@ -1973,7 +1982,7 @@ async function verifySoloFollowThrough() {
   let now = new Date("2026-10-15T12:00:00Z");
   const f = fixture(now);
   f.state.villagers.pop();
-  f.state.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 4 };
+  f.state.villageLife = { mode: "continuous", returnLimit: 4 };
   const owner = continuityActor(f.state, "mara")!;
   retainNativeFact(
     f.state,
@@ -2200,7 +2209,7 @@ async function verifyInitiative(simulation: boolean) {
     };
     await f.service.reconcile(source);
     assert.equal(f.queued.length, 0, "Normal Off cannot borrow the DEBUG Pace");
-  } else f.state.villageLife = { mode: "continuous", requestLimit: 4, returnLimit: 2 };
+  } else f.state.villageLife = { mode: "continuous", returnLimit: 2 };
   const other = f.state.venues.find(
     (venue) => venue.id !== "square" && venue.zones?.some((z) => z.kind !== "exterior"),
   )!;
@@ -2823,7 +2832,7 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(plan.followThrough, true);
     const departureForMeeting = captureReturnContext(pending, now);
     const committed = structuredClone(f.state);
-    committed.villageLife = { mode: "continuous", requestLimit: 12, returnLimit: 2 };
+    committed.villageLife = { mode: "continuous", returnLimit: 2 };
     committed.backgroundPace = "balanced";
     committed.villagers.push({ ...committed.villagers[0]!, characterId: "third" });
     committed.eventAttempts!.attempts = [{ date: plan.dateKey }, { date: plan.dateKey }] as any;

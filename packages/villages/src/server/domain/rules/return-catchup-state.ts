@@ -1,4 +1,4 @@
-import { planningView, recentLifeRequests, simulationAbsence } from "./event-attempts.js";
+import { planningView, simulationAbsence } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT, type ReturnCatchupBatch, type VillageState } from "../models/world.js";
@@ -7,7 +7,7 @@ import { calendarReplay } from "./clock-state.js";
 import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
-import { localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
+import { activityUsed, localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
 import { activityMoments } from "./activity-followup.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { settleElapsedMeetups } from "./social-rules.js";
@@ -68,7 +68,7 @@ export function discoverReturnBatch(
   if (!Number.isFinite(elapsed) || elapsed < 60 * 60_000) return;
   const localNow = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const date = localDateKey(localNow);
-  const used = state.eventAttempts?.attempts.filter((row) => row.date === date).length ?? 0;
+  const used = activityUsed(state, date);
   const absence = simulationAbsence(state, id);
   const planning = planningView(state, absence?.pace);
   const dailyReviewLimit = planningAllowance(planning);
@@ -80,14 +80,7 @@ export function discoverReturnBatch(
   const opportunityLimit = absence
     ? Math.min(remaining, absence.limit)
     : life
-      ? Math.max(
-          0,
-          Math.min(
-            remaining,
-            life.mode === "visible" ? 0 : life.returnLimit,
-            life.requestLimit - recentLifeRequests(state).length,
-          ),
-        )
+      ? Math.min(remaining, life.mode === "visible" ? 0 : life.returnLimit)
       : Math.min(6, remaining);
   let opportunities: NonNullable<NonNullable<VillageState["returnCatchup"]>["batch"]>["opportunities"] = [];
   let reason = "";

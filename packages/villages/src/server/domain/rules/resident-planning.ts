@@ -80,6 +80,12 @@ export function localDateKey(now: Date): string {
     String(now.getDate()).padStart(2, "0")
   );
 }
+/** An opportunity uses one slot, plus a slot for every further provider attempt. */
+export function activityUsed(state: VillageState, date: string) {
+  return (
+    state.eventAttempts?.attempts.reduce((used, row) => used + (row.date === date ? 1 + (row.retries ?? 0) : 0), 0) ?? 0
+  );
+}
 export function planningAllowance(state: VillageState): number {
   const pace = state.backgroundPace;
   if (state.villageLife) return villageLifeReviews(pace, state.villagers.length);
@@ -91,8 +97,7 @@ export function freePlanningReviews(village: VillageState, now: Date) {
   const at = new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const date = localDateKey(at);
   const minute = at.getHours() * 60 + at.getMinutes();
-  const remaining =
-    planningAllowance(village) - (village.eventAttempts?.attempts.filter((x) => x.date === date).length ?? 0);
+  const remaining = planningAllowance(village) - activityUsed(village, date);
   const due = village.residentPlans.plans.filter(
     (p) =>
       p.followThrough &&
@@ -114,7 +119,7 @@ export function freePlanningReviews(village: VillageState, now: Date) {
   // A pending reply could slip into tomorrow. An acceptance needs only the meeting slot.
   const futureFree =
     planningAllowance(village) -
-    (village.eventAttempts?.attempts.filter((a) => a.date === tomorrow).length ?? 0) -
+    activityUsed(village, tomorrow) -
     village.residentPlans.plans.filter(
       (p) => p.followThrough && p.kind === "meeting" && p.dateKey === tomorrow && p.status === "planned",
     ).length -

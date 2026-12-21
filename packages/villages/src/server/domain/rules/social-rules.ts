@@ -665,6 +665,23 @@ export function recordSocialAttendance(village: VillageState, now: Date, conflic
   }
 }
 
+function markAttended(village: VillageState, plan: SocialPlan) {
+  const run = village.eventAttempts?.simulation;
+  if (
+    run &&
+    !run.restored &&
+    plan.kind === "meeting" &&
+    !plan.personal &&
+    plan.status === "planned" &&
+    (village.clock?.simulationAt !== undefined ||
+      (run.steps === 1 &&
+        village.returnCatchup?.batch?.id === run.id &&
+        ["queued", "running"].includes(village.returnCatchup.batch.status)))
+  )
+    run.meetings = (run.meetings ?? 0) + 1;
+  plan.status = "completed";
+}
+
 function recordAttendance(village: VillageState, source: VillageState, plan: SocialPlan, at: Date): void {
   const ids = plan.actors.map(({ id }) => id);
   const venue = source.venues.find(({ id }) => id === plan.venueId)!;
@@ -686,7 +703,7 @@ function recordAttendance(village: VillageState, source: VillageState, plan: Soc
     at.toISOString(),
     { about: ids, current: false },
   );
-  plan.status = "completed";
+  markAttended(village, plan);
 }
 
 /** Settle the saved interval without assigning dialogue or moving live Scene participants. */
@@ -765,6 +782,6 @@ export function completeSocialPlan(
       plan.actors.every((actor) => actorIds.includes(actor.id)),
     "accepted encounter changed its required free-time plan",
   );
-  plan.status = "completed";
+  markAttended(village, plan);
   refreshAgendaReservations(village);
 }

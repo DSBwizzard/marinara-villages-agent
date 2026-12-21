@@ -117,6 +117,7 @@ await withBrowser(browser, async () => {
     if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption("progress");
     else await page.getByRole("button", { name: "Debug", exact: true }).click();
     await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
+    await page.getByText("Catch-up history", { exact: true }).first().click();
     await page.getByRole("button", { name: "Inspect catch-up" }).click();
     const periods = page.getByLabel("Recent catch-up periods");
     await expect(periods.getByRole("button")).toHaveCount(2);

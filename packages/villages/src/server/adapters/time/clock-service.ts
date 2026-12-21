@@ -135,6 +135,22 @@ export function createVillageClock(
           if (status && status !== "completed" && status !== "cancelled")
             throw conflict("Finish Village catch-up before returning to real time.");
           const wall = sources.wall();
+          if (request.finishSimulation !== undefined) {
+            const run = state.eventAttempts?.simulation;
+            if (
+              !run ||
+              run.actionId !== request.finishSimulation ||
+              clock.lastAdvance?.actionId !== run.actionId ||
+              clock.simulationAt === undefined ||
+              run.step >= run.steps
+            )
+              throw conflict("The simulation changed. Refresh Debug.", "CLOCK_CHANGED");
+            // Keep the simulated date. Only release the hold between steps.
+            state.clock = { ...clock, revision: clock.revision + 1, advanceMs: Math.max(0, clock.simulationAt - wall) };
+            delete state.clock.simulationAt;
+            committed = state.clock;
+            return;
+          }
           const trusted = Math.max(clock.simulationAt ?? wall + clock.advanceMs, Date.parse(clock.trustedAt));
           const lastDay = villageDateKey(new ZonedDate(trusted, zone));
           const replayUntilDate =
@@ -192,7 +208,8 @@ export function createVillageClock(
             if (
               request.simulation &&
               request.simulation.step > 1 &&
-              (!clock.advanceMs ||
+              (clock.simulationAt === undefined ||
+                !clock.advanceMs ||
                 !clock.lastAdvance ||
                 clock.lastAdvance.actionId !== state.eventAttempts?.simulation?.actionId)
             )

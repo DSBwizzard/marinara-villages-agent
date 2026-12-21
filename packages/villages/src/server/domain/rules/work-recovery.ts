@@ -88,6 +88,15 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   const job = value;
   const scheduled = ["queued", "running", "paused"].includes(job.status);
   const steps = job.steps ?? [];
+  const closed =
+    job.status === "obsolete" &&
+    job.closedReview === true &&
+    !job.partialResult &&
+    !job.replacement &&
+    (job.kind === "resident-planning" || job.kind === "world-development") &&
+    steps.length === 1 &&
+    steps[0].status === "completed" &&
+    steps[0].timing?.outcome === "complete";
   return workRecoveryState({
     pending: scheduled || !!job.replacement,
     uncertain:
@@ -100,11 +109,12 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
           !job.hasResult &&
           !steps.some((step) => step.response || step.responseRef))),
     savedWork:
-      !!job.hasResult ||
-      !!job.partialResult ||
-      job.result !== undefined ||
-      steps.some((step) => step.response != null || step.responseRef != null),
-    completed: job.status === "completed",
+      !closed &&
+      (!!job.hasResult ||
+        !!job.partialResult ||
+        job.result !== undefined ||
+        steps.some((step) => step.response != null || step.responseRef != null)),
+    completed: closed || job.status === "completed",
     // Obsolete is a scheduling label, not proof that every external callback/effect was reconciled.
     abandonmentFenced: false,
   });
@@ -198,7 +208,7 @@ export function catchupGenerationRetry(job: Job | null): { instanceId: string; a
     return { instanceId: job.instanceId, attempt: job.attempt };
 }
 
-/** Only a finished, unusable model response can be retired when a DEBUG allowance runs out. */
+/** Only a finished, unusable model response can be retired when the Activity allowance runs out. */
 export function rejectedSimulationReply(job: Job): boolean {
   const step = job.failedStep === null ? undefined : job.steps[job.failedStep];
   return (

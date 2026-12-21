@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { ZonedDate } from "../../shared/helpers/zoned-date.js";
 import { VILLAGES_PACKAGE_ID } from "../adapters/engine/runtime-host.js";
 import { retainLateProviderResponse } from "../adapters/models/provider-deadline.js";
-import { releaseFinishedSimulation } from "../domain/rules/event-attempts.js";
+import { activityDate, releaseFinishedSimulation } from "../domain/rules/event-attempts.js";
 import { measureAutomaticInput, INPUT_TOO_LARGE } from "../domain/rules/automatic-input.js";
 import { recordBlockedInput, type withUsagePurpose } from "../adapters/models/usage-ledger.js";
 import type { measurePipeline } from "../adapters/observability/pipeline-metrics.js";
@@ -1106,14 +1106,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               run?.id,
             )
           : undefined;
-        if (
-          ["resident-planning", "world-development"].includes(job!.kind) &&
-          job!.automaticDate &&
-          (!job!.retrying || catchupBatchId(job!) || job!.simulationStep)
-        ) {
+        if (["resident-planning", "world-development"].includes(job!.kind) && job!.automaticDate) {
           if (!job!.retrying && job!.requests >= 1 + Number(!!job!.automaticRetryUsed))
             throw new Error("Automatic resident activity exhausted its principal request allowance.");
+          let exhausted = false;
           await mutateForJob(job!, (state) => {
+            exhausted = false;
             if (stopped || owner !== runOwner || controller.signal.aborted)
               throw new Paused("Background generation stopped.");
             if (superseded.has(runInstanceId)) throw new Obsolete("This job was replaced.");
@@ -1126,18 +1124,21 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             );
             if (!hasVillagePresence() && !continuous(state) && (!job!.finite || catchupBatchId(job!)))
               throw new Paused("Waiting until Villages is visible.");
-            if (!lifeRequestAvailable(state, catchupBatchId(job!), Date.now(), job!.simulationStep))
-              throw new Paused("Village Life reached its request limit.");
             const reserved = state.eventAttempts?.attempts.some((row) => row.id === job!.id);
+            if (
+              (!catchupBatchId(job!) && localDateKey(actual) !== job!.automaticDate) ||
+              !lifeRequestAvailable(state, catchupBatchId(job!), job!.simulationStep, job!.automaticDate)
+            ) {
+              // A concurrent reservation can take the last slot. Do not park an unsent job indefinitely.
+              if (!job!.steps.length && !uncertainAttempt(job!) && !job!.hasResult && !job!.partialResult) {
+                exhausted = true;
+                releaseReview(state, job!);
+                return;
+              }
+              throw new Paused("Activity allowance reached.");
+            }
             if (!reserved && !activityDispatched(job!) && !(automatic?.blocked && job!.kind === "world-development"))
               handlers.get(job!.kind)!.reserve?.(state, job!.input, job!.id);
-            if (
-              !catchupBatchId(job!) &&
-              !reserved &&
-              !activityDispatched(job!) &&
-              localDateKey(actual) !== job!.automaticDate
-            )
-              throw new Obsolete("Automatic resident opportunity belongs to an earlier day.");
             const meeting = resident?.context.bookedMeeting ? resident.context.narration.opportunity.id : undefined;
             if (
               meeting &&
@@ -1168,8 +1169,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               );
             // A skipped opportunity advances Pace once. It never spends a request or holds a Room.
             if (!automatic?.blocked)
-              reserveLifeRequest(state, job!.id, catchupBatchId(job!), Date.now(), job!.simulationStep);
+              reserveLifeRequest(state, job!.id, catchupBatchId(job!), job!.simulationStep, !!reserved);
           });
+          if (exhausted) throw new Obsolete("No Activity slot remains for this opportunity.");
           ports.activityChanged?.();
         }
         if (automatic?.blocked) {
@@ -1540,9 +1542,10 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             !recovered &&
             job.automaticDate &&
             ["resident-planning", "world-development"].includes(job.kind) &&
-            !lifeRequestAvailable(retryState, catchupBatchId(job), Date.now(), job.simulationStep)
+            (!lifeRequestAvailable(retryState, catchupBatchId(job), job.simulationStep, job.automaticDate) ||
+              (!catchupBatchId(job) && activityDate(retryState, villageNow()) !== job.automaticDate))
           )
-            throw new Paused("Village Life reached its request limit.");
+            throw new Paused("Activity allowance reached.");
           job = await updateJob((current) => {
             automaticallyRetried = false;
             if (
@@ -1566,7 +1569,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           if (!(retryError instanceof Paused || retryError instanceof Obsolete)) throw retryError;
         }
       }
-      if (!automaticallyRetried) job = await retireSimulationFailure(job, documents);
+      if (!automaticallyRetried) job = await retireExhaustedReview(job, documents);
       if (!automaticallyRetried)
         await handlers
           .get(job.kind)
@@ -1580,19 +1583,38 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     }
     if (await promoteReplacement(id, job, documents, runOwner)) relaunch.add(id);
   }
-  async function retireSimulationFailure(job: Job, documents: CapabilityDocumentStore) {
-    if (!job.simulationStep || !rejectedSimulationReply(job) || recoverSavedResult(job)) return job;
+  function releaseReview(state: VillageState, job: Job) {
+    if (state.seed !== job.seed) return;
+    releaseFinishedSimulation(state, job.simulationStep);
+    if (job.kind === "world-development" && state.narrative?.claims)
+      state.narrative.claims = state.narrative.claims.filter(
+        (claim) => claim.attemptId !== job.id || claim.batchId !== catchupBatchId(job),
+      );
+  }
+  async function retireExhaustedReview(job: Job, documents: CapabilityDocumentStore) {
+    if (
+      !job.automaticDate ||
+      !["resident-planning", "world-development"].includes(job.kind) ||
+      !rejectedSimulationReply(job) ||
+      recoverSavedResult(job)
+    )
+      return job;
     const state = await readForJob(job);
-    if (lifeRequestAvailable(state, undefined, Date.now(), job.simulationStep)) return job;
-    // Never discard the paid reply or an uncertain outcome. An exhausted, rejected
-    // review no longer owns the ordinary resident or world slot.
-    // A failed release leaves the job retryable during startup recovery.
-    await (ports.mutateVillageAuthority ?? mutateVillageState)((live) => {
-      if (live.seed !== job.seed) return;
-      releaseFinishedSimulation(live, job.simulationStep);
-      if (job.kind === "world-development" && live.narrative?.claims)
-        live.narrative.claims = live.narrative.claims.filter((claim) => claim.attemptId !== job.id || !!claim.batchId);
-    });
+    const batch = catchupBatchId(job);
+    if (batch && state.returnCatchup?.batch?.id !== batch) return job;
+    const exhaustedRetry =
+      batch &&
+      (state.villageLife || simulationAbsence(state, batch)) &&
+      job.automaticRetryUsed &&
+      canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined });
+    if (
+      !exhaustedRetry &&
+      (batch || activityDate(state, villageNow()) === job.automaticDate) &&
+      lifeRequestAvailable(state, batch, job.simulationStep, job.automaticDate)
+    )
+      return job;
+    // Preserve the rejected reply and its identity. A saved answer or uncertain send stays recoverable.
+    await (ports.mutateVillageAuthority ?? mutateVillageState)((live) => releaseReview(live, job));
     return changeJob(
       slotId(job),
       (current) => {
@@ -1604,7 +1626,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           recoverSavedResult(current)
         )
           return current!;
-        return { ...current, status: "obsolete" };
+        return { ...current, status: "obsolete", closedReview: true };
       },
       documents,
     );
@@ -1732,7 +1754,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         if (!current.skipPending || current.status !== "failed")
           throw conflict("The simulation changed during recovery.");
         delete current.skipPending;
-        return { ...current, status: "obsolete" };
+        return { ...current, status: "obsolete", closedReview: true };
       },
       documents,
     );
@@ -1887,15 +1909,16 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       !recovered &&
       !savedCatchupDigest &&
       (!savedPrior.hasResult || savedPrior.partialResult || rejectedStep !== undefined) &&
-      (catchupBatchId(savedPrior) || savedPrior.simulationStep) &&
+      savedPrior.automaticDate &&
+      ["resident-planning", "world-development"].includes(savedPrior.kind) &&
       !lifeRequestAvailable(
         await readForJob(savedPrior),
         catchupBatchId(savedPrior),
-        Date.now(),
         savedPrior.simulationStep,
+        savedPrior.automaticDate,
       )
     )
-      throw conflict("Village Life reached its request limit.");
+      throw conflict("Activity allowance reached.");
     // Apply a saved partial response before discarding its bad rows. A lost effect
     // acknowledgement must not cause valid, purchased answers to be regenerated.
     await changeJob(
@@ -2007,7 +2030,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       let job = await adoptLateResponses(record.id, original, documents);
       if (stopped || owner !== recoveryOwner) return;
       if (job.connectionPaused) pausedConnections.add(job.connectionId);
-      job = job.skipPending ? await settleSkip(job, documents) : await retireSimulationFailure(job, documents);
+      job = job.skipPending ? await settleSkip(job, documents) : await retireExhaustedReview(job, documents);
       const unknownRequest =
         original.owner !== recoveryOwner &&
         job.owner !== recoveryOwner &&

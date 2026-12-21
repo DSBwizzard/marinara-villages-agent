@@ -100,6 +100,7 @@ export type Job = BackgroundInput & {
   failedStep: number | null;
   retryActions: string[];
   skipPending?: true;
+  closedReview?: true;
   automaticRetryUsed?: true;
   retrying: boolean;
   connectionId: string;

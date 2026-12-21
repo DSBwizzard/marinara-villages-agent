@@ -28,7 +28,6 @@ import {
   emptyEventAttempts,
   eventAttemptAvailable,
   planningView,
-  recentLifeRequests,
   stepPace,
 } from "../../domain/rules/event-attempts.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
@@ -49,6 +48,7 @@ import {
   planningTurn,
   buildResidentPlanningMessages,
   localDateKey,
+  activityUsed,
   planningAllowance,
   readResidentPlanningInput,
   readResidentPlanningProposal,
@@ -978,15 +978,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           plan.startMinute <= moment.minuteOfDay &&
           plan.endMinute > moment.minuteOfDay,
       );
-    const used = state.eventAttempts?.attempts.filter((row) => row.date === dateKey).length || 0;
+    const used = activityUsed(state, dateKey);
     const run = state.eventAttempts?.simulation;
-    const remainingRequests = simulationStep
-      ? run
-        ? run.limit - run.used
-        : 0
-      : state.villageLife
-        ? state.villageLife.requestLimit - recentLifeRequests(state).length
-        : allowance;
+    const remainingRequests = simulationStep ? (run ? run.limit - run.used : 0) : allowance;
     let queued = 0;
     for (const due of bookings.length ? bookings : [undefined]) {
       if (used + queued >= allowance || queued >= remainingRequests) break;

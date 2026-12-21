@@ -226,7 +226,7 @@ export function createWorldCoordination({
       if (
         current.clock?.simulationAt !== undefined &&
         run &&
-        (run.step === run.steps || (run.limit > 0 && run.used >= run.limit)) &&
+        run.step === run.steps &&
         !snapshot.backgroundWork.some((row) => row.simulation && !["completed", "obsolete"].includes(row.status))
       ) {
         await mutateVillageState((state) => releaseFinishedSimulation(state, run.actionId));

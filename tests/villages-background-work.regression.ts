@@ -38,7 +38,10 @@ import {
   villageBackgroundPresence,
 } from "../packages/villages/src/server/jobs/background-work.js";
 import { residentPlanningInput } from "./fixtures/resident-planning.fixture.js";
-import { savedCatchupApplication } from "../packages/villages/src/server/domain/rules/work-recovery.js";
+import {
+  backgroundRecoveryState,
+  savedCatchupApplication,
+} from "../packages/villages/src/server/domain/rules/work-recovery.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
@@ -1282,6 +1285,46 @@ async function main() {
     await mutateVillageState((state) => {
       state.backgroundPace = "balanced";
     });
+    await mutateVillageMemoryState((state) => {
+      state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
+        batch: {
+          budgetDate: localDateKey(villageNow()),
+          opportunityLimit: 1,
+          dailyReviewLimit: 1,
+          id: "return-batch",
+          status: "running",
+          simulationPace: "balanced",
+        },
+      };
+      state.eventAttempts = {
+        attempts: [],
+        highWaterDate: "",
+        lastAttemptAt: "",
+        simulation: {
+          id: "return-batch",
+          actionId: "return-batch",
+          step: 1,
+          steps: 1,
+          used: 0,
+          advancedAt: Date.now(),
+          limit: 1,
+          pace: "balanced",
+        },
+      };
+    });
+    await villageBackgroundPresence("return-final", true);
+    responsePlans.set("world-gm", [{ content: "", finishReason: "stop" }]);
+    await queueWorldWork("return-final", true);
+    await settleBackgroundWork();
+    const rejected = await backgroundJobSnapshot("world-development", "return-final");
+    assert.equal(rejected?.status, "obsolete");
+    assert.equal(backgroundRecoveryState(rejected), "completed", "Conclusive rejections cannot strand Restore.");
+    assert.equal(calls.length, 1);
+    await reset();
+    await mutateVillageState((state) => {
+      state.backgroundPace = "balanced";
+    });
     await villageBackgroundPresence("one-principal-request", true);
     // The principal cap also applies outside a simulation.
     await queueWorldWork("principal-cap");
@@ -1401,6 +1444,11 @@ async function main() {
           assert.equal(after.eventAttempts?.simulation?.used, 1);
           assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "Skipped decision").length, 1);
           assert.equal((await summary(subject)).status, "obsolete");
+          assert.equal(
+            backgroundRecoveryState(await backgroundJobSnapshot(kind, subject)),
+            "completed",
+            "Explicitly skipped reviews retain evidence without blocking restore",
+          );
           assert.equal(calls.length, 1);
           continue;
         }
@@ -1480,7 +1528,10 @@ async function main() {
     await queueCatchupWork("retry-over-budget");
     await settleBackgroundWork();
     pending = await summary("retry-over-budget");
-    await retryBackgroundJob(pending.id, pending.attempt, "retry-without-allowance", pending.instanceId);
+    await assert.rejects(
+      retryBackgroundJob(pending.id, pending.attempt, "retry-without-allowance", pending.instanceId),
+      /Activity allowance reached/,
+    );
     await settleBackgroundWork();
     await villageBackgroundPresence("retry-session", true);
     await settleBackgroundWork();
@@ -1651,7 +1702,7 @@ async function main() {
     assert.equal(staleAttempt.data.hasResult, true, "The paid result remains owned after its source becomes obsolete");
     await reset();
     await mutateVillageMemoryState((state) => {
-      state.backgroundPace = "quiet";
+      state.backgroundPace = "balanced";
       state.returnCatchup = {
         capture: captureReturnContext(state, villageNow()),
         batch: { budgetDate: localDateKey(villageNow()), opportunityLimit: 6, id: "return-batch", status: "running" },
@@ -1692,6 +1743,11 @@ async function main() {
     );
     assert.ok(originalSource?.data.steps[0].responseRef, "a deliberately replaced source keeps its original receipt");
 
+    assert.equal(
+      (await readVillageState()).eventAttempts?.attempts[0]?.retries,
+      1,
+      "Replacing an invalid paid source uses another Activity slot.",
+    );
     let applySaved = false;
     const readActivity = (content: string) => ({
       proposal:

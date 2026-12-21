@@ -54,7 +54,7 @@ export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
       try {
         if (!request.body || typeof request.body !== "object") throw badRequest("Choose a time advance.");
         if ((request.query?.simulate === "1") !== (request.body.simulation !== undefined))
-          throw badRequest("Refresh DEBUG and confirm the simulation request allowance.");
+          throw badRequest("Refresh Debug and choose a simulation.");
         return await reconcileVillage({ advanceTime: request.body });
       } catch (error) {
         return fail(reply, error, "advancing Village time");
