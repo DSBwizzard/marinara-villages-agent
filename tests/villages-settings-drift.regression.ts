@@ -88,6 +88,7 @@ const publicFields = [
   "automaticZonePictures",
   "characterSpeechColors",
   "menuAppearance",
+  "mapTintEnabled",
   "lorebookChipsEnabled",
   "defaultHomeBuilding",
   "homeBuildingNames",
@@ -162,6 +163,10 @@ try {
   assert.equal(initial.sceneryStyleProfileId, null);
   assert.equal(initial.narrativeConsequence, "gentle");
   assert.equal(initial.spontaneousEvents, false);
+  assert.equal(initial.mapTintEnabled, true);
+  assert.equal((await scope.run(() => request("PATCH", { mapTintEnabled: false }))).mapTintEnabled, false);
+  assert.equal((await scope.run(() => request("GET"))).mapTintEnabled, false);
+  assert.equal((await scope.run(() => request("PATCH", { mapTintEnabled: true }))).mapTintEnabled, true);
   assert.equal(initial.lorebookChipsEnabled, true);
   assert.equal((await scope.run(() => request("PATCH", { lorebookChipsEnabled: false }))).lorebookChipsEnabled, false);
   assert.equal((await scope.run(() => request("GET"))).lorebookChipsEnabled, false);
