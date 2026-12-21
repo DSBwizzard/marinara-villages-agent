@@ -276,11 +276,13 @@ await runCase("departure-history/empty-projects", async () => {
 
     await f.repository.mutateAuthority((state) => {
       state.menuAppearance = "night";
+      state.mapTintEnabled = false;
     });
     assert.equal(Object.hasOwn(f.root().data, "projects"), false);
     assert.deepEqual(f.root().data.memoryHead, memoryHead);
     const restarted = await createVillageRepository(() => f.gate.documents).readAuthority({ memories: true });
     assert.equal(restarted.menuAppearance, "night");
+    assert.equal(restarted.mapTintEnabled, false);
     assert.deepEqual(restarted.returnCatchup, tracking, "Saved catch-up inputs and capture revisions survive restart");
     assert.deepEqual(restarted.episodes, initial.episodes);
   } finally {

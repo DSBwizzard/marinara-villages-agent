@@ -281,6 +281,7 @@ async function checkPackage(width) {
   page.on("pageerror", (error) => errors.push(error.message));
   await mockEngineLookups(page);
   const snapshot = initialSnapshot();
+  snapshot.village.instant = "2026-11-05T22:00:00Z";
   const narration = {
     tense: "present",
     person: "second",
@@ -335,6 +336,7 @@ async function checkPackage(width) {
           "spriteCardFlipEnabled",
           "characterSpeechColors",
           "menuAppearance",
+          "mapTintEnabled",
           "lorebookChipsEnabled",
         ].some((key) => key in visual)
       ) {
@@ -478,6 +480,13 @@ async function checkPackage(width) {
 
   await expect(page.getByRole("checkbox", { name: "Character chat colors", exact: true })).toHaveCount(0);
   await section("visual", "Visual Settings");
+  const mapTint = page.getByRole("checkbox", { name: "Day & night map tint", exact: true });
+  const map = page.getByAltText("A map of QA Village.");
+  await expect(mapTint).toBeChecked();
+  await expect(map).not.toHaveCSS("filter", "none");
+  await mapTint.uncheck();
+  await expect.poll(() => snapshot.settings.mapTintEnabled).toBe(false);
+  await expect(map).toHaveCSS("filter", "none");
   const variants = page.getByRole("checkbox", { name: "Random sprite variants", exact: true });
   const flips = page.getByRole("checkbox", { name: "Card-flip sprite changes", exact: true });
   const colors = page.getByRole("checkbox", { name: "Character chat colors", exact: true });
@@ -505,6 +514,10 @@ async function checkPackage(width) {
   await section("general", "General Preferences");
   await expect(page.getByRole("checkbox", { name: "Card-flip sprite changes" })).toHaveCount(0);
   await section("visual", "Visual Settings");
+  await expect(mapTint).not.toBeChecked();
+  await mapTint.check();
+  await expect.poll(() => snapshot.settings.mapTintEnabled).toBe(true);
+  await expect(map).not.toHaveCSS("filter", "none");
   await expect(variants).not.toBeChecked();
   failVisualSave = true;
   // A rejected save can roll back before Playwright checks the transient checked state.

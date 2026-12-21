@@ -6,9 +6,18 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
 
 type VisualSetting =
-  "spriteVariantsEnabled" | "spriteCardFlipEnabled" | "characterSpeechColors" | "lorebookChipsEnabled";
+  | "mapTintEnabled"
+  | "lorebookChipsEnabled"
+  | "spriteVariantsEnabled"
+  | "spriteCardFlipEnabled"
+  | "characterSpeechColors";
 type VisualValues = Record<VisualSetting, boolean> & { menuAppearance: "auto" | "day" | "night" };
 const controls: Array<{ key: VisualSetting; label: string; description: string }> = [
+  {
+    key: "mapTintEnabled",
+    label: "Day & night map tint",
+    description: "Turn off to keep the map’s original colors.",
+  },
   {
     key: "lorebookChipsEnabled",
     label: "Show Lorebook chips",
@@ -86,7 +95,7 @@ export function SpriteVisualSettings({
   const { snapshot, saving, draft, error, save } = settings;
   if (!snapshot) return null;
   return (
-    <section className={`${ELEMENT_TAG}-venue-card`} aria-label="Sprite and dialogue settings">
+    <section className={`${ELEMENT_TAG}-venue-card`} aria-label="Display settings">
       <MenuAppearanceField settings={settings} disabled={disabled} />
       {controls.map(({ key, label, description }) => (
         <div key={key} className={`${ELEMENT_TAG}-visual-setting`}>

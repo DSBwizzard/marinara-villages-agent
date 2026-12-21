@@ -445,7 +445,7 @@ export function ExplorationScreen({
                 <MapStage
                   inert={!!arrival}
                   key={selectedMap?.id}
-                  lighting={lighting}
+                  lighting={snapshot?.settings.mapTintEnabled === false ? "day" : lighting}
                   src={townMapImage || null}
                   alt={`A map of ${selectedMap?.name ?? snapshot?.village.name ?? "the village"}.`}
                   pins={pins}

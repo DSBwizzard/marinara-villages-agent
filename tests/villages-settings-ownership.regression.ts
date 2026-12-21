@@ -121,6 +121,9 @@ async function main() {
   await a.service.setVillageSendOnEnter(true);
   await a.service.setVillageSpriteCardFlipEnabled(true);
   await a.service.setVillageCharacterSpeechColors(false);
+  assert.equal(coerceVillageState(a.state).mapTintEnabled, true);
+  await a.service.setMapTintEnabled(false);
+  assert.equal(coerceVillageState(JSON.parse(JSON.stringify(a.state))).mapTintEnabled, false);
   assert.equal(coerceVillageState(a.state).lorebookChipsEnabled, true);
   await a.service.setLorebookChipsEnabled(false);
   assert.equal(coerceVillageState(a.state).lorebookChipsEnabled, false);
@@ -156,6 +159,7 @@ async function main() {
     () => a.service.setVillageSpriteCardFlipEnabled(1),
     () => a.service.setVillageCharacterSpeechColors(null),
     () => a.service.setMenuAppearance("dusk"),
+    () => a.service.setMapTintEnabled("false"),
     () => a.service.setVillageLoreSettings([""], 800),
     () => a.service.setVillageLoreSettings(undefined, -1),
   ]) {

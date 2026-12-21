@@ -114,6 +114,15 @@ export function createVillageSettings({
     });
     return buildVillageSnapshot();
   }
+
+  async function setMapTintEnabled(value: unknown): Promise<VillageSnapshot> {
+    if (typeof value !== "boolean") throw badRequest("Map tint must be on or off.");
+    await mutateVillageState((state) => {
+      state.mapTintEnabled = value;
+    });
+    return buildVillageSnapshot();
+  }
+
   async function setLorebookChipsEnabled(value: unknown): Promise<VillageSnapshot> {
     if (typeof value !== "boolean") throw badRequest("Lorebook chips must be on or off.");
     await mutateVillageState((state) => {
@@ -220,6 +229,7 @@ export function createVillageSettings({
     setSpontaneousEvents,
     setVillageCharacterSpeechColors,
     setMenuAppearance,
+    setMapTintEnabled,
     setLorebookChipsEnabled,
     setVillageName,
     setVillagePlayer,
