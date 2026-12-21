@@ -384,7 +384,7 @@ await withBrowser(browser, async () => {
     await expect(doors.getByRole("switch", { name: "Automatic artwork updates" })).toBeVisible();
     await doors.locator(".marinara-capability-villages-venue-navigation button").first().click();
     await sections.getByRole("button", { name: "About", exact: true }).click();
-    await doors.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(doors.getByRole("textbox", { name: "Venue name", exact: true })).toBeVisible();
     await expect(doors.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
     await sections.getByRole("button", { name: "About", exact: true }).click();
     if (process.env.VILLAGES_VISUAL_OUTPUT)
@@ -632,7 +632,7 @@ await withBrowser(browser, async () => {
         .getByRole("navigation", { name: "Venue sections" })
         .getByRole("button", { name: "About", exact: true })
         .click();
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(page.getByRole("textbox", { name: "Venue name", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Move here" })).toHaveCount(0);
       await expect(page.getByText("About this area", { exact: true })).toHaveCount(0);

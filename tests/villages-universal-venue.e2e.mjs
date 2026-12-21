@@ -36,6 +36,8 @@ await withBrowser(browser, async () => {
     let session = null;
     let holdZoneSave = false,
       heldZoneSave,
+      heldImage,
+      failImage = true,
       holdVenueSave = false,
       heldVenueSave;
     place.name = "Warehouse home";
@@ -66,6 +68,8 @@ await withBrowser(browser, async () => {
         seen: true,
         description: place.description,
         image: null,
+        nightPending: true,
+        pictureRetryAvailable: true,
       },
       {
         id: "bay",
@@ -96,7 +100,10 @@ await withBrowser(browser, async () => {
         connectedTo: ["bay"],
         seen: true,
         description: "A bright bench.",
-        image: null,
+        image: { id: "bench", url: mapImage },
+        dayNight: true,
+        daylightReady: true,
+        nightPending: true,
         accessView: access(true, "public"),
       },
     ];
@@ -157,6 +164,10 @@ await withBrowser(browser, async () => {
         place.zones.find((zone) => zone.id === body.zoneId).freezePicture = body.frozen;
       } else if (path.endsWith("/locations/venue/image")) {
         const body = request.postDataJSON();
+        if (request.method() === "POST" && failImage) {
+          heldImage = route;
+          return;
+        }
         const zone = place.zones.find((zone) => zone.id === body.zoneId);
         if (zone) {
           if (request.method() === "PUT") {
@@ -259,6 +270,23 @@ await withBrowser(browser, async () => {
       });
       assert(margin >= 6, "Menu content leaves the illustrated skyline visible");
     };
+    const desktop = width > 704;
+    const backToLocations = profile.getByRole("button", { name: "← Locations", exact: true });
+    const deskNavigation = page.getByRole("navigation", { name: "Village navigation", exact: true });
+    const checkFullWidth = async () => {
+      await expect(deskNavigation).toHaveCount(0);
+      const artwork = profile.locator("figure");
+      await expect(artwork).toHaveCSS("mask-image", "none");
+      assert.deepEqual(await artwork.boundingBox(), await desk.boundingBox(), "The Venue fills the desktop play area");
+    };
+    if (desktop) {
+      await checkFullWidth();
+      await page.keyboard.press("Escape");
+      await expect(placesDirectory.locator(`[data-exploration-row="${place.id}"]`)).toBeFocused();
+    } else {
+      await expect(deskNavigation).toBeVisible();
+      await expect(profile.locator("figure")).not.toHaveCSS("mask-image", "none");
+    }
     await checkArtworkBottom();
     assert(
       await desk
@@ -266,7 +294,6 @@ await withBrowser(browser, async () => {
         .evaluate((nav) => getComputedStyle(nav.closest("[data-desk]")).backgroundImage.includes("blob:")),
       "The first Places entry prepares the shared storybook background",
     );
-    const deskNavigation = page.getByRole("navigation", { name: "Village navigation", exact: true });
     await deskNavigation.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(desk).toHaveAttribute("data-desk", "settings");
     await deskNavigation.getByRole("button", { name: "Locations", exact: true }).click();
@@ -301,7 +328,7 @@ await withBrowser(browser, async () => {
     await profile.getByRole("button", { name: /^Residents/ }).click();
     await expect(profile.getByRole("button", { name: "Mara", exact: true })).toBeVisible();
     await expect(profile.getByRole("button", { name: "Eli", exact: true })).toHaveCount(0);
-    await profile.getByRole("button", { name: "← Warehouse home", exact: true }).click();
+    await profile.getByRole("button", { name: "← Assignments", exact: true }).click();
     await tabs.getByRole("button", { name: "About", exact: true }).click();
     await expect(about.getByRole("heading", { name: /Lives here|Works here/ })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
@@ -311,6 +338,12 @@ await withBrowser(browser, async () => {
     await expect(
       picker.locator("button").filter({ has: page.locator(".marinara-capability-villages-venue-zone-caption") }),
     ).toHaveCount(4);
+    await expect(profile.getByRole("navigation", { name: "Zone pages" })).toHaveCount(0);
+    const link = profile.getByRole("button", { name: "Zone connections", exact: true });
+    const backBounds = await backToLocations.boundingBox();
+    const linkBounds = await link.boundingBox();
+    if (desktop) assert(linkBounds.y > (await picker.boundingBox()).y);
+    else assert(linkBounds.y === backBounds.y && linkBounds.x >= backBounds.x + backBounds.width);
     const alcove = picker.getByRole("button", { name: /^Sleeping Alcove/ });
     await expect(alcove.locator("small")).toHaveText(["Invitation only"]);
     await expect(picker.getByRole("button", { name: /^Main Bay/ }).locator("small")).toHaveText(["Invitation only"]);
@@ -342,24 +375,29 @@ await withBrowser(browser, async () => {
       if (name !== "Entrance") await expect(roomName).toHaveValue(name);
     };
     await chooseRoom("Workshop");
+    await expect(editor.getByText("Only the Day image is available.", { exact: true })).toBeVisible();
     await roomName.fill("Unsent Zone name");
     await roomName.press("Escape");
     await expect(roomName).toHaveValue("Workshop");
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "People", exact: true })
-      .click();
-    const peopleBook = page.getByRole("dialog", { name: "People", exact: true });
-    await expect(peopleBook).toBeVisible();
-    await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
-    await peopleBook
-      .getByRole("navigation", { name: width <= 704 ? "Village exploration" : "Village navigation", exact: true })
-      .getByRole("button", { name: "People", exact: true })
-      .focus();
-    await page.keyboard.press("Escape");
-    await expect(profile.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
-    await expect(roomName).toHaveValue("Workshop");
+    if (desktop) await checkFullWidth();
+    else {
+      await page
+        .getByRole("navigation", { name: "Village navigation" })
+        .getByRole("button", { name: "People", exact: true })
+        .click();
+      const peopleBook = page.getByRole("dialog", { name: "People", exact: true });
+      await expect(peopleBook).toBeVisible();
+      await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
+      await peopleBook
+        .getByRole("navigation", { name: width <= 704 ? "Village exploration" : "Village navigation", exact: true })
+        .getByRole("button", { name: "People", exact: true })
+        .focus();
+      await page.keyboard.press("Escape");
+      await expect(profile.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
+      await expect(roomName).toHaveValue("Workshop");
+    }
     await chooseRoom("Entrance");
+    await expect(editor.getByText("The artwork update failed.", { exact: true })).toBeVisible();
     await expect(editor.getByText(place.description, { exact: true })).toBeVisible();
     await expect(profile.getByText("Exterior", { exact: true })).toHaveCount(0);
     await expect(roomName).toBeVisible();
@@ -407,6 +445,22 @@ await withBrowser(browser, async () => {
     const viewFullImage = detail.getByRole("button", { name: "View fullsize" });
     await expect(viewFullImage).toBeDisabled();
     await generate.click();
+    await expect(detail.getByRole("status").filter({ hasText: "Generating image…" })).toBeVisible();
+    await expect(generate).toBeDisabled();
+    await expect.poll(() => !!heldImage).toBe(true);
+    failImage = false;
+    await fulfill(heldImage, { status: 500, json: { error: "Image generation failed (503): upstream unavailable" } });
+    await expect(detail.getByText("The image service is unavailable. Try again later.", { exact: true })).toBeVisible();
+    await expect(generate).toBeEnabled();
+    await chooseRoom("Workshop");
+    await expect(detail.getByText("The image service is unavailable. Try again later.", { exact: true })).toHaveCount(
+      0,
+    );
+    await chooseRoom("Main Bay");
+    await generate.click();
+    await expect(detail.getByText("The image service is unavailable. Try again later.", { exact: true })).toHaveCount(
+      0,
+    );
     await expect(generate).toBeEnabled();
     assert.deepEqual(writes.at(-1), {
       path: "/api/villages/locations/venue/image",
@@ -522,55 +576,68 @@ await withBrowser(browser, async () => {
     await expect(roomName).toBeEnabled();
     await zoneBack.click();
     await tabs.getByRole("button", { name: "About", exact: true }).click();
-    await profile.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(profile.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
     await expect(profile.getByRole("heading", { name: "Assigned villagers", exact: true })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: "View housing requests" })).toHaveCount(0);
     await expect(profile.getByLabel("Physical form", { exact: true })).toHaveCount(0);
     await expect(generate).toHaveCount(0);
     const nameField = profile.getByLabel("Venue name", { exact: true });
-    const saveName = profile.getByRole("button", { name: "Save name", exact: true });
-    await expect(saveName).toBeDisabled();
+    await expect(
+      profile.getByRole("heading", { name: "Warehouse home", exact: true }).getByRole("textbox"),
+    ).toBeVisible();
+    await nameField.fill("  ");
+    await nameField.press("Enter");
+    await expect(profile.getByRole("alert")).toHaveText("Give the Venue a name.");
+    await nameField.press("Escape");
+    await expect(nameField).toHaveValue("Warehouse home");
     await nameField.fill("Taken name");
-    await saveName.click();
+    await nameField.press("Enter");
     await expect(profile.getByRole("alert")).toHaveText("A venue with that name already exists.");
     await expect(nameField).toHaveAccessibleDescription("A venue with that name already exists.");
     await expect(nameField).toHaveValue("Taken name");
-    await expect(saveName).toBeEnabled();
-    await profile.getByLabel("Venue name", { exact: true }).fill("Renamed warehouse");
-    await profile.getByRole("button", { name: "← Locations", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Confirm", exact: true })
-      .getByRole("button", { name: "Cancel", exact: true })
-      .click();
-    await expect(profile.getByLabel("Venue name", { exact: true })).toHaveValue("Renamed warehouse");
-    await expect(profile.getByRole("heading", { name: "Warehouse home", exact: true })).toBeVisible();
-    await tabs.getByRole("button", { name: "Zones", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Confirm", exact: true })
-      .getByRole("button", { name: "Cancel", exact: true })
-      .click();
-    await expect(profile.getByLabel("Venue name", { exact: true })).toHaveValue("Renamed warehouse");
+    await nameField.fill("Renamed warehouse");
     holdVenueSave = true;
-    await profile.getByRole("button", { name: "Save name", exact: true }).click();
+    await tabs.getByRole("button", { name: "Zones", exact: true }).click();
     await expect.poll(() => !!heldVenueSave).toBe(true);
-    await expect(page.getByRole("button", { name: /Return to village|← Village/, exact: true })).toBeDisabled();
+    await expect(nameField).toBeVisible();
+    if (!desktop)
+      await expect(page.getByRole("button", { name: /Return to village|← Village/, exact: true })).toBeDisabled();
     await fulfill(heldVenueSave, { json: snapshot });
     holdVenueSave = false;
+    await expect(tabs.getByRole("button", { name: "Zones", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await nameField.fill(" ");
+    await picker.getByRole("button").first().click();
+    await expect(profile.getByRole("alert")).toHaveText("Give the Venue a name.");
+    await nameField.press("Escape");
+    await expect(nameField).toHaveValue("Renamed warehouse");
+    await nameField.fill("Warehouse by the sea");
+    await nameField.press("Enter");
+    await expect.poll(() => place.name).toBe("Warehouse by the sea");
+    await tabs.getByRole("button", { name: "Assignments", exact: true }).click();
+    await expect(nameField).toHaveValue("Warehouse by the sea");
+    await nameField.fill("Renamed warehouse");
+    await nameField.blur();
+    await expect.poll(() => place.name).toBe("Renamed warehouse");
+    await tabs.getByRole("button", { name: "About", exact: true }).click();
     await expect(profile.getByRole("heading", { name: "Renamed warehouse", exact: true })).toBeVisible();
-    await expect(saveName).toBeDisabled();
+    await expect(nameField).toHaveValue("Renamed warehouse");
     await expect(profile.getByRole("alert")).toHaveCount(0);
     await expect(profile.getByText("Venue name saved.", { exact: true })).toHaveCount(0);
     assert.deepEqual(writes.at(-1), {
       path: `/api/villages/locations/venue/${place.id}`,
       body: { name: "Renamed warehouse" },
     });
-    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
-    await page
-      .getByRole("navigation", { name: "Village exploration" })
-      .getByRole("button", { name: "Locations", exact: true })
-      .click();
+    if (desktop) await backToLocations.click();
+    else {
+      await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "Locations", exact: true })
+        .click();
+    }
     await openProfile();
     if (width === 1366) {
+      await backToLocations.click();
       await page
         .getByRole("navigation", { name: "Village navigation" })
         .getByRole("button", { name: "People", exact: true })
@@ -590,6 +657,7 @@ await withBrowser(browser, async () => {
     if ((await profile.getAttribute("aria-label")) === "Zone") await zoneBack.click();
     for (const section of ["About", "Zones", "Assignments"]) {
       await tabs.getByRole("button", { name: section, exact: true }).click();
+      if (desktop) await checkFullWidth();
       const bounds = await profile.boundingBox();
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1, `${width}: ${section} stays inside the host`);
       for (const button of await profile.getByRole("button").all()) {
@@ -609,6 +677,7 @@ await withBrowser(browser, async () => {
         });
       }
     }
+    if (desktop) await backToLocations.click();
     await page
       .getByRole("navigation", { name: "Village navigation" })
       .getByRole("button", { name: "Settings", exact: true })

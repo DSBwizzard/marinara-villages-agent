@@ -64,6 +64,12 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   };
   const active = controller.mailboxOpen ? "mailbox" : destination(controller.screen);
   const inScene = !!controller.room && controller.room.status !== "closed";
+  const showingVenue = active === "places" && controller.screen === "venue";
+  const fullWidthVenue =
+    showingVenue &&
+    !controller.mobile &&
+    controller.venueReturnTo === "home" &&
+    controller.snapshot?.settings.venues.some((place) => place.id === controller.venueId);
   const daylight = useMenuDaylight(controller.snapshot);
   const currentDestination = useRef(active);
   currentDestination.current = active;
@@ -358,9 +364,9 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     <VillagesFrame controller={navigation} mapVisible={controller.screen === "home" && active === null}>
       <DeskLeaveGuard value={guardRegistration}>
         <DeskWorkspace
-          active={active}
+          active={fullWidthVenue ? null : active}
           daylight={daylight}
-          venue={active === "places" && controller.screen === "venue"}
+          venue={showingVenue}
           phase={phase}
           disabled={navigationDisabled}
           artworkError={artworkError}
@@ -411,7 +417,11 @@ function VillagesContent({ element }: { element: HTMLElement }) {
               return;
             }
             event.stopPropagation();
-            if (active === "people" && !inScene) void closePeople();
+            if (fullWidthVenue) {
+              void canLeave().then((allowed) => {
+                if (allowed) controller.leaveVenue("map");
+              });
+            } else if (active === "people" && !inScene) void closePeople();
             else void exitMenu();
           }}
         >
@@ -563,7 +573,10 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
   if (screen === "home" && !home) setHome(true);
   if (screen === "venue" && !arriving && venueId && venue !== venueId) setVenue(venueId);
   if (screen === "menu" && page !== "villagers" && !menus.includes(page)) setMenus([...menus, page]);
-  const arrival = arriving && venueId ? <VenueScreen key={venueId} controller={controller} fromMap /> : undefined;
+  const arrival =
+    arriving && venueId ? (
+      <VenueScreen key={venueId} controller={controller} fromMap storybookDaylight={daylight} />
+    ) : undefined;
   return (
     <>
       {home ? (

@@ -389,7 +389,6 @@ export async function verifyVenueScreenLifetimes(browser) {
         const f = await mount(strict, width, { cleanName: kind === "name" });
         if (kind === "name") {
           await f.page.getByRole("button", { name: "About", exact: true }).click();
-          await f.page.getByRole("button", { name: "Edit", exact: true }).click();
           await f.page.evaluate(() => window.h.edit({ name: " Draft A " }));
         }
         await f.run(kind);
