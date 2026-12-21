@@ -513,6 +513,7 @@ export type VillageState = {
   narrationStyle: VillageNarrationStyle;
   characterSpeechColors: boolean;
   menuAppearance?: "auto" | "day" | "night";
+  mapTintEnabled?: boolean;
   lorebookChipsEnabled?: boolean;
   sendOnEnter: boolean;
   spontaneousEvents?: true;

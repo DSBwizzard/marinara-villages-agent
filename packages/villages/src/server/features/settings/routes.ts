@@ -223,6 +223,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       narrativeConsequence?: unknown;
       characterSpeechColors?: unknown;
       menuAppearance?: unknown;
+      mapTintEnabled?: unknown;
       lorebookChipsEnabled?: unknown;
       sendOnEnter?: unknown;
       spontaneousEvents?: unknown;
@@ -273,6 +274,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       if (body.characterSpeechColors !== undefined)
         snapshot = await setVillageCharacterSpeechColors(body.characterSpeechColors);
       if (body.menuAppearance !== undefined) snapshot = await villageSettings().setMenuAppearance(body.menuAppearance);
+      if (body.mapTintEnabled !== undefined) snapshot = await villageSettings().setMapTintEnabled(body.mapTintEnabled);
       if (body.lorebookChipsEnabled !== undefined)
         snapshot = await villageSettings().setLorebookChipsEnabled(body.lorebookChipsEnabled);
       if (body.homeBuildingNames !== undefined) snapshot = await setVillageHomeBuildingNames(body.homeBuildingNames);

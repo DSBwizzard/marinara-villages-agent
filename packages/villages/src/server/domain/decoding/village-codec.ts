@@ -1353,6 +1353,7 @@ export function coerceVillageState(
     narrationStyle: coerceVillageNarrationStyle(raw.narrationStyle),
     characterSpeechColors: raw.characterSpeechColors !== false,
     menuAppearance: raw.menuAppearance === "day" || raw.menuAppearance === "night" ? raw.menuAppearance : "auto",
+    mapTintEnabled: raw.mapTintEnabled !== false,
     lorebookChipsEnabled: raw.lorebookChipsEnabled !== false,
     sendOnEnter: raw.sendOnEnter === true,
     ...(raw.spontaneousEvents === true ? { spontaneousEvents: true as const } : {}),

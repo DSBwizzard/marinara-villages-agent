@@ -215,6 +215,7 @@ export function villageSettings(
     backgroundPaces: VILLAGE_BACKGROUND_PACES,
     characterSpeechColors: village.characterSpeechColors,
     menuAppearance: village.menuAppearance ?? "auto",
+    mapTintEnabled: village.mapTintEnabled !== false,
     lorebookChipsEnabled: village.lorebookChipsEnabled !== false,
     sendOnEnter: village.sendOnEnter,
     spontaneousEvents: village.spontaneousEvents === true,
