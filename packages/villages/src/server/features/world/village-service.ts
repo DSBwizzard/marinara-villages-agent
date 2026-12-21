@@ -20,7 +20,8 @@ import {
 } from "../../adapters/time/clock-gate.js";
 import { defaultVillageState } from "../../domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
-import { calendarReplay } from "../../domain/rules/clock-state.js";
+import { allResidentHistoriesPending } from "../../domain/rules/starting-history.js";
+import { calendarReplay, repeatingWeek } from "../../domain/rules/clock-state.js";
 import { conflict } from "../../domain/rules/errors.js";
 import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
 import { captureReturnContext } from "../../domain/rules/return-catchup-capture.js";
@@ -51,7 +52,7 @@ export interface WorldCoordinationPorts {
   reconcileWeeklyAgenda?: (state: VillageState, now: Date) => Promise<void>;
   simulationPending?: () => Promise<boolean>;
   reconcileNarrative?: (now: Date, simulationStep?: string) => Promise<void>;
-  settleResidentAttendance?: (now: Date) => Promise<void>;
+  settleResidentAttendance?: (now: Date, simulationStep?: string) => Promise<void>;
   readVillageState: typeof readVillageState;
   mutateVillageState: typeof mutateVillageState;
   buildVillageSnapshot: typeof buildVillageSnapshot;
@@ -159,6 +160,8 @@ export function createWorldCoordination({
           if (batch && !["completed", "cancelled"].includes(batch.status))
             throw conflict("Finish Village catch-up before advancing time.");
           if (request.simulation !== undefined) {
+            if (request.simulation?.pace !== "off" && allResidentHistoriesPending(state))
+              throw conflict("Review starting histories before simulating Activity, or choose Agendas only.");
             advanceSimulation(state, request, Date.now(), until);
             if (request.simulation.steps !== 1) simulationStep = request.actionId;
           }
@@ -235,8 +238,8 @@ export function createWorldCoordination({
       return snapshot;
     }
 
-    if (calendarReplay(current, now)) return snapshotAfterStep();
-    await settleResidentAttendance?.(now);
+    if (calendarReplay(current, now) && !repeatingWeek(current, simulationStep)) return snapshotAfterStep();
+    await settleResidentAttendance?.(now, simulationStep);
     // Founding owns its optional requests; ordinary pulses must not retry them.
     if (!foundingReadyForPlay(current)) return snapshotAfterStep();
     // Discover optional paid work only after deterministic advancement has committed.

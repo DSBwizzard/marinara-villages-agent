@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { badRequest } from "../../domain/rules/errors.js";
+import { agendaCalendar } from "../../domain/rules/weekly-agenda.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { backgroundSlotId } from "../../domain/rules/background-revision.js";
@@ -73,7 +74,10 @@ function automaticRetryReason(job: Job | null, agenda = false): string | undefin
   );
 }
 
-export function registerBackgroundRoutes(engine: FastifyInstance) {
+export function registerBackgroundRoutes(
+  engine: FastifyInstance,
+  hasStartingPoint: (id: string, world: { seed: string; setupAt: string }) => Promise<boolean> = async () => false,
+) {
   const app = engine;
   async function agendaView(): Promise<AgendaCatchupView | null> {
     const state = await readVillageSnapshot();
@@ -321,7 +325,23 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
                 state.villagers.find((person) => person.characterId === id)?.cardSnapshot.name ?? "Former resident",
             )
             .join(", ");
+        const today = agendaCalendar(state, new Date(state.clock?.simulationAt ?? villageNow().getTime()));
+        const through = state.clock?.replayUntilDate;
+        const replaying =
+          through &&
+          calendarReplay(state, today) &&
+          !(state.eventAttempts?.simulation?.repeatOf && state.clock?.simulationAt !== undefined);
         return {
+          ...(replaying ? { replayThrough: through } : {}),
+          ...(state.eventAttempts?.simulation?.steps === 336 &&
+          state.eventAttempts.simulation.startingPoint &&
+          (state.eventAttempts.simulation.step === 336 || (replaying && state.clock?.simulationAt === undefined))
+            ? {
+                canRepeat: await hasStartingPoint(state.eventAttempts.simulation.startingPoint, state).catch(
+                  () => false,
+                ),
+              }
+            : {}),
           busy:
             jobs.some((job) => ["running", "queued"].includes(job.status)) ||
             batch?.status === "queued" ||

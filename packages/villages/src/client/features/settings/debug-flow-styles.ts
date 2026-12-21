@@ -49,7 +49,13 @@ export const DEBUG_FLOW_STYLES = `.${ELEMENT_TAG}-weekly-debug .wp-body:is([data
  & .option>span{font-size:16px;color:var(--wp-dim)}
  & .option[aria-pressed=true],& .go{color:var(--wp-ink);background:var(--wp-btn);border-color:var(--wp-btn)}
  & .option[aria-pressed=true]>span{color:inherit}
- & .resume p{margin-top:4px}
+ & .hold{margin:23px 0;color:var(--foreground);font-size:18px;line-height:1.45;text-wrap:pretty}
+ & .retry-note{font-size:18px;line-height:1.48;color:var(--foreground);margin:-8px 0 22px;text-wrap:pretty}
+ & .resume p{margin-top:4px;max-width:395px;text-wrap:pretty}
+ & .resume .go{flex-shrink:0}
+ & .resume + .actionline:last-child{padding-bottom:0}
+ &.complete footer .txt{font-size:17px}
+ &.complete footer .txt:nth-child(2){gap:8px}
  & input, & select{width:130px;cursor:auto;appearance:textfield;text-align:center;padding:0 12px;font-size:20px;}
  & select{appearance:auto}
  & input::-webkit-inner-spin-button{appearance:none}
@@ -145,6 +151,11 @@ export const DEBUG_FLOW_STYLES = `.${ELEMENT_TAG}-weekly-debug .wp-body:is([data
  & li{font-size:16px;gap:8px;min-height:69px}
  & li time{font-size:14px}
  & li svg{width:19px}
+ & .hold{font-size:16px;margin:16px 0}
+ & .retry-note{font-size:16px;margin:-4px 0 20px}
+ & .resume p{max-width:100%;margin-top:6px;font-size:15px}
+ &.complete .summary{margin-block:20px}
+ &.complete .conclusion .go{margin-bottom:18px}
  & .resume{display:block;padding:18px 0}
  & .resume .go{margin-top:14px}
  & .actionline{gap:10px;padding:18px 0}
@@ -162,8 +173,8 @@ export const DEBUG_FLOW_STYLES = `.${ELEMENT_TAG}-weekly-debug .wp-body:is([data
  & .summary strong{font-size:30px}
  & .summary>div>span:last-child{font-size:clamp(12px,3.8cqw,15px)}
  & .conclusion .go{min-width:0;margin:15px 0 21px}
- &.complete footer{flex-direction:column;align-items:stretch;gap:4px;padding-top:12px}
- &.complete footer .txt{justify-content:start}
+ &.complete footer{flex-direction:column;align-items:stretch;gap:0;padding-top:10px}
+ &.complete footer .txt{justify-content:start;font-size:16px;min-height:39px}
  & .what{margin:-6px 0 21px;font-size:16px}
  & .toolbtns{display:grid;grid-template-columns:1fr;gap:8px}
  & .toolbtns button{font-size:16px;min-height:44px}
@@ -182,6 +193,7 @@ export const DEBUG_FLOW_STYLES = `.${ELEMENT_TAG}-weekly-debug .wp-body:is([data
 @container weekly (max-width:365px){
   .${ELEMENT_TAG}-weekly-debug .df{
     padding-inline:12px;
+    & .hold{margin:11px 0}
     & .activity .option strong{overflow-wrap:normal;gap:2px}
     & .activity .option svg{width:11px}
     & .go{font-size:15px;padding-inline:7px;gap:5px}

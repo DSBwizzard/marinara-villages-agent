@@ -1,3 +1,4 @@
+import { repeatingWeek } from "./clock-state.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { SimulationStep, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import { badRequest, conflict } from "./errors.js";
@@ -20,6 +21,8 @@ export type EventAttemptLedger = {
     limit: number;
     startedAt?: string;
     restored?: true;
+    /** Only an approved checkpoint restore can mint a new run for these same dates. */
+    repeatOf?: string;
     meetings?: number;
     advancedAt: number;
     finishedAt?: string;
@@ -53,6 +56,7 @@ export type EventAttemptLedger = {
     date: string;
     at: string;
     meeting?: string;
+    repeatId?: string;
     retries?: number;
     batchId?: string;
     origin?: "resident" | "world" | "scene";
@@ -76,7 +80,16 @@ function validStep(step: Omit<SimulationStep, "pace"> & { pace?: SimulationStep[
 export function validSavedSimulation(raw: unknown) {
   const run = raw as NonNullable<EventAttemptLedger["simulation"]>;
   return (
-    validStep(run) &&
+    !!run &&
+    (run.step === 0 ? !!run.repeatOf && validStep({ ...run, step: 1 }) && run.used === 0 : validStep(run)) &&
+    (run.repeatOf === undefined ||
+      (typeof run.repeatOf === "string" &&
+        /^[a-zA-Z0-9-]{1,100}$/.test(run.repeatOf) &&
+        run.repeatOf !== run.id &&
+        run.steps === 336 &&
+        !!run.startingPoint &&
+        !!run.startedAt &&
+        !!run.pace)) &&
     typeof run.actionId === "string" &&
     /^[a-zA-Z0-9-]{1,100}$/.test(run.actionId) &&
     (run.step === 1) === (run.id === run.actionId) &&
@@ -106,7 +119,8 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     throw badRequest("Choose a simulation length and Activity.");
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   const prior = ledger.simulation;
-  if (step.step === 1) {
+  const prepared = prior?.repeatOf && prior.step === 0 && !prior.restored;
+  if (step.step === 1 && !prepared) {
     if (request.actionId !== step.id) throw conflict("Start a new simulation.");
   } else if (
     !prior ||
@@ -116,7 +130,7 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     step.pace !== prior.pace ||
     step.steps !== prior.steps ||
     step.step !== prior.step + 1 ||
-    prior.id === request.actionId
+    (step.step === 1 ? prior.id !== request.actionId : prior.id === request.actionId)
   ) {
     throw conflict("This simulation changed. Refresh Debug.");
   }
@@ -125,7 +139,9 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     pace: step.pace,
     steps: step.steps,
     step: step.step,
-    limit: step.step === 1 ? simulationAllowance(step.pace, state.villagers.length, step.steps) : prior!.limit,
+    ...(prior?.repeatOf && (prepared || step.step > 1) ? { repeatOf: prior.repeatOf } : {}),
+    limit:
+      step.step === 1 && !prepared ? simulationAllowance(step.pace, state.villagers.length, step.steps) : prior!.limit,
     startingPoint: step.startingPoint,
     startedAt:
       step.step === 1 && until ? new Date(until.getTime() - request.milliseconds).toISOString() : prior?.startedAt,
@@ -165,13 +181,17 @@ export function reviewPace(state: VillageState, actionId?: string) {
 }
 /** Read-only input for planning. Never publish this projection as Village settings. */
 export function planningView(state: VillageState, pace?: SimulationStep["pace"]): VillageState {
-  return pace === undefined
-    ? state
-    : {
-        ...state,
-        backgroundPace: pace,
-        villageLife: state.villageLife ?? { ...DEFAULT_VILLAGE_LIFE, mode: "visible" },
-      };
+  if (pace === undefined) return state;
+  const repeat = repeatingWeek(state, state.eventAttempts?.simulation?.actionId);
+  const ledger = state.eventAttempts;
+  return {
+    ...state,
+    ...(repeat && ledger
+      ? { eventAttempts: { ...ledger, attempts: ledger.attempts.filter((a) => a.repeatId === repeat) } }
+      : {}),
+    backgroundPace: pace,
+    villageLife: state.villageLife ?? { ...DEFAULT_VILLAGE_LIFE, mode: "visible" },
+  };
 }
 /** A retry shares the original opportunity identity, but needs another Activity slot. */
 export function lifeRequestAvailable(
@@ -189,6 +209,7 @@ export function lifeRequestAvailable(
     if (
       !run ||
       run.restored ||
+      run.step === 0 ||
       run.pace === "off" ||
       run.used >= run.limit ||
       (batchId ? !absence : run.steps === 1 || simulationStep !== run.actionId)
@@ -207,9 +228,10 @@ export function lifeRequestAvailable(
   }
   if (batchId && !absence) return false;
   if (!date) return true;
+  const view = planningView(state, stepPace(state, simulationStep));
   return (
-    date >= (ledger?.highWaterDate ?? "") &&
-    activityUsed(state, date) < planningAllowance(planningView(state, stepPace(state, simulationStep)))
+    (!!repeatingWeek(state, simulationStep) || date >= (ledger?.highWaterDate ?? "")) &&
+    activityUsed(view, date) < planningAllowance(view)
   );
 }
 
@@ -285,6 +307,9 @@ export function eventAttemptAvailable(
     );
   if (active || !lifeRequestAvailable(state, undefined, simulationStep, date)) return false;
   const planning = planningView(state, stepPace(state, simulationStep));
+  const attempts = planning.eventAttempts?.attempts ?? [];
+  const repeat = repeatingWeek(state, simulationStep);
+  const lastAt = repeat ? attempts.at(-1)?.at : ledger.lastAttemptAt;
   // A second attended booking in the same interval owns its own review. Only
   // timing changes. Each meeting still needs an Activity slot.
   let overlapping = false;
@@ -294,7 +319,7 @@ export function eventAttemptAvailable(
     if (
       !planning.villageLife ||
       state.processedActionIds.includes(meeting) ||
-      ledger.attempts.some((a) => a.meeting === meeting)
+      attempts.some((a) => a.meeting === meeting)
     )
       return false;
     const attended = (id: string) =>
@@ -309,18 +334,16 @@ export function eventAttemptAvailable(
           m < p.endMinute,
       );
     if (!attended(meeting)) return false;
-    const last = ledger.attempts.at(-1);
-    overlapping = !!last?.meeting && last.at === ledger.lastAttemptAt && last.date === date && attended(last.meeting);
+    const last = attempts.at(-1);
+    overlapping = !!last?.meeting && last.at === lastAt && last.date === date && attended(last.meeting);
   }
   return (
     date ===
       localDateKey(
         new ZonedDate(new Date(now).toISOString(), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       ) &&
-    date >= ledger.highWaterDate &&
-    (overlapping ||
-      !ledger.lastAttemptAt ||
-      now - Date.parse(ledger.lastAttemptAt) >= VILLAGE_ACTIVITY_POLICY[planning.backgroundPace].intervalMs)
+    (!!repeat || date >= ledger.highWaterDate) &&
+    (overlapping || !lastAt || now - Date.parse(lastAt) >= VILLAGE_ACTIVITY_POLICY[planning.backgroundPace].intervalMs)
   );
 }
 /** Durable pre-dispatch reservation; failure, no action and unknown outcomes never refund it. */
@@ -346,11 +369,14 @@ export function reserveEventAttempt(
   if (!eventAttemptAvailable(state, date, now, batchId, simulationStep, meeting))
     throw new Error("Automatic resident activity budget is unavailable.");
   if (date > ledger.highWaterDate) ledger.highWaterDate = date;
-  ledger.lastAttemptAt = new Date(now).toISOString();
+  const at = new Date(now).toISOString();
+  const repeatId = repeatingWeek(state, simulationStep);
+  if (at > ledger.lastAttemptAt) ledger.lastAttemptAt = at;
   ledger.attempts.push({
     id,
     date,
-    at: ledger.lastAttemptAt,
+    at,
+    ...(repeatId ? { repeatId } : {}),
     origin,
     ...(meeting ? { meeting } : {}),
     ...(batchId ? { batchId } : {}),

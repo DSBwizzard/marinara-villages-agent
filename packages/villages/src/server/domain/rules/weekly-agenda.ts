@@ -75,9 +75,10 @@ export function weeklyAgendaVenues(state: VillageState, residentId: string, star
 }
 
 /** Admission uses civil dates, including when a week spans a clock change. */
-export function weeklyAgendaDue(prior: Job | null, seed: string, start: string): boolean {
+export function weeklyAgendaDue(prior: Job | null, seed: string, start: string, repeatWeekId?: string): boolean {
   if (prior?.seed !== seed || !prior.highWaterDate) return true;
   if (prior.replacement || prior.status === "running") return false;
+  if (repeatWeekId && prior.repeatWeekId !== repeatWeekId && prior.status === "completed") return true;
   const elapsed = (Date.parse(start) - Date.parse(prior.highWaterDate)) / 86_400_000;
   return (
     elapsed >= AGENDA_WEEK_DAYS ||

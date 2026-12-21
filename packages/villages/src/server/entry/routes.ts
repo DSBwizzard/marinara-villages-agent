@@ -155,7 +155,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerPlaceRoutes(surface);
   registerVenueManagementRoutes(surface);
   registerWorldMaintenanceRoutes(surface);
-  registerBackgroundRoutes(surface);
+  registerBackgroundRoutes(surface, (id, world) => repairs().hasStartingPoint(id, world));
   registerHistoryRoutes(surface);
   registerAgendaRoutes(surface);
   // These routes inspect raw saved authority. Do not observe clocks or process outboxes.

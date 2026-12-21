@@ -120,6 +120,39 @@ assert.throws(() => offerVisitorLodging(world, visitor.characterId, visitor.trip
 
 const afterCheckout = structuredClone(legacy);
 afterCheckout.clock = { trustedAt: departure.toISOString(), revision: 1, replayUntilDate: "2026-11-02" };
+const replay = structuredClone(afterCheckout);
+replay.clock = {
+  ...afterCheckout.clock,
+  simulationAt: nightTwo.getTime(),
+  advanceMs: 1800000,
+  lastAdvance: { actionId: "repeat", milliseconds: 1800000 },
+};
+replay.eventAttempts = {
+  highWaterDate: "",
+  lastAttemptAt: "",
+  attempts: [],
+  simulation: {
+    id: "repeat",
+    repeatOf: "original",
+    actionId: "repeat",
+    startingPoint: "point",
+    startedAt: arrival.toISOString(),
+    pace: "balanced",
+    step: 1,
+    steps: 336,
+    limit: 28,
+    used: 0,
+    advancedAt: nightTwo.getTime(),
+  },
+};
+assert.equal(visitingCharacter(replay, nightTwo)?.characterId, visitor.characterId);
+replay.eventAttempts.simulation!.step = 0;
+const heldGrants = structuredClone(replay.venues.find((v) => v.id === home.id)?.access?.permissions);
+assert.ok(heldGrants?.length);
+settleVisitorTrip(replay, nightTwo);
+assert.deepEqual(replay.venues.find((v) => v.id === home.id)?.access?.permissions, heldGrants);
+delete replay.clock.simulationAt;
+assert.equal(visitingCharacter(replay, nightTwo), undefined);
 settleVisitorTrip(afterCheckout, nightTwo);
 assert.equal(visitingCharacter(afterCheckout, nightTwo), undefined);
 assert.equal(afterCheckout.venues.find((venue) => venue.id === home.id)?.access?.permissions.length, 0);

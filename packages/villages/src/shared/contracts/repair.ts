@@ -84,6 +84,7 @@ export type RepairRequest = {
 };
 export type RepairChange = { label: string; before: string; after: string };
 export type RepairReview = {
+  repeatId?: string;
   kind: "repair" | "undo" | "restore";
   id: string;
   token: string;

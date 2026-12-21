@@ -5,6 +5,7 @@ import {
   type TokenBreakdown,
   type TokenTotals,
 } from "../../../shared/contracts/automatic-usage.js";
+import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
 import { DebugHeader, WeeklyPlanner, type DebugPage, type DebugNavigation } from "./WeeklyPlanner.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
@@ -28,6 +29,7 @@ type Run = Omit<SimulationStep, "pace"> & {
   limit: number;
   startedAt?: string;
   restored?: true;
+  repeatOf?: string;
   meetings?: number;
   used: number;
   actionId: string;
@@ -38,6 +40,8 @@ type SimulationReport = {
   blocked: boolean;
   requests: number;
   simulation?: Run;
+  replayThrough?: string;
+  canRepeat?: boolean;
   problem?: { kind: string; paused: boolean; saved: boolean; diagnostic?: unknown; attempts: number };
   events: {
     lastRun?: boolean;
@@ -228,6 +232,9 @@ export function VillageTimeControl({
   const [hours, setHours] = useState(168);
   const [away, setAway] = useState(false);
   const [fresh, setFresh] = useState(false);
+  const [repeat, setRepeat] = useState<Run | null>(null);
+  const [histories, setHistories] = useState(false);
+  const [acknowledged, setAcknowledged] = useState("");
   const [pace, setPace] = useState<VillageBackgroundPace>("balanced");
   const [savingTime, setSavingTime] = useState("");
   const [pausing, setPausing] = useState(false);
@@ -252,6 +259,9 @@ export function VillageTimeControl({
     }
     setReview(null);
     setSavingTime("");
+    setRepeat(null);
+    setHistories(false);
+    setAcknowledged("");
     setFresh(false);
     showHistory(null);
     return () => {
@@ -364,12 +374,12 @@ export function VillageTimeControl({
         : "Villages refreshed the clock.",
     );
   }
-  async function simulate(resume?: Run) {
+  async function simulate(resume?: Run, confirmRepeat?: Run) {
     if (!clock?.worldId || busy || !snapshot?.isFounded || needsNewAction || review) return;
-    const absence = !resume && away;
-    const steps = resume?.steps ?? (absence ? 1 : hours * 2);
+    const absence = !resume && !confirmRepeat && away;
+    const steps = resume?.steps ?? confirmRepeat?.steps ?? (absence ? 1 : hours * 2);
     const selected = resume?.pace ?? pace;
-    const id = resume?.id ?? createVillagesClientId();
+    let id = resume?.id ?? createVillagesClientId();
     runningId.current = id;
     let startingPoint = resume?.startingPoint;
     setPausing(false);
@@ -380,6 +390,45 @@ export function VillageTimeControl({
     setReview(null);
     let current = clock;
     try {
+      if (confirmRepeat) {
+        const operationId = createVillagesClientId();
+        const plan = await request<{ id: string; token: string; repeatId: string }>("/repair/restore", {
+          method: "POST",
+          body: JSON.stringify({
+            id: confirmRepeat.startingPoint,
+            operationId,
+            repeat: {
+              runId: confirmRepeat.id,
+              revision: clock.revision,
+              pace: selected,
+              residents: snapshot.villagers.length,
+            },
+          }),
+        });
+        if (!plan.repeatId || plan.id !== operationId) throw new Error("Refresh Debug before repeating the week.");
+        await request("/repair/apply", { method: "POST", body: JSON.stringify({ id: plan.id, token: plan.token }) });
+        const held = await request<VillageClockView>("/clock");
+        setClock(held);
+        const approved = (await historyReport()).simulation;
+        if (
+          !held.simulationHeld ||
+          held.worldId !== clock.worldId ||
+          held.revision !== clock.revision + 1 ||
+          !approved?.repeatOf ||
+          approved.id !== plan.repeatId ||
+          approved.step !== 0 ||
+          approved.pace !== selected ||
+          approved.startingPoint !== confirmRepeat.startingPoint ||
+          held.lastAdvanceActionId !== approved.actionId
+        )
+          throw new Error("This week changed. Refresh Debug before continuing.");
+        current = held;
+        resume = approved;
+        id = approved.id;
+        runningId.current = id;
+        startingPoint = approved.startingPoint;
+        setFresh(false);
+      }
       for (let half = resume?.step ?? 0; half <= steps; half++) {
         let report = await historyReport();
         const deadline = Date.now() + 180_000;
@@ -406,13 +455,13 @@ export function VillageTimeControl({
             run.step !== half ||
             run.steps !== steps ||
             run.pace !== selected ||
-            !current.advanceMs ||
+            (half < steps && !current.simulationHeld) ||
             run.actionId !== current.lastAdvanceActionId ||
             (half === resume?.step && run.used !== resume.used))
         )
           throw new Error("This simulation changed. Refresh progress before continuing.");
         if (half === steps) return;
-        if (!half) {
+        if (!half && !resume) {
           startingPoint = await saveStartingPoint();
           if (pause.current) return;
         }
@@ -437,6 +486,15 @@ export function VillageTimeControl({
       }
     } catch (cause) {
       if (pending.current) setNeedsNewAction(true);
+      if (confirmRepeat && !pending.current) {
+        try {
+          setClock(await request<VillageClockView>("/clock"));
+          await historyReport();
+          setFresh(false);
+        } catch {
+          /* Retain the first error. */
+        }
+      }
       setError(messageFrom(cause, "Check Village time and Background work before resuming."));
     } finally {
       runningId.current = "";
@@ -511,6 +569,7 @@ export function VillageTimeControl({
       pending.current = null;
       setNeedsNewAction(false);
       setFresh(true);
+      setAcknowledged("");
       setResult(finishSimulation ? "The Village clock is running." : "Village time is back to real time.");
     } catch (cause) {
       setError(messageFrom(cause, "Refresh the Village clock before retrying."));
@@ -528,8 +587,36 @@ export function VillageTimeControl({
   const instant = clock?.instant;
   const isRunning = busy === "simulate" || busy === "absence";
   const disabled = !!busy || !!review || !clock?.worldId || !snapshot?.isFounded;
+  const through = history?.replayThrough;
+  const dateLabel = (value: string) =>
+    new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" }).format(
+      new Date(value + "T12:00:00Z"),
+    );
+  const nextDate = through
+    ? dateLabel(new Date(Date.parse(through + "T12:00:00Z") + units.days).toISOString().slice(0, 10))
+    : "";
+  const calendarStart = instant
+    ? new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone }).format(new Date(instant))
+    : "";
+  const canRepeat =
+    last?.steps === 336 &&
+    !!last.startingPoint &&
+    !!last.startedAt &&
+    !last.restored &&
+    last.actionId === clock?.lastAdvanceActionId &&
+    history?.canRepeat;
+  const missing = snapshot?.villagers.filter((p) => snapshot.arrivalHistory?.people.includes(p.characterId)) ?? [];
+  const allMissing = missing.length > 0 && missing.length === snapshot?.villagers.length;
+  const needHistory = allMissing && pace !== "off";
+  const names =
+    missing.length > 3
+      ? "All " + missing.length + " villagers"
+      : new Intl.ListFormat("en-US", { style: "long", type: "conjunction" })
+          .format(missing.map((p) => p.name))
+          .replace(/, and /, " and ");
   const locked = disabled || needsNewAction || !!history?.blocked || !!history?.busy;
-  const complete = !!run && !fresh && run.step === run.steps && !history?.blocked && !history?.busy && !isRunning;
+  const complete =
+    !repeat && !!run && !fresh && run.step === run.steps && !history?.blocked && !history?.busy && !isRunning;
   const duration = away ? 168 : hours;
   const steps = away ? 1 : hours * 2;
   const total = simulationAllowance(pace, snapshot?.villagers.length ?? 0, steps);
@@ -552,7 +639,18 @@ export function VillageTimeControl({
     </span>
   );
   const openHistory = () => show("History");
+  const askRepeat = () => {
+    if (!last || !canRepeat) return;
+    setRepeat(last);
+    setPace(last.pace ?? "balanced");
+    setAway(false);
+    setError("");
+    setResult("");
+  };
   const newRun = () => {
+    setRepeat(null);
+    setHistories(false);
+    setAcknowledged("");
     setFresh(true);
     setAway(false);
     setError("");
@@ -676,6 +774,163 @@ export function VillageTimeControl({
       </section>
     </>
   );
+  const activityChoices = (
+    <section>
+      <h3>Activity</h3>
+      <div role="group" aria-label="Simulation activity" className="choices activity">
+        {VILLAGE_BACKGROUND_PACES.map((key) => {
+          const daily = villageLifeReviews(key, snapshot?.villagers.length ?? 0);
+          return (
+            <Choice
+              key={key}
+              selected={pace === key}
+              choose={() => setPace(key)}
+              detail={
+                <>
+                  {daily} {daily === 1 ? "request" : "requests"}
+                  {key !== "off" && (
+                    <>
+                      {" "}
+                      <span>{away ? "on return" : "per day"}</span>
+                    </>
+                  )}
+                </>
+              }
+            >
+              {VILLAGE_ACTIVITY_POLICY[key].label}
+            </Choice>
+          );
+        })}
+      </div>
+    </section>
+  );
+  const calendarWarning = !!through && pace !== "off" && !away && !needHistory && acknowledged !== through;
+  const calendarPanel = (
+    <>
+      <header className="flowtitle">
+        <h2>You’ve played these dates</h2>
+        <span className="date desk">
+          <Icon name="calendar" size={20} />
+          {calendarStart} – {through && dateLabel(through)}
+        </span>
+      </header>
+      <p className="retry-note">
+        The clock is back on {calendarStart}. Activity resumes on {nextDate}.
+      </p>
+      <div className="more">
+        {canRepeat && (
+          <ActionLine
+            name="loop"
+            title="Repeat week"
+            detail="Use the saved starting point and let villagers make new choices."
+            onClick={askRepeat}
+            disabled={locked}
+          />
+        )}
+        <ActionLine
+          name="calendar"
+          title={"Continue from " + calendarStart}
+          detail={"Only Agendas run through " + (through ? dateLabel(through) : "") + "."}
+          disabled={locked}
+          onClick={() => setAcknowledged(through ?? "")}
+        />
+      </div>
+    </>
+  );
+  const repeatPanel = repeat?.startedAt && (
+    <>
+      <header className="flowtitle">
+        <h2>Repeat this week?</h2>
+        <span className="date desk">
+          <Icon name="calendar" size={20} />
+          {span(repeat.startedAt, timeZone, units.weeks)}
+        </span>
+      </header>
+      <p className="retry-note">
+        Start again from{" "}
+        {new Date(repeat.startedAt)
+          .toLocaleString("en-US", { timeZone, month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })
+          .replace(/ (AM|PM)$/, "\u00a0$1")}
+        . Villages backs up your progress, then replaces everything since that point.
+      </p>
+      {activityChoices}
+      <p className="details">
+        This run can use up to {simulationAllowance(pace, snapshot?.villagers.length ?? 0, 336)} new AI requests. Weekly
+        Agendas count separately.
+      </p>
+      <footer>
+        <Action
+          name="back"
+          onClick={() => {
+            setRepeat(null);
+            setError("");
+          }}
+        >
+          Cancel
+        </Action>
+        <Action
+          name="loop"
+          style="go"
+          disabled={locked || repeat.id !== last?.id}
+          onClick={() => {
+            setRepeat(null);
+            void simulate(undefined, repeat);
+          }}
+        >
+          Repeat week
+        </Action>
+      </footer>
+    </>
+  );
+  const historyPanel = (
+    <>
+      <header className="flowtitle">
+        <h2>Starting histories</h2>
+      </header>
+      {snapshot?.arrivalHistory ? (
+        <div className="extra">
+          <StartingHistoryPreparation
+            people={missing.map((person) => person.name)}
+            jobs={snapshot.backgroundWork}
+            conflict={snapshot.arrivalHistory.conflict}
+            loreReview={snapshot.arrivalHistory.loreReview}
+            onChange={async () => onAdvanced(await request<VillageSnapshot>("/setup/preparation"))}
+            retryMissing={async () =>
+              onAdvanced(
+                await request<VillageSnapshot>("/setup/preparation/retry", {
+                  method: "POST",
+                  body: JSON.stringify({ actionId: createVillagesClientId() }),
+                }),
+              )
+            }
+          />
+        </div>
+      ) : (
+        <p className="details">Starting histories are ready.</p>
+      )}
+      <footer>
+        <Action name="back" onClick={() => setHistories(false)}>
+          Back to simulation
+        </Action>
+      </footer>
+    </>
+  );
+  const historyHold = (
+    <>
+      <p className="hold">
+        {names}{" "}
+        {missing.length === 1
+          ? "needs a starting history before they can make plans."
+          : "need their starting histories before they can make plans."}
+      </p>
+      <footer>
+        <Action onClick={() => setPace("off")}>Use Agendas only</Action>
+        <Action style="go" name="arrow" end onClick={() => setHistories(true)}>
+          Review starting histories
+        </Action>
+      </footer>
+    </>
+  );
   const setup = (
     <>
       <header className="flowtitle">
@@ -699,55 +954,50 @@ export function VillageTimeControl({
           </div>
         </section>
       )}
-      <section>
-        <h3>Activity</h3>
-        <div role="group" aria-label="Simulation activity" className="choices activity">
-          {VILLAGE_BACKGROUND_PACES.map((key) => {
-            const daily = villageLifeReviews(key, snapshot?.villagers.length ?? 0);
-            return (
-              <Choice
-                key={key}
-                selected={pace === key}
-                choose={() => setPace(key)}
-                detail={
-                  <>
-                    {daily} {daily === 1 ? "request" : "requests"}
-                    {key !== "off" && (
-                      <>
-                        {" "}
-                        <span>{away ? "on return" : "per day"}</span>
-                      </>
-                    )}
-                  </>
-                }
-              >
-                {VILLAGE_ACTIVITY_POLICY[key].label}
-              </Choice>
-            );
-          })}
-        </div>
-      </section>
-      <p className="details">Weekly Agendas use separate AI requests.</p>
-      <footer>
-        {away ? (
-          <Action name="back" onClick={() => setAway(false)}>
-            Back to simulation
-          </Action>
-        ) : (
-          <Action name="arrow" end onClick={() => setAway(true)}>
-            Simulate a week away
-          </Action>
-        )}
-        <Action
-          style="go"
-          name={away ? "moon" : "play"}
-          disabled={locked || !history || (!!clock?.simulationHeld && last?.steps !== last?.step)}
-          onClick={() => void simulate()}
-        >
-          {away ? "Simulate absence" : "Start simulation"}
-          {total > 0 ? " (up to " + total + ")" : ""}
-        </Action>
-      </footer>
+      {activityChoices}
+      {needHistory ? (
+        historyHold
+      ) : (
+        <>
+          {through && pace !== "off" && (
+            <p className="hold">
+              Only Agendas run through {dateLabel(through)}. Activity resumes on {nextDate}.
+            </p>
+          )}
+          <p className="details">Weekly Agendas use separate AI requests.</p>
+          <footer>
+            {away ? (
+              <Action name="back" onClick={() => setAway(false)}>
+                Back to simulation
+              </Action>
+            ) : (
+              <Action name="arrow" end onClick={() => setAway(true)}>
+                Simulate a week away
+              </Action>
+            )}
+            <Action
+              style="go"
+              name={away ? "moon" : "play"}
+              disabled={locked || !history || (!!clock?.simulationHeld && last?.steps !== last?.step)}
+              onClick={() => void simulate()}
+            >
+              {away ? "Simulate absence" : "Start simulation"}
+              {total > 0 ? " (up to " + total + ")" : ""}
+            </Action>
+          </footer>
+        </>
+      )}
+    </>
+  );
+  const replayNotice = through && progress?.pace !== "off" && progress?.startedAt && (
+    <>
+      <h3>
+        Replaying{" "}
+        {new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone })
+          .formatRange(new Date(progress.startedAt), new Date(instant ?? progress.startedAt))
+          .replace(/\s*–\s*/, "–")}
+      </h3>
+      <p>Only Agendas run on dates you’ve already played. Activity resumes at midnight on {nextDate}.</p>
     </>
   );
   const progressPanel = (
@@ -796,25 +1046,29 @@ export function VillageTimeControl({
       {isRunning || history?.busy || !resumable ? (
         <>
           <section className="feed">
-            <h3>Recent activity</h3>
-            {events.length ? (
-              <ul>
-                {events.slice(0, 3).map((e, i) => (
-                  <li key={i}>
-                    <span className="round">
-                      <Icon name={recentIcon(e.outcome)} size={21} />
-                    </span>
-                    <span>
-                      <b>{e.people}</b>
-                      {e.people ? " — " : ""}
-                      {e.result}
-                    </span>
-                    <time>{stamp(e.at, timeZone, "time")}</time>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>{history?.busy ? "Waiting for Village activity…" : "No recorded decisions yet."}</p>
+            {replayNotice || (
+              <>
+                <h3>Recent activity</h3>
+                {events.length ? (
+                  <ul>
+                    {events.slice(0, 3).map((e, i) => (
+                      <li key={i}>
+                        <span className="round">
+                          <Icon name={recentIcon(e.outcome)} size={21} />
+                        </span>
+                        <span>
+                          <b>{e.people}</b>
+                          {e.people ? " — " : ""}
+                          {e.result}
+                        </span>
+                        <time>{stamp(e.at, timeZone, "time")}</time>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>{history?.busy ? "Waiting for Village activity…" : "No recorded decisions yet."}</p>
+                )}
+              </>
             )}
           </section>
           <footer>
@@ -840,10 +1094,14 @@ export function VillageTimeControl({
         <>
           <div className="resume">
             <div>
-              <h3>
-                Day {Math.min(dayCount, Math.ceil((progress?.step ?? 1) / 48))} of {dayCount}
-              </h3>
-              <p>Village time is paused.</p>
+              {replayNotice || (
+                <>
+                  <h3>
+                    Day {Math.min(dayCount, Math.ceil((progress?.step ?? 1) / 48))} of {dayCount}
+                  </h3>
+                  <p>Village time is paused.</p>
+                </>
+              )}
             </div>
             <Action style="go" name="play" disabled={locked} onClick={() => void simulate(run)}>
               Resume simulation
@@ -856,13 +1114,15 @@ export function VillageTimeControl({
             disabled={locked}
             onClick={() => void returnToRealTime(run?.actionId)}
           />
-          <ActionLine
-            name="return"
-            title="Restore starting point"
-            detail="Undo this simulation. Paid requests still count."
-            disabled={locked || !restoreId}
-            onClick={restore}
-          />
+          {restoreId && (
+            <ActionLine
+              name="return"
+              title="Restore starting point"
+              detail="Undo this simulation. Paid requests still count."
+              disabled={locked || !restoreId}
+              onClick={restore}
+            />
+          )}
         </>
       )}
     </>
@@ -897,6 +1157,11 @@ export function VillageTimeControl({
         <Action name="add" onClick={newRun}>
           New simulation
         </Action>
+        {canRepeat && (
+          <Action name="loop" disabled={locked} onClick={askRepeat}>
+            Repeat week
+          </Action>
+        )}
         <Action name="return" disabled={disabled || !restoreId} onClick={restore}>
           Restore starting point
         </Action>
@@ -938,7 +1203,9 @@ export function VillageTimeControl({
           </div>
         ) : (
           <>
-            <div className={"df " + (page === "Tools" ? "tools" : complete ? "complete" : "")}>
+            <div
+              className={"df " + (page === "Tools" ? "tools" : complete ? "complete" : needHistory ? "missing" : "")}
+            >
               {review ? (
                 <>
                   <h2>Restore starting point?</h2>
@@ -957,10 +1224,16 @@ export function VillageTimeControl({
                 </>
               ) : page === "Tools" ? (
                 toolsPanel
+              ) : histories ? (
+                historyPanel
+              ) : repeat ? (
+                repeatPanel
               ) : complete ? (
                 completed
               ) : isRunning || progress ? (
                 progressPanel
+              ) : calendarWarning ? (
+                calendarPanel
               ) : (
                 setup
               )}

@@ -21,7 +21,10 @@ await withBrowser(browser, async () => {
     let simulation;
     let saves = 0;
     let opened;
-    let held = false;
+    let held = false,
+      missing = false,
+      replayThrough,
+      repeatPlan;
     const receipts = new Map();
     let failure = "stale";
     await page.route("http://villages.test/", (route) =>
@@ -36,11 +39,27 @@ await withBrowser(browser, async () => {
       const snapshot = structuredClone(fixture);
       snapshot.settings.backgroundPace = "off";
       delete snapshot.settings.villageLife;
+      if (missing) snapshot.arrivalHistory = { people: snapshot.villagers.map((p) => p.characterId) };
       snapshot.clock = structuredClone(clock);
       snapshot.village.instant = clock.instant;
       let value = snapshot;
       if (path.endsWith("/repair/checkpoints")) value = { id: "starting-" + ++saves };
-      else if (path.endsWith("/repair"))
+      else if (path.endsWith("/repair/restore")) {
+        repeatPlan = route.request().postDataJSON();
+        assert.equal(repeatPlan.id, simulation.startingPoint);
+        assert.equal(repeatPlan.repeat.revision, clock.revision);
+        assert.equal(repeatPlan.repeat.runId, simulation.id);
+        assert.equal(repeatPlan.repeat.pace, "balanced");
+        value = { id: repeatPlan.operationId, token: "verified", repeatId: "repeated-run" };
+      } else if (path.endsWith("/repair/apply")) {
+        assert.deepEqual(route.request().postDataJSON(), { id: repeatPlan.operationId, token: "verified" });
+        simulation = { ...simulation, repeatOf: simulation.id, id: "repeated-run", step: 0, used: 0 };
+        clock.revision++;
+        clock.simulationHeld = true;
+        clock.instant = simulation.startedAt;
+        clock.advanceMs = Date.parse(clock.instant) - initial;
+        value = {};
+      } else if (path.endsWith("/repair"))
         value = {
           seed: "world",
           identity: "world",
@@ -178,6 +197,8 @@ await withBrowser(browser, async () => {
         const daily = { totals: empty, activities: [] };
         value = {
           busy: false,
+          replayThrough,
+          canRepeat: !!simulation?.startingPoint,
           blocked: held && simulation?.steps === 336,
           problem: held
             ? { kind: "resident-planning", saved: true, attempts: 1, diagnostic: { code: "WORK_APPLICATION_FAILED" } }
@@ -219,6 +240,7 @@ await withBrowser(browser, async () => {
         const action = route.request().postDataJSON();
         if (action.simulation) {
           assert.equal(new URL(route.request().url()).searchParams.get("simulate"), "1");
+          if (action.simulation.id === "repeated-run") held = true;
           if (action.simulation.step === 1) {
             assert.equal(action.actionId, action.simulation.id);
             assert.equal("limit" in action.simulation, false);
@@ -396,6 +418,7 @@ await withBrowser(browser, async () => {
     assert.equal(actions[paid].simulation.step, 2);
     assert.equal(saves, 2, "Resume preserves the original starting point");
     // Reload the last completed step. The server tests exercise all 336 individual steps.
+    replayThrough = "2026-11-01";
     simulation.step = 336;
     simulation.used = 28;
     clock.simulationHeld = false;
@@ -405,7 +428,31 @@ await withBrowser(browser, async () => {
     await expect(panel).toContainText("28 of 28 requests used");
     await expect(panel.locator(".summary strong")).toHaveText(["1", "3", "2"]);
     await page.screenshot({ path: ".build-tmp/week-complete-" + width + ".png" });
-    const mark = actions.length;
+    let mark = actions.length;
+    await button("Repeat week").click();
+    await expect(panel).toContainText("Repeat this week?");
+    await expect(panel).toContainText("28 new AI requests");
+    await button(/^Quiet/).click();
+    await expect(panel).toContainText("14 new AI requests");
+    await page.screenshot({ path: ".build-tmp/debug-repeat-" + width + ".png" });
+    await button("Cancel").click();
+    await expect(panel).toContainText("Simulation complete");
+    assert.equal(actions.length, mark);
+    assert.equal(saves, 2);
+    await button("Repeat week").click();
+    await expect(panel).toContainText("Repeat this week?");
+    await button("Repeat week").click();
+    await expect(panel).toContainText("Simulation blocked");
+    assert.equal(actions.at(-1).simulation.id, "repeated-run");
+    assert.equal(actions.at(-1).simulation.step, 1);
+    assert.equal(saves, 2);
+    mark = actions.length;
+    held = false;
+    simulation.step = 336;
+    clock.simulationHeld = false;
+    await tab("Tools");
+    await tab("Simulate");
+    await expect(panel).toContainText("Simulation complete");
     await tab("History");
     const days = panel.getByRole("group", { name: "Choose a day" }).getByRole("button");
     await expect(days).toHaveCount(7);
@@ -464,6 +511,11 @@ await withBrowser(browser, async () => {
     await expect(list).toContainText("24 events");
     await panel.getByRole("button", { name: "New simulation" }).click();
     assert.equal(actions.length, mark);
+    await expect(panel).toContainText("Activity resumes on November 2");
+    await page.screenshot({ path: ".build-tmp/debug-calendar-" + width + ".png" });
+    replayThrough = undefined;
+    await button(/^Continue from/).click();
+    await expect(panel).toContainText("Duration");
     await button("7 days").click();
     await button(/^Busy/).click();
     await expect(panel.getByRole("spinbutton")).toHaveCount(0);
@@ -492,6 +544,23 @@ await withBrowser(browser, async () => {
     await detail.getByRole("button", { name: "Open in REPAIR" }).click();
     await expect.poll(() => opened?.get("section")).toBe("memories");
     assert.equal(opened.get("personId"), "nell");
+    assert.equal(actions.length, afterLost);
+    missing = true;
+    simulation = undefined;
+    clock.simulationHeld = false;
+    await page.reload();
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
+    if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption("progress");
+    else await page.getByRole("button", { name: "Debug", exact: true }).click();
+    await tab("Simulate");
+    await expect(button("Review starting histories")).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await page.screenshot({ path: ".build-tmp/debug-missing-" + width + ".png" });
+    await button("Review starting histories").click();
+    await button("Back to simulation").click();
+    await button("Use Agendas only").click();
+    await expect(start).toBeEnabled();
     assert.equal(actions.length, afterLost);
     await page.close();
   }

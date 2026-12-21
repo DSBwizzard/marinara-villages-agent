@@ -45,3 +45,12 @@ export function foundingHistoryReady(state: VillageState) {
     (person) => (founders && !founders.has(person.characterId)) || founderCanWait(state, person),
   );
 }
+
+/** Deferred founders can play but have no access to private planning until history is ready. */
+export function allResidentHistoriesPending(state: VillageState) {
+  return (
+    state.villagers.length > 0 &&
+    (!state.foundingPreparation || foundingHistoryReady(state)) &&
+    state.villagers.every((person) => !historyReviewed(state.startingHistory, person))
+  );
+}

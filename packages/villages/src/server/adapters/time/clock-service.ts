@@ -128,13 +128,15 @@ export function createVillageClock(
           const clock = state.clock;
           if (!clock || JSON.stringify([state.seed, state.setupAt]) !== request.worldId)
             throw conflict("The Village changed. Refresh its clock first.", "CLOCK_CHANGED");
-          if (!clock.advanceMs) return false;
+          if (!clock.advanceMs && clock.simulationAt === undefined) return false;
           if (clock.revision !== request.revision || !Number.isSafeInteger(clock.revision + 1))
             throw conflict("Time already changed. Refresh the clock before trying again.", "CLOCK_CHANGED");
           const status = state.returnCatchup?.batch?.status;
           if (status && status !== "completed" && status !== "cancelled")
             throw conflict("Finish Village catch-up before returning to real time.");
           const wall = sources.wall();
+          const pending = state.eventAttempts?.simulation;
+          if (pending?.repeatOf && pending.step === 0) pending.restored = true;
           if (request.finishSimulation !== undefined) {
             const run = state.eventAttempts?.simulation;
             if (
@@ -214,6 +216,18 @@ export function createVillageClock(
                 clock.lastAdvance.actionId !== state.eventAttempts?.simulation?.actionId)
             )
               throw conflict("Time changed after this simulation. Start a new run.", "CLOCK_CHANGED");
+            const run = state.eventAttempts?.simulation;
+            if (
+              clock.simulationAt !== undefined &&
+              run?.repeatOf &&
+              !run.restored &&
+              (!request.simulation ||
+                request.simulation.id !== run.id ||
+                request.simulation.step !== run.step + 1 ||
+                (run.step === 0 &&
+                  (clock.simulationAt !== Date.parse(run.startedAt!) || clock.lastAdvance?.actionId !== run.actionId)))
+            )
+              throw conflict("Finish the repeated week before changing time.");
             const wall = sources.wall();
             const from = clock.simulationAt ?? wall + (clock.advanceMs ?? 0);
             const stepped = !!request.simulation && request.simulation.steps !== 1;

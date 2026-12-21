@@ -16,7 +16,7 @@ import {
 } from "../../domain/rules/agenda-week.js";
 import { AGENDA_NAP_ACTIVITY, flexibleAgendaBlock } from "../../domain/rules/agenda-flexibility.js";
 import { BASIC_ROUTINE_SUMMARY } from "../../domain/rules/agenda-plan.js";
-import { calendarReplay } from "../../domain/rules/clock-state.js";
+import { calendarReplay, repeatingWeek } from "../../domain/rules/clock-state.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import {
   RoutineResponseError,
@@ -932,7 +932,8 @@ export function createWeeklyAgenda(ports: {
       )
         continue;
       const prior = await ports.job(KIND, subjectId);
-      const due = weeklyAgendaDue(prior, state.seed, startKey);
+      const repeatWeekId = repeatingWeek(authority, authority.clock?.lastAdvance?.actionId);
+      const due = weeklyAgendaDue(prior, state.seed, startKey, repeatWeekId);
       // Catch-up can pause an admitted week, even after the provider replied.
       // Requeue the identical job so the worker reuses its saved steps and result.
       if (
@@ -965,7 +966,8 @@ export function createWeeklyAgenda(ports: {
         kind: KIND,
         subjectId,
         seed: state.seed,
-        revision: backgroundRevision([CARD_STEP, input.start]),
+        revision: backgroundRevision(repeatWeekId ? [CARD_STEP, input.start, repeatWeekId] : [CARD_STEP, input.start]),
+        ...(repeatWeekId ? { repeatWeekId } : {}),
         automaticDate: input.start,
         expectedAttempt: prior?.attempt ?? 0,
         expectedInstanceId: prior?.instanceId ?? null,
@@ -1023,7 +1025,8 @@ export function createWeeklyAgenda(ports: {
             ),
           ));
       return (
-        !calendarReplay(state, now) &&
+        (!calendarReplay(state, now) ||
+          (input.coverage && !!repeatingWeek(state, state.clock?.lastAdvance?.actionId))) &&
         (today < input.start ||
           (coverage && today <= input.end) ||
           ((input.weekActionId !== undefined || !!admission?.activityDate) && today < input.end)) &&

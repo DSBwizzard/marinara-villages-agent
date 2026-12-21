@@ -7,7 +7,7 @@ import type {
   VisitorTrip,
 } from "../models/world.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { calendarReplay } from "./clock-state.js";
+import { calendarReplay, repeatingWeek } from "./clock-state.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { historyReviewed } from "./starting-history.js";
 import { badRequest, conflict } from "./errors.js";
@@ -47,8 +47,18 @@ const onDay = (at: Date, hour: number, offset = 0) =>
   calendarDate(at, at.getFullYear(), at.getMonth(), at.getDate() + offset, hour);
 const sleepTime = (at: Date) => at.getHours() >= BEDTIME || at.getHours() < MORNING;
 
+// Before the first confirmed step the checkpoint may be years behind the last trusted
+// date. A reload must not expire its lodging or draw another arrival.
+const awaitingFirstStep = (state: VillageState) => {
+  const run = state.eventAttempts?.simulation;
+  return run?.step === 0 && run.repeatOf && !run.restored && state.clock?.simulationAt !== undefined;
+};
+const inRepeat = (state: VillageState) => !!repeatingWeek(state, state.clock?.lastAdvance?.actionId);
+const replaying = (state: VillageState, now: Date) => !inRepeat(state) && calendarReplay(state, now);
 const trusted = (state: VillageState, now: Date) =>
-  Math.max(now.getTime(), Date.parse(state.clock?.trustedAt ?? now.toISOString()));
+  inRepeat(state)
+    ? Math.max(now.getTime(), state.clock!.simulationAt!)
+    : Math.max(now.getTime(), Date.parse(state.clock?.trustedAt ?? now.toISOString()));
 
 export const introductoryVisitorStay = (state: VillageState, person: VillageVisitor) =>
   person.characterId === PROFESSOR_MARI_ID &&
@@ -57,7 +67,7 @@ export const introductoryVisitorStay = (state: VillageState, person: VillageVisi
 
 export function visitingCharacter(state: VillageState, now: Date) {
   if (state.visitorIntroduction && !state.visitorIntroduction.completedAt) return;
-  if (calendarReplay(state, local(state, now))) return;
+  if (replaying(state, local(state, now))) return;
   const at = now.toISOString();
   return state.visitors?.find(
     (person): person is VillageVisitor & { trip: VisitorTrip } =>
@@ -73,7 +83,7 @@ function potentialArrival(state: VillageState, at: Date, missedInvitation = fals
   if (
     (state.visitorIntroduction && !state.visitorIntroduction.completedAt) ||
     !state.foundedAt ||
-    calendarReplay(state, at) ||
+    replaying(state, at) ||
     (!missedInvitation && at.getTime() + 60_000 < trusted(state, at)) ||
     at.getHours() < ARRIVAL ||
     at.getHours() >= DEPARTURE
@@ -115,7 +125,7 @@ function potentialArrival(state: VillageState, at: Date, missedInvitation = fals
 
 /** Carry forward an invited arrival whose stay is still in progress. */
 export function settleMissedInvitedVisit(state: VillageState, from: string, now: Date): void {
-  if (visitingCharacter(state, now) || calendarReplay(state, local(state, now))) return;
+  if (visitingCharacter(state, now) || replaying(state, local(state, now))) return;
   const at = local(state, now);
   for (const offset of [-2, -1, 0]) {
     const start = onDay(at, ARRIVAL, offset);
@@ -208,6 +218,7 @@ function lodgingExpired(grant: { duration: string; expiresAt?: string }, instant
 
 /** Apply only after rechecking inside the world mutation. */
 export function visitorTripNeedsSettlement(state: VillageState, now: Date) {
+  if (awaitingFirstStep(state)) return false;
   const instant = trusted(state, now);
   if (state.venues.some((venue) => venue.access?.permissions.some((grant) => lodgingExpired(grant, instant))))
     return true;
@@ -217,6 +228,7 @@ export function visitorTripNeedsSettlement(state: VillageState, now: Date) {
 }
 
 export function settleVisitorTrip(state: VillageState, now: Date) {
+  if (awaitingFirstStep(state)) return;
   const instant = trusted(state, now);
   for (const venue of state.venues) {
     if (venue.access)

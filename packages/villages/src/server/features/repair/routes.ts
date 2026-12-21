@@ -1,3 +1,4 @@
+import type { SimulationRepeat } from "../../../shared/contracts/clock.js";
 import type { FastifyInstance } from "fastify";
 import type { RepairRequest } from "../../../shared/contracts/repair.js";
 import { fail } from "../../adapters/http/route-support.js";
@@ -80,13 +81,16 @@ export function registerRepairRoutes(app: FastifyInstance) {
       return fail(reply, e, "saving a checkpoint");
     }
   });
-  app.post<{ Body: { id: string; operationId: string } }>("/repair/restore", async (request, reply) => {
-    try {
-      return await repairs().restore(request.body.id, request.body.operationId);
-    } catch (e) {
-      return fail(reply, e, "reviewing checkpoint restoration");
-    }
-  });
+  app.post<{ Body: { id: string; operationId: string; repeat?: SimulationRepeat } }>(
+    "/repair/restore",
+    async (request, reply) => {
+      try {
+        return await repairs().restore(request.body.id, request.body.operationId, request.body.repeat);
+      } catch (e) {
+        return fail(reply, e, "reviewing checkpoint restoration");
+      }
+    },
+  );
   app.delete<{ Body: { id: string; token: string } }>("/repair/checkpoints", async (request, reply) => {
     try {
       return await repairs().deleteCheckpoint(request.body.id, request.body.token);

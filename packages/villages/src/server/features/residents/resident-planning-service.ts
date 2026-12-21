@@ -10,7 +10,7 @@ import { plannerSource } from "../../domain/rules/weekly-planner.js";
 import { personalFocus, roomBrief, roomRole } from "../../domain/rules/life-opportunities.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { calendarReplay } from "../../domain/rules/clock-state.js";
+import { calendarReplay, repeatingWeek } from "../../domain/rules/clock-state.js";
 import type { GenerationRetry, Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
@@ -1089,7 +1089,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         kind: "resident-planning",
         subjectId,
         seed: state.seed,
-        revision: dateKey + ":" + used,
+        revision: [dateKey, used, repeatingWeek(state, simulationStep)].filter((part) => part !== undefined).join(":"),
         finite: false,
         label: followup ? "Activity follow-up" : "Resident activity",
         automaticDate: dateKey,
@@ -1915,7 +1915,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       if (input.catchup) await ports.afterCatchupFailure?.(input);
     },
   };
-  async function settleAttendance(now: Date): Promise<void> {
+  async function settleAttendance(now: Date, simulationStep?: string): Promise<void> {
     if (!ports.mutateVillageState) return;
     const state = await ports.readVillageState();
     if (
@@ -1935,7 +1935,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       await mutate(
         (current) => {
           const at = villageNow();
-          if (current.seed !== state.seed || current.setupAt !== state.setupAt || calendarReplay(current, at)) return;
+          if (
+            current.seed !== state.seed ||
+            current.setupAt !== state.setupAt ||
+            (calendarReplay(current, at) && !repeatingWeek(current, simulationStep))
+          )
+            return;
           recordSocialAttendance(current, at, absentPlayerConflicts(current, scene, at));
           if (
             current.villageLife &&

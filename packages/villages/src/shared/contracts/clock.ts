@@ -21,6 +21,12 @@ export type VillageClockView = {
   /** Receipt for the action explicitly requested by a client after an uncertain response. */
   advanceReceipt?: { actionId: string; milliseconds: number };
 };
+export type SimulationRepeat = {
+  runId: string;
+  revision: number;
+  pace: VillageBackgroundPace;
+  residents: number;
+};
 export type VillageClockRevision = { worldId: string; revision: number; finishSimulation?: string };
 export type SimulationStep = {
   pace: VillageBackgroundPace;

@@ -40,6 +40,8 @@ const start = Date.parse("2026-10-24T12:00:00Z");
 async function fixture() {
   const state = socialWorldFixture();
   state.simulatedThrough = new Date(start).toISOString();
+  const ready = state.villagers[0];
+  state.startingHistory.reviewed[ready.characterId] = ready.incarnation;
   for (const resident of state.villagers) {
     resident.agenda = unwrittenVillageAgenda(new Date(start));
     resident.agenda.personalizationPending = false;
@@ -185,6 +187,30 @@ async function fixture() {
       wall = at;
     },
   };
+}
+
+{
+  const f = await fixture();
+  try {
+    f.state.founderIncarnations = f.state.villagers.map((v) => v.incarnation);
+    f.state.startingHistory.reviewed = {};
+    f.state.startingHistory.deferredFounders = [...f.state.founderIncarnations];
+    const first = await f.clock.observe();
+    const advance = {
+      worldId: first.worldId!,
+      revision: first.revision,
+      actionId: "missing-first",
+      milliseconds: 1800000,
+      simulation: { pace: "balanced" as const, id: "missing-first", step: 1, steps: 336 },
+    };
+    await assert.rejects(f.world.reconcileVillage({ advanceTime: advance }), /starting histories/i);
+    assert.equal((await f.clock.observe()).revision, first.revision);
+    assert.equal(f.reviewSteps.length, 0);
+    await f.world.reconcileVillage({ advanceTime: { ...advance, simulation: { ...advance.simulation, pace: "off" } } });
+    assert.equal((await f.clock.observe()).revision, first.revision + 1);
+  } finally {
+    f.release();
+  }
 }
 
 {

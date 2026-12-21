@@ -79,6 +79,7 @@ import {
   agendaCoverage,
   applyWeeklyAgenda,
   todayAgendasPending,
+  weeklyAgendaDue,
   weeklyChoiceBlock,
 } from "../packages/villages/src/server/domain/rules/weekly-agenda.js";
 
@@ -647,6 +648,11 @@ await runCase("weekly-agenda/personal-renewal", () => {
 });
 
 await runCase("weekly-agenda/coverage", () => {
+  const paid = { seed: "seed", status: "completed", highWaterDate: "2026-11-16" } as Job;
+  assert.equal(weeklyAgendaDue(paid, "seed", "2026-11-16"), false);
+  assert.equal(weeklyAgendaDue(paid, "seed", "2026-11-16", "repeat1"), true);
+  assert.equal(weeklyAgendaDue({ ...paid, repeatWeekId: "repeat1" }, "seed", "2026-11-16", "repeat1"), false);
+  assert.equal(weeklyAgendaDue({ ...paid, status: "running" }, "seed", "2026-11-16", "repeat2"), false);
   const { world, resident } = fixture();
   world.timeZone = "America/Los_Angeles";
   resident.agenda.calendarVersion = 1;

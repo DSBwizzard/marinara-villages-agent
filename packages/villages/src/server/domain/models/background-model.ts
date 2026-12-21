@@ -71,6 +71,7 @@ export type BackgroundInput = {
   input: unknown;
   initialError?: string;
   automaticDate?: string;
+  repeatWeekId?: string;
   simulationStep?: string;
   expectedAttempt?: number;
   /** Paired with expectedAttempt; null asserts that the slot is empty. */

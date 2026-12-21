@@ -1483,7 +1483,7 @@ export function coerceVillageState(
     simulatedThrough: asIsoString(raw.simulatedThrough) ?? "",
     lastKnownTimeZone: boundText(raw.lastKnownTimeZone, 100),
     timeZone: validTimeZone(raw.timeZone) ? raw.timeZone : "",
-    clock: decodeVillageClock(raw.clock),
+    clock: decodeVillageClock(raw.clock, asRecord(simulation).step === 0 && !!asRecord(simulation).repeatOf),
     ...(isVillageLife(raw.villageLife) ? { villageLife: structuredClone(raw.villageLife) } : {}),
     backgroundPace: isVillageBackgroundPace(raw.backgroundPace) ? raw.backgroundPace : DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: ["gentle", "moderate", "dramatic"].includes(String(raw.narrativeConsequence))

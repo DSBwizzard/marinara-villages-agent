@@ -12,6 +12,7 @@ import {
   readNarrativeDevelopment,
   mergeNarrativeAfter,
 } from "../../domain/rules/narrative-development.js";
+import { repeatingWeek } from "../../domain/rules/clock-state.js";
 import { activityDate, eventAttemptAvailable, planningView, stepPace } from "../../domain/rules/event-attempts.js";
 import { optionalPlanningReviews } from "../../domain/rules/resident-planning.js";
 import { arrangementActivityAt, preferredActivityLane } from "../../domain/rules/activity-arbitration.js";
@@ -179,7 +180,12 @@ export function createNarrative(ports: Ports) {
     state = await ports.read({ memories: true });
     const sourceId =
       "world:" + backgroundRevision([state.seed, state.eventAttempts?.lastAttemptAt ?? "", now.toISOString()]);
-    const grant = admitDueWorldDevelopment(state, now.toISOString(), sourceId);
+    const repeat = repeatingWeek(state, simulationStep);
+    const grant = admitDueWorldDevelopment(
+      repeat ? planningView(state, stepPace(state, simulationStep)) : state,
+      now.toISOString(),
+      repeat ? sourceId + ":" + repeat : sourceId,
+    );
     if (
       grant &&
       (await queueWorld(state, grant, activityDate(state, now), undefined, undefined, undefined, simulationStep))

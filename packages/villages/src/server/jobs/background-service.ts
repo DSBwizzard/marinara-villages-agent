@@ -504,7 +504,10 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       retryActions: work.retryActionId ? [backgroundRevision([instanceId, work.retryActionId])] : [],
       retrying: !!work.retryActionId,
       connectionId: "",
-      highWaterDate: work.automaticDate ?? (previous?.seed === work.seed ? previous.highWaterDate : ""),
+      highWaterDate:
+        work.repeatWeekId && previous?.seed === work.seed && previous.highWaterDate > (work.automaticDate ?? "")
+          ? previous.highWaterDate
+          : (work.automaticDate ?? (previous?.seed === work.seed ? previous.highWaterDate : "")),
     };
   }
   async function promoteReplacement(
@@ -798,11 +801,15 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             !["resident-planning", "world-development"].includes(work.kind) &&
             previous?.seed === work.seed &&
             previous?.highWaterDate &&
+            !(work.kind === "weekly-agenda" && work.repeatWeekId) &&
             work.automaticDate <= previous.highWaterDate
           )
             return previous;
           if (previous && work.kind === "weekly-agenda" && previous.seed === work.seed) {
-            if (running.has(id) || (work.automaticDate && !weeklyAgendaDue(previous, work.seed, work.automaticDate)))
+            if (
+              running.has(id) ||
+              (work.automaticDate && !weeklyAgendaDue(previous, work.seed, work.automaticDate, work.repeatWeekId))
+            )
               return previous;
             if (uncertainAttempt(previous)) {
               previous.replacement = copyBackgroundWork(work);
