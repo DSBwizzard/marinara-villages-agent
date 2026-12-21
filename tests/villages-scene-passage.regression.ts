@@ -590,14 +590,22 @@ await runCase("scene-passage/full-room", async () => {
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
         return {
-          content: "Mara puts the kettle on.",
+          content:
+            'Mara puts the kettle on.\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',
           finishReason: "stop",
         };
       };
-      await send(cold, "cup-return", "Is there still time for tea?");
+      const tea = await send(cold, "cup-return", "Is there still time for tea?");
+      const returned = episode(cold, "cup-return");
+      assert(tea.lines.some((line: { content: string }) => line.content === "Mara puts the kettle on."));
+      assert.doesNotMatch(JSON.stringify([tea, returned.e]), /hiding place|code is amber/);
+      for (const id of first.activeIds)
+        assert(returned.view(id).some((line) => line.text === "Mara puts the kettle on."));
       await checkWitnesses(cold);
       const denial = "Mara pushes Kit’s gift back across the table. “You shouldn’t have opened my mail.”";
       cold.model.chatComplete = async (messages) => {
+        assert.doesNotMatch(JSON.stringify(messages), /hiding place|code is amber/);
+        assert(messages.some((m) => m.content.includes("Mara puts the kettle on.")));
         assert(messages.some((row) => row.content.includes("[action ID]:")));
         assert(!messages.some((row) => row.content.includes(" -> listenerID")));
         return {
@@ -1794,6 +1802,18 @@ await runCase("scene-passage/trailer", async () => {
   );
   assert(!isolated.value?.keep);
   assert.equal(isolated.issue, "invalid_private_record");
+  const privateList = '\n\n["I hope nobody else knows."]';
+  assert.deepEqual(readScenePassage(invite + privateList + "\n" + deed, group, names, true), isolated);
+  for (const ambiguous of [
+    privateList,
+    privateList + "\n\n" + yes + deed,
+    '\n\nKit: [ "Unspoken" ]' + privateList + deed,
+    '\n\n["one","two"]' + deed,
+    '\n\n["broken]' + deed,
+    privateList + " more" + deed,
+  ])
+    assert.equal(readScenePassage(invite + ambiguous, group, names, true).value, null);
+  assert.equal(readScenePassage(invite + privateList + deed, current, names, true).value, null);
   for (const row of [wrongLabel + "\n" + yes, wrongLabel + " “Wait!”", '\n[other]: [{"owner":"mara","text":"Hey."}]'])
     assert.equal(readScenePassage(invite + row, group, names, true).value, null);
   assert.equal(readScenePassage(invite + wrongLabel, current, names, true).value, null);
