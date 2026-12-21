@@ -278,7 +278,11 @@ await runCase("repair/agenda", async () => {
         state.timeZone = "UTC";
         state.villagers[0]!.agenda = unwrittenVillageAgenda(clock);
         state.villagers[0]!.agenda.personalizationPending = false;
-        state.venues.push(venue("hall"));
+        const hall = venue("hall");
+        hall.zones!.find((z) => z.id === "common")!.access!.visitorHours = [
+          { days: ["Thursday"], start: "08:00", end: "11:59" },
+        ];
+        state.venues.push(hall);
         ensureNarrative(state, clock.toISOString()).conditions.push({
           id: "spill",
           revision: 1,
@@ -288,7 +292,7 @@ await runCase("repair/agenda", async () => {
           observation: "The floor is dangerously slick.",
           restriction: "ordinary-use",
           remedy: "Wipe the floor dry.",
-          startsAt: "2026-05-21T11:59:30.000Z",
+          startsAt: "2026-05-21T11:00:00.000Z",
           endsAt: null,
           clearedAt: null,
         });
@@ -343,7 +347,10 @@ await runCase("repair/agenda", async () => {
       clock = new Date("2026-11-01T07:00:00Z");
       await timed.repo.mutateAuthority((state) => {
         state.timeZone = "America/Los_Angeles";
-        ensureNarrative(state, clock.toISOString()).conditions[0]!.startsAt = "2026-11-01T09:10:00.000Z";
+        const hall = state.venues.find((v) => v.id === "hall")!;
+        hall.zones!.find((z) => z.id === "common")!.access!.visitorHours = [
+          { days: ["Sunday"], start: "01:00", end: "01:25" },
+        ];
       });
       await assert.rejects(
         () =>

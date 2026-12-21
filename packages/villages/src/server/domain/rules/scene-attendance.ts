@@ -259,7 +259,7 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       const zone = resolveVenueZone(venue, old.zoneId);
       if (
         !zone ||
-        !physicallyUsableZone(village, venue, zone, now) ||
+        !physicallyUsableZone(zone) ||
         !evaluateZoneAccess(venue, zone, old.characterId, {
           ...sceneAccessContext({ ...scene, sceneAttendance: attendance, accompanying }, after),
           environment: village.narrative,
@@ -367,10 +367,7 @@ export function accessExits(session: VenueScene, village: VillageState, venue: V
         actor === "player" ? session.trespass : session.actorTrespasses?.find((row) => row.actorId === actor);
       if (
         decision?.allowed ||
-        (trespass?.zoneId === from &&
-          zone &&
-          trespass.reason === decision?.reason &&
-          physicallyUsableZone(village, venue, zone, context.at ?? new Date(session.startedAt)))
+        (trespass?.zoneId === from && zone && trespass.reason === decision?.reason && physicallyUsableZone(zone))
       )
         continue;
       const previous = actor === "player" ? session.enteredFromZoneId : session.accessPreviousZones?.[actor];

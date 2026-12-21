@@ -183,7 +183,6 @@ await runCase("scene-entry/escort-route", () => {
     if (invalid === "refusal")
       venue.access!.visitDenials.push({ zoneId: hall.id, visitorId: "jim", sceneId: scene.id, issuerId: "player" });
     if (invalid === "restricted") {
-      zone.access!.managerIds = ["player"];
       state.narrative = {
         version: 1,
         revision: 1,
@@ -209,6 +208,15 @@ await runCase("scene-entry/escort-route", () => {
       };
     }
     if (invalid === "unavailable") hall.preparation = { status: "pending" } as any;
+    if (invalid === "restricted") {
+      assert.deepEqual(sceneMoveAccompanying(scene, venue, zone, state), [{ characterId: "jim", zoneId: zone.id }]);
+      assert.equal(
+        contactCanEnter(state, venue, zone.id, "player", scene),
+        false,
+        "Damage does not bypass the escort requirement",
+      );
+      continue;
+    }
     if (invalid !== "unavailable")
       assert(
         contactCanEnter(state, venue, hall.id, "player", scene),

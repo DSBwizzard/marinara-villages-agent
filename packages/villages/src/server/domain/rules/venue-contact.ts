@@ -13,7 +13,6 @@ import { findLocation } from "./places.js";
 import { continuityActor } from "./continuity-actors.js";
 import { conflict } from "./errors.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 
 export type ContactDelivery = "voice" | "loud";
 export type ContactIntent = {
@@ -234,10 +233,8 @@ export function contactCanEnter(
     }).allowed
   );
 }
-export function physicallyUsableZone(state: VillageState, venue: VillageVenue, zone: VillageVenueZone, at: Date) {
-  return (
-    !zone.closed && !zoneClosed(zone) && !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id)
-  );
+export function physicallyUsableZone(zone: VillageVenueZone) {
+  return !zone.closed && !zoneClosed(zone);
 }
 
 export function sceneTrespassReason(
@@ -263,7 +260,7 @@ export function actorTrespassReason(
     !venue.access ||
     !zone.access ||
     !contactNeighbors(venue, from, scene).includes(zone.id) ||
-    !physicallyUsableZone(state, venue, zone, at)
+    !physicallyUsableZone(zone)
   )
     return;
   const { reason } = evaluateZoneAccess(venue, zone, actorId, {
@@ -294,7 +291,7 @@ export function physicalVenuePath(
       if (seen.has(next)) continue;
       if (companion && !acceptsCompanyHop(state, scene, companion, last, next, to)) continue;
       const zone = resolveVenueZone(venue, next);
-      if (!zone || !physicallyUsableZone(state, venue, zone, at)) continue;
+      if (!zone || !physicallyUsableZone(zone)) continue;
       if (permittedApproach && next !== to && !contactCanEnter(state, venue, next, "player", scene, at)) continue;
       seen.add(next);
       paths.push([...path, next]);
