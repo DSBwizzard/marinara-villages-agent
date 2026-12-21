@@ -334,8 +334,20 @@ function parseWeek(
     const previous = new Set(resident.recent.map(clean));
     if (step !== SLOT_STEP) {
       const days = agendaDays(resident.slots);
+      // Only the seven positional lists requested for Founding have dates. Never move
+      // a labelled day, or use an extra suggestion to fill a missing or invalid day.
+      const extraDay =
+        individual &&
+        input.atFounding &&
+        input.bootstrap &&
+        days.length === 7 &&
+        ordered &&
+        reply.length === days.length + 1 &&
+        reply.every(Array.isArray);
       const residentDays = ordered
-        ? reply
+        ? extraDay
+          ? reply.slice(0, days.length)
+          : reply
         : daysById
           ? days.map(
               ([date], day) =>
