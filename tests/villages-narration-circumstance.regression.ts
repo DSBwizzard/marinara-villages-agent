@@ -404,14 +404,10 @@ await runCase("narration-circumstance/room-damage", () => {
       [beforeWork, work],
     );
     assert.equal(taggedState.narrative!.conditions[0].clearedAt, repairAt);
-    const accessNotices = narrationSceneNotices(taggedState, episode, venue.id).filter(({ kind }) => kind === "venue");
+    const notices = narrationSceneNotices(taggedState, episode, venue.id).filter(({ kind }) => kind === "venue");
     assert.deepEqual(
-      accessNotices.map(({ text }) => text),
-      variant === "reopened"
-        ? ["Repair restriction lifted"]
-        : variant === "other restriction"
-          ? ["Ordinary use still restricted"]
-          : [],
+      notices.map(({ text }) => text),
+      ["Repair completed"],
     );
   }
   const entries = conditions[0].repairEntries!;

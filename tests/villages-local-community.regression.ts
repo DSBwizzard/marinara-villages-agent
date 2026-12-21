@@ -13,6 +13,7 @@ import {
   seedFoundingCircumstances,
 } from "../packages/villages/src/server/domain/rules/founding-circumstances.js";
 import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { canEnter } from "../packages/villages/src/server/domain/rules/social-rules.js";
 import {
   admitNarrative,
   applyNarrativeDevelopment,
@@ -341,13 +342,12 @@ await housing();
   assert.equal(access.allowed, true);
   assert.equal(access.canManage, false);
   assert.equal(access.canInvite, false);
-  assert.match(access.explanation, /inspection/i);
-  assert.equal(
-    accessibleVenueRoute(state, target, "player", zone.id, new Date(at)),
-    false,
-    "ordinary use stays restricted",
-  );
-  assert.equal(accessibleVenueRoute(state, target, "player", zone.id, new Date(at), false, false), true);
+  assert.equal(access.reason, "public");
+  assert.equal(accessibleVenueRoute(state, target, "player", zone.id, new Date(at)), true);
+  assert(canEnter(state, target.id, zone.id, "a", new Date(at)), "Residents can meet in a damaged hall");
+  zone.access!.mode = "permission-required";
+  assert(!canEnter(state, target.id, zone.id, "a", new Date(at)), "Damage does not grant access");
+  assert(!accessibleVenueRoute(state, target, "player", zone.id, new Date(at)));
 }
 {
   for (const corrupt of [

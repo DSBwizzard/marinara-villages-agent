@@ -1,4 +1,3 @@
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { hashString } from "./village-clock.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -40,7 +39,6 @@ export function canEnter(
 ): boolean {
   const venue = village.venues.find((place) => place.id === venueId),
     zone = venue && resolveVenueZone(venue, zoneId);
-  if (ordinaryUseRestricted(village.narrative, at.toISOString(), venueId, zoneId)) return false;
   return (
     !!venue &&
     !!zone &&

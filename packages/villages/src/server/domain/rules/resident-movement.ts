@@ -102,13 +102,7 @@ export function followingMovementParty(
           if (seen.has(nextId) || !contactNeighbors(venue, last).includes(nextId)) continue;
           const liveZone = venue.zones?.find((row) => row.id === nextId),
             savedZone = captured.zones?.find((row) => row.id === nextId);
-          if (
-            !liveZone ||
-            !savedZone ||
-            !physicallyUsableZone(state, venue, liveZone, at) ||
-            !physicallyUsableZone(capturedState, captured, savedZone, at)
-          )
-            continue;
+          if (!liveZone || !savedZone || !physicallyUsableZone(liveZone) || !physicallyUsableZone(savedZone)) continue;
           const next = { ...projected, zoneId: nextId, accompanying: positions(nextId) };
           if (
             !evaluateZoneAccess(venue, liveZone, "player", {
@@ -176,8 +170,8 @@ export function followingMovementParty(
         !saved ||
         !contactNeighbors(venue, previous).includes(zoneId) ||
         !contactNeighbors(captured, previous, scene).includes(zoneId) ||
-        !physicallyUsableZone(state, venue, zone, at) ||
-        !physicallyUsableZone(capturedState, captured, saved, at)
+        !physicallyUsableZone(zone) ||
+        !physicallyUsableZone(saved)
       )
         return staying();
       {
