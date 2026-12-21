@@ -1,3 +1,4 @@
+import { useZonePages } from "./VenueZonePages.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import {
   ArrangementSummary,
@@ -347,6 +348,9 @@ export function VenueScreen({
     navigation.finish(claim);
     return true;
   };
+  const overview = !!venue && !arrangementPage && !zoneDetailsOpen && !editingConnections;
+  const zones = place ? venueDisplayZones(place) : [];
+  const page = useZonePages(profile, place?.id, zones, mobile && !!venue, overview && venueSection === "zones");
   const activeScene = !!room && room.status !== "closed";
   const back = async () => {
     if (!(await canLeave())) return;
@@ -364,7 +368,6 @@ export function VenueScreen({
         ) : null}
       </div>
     );
-  const zones = venueDisplayZones(place);
   const selected =
     zones.find((zone) => zone.id === venueZoneKey) ?? zones.find((zone) => zone.kind === "exterior") ?? zones[0];
   const exterior = zones.find((zone) => zone.kind === "exterior");
@@ -401,7 +404,9 @@ export function VenueScreen({
     setEditingConnections(false);
     requestAnimationFrame(() => connectionsButton.current?.focus({ preventScroll: true }));
   };
-  const openZoneDetails = (id: string, row: HTMLButtonElement) => {
+  const openZoneDetails = async (id: string, row: HTMLButtonElement) => {
+    if (!(await canLeave(true))) return;
+    page.remember(id);
     const scrollArea =
       mobile && !fromMap ? row.closest<HTMLElement>(`.${ELEMENT_TAG}-desk-stage`) : profile.current?.parentElement;
     zoneReturn.current = { row, scrollArea: scrollArea ?? null, scrollTop: scrollArea?.scrollTop ?? 0 };
@@ -414,10 +419,40 @@ export function VenueScreen({
   const selectRoom = async (id: string) => {
     if (id !== selected?.id && (await canLeave(true))) setVenueZoneKey(id);
   };
+  const connections = overview && browsing && (
+    <button
+      ref={connectionsButton}
+      type="button"
+      className={ELEMENT_TAG + "-venue-back"}
+      disabled={navigationBusy}
+      onClick={async () => {
+        if (await canLeave(true)) setEditingConnections(true);
+      }}
+    >
+      {mobile && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          width="19"
+          height="19"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        >
+          <rect x="2.5" y="9" width="6" height="6" rx="1.4" />
+          <rect x="15.5" y="2" width="6" height="6" rx="1.4" />
+          <rect x="15.5" y="16" width="6" height="6" rx="1.4" />
+          <path d="M8.5 12H12M15.5 5h-2a1.5 1.5 0 0 0-1.5 1.5v11a1.5 1.5 0 0 0 1.5 1.5h2" />
+        </svg>
+      )}
+      Zone connections{!mobile && <span aria-hidden="true">›</span>}
+    </button>
+  );
   return (
     <WorkspaceShell beforeLeave={canLeave} disabled={navigationBusy}>
       <VenueProfile
         details
+        overview={overview}
         daylight={daylightBackdrop}
         profileRef={profile}
         headingRef={fromMap ? heading : undefined}
@@ -433,10 +468,10 @@ export function VenueScreen({
               : place.name
         }
         heading={
-          !arrangementPage && venue && (zoneDetailsOpen || about) ? (
+          venue && (zoneDetailsOpen || overview) ? (
             <NameEditor
               key={zoneDetailsOpen ? "zone:" + selected.id : "venue:" + place.id}
-              headingRef={fromMap && about ? heading : undefined}
+              headingRef={fromMap && !zoneDetailsOpen ? heading : undefined}
               place={place}
               zone={zoneDetailsOpen ? selected : undefined}
               controller={controller}
@@ -467,40 +502,43 @@ export function VenueScreen({
           else void back();
         }}
         navigation={
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-venue-back`}
-            ref={zoneDetailsOpen ? subpageBack : undefined}
-            aria-label={
-              !arrangementPage && !zoneDetailsOpen && fromMap
-                ? activeScene
-                  ? "Return to Scene"
-                  : "Back to map"
-                : undefined
-            }
-            disabled={arrangementBusy}
-            onClick={
-              arrangementPage
-                ? () => {
-                    if (!arrangementBusy) setArrangementPage(previousPage);
-                  }
-                : zoneDetailsOpen
-                  ? closeZoneDetails
-                  : fromMap
-                    ? back
-                    : backToLocations
-            }
-          >
-            {arrangementPage
-              ? `← ${returnLabel}`
-              : zoneDetailsOpen
-                ? `← ${place.name}`
-                : fromMap
+          <>
+            <button
+              type="button"
+              className={`${ELEMENT_TAG}-venue-back`}
+              ref={zoneDetailsOpen ? subpageBack : undefined}
+              aria-label={
+                !arrangementPage && !zoneDetailsOpen && fromMap
                   ? activeScene
-                    ? "← Scene"
-                    : "← Map"
-                  : "← Locations"}
-          </button>
+                    ? "Return to Scene"
+                    : "Back to map"
+                  : undefined
+              }
+              disabled={arrangementBusy}
+              onClick={
+                arrangementPage
+                  ? () => {
+                      if (!arrangementBusy) setArrangementPage(previousPage);
+                    }
+                  : zoneDetailsOpen
+                    ? closeZoneDetails
+                    : fromMap
+                      ? back
+                      : backToLocations
+              }
+            >
+              {arrangementPage
+                ? `← ${returnLabel}`
+                : zoneDetailsOpen
+                  ? `← ${place.name}`
+                  : fromMap
+                    ? activeScene
+                      ? "← Scene"
+                      : "← Map"
+                    : "← Locations"}
+            </button>
+            {mobile && connections}
+          </>
         }
         tabs={{
           hidden: !!arrangementPage,
@@ -566,8 +604,13 @@ export function VenueScreen({
         {!arrangementPage && browsing && !editingConnections ? (
           <div className={`${ELEMENT_TAG}-venue-zone-navigation`}>
             <section className={`${ELEMENT_TAG}-venue-zone-list`} inert={zoneDetailsOpen}>
-              <section className={`${ELEMENT_TAG}-venue-zone-picker`} aria-label="Zones">
-                {zones.map((zone) => {
+              <section
+                className={`${ELEMENT_TAG}-venue-zone-picker`}
+                ref={page.picker}
+                style={{ minHeight: page.height }}
+                aria-label="Zones"
+              >
+                {page.zones.map((zone) => {
                   const image = zone.kind === "exterior" || zone.seen ? roomArtwork(zone) : undefined;
                   return (
                     <VenueZoneRow
@@ -583,21 +626,7 @@ export function VenueScreen({
                   );
                 })}
               </section>
-              {venue && (
-                <div className="villages-people-actions">
-                  <button
-                    ref={connectionsButton}
-                    type="button"
-                    className={ELEMENT_TAG + "-button"}
-                    disabled={navigationBusy}
-                    onClick={async () => {
-                      if (await canLeave(true)) setEditingConnections(true);
-                    }}
-                  >
-                    <span>Zone connections</span> <span aria-hidden="true">›</span>
-                  </button>
-                </div>
-              )}
+              {mobile ? page.pager : connections && <div className="villages-people-actions">{connections}</div>}
             </section>
             <section
               className={`${ELEMENT_TAG}-venue-zone-editor`}
@@ -692,8 +721,8 @@ export function VenueScreen({
           <ArrangementSummary
             place={place}
             disabled={navigationBusy}
-            onOpen={(kind) => {
-              setArrangementPage({ kind });
+            onOpen={async (kind) => {
+              if (await canLeave(true)) setArrangementPage({ kind });
             }}
           />
         ) : null}

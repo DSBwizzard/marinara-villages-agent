@@ -338,6 +338,12 @@ await withBrowser(browser, async () => {
     await expect(
       picker.locator("button").filter({ has: page.locator(".marinara-capability-villages-venue-zone-caption") }),
     ).toHaveCount(4);
+    await expect(profile.getByRole("navigation", { name: "Zone pages" })).toHaveCount(0);
+    const link = profile.getByRole("button", { name: "Zone connections", exact: true });
+    const backBounds = await backToLocations.boundingBox();
+    const linkBounds = await link.boundingBox();
+    if (desktop) assert(linkBounds.y > (await picker.boundingBox()).y);
+    else assert(linkBounds.y === backBounds.y && linkBounds.x >= backBounds.x + backBounds.width);
     const alcove = picker.getByRole("button", { name: /^Sleeping Alcove/ });
     await expect(alcove.locator("small")).toHaveText(["Invitation only"]);
     await expect(picker.getByRole("button", { name: /^Main Bay/ }).locator("small")).toHaveText(["Invitation only"]);
@@ -599,6 +605,19 @@ await withBrowser(browser, async () => {
     await fulfill(heldVenueSave, { json: snapshot });
     holdVenueSave = false;
     await expect(tabs.getByRole("button", { name: "Zones", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await nameField.fill(" ");
+    await picker.getByRole("button").first().click();
+    await expect(profile.getByRole("alert")).toHaveText("Give the Venue a name.");
+    await nameField.press("Escape");
+    await expect(nameField).toHaveValue("Renamed warehouse");
+    await nameField.fill("Warehouse by the sea");
+    await nameField.press("Enter");
+    await expect.poll(() => place.name).toBe("Warehouse by the sea");
+    await tabs.getByRole("button", { name: "Assignments", exact: true }).click();
+    await expect(nameField).toHaveValue("Warehouse by the sea");
+    await nameField.fill("Renamed warehouse");
+    await nameField.blur();
+    await expect.poll(() => place.name).toBe("Renamed warehouse");
     await tabs.getByRole("button", { name: "About", exact: true }).click();
     await expect(profile.getByRole("heading", { name: "Renamed warehouse", exact: true })).toBeVisible();
     await expect(nameField).toHaveValue("Renamed warehouse");

@@ -6,6 +6,7 @@ import { VenueSections } from "./VenueNavigation.js";
 
 export function VenueProfile({
   details = false,
+  overview = false,
   profileRef,
   headingRef,
   heading,
@@ -23,6 +24,7 @@ export function VenueProfile({
   children,
 }: {
   details?: boolean;
+  overview?: boolean;
   profileRef?: Ref<HTMLElement>;
   headingRef?: Ref<HTMLHeadingElement>;
   heading?: ReactNode;
@@ -44,6 +46,7 @@ export function VenueProfile({
       ref={profileRef}
       className={P + "-venue-profile"}
       aria-label={tabs.zone ? "Zone" : location ? "Location" : "Venue"}
+      data-venue-overview={overview || undefined}
       data-venue-details={details || undefined}
       data-zone-profile={tabs.zone || undefined}
       data-room-backdrop={roomBackdrop || undefined}
