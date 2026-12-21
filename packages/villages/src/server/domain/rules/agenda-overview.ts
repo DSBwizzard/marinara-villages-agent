@@ -24,7 +24,6 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
 import { evaluateZoneAccess, effectiveHours } from "./venue-access.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { refreshAgendaReservations } from "./agenda-reservations.js";
@@ -790,10 +789,7 @@ function visitFits(world: VillageState, actor: string, time: AgendaTime, at: Dat
   if (!venue || !zone || zoneClosed(zone)) return false;
   return Array.from({ length: time.endMinute - time.startMinute }, (_, offset) => {
     const when = calendarAt(at, time.date, time.startMinute + offset);
-    return (
-      !ordinaryUseRestricted(world.narrative, when.toISOString(), venue.id, zone.id) &&
-      evaluateZoneAccess(venue, zone, actor, { at: when, environment: world.narrative }).allowed
-    );
+    return evaluateZoneAccess(venue, zone, actor, { at: when }).allowed;
   }).every(Boolean);
 }
 

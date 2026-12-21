@@ -1,7 +1,7 @@
 import { tripBooking, visitingCharacter } from "./visitors.js";
 import type { VillageState } from "../models/world.js";
 import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
-import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { villagePresence } from "./village-projections.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 
@@ -48,14 +48,6 @@ export function zoneActivityFits(
         for (const { start, end } of hours) {
           for (const clock of [start, end]) include(Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)));
         }
-      }
-    }
-    for (const condition of state.narrative?.conditions ?? []) {
-      for (const instant of [condition.startsAt, condition.endsAt, condition.clearedAt]) {
-        if (!instant) continue;
-        const at = date instanceof ZonedDate ? new ZonedDate(instant, date.zone) : new Date(instant);
-        const minute = at.getHours() * 60 + at.getMinutes();
-        if (minute >= startMinute && minute < endMinute && agendaDateKey(at) === dateKey) exact.push([at, minute]);
       }
     }
     const offsetChange =

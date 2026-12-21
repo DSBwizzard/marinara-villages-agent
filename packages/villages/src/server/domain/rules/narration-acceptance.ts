@@ -801,7 +801,7 @@ export function acceptNarrationContinuity(
                 condition.restriction === "ordinary-use" &&
                 condition.repairEntries?.includes(target.id),
             ),
-            "a Room edit cannot remove an active restriction's repair target",
+            "a Room edit cannot remove an active repair target",
           );
       }
       const nativeDependencies = keep.sources
@@ -881,8 +881,7 @@ export function acceptNarrationContinuity(
               proof.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"),
           )
         ) {
-          effect.failure =
-            "The local restriction needs changed enduring observable Room entries from the same Player-seen event.";
+          effect.failure = "The damage needs changed enduring observable Room entries from the same Player-seen event.";
           break;
         }
         damageRoots.set(id, root);

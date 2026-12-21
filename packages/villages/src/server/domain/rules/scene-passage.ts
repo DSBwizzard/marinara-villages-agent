@@ -188,6 +188,25 @@ export function readScenePassage(
       ) {
         prose = prose.slice(0, extra.index).trimEnd();
         trailer = "";
+      } else if (
+        scope.kind === "room" &&
+        scope.publicLines &&
+        !scope.privateGuidance &&
+        !scope.privateReply &&
+        lines.length === 1
+      ) {
+        // A writer can echo its private input format immediately before the assessment.
+        // Drop both together. Never resume public text after an unlabelled note.
+        for (let i = 0; i < scope.actors.length; i++) {
+          const note = /\r?\n[ \t]*\r?\n[ \t]*(\["[^\r\n]*"\])$/u.exec(prose);
+          if (!note) break;
+          const item = parseSceneObject('{"note":' + note[1] + "}");
+          if (!item || Object.keys(item).length !== 1 || !z.tuple([text]).safeParse(item.note).success) break;
+          prose = prose.slice(0, note.index).trimEnd();
+          trailer = "";
+        }
+        // A caption can mask another private list in the middle of the story.
+        if (!trailer && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
       }
     }
     if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1))) {

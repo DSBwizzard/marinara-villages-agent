@@ -81,7 +81,7 @@ function correctiveActors(
     .filter(
       (id) =>
         (id === "player" || state.villagers.some((row) => row.characterId === id)) &&
-        accessibleVenueRoute(state, venue, id, zone.id, new ZonedDate(at, state.timeZone || "UTC"), false, false),
+        accessibleVenueRoute(state, venue, id, zone.id, new ZonedDate(at, state.timeZone || "UTC")),
     )
     .sort();
 }
@@ -358,9 +358,7 @@ export function readNarrativeDevelopment(value: unknown, grant: NarrativeAdmissi
         admitted.exterior ||
         (!endsAt && (!(remedy ?? prior?.remedy)?.trim() || !admitted.correctiveActorIds.length)))
     )
-      throw badGateway(
-        "A restriction needs accessible corrective work or an established timed release; Entrances remain open.",
-      );
+      throw badGateway("Damage needs an available repair or an end time and must be inside a venue.");
     return {
       id: change.id,
       expectedRevision: revision(change.expectedRevision),
@@ -543,13 +541,13 @@ export function applyNarrativeDevelopment(
             condition.repairEntries?.some((id) => sceneEntries.includes(id)),
         ))
     )
-      throw badGateway("Room damage must support a new enduring local restriction.");
+      throw badGateway("Link Room damage to a new lasting local condition.");
     if (
       old?.repairEntries?.length &&
       (change.clear || (old.restriction === "ordinary-use" && change.restriction === "none")) &&
       !old.repairEntries.every((id) => affected.has(id))
     )
-      throw badGateway("Reopening this repair-linked condition needs matching physical work.");
+      throw badGateway("Clearing this damage needs matching physical work.");
     const repairEntries =
       old?.repairEntries ??
       (sceneEntries?.length
@@ -563,7 +561,7 @@ export function applyNarrativeDevelopment(
       (!repairEntries.length || !target.correctiveActorIds.length || change.endsAt !== null)
     )
       throw badGateway(
-        "Damage-linked restrictions need current Room entries and an accessible corrective route. They cannot expire as a substitute for repair.",
+        "Damage-linked conditions need current Room entries and an accessible repair route. They cannot expire as a substitute for repair.",
       );
     return {
       id: old?.id ?? grant.id + ":condition:" + index,
@@ -594,7 +592,7 @@ export function applyNarrativeDevelopment(
       );
     })
   )
-    throw badGateway("A Room edit cannot remove an active restriction's repair target.");
+    throw badGateway("A Room edit cannot remove an active repair target.");
   if (grant.source === "world") {
     retainNativeFact(
       candidate,

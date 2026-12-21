@@ -13,7 +13,6 @@ import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString } from "./village-clock.js";
 import { asRecord } from "./coerce.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { roomRole, type PersonalPlace } from "./life-opportunities.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
@@ -478,7 +477,6 @@ function venueFits(state: VillageState, residentId: string, date: Date, block: V
   const zone = venue && resolveVenueZone(venue, block.zoneId ?? "");
   if (!venue || !zone) return false;
   const accessible = (at: Date) =>
-    !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id) &&
     canOccupyZone(venue, zone, residentId, { at, environment: state.narrative }) &&
     accessibleVenueRoute(state, venue, residentId, zone.id, at);
   let available = !!accessible(calendarAt(date, agendaDateKey(date), block.endMinute - 1));

@@ -1,5 +1,4 @@
 import { venueSleepers } from "./venue-model.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { restingAgendaBlock } from "./agenda-flexibility.js";
 import type {
   VillageAgendaBlock,
@@ -58,8 +57,6 @@ export function chooseAgendaZone(
 ): VillageVenueZone {
   const eligible = venueZones(venue).filter(
     (zone) =>
-      (!ordinaryUseRestricted(state?.narrative, (accessContext?.at ?? new Date()).toISOString(), venue.id, zone.id) ||
-        block?.purpose === "repair") &&
       evaluateZoneAccess(venue, zone, actorId, {
         ...accessContext,
         environment: accessContext?.environment ?? state?.narrative,

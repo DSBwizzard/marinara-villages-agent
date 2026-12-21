@@ -1580,12 +1580,13 @@ await runCase("native-repair/physical-environment", async () => {
   await apply(
     repairId("new-condition", venue.id, zone.id),
     "add-condition",
-    { observation: "The bench needs repair.", remedy: "Mend the bench.", restriction: "ordinary-use", endsAt: "" },
+    { observation: "The bench needs repair.", remedy: "Mend the bench.", endsAt: "" },
     "add",
   );
   state = await f.read();
   const condition = state.narrative!.conditions.at(-1)!;
   assert.equal(condition.zoneId, zone.id);
+  assert.equal(condition.restriction, "none");
   await apply(repairId("narrative-condition", condition.id), "clear-condition", { cleared: "yes" });
   await apply(
     repairId("narrative-weather", "new"),

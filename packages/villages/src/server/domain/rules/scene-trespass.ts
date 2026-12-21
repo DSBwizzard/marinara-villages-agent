@@ -51,8 +51,8 @@ export function prepareMovementParty(
       continuityActor(state, actorId)?.incarnation !== agreement.incarnation ||
       !contactNeighbors(venue, from, scene).includes(zoneId) ||
       !contactNeighbors(venue, from).includes(zoneId) ||
-      !physicallyUsableZone(state, venue, zone, at) ||
-      !physicallyUsableZone(sceneAccessState(state, scene), captured, capturedZone, at)
+      !physicallyUsableZone(zone) ||
+      !physicallyUsableZone(capturedZone)
     )
       throw conflict("That companion's agreement or position changed. Ask them again.");
     const decision = evaluateZoneAccess(venue, zone, actorId, {

@@ -1433,7 +1433,7 @@ export function createSceneWriting({
                 ? "For a lasting Room fact changed by repair, cite the actual observed work and use the affected supplied Room entry ID in replace."
                 : "",
             tagged && context.circumstance && !requestedMemory
-              ? 'For the supplied local event use choice:"circumstance", terms:{situation:{id?,title,summary,status?},conditions?:[{id?,observation?,restriction?,remedy?,durationMinutes?,clear?}]}. For enduring physical damage, put its Room results consecutively. On the final outcome attach the new ordinary-use restriction and give evidence:[entry numbers] naming only the related results. Number entries from 1. Use evidence:[] for an independent restriction with no Room result.'
+              ? 'For the supplied local event use choice:"circumstance", terms:{situation:{id?,title,summary,status?},conditions?:[{id?,observation?,restriction?,remedy?,durationMinutes?,clear?}]}. For enduring physical damage, put its Room results consecutively. On the final outcome mark the damage with restriction:"ordinary-use" and give evidence:[entry numbers] naming only the related results. Number entries from 1. Use evidence:[] for a condition with no Room result.'
               : "",
             sprites.length
               ? "Optional sprite cue inside a speech entry: cue:{expression,look:{target}}. A named visible action can use cue:{staging:[{characterId,expression,look:{target}}]}. Use supplied sprite choices."

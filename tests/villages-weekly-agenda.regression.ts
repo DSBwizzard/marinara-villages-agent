@@ -473,9 +473,10 @@ await runCase("weekly-agenda/personal-renewal", () => {
   };
   assert.equal(apply(leisure), 2);
   const adjusted = resident.agenda.plannedDays![date]!.find((b) => b.activity === visit.activity)!;
-  assert(
-    adjusted.endMinute <= visit.startMinute + 10 || adjusted.startMinute >= visit.startMinute + 20,
-    "Manager access cannot bypass an ordinary-use restriction when refitting a visit",
+  assert.deepEqual(
+    [adjusted.zoneId, adjusted.startMinute, adjusted.endMinute],
+    [visit.zoneId, visit.startMinute, visit.endMinute],
+    "A saved damage condition leaves the planned visit in its original room and time",
   );
   delete world.narrative;
   room.access!.managerIds = managers;

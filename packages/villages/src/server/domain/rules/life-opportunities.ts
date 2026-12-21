@@ -11,7 +11,6 @@ import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarDate, calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { canOccupyZone, venueZones, zoneClosed } from "./venue-zones.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 
 export type PersonalPlace = {
   id: string;
@@ -66,7 +65,6 @@ export function personalPlaces(
       const role = roomRole(venue, zone, actor);
       if (!role) continue;
       const open = (at: Date) =>
-        !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id) &&
         canOccupyZone(venue, zone, actor, { at, environment: state.narrative }) &&
         accessibleVenueRoute(state, venue, actor, zone.id, at);
       // Sample contiguous public access on the same quarter-hour grid used for

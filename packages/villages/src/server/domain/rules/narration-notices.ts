@@ -7,7 +7,6 @@ import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
 import { continuityProtectionUnits, continuitySourceUnit, continuityVersionId, continuityViews } from "./continuity.js";
 import { memoryHash } from "./memory-integrity.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { findLocation } from "./places.js";
 
 const nativeNotices: Partial<
@@ -17,6 +16,7 @@ const nativeNotices: Partial<
   appointment: { kind: "memory", text: "Appointment recorded" },
   access: { kind: "venue", text: "Access updated" },
   discovery: { kind: "venue", text: "Place discovered" },
+  "condition-repair": { kind: "venue", text: "Repair completed" },
 };
 
 const wishNoticeId = (versionId: string) => "notice:" + memoryHash(["wish", versionId]);
@@ -77,15 +77,8 @@ export function narrationSceneNotices(
   const notices = new Map<string, VenueRecordEvent>();
   for (const receipt of episode.commandReceipts) {
     if (turn?.plan && receipt.kind === "appointment") continue;
-    const repairRoom = receipt.kind === "condition-repair" ? episode.room : undefined;
-    const label = repairRoom
-      ? {
-          kind: "venue" as const,
-          text: ordinaryUseRestricted(state.narrative, episode.acceptedAt, repairRoom.placeId, repairRoom.zoneId)
-            ? "Ordinary use still restricted"
-            : "Repair restriction lifted",
-        }
-      : receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
+    const label =
+      receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
         ? { kind: "venue" as const, text: "Contact established. They heard your words after you approached." }
         : nativeNotices[receipt.kind];
     if (!label || !receipt.witnesses.includes(player.id)) continue;

@@ -2,7 +2,6 @@ import { zoneVisitingHours } from "../../../shared/helpers/venue-access.js";
 import { venueWorkSchema, workOfferSchema, workOverlap, type WorkOffer } from "../../../shared/helpers/venue-work.js";
 import { validateVenueWork } from "./venue-work.js";
 import { venueSleepers } from "./venue-model.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import type {
   AccessCommand,
   VenueAccessState,
@@ -428,18 +427,8 @@ export function evaluateZoneAccess(
   const hours = effectiveHours(venue, zone);
   const open = withinVisitorHours(hours, context.at ?? new Date());
   // A ban exception supplies only its exact invitation; it does not restore general membership.
-  const restricted = ordinaryUseRestricted(
-    context.environment,
-    (context.at ?? new Date()).toISOString(),
-    venue.id,
-    zone.id,
-  );
-  if (member && !context.escortGrant && !bans.length && (!restricted || canManage))
-    return result(
-      true,
-      "member",
-      restricted ? "Inspection and corrective work only." : "You have access as a designated member or Zone manager.",
-    );
+  if (member && !context.escortGrant && !bans.length)
+    return result(true, "member", "You have access as a designated member or Zone manager.");
   const eligible = permitted.filter((grant) => open || grant.outsideHours);
   if (!open && !eligible.length)
     return result(
@@ -449,7 +438,6 @@ export function evaluateZoneAccess(
     );
   const escortPresent = (escort: string | null) => !!escort && context.positions?.[escort] === zone.id;
   for (const grant of eligible) {
-    if (grant.duration === "lodging" && restricted) continue;
     const escort = grant.accompaniedBy ?? (policy.accompanied ? grant.issuerId : null);
     if (escort && !escortPresent(escort)) continue;
     return result(
@@ -464,19 +452,7 @@ export function evaluateZoneAccess(
     );
   }
   if (!bans.length && policy.mode === "public" && !policy.accompanied)
-    return restricted
-      ? !zoneManagers(venue, zone).length
-        ? result(
-            true,
-            "public",
-            "Ordinary use is restricted. Public access permits inspection and corrective work only.",
-          )
-        : result(
-            false,
-            "unavailable",
-            "Ordinary use is restricted. A controller can authorize inspection or corrective work.",
-          )
-      : result(true, "public", "Public during visitor hours.");
+    return result(true, "public", "Public during visitor hours.");
   if (eligible.some((grant) => grant.accompaniedBy || policy.accompanied))
     return result(false, "accompaniment-required", "Your named escort must be here with you.");
   return result(false, "permission-required", "Permission is required for this Zone.");

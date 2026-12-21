@@ -10,25 +10,7 @@ export function effectiveWeather(narrative: NarrativeState | undefined, at: stri
   const weather = narrative?.weather;
   return weather && weather.startsAt <= at && weather.endsAt > at ? weather.description : baseline;
 }
-export function environmentObservations(
-  narrative: NarrativeState | undefined,
-  at: string,
-  venueId: string,
-  zoneId: string,
-) {
-  return activeNarrativeConditions(narrative, at)
-    .filter((row) => row.venueId === venueId && row.zoneId === zoneId)
-    .map(({ id, revision, observation, restriction, remedy }) => ({ id, revision, observation, restriction, remedy }));
-}
 
-export function ordinaryUseRestricted(
-  narrative: NarrativeState | undefined,
-  at: string,
-  venueId: string,
-  zoneId: string,
-) {
-  return environmentObservations(narrative, at, venueId, zoneId).some((row) => row.restriction === "ordinary-use");
-}
 export function nextEnvironmentDeadline(narrative: NarrativeState | undefined, now: number): number | null {
   const times = [
     narrative?.weather?.endsAt,
