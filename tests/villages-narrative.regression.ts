@@ -1247,7 +1247,17 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     assert.equal(answers.length, 0, "An invalid combined response makes no hidden review request");
   }
   answers = [{ quiet: false, development: proposal(queued.input.grant) }];
+  const recover = (content: string, finishReason = "stop") =>
+    service.handler.recoverSavedResult!(queued.input, [
+      { status: "completed", lateResponse: true, fingerprint: "world", response: { content, finishReason } },
+    ]);
+  assert.deepEqual(recover('{"quiet":true}'), { quiet: true });
+  assert.throws(() => recover('{"quiet":true}', "length"), WorkFailureError);
+  assert.throws(() => recover("malformed"), WorkFailureError);
+  assert.throws(() => recover('{"quiet":false,"development":{}}'), WorkFailureError);
+  const sameReply = JSON.stringify(answers[0]);
   const gm = await service.handler.generate(queued.input);
+  assert.deepEqual(recover(sameReply), gm);
   assert.equal(gm.quiet, false);
   assert.equal(answers.length, 0, "A new world development uses one typed GM response");
 }

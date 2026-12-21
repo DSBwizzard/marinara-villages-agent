@@ -1909,9 +1909,11 @@ export function RepairPage({
                               action="work"
                             />
                           ) : null}
-                          {!job.foundingTask &&
-                          ["failed", "interrupted", "paused"].includes(job.status) &&
-                          onRetryWork ? (
+                          {job.canSkip && !job.savedWork && job.requests >= 2 ? (
+                            <span>Both attempts failed. Your provider may have charged for them.</span>
+                          ) : !job.foundingTask &&
+                            ["failed", "interrupted", "paused"].includes(job.status) &&
+                            onRetryWork ? (
                             <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
                               {retrying === job.id
                                 ? "Queuing…"

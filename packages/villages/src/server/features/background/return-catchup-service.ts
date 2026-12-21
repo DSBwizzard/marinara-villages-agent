@@ -341,7 +341,7 @@ export function createReturnCatchup(ports: Ports) {
         const job = await ports.job(opportunity.kind === "world" ? "world-development" : "resident-planning", subject);
         if ((record.status === "queued" || record.status === "held") && job) {
           if (
-            (!lifeRequestAvailable(state, batch.id) ||
+            (!lifeRequestAvailable(state, batch.id, undefined, batch.budgetDate, job.id) ||
               ((state.villageLife || simulationAbsence(state, batch.id)) &&
                 job.automaticRetryUsed &&
                 canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined }))) &&
@@ -469,7 +469,7 @@ export function createReturnCatchup(ports: Ports) {
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
       const savedReply = "savedReply" in expected ? expected.savedReply : undefined;
-      if (savedReply === undefined && !lifeRequestAvailable(state, batch.id))
+      if (savedReply === undefined && !lifeRequestAvailable(state, batch.id, undefined, batch.budgetDate, job?.id))
         throw conflict("Activity allowance reached.");
       if ("opportunityId" in expected) {
         if (job || !opportunity || opportunity.id !== expected.opportunityId)

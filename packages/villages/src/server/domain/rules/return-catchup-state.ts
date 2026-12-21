@@ -172,6 +172,7 @@ export function discoverReturnBatch(
     budgetDate: date,
     opportunityLimit,
     dailyReviewLimit,
+    ...(!absence || absence.retryIncluded ? { retryIncluded: true as const } : {}),
     ...(absence?.pace ? { simulationPace: absence.pace } : {}),
     status: opportunities.length ? "queued" : "completed",
     from: capture.at,

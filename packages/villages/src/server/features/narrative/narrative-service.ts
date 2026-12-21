@@ -86,8 +86,15 @@ export function createNarrative(ports: Ports) {
       responseFormat: { type: "json_object" },
       temperature: 0.8,
     });
+    return { completion, maxTokens: fitted.maxTokens ?? allowance };
+  }
+  function parseWorld(
+    grant: NarrativeAdmission,
+    completion: Awaited<ReturnType<Ports["complete"]>>,
+    maxTokens: number,
+  ) {
     const result = extractModelJsonObject(completion);
-    const failure = completionFailure(completion, "world-development", fitted.maxTokens ?? allowance);
+    const failure = completionFailure(completion, "world-development", maxTokens);
     if (failure) throw new WorkFailureError(failure);
     if (!result)
       throw new WorkFailureError({
@@ -95,7 +102,19 @@ export function createNarrative(ports: Ports) {
         stage: "world-development",
         message: "World development returned no usable JSON. Its response is retained.",
       });
-    return result;
+    if (result.quiet === true && Object.keys(result).length === 1) return { quiet: true };
+    if (result.quiet !== false || !result.development)
+      throw new WorkFailureError({
+        cause: "missing_result",
+        stage: "world-development",
+        message: "The GM world development is incomplete. Its response is retained.",
+      });
+    try {
+      return { quiet: false, development: readNarrativeDevelopment(result.development, grant) };
+    } catch (error) {
+      if (!(error instanceof VillagesRequestError) || error.statusCode !== 502) throw error;
+      throw new WorkFailureError({ cause: "invalid_reply", stage: "world-development", message: error.message });
+    }
   }
   async function queueWorld(
     state: VillageState,
@@ -242,20 +261,14 @@ export function createNarrative(ports: Ports) {
   const handler: Handler = {
     authority: "raw",
     async generate(input) {
-      const result = await ask(WORLD_GM_INSTRUCTION, worldNarrativeContext(input.grant), 3000);
-      if (result.quiet === true && Object.keys(result).length === 1) return { quiet: true };
-      if (result.quiet !== false || !result.development)
-        throw new WorkFailureError({
-          cause: "missing_result",
-          stage: "world-development",
-          message: "The GM world development is incomplete. Its response is retained.",
-        });
-      try {
-        return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
-      } catch (error) {
-        if (!(error instanceof VillagesRequestError) || error.statusCode !== 502) throw error;
-        throw new WorkFailureError({ cause: "invalid_reply", stage: "world-development", message: error.message });
-      }
+      const { completion, maxTokens } = await ask(WORLD_GM_INSTRUCTION, worldNarrativeContext(input.grant), 3000);
+      return parseWorld(input.grant, completion, maxTokens);
+    },
+    recoverSavedResult(input, steps) {
+      const step = steps[0];
+      if (input.version !== 2 || steps.length !== 1 || step.status !== "completed" || !step.response || step.key)
+        return;
+      return parseWorld(input.grant, step.response, step.timing?.requestedOutputTokens ?? 3000);
     },
     valid(state, input) {
       if (input.version !== 2) return false;

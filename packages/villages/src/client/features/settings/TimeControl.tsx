@@ -131,8 +131,8 @@ const labels: Record<AutomaticActivity, string> = {
 };
 const count = (value: number) => value.toLocaleString("en-US");
 function TokenStats({ row }: { row: TokenTotals }) {
-  if (!row.requests && !row.blocked) return <p>No requests or blocked prompts.</p>;
-  const stats: [string, string][] = [["Requests", count(row.requests)]];
+  if (!row.requests && !row.blocked) return <p>No AI calls or blocked prompts.</p>;
+  const stats: [string, string][] = [["AI calls", count(row.requests)]];
   if (row.requests)
     stats.push(
       ["Input tokens", count(row.input)],
@@ -186,8 +186,8 @@ function TokenReport({ report }: { report: AutomaticReport }) {
       <TokenGroup label="Normal Village Life (24 hours)" group={report.ordinary} />
       <TokenGroup label="Separate preparation (24 hours)" group={report.preparation} />
       <p>
-        Reduced prompts omit optional context. Blocked prompts use no requests. Totals include estimated inputs when the
-        provider omits counts and exclude missing outputs.
+        Reduced prompts omit optional context. Blocked prompts make no AI calls. Totals include estimated inputs when
+        the provider omits counts and exclude missing outputs.
       </p>
     </div>
   );
@@ -635,7 +635,7 @@ export function VillageTimeControl({
       <b>
         {progress?.used ?? 0} of {progress?.limit ?? total}
       </b>{" "}
-      requests used
+      {(progress?.limit ?? total) === 1 ? "update" : "updates"} used
     </span>
   );
   const openHistory = () => show("History");
@@ -786,15 +786,13 @@ export function VillageTimeControl({
               selected={pace === key}
               choose={() => setPace(key)}
               detail={
-                <>
-                  {daily} {daily === 1 ? "request" : "requests"}
-                  {key !== "off" && (
-                    <>
-                      {" "}
-                      <span>{away ? "on return" : "per day"}</span>
-                    </>
-                  )}
-                </>
+                key === "off" ? (
+                  "Agendas Only"
+                ) : (
+                  <>
+                    {daily} {daily === 1 ? "update" : "updates"} <span>{away ? "on return" : "per day"}</span>
+                  </>
+                )
               }
             >
               {VILLAGE_ACTIVITY_POLICY[key].label}
@@ -855,8 +853,8 @@ export function VillageTimeControl({
       </p>
       {activityChoices}
       <p className="details">
-        This run can use up to {simulationAllowance(pace, snapshot?.villagers.length ?? 0, 336)} new AI requests. Weekly
-        Agendas count separately.
+        This run can use up to {simulationAllowance(pace, snapshot?.villagers.length ?? 0, 336)} new updates. Weekly
+        Agendas run separately.
       </p>
       <footer>
         <Action
@@ -924,7 +922,7 @@ export function VillageTimeControl({
           : "need their starting histories before they can make plans."}
       </p>
       <footer>
-        <Action onClick={() => setPace("off")}>Use Agendas only</Action>
+        <Action onClick={() => setPace("off")}>Use Agendas Only</Action>
         <Action style="go" name="arrow" end onClick={() => setHistories(true)}>
           Review starting histories
         </Action>
@@ -964,7 +962,7 @@ export function VillageTimeControl({
               Only Agendas run through {dateLabel(through)}. Activity resumes on {nextDate}.
             </p>
           )}
-          <p className="details">Weekly Agendas use separate AI requests.</p>
+          <p className="details">Weekly Agendas run separately.</p>
           <footer>
             {away ? (
               <Action name="back" onClick={() => setAway(false)}>
@@ -1118,7 +1116,7 @@ export function VillageTimeControl({
             <ActionLine
               name="return"
               title="Restore starting point"
-              detail="Undo this simulation. Paid requests still count."
+              detail="Undo this simulation. Previous charges remain."
               disabled={locked || !restoreId}
               onClick={restore}
             />

@@ -50,6 +50,8 @@ import { readAutomaticReport, readUsageLedger } from "../packages/villages/src/s
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { completionFailure, WorkFailureError } from "../packages/villages/src/server/domain/rules/work-failure.js";
 
+import { prepareBackgroundResponse } from "../packages/villages/src/server/adapters/storage/background-responses.js";
+
 const rows = new Map<string, any>();
 let writesFail = false;
 let conflictingWrites = 0;
@@ -1274,7 +1276,7 @@ async function main() {
     ]);
     await queueWorldWork("world-exhausted", true);
     await settleBackgroundWork();
-    assert.equal((await summary("world-exhausted")).status, "failed");
+    assert.equal((await summary("world-exhausted")).status, "obsolete");
     assert.equal(calls.length, 2);
     stop();
     stop = startBackgroundWork({ now: () => now });
@@ -1374,7 +1376,12 @@ async function main() {
       }
     }
     for (const kind of ["world-development", "resident-planning"] as const) {
-      for (const limit of [1, 2, 3]) {
+      for (const [limit, included] of [
+        [1, false],
+        [1, true],
+        [2, true],
+        [3, true],
+      ] as const) {
         await reset();
         await mutateVillageState((state) => {
           state.backgroundPace = "off";
@@ -1390,6 +1397,7 @@ async function main() {
               actionId: "sim",
               steps: 336,
               step: 1,
+              ...(included ? { retryIncluded: true as const } : {}),
               limit,
               used: 0,
               advancedAt: Date.now(),
@@ -1453,14 +1461,100 @@ async function main() {
           continue;
         }
         const saved = await readVillageState();
-        assert.equal(calls.length, limit, kind);
-        assert.equal(saved.eventAttempts?.simulation?.used, limit, kind);
+        assert.equal(calls.length, included ? 2 : 1, kind);
+        assert.equal(saved.eventAttempts?.simulation?.used, 1, kind);
+        assert.equal(saved.eventAttempts?.attempts[0]?.retries, included ? 1 : undefined);
         assert.equal(saved.backgroundPace, "off");
         assert.equal(saved.villageLife, undefined);
         assert.equal(saved.eventAttempts?.requests?.length, 1);
         assert.equal(saved.eventAttempts?.attempts.length, 1);
-        assert.equal((await summary(subject)).status, limit === 1 ? "obsolete" : "completed", kind);
+        assert.equal((await summary(subject)).status, included ? "completed" : "obsolete", kind);
       }
+    }
+    for (const debug of [true, false]) {
+      await reset();
+      const subject = "exhausted-update";
+      await mutateVillageState((state) => {
+        state.backgroundPace = debug ? "off" : "balanced";
+        state.eventAttempts = {
+          attempts: [],
+          lastAttemptAt: "",
+          highWaterDate: "",
+          ...(debug
+            ? {
+                simulation: {
+                  id: "sim",
+                  actionId: "sim",
+                  step: 1,
+                  steps: 336,
+                  pace: "balanced" as const,
+                  retryIncluded: true as const,
+                  limit: 1,
+                  used: 0,
+                  advancedAt: Date.now(),
+                },
+              }
+            : {}),
+        };
+      });
+      await villageBackgroundPresence("exhausted-activity", true);
+      failure = "Provider request exceeded 30 seconds.";
+      failStep = "world-gm";
+      await queueWorldWork(subject, false, debug ? "sim" : undefined);
+      await settleBackgroundWork();
+      const first = await summary(subject);
+      assert.equal(first.status, "failed");
+      assert.equal(first.canSkip, undefined);
+      await retryBackgroundJob(
+        first.id,
+        first.attempt,
+        "use-only-retry",
+        first.instanceId,
+        undefined,
+        undefined,
+        debug ? "retry" : undefined,
+      );
+      await settleBackgroundWork();
+      const restart = async () => {
+        stop();
+        stop = startBackgroundWork({ now: () => now });
+        await recoverBackgroundWork();
+        await settleBackgroundWork();
+      };
+      await restart();
+      const last = await summary(subject);
+      assert.equal(last.requests, 2);
+      assert.equal(last.canSkip, true);
+      assert.equal(backgroundRecoveryState(await backgroundJobSnapshot("world-development", subject)), "uncertain");
+      await assert.rejects(retryBackgroundJob(last.id, last.attempt, "blocked-third", last.instanceId), /allowance/);
+      const skip = () =>
+        retryBackgroundJob(last.id, last.attempt, "skip-unanswered", last.instanceId, undefined, undefined, "skip");
+      if (debug) {
+        conflictingWrites = 100;
+        await assert.rejects(skip());
+        conflictingWrites = 0;
+      }
+      const raw = rows.get(last.id).data;
+      const { ref, data } = prepareBackgroundResponse(raw, 0, {
+        content: "unusable late response",
+        finishReason: "stop",
+      });
+      await documents.create({ id: ref.id, packageId: "villages", kind: "generation-response", data });
+      await restart();
+      if (!debug) {
+        assert.equal((await summary(subject)).canSkip, true);
+        await skip();
+      }
+      await restart();
+      const closed = await backgroundJobSnapshot("world-development", subject);
+      assert.equal(closed?.status, "obsolete");
+      assert.equal(closed?.steps[0].timing?.outcome, debug ? "unknown" : "complete");
+      assert.equal(backgroundRecoveryState(closed), "abandoned");
+      assert.equal(calls.length, 2);
+      const exhausted = await readVillageState();
+      assert.equal(exhausted.eventAttempts?.attempts[0]?.retries, 1);
+      assert.equal(exhausted.eventAttempts?.simulation?.used, debug ? 1 : undefined);
+      assert.equal(exhausted.eventAttempts?.decisions?.at(-1)?.result, "Skipped decision");
     }
     await mutateVillageState((state) => {
       delete state.villageLife;
@@ -1746,7 +1840,7 @@ async function main() {
     assert.equal(
       (await readVillageState()).eventAttempts?.attempts[0]?.retries,
       1,
-      "Replacing an invalid paid source uses another Activity slot.",
+      "Replacing an invalid paid source uses the original update’s one retry.",
     );
     let applySaved = false;
     const readActivity = (content: string) => ({

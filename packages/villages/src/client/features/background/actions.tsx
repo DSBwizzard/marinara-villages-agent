@@ -11,7 +11,7 @@ export function useResidentsRetryWork(ports: {
   const backgroundRetryActions = useRef(new Map<string, { id: string; instanceId: string; attempt: number }>());
   return useCallback(
     async (job: BackgroundWork, skip = false) => {
-      const simulationAction = job.simulation ? (skip ? "skip" : job.savedWork ? "recover" : "retry") : undefined;
+      const simulationAction = skip ? "skip" : job.simulation ? (job.savedWork ? "recover" : "retry") : undefined;
       const key = job.id + "/" + (simulationAction ?? "");
       let action = backgroundRetryActions.current.get(key);
       if (!action || action.instanceId !== job.instanceId) {

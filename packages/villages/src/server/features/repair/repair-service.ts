@@ -1543,6 +1543,7 @@ export function createRepairService(ports: RepairPorts) {
           value.until,
           value.budgetDate,
           value.dailyReviewLimit,
+          value.retryIncluded,
           value.opportunityLimit,
           value.opportunities,
           value.records?.map(({ opportunityId, status, outcome }) => [
@@ -1714,9 +1715,7 @@ export function createRepairService(ports: RepairPorts) {
         )
           throw conflict("This week or its starting point changed. Refresh Debug.");
         if (repeat.pace !== "off" && allResidentHistoriesPending(target))
-          throw conflict(
-            "Starting histories were incomplete at this starting point. Choose Agendas only or start a new week.",
-          );
+          throw conflict("Starting histories were incomplete at this starting point. Choose Off or start a new week.");
       }
       for (const row of await documents.list(PKG, "background-work")) {
         validateBackgroundJobRecord(row);
@@ -1814,6 +1813,7 @@ export function createRepairService(ports: RepairPorts) {
           };
           restored.eventAttempts.simulation = {
             id: repeatId,
+            retryIncluded: true,
             repeatOf: previous.repeatOf ?? previous.id,
             actionId: previous.actionId,
             step: 0,

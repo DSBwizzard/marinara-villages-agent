@@ -80,11 +80,12 @@ export function localDateKey(now: Date): string {
     String(now.getDate()).padStart(2, "0")
   );
 }
-/** An opportunity uses one slot, plus a slot for every further provider attempt. */
+/** Retain slots already charged by older versions. New updates include one retry. */
+export function updateUnits(row: { retryIncluded?: true; retries?: number }) {
+  return row.retryIncluded ? 1 : 1 + (row.retries ?? 0);
+}
 export function activityUsed(state: VillageState, date: string) {
-  return (
-    state.eventAttempts?.attempts.reduce((used, row) => used + (row.date === date ? 1 + (row.retries ?? 0) : 0), 0) ?? 0
-  );
+  return state.eventAttempts?.attempts.reduce((used, row) => used + (row.date === date ? updateUnits(row) : 0), 0) ?? 0;
 }
 export function planningAllowance(state: VillageState): number {
   const pace = state.backgroundPace;

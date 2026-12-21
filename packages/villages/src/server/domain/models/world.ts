@@ -427,6 +427,7 @@ export type ReturnCatchupBatch = {
   budgetDate: string;
   opportunityLimit: number;
   dailyReviewLimit?: number;
+  retryIncluded?: true;
   simulationPace?: VillageBackgroundPace;
   from?: string;
   until?: string;

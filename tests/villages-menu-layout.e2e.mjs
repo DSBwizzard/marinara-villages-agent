@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import { join, resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { mapImage } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { mapImage, snapshot as sceneFixture } from "./fixtures/villages-scene-browser.fixture.mjs";
 
 const browser = await chromium.launch({
   headless: true,
@@ -33,7 +33,7 @@ const snapshot = {
   projects: [],
   residences: [],
   venueMail: [],
-  villagers: [],
+  villagers: sceneFixture.villagers.slice(0, 3),
   foundingPreparation: null,
   settings: {
     characterSpeechColors: false,
@@ -292,44 +292,51 @@ await withBrowser(browser, async () => {
       }
       if (key === "simulation") {
         const group = main.getByRole("group", { name: "Activity" });
-        const only = group.getByRole("button", { name: /^Agendas only/ });
+        const option = (name) => group.getByRole("button", { name: new RegExp("^" + name) });
+        const only = option("Off");
         await expect(group.getByRole("button")).toHaveCount(4);
         await expect(only).toHaveAttribute("aria-pressed", String(!legacy));
-        const limit = main.getByRole("spinbutton", { name: /Spending limit/ });
-        const apply = main.getByRole("button", { name: "Apply changes" });
-        if (legacy) {
-          await expect(main.getByText(/automatic catch-up disabled/)).toBeVisible();
-          await expect(main.getByText(/Apply to allow activity/)).toBeVisible();
-          assert.equal(activity.villageLife.mode, "visible");
-        } else {
-          await expect(limit).toHaveCount(0);
-          await expect(main.getByText(/generates weekly Agendas/)).toBeVisible();
-        }
+        await expect(only).toContainText("Agendas Only");
+        const intro = main.getByText(
+          "Villages simulates Villagers' life while Marinara runs, and catches up after being offline.",
+          { exact: true },
+        );
+        await expect(intro).toBeVisible();
+        await expect(main.getByRole("spinbutton")).toHaveCount(0);
+        await expect(main.getByRole("button", { name: "Apply changes" })).toHaveCount(0);
+        await expect(main.locator(".sim-card,.sim-actions")).toHaveCount(0);
+        if (legacy) assert.equal(activity.villageLife.mode, "visible");
         const saves = [];
         const track = (request) => {
           if (new URL(request.url()).pathname.endsWith("/settings") && request.method() === "PATCH")
             saves.push(request.postDataJSON());
         };
         page.on("request", track);
-        await group.getByRole("button", { name: /^Quiet/ }).click();
-        await expect(limit).toHaveCount(0);
-        await group.getByRole("button", { name: /^Busy/ }).click();
-        assert.deepEqual(saves, []);
-        await apply.click();
-        await expect.poll(() => saves.length).toBe(1);
-        assert.deepEqual(saves[0], {
-          backgroundPace: "lively",
-          villageLife: { mode: "continuous", returnLimit: legacy ? 0 : 8 },
-        });
-        await expect(main.getByText(/Retries and catch-up/)).toBeVisible();
-        await expect(apply).toHaveCount(0);
-        await only.click();
-        await expect(limit).toHaveCount(0);
-        assert.deepEqual(saves[1], { backgroundPace: "off" });
-        await group.getByRole("button", { name: /^Average/ }).click();
-        await expect(limit).toHaveCount(0);
-        await only.click();
-        assert.equal(saves.length, 2);
+        const scale = 1 + Math.floor(snapshot.villagers.length / 3);
+        for (const [name, key, multiplier] of [
+          ["Quiet", "quiet", 1],
+          ["Busy", "lively", 4],
+          ["Average", "balanced", 2],
+          ["Off", "off", 0],
+        ]) {
+          const choice = option(name);
+          const count = multiplier * scale;
+          if (count) await expect(choice).toContainText(count + (count === 1 ? " update per day" : " updates per day"));
+          const previous = saves.length;
+          await choice.click();
+          await expect(choice).toBeEnabled();
+          await expect(choice).toHaveAttribute("aria-pressed", "true");
+          await expect(intro).toBeVisible();
+          assert.equal(saves.length, previous + 1);
+          assert.deepEqual(saves.at(-1), {
+            backgroundPace: key,
+            ...(key === "off" ? {} : { villageLife: { mode: "continuous", returnLimit: legacy ? 0 : 8 } }),
+          });
+          if (name === "Average")
+            await page.screenshot({ path: ".build-tmp/updates-settings-" + width + "-" + height + ".png" });
+          await choice.click();
+          assert.equal(saves.length, previous + 1, "Selecting the active setting again does not resubmit.");
+        }
         page.off("request", track);
       }
       if (key === "general") {

@@ -9,7 +9,7 @@ import {
   VILLAGE_ACTIVITY_POLICY,
 } from "../../../shared/helpers/activity-policy.js";
 import type { VillageState } from "../models/world.js";
-import { activityUsed, localDateKey, planningAllowance } from "./resident-planning.js";
+import { activityUsed, localDateKey, planningAllowance, updateUnits } from "./resident-planning.js";
 
 export type EventAttemptLedger = {
   highWaterDate: string;
@@ -17,6 +17,8 @@ export type EventAttemptLedger = {
   simulation?: Omit<SimulationStep, "pace"> & {
     pace?: SimulationStep["pace"];
     actionId: string;
+    /** Absent on runs admitted under the former per-call cap. */
+    retryIncluded?: true;
     used: number;
     limit: number;
     startedAt?: string;
@@ -57,6 +59,8 @@ export type EventAttemptLedger = {
     at: string;
     meeting?: string;
     repeatId?: string;
+    retryIncluded?: true;
+    simulationStep?: string;
     retries?: number;
     batchId?: string;
     origin?: "resident" | "world" | "scene";
@@ -81,6 +85,7 @@ export function validSavedSimulation(raw: unknown) {
   const run = raw as NonNullable<EventAttemptLedger["simulation"]>;
   return (
     !!run &&
+    (run.retryIncluded === undefined || run.retryIncluded === true) &&
     (run.step === 0 ? !!run.repeatOf && validStep({ ...run, step: 1 }) && run.used === 0 : validStep(run)) &&
     (run.repeatOf === undefined ||
       (typeof run.repeatOf === "string" &&
@@ -139,6 +144,7 @@ export function advanceSimulation(state: VillageState, request: VillageTimeAdvan
     pace: step.pace,
     steps: step.steps,
     step: step.step,
+    ...((step.step === 1 && !prepared) || prior?.retryIncluded ? { retryIncluded: true as const } : {}),
     ...(prior?.repeatOf && (prepared || step.step > 1) ? { repeatOf: prior.repeatOf } : {}),
     limit:
       step.step === 1 && !prepared ? simulationAllowance(step.pace, state.villagers.length, step.steps) : prior!.limit,
@@ -193,17 +199,29 @@ export function planningView(state: VillageState, pace?: SimulationStep["pace"])
     villageLife: state.villageLife ?? { ...DEFAULT_VILLAGE_LIFE, mode: "visible" },
   };
 }
-/** A retry shares the original opportunity identity, but needs another Activity slot. */
+/** Only the same saved update can use its retry after the allowance is full. */
 export function lifeRequestAvailable(
   state: VillageState,
   batchId?: string,
   simulationStep?: string,
   date?: string,
+  jobId?: string,
 ): boolean {
   const ledger = state.eventAttempts;
   const batch = batchId && state.returnCatchup?.batch?.id === batchId ? state.returnCatchup.batch : undefined;
   const absence = simulationAbsence(state, batchId);
   if (batch?.simulationPace !== undefined && absence?.pace !== batch.simulationPace) return false;
+  const prior = jobId ? ledger?.attempts.find((a) => a.id === jobId) : undefined;
+  if (
+    prior &&
+    (prior.batchId !== batchId ||
+      (date !== undefined && prior.date !== date) ||
+      prior.retries ||
+      prior.origin === "scene")
+  )
+    return false;
+  const included = prior?.retryIncluded === true;
+  if (included && prior.simulationStep !== simulationStep) return false;
   if (simulationStep !== undefined || absence) {
     const run = ledger?.simulation;
     if (
@@ -211,13 +229,14 @@ export function lifeRequestAvailable(
       run.restored ||
       run.step === 0 ||
       run.pace === "off" ||
-      run.used >= run.limit ||
+      (!included && run.used >= run.limit) ||
       (batchId ? !absence : run.steps === 1 || simulationStep !== run.actionId)
     )
       return false;
   }
   if (batch) {
-    const used = ledger?.attempts.reduce((n, a) => n + (a.batchId === batch.id ? 1 + (a.retries ?? 0) : 0), 0) ?? 0;
+    if (included) return prior.date === batch.budgetDate && (batch.status === "running" || batch.status === "failed");
+    const used = ledger?.attempts.reduce((n, a) => n + (a.batchId === batch.id ? updateUnits(a) : 0), 0) ?? 0;
     if (!(used < batch.opportunityLimit)) return false;
     if (date && date !== batch.budgetDate) return false;
     return (
@@ -227,6 +246,12 @@ export function lifeRequestAvailable(
     );
   }
   if (batchId && !absence) return false;
+  if (included)
+    return (
+      reviewPace(state, simulationStep) !== "off" &&
+      prior.repeatId === repeatingWeek(state, simulationStep) &&
+      (!!prior.repeatId || prior.date >= (ledger?.highWaterDate ?? ""))
+    );
   if (!date) return true;
   const view = planningView(state, stepPace(state, simulationStep));
   return (
@@ -247,16 +272,26 @@ export function reserveLifeRequest(
   const ledger = state.eventAttempts!;
   const attempt = ledger.attempts.find((a) => a.id === id);
   if (!attempt || attempt.batchId !== batchId) throw new Error("The Activity reservation changed.");
-  if (retry) {
-    if (!lifeRequestAvailable(state, batchId, simulationStep, attempt.date))
-      throw new Error("Activity allowance reached.");
-    attempt.retries = (attempt.retries ?? 0) + 1;
-  }
-  if (simulationStep !== undefined || simulationAbsence(state, batchId)) {
-    const run = ledger.simulation;
-    if (!run || run.used >= run.limit || (batchId ? run.id !== batchId : run.actionId !== simulationStep))
+  if (retry && !lifeRequestAvailable(state, batchId, simulationStep, attempt.date, id))
+    throw new Error("Activity allowance reached.");
+  if (!retry && (attempt.retryIncluded || attempt.retries)) throw new Error("This update already started.");
+  const included = retry && attempt.retryIncluded;
+  const run = simulationStep !== undefined || simulationAbsence(state, batchId) ? ledger.simulation : undefined;
+  if (simulationStep !== undefined || run) {
+    if (
+      !run ||
+      (!included && run.used >= run.limit) ||
+      (batchId ? run.id !== batchId : run.actionId !== simulationStep)
+    )
       throw new Error("The simulation changed.");
-    run.used++;
+  }
+  if (retry) attempt.retries = 1;
+  else if (run ? run.retryIncluded : batchId ? state.returnCatchup?.batch?.retryIncluded : true) {
+    attempt.retryIncluded = true;
+    if (simulationStep) attempt.simulationStep = simulationStep;
+  }
+  if (run) {
+    if (!included) run.used++;
     return;
   }
   if (!state.villageLife) return;

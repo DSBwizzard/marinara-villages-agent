@@ -161,7 +161,7 @@ export function createWorldCoordination({
             throw conflict("Finish Village catch-up before advancing time.");
           if (request.simulation !== undefined) {
             if (request.simulation?.pace !== "off" && allResidentHistoriesPending(state))
-              throw conflict("Review starting histories before simulating Activity, or choose Agendas only.");
+              throw conflict("Review starting histories before simulating Activity, or choose Off.");
             advanceSimulation(state, request, Date.now(), until);
             if (request.simulation.steps !== 1) simulationStep = request.actionId;
           }

@@ -1082,6 +1082,7 @@ export function decodeReturnCatchup(
     const batch = value as Record<string, unknown>;
     const scaled = !!owner?.villageLife || batch.simulationPace !== undefined;
     if (
+      (batch.retryIncluded !== undefined && batch.retryIncluded !== true) ||
       (batch.simulationPace !== undefined && !isVillageBackgroundPace(batch.simulationPace)) ||
       typeof batch.id !== "string" ||
       !/^[a-zA-Z0-9-]{1,100}$/.test(batch.id) ||
@@ -1311,7 +1312,10 @@ export function coerceVillageState(
     (attempts !== undefined &&
       (!Array.isArray(attempts) ||
         attempts.some(
-          (row) => row?.retries !== undefined && (!Number.isSafeInteger(row.retries) || row.retries < 0),
+          (row) =>
+            (row?.retries !== undefined && (!Number.isSafeInteger(row.retries) || row.retries < 0)) ||
+            (row?.retryIncluded !== undefined && (row.retryIncluded !== true || row.retries > 1)) ||
+            (row?.simulationStep !== undefined && (typeof row.simulationStep !== "string" || !row.retryIncluded)),
         ))) ||
     (raw.villageLife !== undefined &&
       (!isVillageLife(raw.villageLife) || !isVillageBackgroundPace(raw.backgroundPace))) ||

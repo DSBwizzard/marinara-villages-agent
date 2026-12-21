@@ -736,6 +736,7 @@ await runCase("repair/repeat-week", async () => {
     assert.ok(eventAttemptAvailable(active, day, at, undefined, review.repeatId));
     reserveEventAttempt(active, "repeat-charge", day, at, undefined, "resident", review.repeatId);
     reserveLifeRequest(active, "repeat-charge", undefined, review.repeatId);
+    reserveLifeRequest(active, "repeat-charge", undefined, review.repeatId, true);
     assert.throws(() => reserveLifeRequest(active, "repeat-charge", undefined, review.repeatId, true), /allowance/);
     assert.equal(active.eventAttempts?.simulation?.used, 1);
     assert.equal(active.eventAttempts?.highWaterDate, "2025-01-07");

@@ -215,12 +215,10 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
             </section>
           ) : menuPage === "simulation" && snapshot ? (
             <SimulationSettingsPage
-              key={JSON.stringify([snapshot.settings.villageLife, snapshot.settings.backgroundPace])}
               snapshot={snapshot}
               busy={busy}
               settingsError={settingsError}
               saveBackgroundPace={saveBackgroundPace}
-              reportLocalDraftStatus={reportLocalDraftStatus}
             />
           ) : ["index", "general", "advanced"].includes(menuPage) ? (
             renderGeneralSettingsPage({

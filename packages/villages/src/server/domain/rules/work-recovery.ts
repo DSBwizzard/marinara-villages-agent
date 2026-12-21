@@ -82,12 +82,38 @@ export function isBackgroundRecoveryRecord(value: unknown): value is Job {
   return true;
 }
 
+/** The last allowed send ended in a provider error. A late reply still needs validation. The provider may still have billed them.
+ * Only an explicit skip fences the unapplied effect, retaining the claims and timings. */
+export function exhaustedProviderFailure(job: Job) {
+  const step = job.steps[0];
+  return (
+    !!job.automaticDate &&
+    (job.kind === "resident-planning" || job.kind === "world-development") &&
+    job.requests === 2 &&
+    !job.hasResult &&
+    job.result === undefined &&
+    !job.replacement &&
+    !job.partialResult &&
+    job.failure?.cause === "provider_exception" &&
+    job.failure.stage === "dispatch" &&
+    job.steps.length === 1 &&
+    !!step.responseClaim &&
+    !!step.timing?.hostFinishedAt &&
+    ((step.status === "running" && step.timing.outcome === "unknown" && !step.response && !step.responseRef) ||
+      (step.status === "completed" &&
+        step.timing.outcome === "complete" &&
+        step.lateResponse === true &&
+        !!step.responseRef))
+  );
+}
+
 /** Background status alone cannot prove that a saved reply or interrupted request is disposable. */
 export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   if (!isBackgroundRecoveryRecord(value)) return "uncertain";
   const job = value;
   const scheduled = ["queued", "running", "paused"].includes(job.status);
   const steps = job.steps ?? [];
+  if (job.status === "obsolete" && job.closedReview === true && exhaustedProviderFailure(job)) return "abandoned";
   const closed =
     job.status === "obsolete" &&
     job.closedReview === true &&

@@ -184,6 +184,7 @@ for (const evidence of [
   if (evidence === "limit" || evidence === "limit-retry") {
     state.villageLife = { mode: "continuous", returnLimit: 1 };
     state.returnCatchup.batch!.dailyReviewLimit = 2;
+    state.returnCatchup.batch!.retryIncluded = true;
     if (evidence === "limit-retry") state.returnCatchup.batch!.opportunityLimit = 2;
     reserveEventAttempt(state, job.id, activityDate(state, returned), returned.getTime(), "return");
     reserveLifeRequest(state, job.id, "return");
@@ -263,7 +264,11 @@ for (const evidence of [
     assert.equal(state.returnCatchup.batch!.status, "failed");
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "held");
     assert.equal(queued, 0);
-  } else if (evidence === "limit" || evidence === "limit-retry" || evidence === "held-limit") {
+  } else if (evidence === "limit") {
+    assert.equal(lifeRequestAvailable(state, "return"), false);
+    assert.equal(lifeRequestAvailable(state, "return", undefined, state.returnCatchup.batch!.budgetDate, job.id), true);
+    assert.equal(state.returnCatchup.batch!.status, "failed", "A retry can still recover the last paid update.");
+  } else if (evidence === "limit-retry" || evidence === "held-limit") {
     assert.equal(queued, 0);
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
     assert.equal(state.returnCatchup.batch!.status, "completed");
@@ -419,20 +424,22 @@ try {
   instant = new Date("2026-11-02T10:00:00Z");
   scenario = "last";
   assert.equal((await send("final-slot"))?.status, "obsolete");
-  assert.equal(calls, 2, "One Quiet slot cannot buy a retry");
+  assert.equal(calls, 3, "The last Quiet update includes one retry.");
+  assert.equal(world.eventAttempts?.attempts.find((row) => row.date === "2026-11-02")?.retries, 1);
+  assert.equal(world.eventAttempts?.requests?.length, 3, "Both provider calls remain in diagnostics.");
   world = coerceVillageState(structuredClone(world));
   assert.equal((await send("lost-race"))?.status, "obsolete");
-  assert.equal(calls, 2, "Losing the final slot does not park or send a queued request");
+  assert.equal(calls, 3, "Losing the final slot does not park or send a queued request");
   scenario = "midnight";
   world.backgroundPace = "balanced";
   instant = new Date("2026-11-03T23:59:00Z");
   assert.equal((await send("final-slot"))?.status, "obsolete");
-  assert.equal(calls, 3, "A retry cannot use yesterday's allowance after midnight");
+  assert.equal(calls, 4, "A retry cannot use yesterday's allowance after midnight");
   instant = new Date("2026-11-04T00:31:00Z");
   scenario = "success";
   const nextDay = await send("final-slot");
   assert.equal(nextDay?.status, "completed", nextDay?.error);
-  assert.equal(calls, 4, "An unusable last answer does not block the next day");
+  assert.equal(calls, 5, "An unusable last answer does not block the next day");
 } finally {
   stop();
   releaseClock();
@@ -463,7 +470,19 @@ try {
     reserveLifeRequest(three, id);
     reserveLifeRequest(three, id, undefined, undefined, true);
   }
+  const legacy = structuredClone(three);
+  for (const row of legacy.eventAttempts!.attempts) delete row.retryIncluded;
+  assert.equal(lifeRequestAvailable(legacy, undefined, undefined, date), false, "Previous charges still count");
+  assert.equal(lifeRequestAvailable(three, undefined, undefined, date), true);
+  for (const id of ["third", "last"]) {
+    reserveEventAttempt(three, id, date, wall + (id === "third" ? 2 : 3) * 3600000, undefined, "world");
+    reserveLifeRequest(three, id);
+  }
   const reloaded = coerceVillageState(structuredClone(three));
+  assert.equal(lifeRequestAvailable(reloaded, undefined, undefined, date, "last"), true);
+  reserveLifeRequest(reloaded, "last", undefined, undefined, true);
+  assert.throws(() => reserveLifeRequest(reloaded, "last", undefined, undefined, true), /allowance/);
+  assert.equal(reloaded.eventAttempts!.requests!.length, 7);
   assert.equal(lifeRequestAvailable(reloaded, undefined, undefined, date), false);
   assert.throws(() => reserveLifeRequest(reloaded, "attempt-1", undefined, undefined, true));
   assert.equal(eventAttemptAvailable(reloaded, date, wall + 7200000), false);
@@ -503,6 +522,7 @@ try {
   });
   for (const invalid of [-1, 321, 1.5, NaN, 64, 0])
     assert.throws(() => advanceSimulation(state, action(1, invalid), wall));
+  let calls = 0;
   for (let step = 1; step <= 336; step++) {
     const request = action(step);
     if (step === 2) {
@@ -521,11 +541,15 @@ try {
     assert.equal(lifeRequestAvailable(state, undefined, "test-" + (step - 1)), false);
     if (!eventAttemptAvailable(state, date, now, undefined, request.actionId)) continue;
     reserveEventAttempt(state, request.actionId, date, now, undefined, "resident", request.actionId);
-    // Every scripted review needs its retry.
-    for (let attempt = 0; attempt < 2; attempt++)
+    // A retry still belongs to the original step, even at the final daily and weekly slot.
+    for (let attempt = 0; attempt < 2; attempt++) {
       reserveLifeRequest(state, request.actionId, undefined, request.actionId, attempt === 1);
+      calls++;
+    }
+    assert.throws(() => reserveLifeRequest(state, request.actionId, undefined, request.actionId, true), /allowance/);
   }
-  assert.equal(state.eventAttempts?.simulation?.used, 28, "Every retry counts against four calls a day");
+  assert.equal(calls, 56);
+  assert.equal(state.eventAttempts?.simulation?.used, 28, "Four updates per day, each including one retry");
   assert.deepEqual(state.eventAttempts?.requests, ordinary);
   assert.deepEqual(state.villageLife, settings);
   const saved = coerceVillageState(structuredClone(state));
@@ -553,9 +577,10 @@ try {
   assert.equal(lifeRequestAvailable(state, "real-batch"), false);
   assert.equal(lifeRequestAvailable(state, undefined, "test-336"), false);
   state.returnCatchup.batch!.status = "running";
-  for (const id of ["first", "second"]) {
+  for (const id of ["first", "second", "third", "fourth"]) {
     reserveEventAttempt(state, id, state.returnCatchup.batch!.budgetDate!, until.getTime(), "away");
     reserveLifeRequest(state, id, "away");
+    assert.equal(lifeRequestAvailable(state, "away", undefined, state.returnCatchup.batch!.budgetDate, id), true);
     reserveLifeRequest(state, id, "away", undefined, true);
   }
   assert.equal(state.eventAttempts!.simulation!.used, 4);

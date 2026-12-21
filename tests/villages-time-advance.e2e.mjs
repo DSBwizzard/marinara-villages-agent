@@ -369,6 +369,8 @@ await withBrowser(browser, async () => {
     await expect(button(/^Average/)).toHaveAttribute("aria-pressed", "true");
     await expect(panel.getByRole("spinbutton")).toHaveCount(0);
     await expect(start).toBeEnabled();
+    await expect(button(/^Off/)).toContainText("Agendas Only");
+    await expect(button(/^Average/)).toContainText("4 updates per day");
     await page.screenshot({ path: ".build-tmp/debug-setup-" + width + ".png" });
     await button("1 hour").click();
     await start.click();
@@ -379,12 +381,13 @@ await withBrowser(browser, async () => {
       [1800000, 1800000],
     );
     assert.notEqual(actions.at(-1).actionId, actions.at(-2).actionId);
-    await expect(panel).toContainText("2 of 4 requests used");
+    await expect(panel).toContainText("2 of 4 updates used");
     await tab(width > 700 ? "Token usage" : "Usage");
     await panel.getByText("Last simulation by activity", { exact: true }).click();
     await expect(panel.getByText("Personal plans and invitations", { exact: true })).toBeVisible();
     const stats = panel.locator("dl").filter({ hasText: "Largest input" }).first();
     await expect(stats.locator("dd")).toHaveText(["2", "7,400", "320", "3,700", "5,100", "1", "1", "1", "1"]);
+    await expect(stats).toContainText("AI calls");
     await expect(stats).toContainText("Estimated inputs");
     await expect(stats).toContainText("Missing outputs");
     assert.ok(
@@ -425,15 +428,15 @@ await withBrowser(browser, async () => {
     await tab("Tools");
     await tab("Simulate");
     await expect(panel).toContainText("Simulation complete");
-    await expect(panel).toContainText("28 of 28 requests used");
+    await expect(panel).toContainText("28 of 28 updates used");
     await expect(panel.locator(".summary strong")).toHaveText(["1", "3", "2"]);
     await page.screenshot({ path: ".build-tmp/week-complete-" + width + ".png" });
     let mark = actions.length;
     await button("Repeat week").click();
     await expect(panel).toContainText("Repeat this week?");
-    await expect(panel).toContainText("28 new AI requests");
+    await expect(panel).toContainText("28 new updates");
     await button(/^Quiet/).click();
-    await expect(panel).toContainText("14 new AI requests");
+    await expect(panel).toContainText("14 new updates");
     await page.screenshot({ path: ".build-tmp/debug-repeat-" + width + ".png" });
     await button("Cancel").click();
     await expect(panel).toContainText("Simulation complete");
@@ -519,7 +522,7 @@ await withBrowser(browser, async () => {
     await button("7 days").click();
     await button(/^Busy/).click();
     await expect(panel.getByRole("spinbutton")).toHaveCount(0);
-    await button(/^Agendas only/).click();
+    await button(/^Off/).click();
     await expect(start).toHaveText("Start simulation");
     await button(/^Quiet/).click();
     await button("Simulate a week away").click();
@@ -559,7 +562,7 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: ".build-tmp/debug-missing-" + width + ".png" });
     await button("Review starting histories").click();
     await button("Back to simulation").click();
-    await button("Use Agendas only").click();
+    await button("Use Agendas Only").click();
     await expect(start).toBeEnabled();
     assert.equal(actions.length, afterLost);
     await page.close();
