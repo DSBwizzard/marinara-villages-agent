@@ -68,6 +68,7 @@ import {
 import { sceneReplyIssues } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { responseDiagnostics } from "../../domain/rules/response-diagnostics.js";
 import { sceneContinuityView, sceneLocationContext, sharedSceneReturn } from "../../domain/rules/scene-continuity.js";
+import { familiarWithZone } from "../../domain/rules/venue-model.js";
 import { evaluateZoneAccess } from "../../domain/rules/venue-access.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
 import { assertCurrentSceneGeneration, completeSceneObject } from "../../domain/rules/scene-writing-contract.js";
@@ -563,10 +564,18 @@ export function createSceneWriting({
       const remoteVoice = passage?.kind === "voice" ? passage.actors[0] : undefined;
       const addressed = remoteVoice ?? target;
       const origin = remoteVoice ? contactPosition(scene, remoteVoice) : playerZoneId;
+      const here = openingIds ?? (passage?.kind === "room" ? passage.actors : []);
+      const familiarWithRoom = here.filter(
+        (id) =>
+          !unaware.size &&
+          familiarWithZone(venue, playerZoneId, id) &&
+          village.villagers.some((person) => person.characterId === id),
+      );
       const frame = {
         venue: venue.name,
         zone: venue.zones?.find((row) => row.id === origin)?.name ?? origin,
         calendar: sceneWritingCalendar(selectedContext.calendar),
+        ...(familiarWithRoom.length && { familiarWithRoom }),
         ...(addressed && { addressed }),
         ...((passage?.kind === "room" || focused) &&
           !unaware.size && { lastReturn: sharedSceneReturn(scene, authority, listeners) }),
@@ -1203,21 +1212,17 @@ export function createSceneWriting({
           ? buildVenueSceneBlocks({
               direction: blocksFor([
                 publicView,
-                "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
+                "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone or interacting. Let familiar habits show in how they use the room's existing details. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
                 venueWritingDirection(village.narrationStyle, player.name, "compact"),
               ]),
               identity: blocksFor(profiles),
               format: blocksFor([
                 'Return only {"scene":[{"kind":"visible","who":"resident ID","text":"visible action"},{"kind":"speech","who":"resident ID","text":"their words"}]}. Use two to four short entries, or {"scene":[]} for a quiet arrival. Name performers with who or actors.',
               ]),
-              frame: blocksFor([
-                JSON.stringify({
-                  location,
-                  description: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
-                  ...frame,
-                }),
-              ]),
-              circumstances: [],
+              frame: blocksFor([JSON.stringify({ location, ...frame })]),
+              circumstances: context.parts
+                .filter((part) => part.passageReference && part.block.evidenceId?.startsWith("room-context:"))
+                .map((part) => part.block),
               conversation: [],
               authoredInstructions: [],
               metadata: [],

@@ -1,5 +1,5 @@
 import { flatFixtureReply } from "./helpers/tagged-scene.fixture.js";
-// Test cases: narration-writing/departed-speaker, narration-writing/solo-pending-home, narration-writing/wait-for-absent-villager, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter, narration-writing/witnessed-return
+// Test cases: narration-writing/departed-speaker, narration-writing/solo-pending-home, narration-writing/wait-for-absent-villager, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter, narration-writing/witnessed-return, narration-writing/familiar-room
 import assert from "node:assert/strict";
 import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
@@ -44,7 +44,10 @@ import {
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { actorEpisodeView, appendEpisode } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
-import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import {
+  initializeRoomContinuity,
+  retainNativeFact,
+} from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import {
   seedFoundingCircumstances,
   readFoundingCircumstances,
@@ -960,6 +963,45 @@ await runCase("narration-writing/departed-speaker", async () => {
   );
   assert(!f.messages().at(-1).content.includes("Present speakers:"));
 });
+await runCase("narration-writing/familiar-room", async () => {
+  const f = fixture(undefined, undefined, undefined, true);
+  f.state.venues.push(f.venue);
+  f.venue.residentIds = [f.id];
+  f.venue.destinations = { [f.id]: { sleep: "parlor" } };
+  const room = { kind: "room" as const, placeId: f.venue.id, zoneId: "parlor" };
+  const zone = f.venue.zones!.find((zone) => zone.id === room.zoneId)!;
+  zone.description = "A clock with a broken hand.\n\nAn open drawer.";
+  initializeRoomContinuity(f.state, f.venue.id, zone.id, zone.description, "first", at);
+  const key = continuityHolderKey(room);
+  const drawer = f.state.continuity.records.filter((row) => row.heads[key])[1];
+  const head = drawer.heads[key];
+  const prior = f.state.continuity.versions.find((v) => v.id === head.versionId)!;
+  f.state.continuity = protectContinuity(
+    f.state.continuity,
+    { id: drawer.id, recordRevision: drawer.revision, heads: { [key]: head.revision } },
+    [room],
+    "conceal-drawer",
+    at,
+    { text: "A hidden letter.", room: { ...prior.room!, visibility: "concealed" } },
+  );
+  const visit = { ...f.scene, status: "opening" as const, visitEvent: "opening" as const };
+  const arrive = async () => {
+    const request = await f.writing.prepareVenueTurnMessages(probeKey(), visit, "", "greet");
+    const prompt = request.fitted.messages.map((row) => row.content).join("\n");
+    assert.match(prompt, /A clock with a broken hand/);
+    assert.doesNotMatch(prompt, /open drawer|hidden letter|knownBy|destinations/);
+    assert(!request.fitted.evidenceIds.includes("room-context:" + drawer.id));
+    return prompt;
+  };
+  assert.match(await arrive(), /"familiarWithRoom":\["resident:mara"\]/);
+  f.venue.residentIds = [];
+  assert.doesNotMatch(
+    await arrive(),
+    /familiarWithRoom/,
+    "A stale sleeping destination does not establish familiarity",
+  );
+});
+
 await runCase("narration-writing/solo-pending-home", async () => {
   const f = fixture(undefined, undefined, undefined, true);
   f.venue.access!.managerIds = ["player"];

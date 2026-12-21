@@ -14,7 +14,11 @@ import {
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityViews } from "../packages/villages/src/server/domain/rules/continuity.js";
-import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import {
+  initializeRoomContinuity,
+  retainNativeFact,
+} from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { selectRoomContinuity } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { initialOpening } from "./helpers/venues.fixture.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
@@ -51,6 +55,8 @@ const placeId = "harbour",
 const venue = venueFixture({
   id: placeId,
   name: "The Harbour Terrace",
+  workerIds: ["neighbor"],
+  destinations: { neighbor: { work: "kitchen" } },
   zones: [
     {
       ...defaultVenueSpace("other", "An outdoor approach."),
@@ -175,6 +181,27 @@ const village = coerceVillageState({
 const location = village.venues[0]!;
 for (const zone of location.zones!)
   initializeRoomContinuity(village, location.id, zone.id, zone.description, "authored", at);
+// The native layout still describes the old counter. Both opening and Send should see the replacement.
+const kitchen = { kind: "room" as const, placeId, zoneId: "kitchen" };
+const counter = selectRoomContinuity(village.continuity, village.episodes, kitchen, at, {
+  query: "",
+  requiredIds: [],
+  wholeRoom: true,
+  bytes: 4000,
+}).supplied[0];
+retainNativeFact(
+  village,
+  {
+    id: "kitchen-counter",
+    kind: "structure",
+    targetId: JSON.stringify([placeId, kitchen.zoneId]),
+    revision: 1,
+    text: "A wooden counter with hand-painted blue swallows.",
+    witnesses: [],
+  },
+  at,
+  { room: kitchen, roomChange: { target: counter } },
+);
 const occupants = people.map((person) => ({ ...person, doing: "Passing the time" }));
 const scene = coerceSession({
   version: 5,
@@ -432,6 +459,7 @@ try {
   const original = "  I privately think of the hidden brass key.\nI say, “" + spoken + "”  🪑";
   // The local exchange is public. Other Zones hear neither side.
   const ordinary = await turn("mixed", "Aqua smiles. “Tomorrow sounds good.”", original);
+  assert.doesNotMatch(lastPrompt, /familiarWithRoom|blue swallows/, "The workplace next door stays out of the Scene");
   const mixed = episodeOf("mixed")!;
   const savedInput = savedScene().lines.find((line) => line.kind === "input")!;
   assert.equal(savedInput.content, original);
@@ -666,6 +694,9 @@ try {
     assert.equal(opened.status, "active");
     assert.equal(completions, before + 1);
     assert.match(lastPrompt, /Show a brief moment already in progress/u);
+    assert.match(lastPrompt, /"familiarWithRoom":\["neighbor"\]/u);
+    assert.match(lastPrompt, /hand-painted blue swallows/u);
+    assert.doesNotMatch(lastPrompt, /stone counters|UNSEEN BEDROOM FURNITURE|hidden brass key/u);
     assert.doesNotMatch(lastPrompt, /Feddy Fastbayer|Distant Resident|Room result|Company choices|inscription/u);
     assert.equal(
       opened.lines.some((line: { content: string }) => line.content === "These should have gone in last week."),
@@ -679,6 +710,25 @@ try {
     assert(!opened.lines.some((line: { content: string }) => line.content.includes("placard")));
     await greet();
     assert.equal(completions, before + 1, "The same Scene can never purchase a second spontaneous opening");
+    if (reply === "speech") {
+      answer = { content: "Neighbor sets the seeds beside a painted swallow.", finishReason: "stop" };
+      const sent = (
+        await request("/rooms/turn", {
+          sessionId: visit.id,
+          submissionId: "kitchen-return",
+          expectedSceneRevision: opened.sceneRevision,
+          mode: "chat",
+          ...sceneChatDraft("I lean on the counter.", "do"),
+        })
+      ).session;
+      assert.equal(completions, before + 2);
+      assert.match(lastPrompt, /"familiarWithRoom":\["neighbor"\]/u);
+      assert.match(lastPrompt, /hand-painted blue swallows/u);
+      assert.doesNotMatch(lastPrompt, /stone counters|UNSEEN BEDROOM FURNITURE|hidden brass key/u);
+      assert(sent.lines.some((line: { content: string }) => line.content.includes("painted swallow")));
+      await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: sent.sceneRevision });
+      continue;
+    }
     await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: opened.sceneRevision });
   }
 
