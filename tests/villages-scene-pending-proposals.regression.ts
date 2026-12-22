@@ -412,6 +412,9 @@ await runCase("scene-proposals/counter", async () => {
     const [invite] = await offers();
     assert.equal(invite?.activity, "Read the atlas");
     assert.equal(invite.time.date, "2026-11-11");
+    const held = structuredClone(host.scene());
+    held.submissions.at(-1)!.acceptance!.status = "held";
+    assert.deepEqual(sceneAppointmentChoices(await world(), held, new Date()), [], "withhold unreleased invitations");
     assert(!JSON.stringify((await world()).episodes.records.at(-1)).includes("[plan 2"));
     assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
     await discuss("Read the atlas", "Another day?", mara("Let’s leave it.", "proposal 1 withdraw"), ["already signed"]);
@@ -438,7 +441,14 @@ await runCase("scene-proposals/counter", async () => {
       mara("Half past, by the door.", "proposal 1 present"),
       ["already signed"],
     );
-    assert.equal((await post("/agendas/mara/appointments", { token: next[0].token })).statusCode, 200);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await post("/agendas/mara/appointments", { token: next[0].token });
+      assert.equal(result.statusCode, 200, result.body);
+      assert.deepEqual(
+        result.json().confirmed.map((entry: { id: string }) => entry.id),
+        [next[0].id],
+      );
+    }
     assert.equal((await offers()).length, 0);
     assert.equal((await world()).residentPlans.appointments?.length, 1);
     await send("What would you like to talk about?", "Mara says, “Those pencil marks in the margins.”", [], [menu]);
