@@ -35,7 +35,7 @@ export function StartingLoreChoice({ review, refresh }: { review: StartingLoreRe
       <h3>Starting lore</h3>
       <p>
         {shown.count} eligible entries need about {shown.total.toLocaleString()} lore tokens. {shown.fits} fit within
-        the 3,200-token allowance.
+        the 3,200-token allowance. Your provider may charge for the reading.
       </p>
       <button type="button" disabled={busy} onClick={() => void choose("all")}>
         Use all {shown.count} entries this time

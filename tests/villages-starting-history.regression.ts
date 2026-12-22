@@ -1018,7 +1018,11 @@ await runCase("starting-history/save-recovery", async () => {
       const job = f.job();
       assert.equal(f.calls(), 1);
       assert.equal(job.data.hasResult, true);
-      await f.service.retryBackgroundJob(job.id, job.data.attempt, "retry-" + fault, job.data.instanceId);
+      const summary = (await f.service.backgroundWorkSummaries()).find((s) => s.id === job.id)!;
+      assert.ok(summary.savedHistoryDigest, fault);
+      await f.service.retryBackgroundJob(job.id, job.data.attempt, "retry-" + fault, job.data.instanceId, {
+        citedNotesFrom: summary.savedHistoryDigest,
+      });
       await f.service.settleBackgroundWork();
       state = await f.cold();
       assert(startingHistoryReady(state));
@@ -1032,6 +1036,106 @@ await runCase("starting-history/save-recovery", async () => {
   }
 });
 await runCase("starting-history/use-cited-history", async () => {
+  const description = "Mara secretly loves Leo.";
+  const card = "Blue scarf. " + description;
+  for (const variant of [
+    "arrival",
+    "saved",
+    "conflict",
+    "stale",
+    "wrong-owner",
+    "bad-quote",
+    "mixed",
+    "multiple",
+    "no-social-evidence",
+  ]) {
+    const f = await fixture(() => {
+      const self = {
+        for: ["mara"],
+        about: variant === "multiple" ? ["mara", "leo"] : ["mara"],
+        text: "I am in love.",
+        class: "perspective",
+        citations: [
+          {
+            sourceId: variant === "wrong-owner" ? "card:leo:description" : "card:mara:description",
+            quote: variant === "bad-quote" ? "Mara wears red." : description,
+          },
+          ...(variant === "mixed" ? result().notes[1].citations : []),
+        ],
+      };
+      return {
+        notes: [
+          self,
+          ...(variant === "no-social-evidence" ? [] : result().notes),
+          ...(["saved", "stale", "no-social-evidence"].includes(variant)
+            ? [{ ...result().notes[0], class: "information", citations: [] }]
+            : []),
+        ],
+        conflicts:
+          variant === "conflict"
+            ? [
+                {
+                  question: "Who taught Leo?",
+                  actorIds: ["mara", "leo"],
+                  citations: [{ sourceId: "card:mara:backstory" }, { sourceId: "card:leo:backstory" }],
+                },
+              ]
+            : [],
+      };
+    });
+    try {
+      await f.repository.mutateAuthority((state) => {
+        for (const person of state.villagers) person.cardSnapshot.description = card;
+      });
+      await f.feature.prepare();
+      const job = f.job();
+      const summary = (await f.service.backgroundWorkSummaries()).find((s) => s.id === job.id)!;
+      if (["saved", "stale"].includes(variant)) {
+        assert.deepEqual(summary.arrivalIds, ["mara", "leo"]);
+        assert.ok(summary.savedHistoryDigest);
+        assert(!JSON.stringify(summary).includes(description));
+        const recover = () =>
+          f.service.retryBackgroundJob(job.id, job.data.attempt, "keep-saved", job.data.instanceId, {
+            citedNotesFrom: summary.savedHistoryDigest,
+          });
+        await f.service.recoverBackgroundWork();
+        if (variant === "stale") {
+          await f.repository.mutateAuthority((state) => {
+            state.villagers[0].incarnation = "mara-two";
+          });
+          const changed = (await f.service.backgroundWorkSummaries()).find((s) => s.id === job.id)!;
+          assert.equal(changed.savedHistoryDigest, undefined);
+          assert(!changed.arrivalIds?.includes("mara"));
+          await assert.rejects(recover(), /changed/);
+        } else {
+          await recover();
+          await f.service.settleBackgroundWork();
+          await recover();
+        }
+      } else assert.equal(summary.savedHistoryDigest, undefined);
+      const state = await f.cold();
+      assert.equal(f.calls(), 1);
+      if (["arrival", "saved"].includes(variant)) {
+        assert.ok(startingHistoryReady(state), job.data.error);
+        assert.equal(state.continuity.records.length, 2);
+        assert.equal(state.episodes.records.length, 2);
+        for (const person of state.villagers) assert.equal(person.cardSnapshot.description, card);
+        for (const person of relationshipPlayView(state).villagers)
+          assert.equal(person.cardSnapshot.description, "Blue scarf.");
+        const recalls = (id: string) =>
+          continuityViews(state.continuity, continuityActor(state, id)!, at, new Set()).map((v) => v.version.text);
+        assert(recalls("mara").includes(result().notes[1].text));
+        assert(!recalls("leo").includes(result().notes[1].text));
+        assert(!recalls("player").length);
+      } else {
+        assert(!startingHistoryReady(state));
+        assert.equal(state.startingHistory.conflicts.length, Number(variant === "conflict"));
+        assert.equal(state.continuity.records.length, 0);
+      }
+    } finally {
+      f.close();
+    }
+  }
   const lore = "Historia:  \r\n- una carta\r\n\r\n- un libro.";
   const flattened = "Historia: una carta un libro.";
   const uncited = { for: ["leo"], about: ["mara"], text: "Sin evidencia.", class: "information", citations: [] };

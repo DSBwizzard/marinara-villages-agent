@@ -31,10 +31,23 @@ async function closeIntroduction(scene: { id: string; sceneRevision: number }) {
   server.model.chatComplete = async (messages) => {
     const packet = JSON.parse(messages[1].content);
     assert.deepEqual(packet.pending, ["__professor_mari__"]);
+    assert.match(messages[0].content, /Skip self-descriptions/);
+    const description = packet.sources.find(
+      (row: { from: string }) => row.from === "card:__professor_mari__:description",
+    );
+    assert.ok(description);
     preparations++;
     return {
       content: JSON.stringify({
-        notes: [],
+        notes: [
+          {
+            for: packet.pending,
+            about: packet.pending,
+            class: "perspective",
+            text: "I am the guide.",
+            citations: [description.id],
+          },
+        ],
         conflicts: [],
         retain: Object.fromEntries(packet.readCards.map((id: string) => [id, []])),
       }),

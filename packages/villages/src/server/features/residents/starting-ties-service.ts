@@ -323,11 +323,11 @@ export function createStartingTies(ports: StartingTiesPorts) {
       ? {}
       : selectLorePassages(input.sources, parsed.retainLore);
   }
-  function validateResult(input: any, parsed: Prepared): Prepared {
+  function validateResult(input: any, parsed: Prepared, omitDescriptions = false): Prepared {
     const known = new Set(["player", ...input.source.actors.map((actor: { id: string }) => actor.id)]);
     for (const cite of parsed.covered ?? []) checkedCitation(input.sources, cite);
     const directions = new Set<string>();
-    for (const note of parsed.notes) {
+    parsed.notes = parsed.notes.filter((note) => {
       memoryRequire(
         [...note.for, ...note.about].every((id) => known.has(id)),
         "starting history contains an unknown person",
@@ -338,21 +338,29 @@ export function createStartingTies(ports: StartingTiesPorts) {
       );
       for (const cite of note.citations) checkedCitation(input.sources, cite);
       if (note.class === "perspective") {
-        // A resident may describe their own disposition from their authored personality.
-        // Do not reinterpret a misdirected relationship from history or shared lore.
-        if (note.about[0] === note.for[0])
-          memoryRequire(
-            note.citations.every((cite) => cite.sourceId === "card:" + note.for[0] + ":personality"),
-            "A self-description must cite the resident's own personality.",
-          );
         const key = JSON.stringify([note.for[0], note.about[0]]);
         memoryRequire(
-          note.about.length === 1 && isPerspective(note.text) && !directions.has(key),
+          note.about.length === 1 && isPerspective(note.text),
           "starting history needs one short private Perspective per direction",
         );
+        if (note.about[0] === note.for[0]) {
+          const card = "card:" + note.for[0] + ":";
+          // Never infer a recipient. Keep the exact cited span out of ordinary prompts
+          // even when the discarded description could contain a private relationship.
+          if (!note.citations.every((cite) => cite.sourceId === card + "personality")) {
+            const descriptive = ["summary", "description", "appearance", "personality"].map((field) => card + field);
+            if (omitDescriptions && note.citations.every((cite) => descriptive.includes(cite.sourceId))) {
+              (parsed.covered ??= []).push(...note.citations);
+              return false;
+            }
+            throw new Error("Villages couldn’t verify who this private view concerns.");
+          }
+        }
+        memoryRequire(!directions.has(key), "starting history needs one short private Perspective per direction");
         directions.add(key);
       }
-    }
+      return true;
+    });
     for (const conflict of parsed.conflicts) {
       memoryRequire(
         conflict.actorIds.every((id) => id !== "player" && known.has(id)) &&
@@ -420,7 +428,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     }
     const expanded = numbered ? expandCitations(raw, promptSources(input.sources), roster(input.source)) : raw;
     // New Foundings use the same narrow omission as an explicit cited-history review.
-    // Never remove a conflict, a perspective, an unknown actor or a bad citation.
+    let omittedInformation = false;
     if (
       (citedOnly || (input.atFounding && numbered && review === undefined)) &&
       Array.isArray(expanded.notes) &&
@@ -431,8 +439,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         const omitted = uncitedInformation.safeParse(item);
         return !omitted.success || ![...omitted.data.for, ...omitted.data.about].every((id) => people.has(id));
       });
-      if (expanded.notes.length && !cited.length && !(Array.isArray(expanded.conflicts) && expanded.conflicts.length))
-        throw new Error("The saved reply has no cited history to use.");
+      omittedInformation = cited.length < expanded.notes.length;
       expanded.notes = cited;
     }
     const result = resultSchema.safeParse({
@@ -495,7 +502,10 @@ export function createStartingTies(ports: StartingTiesPorts) {
         return true;
       });
     }
-    return validateResult(input, parsed);
+    const history = validateResult(input, parsed, numbered && !input.loreBatch && review === undefined);
+    if (omittedInformation && !history.notes.length && !history.conflicts.length)
+      throw new Error("The saved reply has no cited history to use.");
+    return history;
   }
   const valid = (state: VillageState, input: any) =>
     input.stateHash ===
@@ -536,7 +546,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
             content:
               'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
               "Focus on pending people and both directions of each tie involving them. Use roster IDs or unique names, always IDs for useId. Never substitute absent people. For shared facts list only real knowers in for and the parties in about. Record each status, obligation or boundary separately. Use experience for past events. For private feelings use one perspective per direction, owner in for, recipient in about. Never infer reciprocity or author the player’s feelings, consent or obligations. Keep existing stances and clarifications. A newcomer’s account of established people is only their belief. " +
-              "Write the owner’s complete current view in first person in up to three short sentences. Preserve uncertainty and boundaries. Distinguish feelings from history and illustrative dialogue. Friendship, kinship or marriage alone establishes no attraction. " +
+              "Write only views about another person. Skip self-descriptions and personality summaries. Write the owner’s complete current view in first person in up to three short sentences. Preserve uncertainty and boundaries. Distinguish feelings from history and illustrative dialogue. Friendship, kinship or marriage alone establishes no attraction. " +
               "Keep notes brief. Preserve family, friendships, marriages, boundaries and secrets. Cite short exact clauses. For evidence repeating established ties use optional covered[]. Ask for clarification with both citations only for incompatible claims. " +
               (!reuseReading && input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
                 ? (input.reading

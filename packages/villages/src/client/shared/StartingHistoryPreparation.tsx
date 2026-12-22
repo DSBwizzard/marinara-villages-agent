@@ -13,6 +13,8 @@ export function StartingHistoryPreparation({
   loreReview,
   jobs,
   people,
+  repair,
+  retryWork,
   onChange,
   retryMissing,
 }: {
@@ -21,12 +23,14 @@ export function StartingHistoryPreparation({
   loreReview?: StartingLoreReview;
   jobs: VillageSnapshot["backgroundWork"];
   people?: string[];
+  repair?: boolean;
+  retryWork?: (job: NonNullable<VillageSnapshot["backgroundWork"]>[number]) => Promise<void>;
   onChange: () => Promise<void>;
   retryMissing?: () => Promise<void>;
 }) {
   const work = jobs
     ?.filter((row) => row.kind === "starting-ties" && !["completed", "obsolete"].includes(row.status))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
   const { visible, backgroundRevision } = useVillageActivity();
   const [inspect, setInspect] = useState(false);
   const [view, setView] = useState<RelationshipInspectView | null>(null);
@@ -59,6 +63,7 @@ export function StartingHistoryPreparation({
     setSaving(true);
     setError("");
     try {
+      if (!citedNotesFrom && retryWork) return await retryWork(work);
       await request(citedNotesFrom ? "/background/review-starting-history" : "/background/retry", {
         method: "POST",
         body: JSON.stringify({
@@ -81,8 +86,16 @@ export function StartingHistoryPreparation({
   if (!people && active && !inspect) return <p role="status">Reading starting history…</p>;
   const message = work?.error?.startsWith("[\n") ? "Villages couldn’t read the starting-history reply." : work?.error;
   return (
-    <section aria-label={people ? "Arrival history" : "Starting history"}>
-      {people ? (
+    <section
+      className={repair ? "repair-arrival" : undefined}
+      aria-label={people ? "Arrival history" : "Starting history"}
+    >
+      {repair ? (
+        <strong>
+          {work?.label ?? "Arrival history"}
+          {people?.length ? " for " + people.join(", ") : ""}
+        </strong>
+      ) : people ? (
         <div className="villages-founding-progress-row">
           <h2>Arrival history</h2>
           <p className="villages-founding-task-state" data-status={active ? "Preparing" : undefined}>
@@ -90,11 +103,23 @@ export function StartingHistoryPreparation({
           </p>
         </div>
       ) : null}
-      {people?.length ? <p>{people.join(", ")}</p> : null}
-      {people?.length && !active && !needsClarification && !loreReview ? (
+      {!repair && people?.length ? <p>{people.join(", ")}</p> : null}
+      {repair && active ? (
+        <p role="status">{work.status === "queued" ? "Waiting to start." : "Preparing history…"}</p>
+      ) : null}
+      {!repair && people?.length && !active && !needsClarification && !loreReview && !work?.savedHistoryDigest ? (
         <p>You can keep playing. These people can join Scenes once their history is ready.</p>
       ) : null}
-      {people && message ? <ErrorNotice action="preparation" message={message} /> : null}
+      {people && message ? (
+        repair ? (
+          <details>
+            <summary>Request details</summary>
+            <ErrorNotice action="preparation" message={message} />
+          </details>
+        ) : (
+          <ErrorNotice action="preparation" message={message} />
+        )
+      ) : null}
       {loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
       {!people && !loreReview && !active ? (
         needsClarification ? (
@@ -119,25 +144,33 @@ export function StartingHistoryPreparation({
             }
           }}
         >
-          {people ? "Retry starting history" : "Retry"}
+          {repair ? "Prepare history (may cost extra)" : people ? "Retry starting history" : "Retry"}
         </button>
       ) : null}
       {!loreReview && !conflict && work && ["failed", "interrupted", "paused"].includes(work.status) ? (
         <>
           {work.savedHistoryDigest ? (
             <>
-              <p>Keep only the notes that cite a source. This costs nothing extra.</p>
+              {!repair ? <p>Use the verified notes from the saved reply. This costs nothing extra.</p> : null}
               <button type="button" disabled={saving} onClick={() => void resume(work.savedHistoryDigest)}>
-                Use cited history
+                {repair ? "Apply saved history for free" : "Use cited history"}
               </button>
             </>
-          ) : null}
-          <button type="button" disabled={saving} onClick={() => void resume()}>
-            {work.savedHistoryDigest ? "Retry with model" : people ? "Retry starting history" : "Retry"}
-          </button>
+          ) : (
+            <>
+              {work.status === "interrupted" ? (
+                <p>Your provider may have charged for the interrupted request and may charge again.</p>
+              ) : people ? (
+                <p>Your provider may charge for another request.</p>
+              ) : null}
+              <button type="button" disabled={saving} onClick={() => void resume()}>
+                {repair ? "Retry with model" : people ? "Retry starting history" : "Retry"}
+              </button>
+            </>
+          )}
         </>
       ) : null}
-      {people || needsClarification || inspect ? (
+      {(people && !repair) || needsClarification || inspect ? (
         <details onToggle={(event) => setInspect(event.currentTarget.open)}>
           <summary>{people && !needsClarification ? "Inspect starting history" : "Review question"}</summary>
           {view ? (

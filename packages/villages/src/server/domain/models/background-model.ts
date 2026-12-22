@@ -27,6 +27,7 @@ export type BackgroundSummary = {
   error: string;
   connectionPaused: boolean;
   foundingTask?: true;
+  arrivalIds?: string[];
   savedHistoryDigest?: string;
   savedWork?: true;
   simulation?: true;
