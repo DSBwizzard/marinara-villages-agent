@@ -545,10 +545,12 @@ async function checkGroupRecall() {
         question,
         "[action mara]: Mara points at the pin.",
         response,
+        '[memories]: [{"owner":"mara","about":"kit","perspective":"I trust Kit to speak plainly."}]',
       ].join("\n\n"),
       finishReason: "stop",
     });
     await send(host, "notions", prompt);
+    assert.equal(viewNow(host, "mara", "kit"), "I trust Kit to speak plainly.");
     const h = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
     try {
       h.model.chatComplete = async (messages) => {
@@ -571,9 +573,14 @@ async function checkGroupRecall() {
         const fitted = messages.map((m) => m.content).join("\n");
         for (const fact of [prompt, gesture, question, response]) assert.equal(fitted.split(fact).length, 2);
         assert(!fitted.includes("Mentions in one exchange"));
-        return { content: "Mara: “The ribbon! Did I move the button?”", finishReason: "stop" };
+        return {
+          content:
+            'Mara: “The ribbon! Did I move the button?”\n[memories]: [{"owner":"kit","about":"mara","perspective":"The ribbon! Did I move the button?"}]',
+          finishReason: "stop",
+        };
       };
       await send(h, "ask", "Whose idea was the ribbon? Who moved the button?");
+      assert.equal(viewNow(h, "kit", "mara"), "The ribbon! Did I move the button?");
       // Neither a resident echoing an idea nor the player's next question
       // changes the earlier speech or the identity of a witnessed performer.
       const turn = episode(h, "notions");
@@ -591,6 +598,11 @@ async function checkGroupRecall() {
         assert(exchange[0].content.endsWith('Player: "' + prompt + '"'));
         assert(exchange[1].content.startsWith("Kit (witnessed action): " + gesture));
         assert.equal(exchange[3].content, "Mara: “The ribbon! Did I move the button?”");
+        const fitted = messages.map((m) => m.content).join("\n");
+        const feelings = fitted.split("\n").find((line) => line.startsWith("Private Perspectives"));
+        assert(feelings?.includes("I trust Kit to speak plainly."));
+        assert(!feelings?.includes("The ribbon! Did I move the button?"));
+        assert.equal(fitted.split("The ribbon! Did I move the button?").length, 2);
         assert(!messages.some((m) => m.content.includes("Mara (witnessed action): " + gesture)));
         const tail = messages.slice(cut + 1);
         const current = tail.findIndex((m) => m.content === "## Current player submission");

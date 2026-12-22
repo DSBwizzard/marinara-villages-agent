@@ -31,6 +31,7 @@ import {
   continuityGuidesHolder,
   continuityConstraints,
   continuityProtectionFingerprint,
+  witnessedMemoryText,
 } from "./continuity.js";
 import {
   generationActorViews,
@@ -402,7 +403,21 @@ export function narrationContinuityContext(
   );
   const provenance: Record<string, string[]> = {};
   const participants = focusedActorId ? holders.filter((h) => h.id === focusedActorId || h.id === "player") : holders;
-  const relationships = relationshipAttitudes(state.continuity, participants, views, provenance);
+  // Some earlier saves put the speaker's exact lines in the listener's
+  // perspective. Leave those words to witnessed recall, with its audience.
+  const opinionViews = passage
+    ? views.filter(
+        ({ version, repaired }) =>
+          !(
+            version.relationship &&
+            !repaired &&
+            !version.administrative &&
+            version.sources.every((s) => s.kind === "speech" && s.actorId === version.about[0]?.id) &&
+            version.text === witnessedMemoryText(version.sources)
+          ),
+      )
+    : views;
+  const relationships = relationshipAttitudes(state.continuity, participants, opinionViews, provenance);
   const attitudes = relationships.map(({ for: owner, about, perspective }) => [owner, about, perspective]);
   const privatePair =
     writerIds.length === 1 &&
@@ -431,7 +446,7 @@ export function narrationContinuityContext(
         .flatMap((subject) => {
           const current = latest.get(relationshipKey(owner, subject));
           if (!current?.id || !current.text) return [];
-          const view = views.find(
+          const view = opinionViews.find(
             (v) =>
               v.version.id === current.id &&
               v.current &&
@@ -487,7 +502,7 @@ export function narrationContinuityContext(
       ...(passage && { passageReference: true as const }),
       block: {
         text:
-          "Private Perspectives [resident, toward, view]. Guide only the owner's behavior. Keep these private. Never assume reciprocity. " +
+          "Private Perspectives [resident, toward, view]. Guide only the owner's behavior. Keep these private. Never use opinions as testimony or assume reciprocity. " +
           JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
         optional: "memory",
