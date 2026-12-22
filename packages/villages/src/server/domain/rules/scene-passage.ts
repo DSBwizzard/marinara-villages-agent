@@ -94,6 +94,8 @@ function continuedInvitation(text: string) {
   if (!/[:\[\]"“”\\]/u.test(bridge)) return before + " " + after;
 }
 
+const reservedControl = /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu;
+
 const reaction = z
   .object({
     owner: z.string().min(1).max(200),
@@ -345,9 +347,7 @@ export function readScenePassage(
       .slice(action?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0))
       .trim();
     if (
-      /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(
-        remaining.normalize("NFKC"),
-      ) ||
+      reservedControl.test(remaining.normalize("NFKC")) ||
       (scope.boundedNotes && /\[[^\[\]\r\n]+\]\s*:/u.test(remaining.normalize("NFKC")))
     )
       return invalid;
@@ -500,7 +500,18 @@ export function readScenePassage(
     }
   }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
-  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+  // An isolated stage direction isn't evidence. It needn't invalidate an
+  // independent assessment grounded in the preceding public exchange.
+  const detachedAside =
+    aside &&
+    !movement &&
+    !reservedControl.test(aside[0].normalize("NFKC")) &&
+    !/[:\[\]{}<>]|^(?:plan|meet)\b/iu.test(aside[1].normalize("NFKC").trim()) &&
+    publicRoom &&
+    everyoneAware &&
+    scope.boundedNotes &&
+    scope.contributions?.exchange;
+  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && (body === prose || detachedAside)) {
     const content = header ? trailer.slice(header[0].length).trim() : "";
     const wrapper =
       content.startsWith("[") && content.endsWith("]") ? parseSceneObject('{"rows":' + content + "}") : undefined;
@@ -531,7 +542,7 @@ export function readScenePassage(
         const data = reaction.safeParse(raw).data;
         if (!data) return [];
         const { owner, about: subject = "player", seen, spoken, perspective } = data;
-        const about = subject === speechName ? "player" : subject;
+        const about = subject.toLowerCase() === speechName?.toLowerCase() ? "player" : subject;
         const resident = (id: string) => !id.startsWith(NPC_PREFIX) && scope.actors.includes(id);
         const key = JSON.stringify([owner, about]);
         if (!resident(owner) || owner === about || (about !== "player" && !resident(about)) || pairs.has(key))

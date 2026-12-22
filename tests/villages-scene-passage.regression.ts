@@ -1955,7 +1955,9 @@ await runCase("scene-passage/player-name", async () => {
         calls++;
         return {
           content:
-            'Mara: “You took credit?”\n[memories]: [{"owner":"mara","about":"Rin","perspective":"' + thought + '"}]',
+            'Mara: “You took credit?”\n\n[Light falls across the desk.]\n[memories]: [{"owner":"mara","about":"rin","perspective":"' +
+            thought +
+            '"}]',
           finishReason: "stop",
         };
       };
@@ -2150,6 +2152,22 @@ await runCase("scene-passage/trailer", async () => {
   const player = { name: "Rin", unique: true };
   const addressed = explicit.replace('"about":"player"', '"about":"Rin"');
   assert.deepEqual(heard, readScenePassage(invite + addressed, group, names, true, player));
+  const stage = "\n\n[The shutters rattle.]";
+  assert.deepEqual(heard, readScenePassage(invite + stage + addressed, group, names, true, player));
+  for (const label of [
+    "[move 1]",
+    "[ move 1]",
+    "[ａｃｔｉｏｎ player]",
+    "[whisper kit]",
+    "[private]",
+    "[plan]",
+    "[meet Kai]",
+    "[Stage direction: light falls.]",
+  ]) {
+    assert(!readScenePassage(invite + "\n\n" + label + addressed, group, names, true, player).value?.keep);
+  }
+  assert(!readScenePassage(invite + stage + addressed, group, names, true, player, false).value?.keep);
+  assert(!readScenePassage(invite + stage + deed, { ...group, actors: ["kit"] }, names, true, player).value?.keep);
   assert(!readScenePassage(invite + addressed, group, names, true, player, false).value?.keep);
   assert(!readScenePassage(invite + addressed, { ...group, privateReply: true }, names, true, player).value?.keep);
   assert(!readScenePassage(invite + addressed, { ...group, privateGuidance: true }, names, true, player).value?.keep);
