@@ -460,7 +460,7 @@ export function createSceneWriting({
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const residentDirection =
-      "Let the person addressed respond in their own voice. Let their concerns and relationships shape who joins in and what they notice, say and leave unsaid. Give a moment room to unfold beyond the first reaction when it matters. A quiet gesture can be enough. " +
+      "Let the person addressed respond in their own voice. Let their concerns and relationships shape who joins in and what they notice, say and leave unsaid. Follow the give and take as a remark or gesture changes what someone says next. A quiet gesture can be enough. " +
       "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const settingProfile = JSON.stringify({
       player: player.name,
@@ -656,7 +656,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise the present. Follow the last exchange. Recall who said, asked or offered what from the original words. Distinguish an idea from someone repeating it. Keep roles and terms exact. A question leaves its premise open. Keep offers, acceptance and follow-through separate. Use the latest witnessed change or correction. Only a completed handoff transfers possession. Leave gaps uncertain.",
+              text: "Stay here through the last line. Improvise the present. Follow the last exchange. Keep roles and terms exact. Use the latest witnessed change or correction. Keep offers, acceptance and follow-through separate. Only a completed handoff transfers possession. Leave gaps uncertain.",
             },
             ...(!remote && !solo
               ? [
@@ -667,7 +667,7 @@ export function createSceneWriting({
                         ? (people.length > 1
                             ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
                             : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
-                          labels.join("\n")
+                          labels.join(" or ")
                         : "Keep private reflections internal."),
                   },
                 ]
@@ -754,7 +754,7 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End your reply with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. For a change use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}] based on their words or [action ID]: deed.'
+                ? 'End your reply with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. Include only listeners whose own view changed through the speaker’s words or [action ID]: deed. Use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
@@ -815,6 +815,12 @@ export function createSceneWriting({
                 ? [{ text: person.name + " is a visiting guest." }]
                 : [],
             ),
+            {
+              text:
+                !remote && !solo && history.length
+                  ? "Trace past events to the original speaker’s words or witnessed action. Repetition and questions leave that credit unchanged."
+                  : "",
+            },
           ],
         });
         const fitted = fitSceneWritingMessages(

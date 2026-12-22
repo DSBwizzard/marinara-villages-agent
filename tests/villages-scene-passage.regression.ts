@@ -547,8 +547,10 @@ await runCase("scene-passage/full-room", async () => {
       assert(messages[0].content.includes("relationships shape who joins in"));
       assert(!format.includes("Stay with a personal exchange"));
       const names = ["Mara", "jay", "kit", "nell"];
+      const captions = format.split("Keep gestures and scenery in separate paragraphs.\n")[1];
+      assert(!captions.includes("\n"), "Speech examples must not form a scripted sequence of replies");
       assert.deepEqual(
-        format.split("Keep gestures and scenery in separate paragraphs.\n")[1].split("\n").sort(),
+        captions.split(" or ").sort(),
         names.map((name) => name + ": “…”"),
       );
       assert(!messages.some((m) => m.content.includes("Name: ")), "Do not model a placeholder speaker");
@@ -561,6 +563,7 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes("Omit about for player speech."));
       assert(!changes.includes('"about":"player"'));
       assert(changes.includes("[memories]: [] unless a lasting view changed"));
+      assert(changes.includes("only listeners whose own view changed"));
       const invitation = changes.indexOf("Keep the invitation in that spoken line.");
       assert(invitation >= 0 && invitation < changes.indexOf("one private line after all dialogue"));
       assert(messages[1].cacheBreakpoint);
@@ -1403,8 +1406,10 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[0].content.includes("The game handles access and bookings"));
         const reminder = messages.find((row) => row.cacheBreakpoint)!.content;
         assert(reminder.includes("Follow the last exchange"));
-        assert(reminder.includes("who said, asked or offered what from the original words"));
-        assert(reminder.includes("roles and terms"));
+        const credit = messages.findIndex((m) => m.content.includes("original speaker’s words"));
+        assert(credit > history && credit < messages.length - 1);
+        assert(messages[credit].content.includes("witnessed action"));
+        assert(!messages[credit].cacheBreakpoint);
         assert(reminder.includes("Keep offers, acceptance and follow-through separate"));
         assert(reminder.includes("completed handoff"));
         assert(!boundary.includes("lasting trust"));
@@ -1812,7 +1817,8 @@ await runCase("scene-passage/trailer", async () => {
   assert(neutral.value && !neutral.value.keep && !neutral.issue);
   assert.deepEqual(readScenePassage(invite, group, names, true), neutral);
   const misdirected = deed.replace('"about":"mara"', '"about":"player"');
-  const unfounded = readScenePassage(invite + misdirected, group, names, true);
+  const mixedTurn = { ...group, contributions: { ...group.contributions, attempt: true } };
+  const unfounded = readScenePassage(invite + misdirected, mixedTurn, names, true);
   assert(unfounded.value && !unfounded.value.keep);
   assert.deepEqual(unfounded.value.segments, neutral.value.segments);
   const wrongLabel = deed.replace("[memories]", "[assessment]");
