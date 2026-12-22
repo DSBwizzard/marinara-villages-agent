@@ -1,3 +1,4 @@
+import { discardNarrativeClaims } from "./sleeping-zone-touches.js";
 import { visitorRepairRecords, applyVisitorRepair } from "./repair-visitors.js";
 import { environmentRepairRecords, applyEnvironmentRepair } from "./repair-environment.js";
 import { addRoomRepairRecords, roomRepairFields, applyRoomRepair } from "./repair-rooms.js";
@@ -197,7 +198,7 @@ export function worldRepairRecords(
       ["narrative-claim", claim.id],
       "world",
       claim.sceneId ? "Held Scene introduction" : "Held world proposal",
-      claim.zoneId,
+      claim.roomArrangement ? "Room arrangement" : claim.zoneId,
       [],
       {
         actions: [{ id: "reject", label: "Reject saved proposal" }],
@@ -1066,7 +1067,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
     const narrative = state.narrative,
       claim = narrative?.claims?.find((row) => row.id === id);
     if (!narrative || !claim || request.action !== "reject") throw conflict("The world proposal changed.");
-    narrative.claims = narrative.claims?.filter((row) => row.id !== id);
+    discardNarrativeClaims(state, (row) => row.id === id);
     narrative.receipts.push({
       id,
       at,

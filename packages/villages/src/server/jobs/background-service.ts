@@ -44,6 +44,7 @@ import { assertCapturedJob, readCapturedInput } from "../adapters/storage/captur
 import { readVillageRoot } from "../adapters/storage/village-repository.js";
 import { connectionFailureKind } from "../domain/rules/connection-failure.js";
 import { badRequest, conflict } from "../domain/rules/errors.js";
+import { discardNarrativeClaims } from "../domain/rules/sleeping-zone-touches.js";
 import { continuousLife } from "../../shared/helpers/activity-policy.js";
 import {
   reserveEventAttempt,
@@ -214,8 +215,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const batch = state.returnCatchup?.batch;
         if (!batch || batch.id !== batchId) throw conflict("Village catch-up changed. Refresh its status.");
         if (["completed", "cancelled"].includes(batch.status)) return;
-        if (state.narrative?.claims)
-          state.narrative.claims = state.narrative.claims.filter((row) => row.batchId !== batchId);
+        discardNarrativeClaims(state, (claim) => claim.batchId === batchId);
         for (const record of batch.records ?? []) {
           if (record.status === "settled" || record.status === "rejected") continue;
           record.status = "rejected";
@@ -1187,7 +1187,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                 job!.automaticDate!,
                 actual.getTime(),
                 catchupBatchId(job!),
-                job!.kind === "world-development" ? "world" : "resident",
+                job!.kind === "world-development"
+                  ? asRecord(job!.input).sleepingZone
+                    ? "room-arrangement"
+                    : "world"
+                  : "resident",
                 job!.simulationStep,
                 meeting,
               );
@@ -1216,9 +1220,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               const batch = catchupBatchId(job!);
               await mutateForJob(job!, (state) => {
                 if (state.seed === job!.seed && state.narrative?.claims)
-                  state.narrative.claims = state.narrative.claims.filter(
-                    (claim) => claim.attemptId !== job!.id || claim.batchId !== batch,
-                  );
+                  discardNarrativeClaims(state, (claim) => claim.attemptId === job!.id && claim.batchId === batch);
               });
             }
             if (job!.simulationStep)
@@ -1611,9 +1613,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (state.seed !== job.seed) return;
     releaseFinishedSimulation(state, job.simulationStep);
     if (job.kind === "world-development" && state.narrative?.claims)
-      state.narrative.claims = state.narrative.claims.filter(
-        (claim) => claim.attemptId !== job.id || claim.batchId !== catchupBatchId(job),
-      );
+      discardNarrativeClaims(state, (claim) => claim.attemptId === job.id && claim.batchId === catchupBatchId(job));
   }
   async function retireExhaustedReview(job: Job, documents: CapabilityDocumentStore) {
     if (
@@ -1750,7 +1750,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       }
       live.backgroundReceipts[id] = job.id;
       if (job.kind === "world-development" && live.narrative?.claims)
-        live.narrative.claims = live.narrative.claims.filter((claim) => claim.attemptId !== job.id || !!claim.batchId);
+        discardNarrativeClaims(live, (claim) => claim.attemptId === job.id && !claim.batchId);
       ledger.decisions = [
         ...(ledger.decisions ?? []),
         {

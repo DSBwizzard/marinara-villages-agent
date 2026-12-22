@@ -11,6 +11,8 @@ export type VillageCompletionOptions = {
   savedRequest?: {
     key: string;
     retry: boolean;
+    /** Check authority before recording a new standalone request as admitted. */
+    beforeClaim?: () => Promise<void>;
     valid?: (result: CapabilityLanguageModelCompletion) => boolean;
     /** Exact accepted domain projection, using the same parser as application. */
     replayContent?: (result: CapabilityLanguageModelCompletion) => string;

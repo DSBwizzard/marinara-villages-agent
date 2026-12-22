@@ -8,6 +8,7 @@ import { venueResidentIds, venueSleepers } from "./venue-model.js";
 import { venueZones } from "./venue-zones.js";
 import { assertResidenceAgreement, matchesResidenceScope, residenceProposal } from "./residence-agreement.js";
 import { initializeVenueAccess } from "./venue-access.js";
+import { assignSleepingZoneTouches } from "./sleeping-zone-touches.js";
 
 /** Pure atomic occupancy transition shared by clock catch-up and resident development. */
 export function completeResidenceMove(state: VillageState, characterId: string, force: boolean, now: Date): boolean {
@@ -28,6 +29,20 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   const old = state.venues.find((venue) =>
     characterId === "player" ? venue.occupancy.playerHome : venueResidentIds(venue).includes(characterId),
   );
+  const known = residence.requestedBy === "player" || residence.agreement?.approvals.player === true;
+  const resident = state.villagers.find((entry) => entry.characterId === characterId);
+  const personalize = () => {
+    if (resident)
+      assignSleepingZoneTouches(
+        state,
+        resident,
+        destination,
+        residence.agreement!.sleepZoneId,
+        residence.agreement!.requestId,
+        known,
+        now.toISOString(),
+      );
+  };
   if (old === destination) {
     destination.destinations ??= {};
     destination.destinations[characterId] = {
@@ -48,6 +63,7 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
     )
       destination.destinations[characterId].home = residence.agreement!.sleepZoneId;
     destination.access!.revision++;
+    personalize();
     residence.proposedVenueId = "";
     residence.status = "current";
     residence.completesAt = "";
@@ -122,6 +138,7 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   }
   destination.occupancy.residentCharacterId = destination.residentIds[0] ?? null;
   residence.venueId = destination.id;
+  personalize();
   residence.proposedVenueId = "";
   residence.status = "current";
   residence.completesAt = "";
