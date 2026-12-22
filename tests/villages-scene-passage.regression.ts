@@ -545,9 +545,12 @@ await runCase("scene-passage/full-room", async () => {
       assert(messages.some((m) => m.content.includes("Stay here through the last line")));
       const format = messages[1].content;
       assert(messages[0].content.includes("relationships shape who joins in"));
+      assert(messages[0].content.includes("each voice its own rhythm"));
+      assert(messages[0].content.includes("Leave room for the player"));
       assert(!format.includes("Stay with a personal exchange"));
       const names = ["Mara", "jay", "kit", "nell"];
-      const captions = format.split("Keep gestures and scenery in separate paragraphs.\n")[1];
+      assert(format.includes("an immediate comeback"));
+      const captions = format.split("Speech format:\n")[1];
       assert(!captions.includes("\n"), "Speech examples must not form a scripted sequence of replies");
       assert.deepEqual(
         captions.split(" or ").sort(),
@@ -620,6 +623,16 @@ await runCase("scene-passage/full-room", async () => {
         );
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
+        const last = messages.findLastIndex((row) => row.cacheBreakpoint);
+        assert.equal(messages[last + 1].content, "## Current player submission");
+        assert(messages[last + 2].content.endsWith('"Is the kettle on?"'));
+        assert.equal(messages.filter((row) => row.content.includes("Is the kettle on?")).length, 1);
+        const reference = messages
+          .slice(last + 3)
+          .map((row) => row.content)
+          .join("\n");
+        assert(reference.includes("[plan]") && reference.includes("[memories]"));
+        assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
         return {
           content:
             'Mara puts the kettle on.\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',

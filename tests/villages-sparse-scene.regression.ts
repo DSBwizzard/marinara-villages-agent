@@ -3,6 +3,7 @@ import { readNarrationReply } from "../packages/villages/src/server/domain/rules
 import { completeSceneObject } from "../packages/villages/src/server/domain/rules/scene-writing-contract.js";
 import {
   assembleVenueWritingMessages,
+  fitSceneWritingMessages,
   fitVenueWritingMessages,
   type VenueWritingBlock,
 } from "../packages/villages/src/server/domain/rules/venue-writing.js";
@@ -126,6 +127,39 @@ assert.equal(
   "a retained exchange redeclares its audience after the preceding exchange drops out",
 );
 const old = { ...first, beforeBreak: true as const };
+// A group Send follows a surviving exchange, including the visit boundary.
+// Under pressure the same input must survive even if all history drops out.
+const group: VenueWritingBlock[] = [
+  { text: "Format", role: "user", cacheBreakpoint: true },
+  { ...old, role: "user", optional: "history", sharedExchange: { player: "Tea?", reply: "Rosa: “Mint.”" } },
+  { text: "Room and private views", role: "user" },
+];
+for (const keep of [true, false]) {
+  const { messages, trimmed } = fitSceneWritingMessages(
+    {
+      fitContext(rows, options) {
+        const fits = keep || !rows.some((m) => m.role === "assistant");
+        return {
+          ...options,
+          messages: fits ? rows : [],
+          trimmed: !fits,
+          estimatedTokensBefore: 100,
+          estimatedTokensAfter: 100,
+        };
+      },
+    },
+    group,
+    { afterTranscript: input },
+    4096,
+  );
+  assert.equal(trimmed, !keep);
+  assert.equal(messages.filter((m) => m.cacheBreakpoint).length, keep ? 2 : 1);
+  const tail = messages.slice(messages.findLastIndex((m) => m.cacheBreakpoint) + 1).map((m) => m.content);
+  const turn = ["## Current player submission", input];
+  if (keep) assert.match(tail.shift()!, /^Resuming after a break/);
+  assert.deepEqual(tail, keep ? [...turn, "Room and private views"] : ["Room and private views", ...turn]);
+  assert.equal(messages.filter((m) => m.content === input).length, 1);
+}
 const yesterday = { ...second, transcriptAt: "2026-11-12 09:00" };
 const once = assembleVenueWritingMessages([old, yesterday], input);
 const twice = assembleVenueWritingMessages([old, { ...yesterday, beforeBreak: true }], input);

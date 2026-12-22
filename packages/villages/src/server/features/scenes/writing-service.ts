@@ -459,9 +459,11 @@ export function createSceneWriting({
     const listeners = local.filter((id) => !unaware.has(id));
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
+    const ownership =
+      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
       "Let the person addressed respond in their own voice. Let their concerns and relationships shape who joins in and what they notice, say and leave unsaid. Follow the give and take as a remark or gesture changes what someone says next. A quiet gesture can be enough. " +
-      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
+      ownership;
     const settingProfile = JSON.stringify({
       player: player.name,
       world: village.worldName,
@@ -610,6 +612,7 @@ export function createSceneWriting({
           }
         }
       }
+      const group = passage?.kind === "room" && passage.actors.length > 1 && !passage.privateGuidance && !unaware.size;
       const sharedStart = (people: typeof cast, remote = false) => {
         const solo = !people.length;
         const direction = [
@@ -617,7 +620,12 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
-              : residentDirection + " " + publicView,
+              : group
+                ? "Follow what matters to the person addressed. Let relationships shape who joins in. Give each voice its own rhythm, vocabulary and hesitations. Residents can talk to each other, interrupt, or let a silence stand. A quiet gesture can be enough. Leave room for the player when it’s their turn. " +
+                  ownership +
+                  " " +
+                  publicView
+                : residentDirection + " " + publicView,
           ...(!remote && unaware.size
             ? [
                 "These occupants have not noticed the intrusion: " +
@@ -664,9 +672,11 @@ export function createSceneWriting({
                     text:
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
-                        ? (people.length > 1
-                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
-                            : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
+                        ? (group
+                            ? "Speech can run straight from line to line. A friend might cut into a boast with a correction and get an immediate comeback. Give gestures and scenery their own paragraphs when they matter. Speech format:\n"
+                            : people.length > 1
+                              ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
+                              : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
                           labels.join(" or ")
                         : "Keep private reflections internal."),
                   },
@@ -697,6 +707,8 @@ export function createSceneWriting({
         const references = selectedContext.parts.filter(
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
+        const roomBackground = (part: (typeof references)[number]) =>
+          group && part.block.evidenceId?.startsWith("room-context:");
         const solo = !passage.actors.length;
         const residents = people.filter((p) => findCardCharacter(village, p.characterId)).length;
         const peers = residents > 1;
@@ -779,6 +791,9 @@ export function createSceneWriting({
             },
           ],
           metadata: [
+            // Keep the room facts and their fitting dependencies, but leave
+            // the last word to the exchange rather than the list of props.
+            ...references.filter(roomBackground).map(({ block }) => block),
             {
               text: asides?.length
                 ? "Private subtext for the writer only. These are silent thoughts, neither actions nor dialogue.\n" +
@@ -802,7 +817,7 @@ export function createSceneWriting({
             { text: changes },
           ],
           circumstances: [
-            ...references.map(({ block }) => block),
+            ...references.filter((part) => !roomBackground(part)).map(({ block }) => block),
             ...(passage.meetLocal
               ? [
                   {
@@ -823,12 +838,13 @@ export function createSceneWriting({
             },
           ],
         });
+        const input = reaction
+          ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
+          : submissionText;
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          reaction
-            ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
-            : submissionText,
+          group ? { afterTranscript: input } : input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {
