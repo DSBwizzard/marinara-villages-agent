@@ -1,5 +1,5 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: departure-history/growth, departure-history/ownership, departure-history/publication, departure-history/comparison, departure-history/empty-projects
+// Test cases: departure-history/growth, departure-history/ownership, departure-history/publication, departure-history/comparison, departure-history/empty-projects, departure-history/completed-review
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -64,6 +64,58 @@ async function fixture(count = 10) {
     },
   };
 }
+
+await runCase("departure-history/completed-review", async () => {
+  const until = "2026-11-10T10:00:00.000Z";
+  const review = {
+    id: "relationship-2026-11-10",
+    kind: "relationship",
+    startsAt: until,
+    endsAt: until,
+    actorIds: ["ada"],
+    venueId: "",
+    facts: [],
+  };
+  const receipt = { opportunityId: review.id, status: "settled", outcome: { retained: true } };
+  const batch = {
+    id: "previous-return",
+    status: "completed",
+    from: "2026-11-10T09:00:00.000Z",
+    until,
+    budgetDate: until.slice(0, 10),
+    opportunityLimit: 2,
+    opportunities: [review],
+    records: [receipt],
+  };
+  for (const tracking of [{ batch }, { history: [batch] }]) {
+    const restored = decodeReturnCatchup(tracking);
+    assert.deepEqual(restored, tracking);
+    assert.deepEqual(decodeReturnCatchup(JSON.parse(JSON.stringify(restored))), tracking);
+  }
+  const ordinary = { ...review, id: "routine", kind: "routine" };
+  const ordinaryRecord = { ...receipt, opportunityId: ordinary.id };
+  const mixed = {
+    ...batch,
+    opportunities: [ordinary, review],
+    records: [ordinaryRecord, { ...receipt, status: "rejected" }],
+  };
+  assert.deepEqual(decodeReturnCatchup({ batch: mixed }), { batch: mixed });
+  for (const invalid of [
+    ...["queued", "running", "failed", "cancelled"].map((status) => ({ ...batch, status })),
+    ...["pending", "held", "queued"].map((status) => ({ ...batch, records: [{ ...receipt, status }] })),
+    { ...batch, relationshipRefresh: true },
+    { ...batch, opportunities: [{ ...review, facts: ["Invalid"] }] },
+    { ...batch, opportunities: [{ ...review, id: "another" }], records: [{ ...receipt, opportunityId: "another" }] },
+    { ...batch, records: undefined },
+    { ...batch, records: [ordinaryRecord] },
+    { ...batch, opportunities: [{ ...review, venueId: "mill" }] },
+    { ...batch, opportunities: [{ ...review, startsAt: batch.from, endsAt: batch.from }] },
+    { ...batch, opportunities: [{ ...review, kind: ["relationship"] }] },
+    { ...mixed, opportunities: [review, ordinary] },
+    { ...mixed, records: [{ ...ordinaryRecord, status: "held" }, receipt] },
+  ])
+    assert.throws(() => decodeReturnCatchup({ batch: invalid }, true), /saved Village/);
+});
 
 await runCase("departure-history/growth", async () => {
   const metrics: unknown[] = [];

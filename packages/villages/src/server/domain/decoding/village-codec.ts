@@ -1126,6 +1126,7 @@ export function decodeReturnCatchup(
         Date.parse(batch.until) < Date.parse(batch.from))
     )
       throw new Error("The saved Village catch-up interval could not be read.");
+    let completedRefresh = false;
     if (batch.opportunities !== undefined) {
       if (
         !Array.isArray(batch.opportunities) ||
@@ -1135,12 +1136,30 @@ export function decodeReturnCatchup(
         typeof batch.until !== "string"
       )
         throw new Error("The saved Village catch-up opportunities could not be read.");
-      for (const value of batch.opportunities) {
+      for (const [index, value] of batch.opportunities.entries()) {
         const row = asRecord(value);
+        if (row.kind === "relationship") {
+          // Legacy refreshes were always last. Keep their evidence, never resume their work.
+          if (
+            batch.status !== "completed" ||
+            batch.relationshipRefresh !== undefined ||
+            row.id !== "relationship-" + batch.budgetDate ||
+            !Array.isArray(row.facts) ||
+            row.facts.length !== 0 ||
+            index !== batch.opportunities.length - 1 ||
+            row.startsAt !== batch.until ||
+            row.venueId !== "" ||
+            row.zoneId !== undefined ||
+            !Array.isArray(batch.records)
+          )
+            throw new Error("The saved Village relationship review is incomplete or invalid.");
+          completedRefresh = true;
+        }
         if (
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
-          !["encounter", "routine", "world", "activity"].includes(String(row.kind)) ||
+          typeof row.kind !== "string" ||
+          !["encounter", "routine", "world", "activity", "relationship"].includes(row.kind) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||
@@ -1178,6 +1197,7 @@ export function decodeReturnCatchup(
           typeof row.opportunityId !== "string" ||
           !ids.has(row.opportunityId) ||
           recorded.has(row.opportunityId) ||
+          (completedRefresh && row.status !== "settled" && row.status !== "rejected") ||
           !["pending", "queued", "settled", "rejected", "held"].includes(String(row.status)) ||
           (row.heldStage !== undefined && row.heldStage !== "queued") ||
           (row.automaticRetryUsed !== undefined && row.automaticRetryUsed !== true) ||

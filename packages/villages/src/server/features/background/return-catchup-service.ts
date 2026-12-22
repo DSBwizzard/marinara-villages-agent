@@ -336,7 +336,8 @@ export function createReturnCatchup(ports: Ports) {
           return;
         }
         const opportunity = batch.opportunities?.find((row) => row.id === record.opportunityId);
-        if (!opportunity) throw conflict("The saved catch-up opportunity is missing.");
+        if (!opportunity || opportunity.kind === "relationship")
+          throw conflict("The saved catch-up opportunity cannot run.");
         if (!canProcess()) return;
         const subject = returnCatchupSubject(batch.id, opportunity.id);
         const job = await ports.job(opportunity.kind === "world" ? "world-development" : "resident-planning", subject);

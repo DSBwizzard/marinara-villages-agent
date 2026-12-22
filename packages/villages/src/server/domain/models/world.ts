@@ -432,7 +432,10 @@ export type ReturnCatchupBatch = {
   from?: string;
   until?: string;
   reason?: string;
-  opportunities?: ResidentPlanningOpportunity[];
+  /** A finished batch can retain the final relationship review written by earlier versions. */
+  opportunities?: (
+    ResidentPlanningOpportunity | (Omit<ResidentPlanningOpportunity, "kind"> & { kind: "relationship" })
+  )[];
   records?: {
     opportunityId: string;
     status: "pending" | "queued" | "settled" | "rejected" | "held";
