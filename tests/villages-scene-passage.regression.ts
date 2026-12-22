@@ -115,7 +115,7 @@ await runCase("scene-passage/reaction", async () => {
         assert(!messages.some((m) => m.content.includes("I give her my coat.")));
         return {
           content:
-            'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
+            'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I distrust them."}]',
           finishReason: "stop",
         };
       };
