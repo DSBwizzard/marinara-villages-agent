@@ -117,6 +117,12 @@ export function readNarrativeState(value: unknown): NarrativeState | undefined {
       string(c.id, 600);
       string(c.attemptId, 600);
       string(c.fingerprint, 128);
+      if (
+        c.roomArrangement !== undefined &&
+        (typeof c.roomArrangement !== "string" || !/^[a-f0-9]{32}$/u.test(c.roomArrangement))
+      )
+        fail();
+      if (c.roomArrangement !== undefined) time(c.roomReviewAt);
       if (c.batchId !== undefined) string(c.batchId, 100);
       if (c.sceneId !== undefined) {
         string(c.sceneId, 300);
@@ -238,10 +244,11 @@ const opportunity = z
     kind: z.literal("world"),
     startsAt: instant,
     endsAt: instant,
-    actorIds: z.tuple([]),
+    actorIds: z.array(z.string()).max(0),
     venueId: id,
     zoneId: id,
     facts: z.array(z.string()),
+    sleepingZoneResidentId: id.optional(),
   })
   .strict();
 const worldInput = z
@@ -257,6 +264,34 @@ const worldInput = z
     opportunity: opportunity.optional(),
     captureRevision: digest.optional(),
     returnUntil: instant.optional(),
+    sleepingZone: z
+      .object({
+        residentId: id,
+        excluded: z.array(digest),
+        assignmentId: z.string().regex(/^[a-f0-9]{32}$/u),
+        basis: digest,
+        packet: z
+          .object({
+            setting: z.string().max(800),
+            worldRules: z.string().max(800),
+            room: z
+              .object({
+                shared: z.boolean(),
+                publicUse: z.boolean(),
+                purpose: z.string().max(240),
+                form: z.string().max(350),
+                existingDetails: z.string().max(3200),
+              })
+              .strict(),
+            inspiration: z.object({ personality: z.string().max(400) }).strict(),
+            arrangement: z.array(z.string().max(220)).max(8),
+            daysHere: z.union([z.number().int().nonnegative(), z.literal("established")]).optional(),
+            recent: z.array(z.string().max(160)).max(4),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -281,6 +316,7 @@ export function readWorldNarrativeInput(raw: unknown, seed: string) {
           input.opportunity.endsAt === grant.at &&
           input.opportunity.venueId === room.venueId &&
           input.opportunity.zoneId === room.zoneId &&
+          input.opportunity.sleepingZoneResidentId === input.sleepingZone?.residentId &&
           grant.at <= input.returnUntil!)),
     "invalid World development capture",
   );

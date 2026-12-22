@@ -908,6 +908,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     completeWithRoom,
   });
   const narrative = createNarrative({
+    activeVenueSession,
     read: readVillageAuthority,
     mutate: (update) => villageRepository.mutateAuthority(update),
     socialSnapshot: () => readVillageSnapshot({ memories: true }),

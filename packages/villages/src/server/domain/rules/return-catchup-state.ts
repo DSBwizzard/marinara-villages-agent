@@ -1,3 +1,5 @@
+import { dueSleepingZoneReviews } from "./sleeping-zone-touches.js";
+import { admitNarrative } from "./narrative-development.js";
 import { planningView, simulationAbsence } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
@@ -97,6 +99,7 @@ export function discoverReturnBatch(
     const historical = {
       ...defaultVillageState(),
       ...capture.world,
+      startingHistory: state.startingHistory,
       villageLife: planning.villageLife,
       processedActionIds: state.processedActionIds,
       villagers: capture.world.villagers.filter((person) => !pending.has(person.incarnation)),
@@ -140,15 +143,41 @@ export function discoverReturnBatch(
           facts: [],
         });
     }
+    // A room may use a spare return update only after existing opportunities and follow-ups.
+    if (opportunities.length < opportunityLimit && (residentEligible || capture.evidence)) {
+      const at = now.toISOString();
+      for (const { resident, touches } of dueSleepingZoneReviews(historical, at, capture.at)) {
+        if (!(resident.addedAt <= capture.at && resident.cardSnapshot.capturedAt <= capture.at)) continue;
+        const room = { venueId: touches.placeId, zoneId: touches.zoneId };
+        const opportunity = {
+          id: "return-room-" + touches.id,
+          kind: "world" as const,
+          startsAt: at,
+          endsAt: at,
+          actorIds: [],
+          ...room,
+          sleepingZoneResidentId: resident.characterId,
+          facts: [],
+        };
+        if (
+          !departureContinuityAvailable(capture, state, opportunity) ||
+          !admitNarrative(historical, at, opportunity.id, "world", room)
+        )
+          continue;
+        opportunities.push(opportunity);
+        break;
+      }
+    }
     reason = selected.reason;
     if (!residentEligible) reason += " Continuity changed after departure.";
   }
   if (prior?.id === id || tracking.history?.some((row) => row.id === id)) return;
   if (prior) tracking.history = rememberFinishedBatch(tracking.history ?? [], prior);
-  const actorIds = new Set(opportunities.flatMap((row) => row.actorIds));
-  const venueIds = new Set(opportunities.map((row) => row.venueId).filter(Boolean));
+  const publicAccounts = opportunities.filter((row) => !row.sleepingZoneResidentId);
+  const actorIds = new Set(publicAccounts.flatMap((row) => row.actorIds));
+  const venueIds = new Set(publicAccounts.map((row) => row.venueId).filter(Boolean));
   const zoneIds = new Set(
-    opportunities.filter((row) => row.venueId && row.zoneId).map((row) => JSON.stringify([row.venueId, row.zoneId])),
+    publicAccounts.filter((row) => row.venueId && row.zoneId).map((row) => JSON.stringify([row.venueId, row.zoneId])),
   );
   const residents = Object.fromEntries(
     [...capture.world.villagers, ...(capture.world.visitors ?? [])]

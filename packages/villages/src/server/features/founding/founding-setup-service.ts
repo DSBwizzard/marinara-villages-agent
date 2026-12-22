@@ -1,5 +1,6 @@
 import { chooseLetterFont } from "../../../shared/helpers/letter-font-selection.js";
 import { initializeRoomContinuity } from "../../domain/rules/native-continuity.js";
+import { assignSleepingZoneTouches } from "../../domain/rules/sleeping-zone-touches.js";
 import { randomVillageSeed } from "../../domain/rules/village-clock.js";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { inspectedLoreUse } from "../../domain/rules/lore-context.js";
@@ -298,6 +299,12 @@ export function createFoundingSetup({
         .filter((row) => assignedResidents.has(row.characterId))
         .map((row) => row.incarnation);
       const at = state.setupAt;
+      for (const venue of state.venues)
+        for (const resident of state.villagers) {
+          const sleep = venue.destinations?.[resident.characterId]?.sleep;
+          if (sleep && venueResidentIds(venue).includes(resident.characterId))
+            assignSleepingZoneTouches(state, resident, venue, sleep, "founding:" + at, true, at);
+        }
       seedFoundingCircumstances(state, circumstances, ["player", ...assignedResidents], at);
     });
 
