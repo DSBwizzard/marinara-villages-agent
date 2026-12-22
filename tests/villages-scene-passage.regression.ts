@@ -684,6 +684,34 @@ await runCase("scene-passage/full-room", async () => {
           return { content: "Kit takes the parcel.", finishReason: "stop" };
         };
         await send(reopened, "cup-after", "Where do things stand?");
+        const tail = "She takes a sip. “Or perhaps not.”";
+        reopened.model.chatComplete = async () => ({
+          content:
+            "Mara: “I was wrong.” " +
+            tail +
+            '\n[memories]: [{"owner":"kit","about":"mara","perspective":"Her admission matters to me."}]',
+          finishReason: "stop",
+        });
+        const admission = await send(reopened, "admission", "And now?");
+        assert(!JSON.stringify(admission.lines).includes("Her admission matters"));
+        const saved = episode(reopened, "admission");
+        assert.deepEqual(
+          saved.e.segments.map((s) => s.content),
+          ["I was wrong.", tail],
+        );
+        assert.equal(saved.e.segments[0].speakerId, "mara");
+        assert.equal(saved.e.segments[1].kind, "narration");
+        assert(!saved.e.segments[1].performedBy && !saved.e.segments[1].contributorId);
+        assert(saved.view("kit").some((s) => s.text === "I was wrong." && s.channel === "words"));
+        assert(!saved.view("guest").length);
+        assert.equal(viewNow(reopened, "kit", "mara"), "Her admission matters to me.");
+        reopened.model.chatComplete = async (messages) => {
+          assert(messages.some((m) => m.content.includes("Her admission matters to me.")));
+          assert(messages.some((m) => m.content.includes("I was wrong.") && m.content.includes(tail)));
+          assert(!messages.some((m) => m.content.includes("Mara: " + tail)));
+          return { content: "Kit nods.", finishReason: "stop" };
+        };
+        await send(reopened, "after-admission", "Kit?");
       } finally {
         await reopened.stop();
       }
@@ -902,15 +930,14 @@ await runCase("scene-passage/visitor", async () => {
       await send(h, "vis-mix", "You came all this way?");
       const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(h.records) });
       try {
-        const line = episode(cold, "vis-mix").e.segments[0];
-        assert.equal(line.contributorId, "guest");
-        assert.equal(line.content, words);
+        const [line, rest] = episode(cold, "vis-mix").e.segments;
+        assert.equal(line.speakerId, "guest");
+        assert.equal(line.content, "Yes.");
+        assert.equal(rest.kind, "narration");
+        assert(!rest.contributorId);
+        assert(line.readingBeat && line.readingBeat === rest.readingBeat);
         const active = (await cold.app.inject("/api/villages/rooms/active")).json().session;
-        assert(
-          active.lines.some(
-            (row: { speakerId: string; content: string }) => row.speakerId === "guest" && row.content === words,
-          ),
-        );
+        assert(sceneReadingSteps(active.lines, "guest").some((row) => row.speakerId === "guest" && row.text === words));
       } finally {
         await cold.stop();
       }
@@ -1992,6 +2019,35 @@ await runCase("scene-passage/trailer", async () => {
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
+  for (const text of [
+    'Mara: "Red" is on the label.',
+    'Mara: "This," she mutters.',
+    'Mara: "Fine." Kit: "I object."',
+    'Mara: "Fine." [plan] "Later?"',
+    'Mara: Kit answers. "Fine."',
+    'A nod. "Fine."',
+  ]) {
+    const reply = readScenePassage(text + deed, group, names, true);
+    assert(reply.value && !reply.value.keep, text);
+  }
+  const leading = 'Mara: "I agree." She smiles. "Of course."';
+  const parts = readScenePassage(leading + deed, group, names, true).value!;
+  assert(parts.keep?.length);
+  assert.deepEqual(
+    parts.segments.map((s) => [s.kind, s.text]),
+    [
+      ["dialogue", "I agree."],
+      ["narration", 'She smiles. "Of course."'],
+    ],
+  );
+  assert(!readScenePassage(leading + deed, { ...group, privateGuidance: true }, names, true).value?.keep);
+  assert(!readScenePassage(leading + deed, group, names, true, undefined, false).value?.keep);
+  const wrappedLead = "Mara: " + "a".repeat(2000) + ' "I agree." She smiles.';
+  const wrappedReply = readScenePassage(wrappedLead + deed, group, names, true).value!;
+  assert(wrappedReply.segments.every((s) => s.kind === "narration") && !wrappedReply.keep);
+  const full = readScenePassage(Array(64).fill(leading).join("\n\n"), group, names, true).value!;
+  assert.equal(full.segments.length, 64);
+  assert(full.segments.every((s) => s.kind === "narration"));
   const explicit = deed.replace('"about":"mara"', '"about":"player"');
   const implicit = deed.replace('"about":"mara",', "");
   const heard = readScenePassage(invite + explicit, group, names, true);

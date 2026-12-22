@@ -4,6 +4,7 @@ import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACT
 import { NPC_PREFIX } from "./places.js";
 import { personalMemories, singleSpeakerWords } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
+import { firstSceneQuote } from "./scene-quoted-passage.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
 
@@ -109,6 +110,7 @@ export function readScenePassage(
   resolveSpeaker?: (name: string, exact?: boolean) => string | undefined,
   allowReaction = false,
   playerName?: string,
+  everyoneAware = true,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -294,11 +296,13 @@ export function readScenePassage(
     text: string;
     speakerId?: string;
     contributorId?: string;
+    readingBeat?: string;
     suggestsPlan?: true;
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
   }[] = [];
+  const openings: number[] = [];
   for (const [index, original] of paragraphs.entries()) {
     // A transposed planning cue can only introduce one complete, named
     // quotation. Route it through the same invitation and eligibility checks.
@@ -422,6 +426,8 @@ export function readScenePassage(
     function flushLocal() {
       remaining = local.join("\n").trim();
       local = [];
+      if (contributorId && !localPlan && remaining.length <= NARRATION_SEGMENT_CHARACTERS)
+        openings.push(segments.length);
       while (remaining) {
         // Keep long prose readable using the saved line limit. Never cut a word or drop the tail.
         const end =
@@ -443,6 +449,30 @@ export function readScenePassage(
       contributorId = undefined;
       localPlan = false;
       return true;
+    }
+  }
+  // A named, complete opening sentence can stand on its own even when the
+  // writer missed a paragraph break. Keep everything after it as prose.
+  // Split after wrapping so a full passage never loses a line to this recovery.
+  if (everyoneAware && publicRoom && scope.boundedNotes && scope.contributions?.exchange) {
+    for (const i of openings.reverse()) {
+      if (segments.length >= MAX_PASSAGE_SEGMENTS) break;
+      const part = segments[i];
+      const speakerId = part.contributorId;
+      if (!speakerId || /[\r\n\u2028\u2029\\:\[\]{}<>\x60*]/u.test(part.text.normalize("NFKC"))) continue;
+      const quote = firstSceneQuote(part.text);
+      if (!quote || !/[.!?…]["”]$/u.test(quote)) continue;
+      const rest = part.text.slice(quote.length);
+      if (!/^[ \t]+\p{Lu}/u.test(rest)) continue;
+      const words = singleSpeakerWords(quote)?.trim();
+      if (!words) continue;
+      const readingBeat = "paragraph-" + i;
+      segments.splice(
+        i,
+        1,
+        { kind: "dialogue", speakerId, text: words, readingBeat },
+        { kind: "narration", text: rest.trimStart(), readingBeat },
+      );
     }
   }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
