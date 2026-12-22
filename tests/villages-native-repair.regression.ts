@@ -25,6 +25,11 @@ import {
 import { establishPlace } from "./helpers/places.fixture.js";
 import { findLocation } from "../packages/villages/src/server/domain/rules/places.js";
 import { applyAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
+import {
+  captureSleepingZoneTouches,
+  publishSleepingZoneTouches,
+} from "../packages/villages/src/server/domain/rules/sleeping-zone-touches.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import {
@@ -1390,6 +1395,30 @@ await runCase("native-repair/expanded-editors", async () => {
   let saved = await f.read();
   assert(saved.venues.find((v) => v.id === venue.id)!.occupancy.playerHome);
   assert.equal(saved.venues.find((v) => v.id === venue.id)!.destinations!.mara!.sleep, zone.id);
+  const first = saved.villagers[0].sleepingZoneTouches!.id;
+  const furnish = () =>
+    f.repository.mutateAuthority(
+      (world) => {
+        const scope = captureSleepingZoneTouches(world, world.villagers[0]!, at)!;
+        publishSleepingZoneTouches(world, scope, "A basket of copper wire.\nA slate.\nA cloth roll.", at, true);
+      },
+      { memories: true },
+    );
+  await furnish();
+  f.reopen();
+  assert.match(observableRoomDescription(await f.read(), venue.id, zone.id, later), /copper wire/);
+  await apply(repairId("home", "mara"), "remove-home", { homeId: "", homeZoneId: "", sleepZoneId: "" });
+  f.reopen();
+  assert.doesNotMatch(observableRoomDescription(await f.read(), venue.id, zone.id, later), /copper wire/);
+  await apply(repairId("home", "mara"), "return-to-room", {
+    homeId: venue.id,
+    homeZoneId: zone.id,
+    sleepZoneId: zone.id,
+  });
+  assert.notEqual((await f.read()).villagers[0].sleepingZoneTouches!.id, first);
+  await furnish();
+  f.reopen();
+  assert.match(observableRoomDescription(await f.read(), venue.id, zone.id, later), /copper wire/);
   await apply(repairId("hours-mode", venue.id, zone.id), "custom-hours", { mode: "custom" });
   await apply(
     repairId("hours-period", venue.id, zone.id, "0"),

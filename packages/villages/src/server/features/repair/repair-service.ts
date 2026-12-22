@@ -933,6 +933,8 @@ export function createRepairService(ports: RepairPorts) {
             "management",
             "zone-details",
             "appointment",
+            "home",
+            "home-proposal",
             "routine",
             "work",
             "visitor",
