@@ -607,7 +607,7 @@ export function createSceneWriting({
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
           if (label) {
-            labels.push(label + ": “…”");
+            labels.push(label);
             named.push(characterId);
           }
         }
@@ -621,7 +621,7 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Follow what matters to the person addressed. Let relationships shape who joins in. Give each voice its own rhythm, vocabulary and hesitations. Residents can talk to each other, interrupt, or let a silence stand. A quiet gesture can be enough. Leave room for the player when it’s their turn. " +
+                ? "Follow what matters to the person addressed. Let relationships shape who joins in and how one remark changes the next. Give each voice its own rhythm and vocabulary. A quiet gesture can be enough. Leave room for the player when it’s their turn. " +
                   ownership +
                   " " +
                   publicView
@@ -675,7 +675,17 @@ export function createSceneWriting({
                         ? (people.length > 1
                             ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
                             : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
-                          labels.join(" or ")
+                          (group && labels.length > 1
+                            ? "Voices: " +
+                              labels.join(", ") +
+                              ". Example only, any order:\n" +
+                              labels[0] +
+                              ": “…”\n" +
+                              labels[1] +
+                              ": “…”\n" +
+                              labels[0] +
+                              ": “…”"
+                            : labels.map((name) => name + ": “…”").join(" or "))
                         : "Keep private reflections internal."),
                   },
                 ]
@@ -764,13 +774,13 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End your reply with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. Include only listeners whose own view changed through the speaker’s words or [action ID]: deed. Use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}].'
+                ? 'One private line at the end. Use [memories]: [] unless a lasting view changed through speech or an [action ID]: deed. Only affected listeners. [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['Use "about":"player" only for a witnessed result marked [action player]:.'] : []),
-              "Once per direction. Write in first person in one or two short sentences. Keep what still matters from before, including conflicting feelings or boundaries. Never assume another mind.",
+              "Once per direction, in first person. Keep relevant feelings and boundaries. Never assume another mind.",
             ].join(" ")
           : "";
         const blocks = buildVenueSceneBlocks({
@@ -801,7 +811,7 @@ export function createSceneWriting({
             {
               text: planning.length
                 ? [
-                    "For scheduling only. Current hours supersede earlier claims. Each resident knows their own.",
+                    "Current availability for planning. Each knows their own.",
                     ...(planning[0].opening ? [planning[0].opening] : []),
                     ...Array.from(
                       Map.groupBy(planning, (p) => p.text),
@@ -831,7 +841,7 @@ export function createSceneWriting({
             {
               text:
                 !remote && !solo && history.length
-                  ? "Trace past events to the original speaker’s words or witnessed action. Repetition and questions leave that credit unchanged."
+                  ? "Use the original speaker’s words or witnessed action. An echo or question leaves credit unchanged."
                   : "",
             },
           ],
