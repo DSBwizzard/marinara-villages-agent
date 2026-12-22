@@ -550,11 +550,11 @@ await runCase("scene-passage/full-room", async () => {
       assert(!format.includes("Stay with a personal exchange"));
       const names = ["Mara", "jay", "kit", "nell"];
       assert(format.includes("Put speech on its own line"));
-      const [voices, first, answer, back] = format.split("\n").slice(-4);
-      assert.deepEqual(voices.slice("Voices: ".length).split(". Example")[0].split(", ").sort(), names);
-      assert.notEqual(first, answer);
-      assert.equal(back, first);
-      for (const line of [first, answer]) assert(names.some((name) => line === name + ": “…”"));
+      const captions = format.split("\n").at(-1)!;
+      assert.deepEqual(
+        captions.split(" or ").sort(),
+        names.map((name) => name + ": “…”"),
+      );
       assert(!messages.some((m) => m.content.includes("Name: ")), "Do not model a placeholder speaker");
       assert(messages.some((m) => m.content.includes("put [plan] between the speaker’s colon and the opening quote")));
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
@@ -565,9 +565,9 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes("Omit about for player speech."));
       assert(!changes.includes('"about":"player"'));
       assert(changes.includes("[memories]: [] unless a lasting view changed"));
-      assert(changes.includes("Only affected listeners"));
+      assert(changes.includes("only listeners whose own view changed"));
       const invitation = changes.indexOf("Keep the invitation in that spoken line.");
-      assert(invitation >= 0 && invitation < changes.indexOf("One private line at the end"));
+      assert(invitation >= 0 && invitation < changes.indexOf("one private line after all dialogue"));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
