@@ -182,6 +182,14 @@ export function stepPace(state: VillageState, actionId?: string) {
   const run = state.eventAttempts?.simulation;
   return run && run.steps !== 1 && run.actionId === actionId ? run.pace : undefined;
 }
+/** A user-started DEBUG run keeps permission for its own step or absence when the view is hidden. */
+export function simulationRunsHidden(state: VillageState, batchId?: string, actionId?: string): boolean {
+  const run = state.eventAttempts?.simulation;
+  if (!run?.pace || run.pace === "off" || run.restored || !run.step) return false;
+  return batchId
+    ? !actionId && state.returnCatchup?.batch?.id === batchId && !!simulationAbsence(state, batchId)
+    : !!actionId && stepPace(state, actionId) !== undefined;
+}
 export function reviewPace(state: VillageState, actionId?: string) {
   return stepPace(state, actionId) ?? state.backgroundPace;
 }

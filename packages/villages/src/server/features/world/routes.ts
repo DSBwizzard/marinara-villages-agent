@@ -31,7 +31,7 @@ export function registerSnapshotCatalogRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
+export function registerWorldMaintenanceRoutes(engine: FastifyInstance, advanceReturnCatchup: () => Promise<void>) {
   const app = engine;
   app.get<{ Querystring: { actionId?: string } }>("/clock", async (request, reply) => {
     try {
@@ -55,7 +55,11 @@ export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
         if (!request.body || typeof request.body !== "object") throw badRequest("Choose a time advance.");
         if ((request.query?.simulate === "1") !== (request.body.simulation !== undefined))
           throw badRequest("Refresh Debug and choose a simulation.");
-        return await reconcileVillage({ advanceTime: request.body });
+        const snapshot = await reconcileVillage({ advanceTime: request.body });
+        // Start a simulated absence even when the hidden return panel stops polling.
+        if (request.body.simulation?.steps === 1 && snapshot.clock?.lastAdvanceActionId === request.body.actionId)
+          await advanceReturnCatchup();
+        return snapshot;
       } catch (error) {
         return fail(reply, error, "advancing Village time");
       }

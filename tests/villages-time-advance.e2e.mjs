@@ -19,6 +19,7 @@ await withBrowser(browser, async () => {
     };
     const actions = [];
     let simulation;
+    let visible;
     let saves = 0;
     let opened;
     let held = false,
@@ -38,6 +39,7 @@ await withBrowser(browser, async () => {
     );
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/background/presence")) visible = route.request().postDataJSON().visible;
       const snapshot = structuredClone(fixture);
       snapshot.settings.backgroundPace = "off";
       delete snapshot.settings.villageLife;
@@ -418,6 +420,15 @@ await withBrowser(browser, async () => {
     await expect(button("Pause simulation")).toBeVisible();
     await page.screenshot({ path: ".build-tmp/debug-running-" + width + ".png" });
     await expect.poll(() => actions.length).toBeGreaterThan(paid);
+    // Engine can hide Villages without closing Debug. Wait for the actual presence change.
+    const capability = page.locator("marinara-capability-villages");
+    await capability.evaluate((element) => (element.style.display = "none"));
+    await expect.poll(() => visible).toBe(false);
+    const hiddenAt = actions.length;
+    await expect.poll(() => actions.length).toBeGreaterThan(hiddenAt + 1);
+    assert.equal(actions[hiddenAt].simulation.id, prior.simulation.id);
+    await capability.evaluate((element) => (element.style.display = ""));
+    await expect.poll(() => visible).toBe(true);
     await button("Pause simulation").click();
     await expect(resume).toBeEnabled();
     assert.equal(actions[paid].simulation.id, prior.simulation.id);

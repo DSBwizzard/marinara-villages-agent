@@ -12,6 +12,7 @@ import {
 import {
   advanceSimulation,
   lifeRequestAvailable,
+  simulationRunsHidden,
   reserveLifeRequest,
   activityDate,
   eventAttemptAvailable,
@@ -127,6 +128,7 @@ for (const field of ["budgetDate", "opportunityLimit"]) {
 
 for (const evidence of [
   "unstarted",
+  "hidden-debug",
   "paid",
   "uncertain",
   "retry",
@@ -169,9 +171,32 @@ for (const evidence of [
       ],
     },
   };
+  if (evidence === "hidden-debug") {
+    state.backgroundPace = "off";
+    state.returnCatchup.batch!.simulationPace = "balanced";
+    state.returnCatchup.batch!.dailyReviewLimit = 4;
+    state.returnCatchup.batch!.records![0]!.status = "pending";
+    state.eventAttempts = {
+      attempts: [],
+      lastAttemptAt: "",
+      highWaterDate: "",
+      simulation: {
+        id: "return",
+        actionId: "return",
+        steps: 1,
+        step: 1,
+        pace: "balanced",
+        limit: 4,
+        used: 0,
+        advancedAt: Date.now(),
+      },
+    };
+    assert.equal(simulationRunsHidden(state, "unrelated"), false);
+    assert.equal(simulationRunsHidden(state, undefined, "return"), false);
+  }
   let queued = 0;
   const job: any =
-    evidence === "unstarted"
+    evidence === "unstarted" || evidence === "hidden-debug"
       ? null
       : {
           id: "paid-job",
@@ -256,7 +281,7 @@ for (const evidence of [
     },
     job: async () => job,
     retryJob: async () => {},
-    hasPresence: () => !evidence.startsWith("limit"),
+    hasPresence: () => !evidence.startsWith("limit") && evidence !== "hidden-debug",
     now: () => afterMidnight,
   });
   await service.advance();
@@ -272,8 +297,14 @@ for (const evidence of [
     assert.equal(queued, 0);
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
     assert.equal(state.returnCatchup.batch!.status, "completed");
-  } else if (evidence === "unstarted") {
-    assert.equal(queued, 1, "a due review is still admitted after midnight");
+  } else if (evidence === "unstarted" || evidence === "hidden-debug") {
+    assert.equal(
+      queued,
+      1,
+      evidence === "hidden-debug"
+        ? "DEBUG can simulate an absence while hidden"
+        : "a due review is still admitted after midnight",
+    );
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "queued");
     assert.equal(state.returnCatchup.batch!.status, "running");
   } else {
@@ -556,6 +587,11 @@ try {
   assert.deepEqual(saved.eventAttempts?.simulation, state.eventAttempts?.simulation);
   assert.equal(saved.eventAttempts!.simulation!.limit, 28);
   assert.equal(saved.eventAttempts!.simulation!.step, 336);
+  assert.equal(simulationRunsHidden(saved, undefined, "test-335"), false);
+  assert.equal(simulationRunsHidden(saved), false);
+  saved.eventAttempts!.simulation!.restored = true;
+  assert.equal(simulationRunsHidden(saved, undefined, saved.eventAttempts!.simulation!.actionId), false);
+  delete saved.eventAttempts!.simulation!.restored;
   saved.eventAttempts!.simulation!.used = 29;
   assert.throws(() => coerceVillageState(saved), /Activity history/);
   const until = new Date("2026-11-15T12:00:00Z");

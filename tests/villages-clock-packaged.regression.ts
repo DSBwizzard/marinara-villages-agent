@@ -264,6 +264,34 @@ await runCase("village-clock", async () => {
       url: "/api/villages/clock?actionId=advance-5400000",
     });
     assert.equal(receiptResponse.json().advanceReceipt.milliseconds, 90 * 60_000);
+    // A hidden step and the returning tab's presence check can arrive together.
+    const debugStep = (step: number, revision: number) =>
+      finalApp.inject({
+        method: "POST",
+        url: "/api/villages/clock/advance?simulate=1",
+        payload: {
+          worldId: oldClock.worldId,
+          revision,
+          actionId: "hidden-" + step,
+          milliseconds: 1800000,
+          simulation: { id: "hidden-1", step, steps: 2, pace: "off" },
+        },
+      });
+    const first = await debugStep(1, realtime.json().clock.revision);
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(first.json().clock.simulationHeld, true);
+    const [second, presence] = await Promise.all([
+      debugStep(2, first.json().clock.revision),
+      finalApp.inject({
+        method: "POST",
+        url: "/api/villages/background/presence",
+        payload: { sessionId: "returning-tab", visible: true },
+      }),
+    ]);
+    assert.equal(second.statusCode, 200, second.body);
+    assert.equal(presence.statusCode, 200, presence.body);
+    assert.equal(second.json().clock.lastAdvanceActionId, "hidden-2");
+    assert.equal(records.get("villages-village").data.eventAttempts.simulation.step, 2);
     await stop();
     stop = undefined;
     await finalApp.close();

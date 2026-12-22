@@ -52,6 +52,7 @@ import {
   reserveLifeRequest,
   reviewPace,
   simulationAbsence,
+  simulationRunsHidden,
 } from "../domain/rules/event-attempts.js";
 import { agendaRequestCount, remainingRequests } from "../domain/rules/generation-budgets.js";
 import { localDateKey } from "../domain/rules/resident-planning.js";
@@ -1058,7 +1059,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const continuous = (state: typeof dispatchState) =>
           !!job!.automaticDate &&
           (job!.kind === "weekly-agenda" ||
-            (["resident-planning", "world-development"].includes(job!.kind) && continuousLife(state)));
+            (["resident-planning", "world-development"].includes(job!.kind) &&
+              (continuousLife(state) || simulationRunsHidden(state, catchupBatchId(job!), job!.simulationStep))));
         if ((!job!.finite || catchupBatchId(job!)) && !hasVillagePresence() && !continuous(dispatchState))
           throw new Paused("Waiting until Villages is visible.");
         if (pausedConnections.has(model.connectionId) && !job!.retrying) {

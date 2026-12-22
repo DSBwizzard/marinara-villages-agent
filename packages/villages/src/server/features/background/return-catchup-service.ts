@@ -1,5 +1,5 @@
 import { continuousLife } from "../../../shared/helpers/activity-policy.js";
-import { lifeRequestAvailable, simulationAbsence } from "../../domain/rules/event-attempts.js";
+import { lifeRequestAvailable, simulationAbsence, simulationRunsHidden } from "../../domain/rules/event-attempts.js";
 import { randomUUID } from "node:crypto";
 import type { ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
@@ -276,11 +276,12 @@ export function createReturnCatchup(ports: Ports) {
           if (completed && (ports.hasPresence() || continuousLife(state))) await ports.afterSettle?.();
           return;
         }
+        const canProcess = () => ports.hasPresence() || continuousLife(state) || simulationRunsHidden(state, batch.id);
         if (batch.status === "failed") {
           const record = batch.records?.find((row) => !["settled", "rejected"].includes(row.status));
           const opportunity = batch.opportunities?.find((row) => row.id === record?.opportunityId);
           if (
-            (!ports.hasPresence() && !continuousLife(state)) ||
+            !canProcess() ||
             !lifeRequestAvailable(state, batch.id) ||
             !record ||
             !opportunity ||
@@ -336,7 +337,7 @@ export function createReturnCatchup(ports: Ports) {
         }
         const opportunity = batch.opportunities?.find((row) => row.id === record.opportunityId);
         if (!opportunity) throw conflict("The saved catch-up opportunity is missing.");
-        if (!ports.hasPresence() && !continuousLife(state)) return;
+        if (!canProcess()) return;
         const subject = returnCatchupSubject(batch.id, opportunity.id);
         const job = await ports.job(opportunity.kind === "world" ? "world-development" : "resident-planning", subject);
         if ((record.status === "queued" || record.status === "held") && job) {

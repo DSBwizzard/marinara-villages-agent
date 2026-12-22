@@ -1316,6 +1316,8 @@ async function main() {
       };
     });
     await villageBackgroundPresence("return-final", true);
+    await villageBackgroundPresence("return-final", false);
+    assert.equal(hasVillagePresence(), false, "DEBUG absence can dispatch a world update while hidden");
     responsePlans.set("world-gm", [{ content: "", finishReason: "stop" }]);
     await queueWorldWork("return-final", true);
     await settleBackgroundWork();
@@ -1405,6 +1407,10 @@ async function main() {
           };
         });
         await villageBackgroundPresence("debug-only", true);
+        if (included && limit < 3) {
+          await villageBackgroundPresence("debug-only", false);
+          assert.equal(hasVillagePresence(), false, "A hidden DEBUG step must still run with normal Activity Off");
+        }
         const subject = "simulation-" + kind;
         responsePlans.set(kind === "world-development" ? "world-gm" : subject, [
           { content: "", finishReason: limit === 3 ? "length" : "stop" },
@@ -1919,6 +1925,8 @@ async function main() {
         advancedAt: Date.now(),
       };
     });
+    await villageBackgroundPresence("repair-saved-source", false);
+    assert.equal(hasVillagePresence(), false, "DEBUG absence can dispatch a resident update while hidden");
     await queueCatchupWork("local-reflection");
     await settleBackgroundWork();
     const thought = await backgroundJobSnapshot("resident-planning", "local-reflection");

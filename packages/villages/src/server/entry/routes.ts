@@ -8,7 +8,11 @@ import { playerVisitAbsenceElapsed } from "../domain/rules/return-catchup-state.
 import { startingHistoryReady } from "../domain/rules/starting-history.js";
 import { isVillageFounded } from "../domain/rules/world-snapshot.js";
 import { registerBackgroundRoutes } from "../features/background/routes.js";
-import { checkingReturnCatchup, prepareCurrentReturnCatchup } from "../features/background/return-catchup.js";
+import {
+  advanceReturnCatchup,
+  checkingReturnCatchup,
+  prepareCurrentReturnCatchup,
+} from "../features/background/return-catchup.js";
 import { backgroundWorkSummaries, hasVillagePresence } from "../jobs/background-work.js";
 import { peekVillageAuthority } from "../features/world/village-store.js";
 import { registerFoundingRoutes } from "../features/founding/routes.js";
@@ -72,8 +76,26 @@ export async function villagesRoutes(engine: FastifyInstance) {
       return "This Village is already founded. Use World Configuration.";
     const longAbsence = playerVisitAbsenceElapsed(state, Date.now());
     const reviewingSavedHistory = path === "/background/review-starting-history";
+    // A held clock cannot accrue another absence between DEBUG steps. A returning
+    // tab may check presence concurrently. The clock transaction still checks the
+    // world, revision, step and active batch under the same admission lock.
+    const run = state.eventAttempts?.simulation;
+    const step = path === "/clock/advance" && asRecord(asRecord(body).simulation);
+    const continuing =
+      step &&
+      !longAbsence &&
+      state.clock?.simulationAt !== undefined &&
+      run &&
+      !run.restored &&
+      run.id === step.id &&
+      step.step === run.step + 1;
     // Return preparation can admit a fresh model request. A saved review can only apply its existing receipt.
-    if (!reviewingSavedHistory && !hasVillagePresence() && (state.returnCatchup?.capture || longAbsence)) {
+    if (
+      !reviewingSavedHistory &&
+      !continuing &&
+      !hasVillagePresence() &&
+      (state.returnCatchup?.capture || longAbsence)
+    ) {
       await prepareCurrentReturnCatchup(randomUUID());
       state = await peekVillageAuthority();
     }
@@ -103,7 +125,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
         (state.clock?.lastAdvance?.actionId === request.actionId ? state.clock.lastAdvance : undefined);
       alreadyAdvanced = !!receipt && receipt.milliseconds === request.milliseconds;
     }
-    if (!alreadyAdvanced && checkingReturnCatchup()) return "The Village is still checking your return.";
+    if (!alreadyAdvanced && !continuing && checkingReturnCatchup()) return "The Village is still checking your return.";
     if (
       !alreadyAdvanced &&
       state.returnCatchup?.batch &&
@@ -154,7 +176,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerVenueImageRoutes(surface);
   registerPlaceRoutes(surface);
   registerVenueManagementRoutes(surface);
-  registerWorldMaintenanceRoutes(surface);
+  registerWorldMaintenanceRoutes(surface, advanceReturnCatchup);
   registerBackgroundRoutes(surface, (id, world) => repairs().hasStartingPoint(id, world));
   registerHistoryRoutes(surface);
   registerAgendaRoutes(surface);
