@@ -590,7 +590,10 @@ async function checkGroupRecall() {
         assert(exchange[1].content.startsWith("Action by Kit: " + gesture));
         assert.equal(exchange[3].content, "Mara: “The ribbon! Did I move the button?”");
         assert(!messages.some((m) => m.content.includes("Action by Mara: " + gesture)));
-        assert(messages.at(-1)!.content.includes("Was it me who moved it?"));
+        const tail = messages.slice(cut + 1);
+        const current = tail.findIndex((m) => m.content === "## Current player submission");
+        assert(current >= 0);
+        assert(tail[current + 1].content.endsWith('"Was it me who moved it?"'));
         return { content: "Kit: “I moved it.”", finishReason: "stop" };
       };
       await send(h, "ask-again", "Was it me who moved it?");
