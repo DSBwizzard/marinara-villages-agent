@@ -149,7 +149,14 @@ await withBrowser(browser, async () => {
           }
           value = {
             residents:
-              count === 2 ? [{ id: residents[1].characterId, name: residents[1].name, suggestsPlan: true }] : [],
+              count === 2
+                ? [
+                    { id: residents[1].characterId, name: residents[1].name, suggestsPlan: true },
+                    { id: "mara", name: "Mara" },
+                  ]
+                : [],
+            today: "2027-04-02",
+            myTimes: [{ date: "2027-04-03", startMinute: 780, endMinute: 810 }],
             appointments: appointmentPending
               ? [
                   {
@@ -159,7 +166,7 @@ await withBrowser(browser, async () => {
                     token: "tea-token",
                     terms: "Tea, tomorrow at 13:00, The Mill",
                     activity: "Tea",
-                    time: { date: "2027-04-03", startMinute: 780, endMinute: 825 },
+                    time: { date: "2027-04-03", startMinute: 780, endMinute: 825, venueId: "mill", zoneId: "workshop" },
                     place: "The Mill",
                   },
                 ]
@@ -316,15 +323,18 @@ await withBrowser(browser, async () => {
         await expect(invitation).toBeInViewport();
         await invitation.click();
         const planner = page.getByRole("dialog", { name: "Plan a time with " + residents[1].name });
+        await planner.getByText("Possible times", { exact: true }).click();
         await planner.getByRole("button", { name: /06:00–06:30/ }).click();
         await expect(planner.getByLabel("From", { exact: true })).toHaveValue("06:00");
         await expect(planner.getByLabel("Until")).toHaveValue("06:30");
         await expect(planner.getByLabel("Village date")).toHaveValue("2027-04-03");
         await expect(planner.getByRole("combobox", { name: "Place" })).toHaveValue("1");
         await planner.getByRole("textbox", { name: "Activity" }).fill("Compare maps");
-        await planner.getByRole("button", { name: "Continue in Say" }).click();
-        await expect(page.getByText(/Compare maps.*Workshop.*06:00/)).toBeVisible();
-        await page.getByRole("button", { name: "Remove request" }).click();
+        if (process.env.VILLAGES_VISUAL_OUTPUT)
+          await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "planner-" + width + ".png") });
+        await planner.getByRole("button", { name: "Send proposal" }).click();
+        await expect(planner.getByRole("alert")).toContainText("double quotes");
+        await planner.getByRole("button", { name: /Close/ }).click();
         await expect(composer).toContainText("A draft I want to keep.");
         const dockWithDraft = await dock.boundingBox();
         await appointmentChip.click();
@@ -336,7 +346,18 @@ await withBrowser(browser, async () => {
         await expect(composer).toContainText("A draft I want to keep.");
         assert.deepEqual(await dock.boundingBox(), dockWithDraft);
         await appointmentChip.click();
-        await appointment.getByRole("button", { name: "Confirm appointment" }).click();
+        await expect(appointment).toContainText("You already have plans");
+        await expect(appointment).toContainText("Tomorrow");
+        if (process.env.VILLAGES_VISUAL_OUTPUT)
+          await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "invitation-" + width + ".png") });
+        await appointment.getByRole("button", { name: "Suggest changes" }).click();
+        const counter = page.getByRole("dialog", { name: "Suggest changes" });
+        await expect(counter.getByLabel("Activity")).toHaveValue("Tea");
+        await expect(counter.getByLabel("From", { exact: true })).toHaveValue("13:00");
+        await expect(counter.getByLabel("Your reply")).toContainText("A draft I want to keep.");
+        await counter.getByRole("button", { name: /Close/ }).click();
+        await appointmentChip.click();
+        await appointment.getByRole("button", { name: "Accept", exact: true }).click();
         await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
         await expect(appointment).toHaveCount(0);
         await expect(appointmentChip).toHaveCount(0);

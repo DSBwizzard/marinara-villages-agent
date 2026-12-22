@@ -10,6 +10,7 @@ const timeLabel = (minute: number) =>
 
 export function WeeklyAgenda({
   actorId,
+  onReschedule,
   inspect,
   refresh,
   request,
@@ -17,6 +18,7 @@ export function WeeklyAgenda({
   onDate,
 }: {
   actorId: string;
+  onReschedule?: (row: NonNullable<AgendaWeek["confirmed"]>[number]) => void;
   inspect: boolean;
   refresh: string;
   request<T>(path: string, options?: RequestInit): Promise<T>;
@@ -94,8 +96,19 @@ export function WeeklyAgenda({
               {offer.time.date}, {timeLabel(offer.time.startMinute)}–{timeLabel(offer.time.endMinute)}, {offer.place}
             </p>
           ) : null}
+          {!cancel && offer.replaces && (
+            <p>
+              Accepting replaces{" "}
+              {week.confirmed?.find((b) => b.token === offer.replaces)?.activity ?? "your original appointment"}.
+            </p>
+          )}
+          {cancel && offer.time && onReschedule && (
+            <button type="button" disabled={confirming} onClick={() => onReschedule(offer)}>
+              Reschedule
+            </button>
+          )}
           <button type="button" disabled={confirming} onClick={() => void decide(offer, cancel)}>
-            {cancel ? "Cancel appointment" : "Confirm appointment"}
+            {cancel ? "Cancel appointment" : "Accept invitation"}
           </button>
         </div>
       ))}

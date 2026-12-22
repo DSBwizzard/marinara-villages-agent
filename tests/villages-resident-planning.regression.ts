@@ -46,6 +46,7 @@ import {
   protectContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { readDeliveredLetter } from "../packages/villages/src/server/domain/rules/mail-delivery.js";
+import { refreshAgendaReservations } from "../packages/villages/src/server/domain/rules/agenda-reservations.js";
 import { personalFocus } from "../packages/villages/src/server/domain/rules/life-opportunities.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import type { ResidentPlanningOpportunity } from "../packages/villages/src/server/domain/models/world.js";
@@ -62,6 +63,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/repair-arrangements.js";
 import {
   socialPlanCandidates,
+  competingRevision,
   socialPlanValid,
   acceptSocialPlan,
   recordSocialAttendance,
@@ -2736,6 +2738,62 @@ async function verifyInitiative(simulation: boolean) {
       false,
     );
     now = new Date(source.getTime() + 30 * 60000);
+    {
+      // Give the recipient a private player date at the exact time of the invitation.
+      // The sender cannot see it. An answer can choose the new invitation over it.
+      const rival = fixture(now);
+      Object.assign(rival.state, structuredClone(other.state));
+      const competing = rival.state.residentPlans.invitations![0]!.offers[0]!;
+      const participant = competing.actors.find((a) => a.id === to)!;
+      const appointment = {
+        id: "prior-date",
+        resident: participant,
+        playerIncarnation: continuityActor(rival.state, "player")!.incarnation,
+        activity: "Secret prior date",
+        time: {
+          date: competing.dateKey,
+          startMinute: competing.startMinute,
+          endMinute: competing.endMinute,
+          venueId: competing.venueId,
+          zoneId: competing.zoneId,
+        },
+      };
+      rival.state.residentPlans.appointments = [appointment];
+      refreshAgendaReservations(rival.state);
+      assert(socialPlanValid(rival.state, competing, now));
+      await rival.service.reconcile(now, false, step);
+      const rivalReply = readResidentPlanningInput(rival.queued.at(-1).input);
+      const fitted = buildResidentPlanningMessages(rivalReply.context);
+      assert.equal(JSON.parse(String(fitted[1].content)).options[0].overlapsPromise, true);
+      assert(!JSON.stringify(fitted).includes(appointment.activity));
+      rival.payload({ answer: "accept" });
+      const replyChoice = await rival.service.handler.generate(rivalReply);
+      const changed = structuredClone(rival.state);
+      changed.residentPlans.appointments![0]!.resident = competing.actors.find((a) => a.id === by)!;
+      refreshAgendaReservations(changed);
+      assert(!socialPlanValid(changed, competing, now));
+      assert.throws(() => rival.service.handler.apply(changed, rivalReply, replyChoice, opts));
+      const staleDecision = structuredClone(rival.state);
+      staleDecision.residentPlans.appointments![0]!.id = "changed-date";
+      refreshAgendaReservations(staleDecision);
+      assert.throws(() =>
+        acceptSocialPlan(staleDecision, [competing], competing.id, now, undefined, simulation, {
+          actor: to,
+          revision: competingRevision(rival.state, to, competing),
+        }),
+      );
+      rival.service.handler.apply(rival.state, rivalReply, replyChoice, opts);
+      const settled = coerceVillageState(structuredClone(rival.state));
+      const day = new ZonedDate(competing.dateKey + "T12:00:00Z", "UTC");
+      const active = agendaBlocksFor(settled.villagers.find((v) => v.characterId === to)!.agenda!, day).find(
+        (b) => b.startMinute === competing.startMinute,
+      );
+      assert.equal(active?.commitmentId, competing.id);
+      assert.equal(settled.residentPlans.appointments![0]!.cancelled, undefined);
+      assert.equal(rival.calls.length, 1);
+      acceptSocialPlan(settled, [competing], competing.id, now, undefined, simulation);
+      assert.equal(settled.residentPlans.plans.filter((p) => p.id === competing.id).length, 1);
+    }
     await other.service.reconcile(now, false, step);
     const limited = readResidentPlanningInput(other.queued.at(-1).input);
     const invitePacket = JSON.stringify(buildResidentPlanningMessages(limited.context));

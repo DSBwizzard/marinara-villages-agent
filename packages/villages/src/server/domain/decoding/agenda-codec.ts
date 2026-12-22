@@ -20,7 +20,19 @@ const agendaTimeFields = z
 const increasingTime = (time: { startMinute: number; endMinute: number }) => time.endMinute > time.startMinute;
 export const agendaTime = agendaTimeFields.refine(increasingTime);
 export const scenePlan = z
-  .object({ actorId: id, activity: z.string().trim().min(1).max(240), time: agendaTime })
+  .object({
+    actorId: id,
+    activity: z.string().trim().min(1).max(240),
+    time: agendaTime,
+    replyTo: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    replaces: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
   .strict();
 export const agendaWindow = agendaTimeFields.omit({ venueId: true, zoneId: true }).refine(increasingTime);
 export const agendaAvailability = z
@@ -65,7 +77,11 @@ export const agendaEvidence = z
   .strict();
 
 export const savedAgendaEvidence = agendaEvidence
-  .extend({ confirmable: z.literal(true).optional() })
+  .extend({
+    confirmable: z.literal(true).optional(),
+    commitments: z.string().length(64).optional(),
+    replaces: z.string().length(64).optional(),
+  })
   .strict()
   .refine(({ kind, time, available }) => (time.venueId ? !available : kind === "told" && !time.zoneId));
 
@@ -89,6 +105,7 @@ export const playerAppointment = z
     id,
     resident: z.object({ id, incarnation: id }).strict(),
     playerIncarnation: id,
+    attendanceOrder: z.number().int().positive().optional(),
     termsVersionId: id.optional(),
     cancelled: z.literal(true).optional(),
     time: agendaTime,

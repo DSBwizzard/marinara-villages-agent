@@ -48,6 +48,7 @@ import {
   sceneAppointmentChoices,
   suggestedPlanning,
   suggestedMeetingTimes,
+  playerTimes,
 } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
@@ -96,6 +97,11 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
           places,
           ...(actorId &&
             residents.length && { suggestions: suggestedMeetingTimes(world, scene, actorId, now, places) }),
+          myTimes: playerTimes(world, now),
+          timeZone: world.timeZone,
+          minute: ((d) => d.getHours() * 60 + d.getMinutes())(
+            new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+          ),
           today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
         };
       } catch (error) {
@@ -135,6 +141,8 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
             ...(suggestedPlanning(world, scene, row.characterId) && { suggestsPlan: true }),
           })),
         appointments: sceneAppointmentChoices(world, scene, now),
+        today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
+        myTimes: playerTimes(world, now),
       };
     } catch (error) {
       return fail(reply, error, "reading Scene offers");

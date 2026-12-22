@@ -10,7 +10,7 @@ import { assertWorkSchedules, refreshWorkReservations } from "./venue-work.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { repairSceneAppointment } from "./agenda-overview.js";
 import { validateVenueWork } from "./venue-work.js";
-import { refreshAgendaReservations } from "./agenda-reservations.js";
+import { refreshAgendaReservations, competingPromises } from "./agenda-reservations.js";
 import { socialPlanValid } from "./social-rules.js";
 import { routineRevision } from "./wish-policy.js";
 
@@ -215,6 +215,7 @@ export function applyArrangementRepair(state: VillageState, record: RepairRecord
     if (request.action === "cancel") plan.status = "cancelled";
     else {
       const values = Object.fromEntries(record.fields.map((f) => [f.key, request.values[f.key] ?? f.value]));
+      const previous = structuredClone(plan);
       delete plan.wishId;
       delete plan.purpose;
       delete plan.agreement;
@@ -233,6 +234,15 @@ export function applyArrangementRepair(state: VillageState, record: RepairRecord
           routineRevision(state.villagers.find((p) => p.characterId === actor.id)!.agenda!),
         ]),
       );
+      const changed =
+        previous.startMinute !== plan.startMinute ||
+        previous.endMinute !== plan.endMinute ||
+        previous.actors.some((a, i) => a.id !== plan.actors[i].id || a.incarnation !== plan.actors[i].incarnation);
+      if (changed) {
+        delete plan.attendanceOrder;
+        if (plan.actors.some((a) => competingPromises(state, a.id, plan).some((r) => r.id !== plan.id)))
+          throw conflict("Choose a time that keeps the other appointments.");
+      }
       if (!socialPlanValid(state, plan, new Date(at), false))
         throw conflict("Choose an available time and Zone for everyone in this Agenda item.");
     }

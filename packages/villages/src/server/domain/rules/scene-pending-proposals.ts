@@ -162,6 +162,9 @@ export function meetingStillPending(
 ) {
   const local = new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   return (
+    !state.residentPlans.declinedTerms?.includes(
+      state.continuity.records.find((r) => r.id === id)?.offer?.termsVersionId ?? "",
+    ) &&
     !state.residentPlans.appointmentRepairs?.[id] &&
     !state.residentPlans.appointments?.some((row) => row.id === id) &&
     calendarAt(local, time.date, time.startMinute) > local

@@ -22,7 +22,13 @@ import { accessibleVenueRoute } from "./venue-path.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { routineRevision, routineRevisionMatches } from "./wish-policy.js";
-import { refreshAgendaReservations } from "./agenda-reservations.js";
+import {
+  refreshAgendaReservations,
+  invitationAgenda,
+  attendanceChoice,
+  competingPromises,
+  chosenMeeting,
+} from "./agenda-reservations.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { villagePresence } from "./village-projections.js";
@@ -53,6 +59,12 @@ export function nextPlanningDay(now: Date) {
   tomorrow.setDate(tomorrow.getDate() + 1);
   return tomorrow;
 }
+/** Only the recipient can choose between competing invitations in this review. */
+export function competingRevision(village: VillageState, actor: string, plan: SocialPlan) {
+  const conflicts = competingPromises(village, actor, plan);
+  return conflicts.length ? memoryHash(conflicts) : undefined;
+}
+
 export function socialPlanValid(
   village: VillageState,
   plan: SocialPlan,
@@ -89,10 +101,23 @@ export function socialPlanValid(
     (requireFuture && !future && plan.startMinute <= minute)
   )
     return false;
+  const negotiated = plan.kind === "meeting" && plan.followThrough;
+  const sender =
+    negotiated && village.residentPlans.invitations?.find((n) => n.offers.some((o) => o.id === plan.id))?.by;
+  if (sender && competingRevision(village, sender, plan)) return false;
   if (
     village.residentPlans.plans.some(
       (other) =>
         other.id !== plan.id &&
+        !(
+          negotiated &&
+          other.kind === "meeting" &&
+          other.followThrough &&
+          other.status === "planned" &&
+          !other.actors.some(
+            (a) => !village.villagers.some((v) => v.characterId === a.id) && plan.actors.some((p) => p.id === a.id),
+          )
+        ) &&
         (other.status === "planned" || other.status === "completed") &&
         other.dateKey === plan.dateKey &&
         other.startMinute < plan.endMinute &&
@@ -147,13 +172,16 @@ export function socialPlanValid(
         );
       }
       if (!agenda || !routineRevisionMatches(agenda, plan.revisions[actorId]!)) return false;
+      const projectedAgenda = projected.villagers.find((v) => v.characterId === actorId)?.agenda ?? agenda;
       const blocks = agendaBlocksFor(
-        {
-          ...agenda,
-          reservations: projected.villagers
-            .find((resident) => resident.characterId === actorId)
-            ?.agenda?.reservations?.filter((reservation) => reservation.id !== plan.id),
-        },
+        negotiated
+          ? invitationAgenda(projected, projectedAgenda)
+          : {
+              ...agenda,
+              reservations: projected.villagers
+                .find((resident) => resident.characterId === actorId)
+                ?.agenda?.reservations?.filter((reservation) => reservation.id !== plan.id),
+            },
         now,
         village.residentPlans.plans.some((p) => p.id === plan.id && p.status === "planned")
           ? "original-starter"
@@ -214,7 +242,12 @@ export function socialPlanCandidates(
     const actors = group.actors.map(({ characterId: id, incarnation }) => ({ id, incarnation }));
     const actorIds = group.actors.map((actor) => actor.characterId);
     const blocks = group.actors.map((actor) =>
-      agendaBlocksFor(actor.agenda!, day).filter((block) => flexibleAgendaBlock(block) && !restingAgendaBlock(block)),
+      agendaBlocksFor(
+        initiator && group.kind === "meeting" && !here && actor.characterId !== initiator
+          ? invitationAgenda(projected, actor.agenda!)
+          : actor.agenda!,
+        day,
+      ).filter((block) => flexibleAgendaBlock(block) && !restingAgendaBlock(block)),
     );
     const receiver = initiator && actors.length > 1 ? actorIds.findIndex((id) => id !== initiator) : -1;
     // Offer tomorrow when a reply can arrive today or before the meeting tomorrow.
@@ -562,7 +595,9 @@ export function socialContinuationValid(
     plan.endMinute <= minute
   )
     return false;
-  return socialPlanValid(village, plan, now, false);
+  return (
+    socialPlanValid(village, plan, now, false) && plan.actors.every((a) => chosenMeeting(village, a.id, plan.id, now))
+  );
 }
 
 /** The chosen captured candidate and its daily admission publish with the resident result. */
@@ -573,6 +608,7 @@ export function acceptSocialPlan(
   now: Date,
   wishId?: string,
   simulation = false,
+  answer?: { actor: string; revision?: string },
 ) {
   if (id === undefined) return;
   const plan = candidates.find((candidate) => candidate.id === id);
@@ -580,10 +616,23 @@ export function acceptSocialPlan(
   const prior = village.residentPlans.plans.find((row) => row.id === id);
   if (prior) {
     memoryRequire(
-      memoryHash({ ...prior, status: "planned" }) === memoryHash({ ...plan, ...(wishId ? { wishId } : {}) }),
+      memoryHash({ ...prior, status: "planned" }) ===
+        memoryHash({
+          ...plan,
+          ...(prior.attendanceOrder && { attendanceOrder: prior.attendanceOrder }),
+          ...(wishId ? { wishId } : {}),
+        }),
       "free-time plan identity reused",
     );
     return;
+  }
+  if (plan.kind === "meeting" && plan.followThrough) {
+    memoryRequire(
+      plan.actors.every(
+        (a) => competingRevision(village, a.id, plan) === (a.id === answer?.actor ? answer.revision : undefined),
+      ),
+      "An invitation needs a fresh decision after another promise changes",
+    );
   }
   memoryRequire(
     (simulation || !!village.villageLife || village.residentPlans.selectedDate < plan.dateKey) &&
@@ -594,7 +643,17 @@ export function acceptSocialPlan(
     ...village.residentPlans.plans
       .filter((row) => row.followThrough || row.dateKey >= agendaDateKey(localDate(village, now)))
       .slice(-63),
-    { ...structuredClone(plan), ...(wishId ? { wishId } : {}) },
+    {
+      ...structuredClone(plan),
+      ...(plan.kind === "meeting" && plan.followThrough
+        ? attendanceChoice(
+            village,
+            plan.actors.map((a) => a.id),
+            plan,
+          )
+        : {}),
+      ...(wishId ? { wishId } : {}),
+    },
   ];
   if (village.residentPlans.selectedDate < plan.dateKey) village.residentPlans.selectedDate = plan.dateKey;
   refreshAgendaReservations(village);
@@ -633,8 +692,10 @@ export function witnessedConversation(
   });
 }
 export function sceneMeeting(state: VillageState, plan: SocialPlan) {
+  const at = calendarAt(localDate(state, new Date(state.setupAt)), plan.dateKey, plan.startMinute);
   return plan.kind === "meeting" &&
     plan.followThrough &&
+    plan.actors.every((a) => chosenMeeting(state, a.id, plan.id, at)) &&
     plan.actors.every((a) => findCardCharacter(state, a.id)?.incarnation === a.incarnation)
     ? witnessedConversation(
         state,

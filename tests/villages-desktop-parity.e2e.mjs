@@ -519,7 +519,7 @@ await withBrowser(browser, async () => {
     await planning.getByLabel("Activity").fill("Compare maps");
     await planning.getByLabel("From", { exact: true }).fill("11:00");
     await planning.getByLabel("Until", { exact: true }).fill("10:30");
-    await planning.getByRole("button", { name: "Continue in Say" }).click();
+    await planning.getByRole("button", { name: "Send proposal" }).click();
     await expect(planning.getByRole("alert")).toContainText("end time");
     await planning.getByRole("button", { name: "Close Plan a time with Mara", exact: true }).click();
     await expect(menu).toHaveCount(0);
@@ -602,10 +602,9 @@ await withBrowser(browser, async () => {
       await planning.getByLabel("Activity").fill("Walk by the mill");
       await planning.getByLabel("From", { exact: true }).fill("14:00");
       await planning.getByLabel("Until", { exact: true }).fill("14:30");
-      await planning.getByRole("button", { name: "Continue in Say" }).click();
+      await planning.getByRole("textbox", { name: "Your reply" }).fill('"Could we walk by the mill?"');
+      await planning.getByRole("button", { name: "Send proposal" }).click();
       await expect(planning).toHaveCount(0);
-      await composer.fill('"Could we walk by the mill?"');
-      await page.getByRole("button", { name: "Send" }).click();
       await expect.poll(() => lastTurn?.plan?.actorId).toBe("mara");
       assert.equal(lastTurn.message, '"Could we walk by the mill?"');
       assert.equal(lastTurn.plan.activity, "Walk by the mill");

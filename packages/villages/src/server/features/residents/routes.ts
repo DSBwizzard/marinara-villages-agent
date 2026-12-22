@@ -18,7 +18,12 @@ import { generateResidentSignature, readResidentSignature } from "./resident-sig
 import { socialMail } from "./social-mail.js";
 import { continuityWishes } from "../../domain/rules/continuity-library.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { agendaWeek, cancelAgendaAppointment, confirmAgendaAppointment } from "../../domain/rules/agenda-overview.js";
+import {
+  agendaWeek,
+  cancelAgendaAppointment,
+  confirmAgendaAppointment,
+  declineInvitation,
+} from "../../domain/rules/agenda-overview.js";
 import { readKeepsakes } from "../../domain/rules/mailbox-view.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { keepsakeArt } from "./keepsake-art.js";
@@ -301,15 +306,21 @@ export function registerAgendaRoutes(engine: FastifyInstance) {
     try {
       const id = readCharacterId(request.params.characterId);
       const command = z
-        .object({ token: z.string().regex(/^[a-f0-9]{64}$/u), cancel: z.literal(true).optional() })
+        .object({
+          token: z.string().regex(/^[a-f0-9]{64}$/u),
+          cancel: z.literal(true).optional(),
+          decline: z.literal(true).optional(),
+        })
         .strict()
         .safeParse(request.body);
       if (!command.success) throw badRequest("Choose an appointment from the Agenda.");
-      const { token, cancel } = command.data;
+      const { token, cancel, decline } = command.data;
+      if (cancel && decline) throw badRequest("Choose one appointment action.");
       const state = await mutateVillageState(
         (world) => {
           const now = villageNow(world.clock?.advanceMs ?? 0);
-          if (cancel) cancelAgendaAppointment(world, id, token, now);
+          if (decline) declineInvitation(world, id, token, now);
+          else if (cancel) cancelAgendaAppointment(world, id, token, now);
           else confirmAgendaAppointment(world, id, token, now);
         },
         { memories: true },

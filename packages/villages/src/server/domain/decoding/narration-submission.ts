@@ -224,6 +224,9 @@ const saved = z
             agendaOptions.optional().safeParse(row.agendaOptions).success &&
             agendaVenues.optional().safeParse(row.agendaVenues).success &&
             scenePlan.optional().safeParse(row.proposedTime).success &&
+            scenePlan.optional().safeParse(row.residentProposal).success &&
+            z.array(scenePlan).max(96).optional().safeParse(row.meetingChoices).success &&
+            z.string().length(64).optional().safeParse(row.proposedCommitments).success &&
             repairs.safeParse(row.repairs).success &&
             (row.circumstance === null || row.circumstance?.source === "scene") &&
             row.source?.scene?.version === 5 &&

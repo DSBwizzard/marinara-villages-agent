@@ -7,6 +7,8 @@ import { createVillageRepository } from "../packages/villages/src/server/adapter
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import {
   sceneAppointmentChoices,
+  meetingHere,
+  playerTimes,
   suggestedPlanning,
   scenePlanningContext,
   suggestedMeetingTimes,
@@ -246,11 +248,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal((await read("offers")).residents[0].suggestsPlan, undefined);
     await send("Noon?", "Maybe. [accept] I must check first.", [], [], true, undefined, false, plan);
     const mismatch = await send("Noon?", "[decline] I will be there.", [], [], true, undefined, false, plan);
-    assert(
-      mismatch
-        .json()
-        .recordEvents.some((row: { text: string }) => row.text === "No appointment to confirm. Nothing booked."),
-    );
+    assert(mismatch.json().recordEvents.some((row: { text: string }) => row.text === "No agreement. Nothing booked."));
     assert(host.scene().lines.some((row) => row.content === "I will be there."));
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send("Noon?", "[decline] Tomorrow might work.", [], [], true, undefined, false, plan);
@@ -270,19 +268,14 @@ await runCase("scene-proposals/planning", async () => {
     const exchange = (await world()).episodes.records.at(-1)!.segments;
     assert(exchange.some((line) => line.kind === "narration" && line.content === mixed && line.speakerId !== "mara"));
     const choices = sceneAppointmentChoices(await world(), host.scene(), new Date());
-    assert.equal(choices.length, 1);
-    assert.equal(choices[0].actorId, "mara");
-    assert.match(
-      scenePlanningContext(await world(), host.scene(), ["mara"], new Date())[0].text,
-      /Awaiting player confirmation/,
-    );
-    const [offer] = agendaWeek(await world(), "mara", new Date(), false).pending ?? [];
+    assert.equal(choices.length, 0);
+    const [offer] = agendaWeek(await world(), "mara", new Date(), false).confirmed ?? [];
     assert(offer);
     assert.deepEqual(offer.time, plan.time);
     assert.equal(offer.activity, plan.activity);
     const submitted = host.scene().submissions.at(-1)!;
     assert.deepEqual(submitted.plan, plan);
-    assert.equal(choices[0].token, offer.token);
+    assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending, undefined);
     const repaired = structuredClone(await world());
     const accepted = repaired.episodes.records.at(-1)!;
     assert.equal(accepted.segments.length, 2);
@@ -297,14 +290,13 @@ await runCase("scene-proposals/planning", async () => {
     assert.throws(() => confirmAgendaAppointment(repaired, "mara", offer.token, new Date()), /changed/);
 
     assert.equal((await post("/agendas/mara/appointments", { token: offer.token + "0" })).statusCode >= 400, true);
-    assert.equal(choices[0].name, "Mara");
+
     const status = await host.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + submitted.id,
     });
     assert.deepEqual(status.json().operation.submittedPlan, plan);
-    assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
-    assert.equal((await post("/agendas/mara/appointments", { token: offer.token })).statusCode, 200);
+    assert.equal((await post("/agendas/mara/appointments", { token: offer.token })).statusCode, 409);
     assert.equal((await world()).residentPlans.appointments?.length, 1);
     await send("What did we arrange?", "Mara: “Next week, I think.”", [
       '"status":"upcoming"',
@@ -323,6 +315,34 @@ await runCase("scene-proposals/planning", async () => {
       false,
       { ...plan, time: { ...plan.time, startMinute: 780, endMinute: 810 } },
     );
+    const earlier = agendaWeek(await world(), "mara", new Date(), false).confirmed![0];
+    const competing = { ...plan, activity: "Draw a portrait" };
+    await send(
+      "Could we do portraits at noon?",
+      "[accept] I'll bring charcoal.",
+      ["privatePriorPromise"],
+      [],
+      true,
+      undefined,
+      false,
+      competing,
+    );
+    const both = await world();
+    assert.equal(playerTimes(both, new Date()).length, 2);
+    const newDate = both.residentPlans.appointments!.find((row) => row.activity === competing.activity)!;
+    const atNoon = new Date("2026-11-11T12:05:00Z");
+    assert.equal(meetingHere(both, host.scene(), atNoon)?.booking, newDate.id);
+    assert.equal(
+      captureSceneAttendance(both, "mill", atNoon).occupants.find((a) => a.characterId === "mara")?.doing,
+      competing.activity,
+    );
+    const change = { ...plan, replaces: earlier.token, time: { ...plan.time, startMinute: 840, endMinute: 870 } };
+    await send("Move our map session to two?", "[decline] Let's keep it.", [], [], true, undefined, false, change);
+    assert.equal((await world()).residentPlans.appointments!.filter((b) => !b.cancelled).length, 2);
+    await send("How about two?", "[accept] All right, two.", [], [], true, undefined, false, change);
+    const moved = await world();
+    assert(moved.residentPlans.appointments?.some((b) => b.id === earlier.id && b.cancelled));
+    assert.equal(moved.residentPlans.appointments?.filter((b) => !b.cancelled).length, 2);
     const fit = host.model.fitContext;
     host.model.fitContext = (messages, options) => {
       mock.timers.setTime(Date.parse("2026-11-12T10:00:00.000Z"));
@@ -339,13 +359,13 @@ await runCase("scene-proposals/planning", async () => {
         submissionId: randomUUID(),
         mode: "chat",
         targetId: "mara",
-        plan,
+        plan: { ...plan, time: { ...plan.time, date: "2026-11-10" } },
         ...mixed,
         expectedSceneRevision: host.scene().sceneRevision,
       });
       const quoted = mixed.message.includes("Tea");
       assert.equal(response.statusCode, quoted ? 409 : 400, response.body);
-      assert.match(response.body, quoted ? /appointment is unavailable/ : /Quote your words/);
+      assert.match(response.body, quoted ? /later start/ : /Quote your words/);
     }
     const stale = await post("/rooms/turn", {
       sessionId: "browser",
@@ -357,7 +377,7 @@ await runCase("scene-proposals/planning", async () => {
       expectedSceneRevision: host.scene().sceneRevision,
     });
     assert.equal(dispatches, 0);
-    assert.match(stale.body, /appointment is unavailable/);
+    assert.match(stale.body, /later start/);
   } finally {
     await host.stop();
     mock.timers.reset();
@@ -372,11 +392,34 @@ await runCase("scene-proposals/counter", async () => {
   try {
     const schedule = { date: "2026-11-11", startMinute: 750, endMinute: 780, venueId: "mill", zoneId: "exterior" };
     const propose = (activity: string, startMinute: number) =>
-      send("Could we meet tomorrow?", "[accept] I'd like that.", [], [], true, undefined, false, {
-        actorId: "mara",
-        activity,
-        time: { ...schedule, startMinute, endMinute: startMinute + 30 },
-      });
+      send(
+        "Could we meet tomorrow?",
+        "[counter 2] Could we try another time?",
+        ["Counter options"],
+        [],
+        true,
+        undefined,
+        false,
+        {
+          actorId: "mara",
+          activity,
+          time: { ...schedule, startMinute, endMinute: startMinute + 30 },
+        },
+      );
+    await send("Have you still got that book?", "Mara: [plan 2 | Read the atlas] “Bring it to the mill tomorrow?”", [
+      "Mara options:",
+    ]);
+    const [invite] = await offers();
+    assert.equal(invite?.activity, "Read the atlas");
+    assert.equal(invite.time.date, "2026-11-11");
+    assert(!JSON.stringify((await world()).episodes.records.at(-1)).includes("[plan 2"));
+    assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
+    await discuss("Read the atlas", "Another day?", mara("Let’s leave it.", "proposal 1 withdraw"), ["already signed"]);
+    await send("What else?", "Mara: [plan 2 | Tea] “Tea at noon?”", ["Mara options:"]);
+    const [declined] = await offers();
+    assert.equal((await post("/agendas/mara/appointments", { token: declined.token, decline: true })).statusCode, 200);
+    assert.equal((await offers()).length, 0);
+    assert.equal((await post("/agendas/mara/appointments", { token: declined.token })).statusCode, 409);
     await propose("Compare maps", 750);
     const next = await offers();
     assert.equal(next.length, 1);
@@ -411,8 +454,9 @@ await runCase("scene-proposals/counter", async () => {
     assert.equal((await post("/agendas/mara/appointments", { token: tea.token })).statusCode, 409);
     assert.equal((await world()).residentPlans.appointments?.length, 1);
     const booked = (await world()).residentPlans.appointments![0]!;
+    const meetingTime = new Date(Date.parse(booked.time.date + "T00:00:00Z") + (booked.time.startMinute + 5) * 60000);
     const attended = async () =>
-      captureSceneAttendance(await world(), booked.time.venueId, new Date("2026-11-11T12:35:00Z")).occupants.some(
+      captureSceneAttendance(await world(), booked.time.venueId, meetingTime).occupants.some(
         (o) => o.characterId === "mara" && o.doing === "Compare maps",
       );
     assert(await attended());
@@ -446,7 +490,7 @@ await runCase("scene-proposals/counter", async () => {
     assert(!agendaWeek(cancelled, "mara", new Date(), false).confirmed?.length);
     assert(cancelled.residentPlans.appointments?.find((a) => a.id === booked.id)?.cancelled);
     assert(
-      !captureSceneAttendance(cancelled, booked.time.venueId, new Date("2026-11-11T12:35:00Z")).occupants.some(
+      !captureSceneAttendance(cancelled, booked.time.venueId, meetingTime).occupants.some(
         (o) => o.doing === "Compare atlases",
       ),
     );

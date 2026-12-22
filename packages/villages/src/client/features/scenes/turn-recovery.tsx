@@ -76,6 +76,8 @@ export function sameScenePlan(a?: ScenePlan, b?: ScenePlan) {
   return (
     a.actorId === b.actorId &&
     a.activity === b.activity &&
+    a.replaces === b.replaces &&
+    a.replyTo === b.replyTo &&
     a.time.date === b.time.date &&
     a.time.startMinute === b.time.startMinute &&
     a.time.endMinute === b.time.endMinute &&
