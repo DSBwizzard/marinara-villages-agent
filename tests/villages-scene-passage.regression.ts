@@ -2015,6 +2015,12 @@ await runCase("scene-passage/trailer", async () => {
   assert(!isolated.value?.keep);
   assert.equal(isolated.issue, "invalid_private_record");
   const privateList = '\n\n["I hope nobody else knows."]';
+  for (const ending of ["", "\n[memories]: []", named]) {
+    const masked = invite + '\n\nKit: [ "Unspoken" ]' + ending;
+    assert.equal(readScenePassage(masked, group, names, true, "Rin").value, null);
+    // Duplicate display names can leave the room without any usable caption.
+    assert.equal(readScenePassage(masked, { ...group, publicLines: undefined }, () => undefined, true).value, null);
+  }
   assert.deepEqual(readScenePassage(invite + privateList + "\n" + deed, group, names, true), isolated);
   for (const ambiguous of [
     privateList,

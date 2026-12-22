@@ -227,8 +227,6 @@ export function readScenePassage(
           prose = prose.slice(0, note.index).trimEnd();
           trailer = "";
         }
-        // A caption can mask another private list in the middle of the story.
-        if (!trailer && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
       }
     }
     if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1))) {
@@ -274,6 +272,8 @@ export function readScenePassage(
       trailer = "";
     }
   }
+  // A speaker caption can hide a private list, even without an assessment.
+  if (scope.kind === "room" && scope.boundedNotes && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
   const movement = /\n[ \t]*\[move\b[^\r\n\[\]]*\]$/iu.exec(prose);
