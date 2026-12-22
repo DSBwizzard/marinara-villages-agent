@@ -105,6 +105,15 @@ const activityDispatched = (job: Job) =>
   job.requests > 0 || job.attemptHistory?.some((attempt) => attempt.requests > 0) === true;
 const uncertainAttempt = (job: Job) =>
   backgroundRecoveryState({ ...job, replacement: undefined, status: "obsolete" }) === "uncertain";
+// Project only current roster IDs. A replacement with the same card must not inherit an old failure.
+function arrivalIds(job: Job, state: VillageState) {
+  const { actors, pending } = asRecord(asRecord(job.input).source);
+  if (!Array.isArray(actors) || !Array.isArray(pending)) return [];
+  const captured = new Map(actors.map((actor) => [asRecord(actor).id, asRecord(actor).incarnation]));
+  return [...state.villagers, ...(state.visitors ?? [])]
+    .filter((p) => pending.includes(p.characterId) && captured.get(p.characterId) === p.incarnation)
+    .map((p) => p.characterId);
+}
 function holdReplacement(job: Job): Job {
   const message = "The replaced request has an uncertain outcome. Retry deliberately.";
   return {
@@ -1778,6 +1787,25 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     ports.activityChanged?.();
     return settled;
   }
+  async function reviewHistory(job: Job, review: unknown) {
+    const handler = handlers.get("starting-ties");
+    const state = await readForJob(job);
+    const acknowledged = job.hasResult && state.backgroundReceipts[slotId(job)] === job.id;
+    if (!handler || (!acknowledged && !handler.valid(state, job.input)))
+      throw conflict("Starting history changed. Refresh before using the saved reply.");
+    if (!job.hasResult) return handler.recoverSavedResult?.(job.input, job.steps, review);
+    // Preserve the validated result across storage failures, including lost acknowledgements.
+    const step = job.steps.at(-1);
+    const choice = asRecord(review);
+    if (
+      !step?.responseRef ||
+      step.status !== "completed" ||
+      Object.keys(choice).length !== 1 ||
+      choice.citedNotesFrom !== step.responseRef.digest
+    )
+      throw conflict("The saved starting history changed during review.");
+    return job.result;
+  }
   async function retryBackgroundJob(
     id: string,
     expectedAttempt: number,
@@ -1874,16 +1902,14 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     } else if (reviewing) {
       if (
         savedPrior.kind !== "starting-ties" ||
-        savedPrior.status !== "failed" ||
-        savedPrior.hasResult ||
+        !["failed", "interrupted", "paused"].includes(savedPrior.status) ||
+        uncertainAttempt(savedPrior) ||
         savedPrior.replacement ||
         savedPrior.partialResult ||
         running.has(id)
       )
         throw conflict("That starting history is unavailable for review.");
-      const result = handlers
-        .get(savedPrior.kind)
-        ?.recoverSavedResult?.(savedPrior.input, savedPrior.steps, startingHistoryReview);
+      const result = await reviewHistory(savedPrior, startingHistoryReview);
       if (result === undefined) throw badRequest("The saved response could not be reviewed.");
       recovered = { result };
     } else if (
@@ -1967,8 +1993,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         if (reviewing) {
           if (
             job.kind !== "starting-ties" ||
-            job.status !== "failed" ||
-            job.hasResult ||
+            job.status !== savedPrior.status ||
+            job.hasResult !== savedPrior.hasResult ||
+            uncertainAttempt(job) ||
             job.partialResult ||
             job.replacement ||
             !recovered ||
@@ -1976,7 +2003,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             job.steps.at(-1)?.responseRef?.digest !== savedPrior.steps.at(-1)?.responseRef?.digest
           )
             throw conflict("That saved starting history changed during review.");
-          job.input = { ...asRecord(job.input), startingHistoryReview };
+          job.input = { startingHistoryReview, ...asRecord(job.input) };
         }
         if (
           rejectedStep !== rejectedResidentSourceStep(job) ||
@@ -2176,10 +2203,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           }
         continue;
       }
+      const stopped = ["failed", "interrupted", "paused"].includes(job.status);
       const historyStep =
         job.kind === "starting-ties" &&
-        job.status === "failed" &&
-        !job.hasResult &&
+        stopped &&
+        !uncertainAttempt(job) &&
         !job.partialResult &&
         !job.replacement &&
         !running.has(record.id)
@@ -2198,17 +2226,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         // A readable envelope alone does not mean the saved citations are usable.
         try {
           const saved = await backgroundResponseStore(documents).decode(job);
-          const handler = handlers.get("starting-ties");
-          if (
-            !handler?.valid(await readForJob(saved), saved.input) ||
-            !handler.recoverSavedResult?.(saved.input, saved.steps, { citedNotesFrom: savedHistoryDigest })
-          )
-            savedHistoryDigest = undefined;
+          if (!(await reviewHistory(saved, { citedNotesFrom: savedHistoryDigest }))) savedHistoryDigest = undefined;
         } catch {
           savedHistoryDigest = undefined;
         }
       }
-      const stopped = ["failed", "interrupted", "paused"].includes(job.status);
       const simulation = !!job.simulationStep;
       let saved = !simulation && backgroundRecoveryState(job) === "recoverable";
       let canSkip = !!job.skipPending;
@@ -2245,6 +2267,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           job.steps.filter((step, index) => step.status === "completed" && index !== job.failedStep).length,
         requests: job.requests,
         ...(asRecord(job.input).foundingContract === 1 ? { foundingTask: true as const } : {}),
+        ...(job.kind === "starting-ties" && job.input ? { arrivalIds: arrivalIds(job, state) } : {}),
         ...(savedHistoryDigest ? { savedHistoryDigest } : {}),
         tokens: job.usageComplete ? job.tokens : null,
         error: job.error,

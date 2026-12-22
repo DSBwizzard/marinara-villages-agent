@@ -10,7 +10,14 @@ import type {
   VillageCardCharacter,
   VillageVillagerCardSnapshot,
 } from "../../domain/models/world.js";
-import { asRecord, asString, asStringArray, asTrimmedString, condense } from "../../domain/rules/coerce.js";
+import {
+  asRecord,
+  asString,
+  asStringArray,
+  asTrimmedString,
+  condense,
+  descriptionSummary,
+} from "../../domain/rules/coerce.js";
 import { villagesResources } from "./runtime-host.js";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
 import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
@@ -108,8 +115,7 @@ export function readVillagerCard(record: CapabilityCharacterRecord): VillagerCar
   // Card prose is authored with the Engine's macros. Resolve them here, once,
   // so no consumer can leak a raw `{{char}}` into a tile or a prompt.
   const expand = (value: unknown) => expandCardMacros(asString(value), name);
-  const summary =
-    asTrimmedString(data.summary) || condense(expand(data.description).replace(/\{\{user\}\}/gi, "the player"), 180);
+  const summary = asTrimmedString(data.summary) || descriptionSummary(expand(data.description));
   return {
     id: record.id,
     name,

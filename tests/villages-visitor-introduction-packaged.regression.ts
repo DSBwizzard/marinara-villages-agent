@@ -31,10 +31,25 @@ async function closeIntroduction(scene: { id: string; sceneRevision: number }) {
   server.model.chatComplete = async (messages) => {
     const packet = JSON.parse(messages[1].content);
     assert.deepEqual(packet.pending, ["__professor_mari__"]);
+    assert.match(messages[0].content, /Skip self-descriptions/);
+    const description = packet.sources.find(
+      (row: { from: string }) => row.from === "card:__professor_mari__:description",
+    );
+    assert.equal(description.passages.length, 2);
+    assert.match(description.passages[0][1], /helped found the Village/);
+    assert.match(description.passages[1][1], /aware of the dialogue boxes/);
     preparations++;
     return {
       content: JSON.stringify({
-        notes: [],
+        notes: [
+          {
+            for: packet.pending,
+            about: packet.pending,
+            class: "perspective",
+            text: "I am the guide.",
+            citations: [description.passages[0][0]],
+          },
+        ],
         conflicts: [],
         retain: Object.fromEntries(packet.readCards.map((id: string) => [id, []])),
       }),
@@ -239,6 +254,8 @@ try {
   assert.equal(stay.visitorNotice?.venueId, publicVenue.id);
   const normalComplete = server.model.chatComplete;
   server.model.chatComplete = async (messages: any[]) => {
+    assert.match(JSON.stringify(messages), /She occasionally seems aware of the dialogue boxes/);
+    assert.doesNotMatch(JSON.stringify(messages), /warm, playful traveling guide who helped found the Village/);
     await normalComplete(messages);
     assert(
       !JSON.stringify(messages).includes("prepared explanation of Visitors"),
