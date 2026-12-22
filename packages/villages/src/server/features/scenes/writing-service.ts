@@ -765,7 +765,7 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'After the scene, did anyone’s trust, affection or boundaries change enough to matter next time? End with one private line. Use [memories]: [] for no change or [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}]. Only the subject’s own words or [action ID]: deed witnessed this turn can support a change.'
+                ? 'Write the scene, then one private line. Use [memories]: [] for passing reactions. If a listener would treat someone differently next time because of that person’s own words or [action ID]: deed witnessed now, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
@@ -813,7 +813,7 @@ export function createSceneWriting({
                   ].join("\n")
                 : "",
             },
-            { text: changes },
+            { text: peers ? "" : changes },
           ],
           circumstances: [
             ...references.filter((part) => !roomBackground(part)).map(({ block }) => block),
@@ -845,6 +845,8 @@ export function createSceneWriting({
           blocks,
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
+          // Keep the group's closing assessment separate from the player's words and public evidence.
+          peers ? changes : undefined,
         );
         return {
           fitted,
