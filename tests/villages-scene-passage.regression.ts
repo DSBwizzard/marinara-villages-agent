@@ -684,7 +684,7 @@ await runCase("scene-passage/full-room", async () => {
           return { content: "Kit takes the parcel.", finishReason: "stop" };
         };
         await send(reopened, "cup-after", "Where do things stand?");
-        const tail = "She takes a sip. “Or perhaps not.”";
+        const tail = "Kit takes a sip. “Or perhaps not.”";
         reopened.model.chatComplete = async () => ({
           content:
             "Mara: “I was wrong.” " +
@@ -701,6 +701,12 @@ await runCase("scene-passage/full-room", async () => {
         );
         assert.equal(saved.e.segments[0].speakerId, "mara");
         assert.equal(saved.e.segments[1].kind, "narration");
+        assert(!saved.e.segments[1].respondentId);
+        assert(
+          sceneReadingSteps(admission.lines, "admission").some(
+            (s) => s.speakerId === "mara" && s.text === "“I was wrong.” " + tail,
+          ),
+        );
         assert(!saved.e.segments[1].performedBy && !saved.e.segments[1].contributorId);
         assert(saved.view("kit").some((s) => s.text === "I was wrong." && s.channel === "words"));
         assert(!saved.view("guest").length);

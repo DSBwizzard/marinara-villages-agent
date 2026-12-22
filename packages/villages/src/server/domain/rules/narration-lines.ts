@@ -232,10 +232,12 @@ export function narrationLines(
     version: 5,
     participants: cast,
     lines: lines.map((line, index) => {
-      const portrait = portraitOf(line);
+      const row = reply.segments[index];
+      // A split paragraph already has its speaker. A name in the prose
+      // that follows does not introduce another line of dialogue.
+      const portrait = passage && row.readingBeat ? undefined : portraitOf(line);
       const person = cast.find((person) => person.characterId === (line.contributorId ?? portrait ?? line.speakerId));
       memoryRequire(line.kind === "narration" || person, "narration speaker has no captured identity");
-      const row = reply.segments[index];
       const paragraphStarts = row.paragraphStarts?.filter((start) => start > 0 && start < line.content.length);
       const readingBeat = line.readingBeat ?? row.readingBeat;
       let agendaDetail: string | undefined;
