@@ -621,7 +621,7 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Follow what matters to the person addressed. Let relationships shape who joins in. Stay with the exchange as people interrupt, answer each other or reconsider what they were saying. Give each voice its own rhythm, vocabulary and hesitations. A quiet gesture can be enough. Let a silence stand. Leave room for the player. " +
+                ? "Play the residents. Each wants something of their own. Let them pursue it, change their mind or refuse. Follow through on what they can do for themselves. Give each their own cadence, vocabulary and way of showing feeling. Let them talk to each other. A comeback can interrupt a sentence or change what happens next. Let quiet moments breathe. Hand back when the player has a real choice. " +
                   ownership +
                   " " +
                   publicView
@@ -664,7 +664,7 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise the present. Follow the last exchange. Keep roles and terms exact. Use the latest witnessed change or correction. Keep offers, acceptance and follow-through separate. Only a completed handoff transfers possession. Leave gaps uncertain.",
+              text: "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession.",
             },
             ...(!remote && !solo
               ? [
@@ -673,7 +673,7 @@ export function createSceneWriting({
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
                         ? (people.length > 1
-                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
+                            ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter.\n"
                             : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
                           labels.join(" or ")
                         : "Keep private reflections internal."),
@@ -723,7 +723,10 @@ export function createSceneWriting({
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
-          "Show its outcome once. It can fail. Make clear who did what as far as witnesses can tell. Keep concealed details private.";
+          "Show its outcome once. It can fail. Keep concealed details private." +
+          (reaction && attempt
+            ? " Start the player’s own visible deed with [action player]: in a separate paragraph. Leave it out if no such deed is witnessed."
+            : "");
         const cue = planning.length
           ? "If " +
             (planning.length === 1 ? planning[0].name : "a listed resident") +
@@ -742,9 +745,7 @@ export function createSceneWriting({
             "\nOnly these words arrived this turn. Answer each part from what you heard. Say when something was out of sight."
           : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
             ? player.name +
-              (writerSubmission[0].kind === "speech"
-                ? " speaks only (no action or handoff)."
-                : " attempts only this action. " + outcome) +
+              (writerSubmission[0].kind === "speech" ? " says:" : " attempts only this action. " + outcome) +
               "\n" +
               writerInput
             : passage.privateGuidance || solo
@@ -764,13 +765,13 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. Base a change only on the subject’s own words or [action ID]: deed witnessed now. Use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"how I now feel about them"}].'
+                ? 'After the scene, did anyone’s trust, affection or boundaries change enough to matter next time? End with one private line. Use [memories]: [] for no change or [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}]. Only the subject’s own words or [action ID]: deed witnessed this turn can support a change.'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['Use "about":"player" only for a witnessed result marked [action player]:.'] : []),
-              "Once per direction. Give the listener’s own feelings in first person without retelling events. Keep what still matters, including doubts and boundaries. Never assume another mind.",
+              "Once per pair and direction. Keep what still matters. Give only the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
         const blocks = buildVenueSceneBlocks({

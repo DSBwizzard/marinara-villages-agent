@@ -80,7 +80,7 @@ await runCase("scene-passage/reaction", async () => {
       assert.equal(viewNow(demo), "I trust them.");
       demo.model.chatComplete = async () => ({
         content:
-          'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
+          'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I distrust them."}]',
         finishReason: "stop",
       });
       await send(demo, "uncredited-coat", "I look around.", "do");
@@ -542,15 +542,16 @@ await runCase("scene-passage/full-room", async () => {
       const attitudes = messages.find((row) => row.content.includes("Private Perspectives"))?.content;
       assert(attitudes?.includes('["kit","mara","I still want to make time for her."]'));
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
-      assert(messages.some((m) => m.content.includes("Stay here through the last line")));
+      assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
       const format = messages[1].content;
-      assert(messages[0].content.includes("relationships shape who joins in"));
-      assert(messages[0].content.includes("each voice its own rhythm"));
-      assert(messages[0].content.includes("answer each other or reconsider"));
-      assert(messages[0].content.includes("Leave room for the player"));
+      assert(messages[0].content.includes("Follow through on what they can do for themselves"));
+      assert(messages[0].content.includes("their own cadence"));
+      assert(messages[0].content.includes("talk to each other"));
+      assert(messages[0].content.includes("Hand back when the player has a real choice"));
       assert(!format.includes("Stay with a personal exchange"));
       const names = ["Mara", "jay", "kit", "nell"];
       assert(format.includes("Put speech on its own line"));
+      assert(format.includes("Let voices run straight into each other during banter"));
       const captions = format.split("\n").at(-1)!;
       assert.deepEqual(
         captions.split(" or ").sort(),
@@ -562,14 +563,15 @@ await runCase("scene-passage/full-room", async () => {
       assert.equal(sharedHours.length, 1);
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
       const changes = messages.find((m) => m.content.includes("[memories]"))!.content;
-      assert(changes.includes('"owner":"listener ID","about":"speaker ID","perspective":"how I now feel about them"'));
+      assert(changes.includes('"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"'));
       assert(changes.includes("Omit about for player speech."));
+      assert(changes.includes("one private line"));
       assert(!changes.includes('"about":"player"'));
       assert(changes.includes("without retelling events"));
-      assert(changes.includes("[memories]: [] unless a lasting view changed"));
+      assert(changes.includes("[memories]: [] for no change"));
       assert(changes.includes("subject’s own words"));
       const invitation = changes.indexOf("Keep the invitation in that spoken line.");
-      assert(invitation >= 0 && invitation < changes.indexOf("one private line after all dialogue"));
+      assert(invitation >= 0 && invitation < changes.indexOf("After the scene,"));
       assert(messages[1].cacheBreakpoint);
       return {
         content:
@@ -1401,8 +1403,8 @@ await runCase("scene-passage/offer", async () => {
     h.model.chatComplete = async (messages) => {
       calls++;
       const [boundary, parts] = messages.at(-1)!.content.split("\n");
-      assert.match(boundary, /no action/);
-      assert.match(boundary, /no action or handoff/);
+      assert.match(boundary, / says:$/u);
+      assert(!boundary.includes("handoff"));
       assert(messages.some((m) => m.content.includes('"presentHereNow":["player","mara"]')));
       assert.equal(parts, JSON.stringify(offer));
       assert(!messages[0].content.includes("someone else"));
@@ -1438,13 +1440,12 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[0].content.includes("Only the player's own words can commit them"));
         assert(messages[0].content.includes("The game handles access and bookings"));
         const reminder = messages.find((row) => row.cacheBreakpoint)!.content;
-        assert(reminder.includes("Follow the last exchange"));
+        assert(reminder.includes("Continue from the last exchange"));
         const credit = messages.findIndex((m) => m.content.includes("original speaker’s words"));
         assert(credit > history && credit < messages.length - 1);
         assert(messages[credit].content.includes("witnessed action"));
         assert(!messages[credit].cacheBreakpoint);
-        assert(reminder.includes("Keep offers, acceptance and follow-through separate"));
-        assert(reminder.includes("completed handoff"));
+        assert(reminder.includes("An offer alone changes no agreement or possession"));
         assert(!boundary.includes("lasting trust"));
         assert(!boundary.includes("wait for the player to act"));
         return { content: "Mara slides the pin home. “Perfect. What do you take in yours?”", finishReason: "stop" };
@@ -1491,10 +1492,11 @@ await runCase("scene-passage/cup", async () => {
     const failed = "The cup catches on the warped board and stays where it was. Mara catches the saucer.";
     h.model.chatComplete = async (messages) => {
       assert(messages.at(-1)!.content.includes("Show its outcome once"));
-      assert(messages.at(-1)!.content.includes("who did what as far as witnesses can tell"));
+      assert(messages.at(-1)!.content.includes("own visible deed with [action player]:"));
+      assert(messages.at(-1)!.content.includes("if no such deed is witnessed"));
       assert(messages.at(-1)!.content.includes("It can fail"));
       assert(messages.at(-1)!.content.includes("hidden coin"));
-      assert(messages.some((m) => m.content.includes("Stay here through the last line")));
+      assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
       assert(!messages.at(-1)!.content.startsWith("[spoken]"));
       prefix = JSON.stringify(messages.slice(0, messages.findIndex((row) => row.cacheBreakpoint) + 1));
       return { content: "[action]: " + failed, finishReason: "stop" };
@@ -1511,9 +1513,9 @@ await runCase("scene-passage/cup", async () => {
       assert(cause > 1 && messages[cause].cacheBreakpoint);
       assert.equal(JSON.stringify(messages.slice(0, messages.findIndex((row) => row.cacheBreakpoint) + 1)), prefix);
       assert(messages[cause - 1].content.includes("Witnessed events follow."));
-      assert(messages.slice(0, cause).some((m) => m.content.includes("latest witnessed change")));
+      assert(messages.slice(0, cause).some((m) => m.content.includes("latest witnessed events")));
       assert(!messages.some((m) => m.content.includes("hidden coin")));
-      assert(!messages.at(-1)!.content.includes("who did what as far as witnesses can tell"));
+      assert(!messages.at(-1)!.content.includes("own visible deed"));
       assert(messages.at(-1)!.content.includes("Was it my push"));
       assert(messages.at(-1)!.content.startsWith("[spoken]"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
