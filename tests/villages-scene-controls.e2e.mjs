@@ -101,6 +101,7 @@ await withBrowser(browser, async () => {
       let turns = 0;
       let offerPending = count === 1;
       let appointmentPending = count === 2;
+      let planningResident = residents[1];
       await page.route("**/api/villages**", async (route) => {
         const path = new URL(route.request().url()).pathname;
         let value = fixture;
@@ -124,13 +125,13 @@ await withBrowser(browser, async () => {
           };
         else if (path.endsWith("/rooms/" + session.id + "/planning")) {
           const actorId = new URL(route.request().url()).searchParams.get("actorId");
-          assert.equal(actorId, residents[1].characterId);
+          assert.equal(actorId, planningResident.characterId);
           value = {
             today: "2027-04-02",
             suggestions: [
               { date: "2027-04-03", startMinute: 360, endMinute: 390, venueId: "mill", zoneId: "workshop" },
             ],
-            residents: [{ id: actorId, name: residents[1].name }],
+            residents: [{ id: actorId, name: planningResident.name }],
             places: [
               {
                 id: "mill",
@@ -350,6 +351,7 @@ await withBrowser(browser, async () => {
         await expect(appointment).toContainText("Tomorrow");
         if (process.env.VILLAGES_VISUAL_OUTPUT)
           await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "invitation-" + width + ".png") });
+        planningResident = residents[0];
         await appointment.getByRole("button", { name: "Suggest changes" }).click();
         const counter = page.getByRole("dialog", { name: "Suggest changes" });
         await expect(counter.getByLabel("Activity")).toHaveValue("Tea");
