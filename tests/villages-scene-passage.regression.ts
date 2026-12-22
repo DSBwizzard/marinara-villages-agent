@@ -533,6 +533,7 @@ await runCase("scene-passage/full-room", async () => {
   const gesture = "Mara draws the green cup closer.";
   const promise = "I’ll save you the last slice.";
   const aside = "[murmuring] “Still warm” — a pause — “if we're lucky.”";
+  const turn = "Mara turns the cup.";
   const mixed = "Mara looks up. Mara: “Here?” Mara pauses. Mara: “Really?”";
   const shown = "Mara looks up. “Here?” Mara pauses. “Really?”";
   const literal = "Mara reads “A note. Mara: yes.”";
@@ -560,12 +561,12 @@ await runCase("scene-passage/full-room", async () => {
       return {
         content:
           "Mara: “Wait.”\n\n" +
-          [aside, mixed, ...unchanged].join("\n\n") +
+          [aside, mixed, "Mara (witnessed action): " + turn, ...unchanged].join("\n\n") +
           "\n\n[action mara]: " +
           gesture +
           "\n\nMara: “" +
           promise +
-          '”\n[memories]: [{"owner":"kit","about":"mara","perspective":"I trust them."},{"owner":"nell","about":"player","perspective":"I trust them."},{"owner":"guest","about":"player","perspective":"I trust them."}]',
+          '”\n**[memories]**: [{"owner":"kit","about":"mara","perspective":"I trust them."},{"owner":"nell","about":"player","perspective":"I trust them."},{"owner":"guest","about":"player","perspective":"I trust them."}]',
         finishReason: "stop",
       };
     };
@@ -590,6 +591,11 @@ await runCase("scene-passage/full-room", async () => {
       assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
       assert(e.segments.some((s) => s.kind === "narration" && !s.contributorId && s.content === aside));
       assert(first.lines.some((line: { content: string }) => line.content === aside));
+      assert(first.lines.some((line: { content: string }) => line.content === turn));
+      const echo = e.segments.find((s) => s.content === turn)!;
+      assert.equal(echo.kind, "narration");
+      assert(!echo.performedBy && !echo.contributorId && !echo.suggestsPlan);
+      assert(!JSON.stringify(e.segments).includes("(witnessed action)"));
       const saved = e.segments.find((s) => s.content === mixed)!;
       assert.equal(saved.kind, "narration");
       assert.equal(saved.respondentId, "mara");
@@ -605,6 +611,10 @@ await runCase("scene-passage/full-room", async () => {
       }
       assert(!JSON.stringify(e.segments).includes("[memories]"));
       for (const id of [...first.activeIds, "guest"]) {
+        assert.equal(
+          view(id).some((row) => row.text === turn),
+          id !== "guest",
+        );
         assert.equal(
           view(id).some((row) => row.text === mixed),
           id !== "guest",
@@ -634,6 +644,8 @@ await runCase("scene-passage/full-room", async () => {
         );
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes(aside)));
+        assert(messages.some((row) => row.content.includes(turn)));
+        assert(!messages.some((row) => row.content.includes("(witnessed action): " + turn)));
         assert(
           messages.some((row) => row.content.includes("Mara looks up.\nMara: “Here?” Mara pauses.\nMara: “Really?”")),
         );
@@ -2072,6 +2084,35 @@ await runCase("scene-passage/trailer", async () => {
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
+  const bold = deed.replace("[memories]", "**[memories]**");
+  assert.deepEqual(
+    readScenePassage(invite + bold, group, names, true),
+    readScenePassage(invite + deed, group, names, true),
+  );
+  assert(!readScenePassage(invite + bold, group, names, false).value?.keep);
+  assert(!readScenePassage(invite + bold, group, names, true, undefined, false).value?.keep);
+  for (const suffix of [bold + " words", bold + "\n" + yes, bold + deed, bold.replace("**:", "*:")])
+    assert.equal(readScenePassage(invite + suffix, group, names, true).value, null);
+  const echo = "Mara (witnessed action): Mara folds a note.";
+  assert.deepEqual(readScenePassage(echo + bold, group, names, true).value, {
+    segments: [{ kind: "narration", text: "Mara folds a note." }],
+  });
+  for (const text of [
+    echo.replace("Mara folds", "Kit folds"),
+    echo.replaceAll("Mara", "Nell"),
+    "[action kit]: " + echo,
+    "[action kit]: " + echo + "\nThe room stills." + bold,
+    "[action kit]: The room stills.\n  " + echo + bold,
+    "Rin (player) (witnessed action): You fold a note.",
+    echo + " [plan] “Tea?”",
+  ])
+    assert.equal(readScenePassage(text, group, names, true).value, null);
+  const quoted = "Kit: “" + echo + "”";
+  assert.equal(readScenePassage(quoted, group, names, true).value?.segments[0].text, echo);
+  const reading = "She reads “" + echo + "”";
+  assert.equal(readScenePassage(reading, group, names).value?.segments[0].text, reading);
+  const whisper = "“" + echo + "”";
+  assert.equal(readScenePassage(whisper, { ...current, privateReply: true }, names).value?.segments[0].text, whisper);
   for (const text of [
     'Mara: "Red" is on the label.',
     'Mara: "This," she mutters.',

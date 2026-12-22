@@ -156,8 +156,7 @@ export function readScenePassage(
     }
     return { value: { segments } };
   }
-  // Markdown can wrap a complete private line. Keep it private, and give
-  // displaced or decorated records no more authority than malformed records.
+  // Detect private material before interpreting any public captions.
   const notes = scope.boundedNotes
     ? /\n[^\S\r\n]*\*{0,2}\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw)
     : /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
@@ -194,6 +193,10 @@ export function readScenePassage(
   // Old requests reserved the entire tail. A new single-line assessment can
   // end before the story does. Resume only at unambiguous public boundaries.
   if (scope.boundedNotes && trailer) {
+    // Bold on just the final label leaves the array intact. A wrapped
+    // record, inline note or displaced line still cannot authorize a change.
+    if (publicRoom && everyoneAware && allowReaction && scope.contributions?.exchange)
+      trailer = trailer.replace(/^\n[ \t]*\*\*\[memories\]\*\*:(?=[ \t]*\[.*\]$)/u, "\n[memories]:");
     const lines = trailer.trim().split(/\r?\n/u);
     const decorated = /^(\*{1,2})(\[memories\]:[ \t]*\[.*\])\1$/u.exec(lines[0]);
     if (decorated) lines[0] = decorated[2];
@@ -373,6 +376,27 @@ export function readScenePassage(
     let contributorId: string | undefined;
     let localPlan = false;
     for (const rawLine of lines) {
+      // A copied history caption is never a new action or a speaker label.
+      const echo = /^([^:\r\n]+) \(witnessed action\):[ \t]*(.*)$/mu.exec(rawLine.trim());
+      if (echo && (action || passageSpeakerLabel(echo[1]) || echo[1].endsWith(" (player)"))) {
+        const id = resolveSpeaker?.(echo[1], true);
+        if (
+          echo[0] !== rawLine.trim() ||
+          !publicRoom ||
+          !scope.boundedNotes ||
+          !everyoneAware ||
+          !canSpeak ||
+          !id ||
+          !scope.actors.includes(id) ||
+          !echo[2].startsWith(echo[1] + " ") ||
+          /[<>\x60\[\]{}]|\(witnessed action\):/u.test(echo[2].normalize("NFKC"))
+        )
+          return invalid;
+        if (!flushLocal()) return limits;
+        local.push(echo[2]);
+        if (!flushLocal()) return limits;
+        continue;
+      }
       const invitation = canSpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
       const inviter = invitation && passageSpeakerLabel(invitation[1]) && resolveSpeaker?.(invitation[1]);
       const line = invitation ? invitation[1] + ": " + invitation[2] : rawLine;
