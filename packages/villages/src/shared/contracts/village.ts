@@ -136,6 +136,7 @@ export type BackgroundWork = {
   error: string;
   connectionPaused: boolean;
   foundingTask?: true;
+  arrivalIds?: string[];
   savedHistoryDigest?: string;
   supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;

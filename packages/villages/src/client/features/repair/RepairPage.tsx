@@ -15,7 +15,9 @@ import { LocationDirectoryRow } from "../../shared/LocationDirectoryRow.js";
 import { VenueZoneRow } from "../../shared/VenueNavigation.js";
 import { AvatarFace, readPortraits } from "../residents/ResidentPanels.js";
 import { PersonDirectoryCard } from "../residents/PersonDirectoryCard.js";
-import { messageFrom } from "../../shared/api.js";
+import { messageFrom, request } from "../../shared/api.js";
+import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
 import { letterFontFamily, useLetterFont } from "../../shared/letter-font-css.js";
 import type { RepairController } from "./useRepairController.js";
 import { PagedText, RepairFieldControl, useRepairSpace } from "./RepairFields.js";
@@ -242,10 +244,10 @@ export function RepairPage({
   controller: c,
   onBack,
   inScene,
-  preparation,
+  snapshot,
+  onSnapshot,
   preparationProblem,
   onRetryPreparation,
-  jobs = [],
   onRetryWork,
   artwork,
   onCharacterTools,
@@ -253,14 +255,16 @@ export function RepairPage({
   controller: RepairController;
   onBack(): void;
   inScene?: boolean;
-  preparation?: VillageSnapshot["foundingPreparation"];
+  snapshot?: VillageSnapshot;
+  onSnapshot(snapshot: VillageSnapshot): void;
   preparationProblem?: string;
   onRetryPreparation?(target?: { characterId: string; task: "routine"; expectedAttempt: number }): Promise<void>;
-  jobs?: BackgroundWork[];
   onRetryWork?(job: BackgroundWork, skip?: boolean): Promise<void>;
   artwork?: import("../../shared/ZoneImageControls.js").ZoneArtworkCommands;
   onCharacterTools?(personId: string): void;
 }) {
+  const preparation = snapshot?.foundingPreparation;
+  const jobs = snapshot?.backgroundWork ?? [];
   const [peopleTab, setPeopleTab] = useState("Villagers"),
     [peopleQuery, setPeopleQuery] = useState(""),
     [peoplePage, setPeoplePage] = useState(0);
@@ -855,9 +859,48 @@ export function RepairPage({
   const historySize = Math.max(1, Math.floor((space.height / space.scale - (small ? 56 : 80)) / (small ? 96 : 66)));
   const historyRow = history.find((entry) => entry.id === historyDetail);
   const days = c.records.flatMap((record) => (record.agenda ? [{ record, ...record.agenda }] : []));
+  const arrival = snapshot?.arrivalHistory;
+  const historyChoice = arrival?.conflict || arrival?.loreReview;
+  const historyJobs = jobs.filter(
+    (job) => job.kind === "starting-ties" && !["completed", "obsolete"].includes(job.status),
+  );
+  const unassigned = arrival?.people.filter((id) => !historyJobs.some((job) => job.arrivalIds?.includes(id)));
+  const showHistory =
+    c.topic === "progress" &&
+    recoveryFilter === "attention" &&
+    arrival &&
+    (historyChoice ||
+      (!!unassigned?.length && historyJobs.every((job) => job.status === "failed" && !job.savedHistoryDigest)));
+  function recovery(job?: BackgroundWork) {
+    const ids = job ? job.arrivalIds : historyChoice ? [] : unassigned;
+    const names = [...(snapshot?.villagers ?? []), ...(snapshot?.visitors ?? [])]
+      .filter((person) => ids?.includes(person.characterId))
+      .map((person) => person.name);
+    return (
+      <StartingHistoryPreparation
+        key={job?.instanceId ?? (arrival?.conflict ? "conflict" : (arrival?.loreReview?.hash ?? "arrival"))}
+        repair
+        jobs={job ? [job] : []}
+        people={names}
+        conflict={!job && arrival?.conflict}
+        loreReview={!job ? arrival?.loreReview : undefined}
+        onChange={async () => onSnapshot(await request<VillageSnapshot>("/setup/preparation"))}
+        retryWork={onRetryWork}
+        retryMissing={async () =>
+          onSnapshot(
+            await request<VillageSnapshot>("/setup/preparation/retry", {
+              method: "POST",
+              body: JSON.stringify({ actionId: createVillagesClientId() }),
+            }),
+          )
+        }
+      />
+    );
+  }
   const visibleJobs = jobs.filter(
     (job) =>
       job.kind !== "personal-mail" &&
+      !(job.kind === "starting-ties" && historyChoice && ["failed", "interrupted", "paused"].includes(job.status)) &&
       (recoveryFilter === "attention"
         ? ["failed", "interrupted"].includes(job.status)
         : recoveryFilter === "active"
@@ -1853,9 +1896,10 @@ export function RepairPage({
             ) : personCollection ? (
               collection
             ) : (
-              <section className="repair-directory">
+              <section className="repair-directory" data-recovery={c.topic === "progress"}>
                 {c.topic === "progress" ? (
                   <>
+                    {showHistory ? recovery() : null}
                     {recoveryFilter === "attention" &&
                     (preparation?.status === "failed" || preparation?.basicAgendas) &&
                     onRetryPreparation ? (
@@ -1892,47 +1936,51 @@ export function RepairPage({
                       </section>
                     ) : null}
                     <div className="repair-record-list">
-                      {visibleJobs.slice(listPage * rowSize, (listPage + 1) * rowSize).map((job) => (
-                        <div key={job.id} className="repair-recovery-row">
-                          <strong>{job.kind === "resident-planning" ? "Resident activity" : job.label}</strong>
-                          <span>{job.status}</span>
-                          {job.error || job.supportDiagnostic ? (
-                            <ErrorNotice
-                              className="repair-recovery-problem"
-                              message={{
-                                message: job.error ? short(job.error) : "Couldn’t finish this job.",
-                                action: "work",
-                                outcome: job.savedWork ? "held" : undefined,
-                                diagnostic: job.supportDiagnostic,
-                                attempts: job.attempt,
-                              }}
-                              action="work"
-                            />
-                          ) : null}
-                          {job.canSkip && !job.savedWork && job.requests >= 2 ? (
-                            <span>Both attempts failed. Your provider may have charged for them.</span>
-                          ) : !job.foundingTask &&
-                            ["failed", "interrupted", "paused"].includes(job.status) &&
-                            onRetryWork ? (
-                            <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
-                              {retrying === job.id
-                                ? "Queuing…"
-                                : job.status === "paused" && !job.simulation
-                                  ? "Run now"
-                                  : job.simulation
-                                    ? job.savedWork
-                                      ? "Apply saved reply for free"
-                                      : "Retry with a paid request"
-                                    : "Retry unfinished work"}
-                            </button>
-                          ) : null}
-                          {job.canSkip && onRetryWork && (
-                            <button type="button" disabled={!!retrying} onClick={() => void retry(job, true)}>
-                              Skip decision for free
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                      {visibleJobs.slice(listPage * rowSize, (listPage + 1) * rowSize).map((job) =>
+                        job.kind === "starting-ties" && !["completed", "obsolete"].includes(job.status) ? (
+                          recovery(job)
+                        ) : (
+                          <div key={job.id} className="repair-recovery-row">
+                            <strong>{job.kind === "resident-planning" ? "Resident activity" : job.label}</strong>
+                            <span>{job.status}</span>
+                            {job.error || job.supportDiagnostic ? (
+                              <ErrorNotice
+                                className="repair-recovery-problem"
+                                message={{
+                                  message: job.error ? short(job.error) : "Couldn’t finish this job.",
+                                  action: "work",
+                                  outcome: job.savedWork ? "held" : undefined,
+                                  diagnostic: job.supportDiagnostic,
+                                  attempts: job.attempt,
+                                }}
+                                action="work"
+                              />
+                            ) : null}
+                            {job.canSkip && !job.savedWork && job.requests >= 2 ? (
+                              <span>Both attempts failed. Your provider may have charged for them.</span>
+                            ) : !job.foundingTask &&
+                              ["failed", "interrupted", "paused"].includes(job.status) &&
+                              onRetryWork ? (
+                              <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
+                                {retrying === job.id
+                                  ? "Queuing…"
+                                  : job.status === "paused" && !job.simulation
+                                    ? "Run now"
+                                    : job.simulation
+                                      ? job.savedWork
+                                        ? "Apply saved reply for free"
+                                        : "Retry with a paid request"
+                                      : "Retry unfinished work"}
+                              </button>
+                            ) : null}
+                            {job.canSkip && onRetryWork && (
+                              <button type="button" disabled={!!retrying} onClick={() => void retry(job, true)}>
+                                Skip decision for free
+                              </button>
+                            )}
+                          </div>
+                        ),
+                      )}
                     </div>
                   </>
                 ) : null}
@@ -1954,7 +2002,7 @@ export function RepairPage({
                     </button>
                   ))}
                 </div>
-                {!c.records.length && !visibleJobs.length && !c.busy ? <p>No records here.</p> : null}
+                {!c.records.length && !visibleJobs.length && !showHistory && !c.busy ? <p>No records here.</p> : null}
                 {c.topic === "progress" && !c.records.length ? (
                   <Pages page={listPage} size={rowSize} total={visibleJobs.length} onPage={setListPage} />
                 ) : c.total > rowSize || c.offset > 0 ? (

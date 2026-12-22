@@ -44,3 +44,7 @@ export function condense(value: string, limit = 180): string {
   if (collapsed.length <= limit) return collapsed;
   return `${collapsed.slice(0, limit - 1).trimEnd()}\u2026`;
 }
+
+export function descriptionSummary(description: string) {
+  return condense(description.replace(/\{\{user\}\}/gi, "the player"), 180);
+}
