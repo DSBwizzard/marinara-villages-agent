@@ -219,9 +219,11 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       townMapView?: unknown;
       homeBuildingNames?: unknown;
       backgroundPace?: unknown;
+      villageLife?: unknown;
       narrativeConsequence?: unknown;
       characterSpeechColors?: unknown;
       menuAppearance?: unknown;
+      mapTintEnabled?: unknown;
       lorebookChipsEnabled?: unknown;
       sendOnEnter?: unknown;
       spontaneousEvents?: unknown;
@@ -259,7 +261,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       if (body.worldName !== undefined) snapshot = await setVillageWorldName(body.worldName);
       if (body.setting !== undefined)
         throw badRequest("Use REPAIR to correct the local geography. Physical changes belong to gameplay.");
-      if (pace !== undefined) snapshot = await setVillageBackgroundPace(pace);
+      if (pace !== undefined) snapshot = await setVillageBackgroundPace(pace, body.villageLife);
       if (body.narrativeConsequence !== undefined)
         snapshot = await setVillageNarrativeConsequence(body.narrativeConsequence);
       if (body.sendOnEnter !== undefined) snapshot = await setVillageSendOnEnter(body.sendOnEnter);
@@ -272,6 +274,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       if (body.characterSpeechColors !== undefined)
         snapshot = await setVillageCharacterSpeechColors(body.characterSpeechColors);
       if (body.menuAppearance !== undefined) snapshot = await villageSettings().setMenuAppearance(body.menuAppearance);
+      if (body.mapTintEnabled !== undefined) snapshot = await villageSettings().setMapTintEnabled(body.mapTintEnabled);
       if (body.lorebookChipsEnabled !== undefined)
         snapshot = await villageSettings().setLorebookChipsEnabled(body.lorebookChipsEnabled);
       if (body.homeBuildingNames !== undefined) snapshot = await setVillageHomeBuildingNames(body.homeBuildingNames);

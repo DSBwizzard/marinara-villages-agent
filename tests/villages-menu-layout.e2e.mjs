@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import { join, resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { mapImage } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { mapImage, snapshot as sceneFixture } from "./fixtures/villages-scene-browser.fixture.mjs";
 
 const browser = await chromium.launch({
   headless: true,
@@ -33,13 +33,13 @@ const snapshot = {
   projects: [],
   residences: [],
   venueMail: [],
-  villagers: [],
+  villagers: sceneFixture.villagers.slice(0, 3),
   foundingPreparation: null,
   settings: {
     characterSpeechColors: false,
     visitRetention: { mode: "forever", value: 0 },
     backgroundPace: "balanced",
-    backgroundPaces: ["quiet", "balanced", "lively"],
+    backgroundPaces: ["off", "quiet", "balanced", "lively"],
     villageNameMaxLength: 80,
     playerPersonaId: "",
     playerPersonaName: "",
@@ -95,10 +95,10 @@ const snapshot = {
 
 const pages = [
   ["General Preferences", "general"],
+  ["Simulation", "simulation"],
   ["World Configuration", "village"],
   ["Visual Settings", "visual"],
   ["Advanced", "advanced"],
-  ["Housing Requests", "housingRequests"],
   ["Debug", "progress"],
 ];
 
@@ -115,6 +115,12 @@ await withBrowser(browser, async () => {
     const errors = [];
     let progressReads = 0;
     let consequence = "gentle";
+    const legacy = height === 500;
+    const activity = {
+      backgroundPace: legacy ? "balanced" : "off",
+      lifeRequests: 1,
+      ...(legacy ? { villageLife: { mode: "visible", requestLimit: 12, returnLimit: 0 } } : {}),
+    };
     let progressFails = false;
     let connectionSettings = {
       systemConnectionId: "talk",
@@ -157,6 +163,7 @@ await withBrowser(browser, async () => {
       if (path.endsWith("/settings") && route.request().method() === "PATCH") {
         const body = route.request().postDataJSON();
         if (body.narrativeConsequence) consequence = body.narrativeConsequence;
+        if (body.backgroundPace) Object.assign(activity, body);
       }
       if (path.endsWith("/connections") && route.request().method() === "PUT") {
         const patch = route.request().postDataJSON();
@@ -194,7 +201,10 @@ await withBrowser(browser, async () => {
                           }
                         : path.endsWith("/rooms/active")
                           ? { session: null, debugDiscardEnabled: true }
-                          : { ...snapshot, settings: { ...snapshot.settings, narrativeConsequence: consequence } };
+                          : {
+                              ...snapshot,
+                              settings: { ...snapshot.settings, ...activity, narrativeConsequence: consequence },
+                            };
       return fulfill(route, { status: 200, contentType: "application/json", body: JSON.stringify(response) });
     });
     await page.route("**/api/connections", (route) =>
@@ -274,13 +284,63 @@ await withBrowser(browser, async () => {
     }
     for (const [name, key] of pages) {
       await selectSection(key);
-      await expect(root).toHaveAttribute("data-page", key);
-      await expect(main).toBeVisible();
+      if (key === "progress") {
+        await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
+      } else {
+        await expect(root).toHaveAttribute("data-page", key);
+        await expect(main).toBeVisible();
+      }
+      if (key === "simulation") {
+        const group = main.getByRole("group", { name: "Activity" });
+        const option = (name) => group.getByRole("button", { name: new RegExp("^" + name) });
+        const only = option("Off");
+        await expect(group.getByRole("button")).toHaveCount(4);
+        await expect(only).toHaveAttribute("aria-pressed", String(!legacy));
+        await expect(only).toContainText("Agendas Only");
+        const intro = main.getByText(
+          "Villages simulates Villagers' life while Marinara runs, and catches up after being offline.",
+          { exact: true },
+        );
+        await expect(intro).toBeVisible();
+        await expect(main.getByRole("spinbutton")).toHaveCount(0);
+        await expect(main.getByRole("button", { name: "Apply changes" })).toHaveCount(0);
+        await expect(main.locator(".sim-card,.sim-actions")).toHaveCount(0);
+        if (legacy) assert.equal(activity.villageLife.mode, "visible");
+        const saves = [];
+        const track = (request) => {
+          if (new URL(request.url()).pathname.endsWith("/settings") && request.method() === "PATCH")
+            saves.push(request.postDataJSON());
+        };
+        page.on("request", track);
+        const scale = 1 + Math.floor(snapshot.villagers.length / 3);
+        for (const [name, key, multiplier] of [
+          ["Quiet", "quiet", 1],
+          ["Busy", "lively", 4],
+          ["Average", "balanced", 2],
+          ["Off", "off", 0],
+        ]) {
+          const choice = option(name);
+          const count = multiplier * scale;
+          if (count) await expect(choice).toContainText(count + (count === 1 ? " update per day" : " updates per day"));
+          const previous = saves.length;
+          await choice.click();
+          await expect(choice).toBeEnabled();
+          await expect(choice).toHaveAttribute("aria-pressed", "true");
+          await expect(intro).toBeVisible();
+          assert.equal(saves.length, previous + 1);
+          assert.deepEqual(saves.at(-1), {
+            backgroundPace: key,
+            ...(key === "off" ? {} : { villageLife: { mode: "continuous", returnLimit: legacy ? 0 : 8 } }),
+          });
+          if (name === "Average")
+            await page.screenshot({ path: ".build-tmp/updates-settings-" + width + "-" + height + ".png" });
+          await choice.click();
+          assert.equal(saves.length, previous + 1, "Selecting the active setting again does not resubmit.");
+        }
+        page.off("request", track);
+      }
       if (key === "general") {
-        const pace = main.getByRole("combobox", { name: "Pace", exact: true });
-        await expect(pace).toBeVisible();
-        assert.deepEqual(await pace.locator("option").allTextContents(), ["Quiet", "Average", "Busy"]);
-        await expect(pace).toHaveValue("balanced");
+        await expect(main.getByRole("group", { name: "Activity" })).toHaveCount(0);
         const consequenceControl = main.getByRole("combobox", { name: "Consequence", exact: true });
         assert.deepEqual(await consequenceControl.locator("option").allTextContents(), [
           "Gentle",
@@ -354,6 +414,7 @@ await withBrowser(browser, async () => {
         await expect(mapName).toHaveCount(0);
       }
       if (key === "progress") {
+        const main = page.getByRole("region", { name: "Development time" });
         await expect(main.getByText(/scene\/synthetic-1/)).toBeVisible();
         assert.equal(progressReads, 1, "opening diagnostics starts one read");
         await main.getByRole("button", { name: "Refresh diagnostics", exact: true }).click();
@@ -370,6 +431,7 @@ await withBrowser(browser, async () => {
         assert.equal(progressReads, 4, "explicit refresh recovers with one read");
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
         progressFails = true;
+        await page.getByRole("button", { name: "Back to Settings" }).click();
         await page
           .getByRole("navigation", { name: "Village navigation" })
           .getByRole("button", { name: "People" })
@@ -379,9 +441,12 @@ await withBrowser(browser, async () => {
           .getByRole("button", { name: mobile ? "More" : "Settings", exact: true })
           .click();
         await selectSection("progress");
+        await page.getByRole("navigation", { name: "Debug" }).getByRole("button", { name: "Tools" }).click();
         await expect(main.getByRole("heading", { name: "Unprocessed saved turns" })).toHaveCount(0);
         await expect(main.getByRole("alert")).toHaveText("Diagnostics are offline.");
         assert.equal(progressReads, 5, "navigation retains its single-read error policy");
+        await page.getByRole("button", { name: "Back to Settings" }).click();
+        continue;
       }
       if (process.env.VILLAGES_MENU_SCREENSHOTS && ["villagers", "projects", "village", "memories"].includes(key)) {
         await page.screenshot({

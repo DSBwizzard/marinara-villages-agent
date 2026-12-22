@@ -1,6 +1,8 @@
+import { repeatedMariQuestion } from "../../../shared/helpers/professor-mari.js";
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
 import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
+import { lineStagingCues } from "../../../shared/helpers/scene-staging.js";
 import {
   parseVillagesInlineMarkdown,
   parseVillagesSceneSpeech,
@@ -51,31 +53,81 @@ type ReadingStep = RoomLine & {
   run: number;
   asides: RoomLine[];
   actionId?: string;
+  // Starting node of each source line within a combined reading step.
+  sources?: { id?: string; first: number; end?: number }[];
   parse?: () => VillagesMarkdownNode[];
 };
 
-function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
+type ReadingPart = RoomLine & { sourceQuoted?: boolean };
+
+function quotedSpeech(words: string) {
+  const close = quotePairs.get(words[0]) ?? (words[0] === "'" ? "'" : words[0] === "‘" ? "’" : undefined);
+  return !!close && close === words.at(-1);
+}
+
+function orderedReadingSteps(group: RoomLine[], replyKey: string, playsStaging: boolean): ReadingStep[] {
   const anchors = new Set(group.map((part) => part.id));
   const asides = group.filter((part) => part.asideFor && anchors.has(part.asideFor));
-  const parts = group.filter((part) => !asides.includes(part));
+  const steps: ReadingStep[] = [];
+  let parts: ReadingPart[] = [];
+  let paragraph = 0;
+  for (const part of group) {
+    if (asides.includes(part)) continue;
+    if (playsStaging && parts.length && lineStagingCues(part).length) {
+      steps.push(orderedReadingStep(parts, replyKey, paragraph, []));
+      parts = [];
+      paragraph++;
+    }
+    const passages = splitVillagesParagraphs(part.content);
+    const sourceQuoted =
+      passages.length > 1 &&
+      isAttributedSceneDialogue(part) &&
+      quotedSpeech(readingText(sceneLineParser(part)(part.content)).trim());
+    for (const [index, content] of passages.entries()) {
+      const last = index === passages.length - 1;
+      parts.push(
+        passages.length === 1
+          ? part
+          : { ...part, content, sourceQuoted, correction: last ? part.correction : undefined },
+      );
+      if (!last) {
+        steps.push(orderedReadingStep(parts, replyKey, paragraph, []));
+        parts = [];
+        paragraph++;
+      }
+    }
+  }
+  if (parts.length) steps.push(orderedReadingStep(parts, replyKey, paragraph, asides));
+  return steps;
+}
+
+function orderedReadingStep(
+  parts: ReadingPart[],
+  replyKey: string,
+  paragraph: number,
+  asides: RoomLine[],
+): ReadingStep {
   const speech = parts.filter(isAttributedSceneDialogue);
   const speaker = speech[0];
+  const directWhisper = speech.every((row) => row.presentation === "main" && speechDelivery(row) === "whisper");
   const labelEach = speech.some(
     (part) =>
       part.speakerId !== speaker?.speakerId ||
       part.viaDoorway !== speaker?.viaDoorway ||
-      speechDelivery(part) !== "ordinary" ||
+      (!directWhisper && speechDelivery(part) !== "ordinary") ||
       part.presentation === "aside" ||
       part.kind === "side",
   );
   const head = (!labelEach && speaker) || parts[0];
+  const oneVoice = !labelEach && speech.length === parts.length;
   const nodes: VillagesMarkdownNode[] = [];
+  const sources: NonNullable<ReadingStep["sources"]> = [];
   for (const [index, part] of parts.entries()) {
     const spoken = isAttributedSceneDialogue(part);
     if (index)
       nodes.push({
         kind: "text",
-        text: labelEach || (!spoken && !isAttributedSceneDialogue(parts[index - 1])) ? "\n\n" : " ",
+        text: oneVoice || labelEach || (!spoken && !isAttributedSceneDialogue(parts[index - 1])) ? "\n\n" : " ",
       });
     if (spoken && labelEach) {
       const delivery = speechDelivery(part);
@@ -97,45 +149,80 @@ function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
         { kind: "text", text: " " },
       );
     }
+    const first = nodes.length;
     const content = sceneLineParser(part)(part.content);
-    if (spoken && parts.length > 1) {
+    if (spoken && !oneVoice && parts.length > 1 && !part.sourceQuoted) {
       const words = readingText(content).trim();
-      const close = quotePairs.get(words[0]) ?? (words[0] === "'" ? "'" : words[0] === "‘" ? "’" : undefined);
-      if (!close || close !== words.at(-1)) {
+      if (!quotedSpeech(words)) {
         content.unshift({ kind: "text", text: "“" });
         content.push({ kind: "text", text: "”" });
       }
     }
     if (!spoken && speaker) nodes.push({ kind: "styled", style: "scene-direction", children: content });
     else nodes.push(...content);
-    if (parts.length > 1 || labelEach) {
-      if (part.agendaDetail) nodes.push({ kind: "text", text: "\nAgenda — " + part.agendaDetail });
-      if (part.correction) nodes.push({ kind: "text", text: "\nCorrection — " + part.correction });
-    }
+    sources.push({ id: part.id, first, end: nodes.length });
+    if ((parts.length > 1 || labelEach) && part.correction)
+      nodes.push({ kind: "text", text: "\nCorrection — " + part.correction });
   }
   return {
     ...head,
     ...(labelEach ? { kind: "narration", speakerId: "__venue_scene__", name: "Narration", viaDoorway: undefined } : {}),
-    ...(parts.length > 1 || labelEach ? { agendaDetail: undefined, correction: undefined } : {}),
+    ...(parts.length > 1 || labelEach ? { correction: undefined } : {}),
     id: parts[0].id,
-    key: JSON.stringify([replyKey, group.map((part) => part.id)]),
+    sources,
+    key: JSON.stringify([replyKey, parts.map((part) => part.id), paragraph]),
     text: readingText(nodes),
-    paragraph: 0,
+    paragraph,
     run: 0,
     asides,
     parse: () => nodes,
   };
 }
 
+// Freeze the reader's position when Transcript opens. The history endpoint still
+// owns which rows exist. Only the unread live reply needs a local display limit.
+export function transcriptLimit(
+  lines: RoomLine[],
+  steps: ReadingStep[],
+  at: number,
+  visibleEnd: number,
+  visibleAsides: RoomLine[],
+) {
+  const limit = new Map<string, VillagesMarkdownNode[]>();
+  for (const line of lines) if (line.id) limit.set(line.id, []);
+  for (const [i, step] of steps.entries()) {
+    const nodes = step.parse?.() ?? sceneLineParser(step)(step.text);
+    const sources = step.sources ?? [{ id: step.id, first: 0 }];
+    const reached = i === at ? sliceReadingNodes(nodes, 0, visibleEnd) : nodes;
+    for (const { id, first, end } of sources) {
+      if (!id) continue;
+      const shown = reached.slice(first, end);
+      if (!shown.length) continue;
+      const prior = limit.get(id)!;
+      if (prior.length && !step.run) prior.push({ kind: "text", text: "\n\n" });
+      prior.push(...shown);
+    }
+    for (const aside of i === at ? visibleAsides : step.asides) if (aside.id) limit.delete(aside.id);
+    if (i === at) break;
+  }
+  return limit;
+}
+
+// Older saved introductions can already contain both copies. Keep their original records intact.
+export function withoutMariEcho(lines: RoomLine[]) {
+  return lines.filter((line, index) => !repeatedMariQuestion(lines[index - 1], line));
+}
+
 /** Assemble player-visible reading steps after routing. Each source line keeps its own Episode and witnesses. */
-export function sceneReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] {
+export function sceneReadingSteps(lines: RoomLine[], replyKey: string, playsStaging = false): ReadingStep[] {
+  if (playsStaging) lines = withoutMariEcho(lines);
   const steps: ReadingStep[] = [];
   for (let start = 0; start < lines.length;) {
     const group = lines[start].readingBeat;
     let end = start + 1;
     while (end < lines.length && lines[end].readingBeat === group) end++;
     const slice = lines.slice(start, end);
-    if (group) steps.push(orderedReadingStep(slice, replyKey));
+    if (group) steps.push(...orderedReadingSteps(slice, replyKey, playsStaging));
     else steps.push(...legacyReadingSteps(slice, replyKey));
     start = end;
   }
@@ -174,6 +261,10 @@ function legacyReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] 
       previous.text = readingText(nodes);
       previous.parse = () => nodes;
       previous.actionId = line.id;
+      previous.sources = [
+        { id: previous.id, first: 0, end: spoken.length },
+        { id: line.id, first: spoken.length + 1 },
+      ];
       previous.key = JSON.stringify([replyKey, previous.id, line.id, 0]);
       continue;
     }

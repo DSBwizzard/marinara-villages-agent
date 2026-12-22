@@ -150,9 +150,8 @@ await runCase("native-plans/relationship-priority", () => {
     assert(candidates.every((plan) => socialPlanValid(state, plan, now)));
     return candidates;
   };
-  const meetings = (plans: ReturnType<typeof rankedPlans>) => plans.filter((plan) => plan.kind === "meeting").length;
   const neutral = rankedPlans();
-  const seedAttitude = (owner: string, subject: string, score: number) => {
+  const seedAttitude = (owner: string, subject: string, text: string) => {
     retainNativeFact(
       state,
       {
@@ -160,41 +159,20 @@ await runCase("native-plans/relationship-priority", () => {
         kind: "initialization",
         targetId: owner,
         revision: 1,
-        text: "An established attitude.",
+        text,
         witnesses: [owner],
       },
       at,
       { class: "perspective", owner: continuityActor(state, owner), about: [subject], current: true },
     );
-    const version = state.continuity.versions.at(-1)!;
-    version.relationshipScore = score;
-    return version;
   };
-  const forward = seedAttitude("a", "b", 100);
-  const oneSided = rankedPlans();
-  assert(meetings(oneSided) > meetings(neutral), "one resident's warmth can favor a shared meetup");
-  const reverse = seedAttitude("b", "a", 25);
-  forward.relationshipScore = 25;
-  assert.deepEqual(rankedPlans(), oneSided, "one-sided +100 warmth ranks like mutual +25 warmth");
-  forward.relationshipScore = 100;
-  reverse.relationshipScore = -56;
-  const opposed = rankedPlans();
-  forward.relationshipScore = -17;
-  reverse.relationshipScore = -17;
-  assert.deepEqual(rankedPlans(), opposed, "eligible opposed Warmth gives the cooler direction more weight");
-  forward.relationshipScore = 100;
-  reverse.relationshipScore = -60;
-  assert.equal(meetings(rankedPlans()), 0, "the cooler direction blocks new meetings at exactly −60");
-  forward.relationshipScore = -100;
-  reverse.relationshipScore = 100;
-  assert.equal(meetings(rankedPlans()), 0, "the cutoff applies in either direction");
-  assert.deepEqual(state.residentPlans.plans, [], "candidate preference never books time on its own");
-  const earlier = oneSided.find((plan) => plan.kind === "meeting")!;
-  assert.throws(() => acceptSocialPlan(state, oneSided, earlier.id, now), /willingness.*changed/);
-  forward.relationshipScore = -59;
-  acceptSocialPlan(state, oneSided, earlier.id, now);
-  forward.relationshipScore = -60;
-  assert(socialPlanValid(state, state.residentPlans.plans[0]!, now), "the cutoff preserves an accepted plan");
+  seedAttitude("a", "b", "I would see him every day.");
+  seedAttitude("b", "a", "I would rather avoid him.");
+  assert.deepEqual(rankedPlans(), neutral, "Private views guide decisions and never determine legal times.");
+  assert.deepEqual(state.residentPlans.plans, []);
+  const earlier = neutral.find((plan) => plan.kind === "meeting")!;
+  acceptSocialPlan(state, neutral, earlier.id, now);
+  assert(socialPlanValid(state, state.residentPlans.plans[0]!, now));
 });
 
 await runCase("native-plans/attendance", () => {

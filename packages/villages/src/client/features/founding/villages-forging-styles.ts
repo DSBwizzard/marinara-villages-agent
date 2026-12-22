@@ -603,7 +603,10 @@ export const VILLAGES_FORGING_STYLES = `
 .villages-quick-map-panel .villages-quick-map { flex:1; min-height:10rem; height:auto; }
 .villages-quick-footer { display:flex; gap:.4rem; flex-wrap:wrap; padding-top:.5rem; border-top:1px solid var(--founding-line,#43547d); }
 .villages-forging-body[data-step="4"] { overflow:hidden; }
-.villages-founding-map-artwork { display:flex; flex-direction:column; min-height:0; }
+.villages-founding-map-artwork { display:flex; flex-direction:column; min-height:0; padding:.35rem .65rem; }
+.villages-forging-v2 .villages-starter-maps { flex:none; margin:0; border:0; padding:0; }
+.villages-starter-maps summary { color:var(--founding-foreground); font-weight:600; }
+.villages-founding-map-artwork .villages-quick-map-toolbar { gap:.25rem; }
 .villages-founding-map-artwork .villages-quick-map-toolbar { margin-bottom:.5rem; }
 .villages-founding-map-artwork .villages-quick-map-toolbar h2 { flex:0 0 100%; overflow-wrap:anywhere; }
 .villages-founding-places { display:flex; flex-direction:column; gap:.5rem; }
@@ -1196,7 +1199,7 @@ export const VILLAGES_FORGING_STYLES = `
   overflow:auto; color:var(--founding-foreground);
 }
 .villages-forging-preparing>.villages-founding-progress {
-  min-width:0; width:min(100%,36rem); justify-self:center;
+  min-width:0; width:min(100%,30rem); justify-self:center;
   padding:clamp(.75rem,2.2cqw,2rem);
 }
 .villages-founding-progress h1 { margin:0 0 .4rem; font-size:clamp(1.25rem,2.6cqw,2rem); line-height:1.2; }
@@ -1206,16 +1209,14 @@ export const VILLAGES_FORGING_STYLES = `
 }
 .villages-founding-progress progress::-webkit-progress-bar { border-radius:inherit; background:var(--founding-line); }
 .villages-founding-progress progress::-webkit-progress-value { border-radius:inherit; background:var(--founding-primary); }
-.villages-founding-progress table {
-  width:100%; table-layout:fixed; border-collapse:collapse; text-align:start; font-size:.875rem; line-height:1.35;
-}
-.villages-founding-progress th,.villages-founding-progress td {
-  padding:.55rem .3rem; border-bottom:1px solid var(--border); overflow-wrap:anywhere; text-align:start;
-}
-.villages-founding-progress thead th { font-size:.8rem; font-weight:400; color:var(--founding-muted); }
-.villages-founding-progress th:first-child { width:43%; }
-.villages-founding-progress tbody tr[data-current] { background:var(--founding-field); }
-.villages-founding-progress td small { display:block; margin:.14rem 0 0; color:var(--founding-muted); }
+.villages-founding-progress [role=alert] { white-space:pre-line; }
+.villages-founding-progress :is(button,summary) { max-width:100%; overflow-wrap:anywhere; }
+.villages-founding-progress details { margin:.6rem 0 0; padding:0; }
+.villages-founding-progress details>summary { color:var(--founding-muted); display:flex; align-items:center; min-height:44px; width:fit-content; list-style:none; }
+.villages-founding-progress details>summary::before { content:'›' / ''; margin-right:.45em; }
+.villages-founding-progress details[open]>summary::before { transform:rotate(90deg); }
+.villages-founding-progress section button { margin:.25rem .4rem .25rem 0; }
+.villages-founding-progress h2 { font-size:1.1rem; }
 .villages-founding-task-state { display:flex; align-items:baseline; gap:.38em; }
 .villages-founding-task-state:is([data-status=Preparing],[data-status=Waiting])::before {
   content:''; flex:none; align-self:center; width:.65em; height:.65em;
@@ -1226,25 +1227,8 @@ export const VILLAGES_FORGING_STYLES = `
 }
 .villages-founding-task-state[data-status=Ready]::before { content:'✓' / ''; color:var(--founding-primary); }
 .villages-founding-progress-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 .75rem; border-bottom:1px solid var(--border); }
-.villages-founding-progress .villages-founding-progress-row { padding:.55rem .3rem; }
-.villages-founding-progress .villages-founding-progress-row :is(h2,p) { font-size:.875rem; margin:0; }
-.villages-founding-progress .villages-founding-progress-row h2 { font-weight:400; }
-.villages-founding-current-work { margin-top:.65rem; color:var(--founding-muted); font-size:.83rem; }
-.villages-founding-current-work p { margin:.2rem 0; overflow-wrap:anywhere; }
-.villages-founding-progress :is(button,summary) {
-  width:fit-content; min-height:44px; padding:.35rem .55rem; border:1px solid var(--founding-line);
-  border-radius:.5rem; color:var(--founding-foreground); background:var(--founding-control); font:inherit; cursor:pointer;
-}
-.villages-founding-progress td button { margin-top:.3rem; }
-.villages-founding-progress summary { display:flex; align-items:center; list-style:none; margin:.4rem 0; }
 .villages-founding-progress summary::-webkit-details-marker { display:none; }
 .villages-founding-progress summary::marker { content:''; }
-@media(min-width:728px) {
-  .villages-forging-v2.villages-forging-preparing:not([data-review-scene]) {
-    grid-template-columns:38% minmax(0,36rem);
-  }
-  .villages-forging-preparing>.villages-founding-progress { grid-column:2; }
-}
 .villages-forging-v2[data-founding-submitting]>.villages-setting-stage { opacity:0; }
 @media(prefers-reduced-motion:no-preference) {
   .villages-forging-v2[data-review-scene]>.villages-setting-stage { transition:opacity .25s ease-out; }

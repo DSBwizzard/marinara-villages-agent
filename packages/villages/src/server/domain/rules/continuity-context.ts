@@ -1,3 +1,4 @@
+import { fitOptionalRecall, RecallCapacityError } from "./recall-capacity.js";
 import { knownCardCharacters } from "./visitors.js";
 import type { VillageState } from "../models/world.js";
 import type { ContinuityCapture, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
@@ -13,7 +14,12 @@ import {
 } from "./continuity.js";
 import { selectEpisodeHistory } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
-import { generationActorViews, relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
+import {
+  generationActorViews,
+  unavailableEvidenceVersions,
+  relationshipAttitudes,
+  selectActorContinuity,
+} from "./continuity-retrieval.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
 
@@ -38,6 +44,52 @@ export function readOnlyRoomContext(state: VillageState, rooms: Extract<Continui
     : undefined;
 }
 
+// Compact only the scheduling receipts available to this particular witness.
+// Original Episodes, repairs, evidence and ordinary Scene recall stay intact.
+function meetingRecall(state: VillageState, views: ReturnType<typeof generationActorViews>) {
+  const receipts = new Map(
+    state.episodes.records.flatMap((e) =>
+      e.commandReceipts.filter((c) => c.kind === "meeting").map((c) => [c.id, c] as const),
+    ),
+  );
+  const latest = new Map<string, (typeof views)[number]>();
+  const keys = new Map<(typeof views)[number], string>();
+  const answered = new Set<string>();
+  for (const view of views) {
+    const v = view.version,
+      source = v.sources[0];
+    if (
+      view.holder.kind !== "actor" ||
+      view.current ||
+      view.repaired ||
+      v.administrative ||
+      v.sources.length !== 1 ||
+      source?.kind !== "native" ||
+      !source.committedReceiptId
+    )
+      continue;
+    const receipt = receipts.get(source.committedReceiptId);
+    if (!receipt || receipt.text !== v.text || !receipt.targetId || !receipt.witnesses.includes(view.holder.id))
+      continue;
+    if (!receipt.id.endsWith(":attendance") && !receipt.id.endsWith(":invitation")) continue;
+    const witness = continuityHolderKey(view.holder);
+    // An accepted backup has a different plan ID. Only the answering receipt
+    // in this witness's own recall supersedes their original proposed slot.
+    if (receipt.id.startsWith("initiative-answer-") && receipt.id.endsWith(":invitation"))
+      answered.add(JSON.stringify([witness, receipt.id.slice("initiative-answer-".length)]));
+    const key = JSON.stringify([witness, receipt.targetId]);
+    keys.set(view, key);
+    const prior = latest.get(key);
+    if (!prior || prior.version.createdRevision < v.createdRevision) latest.set(key, view);
+  }
+  return views.filter(
+    (view) =>
+      !keys.has(view) ||
+      (latest.get(keys.get(view)!) === view &&
+        !answered.has(JSON.stringify([continuityHolderKey(view.holder), view.version.sources[0]!.committedReceiptId]))),
+  );
+}
+
 /** Capture common recall once for the offered actors; context holders are not an encounter witness roster. */
 export function captureContinuityContext(
   state: VillageState,
@@ -46,6 +98,8 @@ export function captureContinuityContext(
   at: string,
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
+  share?: number,
+  compactMeetings: boolean | { wishId?: string } = false,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -54,18 +108,72 @@ export function captureContinuityContext(
   const actors = actorIds.map((id) => continuityActor(state, id));
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
-    views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs),
-    selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+    unavailable = unavailableEvidenceVersions(
+      state.continuity,
+      state.episodes,
+      holders.filter((holder) => holder.id !== "player"),
+    ),
+    allViews = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs, unavailable),
+    views = compactMeetings ? meetingRecall(state, allViews) : allViews,
+    requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
+  const build = (optionalShare: number) => {
+    const capture = assembleContinuityCapture(
+      state,
+      holders,
+      views,
+      requiredIds,
+      query,
+      at,
+      recall,
+      optionalShare,
+      compactMeetings ? (compactMeetings === true ? {} : compactMeetings) : undefined,
+    );
+    if (
+      capture.subjects.length > 256 ||
+      capture.prompt.entries.length > 256 ||
+      capture.protectedRoots.length > 1024 ||
+      capture.prompt.protections.length > 1024 ||
+      Object.keys(capture.historical).length > 1024 ||
+      Buffer.byteLength(JSON.stringify(capture)) > 160000
+    )
+      throw new RecallCapacityError("Memory: required continuity capture does not fit before generation");
+    return capture;
+  };
+  return share === undefined ? fitOptionalRecall(build) : build(share);
+}
+
+function assembleContinuityCapture(
+  state: VillageState,
+  holders: Extract<ContinuityHolder, { kind: "actor" }>[],
+  views: ReturnType<typeof generationActorViews>,
+  requiredIds: string[],
+  query: string,
+  at: string,
+  recall: RecallPriority | undefined,
+  optionalShare: number,
+  prioritizeWishes?: { wishId?: string },
+): ContinuityCapture {
+  const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,
       supportingNpcs: state.worldPlaces.npcs,
       query,
       bytes: 24000,
-      requiredIds: [...nativeCircumstanceRoots(state, at, views, scope)],
+      optionalBytes: 24000 * optionalShare,
+      prioritizeWishes,
+      requiredIds,
       identity: (id) => continuityActor(state, id),
       supportsOffer: (parties) => supportsMutualOffer(state, parties),
       recall,
     }),
-    history = selectEpisodeHistory(state.episodes, state.continuity, holders, query, 12000, undefined, recall),
+    history = selectEpisodeHistory(
+      state.episodes,
+      state.continuity,
+      holders,
+      query,
+      12000 * optionalShare,
+      undefined,
+      recall,
+    ),
     historical: Record<string, ContinuityEvidence> = {},
     provenance: Record<string, string[]> = {},
     sourceEpisodes = new Set<string>();
@@ -102,6 +210,7 @@ export function captureContinuityContext(
       .filter(([id]) => !holders.some((holder) => holder.id === id))
       .map(([id, incarnation]) => ({ kind: "actor" as const, id, incarnation })),
     renderedHistory = { ...history, episodes: interactions };
+  const relationships = relationshipAttitudes(state.continuity, holders, views, provenance);
   const subjects = [
       continuityActor(state, "player")!,
       ...knownCardCharacters(state).map((resident) => continuityActor(state, resident.characterId)!),
@@ -141,13 +250,8 @@ export function captureContinuityContext(
     }
   for (const scope of scopes)
     protection[continuityContextScopeKey(scope)] = continuityProtectionFingerprint(state.continuity, scope);
-  memoryRequire(
-    subjects.length <= 256 && Object.keys(historical).length <= 1024,
-    "continuity identity or evidence context exceeds its bound before generation",
-  );
   const protections = continuityConstraints(state.continuity, [...holders, ...references]);
-  const relationships = relationshipAttitudes(state.continuity, holders);
-  const value: ContinuityCapture = {
+  return {
     seed: state.seed,
     setupAt: state.setupAt,
     at,
@@ -178,9 +282,4 @@ export function captureContinuityContext(
       protections,
     },
   };
-  memoryRequire(
-    Buffer.byteLength(JSON.stringify(value)) <= 160000,
-    "required continuity capture does not fit before generation",
-  );
-  return value;
 }

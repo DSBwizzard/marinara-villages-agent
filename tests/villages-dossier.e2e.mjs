@@ -117,6 +117,16 @@ await withBrowser(browser, async () => {
       }),
     );
     village.settings.venues[0].residentIds = ["mara"];
+    village.settings.venues[0].destinations = { mara: { sleep: "loft" } };
+    village.settings.venues[0].zones = [
+      ...(village.settings.venues[0].zones ?? []),
+      { id: "loft", name: "Loft", kind: "personal", seen: false },
+    ];
+    village.settings.venues[1].destinations = { mara: { work: "counter" } };
+    village.settings.venues[1].zones = [
+      ...(village.settings.venues[1].zones ?? []),
+      { id: "counter", name: "Counter", kind: "common", seen: true },
+    ];
     village.settings.venues[1].workerIds = ["mara"];
     village.settings.venues[2].workerIds = ["mara"];
     village.villagers[0].place = { id: "mill" };
@@ -197,19 +207,6 @@ await withBrowser(browser, async () => {
       profiles: ["mara", "eli"].map((characterId) => ({
         characterId,
         name: person(characterId).name,
-        scores:
-          characterId === "mara"
-            ? [
-                {
-                  person: { id: "player", name: "Rowan" },
-                  score: 3,
-                  romanticInterest: 7,
-                  answer: "I enjoy when you visit.",
-                },
-                { person: { id: "eli", name: secondName }, score: -10, romanticInterest: -16 },
-                { person: { id: "mina", name: "Mina" }, score: 0, romanticInterest: 0 },
-              ]
-            : [],
         entries: [
           {
             ...memory(characterId + "-perspective", "player", "Mara has expressed an interest in talking again."),
@@ -226,9 +223,7 @@ await withBrowser(browser, async () => {
             : []),
         ],
         knownWishes:
-          characterId === "mara"
-            ? [{ wishId: "swim", text: "Learn to swim", at: now, status: "open", followed: true, facts: [] }]
-            : [],
+          characterId === "mara" ? [{ wishId: "swim", text: "Learn to swim", at: now, status: "open", facts: [] }] : [],
         access: [{ venueId: "harbour", zoneId: "public", active: true, name: "Harbour" }],
       })),
       starting: { pending: false },
@@ -317,7 +312,6 @@ await withBrowser(browser, async () => {
         wishId: `shared-${index}`,
         text: `Shared wish ${index + 1}`,
         at: now,
-        followed: true,
         status: "open",
         facts: [],
       })),
@@ -603,12 +597,7 @@ await withBrowser(browser, async () => {
           wishes:
             relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"))?.knownWishes ?? [],
         };
-      else if (/\/wishes\/[^/]+\/follow$/.test(path)) {
-        const profile = relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"));
-        profile.knownWishes.find((wish) => path.includes("/" + wish.wishId + "/")).followed =
-          request.postDataJSON().followed;
-        value = { wishes: profile.knownWishes };
-      } else if (path.endsWith("/agendas/mara/regenerate")) {
+      else if (path.endsWith("/agendas/mara/regenerate")) {
         if (heldAgenda) {
           const pending = heldAgenda;
           pending.started++;
@@ -649,6 +638,8 @@ await withBrowser(browser, async () => {
     await people.click();
     const selector = page.getByRole("main", { name: "Villagers directory" });
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
+    await expect(selector.getByRole("searchbox")).toHaveCount(0);
+    await expect(selector.getByRole("heading", { name: "People", exact: true }).locator("svg")).toHaveCount(0);
     const bookBox = await page.locator(`.${P}-people-layout`).boundingBox();
     if (exerciseActions) {
       const villagerTile = selector.getByRole("button", { name: "Open Mara profile" });
@@ -668,9 +659,7 @@ await withBrowser(browser, async () => {
           Math.abs(visitorBox[dimension] - villagerBox[dimension]) < 1,
           "Visitor and Villager tile geometry matches within pixel rounding.",
         );
-      await visitors.getByRole("searchbox", { name: "Find a person" }).fill("missing");
-      await expect(visitorTile).toHaveCount(0);
-      await visitors.getByRole("searchbox", { name: "Find a person" }).fill("");
+      await expect(visitors.getByRole("searchbox")).toHaveCount(0);
       await visitors.getByRole("button", { name: "Add Visitor", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Add Visitor", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
@@ -725,10 +714,6 @@ await withBrowser(browser, async () => {
       await expect(villagerPortrait).toHaveJSProperty("complete", true);
     }
     await page.screenshot({ path: resolve(output, `directory-${width}-${height}.png`) });
-    const search = selector.getByRole("searchbox", { name: "Find a person" });
-    await search.fill("Mara");
-    await expect(selector.getByRole("button", { name: /^Open .* profile$/ })).toHaveCount(1);
-    await search.fill("");
     await selector.getByRole("button", { name: "Open Mara profile" }).click();
     const profileBox = await page.locator(`.${P}-people-layout`).boundingBox();
     if (width > 704) {
@@ -825,10 +810,6 @@ await withBrowser(browser, async () => {
     await expect(fivePages.getByRole("button", { name: "Next people page" })).toBeDisabled();
     await fivePages.getByRole("button", { name: "Previous people page" }).click();
     await expect(tiles).toHaveCount(4);
-    await search.fill("No resident has this name");
-    await expect(selector.getByText("No matching villagers.", { exact: true })).toBeVisible();
-    await expect(fivePages).toHaveCount(0);
-    await search.fill("");
     await expect(fivePages.getByRole("status")).toHaveText("1 / 2");
     await closePeople();
     village.villagers = originalRoster;
@@ -865,16 +846,10 @@ await withBrowser(browser, async () => {
         .getByRole("button", { name: "People", exact: true })
         .click();
       await expect(pages.getByRole("status")).toHaveText("11 / 11");
-      await search.fill("Mara");
-      await expect(selector.getByRole("button", { name: "Open Mara profile" })).toBeVisible();
-      await expect(pages).toHaveCount(0);
-      await search.fill("");
-      await expect(pages.getByRole("status")).toHaveText("1 / 11");
-      await pages.getByRole("button", { name: "Next people page" }).click();
       await closePeople();
       await expect(people).toBeFocused();
       await people.click();
-      await expect(pages.getByRole("status")).toHaveText("2 / 11");
+      await expect(pages.getByRole("status")).toHaveText("11 / 11");
       village.villagers = savedVillagers;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(pages).toHaveCount(0);
@@ -1026,9 +1001,9 @@ await withBrowser(browser, async () => {
       await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
       await expect(overview.getByRole("button", { name: /Review maps/ })).toBeVisible();
     }
-    await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
-    await expect(overview.getByText("Work · The Harbour", { exact: true })).toBeVisible();
-    await expect(overview.getByText("Work · The Market", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Works in Counter — The Harbour", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Work — The Market", { exact: true })).toBeVisible();
     await expect(overview.getByText(/PRIVATE/)).toHaveCount(0);
     if (width === 1440) {
       village.settings.venues[0].residentIds = [];
@@ -1036,23 +1011,23 @@ await withBrowser(browser, async () => {
       village.settings.venues[1].name = "New Harbour";
       village.settings.venues[2].workerIds = [];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(overview.getByText("Home · New Harbour", { exact: true })).toBeVisible();
-      await expect(overview.getByText("Work · New Harbour", { exact: true })).toBeVisible();
-      await expect(overview.getByText("Home · The Mill", { exact: true })).toHaveCount(0);
-      await expect(overview.getByText("Work · The Market", { exact: true })).toHaveCount(0);
+      await expect(overview.getByText("Home — New Harbour", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Works in Counter — New Harbour", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toHaveCount(0);
+      await expect(overview.getByText("Work — The Market", { exact: true })).toHaveCount(0);
       village.settings.venues[0].residentIds = ["mara"];
       village.settings.venues[1].residentIds = [];
       village.settings.venues[1].name = "The Harbour";
       village.settings.venues[2].workerIds = ["mara"];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
+      await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     }
     const savedProfiles = structuredClone(relationships.profiles);
     relationships.profiles = [];
     relationships.starting.pending = true;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(overview.getByText("Profile information is still being prepared.")).toBeVisible();
-    await expect(overview.getByText("Home · The Mill", { exact: true })).toBeVisible();
+    await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     await expect(overview.getByText("No relationship shared yet.")).toHaveCount(0);
     relationships.profiles = savedProfiles;
     relationships.starting.pending = false;
@@ -1066,15 +1041,13 @@ await withBrowser(browser, async () => {
     await expect(profile.getByText("Mara's workshop", { exact: true })).toHaveCount(0);
     await expect(profile.getByText("Unseen private place", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toHaveCount(0);
-    await expect(profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ })).toBeVisible();
+    await expect(profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ })).toHaveCount(0);
     await clickCharacterTool(page, "Inspect");
     await expect(profile.getByText("Mara's workshop", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("heading", { name: "Unseen private place", exact: true })).toBeVisible();
     await expect(profile.getByText("Other person's request", { exact: true })).toHaveCount(0);
-    await profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ }).click();
-    await expect(page.getByRole("heading", { name: "Housing Requests", exact: true })).toBeVisible();
-    await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
-    await directory.getByRole("button", { name: "Open Mara profile" }).click();
+    await clickCharacterTool(page, "Leave Inspect");
+
     assert.deepEqual(
       writes.map((row) => row.path),
       [],
@@ -1271,74 +1244,13 @@ await withBrowser(browser, async () => {
     await chooseSection("Venues");
     await expect(profile.getByText(/Agenda destination/)).toHaveCount(0);
     await chooseSection("Relationships");
-    await expect(profile.getByText("Often reads at the Mill")).toHaveCount(0);
-    const relationshipCards = profile.locator(".villages-relationship-scores > article");
-    await expect(relationshipCards).toHaveCount(2);
-    await expect(relationshipCards.nth(0).getByText("Rowan", { exact: true })).toHaveCount(0);
-    await expect(relationshipCards.nth(0).getByText("I enjoy when you visit.", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(0).getByText("Warmth", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(0).getByText("Romantic interest", { exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByRole("heading", { name: secondName, exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByRole("heading", { name: "Mina", exact: true })).toBeVisible();
-    await expect(relationshipCards.nth(1).getByText("Warmth", { exact: true })).toHaveCount(0);
-    await expect(relationshipCards.nth(1).getByText("Romantic interest", { exact: true })).toHaveCount(0);
-    assert(
-      await relationshipCards
-        .nth(0)
-        .locator(".villages-relationship-meters")
-        .evaluate((node) => {
-          const panel = node.getBoundingClientRect();
-          const [warmthLabel, warmth, romanceLabel, romance] = Array.from(node.children, (child) =>
-            child.getBoundingClientRect(),
-          );
-          return [
-            [warmthLabel, warmth],
-            [romanceLabel, romance],
-          ].every(
-            ([label, meter]) =>
-              panel.left < label.left &&
-              label.right <= meter.left &&
-              meter.right < panel.right &&
-              label.top < meter.bottom &&
-              meter.top < label.bottom,
-          );
-        }),
-      "Both player labels and meters fit side by side in the inset panel",
-    );
-    await expect(profile.getByRole("meter", { name: "Warmth toward you", exact: true })).toHaveAttribute(
-      "aria-valuenow",
-      "3",
-    );
-    await expect(profile.getByRole("meter", { name: "Warmth toward " + secondName, exact: true })).toHaveAttribute(
-      "aria-valuenow",
-      "-10",
-    );
-    const romance = profile.getByRole("meter", { name: "Romantic interest toward you", exact: true });
-    await expect(romance).toHaveAttribute("aria-valuemin", "-20");
-    await expect(romance).toHaveAttribute("aria-valuemax", "20");
-    await expect(romance).toHaveAttribute("aria-valuenow", "7");
-    await expect(romance.locator("[data-fill=full]")).toHaveCount(3);
-    await expect(romance.locator("[data-fill=half]")).toHaveCount(1);
-    const negativeRomance = profile.getByRole("meter", { name: "Romantic interest toward " + secondName, exact: true });
-    await expect(negativeRomance).toHaveAttribute("aria-valuenow", "-16");
-    await expect(negativeRomance).toHaveAttribute("data-negative", "true");
-    await expect(negativeRomance.locator("[data-fill=full]")).toHaveCount(8);
-    const neutralRomance = relationshipCards
-      .nth(1)
-      .getByRole("meter", { name: "Romantic interest toward Mina", exact: true });
-    await expect(neutralRomance).toHaveAttribute("aria-valuetext", "Neutral");
-    await expect(neutralRomance.locator("[data-fill=empty]")).toHaveCount(10);
-    for (const hearts of [romance, negativeRomance, neutralRomance]) await expect(hearts).toHaveText(/^[♥\s]+$/u);
-    assert(
-      await negativeRomance.evaluate(
-        (node) =>
-          node.lastElementChild.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right + 1,
-      ),
-    );
-    await expect(profile.getByText("I enjoy when you visit.", { exact: true })).toBeVisible();
+    await expect(profile.getByRole("meter")).toHaveCount(0);
+    await expect(profile.getByText("Mara has expressed an interest in talking again.", { exact: true })).toBeVisible();
+    await expect(profile.getByText("Mara and Eli are friends", { exact: true })).toBeVisible();
     await profile
-      .locator(".villages-relationship-scores")
-      .screenshot({ path: resolve(output, "relationship-meters-" + width + "-" + height + ".png") });
+      .locator(".villages-relationship-entries")
+      .first()
+      .screenshot({ path: resolve(output, "relationship-history-" + width + "-" + height + ".png") });
     await expect(profile.getByText("PRIVATE MARA STANCE", { exact: true })).toBeVisible();
     await expect(profile.getByText("Starting history returned an invalid connection.", { exact: false })).toBeVisible();
     await profile.getByRole("button", { name: "Retry unfinished work", exact: true }).click();
@@ -1363,7 +1275,7 @@ await withBrowser(browser, async () => {
       await expect(
         page
           .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-          .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+          .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
       ).toBeVisible();
       await expect(compare).toBeEnabled();
       const finishedAgenda = page.waitForResponse((response) => response.url().endsWith("/agendas/mara/regenerate"));
@@ -1871,8 +1783,8 @@ await withBrowser(browser, async () => {
     if (
       (await page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: /^(?:Leave )?Inspect$/, exact: true, includeHidden: true })
-        .getAttribute("aria-pressed")) === "false"
+        .getByRole("button", { name: /^(?:Leave )?REPAIR$/, exact: true, includeHidden: true })
+        .getAttribute("aria-pressed")) !== "true"
     )
       await clickCharacterTool(page, "Inspect");
     await chooseSection("Memories");
@@ -1958,7 +1870,7 @@ await withBrowser(browser, async () => {
       await expect(profile.getByRole("button", { name: "Forget", exact: true })).toBeDisabled();
       await expect(profile.getByText("Forgotten", { exact: true }).first()).toBeVisible();
       await chooseSection("Overview");
-      await expect(profile.getByText("Home · The Mill", { exact: true })).toBeVisible();
+      await expect(profile.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
       await chooseSection("Memories");
       failMemories = true;
       await profile.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -1979,7 +1891,7 @@ await withBrowser(browser, async () => {
     await expect(
       page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
+        .getByRole("button", { name: "REPAIR", exact: true, includeHidden: true }),
     ).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByText(/PRIVATE/)).toHaveCount(0);
     await expect(page.getByText("No character summary recorded.", { exact: true })).toHaveCount(0);

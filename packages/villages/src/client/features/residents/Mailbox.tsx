@@ -884,8 +884,8 @@ export function Mailbox({
                         }}
                       >
                         <option value="">Letter only</option>
-                        <option value="invite">Invite</option>
-                        <option value="space">Ask for space</option>
+                        <option value="invite">Invite for the next 3 days (visit optional)</option>
+                        <option value="space">Ask for 7 days without visits</option>
                       </select>
                     </label>
                   )}

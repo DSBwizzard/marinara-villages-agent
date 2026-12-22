@@ -1,3 +1,5 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
+import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { z } from "zod";
 import {
   MAX_SCENE_PARTS,
@@ -6,7 +8,7 @@ import {
   validSceneComposition,
   validSceneSayLength,
 } from "../../../shared/helpers/scene-composer.js";
-import { agendaAvailability, agendaOptions, agendaVenues } from "./agenda-codec.js";
+import { agendaAvailability, agendaOptions, agendaVenues, scenePlan } from "./agenda-codec.js";
 import type { VenueSubmission } from "../models/scene-model.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
 import { sceneEpisodeId } from "../rules/episode-sources.js";
@@ -32,6 +34,34 @@ export const sceneNoticeSchema = z
   })
   .strict()
   .refine((row) => (row.kind === "wish") === (row.wishUpdate !== undefined));
+const scenePassage = z
+  .object({
+    kind: z.enum(["room", "doorway", "voice"]),
+    actors: z.array(id).max(32),
+    privateGuidance: z.literal(true).optional(),
+    publicLines: z.literal(true).optional(),
+    planners: z.array(id).max(32).optional(),
+    boundedNotes: z.literal(true).optional(),
+    meetLocal: z.literal(true).optional(),
+    contributions: z
+      .object({
+        words: z.number().int().nonnegative(),
+        attempt: z.boolean(),
+        linked: z.literal(true).optional(),
+        exchange: z.literal(true).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (p) =>
+      new Set(p.actors).size === p.actors.length &&
+      (p.kind !== "voice" || p.actors.length === 1) &&
+      (p.kind !== "doorway" || p.actors.length > 0) &&
+      (!p.publicLines || (p.kind !== "voice" && !p.privateGuidance && p.actors.length > 0)) &&
+      (!p.privateGuidance || p.kind === "room"),
+  );
 const subjects = z
   .array(z.object({ id: z.string().min(1).max(160), incarnation: z.string().min(1).max(160) }).strict())
   .max(256)
@@ -94,6 +124,30 @@ const repairs = z
       .strict(),
   )
   .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length);
+export const sceneAccessRequest = z
+  .object({
+    actorId: id,
+    venueId: id,
+    zoneId: id,
+    duration: z.enum(["visit", "standing"]),
+  })
+  .strict();
+export const sceneActionInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("availability"), actorId: id, date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u) }).strict(),
+  z
+    .object({
+      kind: z.literal("offer"),
+      actorId: id,
+      token: z.string().regex(/^[a-f0-9]{64}$/u),
+    })
+    .strict(),
+  z.object({ kind: z.literal("room"), operation: z.enum(["change", "repair"]), target: id.optional() }).strict(),
+  z.object({ kind: z.literal("approach") }).strict(),
+  z.object({ kind: z.literal("whisper"), actorId: id, proposal: z.enum(personalChoices).optional() }).strict(),
+  z.object({ kind: z.literal("call"), zoneId: id }).strict(),
+  z.object({ kind: z.literal("address"), actorId: id }).strict(),
+]);
+
 const saved = z
   .object({
     id,
@@ -101,6 +155,18 @@ const saved = z
     mode: z.enum(["chat", "contact", "leave"]),
     targetId: z.string().max(200),
     rememberFor: id.optional(),
+    plan: scenePlan.optional(),
+    moveWithZoneId: id.optional(),
+    invitation: z
+      .object({
+        revision: z.number().int().nonnegative(),
+        incarnation: id,
+        accessRevision: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .optional(),
+    accessRequest: sceneAccessRequest.optional(),
+    sceneAction: sceneActionInput.optional(),
     sayLength: z.number().int().nonnegative().optional(),
     composition: z
       .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())
@@ -157,6 +223,7 @@ const saved = z
             agendaAvailability.optional().safeParse(row.agendaAvailability).success &&
             agendaOptions.optional().safeParse(row.agendaOptions).success &&
             agendaVenues.optional().safeParse(row.agendaVenues).success &&
+            scenePlan.optional().safeParse(row.proposedTime).success &&
             repairs.safeParse(row.repairs).success &&
             (row.circumstance === null || row.circumstance?.source === "scene") &&
             row.source?.scene?.version === 5 &&
@@ -167,6 +234,11 @@ const saved = z
             row.source.episodeId === sceneEpisodeId(row.source.seed, row.source.scene.id, row.source.operationId) &&
             Array.isArray(row.source.actors) &&
             row.source.actors.length <= 32 &&
+            (row.scenePassage === undefined ||
+              (scenePassage.safeParse(row.scenePassage).success &&
+                row.scenePassage.actors.every(
+                  (id) => id !== "player" && row.source.actors.some((actor) => actor.id === id),
+                ))) &&
             z
               .array(z.object({ characterId: id, arrivedAt: at, leavesAt: at }).strict())
               .max(32)
@@ -190,7 +262,7 @@ const saved = z
       .strict()
       .optional(),
     lore: z.array(z.unknown()).optional(),
-    replyLineIds: z.array(id).max(24).optional(),
+    replyLineIds: z.array(id).max(MAX_PASSAGE_SEGMENTS).optional(),
     zoneIdAtTurn: id.optional(),
     activeIdsAtTurn: z.array(id).max(32).optional(),
     activeIdsAfterTurn: z.array(id).max(32).optional(),

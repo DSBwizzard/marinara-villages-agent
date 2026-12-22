@@ -1,9 +1,17 @@
-import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
+import type {
+  AgendaAppointmentOffer,
+  AgendaTime,
+  AgendaWeek,
+  ScenePlan,
+  ScenePlanningOptions,
+} from "../../../shared/contracts/agenda.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { actorEpisodeViews, gmEpisodeView } from "./episodes.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityView, ContinuityWrite } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
+import { contactPosition } from "./venue-contact.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { recentAgendaChanges } from "./agenda-changes.js";
 import type { VillageAgendaBlock, VillageState } from "../models/world.js";
@@ -11,21 +19,18 @@ import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./ag
 import { generatedAgendaActivityLabel, restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
-import { continuityProtectionUnits, continuityViews, latestRelationshipScores, relationshipKey } from "./continuity.js";
+import { continuityProtectionUnits, continuityViews, sceneAppointmentOffer } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
-import { evaluateZoneAccess } from "./venue-access.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
+import { evaluateZoneAccess, effectiveHours } from "./venue-access.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
-import { WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
 import { villageWorldScope } from "./village-identity.js";
 import { sceneLineVisibility } from "./scene-public.js";
 
-export const AGENDA_SHARED_WARMTH = WARMTH_THRESHOLDS[1];
 export const NO_RESIDENT_AGENDA = "The speaker has no resident Agenda for this decision";
 export const INFORMAL_NPC_OFFER = "Supporting NPCs participate in favors through ordinary conversation";
 const dateAt = (world: VillageState, instant: Date) =>
@@ -46,6 +51,193 @@ function flexibleAgendaRanges(blocks: VillageAgendaBlock[], start: number) {
     else ranges.push([from, block.endMinute]);
   }
   return ranges;
+}
+
+/** Meeting choices share the town map. An Explore destination also needs a known identity for both parties. */
+export function sceneAgendaPlaces(
+  world: VillageState,
+  scene: VenueScene,
+  residents: string[],
+  places: readonly { id: string }[],
+  at: Date,
+) {
+  if (!residents.length) return [];
+  const ids = new Set([scene.placeId, ...world.venues.map((v) => v.id), ...places.map((p) => p.id)]);
+  return [...ids].flatMap((id) => {
+    const venue = findLocation(world, id);
+    const known = world.worldPlaces.places[id]?.knownBy;
+    if (!venue || (known && !known.includes("player") && id !== scene.placeId)) return [];
+    const zones = (venue.zones ?? []).flatMap((zone) => {
+      if (!(zone.kind === "exterior" || (id === scene.placeId && zone.id === scene.zoneId) || zone.seen)) return [];
+      const canVisit = (actor: string) => {
+        const access = evaluateZoneAccess(venue, zone, actor, { at, environment: world.narrative });
+        return (
+          access.allowed ||
+          (zone.access?.mode === "public" && !zone.access.accompanied && access.reason === "outside-hours")
+        );
+      };
+      const speakers =
+        zoneClosed(zone) || !canVisit("player")
+          ? []
+          : residents.filter((actor) => (!known || known.includes(actor) || id === scene.placeId) && canVisit(actor));
+      const publicHours = zone.access?.mode === "public" ? effectiveHours(venue, zone) : null;
+      return [{ id: zone.id, name: zone.name, speakers, publicHours }];
+    });
+    return zones.length ? [{ id, name: venue.name, zones }] : [];
+  });
+}
+
+/** Suggestions open the planner. They never grant assent or reserve a time. */
+export function suggestedPlanning(world: VillageState, scene: VenueScene, actorId: string) {
+  const actor = world.villagers.find((v) => v.characterId === actorId);
+  if (!actor?.agenda || !scene.activeIds.includes(actorId) || contactPosition(scene, actorId) !== scene.zoneId) return;
+  const lines = scene.lines.filter((l) => l.suggestsPlan && (l.contributorId ?? l.speakerId) === actorId);
+  if (!lines.length) return;
+  for (let i = scene.submissions.length - 1; i >= 0; i--) {
+    const turn = scene.submissions[i];
+    if (turn.acceptance.status !== "applied") continue;
+    if (
+      turn.zoneIdAtTurn !== scene.zoneId ||
+      (turn.episodeId && turn.episodeId === scene.conversationThrough) ||
+      turn.plan?.actorId === actorId ||
+      (turn.activeIdsAtTurn && !turn.activeIdsAtTurn.includes(actorId))
+    )
+      return;
+    const line = lines.findLast(
+      (line) =>
+        turn.replyLineIds?.includes(line.id) &&
+        !line.contactHidden &&
+        line.heardBy.includes("player") &&
+        line.heardBy.includes(actorId),
+    );
+    if (!line) continue;
+    const episode = world.episodes.records.find((e) => e.id === turn.episodeId);
+    const player = continuityActor(world, "player"),
+      speaker = continuityActor(world, actorId);
+    if (!episode || !speaker || !player) return;
+    const seen = gmEpisodeView(episode, world.continuity, [player, speaker], world.episodes)?.segments.find(
+      (s) => s.id === line.id,
+    );
+    if (seen && "text" in seen && seen.text === line.content && seen.perceivedBy.player && seen.perceivedBy[actorId])
+      return line;
+    return;
+  }
+}
+
+function planningDays(
+  world: VillageState,
+  agenda: NonNullable<VillageState["villagers"][number]["agenda"]>,
+  now: Date,
+) {
+  const local = dateAt(world, now);
+  return [0, 1, 2].map((offset) => {
+    const day = dayOffset(local, offset);
+    const blocks = agendaBlocksFor(agenda, day);
+    return {
+      date: agendaDateKey(day),
+      weekday: VILLAGE_WEEKDAYS[(day.getDay() + 6) % 7]!,
+      shifts: blocks.filter((block) => block.purpose === "work"),
+      free: agendaPersonalPlansPending(agenda, agendaDateKey(day))
+        ? []
+        : flexibleAgendaRanges(blocks, offset ? 0 : local.getHours() * 60 + local.getMinutes() + 1),
+    };
+  });
+}
+
+/** Just time ranges. No tasks, destinations or other people's identities. */
+export function scenePlanningContext(world: VillageState, scene: VenueScene, actors: readonly string[], now: Date) {
+  const span = (from: number, to: number) => workTime(from) + "–" + workTime(to);
+  const venue = findLocation(world, scene.placeId);
+  const zone = venue && resolveVenueZone(venue, scene.zoneId ?? "exterior");
+  let hoursHere =
+    venue && zone?.access?.mode === "public" && zone.kind !== "exterior" ? effectiveHours(venue, zone) : null;
+
+  return actors.flatMap((id) => {
+    const resident = world.villagers.find((x) => x.characterId === id);
+    if (!resident?.agenda) return [];
+    const days = planningDays(world, resident.agenda, now);
+    let opening = "";
+    if (hoursHere?.length) {
+      const windows = hoursHere.flatMap((row) => {
+        const on = days.filter((d) => row.days.includes(d.weekday)).map((d) => d.weekday.slice(0, 3));
+        return on.length ? [on.join("/") + " " + row.start + "–" + row.end] : [];
+      });
+      opening = "Public hours here: " + (windows.join(", ") || "closed these three days") + ".\n";
+    }
+    const hours = days
+      .map((day) => {
+        const work = day.shifts.map((block) => span(block.startMinute, block.endMinute)).join(", ");
+        const free = day.free
+          .slice(0, 2)
+          .map((range) => span(...range))
+          .join(", ");
+        return day.weekday.slice(0, 3) + (work ? " work " + work : "") + (free ? " free " + free : "");
+      })
+      .join(". ");
+    const pending =
+      actors.length === 1 && scene.activeIds.length === 1 && world.continuity.records.some((row) => row.offer)
+        ? knownAgenda(world, id, now, true)
+            .pending.filter((x) => !x.booked)
+            .slice(0, 2)
+            .map(
+              (x) =>
+                x.time.date + " " + span(x.time.startMinute, x.time.endMinute) + " " + x.activity + " at " + x.place,
+            )
+        : [];
+    const suggested = suggestedPlanning(world, scene, id);
+    const status = pending.length
+      ? " Awaiting player confirmation (unbooked): " + JSON.stringify(pending)
+      : suggested && scene.activeIds.every((a) => suggested.heardBy.includes(a))
+        ? " Suggested, not booked."
+        : "";
+    const text = opening + resident.cardSnapshot.name + ": " + hours + "." + status;
+    hoursHere = null;
+    return [{ id, name: resident.cardSnapshot.name, text }];
+  });
+}
+
+/** A willing resident shares a few workable times, never their underlying Agenda. */
+export function suggestedMeetingTimes(
+  world: VillageState,
+  scene: VenueScene,
+  actorId: string,
+  now: Date,
+  places: ScenePlanningOptions["places"],
+) {
+  const resident = world.villagers.find((v) => v.characterId === actorId);
+  const venue = places.find((v) => v.id === scene.placeId);
+  if (!resident?.agenda || !venue || !suggestedPlanning(world, scene, actorId)) return [];
+  const zones = [...new Set([scene.zoneId ?? "exterior", "exterior"])].filter((id) =>
+    venue.zones.some((zone) => zone.id === id),
+  );
+  const choices: AgendaTime[] = [];
+  for (const day of planningDays(world, resident.agenda, now)) {
+    search: for (const [from, to] of day.free) {
+      for (
+        let startMinute = Math.ceil(from / 15) * 15;
+        startMinute + 30 <= to && startMinute + 30 < 1440;
+        startMinute += 15
+      ) {
+        for (const zoneId of zones) {
+          const time = { date: day.date, startMinute, endMinute: startMinute + 30, venueId: venue.id, zoneId };
+          if (availableProposalAppointment(world, actorId, time, now.toISOString())) {
+            choices.push(time);
+            break search;
+          }
+        }
+      }
+    }
+  }
+  return choices;
+}
+
+export function scenePlanDestination(world: VillageState, scene: VenueScene, plan: ScenePlan, at: Date) {
+  if (!availableProposalAppointment(world, plan.actorId, plan.time, at.toISOString())) return;
+  const venue = sceneAgendaPlaces(world, scene, [plan.actorId], [{ id: plan.time.venueId }], at).find(
+    (v) => v.id === plan.time.venueId,
+  );
+  const zone = venue?.zones.find((z) => z.id === (plan.time.zoneId ?? "exterior") && z.speakers.includes(plan.actorId));
+  if (venue && zone) return { venue, zone };
 }
 
 export function sceneAgendaContext(
@@ -134,6 +326,15 @@ export function sceneAgendaContext(
     ...(latest ? { recentChange } : {}),
   };
 }
+function agendaViews(world: VillageState, holder: NonNullable<ReturnType<typeof continuityActor>>, now: Date) {
+  return continuityViews(
+    world.continuity,
+    holder,
+    now.toISOString(),
+    continuityProtectionUnits(world.continuity, holder, episodeSourceGraph(world.episodes.records, holder)),
+  );
+}
+
 function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookable = false) {
   const resident = world.villagers.find((row) => row.characterId === actorId);
   const player = continuityActor(world, "player");
@@ -142,12 +343,12 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
   const pending: (AgendaAppointmentOffer & { booked: boolean; termsVersionId: string; assentLines: string[] })[] = [];
   const disclosures: NonNullable<AgendaWeek["disclosures"]> = [];
   const at = dateAt(world, now);
-  const known = continuityViews(
-    world.continuity,
-    player,
-    now.toISOString(),
-    continuityProtectionUnits(world.continuity, player, episodeSourceGraph(world.episodes.records, player)),
-  ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "agreed" }>((row) => {
+  const known = agendaViews(world, player, now).flatMap<{
+    id: string;
+    time: AgendaTime;
+    activity: string;
+    source: "told" | "agreed";
+  }>((row) => {
     const offer = row.offer && world.continuity.records.find((record) => record.id === row.id)?.offer;
     const fact = offer
       ? world.continuity.versions.find((version) => version.id === offer.termsVersionId)?.agenda
@@ -158,15 +359,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
         return [];
       if (!fact.available) return [{ ...fact, id: row.id, source: fact.kind }];
       const { date, startMinute, endMinute } = fact.time;
-      const today = agendaDateKey(at);
-      const current =
-        resident.agenda && date >= today && !agendaPersonalPlansPending(resident.agenda, date)
-          ? flexibleAgendaRanges(
-              agendaBlocksFor(resident.agenda, calendarAt(at, date, startMinute)),
-              Math.max(startMinute, date === today ? at.getHours() * 60 + at.getMinutes() : 0),
-            ).flatMap(([from, to]) => (from < endMinute ? [[from, Math.min(to, endMinute)] as [number, number]] : []))
-          : undefined;
-      disclosures.push({ id: row.id, date, startMinute, endMinute, current });
+      disclosures.push({ id: row.id, date, startMinute, endMinute });
       return [];
     }
     if (
@@ -180,8 +373,9 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
           (event.act === "offer" || event.act === "accept") &&
           event.sources.some(
             (source) =>
-              source.kind === "speech" &&
-              source.perceptions.some((reader) => reader.actorId === "player" && reader.channel === "words"),
+              sceneAppointmentOffer(source) ||
+              (source.kind === "speech" &&
+                source.perceptions.some((reader) => reader.actorId === "player" && reader.channel === "words")),
           ),
       )
     )
@@ -258,31 +452,136 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
   const lines = scene.lines.filter(
     (line) => line.speakerId !== "player" && published(line) && !line.contactHidden && line.heardBy.includes("player"),
   );
-  return [...new Set(lines.map((line) => line.speakerId))].flatMap((actorId) => {
-    if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
-    const { pending } = knownAgenda(world, actorId, now, true);
-    return pending.flatMap(({ id, token, booked, termsVersionId, assentLines, activity, time, place }) => {
-      if (booked) return [];
-      const terms = world.continuity.versions.find((version) => version.id === termsVersionId);
-      const line = lines.find(
-        (candidate) =>
-          candidate.speakerId === actorId &&
-          (assentLines.includes(candidate.id) ||
-            (candidate.agendaDetail &&
-              terms?.sources.some(
-                (source) => source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
-              ))),
-      );
-      if (!line) return [];
-      const detail =
-        line.agendaDetail ??
-        [activity, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute), place].join(", ");
-      return [{ id, actorId, name: line.name, token, terms: detail }];
-    });
+  if (!lines.length) return [];
+  const player = continuityActor(world, "player");
+  let heard: ReturnType<typeof actorEpisodeViews> | undefined;
+  const plans = scene.submissions.filter((turn) => turn.plan && turn.episodeId);
+  return [...new Set([...lines.map((line) => line.speakerId), ...plans.map((turn) => turn.targetId)])].flatMap(
+    (actorId) => {
+      if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
+      const { pending } = knownAgenda(world, actorId, now, true);
+      return pending.flatMap(({ id, token, booked, termsVersionId, assentLines, activity, time, place }) => {
+        if (booked) return [];
+        const terms = world.continuity.versions.find((version) => version.id === termsVersionId);
+        const decision = terms?.sources.find(sceneAppointmentOffer);
+        const turn = decision && plans.find((row) => row.episodeId === decision.episodeId && row.targetId === actorId);
+        const line = lines.find(
+          (candidate) =>
+            (turn?.replyLineIds?.includes(candidate.id) && candidate.heardBy.includes(actorId)) ||
+            (candidate.speakerId === actorId &&
+              (assentLines.includes(candidate.id) ||
+                (heard ??= player ? actorEpisodeViews(world.episodes, world.continuity, player) : []).some(
+                  ({ episode, view }) =>
+                    episode.arrangementDiscussions?.some(
+                      (row) =>
+                        row.requestId === id &&
+                        row.termsKey === memoryHash(termsVersionId) &&
+                        row.lineId === candidate.id,
+                    ) &&
+                    view?.segments.some(
+                      (s) =>
+                        s.channel === "words" &&
+                        s.speakerId === actorId &&
+                        s.id === candidate.id &&
+                        s.text === candidate.content,
+                    ),
+                ) ||
+                (candidate.agendaDetail &&
+                  terms?.sources.some(
+                    (source) =>
+                      source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
+                  )))),
+        );
+        if (!line) return [];
+        const detail =
+          line.agendaDetail ??
+          [activity, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute), place].join(", ");
+        return [
+          {
+            id,
+            actorId,
+            name: turn
+              ? (scene.participants.find((resident) => resident.characterId === actorId)?.name ?? line.name)
+              : line.name,
+            token,
+            terms: detail,
+            activity,
+            place,
+            time: { date: time.date, startMinute: time.startMinute, endMinute: time.endMinute },
+          },
+        ];
+      });
+    },
+  );
+}
+
+export function sceneBookedDiscussions(world: VillageState, scene: VenueScene, now: Date) {
+  if (scene.status !== "active" || (scene.villageSeed && world.seed !== scene.villageSeed)) return [];
+  const player = continuityActor(world, "player");
+  if (!player) return [];
+  const at = dateAt(world, now);
+  const bookings = currentAppointments(world, at).filter((booking) => !booking.cancelled);
+  if (!bookings.length) return [];
+  const playerViews = agendaViews(world, player, now);
+  return bookings.flatMap((booking) => {
+    const actor = continuityActor(world, booking.resident.id);
+    if (
+      !actor ||
+      !scene.activeIds.includes(actor.id) ||
+      contactPosition(scene, actor.id) !== scene.zoneId ||
+      !playerViews.some(
+        (view) => view.id === booking.id && recalledAppointment(world, view, at)?.status === "confirmed",
+      ) ||
+      !agendaViews(world, actor, now).some(
+        (view) => view.id === booking.id && recalledAppointment(world, view, at)?.status === "confirmed",
+      )
+    )
+      return [];
+    const venue = findLocation(world, booking.time.venueId);
+    const zone = venue && resolveVenueZone(venue, booking.time.zoneId ?? "exterior");
+    if (!venue || !zone) return [];
+    const place = zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name;
+    return [
+      {
+        id: booking.id,
+        actorId: actor.id,
+        token: memoryHash([
+          villageWorldScope(world),
+          scene.id,
+          scene.sceneRevision,
+          booking,
+          world.residentPlans.appointmentRepairs?.[booking.id] ?? null,
+        ]),
+        terms: [
+          booking.activity,
+          booking.time.date,
+          workTime(booking.time.startMinute) + "–" + workTime(booking.time.endMinute),
+          place,
+        ].join(", "),
+      },
+    ];
   });
 }
 
 /** Attach the live booking only to a participant's surviving view of its original offer. */
+/** The first in-person exchange during a confirmed booking counts once, even across reloads. */
+export function meetingHere(world: VillageState, scene: VenueScene, now: Date) {
+  if (!world.residentPlans.appointments?.length) return;
+  const local = dateAt(world, now);
+  const eligible = world.residentPlans.appointments.find(
+    ({ time, id, cancelled }) =>
+      !cancelled &&
+      time.venueId === scene.placeId &&
+      (time.zoneId ?? "exterior") === scene.zoneId &&
+      time.date === agendaDateKey(local) &&
+      calendarAt(local, time.date, time.startMinute) <= local &&
+      local < calendarAt(local, time.date, time.endMinute) &&
+      !world.episodes.records.some((e) => e.attended?.booking === id),
+  );
+  if (!eligible || !sceneBookedDiscussions(world, scene, now).some((row) => row.id === eligible.id)) return;
+  return { actorId: eligible.resident.id, booking: eligible.id };
+}
+
 export function recalledAppointment(world: VillageState, view: ContinuityView, now: ZonedDate) {
   const holder = view.holder;
   if (
@@ -321,33 +620,58 @@ export function recalledAppointment(world: VillageState, view: ContinuityView, n
   return { status: past ? "past" : "confirmed", activity: booking.activity, time: booking.time };
 }
 
-export function sceneConfirmedAppointments(
+/** Project only terms that survive each participant's current view. A past slot does not prove attendance. */
+export function sceneAppointmentFacts(
   world: VillageState,
   writerIds: readonly string[],
   views: readonly ContinuityView[],
   now: ZonedDate,
+  audience?: readonly string[],
 ) {
-  return currentAppointments(world, now).flatMap((booking) => {
-    if (booking.cancelled || !writerIds.includes(booking.resident.id)) return [];
+  const today = Date.parse(agendaDateKey(now));
+  const confirmedAppointments = [],
+    recentAppointments = [];
+  for (const booking of world.residentPlans.appointments ?? []) {
+    if (!writerIds.includes(booking.resident.id)) continue;
+    const time = booking.time;
+    const days = (Date.parse(time.date) - today) / 86_400_000;
+    if (days < -1) continue;
     const knownBy = views.flatMap((view) =>
-      view.id === booking.id &&
-      view.holder.kind === "actor" &&
-      recalledAppointment(world, view, now)?.status === "confirmed"
+      view.id === booking.id && view.holder.kind === "actor" && recalledAppointment(world, view, now)
         ? [view.holder.id]
         : [],
     );
-    return knownBy.length
-      ? [{ resident: booking.resident.id, with: "player", activity: booking.activity, time: booking.time, knownBy }]
-      : [];
-  });
+    if (!knownBy.length || audience?.some((id) => !knownBy.includes(id))) continue;
+    const venue = findLocation(world, time.venueId);
+    const zone = venue && resolveVenueZone(venue, time.zoneId ?? "exterior");
+    if (!venue || !zone) continue;
+    const place = zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name;
+    const when =
+      (days === 0 ? "today" : days === 1 ? "tomorrow" : days === -1 ? "yesterday" : time.date) +
+      " " +
+      workTime(time.startMinute) +
+      "–" +
+      workTime(time.endMinute);
+    const past = calendarAt(now, time.date, time.endMinute) <= now;
+    const status = booking.cancelled
+      ? "cancelled"
+      : past
+        ? "slot ended"
+        : calendarAt(now, time.date, time.startMinute) <= now
+          ? "underway"
+          : "upcoming";
+    const fact = { resident: booking.resident.id, with: "player", activity: booking.activity, status, when, place };
+    if (booking.cancelled || past) recentAppointments.push(fact);
+    else confirmedAppointments.push({ ...fact, time, knownBy });
+  }
+  return {
+    ...(confirmedAppointments.length && { confirmedAppointments }),
+    ...(recentAppointments.length && { recentAppointments: recentAppointments.slice(-3) }),
+  };
 }
 
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
   const { resident, actor, player, known, pending, disclosures } = knownAgenda(world, actorId, now, true);
-  const shared =
-    !inspect &&
-    (latestRelationshipScores(world.continuity).get(relationshipKey(actor, player))?.relationshipScore ?? 0) >=
-      AGENDA_SHARED_WARMTH;
   const at = dateAt(world, now);
   const confirmed = currentAppointments(world, at)
     .filter(
@@ -378,7 +702,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
   return {
     ...(confirmed.length ? { confirmed } : {}),
     ...(disclosures.length ? { disclosures: disclosures.slice(-12) } : {}),
-    visibility: inspect ? "inspect" : shared ? "shared" : "known",
+    visibility: inspect ? "inspect" : "known",
     ...(pending.some((offer) => !offer.booked)
       ? {
           pending: pending
@@ -403,34 +727,33 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
         purpose?: VillageAgendaBlock["purpose"];
         restKind?: VillageAgendaBlock["restKind"];
         source?: "told" | "agreed";
-      })[] =
-        inspect || shared
-          ? effective.map((block) => {
-              const activity =
-                !block.commitmentId &&
-                !resident.agenda?.repairedDays?.includes(date) &&
-                !authoredShifts.has(block.activity) &&
-                generatedActivities.has(block.activity)
-                  ? generatedAgendaActivityLabel(block.activity)
-                  : block.activity;
-              return {
-                ...block,
-                activity,
-                ...(activity !== block.activity ? { label: activity.split(",", 1)[0] } : {}),
-                ...(!inspect && block.commitmentId && privateAppointments.has(block.commitmentId)
-                  ? { activity: "Booked appointment", venueId: "", zoneId: undefined }
-                  : {}),
-                source: visible.find(
-                  (row) =>
-                    row.source === "agreed" &&
-                    row.id === block.commitmentId &&
-                    row.time.startMinute <= block.startMinute &&
-                    row.time.endMinute >= block.endMinute &&
-                    row.time.venueId === block.venueId,
-                )?.source,
-              };
-            })
-          : visible.map(({ time, activity, source }) => ({ ...time, activity, source }));
+      })[] = inspect
+        ? effective.map((block) => {
+            const activity =
+              !block.commitmentId &&
+              !resident.agenda?.repairedDays?.includes(date) &&
+              !authoredShifts.has(block.activity) &&
+              generatedActivities.has(block.activity)
+                ? generatedAgendaActivityLabel(block.activity)
+                : block.activity;
+            return {
+              ...block,
+              activity,
+              ...(activity !== block.activity ? { label: activity.split(",", 1)[0] } : {}),
+              ...(!inspect && block.commitmentId && privateAppointments.has(block.commitmentId)
+                ? { activity: "Booked appointment", venueId: "", zoneId: undefined }
+                : {}),
+              source: visible.find(
+                (row) =>
+                  row.source === "agreed" &&
+                  row.id === block.commitmentId &&
+                  row.time.startMinute <= block.startMinute &&
+                  row.time.endMinute >= block.endMinute &&
+                  row.time.venueId === block.venueId,
+              )?.source,
+            };
+          })
+        : visible.map(({ time, activity, source }) => ({ ...time, activity, source }));
       const blocks = times.map(
         ({ startMinute, endMinute, activity, label, purpose, restKind, venueId, zoneId, source }) => {
           const venue = findLocation(world, venueId);
@@ -449,7 +772,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
       return {
         date,
         weekday: VILLAGE_WEEKDAYS[(day.getDay() + 6) % 7]!,
-        ...((inspect || shared) && resident.agenda && agendaPersonalPlansPending(resident.agenda, date)
+        ...(inspect && resident.agenda && agendaPersonalPlansPending(resident.agenda, date)
           ? { personalPlansPending: true as const }
           : {}),
         blocks: [...new Map(blocks.map((block) => [memoryHash(block), block])).values()].sort(
@@ -466,10 +789,7 @@ function visitFits(world: VillageState, actor: string, time: AgendaTime, at: Dat
   if (!venue || !zone || zoneClosed(zone)) return false;
   return Array.from({ length: time.endMinute - time.startMinute }, (_, offset) => {
     const when = calendarAt(at, time.date, time.startMinute + offset);
-    return (
-      !ordinaryUseRestricted(world.narrative, when.toISOString(), venue.id, zone.id) &&
-      evaluateZoneAccess(venue, zone, actor, { at: when, environment: world.narrative }).allowed
-    );
+    return evaluateZoneAccess(venue, zone, actor, { at: when }).allowed;
   }).every(Boolean);
 }
 
@@ -591,6 +911,20 @@ export function sceneAgendaEvidence(
     return;
   }
   if (kind === "offer") {
+    if (readset.explicitPlanning) {
+      const plan = readset.proposedTime;
+      memoryRequire(
+        plan &&
+          plan.actorId === actorId &&
+          plan.activity === evidence.activity &&
+          time.date === plan.time.date &&
+          time.startMinute === plan.time.startMinute &&
+          time.endMinute === plan.time.endMinute &&
+          time.venueId === plan.time.venueId &&
+          (time.zoneId ?? "exterior") === (plan.time.zoneId ?? "exterior"),
+        "The appointment must match the player's proposed terms.",
+      );
+    }
     time.zoneId ??= "exterior";
     const venue = findLocation(world, time.venueId);
     const zone = venue && resolveVenueZone(venue, time.zoneId);
@@ -603,24 +937,35 @@ export function sceneAgendaEvidence(
         write.offer.participants.includes("player") &&
         current.some(
           (source) =>
-            source.kind === "speech" &&
-            source.actorId === write.offer!.proposer &&
-            source.act === "offer" &&
-            write.offer!.participants.every(
-              (id) =>
-                source.actorId === id ||
-                source.perceptions.some((row) => row.actorId === id && row.channel === "words"),
-            ),
+            (sceneAppointmentOffer(source) &&
+              readset.explicitPlanning &&
+              readset.focusedDecision?.offered &&
+              actorId === source.actorId &&
+              write.offer!.proposer === actorId &&
+              write.offer!.participants.every((id) =>
+                source.perceptions.some((p) => p.actorId === id && p.channel === "private"),
+              )) ||
+            (source.kind === "speech" &&
+              source.actorId === write.offer!.proposer &&
+              source.act === "offer" &&
+              write.offer!.participants.every(
+                (id) =>
+                  source.actorId === id ||
+                  source.perceptions.some((row) => row.actorId === id && row.channel === "words"),
+              )),
         ),
       "An Agenda offer needs spoken terms heard by both parties",
     );
     memoryRequire(
       venue &&
         zone &&
-        time.endMinute - time.startMinute <= 180 &&
-        readset.agendaVenues.some(
-          (venue) => venue.id === time.venueId && venue.zones.includes(time.zoneId ?? "exterior"),
-        ) &&
+        time.endMinute > time.startMinute &&
+        readset.agendaVenues.some((venue) => {
+          const index = venue.zones.indexOf(time.zoneId ?? "exterior");
+          return (
+            venue.id === time.venueId && index >= 0 && (!venue.speakers || venue.speakers[index]?.includes(actorId))
+          );
+        }) &&
         calendarAt(
           new ZonedDate(readset.calendar.instant, readset.calendar.timeZone),
           time.date,

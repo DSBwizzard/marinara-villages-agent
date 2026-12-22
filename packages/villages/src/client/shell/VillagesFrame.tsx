@@ -1,4 +1,3 @@
-import { OpeningReminder } from "./OpeningReminder.js";
 import type { ReactNode } from "react";
 import { VillageActivity } from "../shared/activity.js";
 import type { useVillageController } from "./useVillageController.js";
@@ -50,9 +49,7 @@ export function VillagesFrame({ controller, children, mapVisible = false }: Fram
             }
             daylight={daylight}
           >
-            <VillageContent key={controller.snapshot?.worldScope ?? ""} controller={controller}>
-              {children}
-            </VillageContent>
+            <VillageContent key={controller.snapshot?.worldScope ?? ""}>{children}</VillageContent>
           </LoreActivity>
         </ReturnCatchup>
       </div>
@@ -60,10 +57,9 @@ export function VillagesFrame({ controller, children, mapVisible = false }: Fram
   );
 }
 
-function VillageContent({ controller, children }: FrameProps) {
+function VillageContent({ children }: { children: ReactNode }) {
   return (
     <div style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <OpeningReminder controller={controller} />
       <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>{children}</div>
     </div>
   );

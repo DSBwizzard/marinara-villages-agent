@@ -22,6 +22,7 @@ export type NarrativeCondition = {
   venueId: string;
   zoneId: string;
   observation: string;
+  /** Legacy damage marker for linked repairs. It never controls entry or activity. */
   restriction: "none" | "ordinary-use";
   remedy: string;
   startsAt: string;
@@ -114,6 +115,7 @@ export type NarrativeState = {
     zoneId: string;
     fingerprint: string;
     roomArrangement?: string;
+    roomReviewAt?: string;
     batchId?: string;
     sceneId?: string;
     submissionId?: string;

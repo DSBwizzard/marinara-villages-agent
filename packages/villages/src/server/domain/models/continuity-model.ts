@@ -4,9 +4,6 @@ export type ContinuityHolder =
 export type ContinuityClass =
   "experience" | "information" | "perspective" | "desire" | "motivation" | "commitment" | "open-matter";
 
-export type RelationshipImpact = `${"small" | "meaningful" | "turning"}-${"positive" | "negative"}`;
-export const ROMANCE_SHIFTS = ["grows", "fades", "drops", "unwelcome", "strong-aversion", "eases"] as const;
-
 /** A source is supplied by code after exact-source and perception binding. */
 export type ContinuityEvidence = {
   id: string;
@@ -32,22 +29,8 @@ export type ContinuityVersion = {
   text: string;
   class: ContinuityClass;
   agenda?: import("zod").infer<typeof import("../decoding/agenda-codec.js").savedAgendaEvidence>;
-  relationshipScore?: number;
-  romanticInterest?: number;
-  romanticDay?: { date: string; gained: boolean };
-  relationshipDay?: {
-    date: string;
-    start: number;
-    gained: number;
-    lost: number;
-    breach: number;
-    adjustment?: number;
-  };
-  relationshipAnswer?: string;
-  relationshipAnswerScore?: number;
-  relationshipAnswerScene?: string;
-  relationshipMilestone?: true;
-  perceptionChanged?: true;
+  relationship?: true;
+  wishPlace?: { placeId: string; zoneId: string };
   about: { id: string; incarnation: string }[];
   parentId?: string;
   facet?: "reason" | "attention" | "approach" | "connection" | "stance" | "expectation" | "concern" | "boundary";
@@ -57,8 +40,11 @@ export type ContinuityVersion = {
   administrative?: { holder: ContinuityHolder; at: string; subjectsFrom?: string };
   offerEvents?: string[];
   closed?: { reason: "fulfilled" | "withdrawn" | "ended" };
-  room?: { order: number; visibility: "observable" | "concealed"; expiresAt?: string };
+  room?: { order: number; visibility: "observable" | "concealed"; expiresAt?: string; inscription?: RoomInscription };
 };
+
+/** Only the physical description enters Room projections. The writing belongs to the original action. */
+export type RoomInscription = { episodeId: string; start: number; end: number; digest: string };
 
 export type ContinuityHead = { holder: ContinuityHolder; versionId: string; revision: number; current: boolean };
 export type ContinuityProtection = {
@@ -102,11 +88,7 @@ export type ContinuityCollection = {
       operationId: string;
       at: string;
       createdRevision: number;
-      relationshipScore: number;
-      romanticInterest: number;
-      relationshipDay?: ContinuityVersion["relationshipDay"];
-      romanticDay?: ContinuityVersion["romanticDay"];
-      answer?: { text: string; at: string; createdRevision: number; score: number };
+      text: string;
     }
   >;
 };
@@ -144,12 +126,8 @@ export type ContinuityWrite = {
   class?: ContinuityClass;
   agenda?: ContinuityVersion["agenda"];
   current?: boolean;
-  relationship?: {
-    impact?: RelationshipImpact;
-    romance?: (typeof ROMANCE_SHIFTS)[number];
-    perception?: true;
-    answer?: string;
-  };
+  relationship?: true;
+  wishPlace?: ContinuityVersion["wishPlace"];
   about?: { id: string; incarnation: string }[];
   parentId?: string;
   facet?: ContinuityVersion["facet"];
@@ -157,7 +135,12 @@ export type ContinuityWrite = {
   offer?: { proposer: string; participants: string[] };
   accept?: string;
   closeOffer?: { by: string; reason: "refused" | "withdrawn" };
-  room?: { visibility?: "observable" | "concealed"; knownBy?: string[]; expiresInMinutes?: number };
+  room?: {
+    visibility?: "observable" | "concealed";
+    knownBy?: string[];
+    expiresInMinutes?: number;
+    inscription?: RoomInscription | null;
+  };
   screening?: { fingerprint: string; roots: string[]; disposition: "clear" | "conflict" | "uncertain" };
 };
 
@@ -169,9 +152,9 @@ export type ContinuityAdmission = {
   episodeId: string;
   at: string;
   actors: { id: string; incarnation: string }[];
+  /** Bound by the resident service to one witnessed utterance during a private review. */
+  reconsideredSpeechId?: string;
   relationshipActors?: { id: string; incarnation: string }[];
-  relationshipCalendar?: { date: string; historical: Record<string, string> };
-  relationshipAnswers?: { owners: { id: string; incarnation: string }[]; sceneId?: string; onSceneEnd?: true };
   subjects?: { id: string; incarnation: string }[];
   continuityRevision?: number;
   /** Canonical rosters of the historical source episodes actually fitted in this request. */

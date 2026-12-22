@@ -8,8 +8,10 @@ import {
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
+import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
+import { repairSceneLine } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { stagingTranscriptEvents } from "../packages/villages/src/shared/helpers/scene-staging.js";
 import { replayStaging } from "./helpers/scene-staging.fixture.js";
 
@@ -34,9 +36,41 @@ const base = coerceSession({
     occupants: [{ ...person, zoneId: "common" }],
   },
 });
+{
+  const saved = structuredClone(state);
+  saved.timeZone = "UTC";
+  saved.simulatedThrough = "2026-10-19T21:00:00.000Z";
+  const place = saved.venues[0]!;
+  place.workerIds = ["a"];
+  place.access!.work = [
+    {
+      characterId: "a",
+      zoneId: "common",
+      activity: "Reading",
+      days: ["Monday"],
+      startMinute: 420,
+      endMinute: 630,
+      accessZoneIds: [],
+    },
+  ];
+  const continuity = captureSceneContinuity(saved, base, Date.parse(at));
+  const shifts = continuity.facts.villagers[0]!.agenda!.reservations!;
+  assert.equal(shifts[0]?.dateKey, "2026-11-09");
+  assert.equal(saved.villagers[0]!.agenda!.reservations?.length ?? 0, 0);
+  const historical = structuredClone(continuity);
+  historical.facts.villagers[0]!.agenda!.reservations![0]!.dateKey = "2026-10-19";
+  const reload = (context: typeof continuity) => coerceSession({ ...base, continuity: context }).continuity!;
+  for (const c of [continuity, historical])
+    assert.deepEqual(
+      reload(reload(c)).facts.villagers[0]!.agenda!.reservations,
+      c.facts.villagers[0]!.agenda!.reservations,
+    );
+  historical.facts.villagers[0]!.agenda!.reservations![0]!.endMinute = 0;
+  assert.throws(() => reload(historical), /reservations/);
+}
 const arrival = {
   segments: [
-    { kind: "dialogue", speakerId: "a", text: "Hold on.", delivery: "shout" },
+    { kind: "dialogue", speakerId: "a", targetId: "player", text: "Hold on.", delivery: "shout" },
     { kind: "narration", id: "cross", text: "A steps outside to talk with you.", requires: ["move"] },
     {
       kind: "dialogue",
@@ -57,7 +91,7 @@ const arrival = {
   ],
 };
 function accept(raw: unknown, turn: string, startingScene = base) {
-  const scene = zoneEventScene(startingScene, venue, { targetId: "a" });
+  const scene = zoneEventScene(startingScene, venue, { targetId: "a", contactKind: "call" });
   const context = narrationContinuityContext(state, scene, venue, "operation-" + turn, "Hello from outside.", at);
   const readset = fittedNarrationReadset(
     state,
@@ -104,4 +138,23 @@ const leaving = accept(
 assert.equal(leaving.held, false, JSON.stringify(leaving.rejected));
 assert.deepEqual(leaving.episode!.segments[1].physicalIdsAfter, []);
 assert.deepEqual(leaving.episode!.segments[2].heardBy, ["player"], "a departed resident cannot witness later actions");
+const recalledLines = () =>
+  narrationContinuityContext(state, local, venue, "next-operation", "What did you see?", at)
+    .parts.filter(({ block }) => block.transcript)
+    .flatMap(({ block }) => JSON.parse(block.text).interaction.historyLines);
+const departure = leaving.episode!.segments[1];
+assert.deepEqual(recalledLines().find((row) => row.text === departure.content)?.zoneCrossing, [
+  { actor: "a", couldSeePlayerBefore: true, couldSeePlayerAfter: false },
+]);
+const markerCount = () => recalledLines().filter((row) => row.zoneCrossing).length;
+assert.equal(markerCount(), 2);
+repairSceneLine(
+  state,
+  leaving.episode!.id + ":" + departure.id,
+  "The earlier account of the exit was mistaken.",
+  "correct-exit",
+  at,
+);
+assert.equal(markerCount(), 1);
+assert(leaving.episode!.commandReceipts.some((receipt) => receipt.movement));
 console.log("Native doorway movement, paragraph staging and witnesses passed.");

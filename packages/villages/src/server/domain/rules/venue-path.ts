@@ -2,7 +2,6 @@ import type { VillageState, VillageVenue } from "../models/world.js";
 import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 
 /** Every traversed Zone must admit this actor; physical connectivity alone is insufficient. */
 export function accessibleVenueRoute(
@@ -12,7 +11,6 @@ export function accessibleVenueRoute(
   targetId: string,
   at: Date,
   preparing = false,
-  ordinary = true,
 ): boolean {
   const zones = venueZones(venue),
     reachable = new Set(["exterior"]),
@@ -22,7 +20,6 @@ export function accessibleVenueRoute(
       const zone = zones.find((row) => row.id === next)!;
       if (
         reachable.has(next) ||
-        (ordinary && ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, next)) ||
         !evaluateZoneAccess(venue, zone, actor, {
           at,
           environment: state.narrative,

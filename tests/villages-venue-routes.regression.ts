@@ -24,11 +24,15 @@ for (const path of [
   "/locations/venue/:venueId",
   "/locations/venue/image",
   "/locations/venue/:venueId/dependencies",
-  "/locations/venue/:venueId/player-move",
 ])
   assert.ok(routes.includes(`"${path}"`), `${path} is exposed`);
 
 for (const retired of [
+  "/locations/venue/:venueId/player-move",
+  "/residences/proposals",
+  "/residences/approvals",
+  "/residences/denials",
+  "/residences/debug/complete-now",
   "/projects",
   "/locations/venue/:venueId/proposals",
   "/venue-requests/:requestId/approve",
@@ -52,7 +56,7 @@ for (const retired of [
 
 assert.ok(!ui.includes("/retry-memory"), "Scene recovery does not target the retired memory endpoint");
 
-assert.match(routes, /await resetVenueSessions\(\);\s*return await resetVillage\(\)/u);
+assert.match(routes, /await resetVenueSessions\(seed\);\s*return resetVillage\(\)/u);
 assert.match(
   routes,
   /"\/rooms\/end"[\s\S]*return await closeVenueSessionWithReceipts/u,

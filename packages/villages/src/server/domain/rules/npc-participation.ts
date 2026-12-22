@@ -18,6 +18,27 @@ export type NpcAdmission = {
   source: string;
   firstContact?: NpcFirstContact;
 };
+/** Hearing a voice from another Zone does not place its speaker in the listener's Room. */
+export function firstSpeechArrivalWitnesses(source: ContinuityEvidence, id: string, zone: string, segment: number) {
+  if (
+    source.kind !== "speech" ||
+    source.actorId !== id ||
+    source.moment?.index !== segment ||
+    source.moment.side !== "after" ||
+    source.positions?.player !== zone ||
+    source.positions[id] !== zone ||
+    !source.perceptions.some((p) => p.actorId === "player" && p.channel === "words")
+  )
+    return [];
+  return [
+    ...new Set([
+      id,
+      ...source.perceptions
+        .filter((p) => p.channel === "words" && source.positions?.[p.actorId] === zone)
+        .map((p) => p.actorId),
+    ]),
+  ];
+}
 export const npcAdmissionFields = {
   localKey: z.string().regex(/^new:[a-z0-9-]{1,60}$/),
   existingId: z.string().min(1).max(160).optional(),

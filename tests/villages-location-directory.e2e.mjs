@@ -159,6 +159,7 @@ await withBrowser(browser, async () => {
       await page.evaluate((value) => (window.snapshot = value), snapshot);
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       const directory = page.getByRole("region", { name: "Locations directory", exact: true });
+      await expect(directory.getByRole("heading", { name: "Locations", exact: true }).locator("svg")).toHaveCount(0);
       if (name === "phone") {
         const search = directory.getByRole("searchbox");
         const tiles = directory.getByRole("button", { name: /, Venue$/ });

@@ -1,3 +1,4 @@
+import { optionalRoutines, retainWorkingAgendas } from "../../domain/rules/founding-tasks.js";
 import type { FoundingRetry, FoundingTaskKind } from "../../../shared/contracts/founding-tasks.js";
 import type { villagesLogger } from "../../adapters/engine/runtime-host.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -9,7 +10,7 @@ import {
   completeFoundingTask,
   FOUNDING_AGENDA_SLOT,
   FOUNDING_AGENDA_SUBJECT,
-  foundingReadyForPlay,
+  canEnterFoundedVillage,
   foundingSlot,
   foundingTaskRevision,
   ownsFoundingTask,
@@ -69,6 +70,24 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
   } = ports;
   let foundingWork: Promise<void> | null = null;
   let retryAdmissions = 0;
+  // Only the explicit retry of a previously playable world can carry this flag.
+  // A later arrival or an unrelated room cannot reopen its original Founding.
+  function finishOptionalRetry(state: VillageState) {
+    const marker = state.foundingPreparation;
+    if (!marker?.retryingOptionalRoutines) return;
+    for (const [id, tasks] of Object.entries(marker.tasks ?? {})) {
+      const task = tasks.routine;
+      if (marker.selectedTasks?.includes("routine:" + id) && task && task.status !== "completed")
+        task.status = "failed";
+    }
+    marker.status = "ready";
+    marker.error = "";
+    delete marker.retryingOptionalRoutines;
+    delete marker.selectedTasks;
+    marker.currentId = "";
+    marker.currentTask = undefined;
+    marker.stage = undefined;
+  }
   function prepareFoundedVillage(): Promise<void> {
     if (foundingWork) return foundingWork;
     let seed: string | undefined;
@@ -117,6 +136,7 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
           const task = marker.tasks?.[id]?.[kind];
           if (
             !task ||
+            (latest.founderIncarnations && !latest.founderIncarnations.includes(villager.incarnation)) ||
             task.status === "completed" ||
             (kind === "routine" && batch.ids.includes(id)) ||
             (marker.selectedTasks?.length && !marker.selectedTasks.includes(kind + ":" + id))
@@ -235,6 +255,8 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
               ? privatePreparationRooms(state).find(({ zone }) => zone.preparation?.status !== "ready")?.zone
                   .preparation?.error || "Interior preparation incomplete."
               : "Resident preparation incomplete.";
+        finishOptionalRetry(state);
+        retainWorkingAgendas(state);
         marker.currentId = "";
         marker.currentTask = undefined;
         marker.stage = undefined;
@@ -248,6 +270,7 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
             if (state.seed !== seed || state.foundingPreparation?.status !== "pending") return;
             state.foundingPreparation.status = "failed";
             state.foundingPreparation.error = safeFailureMessage(error).slice(0, 300);
+            finishOptionalRetry(state);
           });
         } catch (writeError) {
           villagesLogger().warn(
@@ -276,7 +299,8 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
     if (!resumeBatch) return { ids: [], connectionBlocked: false };
     const candidates = await Promise.all(
       open.map(async ({ id, task }) => {
-        if (!selected(id) && !(resumeBatch && task.jobId === FOUNDING_AGENDA_SLOT)) return [];
+        if (!selected(id) && (marker.retryingOptionalRoutines || !(resumeBatch && task.jobId === FOUNDING_AGENDA_SLOT)))
+          return [];
         if (task.jobId !== FOUNDING_AGENDA_SLOT) {
           // A saved individual Founding job keeps its own recovery path.
           const individual = await backgroundJobSnapshot("agenda", id);
@@ -329,6 +353,11 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
         await mutateVillageState(report(prior.attempt + 1));
         await retryBackgroundJob(FOUNDING_AGENDA_SLOT, prior.attempt, actionId, prior.instanceId);
       } else {
+        if (
+          marker.retryingOptionalRoutines &&
+          (prior?.hasResult || prior?.steps?.some((step) => step.status === "completed"))
+        )
+          throw conflict("Keep the saved group Agenda for review.");
         await ports.queueFoundingAgendas(
           members.map(({ id }) => id),
           seed,
@@ -380,7 +409,8 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
       await ports.queueStartingTies?.();
       return buildVillageSnapshot();
     }
-    if (marker?.status !== "failed") return buildVillageSnapshot();
+    const optional = marker?.status === "ready" ? optionalRoutines(requested) : [];
+    if (!marker || (marker.status !== "failed" && !optional.length)) return buildVillageSnapshot();
     const targeted = input.characterId !== undefined || input.task !== undefined;
     if (
       targeted &&
@@ -391,22 +421,52 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
       throw badRequest("Invalid preparation retry.");
     const actionId = input.actionId ?? randomVillageSeed();
     if (!/^[a-zA-Z0-9-]{1,100}$/.test(actionId)) throw badRequest("Invalid preparation retry.");
+    if (optional.length && !targeted) throw badRequest("Choose a resident to retry personalization.");
     const selected = input.characterId && input.task ? marker.tasks?.[input.characterId]?.[input.task] : undefined;
-    if (targeted && (!selected || selected.status === "completed" || selected.attempt !== input.expectedAttempt))
+    if (
+      targeted &&
+      (!selected ||
+        selected.status === "completed" ||
+        selected.attempt !== input.expectedAttempt ||
+        (optional.length && !optional.includes(input.task + ":" + input.characterId)))
+    )
       throw conflict("Preparation changed. Refresh before retrying.");
+    if (optional.length && selected?.jobId === FOUNDING_AGENDA_SLOT) {
+      // Older versions bought a group as one unit. A single-resident button
+      // must never replace a retained group response or expand its scope.
+      const group = await backgroundJobSnapshot("weekly-agenda", FOUNDING_AGENDA_SUBJECT);
+      if (
+        group?.seed === requested.seed &&
+        (group.hasResult || group.steps?.some((step) => step.status === "completed")) &&
+        (group.replacement || group.revision !== backgroundRevision([[input.characterId, selected.revision]]))
+      )
+        throw conflict(
+          "A saved group Agenda covers these residents. Kept the group reply and basic schedules. No new request was sent.",
+        );
+    }
     let admitted = false;
     retryAdmissions++;
     try {
       await mutateVillageState((state) => {
         const live = state.foundingPreparation;
         admitted = false;
-        if (state.seed !== requested.seed || live?.status !== "failed" || live.retryActions?.includes(actionId)) return;
+        if (
+          state.seed !== requested.seed ||
+          !live ||
+          live.status !== marker.status ||
+          live.retryActions?.includes(actionId)
+        )
+          return;
         if (targeted && live.tasks?.[input.characterId!]?.[input.task!]?.attempt !== input.expectedAttempt)
           throw conflict("Preparation changed. Refresh before retrying.");
         admitted = true;
+        if (optional.length && JSON.stringify(optional) !== JSON.stringify(optionalRoutines(state)))
+          throw conflict("Agendas changed. Refresh before retrying.");
         live.retryActions = [...(live.retryActions ?? []), actionId].slice(-32);
-        if (!targeted) for (const { zone } of privatePreparationRooms(state)) retryPrivateInterior(zone);
+        if (!targeted && !optional.length)
+          for (const { zone } of privatePreparationRooms(state)) retryPrivateInterior(zone);
         live.selectedTasks = targeted ? [input.task + ":" + input.characterId] : undefined;
+        if (optional.length) live.retryingOptionalRoutines = true;
         live.status = "pending";
         live.error = "";
         live.attempt = undefined;
@@ -432,13 +492,14 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
         marker.error = "Preparation interrupted. Retry deliberately.";
         for (const tasks of Object.values(marker.tasks ?? {}))
           for (const task of Object.values(tasks)) if (task.status === "running") task.status = "failed";
+        finishOptionalRetry(state);
       });
   }
   async function foundingPreparationSnapshot(): Promise<VillageSnapshot> {
     return buildVillageSnapshot();
   }
   async function assertFoundedVillageReady(): Promise<void> {
-    if (!foundingReadyForPlay(await readVillageState()))
+    if (!canEnterFoundedVillage(await readVillageState()))
       throw conflict("Finish Founding preparation before entering the Village.");
   }
 
@@ -454,11 +515,17 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
             : live.villagers.map((resident) => resident.characterId));
         marker.tasksVersion = 1;
         marker.tasks ??= {};
-        for (const resident of live.villagers.filter((resident) => residentIds.includes(resident.characterId)))
+        for (const resident of live.villagers.filter(
+          (resident) =>
+            residentIds.includes(resident.characterId) &&
+            (!live.founderIncarnations || live.founderIncarnations.includes(resident.incarnation)),
+        ))
           for (const kind of ["routine", "wish"] as const) {
             marker.tasks[resident.characterId] ??= {};
             const revision = foundingTaskRevision(live, resident.characterId, kind),
               prior = marker.tasks[resident.characterId][kind];
+            if (marker.selectedTasks?.length && !marker.selectedTasks.includes(kind + ":" + resident.characterId))
+              continue;
             if (prior?.status === "completed" || prior?.revision === revision) continue;
             marker.tasks[resident.characterId][kind] = {
               contract: 1,

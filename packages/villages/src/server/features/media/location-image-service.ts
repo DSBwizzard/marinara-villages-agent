@@ -117,9 +117,7 @@ export function createLocationImages(ports: LocationImagePorts) {
         ? (targetZone.observed?.description ?? "")
         : observableRoomDescription(village, venueId, zoneId, at),
     };
-    const character = onlyIfEmpty
-      ? sceneryCharacterContext(village, found.venue, targetZone?.kind === "personal" ? targetZone.ownerId : "")
-      : "";
+    const character = onlyIfEmpty ? sceneryCharacterContext(village, found.venue, zoneId) : "";
     const expectedContext = fromObservation
       ? observedPictureKey(found.village, venueId, targetZone)
       : sceneryImageKey(found.village, found.venue, at, zoneId);
@@ -182,7 +180,7 @@ export function createLocationImages(ports: LocationImagePorts) {
               ? `Known exterior context for architectural continuity only: ${exteriorContext.slice(0, 400)}. Do not depict the exterior or infer hidden contents.`
               : "",
             character && !(targetZone && isPrivateInterior(targetZone))
-              ? `Occupant context, reflect preferences without depicting people: ${character}`
+              ? `Reflect these tastes in color and arrangement within the physical account. Show no people or extra possessions. ${character}`
               : "",
             village.worldName ? `Village world: ${JSON.stringify(village.worldName)}` : "",
             lorePart,
@@ -201,7 +199,7 @@ export function createLocationImages(ports: LocationImagePorts) {
                 ]
               : []),
             ...(onlyIfEmpty && !(targetZone && isPrivateInterior(targetZone))
-              ? sceneryAdmissionContext(village, found.venue)
+              ? sceneryAdmissionContext(village, found.venue, zoneId)
               : []),
           ],
         );

@@ -5,6 +5,7 @@ export type NpcFirstContact = {
   operationId: string;
   composition: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   spoken: number[];
+  approach?: { start: number; end: number };
 };
 
 export type AcceptedEpisode = {
@@ -15,7 +16,7 @@ export type AcceptedEpisode = {
   /** Historical public Place label captured with this Scene exchange. */
   placeName?: string;
   explicitNpcIntroduction?: true;
-  opportunity?: { id: string; kind: "encounter" | "routine" | "relationship"; venueId: string; zoneId: string };
+  opportunity?: { id: string; kind: "encounter" | "routine"; venueId: string; zoneId: string };
   submissionId: string;
   operationId: string;
   capturedAt: string;
@@ -28,6 +29,15 @@ export type AcceptedEpisode = {
   inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
+  /** Exact bedroom the speaker chose to disclose on a witnessed line. */
+  attended?: { actorId: string; booking: string };
+  personalDecision?: {
+    actorId: string;
+    choice: import("../../../shared/contracts/relationships.js").PersonalChoice;
+    lineId: string;
+  };
+  bedroomDisclosures?: { lineId: string; venueId: string; zoneId: string; homeRevision?: string }[];
+  arrangementDiscussions?: { requestId: string; termsKey: string; lineId: string }[];
   grounding: ContinuityEvidence[];
   continuityVersionIds: string[];
   rejectedEffects?: { id: string; reason: string }[];
@@ -44,6 +54,7 @@ export type AcceptedEpisode = {
       | "departure"
       | "structure"
       | "room"
+      | "room-reading"
       | "discovery"
       | "npc"
       | "npc-introduction"
@@ -53,16 +64,20 @@ export type AcceptedEpisode = {
       | "contact"
       | "scene"
       | "appointment"
-      | "offer-decision"
       | "meeting"
       | "mail";
     targetId: string;
     revision: number;
     text: string;
     witnesses: string[];
+    reading?: { versionId: string; lineId: string };
     observedBy?: string[];
     endedContacts?: string[];
-    movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & { agrees: boolean; segment: number };
+    movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & {
+      agrees: boolean;
+      segment: number;
+      refusedAtAccessRevision?: number;
+    };
     outing?: { actors: string[]; from: string; fromZone: string; venueId: string };
     movement?: {
       actorId: string;

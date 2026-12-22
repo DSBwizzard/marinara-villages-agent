@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
+import { initialOpening } from "./helpers/venues.fixture.js";
 import { createNarrative } from "../packages/villages/src/server/features/narrative/narrative-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
@@ -164,9 +164,7 @@ try {
   assert.equal(requests, 0, "A quiet world needs no purchase");
   addCircumstance("first-circumstance");
   state.opening = initialOpening([], venue.id, "opening");
-  await narrative.reconcile(now);
-  assert.equal(requests, 0, "Optional world writing waits for the opening gathering to finish");
-  state.opening.stage = "complete";
+  // A saved opening marker cannot defer an otherwise eligible event.
   await narrative.reconcile(now);
   await background.settleBackgroundWork();
   assert.equal((await background.backgroundWorkSummaries())[0]!.status, "completed");

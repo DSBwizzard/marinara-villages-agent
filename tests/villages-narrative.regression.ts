@@ -19,10 +19,6 @@ import {
   readNarrativeDevelopment,
   applyNarrativeDevelopment,
 } from "../packages/villages/src/server/domain/rules/narrative-development.js";
-import {
-  environmentObservations,
-  ordinaryUseRestricted,
-} from "../packages/villages/src/server/domain/rules/narrative-environment.js";
 import { deriveVillageMoment } from "../packages/villages/src/server/domain/rules/village-clock.js";
 import { contactCanEnter } from "../packages/villages/src/server/domain/rules/venue-contact.js";
 import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
@@ -345,6 +341,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     if (variant === "future-invitation") {
       const current = live.venues[0].zones!.find((row) => row.id === zone.id)!;
       current.access!.managerIds = ["keeper"];
+      current.access!.mode = "permission-required";
       live.venues[0].access!.permissions.push({
         id: "future-visit",
         zoneId: zone.id,
@@ -443,6 +440,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   const bound = structuredClone(state);
   const boundZone = bound.venues[0].zones!.find((row) => row.id === zone.id)!;
   boundZone.access!.managerIds = ["keeper"];
+  boundZone.access!.mode = "permission-required";
   boundZone.access!.visitorHours = [{ days: ["Thursday"], start: "08:00", end: "10:00" }];
   bound.venues[0].access!.permissions.push({
     id: "bound-visit",
@@ -463,7 +461,6 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   const result = acceptNarration(state, publication, "repair-turn", at);
   assert.equal(result.held, false, JSON.stringify(result.rejected));
   assert.equal(state.narrative!.conditions[0].clearedAt, at);
-  assert.equal(ordinaryUseRestricted(state.narrative, at, venue.id, zone.id), false);
   assert.equal(state.eventAttempts?.attempts.length ?? 0, 0);
   const holder = { kind: "room" as const, placeId: venue.id, zoneId: zone.id };
   assert.equal(currentRoomViews(state.continuity, state.episodes, holder, at)[0].version.text, repaired);
@@ -732,27 +729,26 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   assert.equal(
     zoneClosed(fixture.state, fixture.venue, fixture.zone),
     false,
-    "Environmental use restrictions never become construction closures.",
+    "Damage never becomes a construction closure.",
   );
   const context = { at: new Date(at), environment: fixture.state.narrative };
-  assert.equal(evaluateZoneAccess(fixture.venue, fixture.zone, "visitor", context).allowed, false);
+  assert.equal(evaluateZoneAccess(fixture.venue, fixture.zone, "visitor", context).allowed, true);
   assert.equal(
     evaluateZoneAccess(fixture.venue, fixture.zone, "player", context).allowed,
     true,
     "A controller can enter for corrective work.",
   );
-  assert.equal(ordinaryUseRestricted(fixture.state.narrative, at, fixture.venue.id, fixture.zone.id), true);
-  assert.notEqual(
+  assert.equal(
     chooseAgendaZone(
       fixture.venue,
-      "player",
+      "visitor",
       { activity: "Clear my head", purpose: "ordinary" },
       fixture.zone.id,
       fixture.state,
       { at: new Date(at) },
     ).id,
     fixture.zone.id,
-    "Ordinary routines select an available alternative.",
+    "Villagers can follow their normal routines despite the damage.",
   );
   assert.equal(
     chooseAgendaZone(
@@ -765,11 +761,6 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     ).id,
     fixture.zone.id,
     "A controller's corrective activity remains possible.",
-  );
-  assert.deepEqual(
-    Object.keys(environmentObservations(fixture.state.narrative, at, fixture.venue.id, fixture.zone.id)[0]!),
-    ["id", "revision", "observation", "restriction", "remedy"],
-    "Perception contains no raw source, hidden cause or global records.",
   );
   const condition = fixture.state.narrative!.conditions[0]!;
   const nextScene = { ...oldScene, id: "after-world", continuity: undefined };
@@ -795,7 +786,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
         room: [{ replace: condition.repairEntries![0], text: null }],
         conditions: [],
       }),
-    /remove an active restriction's repair target/,
+    /remove an active repair target/,
   );
   repairProposal.room = [{ text: "The sign was inspected.", expiresInMinutes: 15 }];
   Object.assign(repairProposal.situation, {
@@ -825,13 +816,13 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   repairProposal.room = [{ replace: condition.repairEntries![0], text: "The sign is secured firmly to its bracket." }];
   Object.assign(repairProposal.conditions[0]!, { clear: true, endsAt: null });
   applyNarrativeDevelopment(fixture.state, repairGrant, repairProposal);
-  assert.equal(ordinaryUseRestricted(fixture.state.narrative, at, fixture.venue.id, fixture.zone.id), false);
+  assert.equal(fixture.state.narrative!.conditions[0].clearedAt, at);
   assert.equal(evaluateZoneAccess(fixture.venue, fixture.zone, "visitor", context).allowed, true);
   assert.equal(room()[0].version.text, "The sign is secured firmly to its bracket.");
   assert.equal(
     contactCanEnter(fixture.state, fixture.venue, fixture.zone.id, "visitor", nextScene),
-    false,
-    "A saved Scene retains its admitted restriction.",
+    true,
+    "Captured damage does not prevent a visitor from entering.",
   );
   assert.deepEqual(
     coerceVillageState(fixture.state).narrative,
@@ -853,7 +844,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     raw = proposal(grant);
   assert.equal(grant.targets[0]!.correctiveActorIds.length, 0);
   raw.room = [];
-  assert.throws(() => readNarrativeDevelopment(raw, grant), /accessible corrective work/);
+  assert.throws(() => readNarrativeDevelopment(raw, grant), /available repair/);
   raw.conditions[0]!.endsAt = "2026-10-29T10:00:00.000Z" as any;
   const temporary = readNarrativeDevelopment(raw, grant);
   applyNarrativeDevelopment(fixture.state, grant, temporary);
@@ -864,7 +855,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
       zoneId: "exterior",
     } as any),
     false,
-    "Public contact obeys a current temporary restriction.",
+    "A missing access policy still denies entry.",
   );
   const damaged = world(),
     damageGrant = admitted(damaged),
@@ -1097,6 +1088,18 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
       await retry.advance();
       assert.equal(attempts, 1, "Polling cannot reset the saved preparation retry allowance.");
       assert.equal(batch.status, "failed");
+      await assert.rejects(
+        retry.retry(batch.id, "wrong-activity", { opportunityId: "another" }),
+        /preparation changed/,
+      );
+      await retry.retry(batch.id, "resume-activity", { opportunityId: batch.records![0].opportunityId });
+      await assert.rejects(
+        retry.retry(batch.id, "duplicate-resume", { opportunityId: batch.records![0].opportunityId }),
+        /does not need a retry/,
+      );
+      assert.equal(attempts, 1, "Resuming preparation does not dispatch a separate model request.");
+      await retry.advance();
+      assert.equal(attempts, 2);
     }
   }
 }
@@ -1213,6 +1216,19 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     attempts: [{ id: "saved-attempt", date: "2026-10-29", at, origin: "world" }],
   };
   assert.equal(preferredActivityLane(fixture.state), "resident");
+  for (const development of [
+    {},
+    { ...proposal(queued.input.grant), weather: { description: "heavy rain", endsAt: "tomorrow", supersedes: null } },
+  ]) {
+    answers = [{ quiet: false, development }];
+    await assert.rejects(
+      () => service.handler.generate(queued.input),
+      (error: unknown) =>
+        error instanceof WorkFailureError &&
+        error.failure.cause === "invalid_reply" &&
+        error.failure.stage === "world-development",
+    );
+  }
   for (const result of [{}, { quiet: false }, { quiet: false, proposal: {} }]) {
     answers = [result];
     await assert.rejects(
@@ -1222,7 +1238,17 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     assert.equal(answers.length, 0, "An invalid combined response makes no hidden review request");
   }
   answers = [{ quiet: false, development: proposal(queued.input.grant) }];
+  const recover = (content: string, finishReason = "stop") =>
+    service.handler.recoverSavedResult!(queued.input, [
+      { status: "completed", lateResponse: true, fingerprint: "world", response: { content, finishReason } },
+    ]);
+  assert.deepEqual(recover('{"quiet":true}'), { quiet: true });
+  assert.throws(() => recover('{"quiet":true}', "length"), WorkFailureError);
+  assert.throws(() => recover("malformed"), WorkFailureError);
+  assert.throws(() => recover('{"quiet":false,"development":{}}'), WorkFailureError);
+  const sameReply = JSON.stringify(answers[0]);
   const gm = await service.handler.generate(queued.input);
+  assert.deepEqual(recover(sameReply), gm);
   assert.equal(gm.quiet, false);
   assert.equal(answers.length, 0, "A new world development uses one typed GM response");
 }

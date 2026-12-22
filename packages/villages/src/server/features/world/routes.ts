@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import { fail } from "../../adapters/http/route-support.js";
 import { observeVillageClock } from "../../adapters/time/clock-gate.js";
 import { badRequest } from "../../domain/rules/errors.js";
@@ -31,7 +31,7 @@ export function registerSnapshotCatalogRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
+export function registerWorldMaintenanceRoutes(engine: FastifyInstance, advanceReturnCatchup: () => Promise<void>) {
   const app = engine;
   app.get<{ Querystring: { actionId?: string } }>("/clock", async (request, reply) => {
     try {
@@ -48,12 +48,29 @@ export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
     }
   });
   // Development control: remove this route and its UI before admitting active playtesters.
-  app.post<{ Body: VillageTimeAdvance }>("/clock/advance", async (request, reply) => {
+  app.post<{ Body: VillageTimeAdvance; Querystring: { simulate?: string } }>(
+    "/clock/advance",
+    async (request, reply) => {
+      try {
+        if (!request.body || typeof request.body !== "object") throw badRequest("Choose a time advance.");
+        if ((request.query?.simulate === "1") !== (request.body.simulation !== undefined))
+          throw badRequest("Refresh Debug and choose a simulation.");
+        const snapshot = await reconcileVillage({ advanceTime: request.body });
+        // Start a simulated absence even when the hidden return panel stops polling.
+        if (request.body.simulation?.steps === 1 && snapshot.clock?.lastAdvanceActionId === request.body.actionId)
+          await advanceReturnCatchup();
+        return snapshot;
+      } catch (error) {
+        return fail(reply, error, "advancing Village time");
+      }
+    },
+  );
+  app.post<{ Body: VillageClockRevision }>("/clock/realtime", async (request, reply) => {
     try {
-      if (!request.body || typeof request.body !== "object") throw badRequest("Choose a time advance.");
-      return await reconcileVillage({ advanceTime: request.body });
+      if (!request.body || typeof request.body !== "object") throw badRequest("Refresh the Village clock first.");
+      return await reconcileVillage({ realTime: request.body });
     } catch (error) {
-      return fail(reply, error, "advancing Village time");
+      return fail(reply, error, "returning the Village clock to real time");
     }
   });
   app.post<{ Body: { forceStory?: unknown; actionId?: unknown; expectedAttempt?: unknown } }>(

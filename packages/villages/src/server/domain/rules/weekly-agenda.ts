@@ -1,3 +1,5 @@
+import { WORK_DAYS, workTime } from "../../../shared/helpers/venue-work.js";
+import { foundingReadyForPlay } from "./founding-tasks.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
@@ -10,8 +12,8 @@ import { accessibleVenueRoute } from "./venue-path.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString } from "./village-clock.js";
-import { conflict } from "./errors.js";
 import { asRecord } from "./coerce.js";
+import { roomRole, type PersonalPlace } from "./life-opportunities.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
 const dayParts = [360, 720, 1020, 1440];
@@ -31,14 +33,12 @@ export function preparedAgendaThrough(agenda: VillageAgenda | null | undefined):
     .at(-1)!;
 }
 
-export function weeklyAgendaResidents(state: Pick<VillageState, "villagers" | "foundingPreparation">) {
-  if (state.foundingPreparation && state.foundingPreparation.status !== "ready") return [];
-  const started = state.villagers.some(({ agenda }) => agendaTracksDatedPlans(agenda));
-  if (!started) return [];
-  return state.villagers.filter(({ agenda }) => agenda?.calendarVersion === 1);
+export function weeklyAgendaResidents(state: VillageState) {
+  if (!foundingReadyForPlay(state)) return [];
+  return state.villagers.filter(({ agenda }) => agendaTracksDatedPlans(agenda));
 }
 
-export function agendaCoverage(state: Pick<VillageState, "villagers" | "foundingPreparation" | "timeZone">, now: Date) {
+export function agendaCoverage(state: VillageState, now: Date) {
   const today = agendaCalendar(state, now);
   const residents = weeklyAgendaResidents(state);
   const readyOn = (day: Date) => residents.filter(({ agenda }) => agendaReadyOn(agenda, agendaDateKey(day)));
@@ -50,10 +50,6 @@ export function agendaCoverage(state: Pick<VillageState, "villagers" | "founding
 export function todayAgendasPending(state: VillageState, now: Date): boolean {
   const { residents, ready } = agendaCoverage(state, now);
   return ready.length !== residents.length;
-}
-
-export function assertTodayAgendas(state: VillageState, now: Date) {
-  if (todayAgendasPending(state, now)) throw conflict("Wait for today’s Agendas to finish preparing.");
 }
 
 export function shiftAgendaDate(date: Date, days: number): Date {
@@ -78,9 +74,10 @@ export function weeklyAgendaVenues(state: VillageState, residentId: string, star
 }
 
 /** Admission uses civil dates, including when a week spans a clock change. */
-export function weeklyAgendaDue(prior: Job | null, seed: string, start: string): boolean {
+export function weeklyAgendaDue(prior: Job | null, seed: string, start: string, repeatWeekId?: string): boolean {
   if (prior?.seed !== seed || !prior.highWaterDate) return true;
   if (prior.replacement || prior.status === "running") return false;
+  if (repeatWeekId && prior.repeatWeekId !== repeatWeekId && prior.status === "completed") return true;
   const elapsed = (Date.parse(start) - Date.parse(prior.highWaterDate)) / 86_400_000;
   return (
     elapsed >= AGENDA_WEEK_DAYS ||
@@ -123,11 +120,11 @@ export function legacyWeeklyAgendaOwnsResident(
   );
 }
 
-function freeAgendaPeriods(agenda: VillageAgenda, date: Date) {
+function freeAgendaPeriods(agenda: VillageAgenda, date: Date, renewing = false) {
   const key = agendaDateKey(date);
   if (agenda.repairedDays?.includes(key)) return [];
   const reservations = (agenda.reservations ?? []).filter((entry) => entry.dateKey === key);
-  const spans = ordinaryAgendaBlocksFor(agenda, date)
+  const spans = ordinaryAgendaBlocksFor(agenda, date, false, false, renewing)
     .filter(openBlock)
     .flatMap(({ startMinute, endMinute }) => {
       let free = [{ startMinute, endMinute }];
@@ -152,10 +149,75 @@ function freeAgendaPeriods(agenda: VillageAgenda, date: Date) {
   return joined;
 }
 
+// Capture only this resident's schedule. Booked time needs no names, messages
+// or private reasons. Recent entries describe plans, never proof of completion.
+export function renewalCalendar(
+  agenda: VillageAgenda,
+  today: Date,
+  days: Date[],
+  places: PersonalPlace[],
+  habitsOnly = false,
+) {
+  const local = (from: number, until: number) => workTime(from) + "-" + workTime(until);
+  const current = agendaDateKey(today);
+  const recent = new Map<string, { label: string; days: number; last: string }>();
+  for (let offset = 0; offset > -AGENDA_WEEK_DAYS; offset--) {
+    const date = agendaDateKey(shiftAgendaDate(today, offset));
+    const seen = new Set<string>();
+    for (const block of agenda.plannedDays?.[date] ?? []) {
+      if (!flexibleAgendaBlock(block) || block.purpose === "unplanned" || block.purpose === "work") continue;
+      // Repetition in a starter calendar is not evidence of a chosen
+      // habit. In particular, do not teach a resident an extra shift.
+      if (
+        habitsOnly &&
+        (block.pursuit !== "habit" ||
+          block.project ||
+          agenda.reservations?.some(
+            (r) => r.dateKey === date && r.startMinute < block.endMinute && r.endMinute > block.startMinute,
+          ))
+      )
+        continue;
+      const key = agendaActivityKey(block.activity);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const previous = recent.get(key);
+      if (previous) previous.days++;
+      else recent.set(key, { label: block.activity.slice(0, 80), days: 1, last: date });
+    }
+  }
+  const calendar = days.map((day) => {
+    const date = agendaDateKey(day);
+    const holds = (agenda.reservations ?? []).filter((r) => r.dateKey === date);
+    const shifts = holds
+      .filter((r) => r.source === "work")
+      .map((r) => ({
+        hours: local(r.startMinute, r.endMinute),
+        job: r.activity.slice(0, 80),
+        place: places.findIndex((p) => p.id === r.venueId && (!p.zoneId || p.zoneId === r.zoneId)) + 1 || undefined,
+      }));
+    const booked = holds.filter((r) => r.source !== "work").map((r) => local(r.startMinute, r.endMinute));
+    const rest = ordinaryAgendaBlocksFor(agenda, day, false, false, true)
+      .filter(fixedRestAgendaBlock)
+      .map((b) => local(b.startMinute, b.endMinute));
+    const free = agendaReadyOn(agenda, date)
+      ? []
+      : freeAgendaPeriods(agenda, day, true).flatMap((w) => {
+          const from =
+            date === current ? Math.max(w.startMinute, today.getHours() * 60 + today.getMinutes()) : w.startMinute;
+          return w.endMinute - from >= minActivityMinutes ? [local(from, w.endMinute)] : [];
+        });
+    return { date, day: WORK_DAYS[(day.getDay() + 6) % 7], shifts, booked, rest, free };
+  });
+  return { calendar, recent: [...recent.values()].sort((a, b) => b.days - a.days).slice(0, 24) };
+}
+
 /** Give each date its own rhythm within contiguous stretches of free time. */
-export function weeklyAgendaSlots(agenda: VillageAgenda, date: Date, residentId: string) {
+export function weeklyAgendaSlots(agenda: VillageAgenda, date: Date, residentId: string, renewalAt?: Date) {
   const key = agendaDateKey(date);
-  const periods = freeAgendaPeriods(agenda, date);
+  const periods = freeAgendaPeriods(agenda, date, !!renewalAt);
+  if (renewalAt && key === agendaDateKey(renewalAt))
+    for (const span of periods)
+      span.startMinute = Math.max(span.startMinute, renewalAt.getHours() * 60 + renewalAt.getMinutes());
   const slots = dayParts.flatMap((end, part) => {
     const start = dayParts[part - 1] ?? 0;
     return periods.flatMap((span) => {
@@ -214,7 +276,177 @@ export function hasUnfilledAgendaDate(
   return false;
 }
 
-export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: boolean };
+export type WeeklyAgendaChoice = {
+  zoneId?: string;
+  pursuit?: VillageAgendaBlock["pursuit"];
+  project?: VillageAgendaBlock["project"];
+  activity: string;
+  venueId: string;
+  maxMinutes?: number;
+  flexibleDuration?: true;
+  fallbackSlots?: number[];
+  nap?: boolean;
+  afterSlot?: number;
+  extra?: true;
+  personal?: true;
+  period?: number;
+};
+
+export type ActivityIdea = {
+  choice: WeeklyAgendaChoice;
+  available?: number[];
+  part?: number;
+  date?: string;
+  rhythm: "habit" | "once" | "sometimes";
+  times?: number;
+  project?: string;
+};
+
+// Apply the same midpoint convention as placement, including slots whose
+// flexible boundaries cross noon or another part of the day.
+export function fitsAgendaOpening(slot: WeeklyAgendaSlot, minutes: number, part?: number, access?: [number, number][]) {
+  return (access ?? [[slot.startMinute, slot.endMinute]]).some(([from, until]) => {
+    if (until - from < minutes) return false;
+    if (part === undefined) return true;
+    const first = from + minutes / 2;
+    const last = first + 15 * Math.floor((until - from - minutes) / 15);
+    return first < dayParts[part]! && last >= (dayParts[part - 1] ?? 0);
+  });
+}
+
+// A dated activity stays on its date. A favourite may recur, but not at every
+// opening. Place scarce ideas first and spread the remainder across days.
+export function arrangeWeek(
+  id: string,
+  slots: readonly WeeklyAgendaSlot[],
+  ideas: ActivityIdea[],
+  recent: string[],
+  fitOpenings = false,
+) {
+  const out = slots.map<WeeklyAgendaChoice | null>(() => null);
+  const used = new Map<string, number[]>();
+  const previous = new Set(recent.map(agendaActivityKey));
+  const key = (idea: ActivityIdea) => agendaActivityKey(idea.choice.activity);
+  const dates = [...new Set(slots.map((s) => s.date))];
+  const count = (i: number) => used.get(key(ideas[i]!))?.length ?? 0;
+  const seed = [id, dates[0]].join("/");
+  const projects = new Map<string, number>();
+  const sequences = new Map<string, number[]>();
+  ideas.forEach((idea, i) => {
+    if (idea.project && idea.choice.pursuit) {
+      const list = sequences.get(idea.project) ?? [];
+      list.push(i);
+      sequences.set(idea.project, list);
+    }
+  });
+  // A room can be available on the requested day but only for a short
+  // interval. Save those scarce openings for the ideas that need them.
+  // Older captures keep their original slot selection and replay behavior.
+  const feasible = fitOpenings
+    ? ideas.map((idea) =>
+        slots.flatMap((slot, j) => {
+          if ((idea.available && !idea.available.includes(j)) || (idea.date && slot.date !== idea.date)) return [];
+          if (!fitsAgendaOpening(slot, idea.choice.maxMinutes ?? minActivityMinutes, idea.part)) return [];
+          return [j];
+        }),
+      )
+    : undefined;
+  const ordered = ideas
+    .map((_, i) => i)
+    .sort(
+      (a, b) =>
+        (ideas[a]!.project && ideas[b]!.project ? a - b : Number(!!ideas[b]!.project) - Number(!!ideas[a]!.project)) ||
+        Number(!!ideas[b]!.date) - Number(!!ideas[a]!.date) ||
+        (feasible ? feasible[a]!.length - feasible[b]!.length : 0) ||
+        Number(!!ideas[b]!.times) - Number(!!ideas[a]!.times) ||
+        Number(ideas[b]!.part !== undefined) - Number(ideas[a]!.part !== undefined) ||
+        Number(previous.has(key(ideas[a]!))) - Number(previous.has(key(ideas[b]!))) ||
+        hashString(seed + key(ideas[a]!)) - hashString(seed + key(ideas[b]!)),
+    );
+  for (let round = 0; round < AGENDA_WEEK_DAYS; round++)
+    for (const i of ordered) {
+      const idea = ideas[i]!;
+      const limit =
+        idea.project || idea.date || idea.rhythm === "once" ? 1 : (idea.times ?? (idea.rhythm === "habit" ? 5 : 2));
+      if (round >= limit || count(i) !== round) continue;
+      const prior = used.get(key(idea)) ?? [];
+      const afterSlot = idea.project ? projects.get(idea.project) : undefined;
+      if (afterSlot === -1) continue;
+      const series = idea.project ? sequences.get(idea.project) : undefined;
+      const step = series ? series.indexOf(i) + 1 : 0;
+      const project = series ? { key: dates[0] + ":" + series[0], step } : undefined;
+      // Give flexible projects a different start across renewals, reserving
+      // enough days for the remaining steps and any explicitly dated step.
+      let latest = dates.length - 1;
+      if (series)
+        for (let k = series.length - 1; k >= step; k--) {
+          const date = ideas[series[k]!]!.date;
+          latest = Math.min(latest, date ? dates.indexOf(date) : latest) - 1;
+        }
+      const firstDay = afterSlot === undefined ? 0 : dates.indexOf(slots[afterSlot]!.date) + 1;
+      const target =
+        firstDay +
+        (hashString(seed + "/" + idea.project + "/" + step) % Math.max(1, Math.min(3, latest - firstDay + 1)));
+      let best = -1,
+        high = -Infinity;
+      let selected = idea.choice;
+      for (const [j, slot] of slots.entries()) {
+        if (
+          out[j] ||
+          (feasible
+            ? !feasible[i]!.includes(j)
+            : (idea.available && !idea.available.includes(j)) || (idea.date && slot.date !== idea.date))
+        )
+          continue;
+        if (afterSlot !== undefined && slot.date <= slots[afterSlot]!.date) continue;
+        const day = dates.indexOf(slot.date);
+        const distance = prior.length ? Math.min(...prior.map((n) => Math.abs(n - day))) : 7;
+        if (!distance || (distance === 1 && idea.rhythm !== "habit" && !idea.times)) continue;
+        const sameDay = out.filter((x, k) => x && slots[k]!.date === slot.date);
+        if (idea.choice.nap && sameDay.some((x) => x?.nap)) continue;
+        // An unspecified errand should not absorb a whole free morning. Vary its
+        // length by day, keeping replay stable and explicit durations intact.
+        const minutes = idea.choice.maxMinutes ?? 45 + (hashString([seed, slot.date, key(idea)].join("/")) % 4) * 15;
+        const middle = slot.startMinute + Math.min(slot.endMinute - slot.startMinute, minutes) / 2;
+        if (!feasible && idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part) continue;
+        const samePlace = idea.choice.venueId && sameDay.some((x) => x?.venueId === idea.choice.venueId);
+        const score =
+          (project ? -Math.abs(day - target) * 6 - (day > latest ? 48 : 0) : idea.project ? -day * 12 : 0) -
+          (feasible && idea.part !== undefined && dayParts.findIndex((end) => middle < end) !== idea.part ? 4 : 0) -
+          sameDay.length * 2 -
+          (samePlace ? 3 : 0) +
+          Math.min(distance, 3) +
+          hashString([seed, key(idea), slot.date, slot.startMinute].join("/")) / 2 ** 32;
+        if (score > high) {
+          high = score;
+          best = j;
+          selected = {
+            ...idea.choice,
+            ...(project ? { project } : {}),
+            maxMinutes: minutes,
+            ...(idea.choice.pursuit && !idea.choice.maxMinutes && !idea.choice.extra && !idea.choice.nap
+              ? { flexibleDuration: true as const }
+              : {}),
+            ...(afterSlot !== undefined ? { afterSlot } : {}),
+          };
+        }
+      }
+      if (idea.project) projects.set(idea.project, best);
+      if (best >= 0) {
+        if (selected.pursuit && !selected.extra && !selected.nap)
+          selected.fallbackSlots = slots.flatMap((s, j) =>
+            j !== best &&
+            s.date === slots[best]!.date &&
+            (feasible ? feasible[i]!.includes(j) : !idea.available || idea.available.includes(j))
+              ? [j]
+              : [],
+          );
+        out[best] = selected;
+        used.set(key(idea), [...prior, dates.indexOf(slots[best]!.date)]);
+      }
+    }
+  return out;
+}
 
 // Older saved choices marked naps only by their reserved activity title.
 export const weeklyChoiceIsNap = (choice: WeeklyAgendaChoice) => choice.nap ?? choice.activity === AGENDA_NAP_ACTIVITY;
@@ -227,6 +459,9 @@ export function weeklyChoiceBlock(
   const nap = weeklyChoiceIsNap(choice);
   return {
     activity: choice.activity,
+    ...(choice.zoneId ? { zoneId: choice.zoneId } : {}),
+    ...(choice.pursuit ? { pursuit: choice.pursuit } : {}),
+    ...(choice.project ? { project: choice.project } : {}),
     venueId: choice.venueId,
     startMinute,
     endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (nap ? 60 : 1440))),
@@ -275,7 +510,9 @@ export function applyWeeklyAgenda(
     todayAfter,
     onPlaced,
     preserveDate,
+    renewing = false,
   }: {
+    renewing?: boolean;
     preserveThrough?: string;
     todayAfter?: number;
     onPlaced?: (date: string) => void;
@@ -286,6 +523,7 @@ export function applyWeeklyAgenda(
   if (!agenda) return 0;
   const today = agendaDateKey(now);
   let placed = 0;
+  const applied = new Set<number>();
   for (const key of new Set(offered.map(({ date }) => date))) {
     const planToday = key === today && todayAfter !== undefined;
     if (
@@ -295,31 +533,95 @@ export function applyWeeklyAgenda(
     )
       continue;
     const date = calendarAt(now, key, 720);
-    const livePeriods = freeAgendaPeriods(agenda, date);
-    let blocks = ordinaryAgendaBlocksFor(agenda, date);
+    const livePeriods = freeAgendaPeriods(agenda, date, renewing);
+    let blocks = ordinaryAgendaBlocksFor(agenda, date, false, false, renewing);
     const before = placed;
+    const used = new Set<number>();
     for (const [index, slot] of offered.entries()) {
       if (slot.date !== key) continue;
       const choice = choices[index];
-      if (!choice) continue;
-      for (const available of livePeriods) {
-        const startMinute = Math.max(available.startMinute, slot.startMinute, planToday ? todayAfter : 0);
-        const block = weeklyChoiceBlock(choice, startMinute, Math.min(available.endMinute, slot.endMinute));
-        const { endMinute } = block;
-        if (endMinute - startMinute < minActivityMinutes) continue;
-        const [plan] = validateRoutineDay([block], resident, state, date);
-        if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) continue;
-        blocks = blocks.flatMap((block) =>
-          block.endMinute <= startMinute || block.startMinute >= endMinute
-            ? [block]
-            : [
-                ...(block.startMinute < startMinute ? [{ ...block, endMinute: startMinute }] : []),
-                ...(block.endMinute > endMinute ? [{ ...block, startMinute: endMinute }] : []),
-              ],
+      if (!choice || (choice.afterSlot !== undefined && !applied.has(choice.afterSlot))) continue;
+      let workZone: string | undefined;
+      if (renewing) {
+        const work = (agenda.reservations ?? []).filter((r) => r.source === "work");
+        if (choice.zoneId) {
+          const venue = state.venues.find((v) => v.id === choice.venueId);
+          const zone = venue && resolveVenueZone(venue, choice.zoneId);
+          const role = zone && venue && roomRole(venue, zone, resident.characterId);
+          if (!role || (role === "duty" && !choice.extra)) continue;
+        }
+        const worksHere = work.some(
+          (r) => r.venueId === choice.venueId && (!choice.zoneId || r.zoneId === choice.zoneId),
         );
-        blocks.push(plan);
-        placed++;
-        if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break;
+        if (choice.extra ? !worksHere || work.some((r) => r.dateKey === key) : worksHere && !choice.personal) continue;
+        if (choice.extra) {
+          const zones = new Set(
+            work
+              .filter((r) => r.venueId === choice.venueId && (!choice.zoneId || r.zoneId === choice.zoneId))
+              .map((r) => r.zoneId),
+          );
+          workZone = zones.values().next().value;
+          if (zones.size !== 1 || !workZone) continue;
+        }
+        if (choice.nap && blocks.some((b) => b.restKind === "nap")) continue;
+      }
+      // A place may open late or close partway through the offered period.
+      // Refit only flexible plans, within the same day and offered access windows.
+      slots: for (const target of [index, ...(choice.fallbackSlots ?? [])]) {
+        const period = offered[target];
+        if (!period || key !== period.date || used.has(target) || (target !== index && choices[target])) continue;
+        for (const available of livePeriods) {
+          const earliest = Math.max(available.startMinute, period.startMinute, planToday ? todayAfter : 0);
+          const last = Math.min(available.endMinute, period.endMinute);
+          for (let startMinute = earliest; startMinute + minActivityMinutes <= last; startMinute += 15) {
+            const block = weeklyChoiceBlock(choice, startMinute, last);
+            if (workZone) block.zoneId = workZone;
+            if (
+              choice.pursuit &&
+              !choice.flexibleDuration &&
+              choice.maxMinutes &&
+              block.endMinute - startMinute !== choice.maxMinutes
+            )
+              break;
+            for (
+              ;
+              block.endMinute - startMinute >= minActivityMinutes;
+              block.endMinute =
+                block.endMinute - startMinute === minActivityMinutes
+                  ? startMinute
+                  : Math.max(startMinute + minActivityMinutes, block.endMinute - 15)
+            ) {
+              const { endMinute } = block;
+              if (
+                choice.period !== undefined &&
+                dayParts.findIndex((end) => (startMinute + endMinute) / 2 < end) !== choice.period
+              ) {
+                if (!choice.flexibleDuration) break;
+                continue;
+              }
+              const [plan] = validateRoutineDay([block], resident, state, date);
+              if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) {
+                if (!choice.flexibleDuration) break;
+                continue;
+              }
+              blocks = blocks.flatMap((block) =>
+                block.endMinute <= startMinute || block.startMinute >= endMinute
+                  ? [block]
+                  : [
+                      ...(block.startMinute < startMinute ? [{ ...block, endMinute: startMinute }] : []),
+                      ...(block.endMinute > endMinute ? [{ ...block, startMinute: endMinute }] : []),
+                    ],
+              );
+              blocks.push(plan);
+              applied.add(index);
+              placed++;
+              used.add(target);
+              if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break slots;
+              break;
+            }
+            if (!choice.pursuit || choice.extra || choice.nap || used.has(target)) break;
+          }
+        }
       }
     }
     if (placed > before) {

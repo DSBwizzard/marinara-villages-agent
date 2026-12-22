@@ -3,7 +3,6 @@ import { VenueRunnersRow } from "./VenueRunners.js";
 import {
   ArrangementSummary,
   arrangementBack,
-  arrangementAddLabel,
   arrangementTitle,
   arrangementBackLabel,
   type ArrangementPage,
@@ -423,30 +422,10 @@ export function VenueScreen({
           arrangementPage
             ? arrangementPage.personId
               ? controller.nameOfCharacter(arrangementPage.personId)
-              : arrangementPage.adding
-                ? arrangementPage.kind === "home"
-                  ? "Add resident"
-                  : arrangementPage.kind === "work"
-                    ? "Add worker"
-                    : "Add person"
-                : arrangementTitle(arrangementPage, place)
+              : arrangementTitle(arrangementPage, place)
             : zoneDetailsOpen
               ? selected.name
               : place.name
-        }
-        headingAction={
-          arrangementPage &&
-          !arrangementPage.personId &&
-          !arrangementPage.adding &&
-          arrangementPage.kind !== "runners" ? (
-            <button
-              type="button"
-              disabled={navigationBusy}
-              onClick={() => setArrangementPage({ ...arrangementPage, adding: true })}
-            >
-              {arrangementAddLabel(arrangementPage.kind)}
-            </button>
-          ) : undefined
         }
         heading={
           !arrangementPage && zoneDetailsOpen && venue ? (

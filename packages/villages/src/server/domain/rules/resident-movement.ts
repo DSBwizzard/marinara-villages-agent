@@ -4,16 +4,19 @@ import type { VillageState, VillageVenue } from "../models/world.js";
 import { NPC_PREFIX } from "./places.js";
 import { badGateway } from "./errors.js";
 import {
+  acceptsCompanyHop,
   actorTrespassReason,
   contactPath,
   contactPosition,
   contactNeighbors,
   sceneAccessContext,
+  sceneMoveAccompanying,
   physicallyUsableZone,
+  physicalVenuePath,
   sceneTrespassReason,
   type ContactMove,
 } from "./venue-contact.js";
-import { venueZones } from "./venue-zones.js";
+import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 import { sceneLayoutVenue, sceneAccessState } from "./scene-layout.js";
 import { continuityActor } from "./continuity-actors.js";
@@ -34,9 +37,17 @@ export function followingMovementParty(
     at = sceneAccessContext(scene, undefined, state.timeZone).at!;
   const capturedState = sceneAccessState(state, scene),
     captured = sceneLayoutVenue(venue, scene);
-  const local = (scene.movementAgreements ?? []).filter(
+  const agreements = scene.movementAgreements ?? [];
+  const towardExit =
+    to === "exterior" ||
+    (agreements.some((row) => row.outingVenue) &&
+      contactNeighbors(captured, from, scene).includes(to) &&
+      (contactPath(capturedState, captured, from, "exterior", "player", scene, at)?.[1] === to ||
+        (physicalVenuePath(capturedState, captured, { ...scene, zoneId: to }, "exterior", at)?.length ?? Infinity) <
+          (physicalVenuePath(capturedState, captured, scene, "exterior", at)?.length ?? 0)));
+  const local = agreements.filter(
     (row) =>
-      (!row.outingVenue || row.outingVenue === "*" || to === "exterior") &&
+      (!row.outingVenue || row.outingVenue === "*" || towardExit) &&
       contactPosition(scene, row.actorId) === from &&
       !scene.departedIds?.includes(row.actorId) &&
       (row.following || (row.from === from && row.zoneId === to)),
@@ -91,13 +102,7 @@ export function followingMovementParty(
           if (seen.has(nextId) || !contactNeighbors(venue, last).includes(nextId)) continue;
           const liveZone = venue.zones?.find((row) => row.id === nextId),
             savedZone = captured.zones?.find((row) => row.id === nextId);
-          if (
-            !liveZone ||
-            !savedZone ||
-            !physicallyUsableZone(state, venue, liveZone, at) ||
-            !physicallyUsableZone(capturedState, captured, savedZone, at)
-          )
-            continue;
+          if (!liveZone || !savedZone || !physicallyUsableZone(liveZone) || !physicallyUsableZone(savedZone)) continue;
           const next = { ...projected, zoneId: nextId, accompanying: positions(nextId) };
           if (
             !evaluateZoneAccess(venue, liveZone, "player", {
@@ -119,6 +124,7 @@ export function followingMovementParty(
             )
               continue;
             const fits = [...required, ...selected].every((actorId) => {
+              if (!acceptsCompanyHop(state, scene, actorId, last, nextId, to)) return false;
               if (
                 !required.includes(actorId) &&
                 !local.some((row) => row.actorId === actorId && row.following) &&
@@ -164,8 +170,8 @@ export function followingMovementParty(
         !saved ||
         !contactNeighbors(venue, previous).includes(zoneId) ||
         !contactNeighbors(captured, previous, scene).includes(zoneId) ||
-        !physicallyUsableZone(state, venue, zone, at) ||
-        !physicallyUsableZone(capturedState, captured, saved, at)
+        !physicallyUsableZone(zone) ||
+        !physicallyUsableZone(saved)
       )
         return staying();
       {
@@ -200,6 +206,10 @@ export function followingMovementParty(
       }
       for (const actorId of [...required, ...selected]) {
         if (blocked) break;
+        if (!acceptsCompanyHop(state, scene, actorId, previous, zoneId, to)) {
+          blocked = actorId;
+          break;
+        }
         if (
           !required.includes(actorId) &&
           path.length !== 2 &&
@@ -218,6 +228,21 @@ export function followingMovementParty(
           accepting: true,
           environment: capturedState.narrative,
         });
+        // Either person's unauthorized entry needs the companion's agreement to this risk.
+        if (
+          (playerTrespass || !live.allowed || !admitted.allowed) &&
+          !local.some(
+            (row) =>
+              row.actorId === actorId &&
+              row.incarnation === continuityActor(state, actorId)?.incarnation &&
+              row.trespass &&
+              (!row.outingVenue || towardExit) &&
+              (row.following || (row.from === previous && row.zoneId === zoneId)),
+          )
+        ) {
+          blocked = actorId;
+          break;
+        }
         let member = moves.find((row) => row.actorId === actorId);
         if (!member) {
           member = { actorId, permissionIds: [] };
@@ -232,15 +257,7 @@ export function followingMovementParty(
             member.permissionIds.push(live.permissionId);
           if (hop === path.length - 1) member.permissionId = live.permissionId;
         } else {
-          const willing = local.some(
-            (row) =>
-              row.actorId === actorId &&
-              row.incarnation === continuityActor(state, actorId)?.incarnation &&
-              row.trespass &&
-              (row.following || (row.from === previous && row.zoneId === zoneId)),
-          );
-          const reason =
-            willing && path.length === 2 && actorTrespassReason(state, venue, zone, next, actorId, previous, at);
+          const reason = path.length === 2 && actorTrespassReason(state, venue, zone, next, actorId, previous, at);
           if (!reason || actorTrespassReason(capturedState, captured, saved, next, actorId, previous, at) !== reason) {
             blocked = actorId;
             break;
@@ -341,7 +358,23 @@ export function residentMovementOptions(
       if (zoneIds.length) groups.push({ characterIds: members.map((row) => row.characterId), zoneIds });
     }
   return {
-    zones: knownZones.map((zone) => ({ id: zone.id, name: zone.name, connectedTo: zone.connectedTo })),
+    playerTrespassZoneIds: knownZones
+      .filter((zone) => {
+        const instant = at ?? new Date(scene.sceneAttendance?.capturedAt ?? scene.startedAt);
+        if (!sceneTrespassReason(state, venue, zone, scene, instant)) return false;
+        const accompanying = sceneMoveAccompanying(scene, venue, zone, state);
+        return (
+          accompanying === scene.accompanying ||
+          !!sceneTrespassReason(state, venue, zone, { ...scene, accompanying }, instant)
+        );
+      })
+      .map((zone) => zone.id),
+    zones: knownZones.map((zone) => ({
+      id: zone.id,
+      name: zone.name,
+      remainingPlaces: Math.max(0, MAX_ZONE_VILLAGERS - (occupancy.get(zone.id) ?? 0)),
+      connectedTo: zone.connectedTo,
+    })),
     cohorts,
     destinations: routes.map((row) => ({
       ...row,
@@ -354,61 +387,102 @@ export function residentMovementOptions(
   };
 }
 
+/** Move With admits one nearby companion and gives neither traveler new access. */
+export function sceneMoveWithPlan(
+  state: VillageState,
+  venue: VillageVenue,
+  scene: VenueScene,
+  { actorId, zoneId }: { actorId: string; zoneId: string },
+  at: Date,
+) {
+  const from = scene.zoneId;
+  const captured = sceneLayoutVenue(venue, scene);
+  const zone = resolveVenueZone(venue, zoneId);
+  const capturedZone = resolveVenueZone(captured, zoneId);
+  if (
+    !from ||
+    actorId === "player" ||
+    !continuityActor(state, actorId) ||
+    contactPosition(scene, actorId) !== from ||
+    !zone ||
+    !capturedZone?.seen ||
+    zoneClosed(zone) ||
+    zoneClosed(capturedZone) ||
+    !contactNeighbors(venue, from).includes(zoneId) ||
+    !contactNeighbors(captured, from, scene).includes(zoneId) ||
+    sceneZoneOccupants(scene, venue, zoneId).filter(({ characterId }) => !characterId.startsWith(NPC_PREFIX)).length +
+      Number(!actorId.startsWith(NPC_PREFIX)) >
+      MAX_ZONE_VILLAGERS
+  )
+    return undefined;
+  const capturedState = sceneAccessState(state, scene);
+  const access = { ...sceneAccessContext(scene, at), accepting: true };
+  const travelers = ["player", actorId].map((id) => {
+    const path = contactPath(state, venue, from, zoneId, id, scene, at, true);
+    const capturedPath = contactPath(capturedState, captured, from, zoneId, id, scene, at, true);
+    const decision = evaluateZoneAccess(venue, zone, id, { ...access, environment: state.narrative });
+    const capturedDecision = evaluateZoneAccess(captured, capturedZone, id, {
+      ...access,
+      environment: capturedState.narrative,
+    });
+    const grant = venue.access?.permissions.find(({ id }) => id === decision.permissionId);
+    const capturedGrant = captured.access?.permissions.find(({ id }) => id === capturedDecision.permissionId);
+    return path?.length === 2 &&
+      capturedPath?.length === 2 &&
+      decision.allowed &&
+      capturedDecision.allowed &&
+      decision.permissionId === capturedDecision.permissionId &&
+      (grant?.duration !== "visit" || grant.sceneId === scene.id) &&
+      (capturedGrant?.duration !== "visit" || capturedGrant.sceneId === scene.id)
+      ? { id, path }
+      : undefined;
+  });
+  return travelers.every((traveler) => traveler !== undefined) ? { zone, from, travelers } : undefined;
+}
+
 /** Spoken follow choices use the captured local cast and the existing route options. */
 export function residentFollowingOptions(
-  venue: VillageVenue,
   scene: VenueScene,
   options: ReturnType<typeof residentMovementOptions>,
 ): Extract<SceneSpeechAction, { kind: "follow" }>[] {
-  const from = scene.zoneId;
-  if (!from) return [];
-  const adjacent = new Set(contactNeighbors(venue, from, scene));
-  return options.destinations.flatMap(({ characterId: actorId, zoneIds, trespassZoneIds }) => {
-    if (contactPosition(scene, actorId) !== from) return [];
-    const option = (agrees: boolean, to?: string, trespass?: true) => ({
-      kind: "follow" as const,
-      actorId,
-      agrees,
-      to,
-      trespass,
-    });
-    return [
-      option(true),
-      option(false),
-      ...options.zones.flatMap(({ id }) =>
-        !adjacent.has(id)
-          ? []
-          : [
-              ...(zoneIds.includes(id) ? [option(true, id)] : []),
-              ...(trespassZoneIds.includes(id) ? [option(true, id, true)] : []),
-              option(false, id),
-            ],
-      ),
-    ];
-  });
+  return options.destinations
+    .filter(({ characterId }) => scene.zoneId && contactPosition(scene, characterId) === scene.zoneId)
+    .flatMap(({ characterId: actorId }) =>
+      [true, false].map((agrees) => ({ kind: "follow" as const, actorId, agrees })),
+    );
 }
 
-/** Display eligibility and capacity once per destination. The native move checks still use the full options. */
-export function residentMovementPrompt(options: ReturnType<typeof residentMovementOptions>) {
-  return options.zones.map(({ id, name, connectedTo }) => {
-    const eligible = options.destinations.filter((row) => row.zoneIds.includes(id)).map((row) => row.characterId);
-    const trespass = options.destinations
-      .filter((row) => row.trespassZoneIds.includes(id))
-      .map((row) => row.characterId);
-    const villagers = (actors: string[]) => actors.filter((actor) => !actor.startsWith(NPC_PREFIX)).length;
-    const maxVillagers = Math.max(
-      eligible.some((actor) => !actor.startsWith(NPC_PREFIX)) ? 1 : 0,
-      ...options.groups.filter((group) => group.zoneIds.includes(id)).map((group) => villagers(group.characterIds)),
-    );
-    return {
-      id,
-      name,
-      connectedTo,
-      ...(eligible.length ? { eligible } : {}),
-      ...(trespass.length ? { trespass } : {}),
-      ...(maxVillagers < villagers(eligible) ? { maxVillagers } : {}),
-    };
-  });
+export type SceneCrossing = { actorId: string; from: string; to: string | null; trespass?: true; after?: number };
+
+/** Only crossings the player can witness belong in the Scene writer's menu. */
+export function sceneCrossingOptions(
+  state: VillageState,
+  venue: VillageVenue,
+  scene: VenueScene,
+  options: ReturnType<typeof residentMovementOptions>,
+  at: Date,
+  groundedEntrance: boolean,
+  adjacentDeparture = false,
+) {
+  const choices: SceneCrossing[] = [];
+  const playerZone = scene.zoneId ?? "exterior";
+  const adjacent = contactNeighbors(venue, playerZone, scene);
+  for (const row of options.destinations) {
+    const actorId = row.characterId;
+    const from = contactPosition(scene, actorId);
+    if (!from || (groundedEntrance && from !== playerZone && !adjacent.includes(from))) continue;
+    for (const { id: to } of options.zones) {
+      if (from === to || (from !== playerZone && to !== playerZone)) continue;
+      if (row.zoneIds.includes(to)) choices.push({ actorId, from, to });
+      else if (row.trespassZoneIds.includes(to)) choices.push({ actorId, from, to, trespass: true });
+    }
+    if (
+      (from === playerZone || (adjacentDeparture && adjacent.includes(from))) &&
+      contactPath(state, venue, from, "exterior", actorId, scene, at)
+    )
+      choices.push({ actorId, from, to: null });
+  }
+  return choices;
 }
 
 /** Validate all captured occupants, including passive witnesses and offscreen destinations. */

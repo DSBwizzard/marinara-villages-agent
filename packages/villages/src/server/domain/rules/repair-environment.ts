@@ -76,22 +76,11 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
     zoneId = "",
     observation = "",
     remedy = "",
-    restriction = "none",
     endsAt: string | null = null,
     scoped = false,
   ): RepairField[] => [
     ...targets(venueId, zoneId, scoped),
     { key: "observation", label: "Condition", type: "text", value: observation },
-    {
-      key: "restriction",
-      label: "Ordinary activities",
-      type: "choice",
-      value: restriction,
-      options: [
-        { value: "none", label: "Continue normally" },
-        { value: "ordinary-use", label: "Require corrective work first" },
-      ],
-    },
     { key: "remedy", label: "Corrective work", type: "text", value: remedy },
     time("endsAt", "Ends", endsAt),
   ];
@@ -163,7 +152,7 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
             ...(state.narrative?.situations ?? []).map((s) => ({ value: s.id, label: s.title })),
           ],
         },
-        ...conditionFields(venueId, zoneId, "", "", "none", null, !!venueId),
+        ...conditionFields(venueId, zoneId, "", "", null, !!venueId),
       ],
       [{ id: "add", label: "Add condition" }],
     );
@@ -183,7 +172,6 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
             condition.zoneId,
             condition.observation,
             condition.remedy,
-            condition.restriction,
             condition.endsAt,
           ),
           ...(condition.repairEntries ?? []).flatMap((id) => {
@@ -338,8 +326,6 @@ export function applyEnvironmentRepair(
   } else {
     if (!text("observation").trim() || text("observation").length > 600 || text("remedy").length > 600)
       throw badRequest("Describe the condition and corrective work.");
-    if (text("restriction") === "ordinary-use" && (room!.kind === "exterior" || !text("remedy").trim()))
-      throw badRequest("Keep Entrance usable and name the corrective work for a restriction.");
     const existing = kind === "narrative-condition" ? narrative.conditions.find((c) => c.id === id) : undefined;
     const endsAt =
       existing && values.endsAt === record.fields.find((field) => field.key === "endsAt")?.value
@@ -359,12 +345,12 @@ export function applyEnvironmentRepair(
         if (!root || !head?.current || root.protection[key]?.forgotten || !version) continue;
         const updated = text("repair:" + rootId);
         if (
-          (values.cleared === "yes" || values.restriction === "none") &&
+          values.cleared === "yes" &&
           existing.restriction === "ordinary-use" &&
           !existing.clearedAt &&
           updated === version.text
         )
-          throw badRequest("Correct each linked room detail before clearing its physical restriction.");
+          throw badRequest("Correct each linked room detail before clearing the damage.");
         if (updated !== version.text) {
           if (!updated.trim()) throw badRequest("Enter the corrected room detail.");
           state.continuity = protectContinuity(
@@ -402,7 +388,7 @@ export function applyEnvironmentRepair(
       zoneId: room!.id,
       observation: text("observation"),
       remedy: text("remedy"),
-      restriction: text("restriction") as "none" | "ordinary-use",
+      restriction: existing?.restriction ?? ("none" as const),
       startsAt: existing?.startsAt ?? at,
       endsAt,
       clearedAt: values.cleared === "yes" ? at : null,

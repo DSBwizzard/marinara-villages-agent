@@ -160,7 +160,7 @@ const scene = zoneEventScene(
     ],
   }),
   venue,
-  { targetId: "remote" },
+  { targetId: "remote", contactKind: "call" },
 );
 assert(scene.contactGeneration?.actorIds?.includes("remote"), "The offstage actor is in the writer's scope");
 const raw = {
@@ -192,7 +192,6 @@ const raw = {
         { characterId: "remote", look: { target: "player" } },
       ],
     },
-    { id: "cross", kind: "narration", text: "B steps into the adjoining room.", requires: ["move-b"] },
     {
       id: "turn",
       kind: "dialogue",
@@ -201,6 +200,7 @@ const raw = {
       staging: [{ characterId: "a", expression: "smile" }],
     },
     { id: "malformed", kind: "dialogue", speakerId: "a", text: "Fine.", staging: { invalid: true } },
+    { id: "cross", kind: "narration", text: "B steps into the adjoining room.", requires: ["move-b"] },
   ],
   commands: [
     {
@@ -246,13 +246,9 @@ const writer = createSceneWriting({
     const prompt = messages.map(({ content }) => content).join("\n");
     assert.match(prompt, /Leave their next choice open/u);
     assert.doesNotMatch(prompt, /about 2,000 characters|several substantial exchanges/u);
-    assert.match(prompt, /\[cue\]: \{"staging":/u);
+    assert(!prompt.includes("inside a speech entry: cue:{expression,look:{target}}"));
     assert.doesNotMatch(prompt, /commands array|Native changes use commands|roomKeeps:\[/u);
-    const catalog = scenePromptPacket(prompt, "calendar").presentation;
-    assert(catalog.sprites[0].expressions.includes('"name":"smile"'));
-    assert(catalog.sprites[0].expressions.includes('"name":"smile_pajamas"'));
-    assert.deepEqual(catalog.state.a, { expression: side, look: { target: "villager", characterId: "b" } });
-    assert.doesNotMatch(JSON.stringify(catalog), /original\.png|render\.png|front_a|Smile_01|remote/);
+    assert.equal(scenePromptPacket(prompt, "calendar").presentation, undefined);
     return { finishReason: "stop", content: sceneFixtureText(messages, JSON.stringify(raw)) };
   },
   rejectVenueCompletion: () => assert.fail("Optional presentation cannot reject purchased Scene prose"),
@@ -287,9 +283,10 @@ const accepted = acceptNarration(cold, pending.narration!, pending.id, acceptedA
 assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
 const lines = accepted.episode!.segments;
 assert.deepEqual(
-  lines.map(({ content }) => content),
-  raw.segments.map(({ text }) => text),
+  lines.slice(0, -1).map(({ content }) => content),
+  raw.segments.slice(0, -1).map(({ text }) => text),
 );
+assert.match(lines.at(-1)!.content, /steps into/);
 assert.deepEqual(
   lines[0].staging,
   [{ characterId: "a", expression: second }],
@@ -301,14 +298,14 @@ assert.deepEqual(
   [{ characterId: "a", expression: side }],
   "Offstage or foreign cues cannot select outside the assigned expression pool",
 );
-assert.deepEqual(lines[2].heardBy, ["a", "b", "remote", "player"]);
-assert.deepEqual(lines[3].physicalIdsAfter, ["a"]);
+assert.deepEqual(lines[2].heardBy, ["a", "b", "player"]);
+assert.deepEqual(lines[5].physicalIdsAfter, ["a"]);
 assert(
-  [first, second, side].includes(lines[4].staging![0].expression!),
-  "A departure retains one concrete choice from the assigned sprite pool",
+  [first, second, side].includes(lines[3].staging![0].expression!),
+  "The last exchange before departure retains one concrete choice from the assigned sprite pool",
 );
-assert.equal(lines[4].staging![0].sideExpression, undefined);
-assert.deepEqual(lines[5].staging, []);
+assert.equal(lines[3].staging![0].sideExpression, undefined);
+assert.deepEqual(lines[4].staging, []);
 const visible = publicSceneResponse({ lines });
 assert(!JSON.stringify(visible).includes(group), "Playback receives concrete artwork only");
 assert(!JSON.stringify(visible).includes("Keep this quiet."));

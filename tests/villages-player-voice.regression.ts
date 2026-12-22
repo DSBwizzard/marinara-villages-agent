@@ -71,7 +71,7 @@ async function main() {
     assert.equal(scenePromptPacket(prompt, "player").player.name, "Robin");
     assert.match(prompt, /The player (?:controls|supplies) their [^.]*speech[^.]+thoughts[^.]+consent/u);
     assert.match(prompt, /Leave their next (?:response|choice) (?:to them|open)/u);
-    assert.match(prompt, /(?:narrate only what they explicitly submitted|Describe only their submitted actions)/u);
+    assert.match(prompt, /(?:narrate only what they explicitly submitted|The player's part is already written)/u);
     assert.equal(scenePromptPacket(prompt, "interaction").interaction.inputWithheld, true);
     assert.doesNotMatch(prompt, /I worry about the hinge/u);
     assert.match(prompt, /Then the bees can stay put/u);

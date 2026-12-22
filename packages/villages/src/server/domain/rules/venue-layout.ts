@@ -14,7 +14,7 @@ import type {
 } from "../models/world.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest, conflict } from "./errors.js";
-import { readZonePolicy } from "./venue-access.js";
+import { assertNewVenueControllers, readZonePolicy } from "./venue-access.js";
 import { defaultVenueSpace, venueResidentIds } from "./venue-model.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
 import { readZoneLayout, zoneLayoutKey } from "../../../shared/helpers/zone-layout.js";
@@ -196,16 +196,20 @@ export function validateLayoutZones(venue: VillageVenue, drafts: VillageZoneDraf
   if (new Set(drafts.map((zone) => zone.id)).size !== drafts.length)
     throw badRequest("Every physical zone must have a distinct ID.");
   const allowed = new Set(["exterior", ...drafts.map((zone) => zone.id)]);
-  const priorIds = new Set(venueZones(venue).map((zone) => zone.id));
+  const currentLayout = venueZones(venue);
+  const priorZones = new Map(currentLayout.map((zone) => [zone.id, zone]));
   for (const zone of drafts) {
     if (
       zone.connectedTo &&
       (new Set(zone.connectedTo).size !== zone.connectedTo.length ||
-        zone.connectedTo.some((id) => id === zone.id || (!allowed.has(id) && !priorIds.has(id))))
+        zone.connectedTo.some((id) => id === zone.id || (!allowed.has(id) && !priorZones.has(id))))
     )
       throw badRequest("Connections must reference other included spaces, without duplicates.");
+    const prior = priorZones.get(zone.id);
+    assertNewVenueControllers(state, zone.controllerIds, prior?.controllerIds);
+    assertNewVenueControllers(state, zone.access?.managerIds, prior?.access?.managerIds);
+    if (zone.ownerId && zone.ownerId !== prior?.ownerId) assertNewVenueControllers(state, [zone.ownerId]);
   }
-  const currentLayout = venueZones(venue);
   for (const zone of drafts) if (zone.connectedTo) zone.connectedTo = zone.connectedTo.filter((id) => allowed.has(id));
   const entrance = currentLayout.find((zone) => zone.id === "exterior")!;
   const combined = [entrance, ...drafts];

@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import { useMenuDaylight } from "../../shared/useVillageLighting.js";
 import type { RoomOperation, SceneView } from "../../../shared/contracts/village.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
 import { request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { playerDisplayName, venuePictureOf } from "../../shared/presentation.js";
 import { recordTurnTiming } from "../../shared/turn-timing.js";
 import type { SceneErrorItem } from "./scene-errors.js";
+import { rememberSceneRecipient } from "./turn-recovery.js";
 import { sceneErrorCause } from "./scene-error-message.js";
 import { sceneFailure } from "./scene-error-report.js";
 import { currentRoom, RoomPanel, sceneZoneLabel } from "./ScenePanel.js";
@@ -30,6 +32,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
   }, [controller.room?.id, displayedSubmissionId]);
   const sceneId = controller.room?.id;
   const sceneLifetime = useRef<string | undefined>(sceneId);
+  const { roomCompletionRef } = controller;
   const [contactReviewBusy, setContactReviewBusy] = useState(false);
   const contactReviewPending = useRef(false);
   const contactReviewGeneration = useRef(0);
@@ -96,6 +99,16 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
     return parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.composition : roomDraft.length;
   };
   const composition = currentDraftComposition();
+  const parts = roomDraftParts.current;
+  const [, refreshRequest] = useState(0);
+  const attachment = parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.attachment : undefined;
+  const [privateMode, setPrivateMode] = useState<{
+    sceneId: string;
+    recipient?: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "whisper" }>;
+  }>();
+  const recipient =
+    (parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.recipient : undefined) ??
+    (privateMode && privateMode.sceneId === sceneId ? privateMode.recipient : undefined);
   const sameFailedTurn =
     room?.operation?.kind === "turn" &&
     roomErrorTrace?.submissionId === room.operation.id &&
@@ -103,6 +116,42 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
       room.operation.status === "interrupted" ||
       (room.operation.status === "complete" && !!room.operation.error));
   const liveVenue = snapshot?.settings.venues.find((venue) => venue.id === room?.placeId);
+  async function retryLatest(original: SceneView) {
+    if (!original.retryReply || roomCompletionRef.current || roomBusy || sceneLifetime.current !== original.id) return;
+    const requestId = original.retryReply.resumeRequestId ?? createVillagesClientId();
+    const claim = { roomId: original.id, submissionId: requestId };
+    const current = () => sceneLifetime.current === original.id && roomCompletionRef.current === claim;
+    roomCompletionRef.current = claim;
+    setRoomBusy(true);
+    setRoomError("");
+    try {
+      const result = await request<{ saved: boolean; replacedNoticeIds: string[] }>("/rooms/retry", {
+        method: "POST",
+        body: JSON.stringify({ sessionId: original.id, requestId, token: original.retryReply.token }),
+      });
+      if (current() && !result.saved) setRoomError("The original reply is still in place.");
+      if (current() && result.saved) {
+        controller.setRoomNotices((events) => events.filter((event) => !result.replacedNoticeIds.includes(event.id)));
+        sceneReading.enterAtEnd.current = false;
+        void loadSnapshot();
+      }
+    } catch (cause) {
+      if (current()) setRoomError(sceneFailure(cause, "Could not retry the reply.", "retry"));
+    }
+    try {
+      const { session } = await request<{ session: SceneView | null }>("/rooms/active", {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (current() && session?.id === original.id) setRoom(session);
+    } catch (cause) {
+      if (current()) setRoomError(sceneFailure(cause, "Could not refresh the reply.", "read"));
+    } finally {
+      if (roomCompletionRef.current === claim) {
+        roomCompletionRef.current = null;
+        setRoomBusy(false);
+      }
+    }
+  }
   const cardCharacters = [...(snapshot?.villagers ?? []), ...(snapshot?.visitors ?? [])];
 
   return (
@@ -203,6 +252,39 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           picture={venuePictureOf(room.status === "closed" ? sceneVenues : (snapshot?.settings.venues ?? []), room)}
           draft={roomDraft}
           draftComposition={composition}
+          draftRecipient={recipient}
+          attachment={attachment}
+          setAttachment={(value) => {
+            if (!value && !attachment) return;
+            composerEditVersionRef.current++;
+            roomDraftParts.current = { sceneId: room.id, text: roomDraft, composition, recipient, attachment: value };
+            rememberSceneRecipient(
+              snapshot?.worldScope ?? "",
+              room.id,
+              roomDraft,
+              composerEditVersionRef.current,
+              recipient,
+              value,
+            );
+            refreshRequest((n) => n + 1);
+          }}
+          onRecipient={(choice) => {
+            composerEditVersionRef.current++;
+            const current = roomDraftParts.current;
+            setPrivateMode({
+              sceneId: room.id,
+              recipient: choice?.kind === "whisper" ? { kind: "whisper", actorId: choice.actorId } : undefined,
+            });
+            if (current?.sceneId === room.id && current.text === roomDraft) current.recipient = choice;
+            else roomDraftParts.current = { sceneId: room.id, text: roomDraft, composition, recipient: choice };
+            rememberSceneRecipient(
+              snapshot?.worldScope ?? "",
+              room.id,
+              roomDraft,
+              composerEditVersionRef.current,
+              choice,
+            );
+          }}
           contactRecovery={contactRecovery?.sceneId === room.id ? contactRecovery : null}
           recoveryDestination={(() => {
             const input = contactRecovery?.sceneId === room.id ? contactRecovery.operation.input : undefined;
@@ -296,6 +378,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             return (venue.zones ?? []).map((zone) => ({
               id: zone.id,
               label: sceneZoneLabel(zone),
+              callable: !zone.closed && (zone.seen || zone.kind === "public" || zone.kind === "exterior"),
               connectedTo: zone.connectedTo ?? [],
               image: ((lighting === "night" && zone.dayNight ? zone.nightImage : null) ?? zone.image)?.url,
               allowed:
@@ -306,12 +389,22 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                 ...person,
                 name: room.participants.find((p) => p.characterId === person.id)?.name ?? person.name,
               })),
-              automaticReactions: snapshot.settings.spontaneousEvents,
             }));
           })()}
           movementPositions={liveVenue?.zoneLayout}
           movementLighting={lighting === "night" ? "night" : "day"}
-          onMovementTarget={(zoneId, trespass) => void moveRoom(zoneId, trespass)}
+          onMovementTarget={(zoneId, trespass, companions) => void moveRoom(zoneId, trespass, companions)}
+          onAccess={async () => {
+            const { session } = await request<{ session: SceneView | null }>("/rooms/active");
+            if (session && session.id === room.id && sceneLifetime.current === room.id) {
+              setRoom((previous) =>
+                previous?.id === room.id && (previous.sceneRevision ?? 0) <= (session.sceneRevision ?? 0)
+                  ? currentRoom(session)
+                  : previous,
+              );
+              void loadSnapshot();
+            }
+          }}
           onTravel={(choice) => {
             if (roomBusy || contactReviewPending.current || sceneLifetime.current !== room.id) return;
             const source = room.id;
@@ -363,11 +456,31 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onDraft={(value, next: SceneComposition) => {
             composerEditVersionRef.current++;
             roomSubmissionIdRef.current = null;
-            roomDraftParts.current = { sceneId: room.id, text: value, composition: next };
+            roomDraftParts.current = {
+              sceneId: room.id,
+              text: value,
+              composition: next,
+              recipient,
+              attachment,
+            };
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
-          onSend={() => void sendRoom(undefined, currentDraftComposition())}
+          onRetryReply={() => void retryLatest(room)}
+          onSend={async (addressedId) => {
+            await sendRoom(undefined, currentDraftComposition(), undefined, addressedId);
+          }}
+          onSceneAction={(sceneAction, message) =>
+            sendRoom(undefined, sceneAction.kind === "availability" ? currentDraftComposition() : undefined, {
+              sceneAction,
+              message,
+            })
+          }
+          onPlan={(plan, message) => sendRoom(undefined, currentDraftComposition(), { plan, message })}
+          onMoveWith={(moveWith, message) => sendRoom(undefined, currentDraftComposition(), { moveWith, message })}
+          onAskAccess={(accessRequest, message) =>
+            sendRoom(undefined, currentDraftComposition(), { accessRequest, message })
+          }
           onViewVenue={() => {
             const place =
               snapshot?.settings.venues.find((place) => place.id === room.placeId) ??
@@ -418,7 +531,6 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onConnections={() => openMenu("general")}
           onUseMailbox={() => setMailboxOpen(true)}
           onMap={goHome}
-          onProposals={() => openMenu("housingRequests")}
           onSettings={() => openMenu("general")}
           spriteCardFlipEnabled={snapshot?.settings.spriteCardFlipEnabled !== false}
         />

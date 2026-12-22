@@ -1,17 +1,18 @@
 import { zoneVisitingHours } from "../../../shared/helpers/venue-access.js";
-import { venueWorkSchema, workOfferSchema } from "../../../shared/helpers/venue-work.js";
+import { venueWorkSchema, workOfferSchema, workOverlap, type WorkOffer } from "../../../shared/helpers/venue-work.js";
 import { validateVenueWork } from "./venue-work.js";
 import { venueSleepers } from "./venue-model.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 import type {
   AccessCommand,
   VenueAccessState,
   ZoneAccessDecision,
   ZoneAccessPolicy,
 } from "../../../shared/helpers/venue-access.js";
-import type { VillageVenue, VillageVenueZone } from "../models/world.js";
+import type { VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
 import { badRequest, conflict, VillagesRequestError } from "./errors.js";
 import { z } from "zod";
+
+export const UNRESTRICTED_ENTRANCE = "Entrance is always Unrestricted; choose another Zone.";
 
 const id = z.string().trim().min(1).max(200);
 const ids = z
@@ -216,29 +217,39 @@ export function initializeVenueAccess(venue: VillageVenue): void {
   }
 }
 export function venueManagers(venue: VillageVenue): string[] {
-  return venue.access ? (venue.access.managerIds.length ? venue.access.managerIds : ["player"]) : [];
+  return venue.access?.managerIds ?? [];
 }
-function assignedZoneManagers(venue: VillageVenue, zone: VillageVenueZone): string[] {
-  const sleepers = zone.kind === "personal" || zone.ownerId ? venueSleepers(venue, zone.id) : [];
-  if (sleepers.length) return [...new Set([...sleepers, ...(zone.ownerId ? [zone.ownerId] : [])])];
-  const assigned =
-    zone.kind !== "personal" && !zone.ownerId
-      ? [...new Set([...(venue.access?.managerIds ?? []), ...(zone.access?.managerIds ?? [])])]
-      : (zone.access?.managerIds ?? venue.access?.managerIds ?? []);
-  return assigned;
+/** Lodging lets a Visitor use a room. It does not make them a Venue or room controller. */
+export function canAssignVenueControl(state: Pick<VillageState, "visitors">, personId: string): boolean {
+  return !state.visitors?.some((visitor) => visitor.characterId === personId);
+}
+
+export function assertNewVenueControllers(state: VillageState, ids?: string[] | null, prior?: string[] | null) {
+  if (ids?.some((id) => !prior?.includes(id) && !canAssignVenueControl(state, id)))
+    throw badRequest("Visitors can stay as guests. Choose another person to manage the Venue or room.");
+}
+
+export function assertAccessManagerChoice(state: VillageState, venue: VillageVenue, command: AccessCommand) {
+  if (command.action === "venue-policy" || command.action === "recover-managers" || command.action === "zone-policy") {
+    const room = venue.zones?.find((row) => row.id === command.zoneId);
+    assertNewVenueControllers(
+      state,
+      command.action === "zone-policy" ? command.policy.managerIds : command.managerIds,
+      room ? room.access?.managerIds : venue.access?.managerIds,
+    );
+  }
 }
 export function zoneManagers(venue: VillageVenue, zone: VillageVenueZone): string[] {
-  const assigned = assignedZoneManagers(venue, zone);
-  return assigned.length ? assigned : venue.access ? ["player"] : [];
+  const sleepers = zone.kind === "personal" || zone.ownerId ? venueSleepers(venue, zone.id) : [];
+  if (sleepers.length) return [...new Set([...sleepers, ...(zone.ownerId ? [zone.ownerId] : [])])];
+  return zone.kind !== "personal" && !zone.ownerId
+    ? [...new Set([...venueManagers(venue), ...(zone.access?.managerIds ?? [])])]
+    : (zone.access?.managerIds ?? venueManagers(venue));
 }
 export function managesAccess(venue: VillageVenue, zoneId: string | null, actor: string): boolean {
   if (zoneId === null) return venueManagers(venue).includes(actor);
   const zone = venue.zones?.find((row) => row.id === zoneId);
-  return (
-    !!zone &&
-    zone.kind !== "exterior" &&
-    (zoneManagers(venue, zone).includes(actor) || (!assignedZoneManagers(venue, zone).length && actor === "player"))
-  );
+  return !!zone && zone.kind !== "exterior" && zoneManagers(venue, zone).includes(actor);
 }
 export function mayInvite(venue: VillageVenue, zone: VillageVenueZone, actor: string): boolean {
   return (
@@ -283,7 +294,7 @@ function members(venue: VillageVenue, zone: VillageVenueZone, at?: Date): string
           at.getHours() * 60 + at.getMinutes() < work.endMinute,
       )
       .map((work) => work.characterId),
-    ...assignedZoneManagers(venue, zone),
+    ...zoneManagers(venue, zone),
     ...(policy?.memberIds ?? []),
     ...(policy?.memberRoles.includes("residents")
       ? [...(venue.residentIds ?? []), ...(venue.occupancy.playerHome ? ["player"] : [])]
@@ -306,7 +317,7 @@ export function withinVisitorHours(hours: VenueAccessState["visitorHours"], at: 
       : (row.days.includes(today) && now >= start) || (row.days.includes(yesterday) && now < end);
   });
 }
-function effectiveHours(venue: VillageVenue, zone: VillageVenueZone) {
+export function effectiveHours(venue: VillageVenue, zone: VillageVenueZone) {
   const hours = zone.access?.visitorHours;
   return hours === "inherit" ? (venue.access?.visitorHours ?? null) : Array.isArray(hours) ? hours : null;
 }
@@ -344,6 +355,8 @@ export type AccessContext = {
   /** Only deliberate entry may claim an invitation not yet bound to a Scene. */
   accepting?: boolean;
   permissionId?: string;
+  /** Evaluate this specific escort offer even when membership gives the player independent entry. */
+  escortGrant?: true;
   unavailable?: boolean;
 };
 /** Pure native access decision; invitations never mutate while evaluating. */
@@ -414,18 +427,8 @@ export function evaluateZoneAccess(
   const hours = effectiveHours(venue, zone);
   const open = withinVisitorHours(hours, context.at ?? new Date());
   // A ban exception supplies only its exact invitation; it does not restore general membership.
-  const restricted = ordinaryUseRestricted(
-    context.environment,
-    (context.at ?? new Date()).toISOString(),
-    venue.id,
-    zone.id,
-  );
-  if (member && !bans.length && (!restricted || canManage))
-    return result(
-      true,
-      "member",
-      restricted ? "Inspection and corrective work only." : "You have access as a designated member or Zone manager.",
-    );
+  if (member && !context.escortGrant && !bans.length)
+    return result(true, "member", "You have access as a designated member or Zone manager.");
   const eligible = permitted.filter((grant) => open || grant.outsideHours);
   if (!open && !eligible.length)
     return result(
@@ -435,7 +438,6 @@ export function evaluateZoneAccess(
     );
   const escortPresent = (escort: string | null) => !!escort && context.positions?.[escort] === zone.id;
   for (const grant of eligible) {
-    if (grant.duration === "lodging" && restricted) continue;
     const escort = grant.accompaniedBy ?? (policy.accompanied ? grant.issuerId : null);
     if (escort && !escortPresent(escort)) continue;
     return result(
@@ -450,19 +452,7 @@ export function evaluateZoneAccess(
     );
   }
   if (!bans.length && policy.mode === "public" && !policy.accompanied)
-    return restricted
-      ? !assignedZoneManagers(venue, zone).length
-        ? result(
-            true,
-            "public",
-            "Ordinary use is restricted. Public access permits inspection and corrective work only.",
-          )
-        : result(
-            false,
-            "unavailable",
-            "Ordinary use is restricted. A controller can authorize inspection or corrective work.",
-          )
-      : result(true, "public", "Public during visitor hours.");
+    return result(true, "public", "Public during visitor hours.");
   if (eligible.some((grant) => grant.accompaniedBy || policy.accompanied))
     return result(false, "accompaniment-required", "Your named escort must be here with you.");
   return result(false, "permission-required", "Permission is required for this Zone.");
@@ -472,10 +462,15 @@ export function reconcileVenueAccess(venue: VillageVenue, knownActors?: string[]
   if (!venue.access) return;
   const known = knownActors && new Set(knownActors);
   if (known) {
-    venue.access.managerIds = venue.access.managerIds.filter((actor) => known.has(actor));
+    // Preserve a broken explicit assignment for Repair.
+    const retainManagers = (ids: string[]) => {
+      const remaining = ids.filter((actor) => known.has(actor));
+      return remaining.length ? remaining : ids;
+    };
+    venue.access.managerIds = retainManagers(venue.access.managerIds);
     for (const zone of venue.zones ?? [])
       if (zone.access) {
-        if (zone.access.managerIds) zone.access.managerIds = zone.access.managerIds.filter((actor) => known.has(actor));
+        if (zone.access.managerIds) zone.access.managerIds = retainManagers(zone.access.managerIds);
         zone.access.memberIds = zone.access.memberIds.filter((actor) => known.has(actor));
         zone.access.inviterIds = zone.access.inviterIds.filter((actor) => known.has(actor));
       }
@@ -486,11 +481,57 @@ export function reconcileVenueAccess(venue: VillageVenue, knownActors?: string[]
     const zone = venue.zones?.find((row) => row.id === grant.zoneId);
     if (
       !zone ||
-      (known && !known.has(grant.visitorId)) ||
+      (known && (!known.has(grant.visitorId) || (grant.issuerId !== "system" && !known.has(grant.issuerId)))) ||
       !validGrantIssuer(venue, zone, grant) ||
       (grant.duration === "lodging" && !mayHostLodging(venue, zone, grant.issuerId))
     )
       grant.revoked = true;
+  }
+}
+export function workRequirements(
+  venue: VillageVenue,
+  characterId: string,
+  terms: import("../../../shared/helpers/venue-work.js").VenueWork | null,
+) {
+  const previous = venue.access?.work?.find((row) => row.characterId === characterId);
+  const scopes = [...new Set([...(terms?.accessZoneIds ?? []), ...(previous?.accessZoneIds ?? [])])];
+  return [
+    ...new Set([
+      characterId,
+      ...venueManagers(venue),
+      ...scopes.flatMap((id) => {
+        const target = venue.zones?.find((row) => row.id === id);
+        return target ? zoneManagers(venue, target) : [];
+      }),
+    ]),
+  ].sort();
+}
+function assertCurrentWorkOffer(venue: VillageVenue, offer: WorkOffer) {
+  if (
+    JSON.stringify(offer.previous) !==
+      JSON.stringify(venue.access?.work?.find((row) => row.characterId === offer.characterId) ?? null) ||
+    JSON.stringify(offer.requiredIds) !== JSON.stringify(workRequirements(venue, offer.characterId, offer.terms))
+  )
+    throw conflict("Work or visitor rules changed. Propose the current terms again.");
+  if (offer.terms) validateVenueWork(venue, offer.terms);
+}
+/** Only propose answers that could take effect under the current workplace authority and schedule. */
+export function currentWorkOffer(state: VillageState, venue: VillageVenue, offer: WorkOffer): boolean {
+  const terms = offer.terms;
+  if (!state.villagers.some((row) => row.characterId === offer.characterId)) return false;
+  if (
+    terms &&
+    state.venues.some(
+      (other) => other.id !== venue.id && other.access?.work?.some((shift) => workOverlap(terms, shift)),
+    )
+  )
+    return false;
+  try {
+    assertCurrentWorkOffer(venue, offer);
+    return true;
+  } catch (error) {
+    if (error instanceof VillagesRequestError) return false;
+    throw error;
   }
 }
 export function applyAccessCommand(
@@ -517,8 +558,7 @@ export function applyAccessCommand(
   if (command.expectedRevision !== ledger.revision)
     throw conflict("Access changed since you opened this panel. Reload before trying again.");
   const zone = venue.zones?.find((row) => row.id === command.zoneId);
-  if (command.zoneId !== null && (!zone || zone.kind === "exterior"))
-    throw badRequest("Entrance is always Unrestricted; choose another Zone.");
+  if (command.zoneId !== null && (!zone || zone.kind === "exterior")) throw badRequest(UNRESTRICTED_ENTRANCE);
   const manager = managesAccess(venue, command.zoneId, actor);
   const forbidden = () => {
     throw new VillagesRequestError(403, "You do not manage access for this scope.");
@@ -537,23 +577,6 @@ export function applyAccessCommand(
     );
   const protectsHome = (id: string) =>
     venue.residentIds?.includes(id) || (id === "player" && venue.occupancy.playerHome);
-  const workRequirements = (
-    characterId: string,
-    terms: import("../../../shared/helpers/venue-work.js").VenueWork | null,
-  ) => {
-    const previous = ledger.work?.find((row) => row.characterId === characterId);
-    const scopes = [...new Set([...(terms?.accessZoneIds ?? []), ...(previous?.accessZoneIds ?? [])])];
-    return [
-      ...new Set([
-        characterId,
-        ...venueManagers(venue),
-        ...scopes.flatMap((id) => {
-          const target = venue.zones?.find((row) => row.id === id);
-          return target ? zoneManagers(venue, target) : [];
-        }),
-      ]),
-    ].sort();
-  };
   switch (command.action) {
     case "work-propose": {
       if (command.zoneId !== null || (!manager && command.characterId !== actor && actor !== "player")) forbidden();
@@ -564,7 +587,7 @@ export function applyAccessCommand(
           throw badRequest("The worker must match the arrangement.");
         validateVenueWork(venue, command.terms);
       }
-      const requiredIds = workRequirements(command.characterId, command.terms);
+      const requiredIds = workRequirements(venue, command.characterId, command.terms);
       ledger.workOffers = (ledger.workOffers ?? []).filter((row) => row.characterId !== command.characterId);
       ledger.workOffers.push({
         id: command.operationId,
@@ -589,29 +612,12 @@ export function applyAccessCommand(
         ledger.workOffers = ledger.workOffers!.filter((row) => row !== offer);
         break;
       }
-      if (
-        JSON.stringify(offer!.previous) !==
-          JSON.stringify(ledger.work?.find((row) => row.characterId === offer!.characterId) ?? null) ||
-        JSON.stringify(offer!.requiredIds) !== JSON.stringify(workRequirements(offer!.characterId, offer!.terms))
-      )
-        throw conflict("Work or visitor rules changed. Propose the current terms again.");
-      if (offer!.terms) validateVenueWork(venue, offer!.terms);
+      assertCurrentWorkOffer(venue, offer!);
       offer!.approvedIds = [...new Set([...offer!.approvedIds, actor])];
       break;
     }
-    case "recover-managers": {
-      const currentManagers = zone ? assignedZoneManagers(venue, zone) : ledger.managerIds;
-      if (
-        currentManagers.some((id) => knownActors.includes(id)) ||
-        (zone ? !managesAccess(venue, null, actor) : actor !== "player")
-      )
-        forbidden();
-      if (!command.managerIds.length) throw badRequest("Choose at least one person to change visitor rules.");
-      assertIds(command.managerIds);
-      if (zone) zone.access!.managerIds = command.managerIds;
-      else ledger.managerIds = command.managerIds;
-      break;
-    }
+    case "recover-managers":
+      throw badRequest("Correct a missing manager in Repair.");
     case "destinations": {
       if (command.zoneId !== null || (!manager && command.visitorId !== actor)) forbidden();
       assertIds([command.visitorId]);
@@ -665,9 +671,9 @@ export function applyAccessCommand(
       break;
     case "zone-policy":
       if (!zone || !manager) forbidden();
+      if (zone.access?.managerIds?.length && !zone.access.managerIds.some((id) => knownActors.includes(id)))
+        throw badRequest("Correct a missing manager in Repair.");
       assertIds([...(command.policy.managerIds ?? []), ...command.policy.memberIds, ...command.policy.inviterIds]);
-      if (command.policy.managerIds?.length === 0)
-        throw badRequest("Choose a person to change visitor rules or use Venue visitor rules.");
       zone!.access = {
         ...command.policy,
         visitorHours: structuredClone(zoneVisitingHours(command.policy.visitorHours, ledger.visitorHours)),
@@ -678,18 +684,29 @@ export function applyAccessCommand(
       assertIds([command.visitorId]);
       if (command.outsideHours && !controlsHours(venue, zone, actor)) forbidden();
       if (command.visitTiming === "this" && !command.sceneId) throw conflict("Open a Scene at this Venue first.");
-      if (command.sceneId && command.visitTiming !== "next")
+      if (command.sceneId && command.visitTiming !== "next") {
+        if (
+          !manager &&
+          ledger.visitDenials.some(
+            (denial) =>
+              denial.zoneId === zone!.id &&
+              denial.visitorId === command.visitorId &&
+              denial.sceneId === command.sceneId,
+          )
+        )
+          forbidden();
         ledger.visitDenials = ledger.visitDenials.filter(
           (denial) =>
             denial.zoneId !== zone!.id || denial.visitorId !== command.visitorId || denial.sceneId !== command.sceneId,
         );
+      }
       ledger.permissions.push({
         id: command.operationId,
         zoneId: zone!.id,
         visitorId: command.visitorId,
         issuerId: actor,
         duration: command.duration,
-        sceneId: command.visitTiming === "next" ? null : (command.sceneId ?? null),
+        sceneId: command.duration === "standing" || command.visitTiming === "next" ? null : (command.sceneId ?? null),
         ...(command.visitTiming === "next" && command.sceneId ? { excludedSceneId: command.sceneId } : {}),
         accompaniedBy: command.accompanied ? actor : null,
         outsideHours: command.outsideHours,
@@ -795,16 +812,14 @@ export function projectVenueAccess(venue: VillageVenue, actor: string) {
     canManage,
     runnerIds: venue.access.managerIds,
     work: (venue.access.work ?? []).filter((row) => canManage || row.characterId === actor),
-    workOffers: (venue.access.workOffers ?? [])
-      .filter((row) => canManage || row.requiredIds.includes(actor) || row.proposerId === actor)
-      .map(({ previous: _previous, ...row }) => row),
-    canRecover: actor === "player" && !venue.access.managerIds.length,
     ...(canManage
       ? {
           managerIds: venue.access.managerIds,
           visitorHours: venue.access.visitorHours,
           bans: venue.access.bans.filter((row) => row.zoneId === null),
-          changes: venue.access.changes.filter((row) => row.zoneId === null),
+          changes: venue.access.changes.filter(
+            (row) => row.zoneId === null && row.action !== "work-propose" && row.action !== "work-decide",
+          ),
           exceptionInvitations: venue.access.permissions
             .filter(
               (grant) =>
@@ -822,8 +837,6 @@ export function projectVenueAccess(venue: VillageVenue, actor: string) {
 export function projectZoneAccess(venue: VillageVenue, zone: VillageVenueZone, actor: string, context: AccessContext) {
   const decision = evaluateZoneAccess(venue, zone, actor, context);
   const { permissionId: _permission, accompaniedBy: _escort, ...safeDecision } = decision;
-  safeDecision.canRecover =
-    !assignedZoneManagers(venue, zone).length && managesAccess(venue, null, actor) && zone.kind !== "exterior";
   const hours = effectiveHours(venue, zone);
   const grant =
     venue.access?.permissions.find((row) => row.id === decision.permissionId) ??

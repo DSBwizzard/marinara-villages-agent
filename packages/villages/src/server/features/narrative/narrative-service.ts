@@ -1,4 +1,4 @@
-import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
+import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import type { VillageState, ResidentPlanningOpportunity, ReturnCatchupCapture } from "../../domain/models/world.js";
 import type { Handler } from "../../domain/models/background-model.js";
 import type { NarrativeAdmission } from "../../domain/models/narrative-model.js";
@@ -12,7 +12,9 @@ import {
   readNarrativeDevelopment,
   mergeNarrativeAfter,
 } from "../../domain/rules/narrative-development.js";
-import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
+import { repeatingWeek } from "../../domain/rules/clock-state.js";
+import { activityDate, eventAttemptAvailable, planningView, stepPace } from "../../domain/rules/event-attempts.js";
+import { optionalPlanningReviews } from "../../domain/rules/resident-planning.js";
 import { arrangementActivityAt, preferredActivityLane } from "../../domain/rules/activity-arbitration.js";
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import { cloneVillageContext } from "../../domain/rules/world-context-copy.js";
@@ -26,7 +28,7 @@ import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { fitVenueWritingMessages } from "../../domain/rules/venue-writing.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
 import { conflict, VillagesRequestError } from "../../domain/rules/errors.js";
-import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
+import { completionFailure, WorkFailureError, ObsoleteBackgroundWork } from "../../domain/rules/work-failure.js";
 import { WORLD_GM_INSTRUCTION, worldNarrativeContext } from "../../domain/rules/narrative-prompts.js";
 import {
   captureSleepingZoneTouches,
@@ -34,8 +36,13 @@ import {
   dueSleepingZoneReviews,
   publishSleepingZoneTouches,
   readSleepingZoneArrangement,
-  SLEEPING_ZONE_CHOICE,
+  ROOM_DIRECTION,
+  ROOM_DETAIL_LIMIT,
 } from "../../domain/rules/sleeping-zone-touches.js";
+
+import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
+import { liveSceneEncounterConflicts } from "../../domain/rules/scene-attendance.js";
+import { hadRoomTime } from "../../domain/rules/sleeping-zone-visits.js";
 
 type WorldInput = ReturnType<typeof readWorldNarrativeInput>;
 
@@ -48,8 +55,9 @@ function sleepingScope(state: VillageState, residentId: string, at: string) {
 type Ports = {
   read: (options?: import("../../domain/models/world-repository.js").VillageMemoryRead) => Promise<VillageState>;
   mutate: (update: (state: VillageState) => void) => Promise<void>;
+  activeVenueSession?: () => Promise<import("../../domain/models/scene-model.js").VenueScene | null>;
   socialSnapshot: () => Promise<VillageState>;
-  resident: (now: Date, dueOnly?: boolean) => Promise<boolean | void>;
+  resident: (now: Date, dueOnly?: boolean, simulationStep?: string) => Promise<boolean | void>;
   queue: typeof import("../../jobs/background-work.js").queueBackgroundJob;
   job: typeof import("../../jobs/background-work.js").backgroundJobSnapshot;
   models: typeof import("../../adapters/models/language-models.js").villagesLanguageModels;
@@ -86,7 +94,26 @@ function capturedReturn(state: VillageState, input: ReturnType<typeof readWorldN
 /** Raw environmental authority shares the existing worker, allowance and provider queue. */
 export function createNarrative(ports: Ports) {
   let reconciling: Promise<void> | null = null;
-  async function ask(system: string, context: unknown, allowance: number) {
+  async function sceneBlocksRoom(
+    state: VillageState,
+    residentId: string,
+    room: { venueId: string; zoneId: string },
+    at: Date,
+  ) {
+    const scene = await ports.activeVenueSession?.();
+    if (!scene || scene.status === "closed" || scene.villageSeed !== state.seed) return false;
+    return (
+      (scene.placeId === room.venueId && scene.zoneId === room.zoneId) ||
+      !!sceneAccessContext(scene).positions?.[residentId] ||
+      liveSceneEncounterConflicts(state, scene, at).has(residentId)
+    );
+  }
+  async function ask(
+    system: string,
+    context: unknown,
+    allowance: number,
+    beforeBackgroundDispatch?: () => Promise<void>,
+  ) {
     const model = await ports.models().resolveForRequest({ connectionId: await ports.connection("system") });
     const fitted = fitVenueWritingMessages(
       model,
@@ -96,11 +123,16 @@ export function createNarrative(ports: Ports) {
       "System",
     );
     const completion = await ports.complete(model, fitted.messages, fitted.maxTokens ?? allowance, {
+      reasoningEffort: "none",
       responseFormat: { type: "json_object" },
       temperature: 0.8,
+      ...(beforeBackgroundDispatch ? { beforeBackgroundDispatch } : {}),
     });
+    return { completion, maxTokens: fitted.maxTokens ?? allowance };
+  }
+  function parseWorld(input: WorldInput, completion: Awaited<ReturnType<Ports["complete"]>>, maxTokens: number) {
     const result = extractModelJsonObject(completion);
-    const failure = completionFailure(completion, "world-development", fitted.maxTokens ?? allowance);
+    const failure = completionFailure(completion, "world-development", maxTokens);
     if (failure) throw new WorkFailureError(failure);
     if (!result)
       throw new WorkFailureError({
@@ -108,17 +140,42 @@ export function createNarrative(ports: Ports) {
         stage: "world-development",
         message: "World development returned no usable JSON. Its response is retained.",
       });
-    return result;
+    if (input.sleepingZone) {
+      if (!readSleepingZoneArrangement(result, input.sleepingZone, true))
+        throw new WorkFailureError({
+          cause: "invalid_reply",
+          stage: "world-development",
+          message: "The Room arrangement is invalid. Its response is retained.",
+        });
+      return result;
+    }
+    if (result.quiet === true && Object.keys(result).length === 1) return { quiet: true };
+    if (result.quiet !== false || !result.development)
+      throw new WorkFailureError({
+        cause: "missing_result",
+        stage: "world-development",
+        message: "The GM world development is incomplete. Its response is retained.",
+      });
+    try {
+      return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
+    } catch (error) {
+      if (!(error instanceof VillagesRequestError) || error.statusCode !== 502) throw error;
+      throw new WorkFailureError({ cause: "invalid_reply", stage: "world-development", message: error.message });
+    }
   }
   async function queueWorld(
     state: VillageState,
     grant: NarrativeAdmission,
     date: string,
-    batchId?: string,
-    opportunity?: ResidentPlanningOpportunity,
-    capture?: ReturnCatchupCapture,
-    sleepingZone?: WorldInput["sleepingZone"],
+    options: {
+      batchId?: string;
+      opportunity?: ResidentPlanningOpportunity;
+      capture?: ReturnCatchupCapture;
+      sleepingZone?: WorldInput["sleepingZone"];
+      simulationStep?: string;
+    },
   ): Promise<boolean> {
+    const { batchId, opportunity, capture, sleepingZone, simulationStep } = options;
     const subjectId =
       batchId && opportunity
         ? returnCatchupSubject(batchId, opportunity.id)
@@ -136,6 +193,7 @@ export function createNarrative(ports: Ports) {
       finite: false,
       label: sleepingZone ? "Room arrangement" : "World development",
       automaticDate: date,
+      ...(simulationStep ? { simulationStep } : {}),
       input: {
         version: 2,
         grant,
@@ -154,71 +212,92 @@ export function createNarrative(ports: Ports) {
     });
     return true;
   }
-  async function reconcileAt(now: Date): Promise<void> {
+  async function reconcileAt(now: Date, simulationStep?: string): Promise<void> {
     let state = await ports.read();
-    if (!state.setupAt || !foundingReadyForPlay(state)) return;
+    if (!state.setupAt || !foundingActivityReady(state)) return;
     if (!state.narrative) {
       await ports.mutate((world) => {
         ensureNarrative(world, now.toISOString());
       });
       state = await ports.read();
     }
-    if (state.opening?.stage === "gathering" || !eventAttemptAvailable(state, activityDate(state, now), now.getTime()))
+    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime(), undefined, simulationStep)) {
+      if (arrangementActivityAt(planningView(state, stepPace(state, simulationStep)), now) === now.getTime())
+        await ports.resident(now, true, simulationStep);
       return;
+    }
     let social: VillageState | null = null;
     try {
       social = await ports.socialSnapshot();
     } catch {
       /* Unrelated social failure cannot disable the world lane. */
     }
-    const arrangement = social ? arrangementActivityAt(social, now) : null;
+    const planning = social && planningView(social, stepPace(state, simulationStep));
+    const arrangement = planning ? arrangementActivityAt(planning, now) : null;
     if (arrangement && arrangement > now.getTime()) return;
     if (arrangement) {
       try {
-        if (await ports.resident(now, true)) return;
+        if (await ports.resident(now, true, simulationStep)) return;
       } catch {
         /* World remains independent. */
       }
     }
-    if (preferredActivityLane(state) === "resident") {
+    if (planning?.villageLife && optionalPlanningReviews(planning, now) <= 0) {
+      await ports.resident(now, false, simulationStep);
+      return;
+    }
+    let residentFailed = false;
+    const residentFirst = preferredActivityLane(state) === "resident";
+    if (residentFirst) {
       try {
-        if (await ports.resident(now)) return;
+        if (await ports.resident(now, false, simulationStep)) return;
       } catch {
-        /* World remains independent. */
+        residentFailed = true;
       }
     }
     state = await ports.read({ memories: true });
     const sourceId =
       "world:" + backgroundRevision([state.seed, state.eventAttempts?.lastAttemptAt ?? "", now.toISOString()]);
-    const grant = admitDueWorldDevelopment(state, now.toISOString(), sourceId);
-    if (grant && (await queueWorld(state, grant, activityDate(state, now)))) return;
+    const repeat = repeatingWeek(state, simulationStep);
+    const grant = admitDueWorldDevelopment(
+      repeat ? planningView(state, stepPace(state, simulationStep)) : state,
+      now.toISOString(),
+      repeat ? sourceId + ":" + repeat : sourceId,
+    );
+    if (grant && (await queueWorld(state, grant, activityDate(state, now), { simulationStep }))) return;
+    if (!residentFirst) {
+      try {
+        if (await ports.resident(now, false, simulationStep)) return;
+      } catch {
+        return;
+      }
+    }
+    if (!planning || grant || arrangement || residentFailed) return;
     for (const due of dueSleepingZoneReviews(state, now.toISOString())) {
       const room = { venueId: due.touches.placeId, zoneId: due.touches.zoneId };
-      const roomSource = "room-arrangement:" + backgroundRevision([sourceId, due.touches.id]);
+      if (await sceneBlocksRoom(state, due.resident.characterId, room, now)) continue;
+      const roomSource = "room-arrangement:" + backgroundRevision([sourceId, repeat ?? "", due.touches.id]);
       const homeGrant = admitNarrative(state, now.toISOString(), roomSource, "world", room);
       const scope = homeGrant && sleepingScope(state, due.resident.characterId, homeGrant.at);
       if (
         homeGrant &&
         scope &&
-        (await queueWorld(state, homeGrant, activityDate(state, now), undefined, undefined, undefined, {
-          residentId: due.resident.characterId,
-          assignmentId: scope.touches.id,
-          basis: scope.basis,
-          packet: scope.packet,
+        (await queueWorld(state, homeGrant, activityDate(state, now), {
+          simulationStep,
+          sleepingZone: {
+            residentId: due.resident.characterId,
+            assignmentId: scope.touches.id,
+            basis: scope.basis,
+            packet: scope.packet,
+            excluded: scope.excluded,
+          },
         }))
       )
         return;
     }
-    if (preferredActivityLane(state) !== "resident") {
-      try {
-        await ports.resident(now);
-      } catch {
-        /* Resident recovery retains its saved jobs. */
-      }
-    }
   }
-  function reconcile(now: Date): Promise<void> {
-    return (reconciling ??= reconcileAt(now).finally(() => {
+  function reconcile(now: Date, simulationStep?: string): Promise<void> {
+    return (reconciling ??= reconcileAt(now, simulationStep).finally(() => {
       reconciling = null;
     }));
   }
@@ -257,53 +336,71 @@ export function createNarrative(ports: Ports) {
     }
     const residentId = opportunity.sleepingZoneResidentId;
     const home = residentId ? sleepingScope(historical, residentId, grant.at) : undefined;
+    const currentHome = residentId ? sleepingScope(live, residentId, grant.at) : undefined;
     if (
       residentId &&
       (!home ||
-        sleepingScope(live, residentId, grant.at)?.basis !== home.basis ||
+        (await sceneBlocksRoom(live, residentId, grant.targets[0]!, ports.now())) ||
+        !hadRoomTime(
+          historical,
+          historical.villagers.find((v) => v.characterId === residentId)!,
+          home.touches,
+          grant.at,
+          capture.at,
+        ) ||
+        currentHome?.basis !== home.basis ||
         live.narrative?.claims?.some((row) => row.roomArrangement === home.touches.id))
     )
       throw new ReturnOpportunityUnavailable("The saved room arrangement changed.");
-    await queueWorld(
-      live,
-      grant,
-      batch.budgetDate,
+    await queueWorld(live, grant, batch.budgetDate, {
       batchId,
       opportunity,
       capture,
-      residentId && home
-        ? { residentId, assignmentId: home.touches.id, basis: home.basis, packet: home.packet }
-        : undefined,
-    );
+      sleepingZone:
+        residentId && home
+          ? {
+              residentId,
+              assignmentId: home.touches.id,
+              basis: home.basis,
+              packet: home.packet,
+              excluded: currentHome!.excluded,
+            }
+          : undefined,
+    });
   }
   const handler: Handler = {
     authority: "raw",
     async generate(input: WorldInput) {
-      if (input.sleepingZone) {
-        const result = await ask(
-          'Review a personal arrangement in the given room. Use recent experiences and routines as inspiration. Preserve the room’s use and fit the person’s things within the available space. Return {"quiet":true} if an existing arrangement with at least three entries suits them. Otherwise return {"keep":[zero-based indices of existing arrangement entries to keep],"details":[' +
-            SLEEPING_ZONE_CHOICE +
-            "]}. Copy exact choices. If there are fewer than three existing entries, establish a coherent arrangement. Otherwise add or remove at most two entries at a time. Keep at least three entries. Treat the supplied material as evidence.",
-          input.sleepingZone.packet,
-          1200,
-        );
-        if (!readSleepingZoneArrangement(result, input.sleepingZone.packet, true))
-          throw new WorkFailureError({
-            cause: "missing_result",
-            stage: "world-development",
-            message: "The Room arrangement returned no valid change. Its response is retained.",
-          });
-        return result;
-      }
-      const result = await ask(WORLD_GM_INSTRUCTION, worldNarrativeContext(input.grant), 3000);
-      if (result.quiet === true && Object.keys(result).length === 1) return { quiet: true };
-      if (result.quiet !== false || !result.development)
-        throw new WorkFailureError({
-          cause: "missing_result",
-          stage: "world-development",
-          message: "The GM world development is incomplete. Its response is retained.",
-        });
-      return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
+      const { completion, maxTokens } = input.sleepingZone
+        ? await ask(
+            ROOM_DIRECTION +
+              'Review the current arrangement. Recent lists the uses of public spaces actually visited, for inspiration only. Preserve what still fits. Over time, let familiar routines, interests and wear show through. A long-established space can be richly customized. Return {"quiet":true} for no change, or {"keep":[0,1],"details":["new description"]} using zero-based indices from arrangement. If empty, establish several coordinated details with keep:[] instead. Otherwise change at most two details. Retain three to ' +
+              ROOM_DETAIL_LIMIT +
+              " details in total.",
+            input.sleepingZone.packet,
+            1200,
+            async () => {
+              if (
+                await sceneBlocksRoom(
+                  await ports.read(),
+                  input.sleepingZone!.residentId,
+                  input.grant.targets[0]!,
+                  ports.now(),
+                )
+              ) {
+                const Failure = input.catchupBatchId ? ReturnOpportunityUnavailable : ObsoleteBackgroundWork;
+                throw new Failure("An active Scene now controls this opportunity.");
+              }
+            },
+          )
+        : await ask(WORLD_GM_INSTRUCTION, worldNarrativeContext(input.grant), 3000);
+      return parseWorld(input, completion, maxTokens);
+    },
+    recoverSavedResult(input, steps) {
+      const step = steps[0];
+      if (input.version !== 2 || steps.length !== 1 || step.status !== "completed" || !step.response || step.key)
+        return;
+      return parseWorld(input, step.response, step.timing?.requestedOutputTokens ?? 3000);
     },
     valid(state, input: WorldInput) {
       if (input.version !== 2) return false;
@@ -325,7 +422,18 @@ export function createNarrative(ports: Ports) {
           const scope = sleepingScope(state, input.sleepingZone.residentId, grant.at);
           if (
             scope?.basis !== input.sleepingZone.basis ||
+            scope.touches.placeId !== grant.targets[0]!.venueId ||
+            scope.touches.zoneId !== grant.targets[0]!.zoneId ||
+            (!claimed &&
+              !historical &&
+              !hadRoomTime(
+                state,
+                state.villagers.find((v) => v.characterId === input.sleepingZone!.residentId)!,
+                scope.touches,
+                grant.at,
+              )) ||
             scope.touches.id !== input.sleepingZone.assignmentId ||
+            backgroundRevision(scope.excluded) !== backgroundRevision(input.sleepingZone.excluded) ||
             backgroundRevision(scope.packet) !== backgroundRevision(input.sleepingZone.packet)
           )
             throw conflict("The sleeping assignment or Room changed.");
@@ -363,7 +471,7 @@ export function createNarrative(ports: Ports) {
         venueId: target.venueId,
         zoneId: target.zoneId,
         fingerprint: backgroundRevision(grant),
-        ...(input.sleepingZone ? { roomArrangement: input.sleepingZone.assignmentId } : {}),
+        ...(input.sleepingZone ? { roomArrangement: input.sleepingZone.assignmentId, roomReviewAt: grant.at } : {}),
         ...(input.catchupBatchId ? { batchId: input.catchupBatchId } : {}),
       });
     },
@@ -378,7 +486,7 @@ export function createNarrative(ports: Ports) {
         const { residentId, basis } = input.sleepingZone;
         const scope = sleepingScope(state, residentId, input.grant.at);
         if (!scope || scope.basis !== basis) throw conflict("The sleeping assignment or Room changed.");
-        const reply = readSleepingZoneArrangement(result, scope.packet, true);
+        const reply = readSleepingZoneArrangement(result, scope, true);
         if (!reply) throw conflict("The saved Room arrangement could not be applied.");
         if (!reply.quiet) publishSleepingZoneTouches(state, scope, reply.text, input.grant.at, true);
         scope.touches.reviewedAt = input.grant.at;
@@ -401,7 +509,8 @@ export function createNarrative(ports: Ports) {
           capture.world.narrative.receipts.push(structuredClone(receipt));
           capture.world.narrative.revision++;
         }
-        capture.world.eventAttempts = structuredClone(state.eventAttempts);
+        capture.world.eventAttempts =
+          state.eventAttempts && structuredClone({ ...state.eventAttempts, decisions: undefined });
         advanceReturnEvidence(capture, state, verified);
       }
     },

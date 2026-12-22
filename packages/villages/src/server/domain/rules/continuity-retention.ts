@@ -7,10 +7,9 @@ import {
   assertContinuityKnowledge,
   continuitySourceUnit,
   continuityOfferSource,
+  sceneAppointmentOffer,
   assertContinuitySoundIdentity,
-  isRelationshipEvent,
   witnessedSubject,
-  perceivedContinuitySource,
 } from "./continuity.js";
 import {
   circumstanceRoomOrigins,
@@ -85,6 +84,23 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
       if (!births.has(version.rootId)) births.set(version.rootId, sequence);
     }
     for (const receipt of episode.commandReceipts) {
+      if (receipt.reading) {
+        const version = versions.get(receipt.reading.versionId);
+        const writing = version?.room?.inscription;
+        const original = writing && byEpisode.get(writing.episodeId);
+        memoryRequire(
+          version &&
+            writing &&
+            episode.room &&
+            original?.room &&
+            continuityHolderKey(original.room) === continuityHolderKey(episode.room) &&
+            version.createdRevision <= episode.admittedContinuityRevision &&
+            roots.get(version.rootId)?.heads[continuityHolderKey(episode.room)] &&
+            original.privateInput.slice(writing.start, writing.end) === receipt.text &&
+            memoryHash(receipt.text) === writing.digest,
+          "reading lost its admitted Room version or exact words",
+        );
+      }
       if (!receipt.conditionDamage) continue;
       const room = episode.room,
         proof = episode.dependencies["native:" + receipt.id]?.[0];
@@ -383,6 +399,21 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
         assertContinuitySoundIdentity(version, holder, roots.get(version.rootId)!.owner, previous.get(key));
       const repair = repairs.get(version.id),
         before = previous.get(key);
+      if (version.room?.inscription) {
+        const writing = version.room.inscription;
+        const original = byEpisode.get(writing.episodeId);
+        memoryRequire(
+          holder.kind === "room" &&
+            original?.room &&
+            continuityHolderKey(original.room) === continuityHolderKey(holder) &&
+            original.inputForReplyOnly &&
+            writing.end <= original.privateInput.length &&
+            memoryHash(original.privateInput.slice(writing.start, writing.end)) === writing.digest &&
+            (original.continuityVersionIds.includes(version.id) ||
+              (before?.room?.inscription && memoryHash(before.room.inscription) === memoryHash(writing))),
+          "physical writing lost its exact submitted words or Room ancestry",
+        );
+      }
       const damagedAt = damage.get(version.id);
       if (damagedAt !== undefined)
         memoryRequire(
@@ -477,13 +508,7 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
                 (first.length === 1 &&
                   version.class === "perspective" &&
                   version.about.length === 1 &&
-                  witnessedSubject(version.sources, owner.id, version.about[0].id, episode.id)) ||
-                (first.length === 1 &&
-                  (version.relationshipScore !== undefined ||
-                    version.romanticInterest !== undefined ||
-                    version.perceptionChanged) &&
-                  version.sources.every((source) => perceivedContinuitySource(source, owner.id)) &&
-                  version.sources.some((source) => source.episodeId === episode.id && isRelationshipEvent(source)))) &&
+                  witnessedSubject(version.sources, owner.id, version.about[0].id, episode.id))) &&
               record.heads[key]
             );
           }),
@@ -496,23 +521,15 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
         const original = assertSource(source);
         const party = record.offer!.participants.find((party) => party.id === event.by),
           episode = byEpisode.get(source.episodeId);
-        if (source.kind === "native") {
-          memoryRequire(
-            episode?.commandReceipts.some(
-              (receipt) =>
-                receipt.id === source.committedReceiptId &&
-                receipt.kind === "offer-decision" &&
-                receipt.targetId === record.id,
-            ),
-            "player confirmation belongs to another offer",
-          );
-          const prior = record.offer!.events.slice(0, record.offer!.events.indexOf(event));
-          const ancestry = [...new Set(prior.flatMap((row) => row.sources.map(continuitySourceUnit)))];
-          memoryRequire(
-            memoryHash(ancestry) === memoryHash(episode?.dependencies[source.unitId]),
-            "player confirmation lost the original offer evidence",
-          );
-        }
+        const terms = versions.get(record.offer!.termsVersionId);
+        memoryRequire(
+          source.kind !== "native" ||
+            (sceneAppointmentOffer(original) &&
+              terms?.agenda?.kind === "offer" &&
+              terms.agenda.actorId === event.by &&
+              terms.sources.some((s) => s.id === source.id)),
+          "invalid native appointment decision",
+        );
         memoryRequire(
           original.act === event.act &&
             source.act === event.act &&

@@ -92,7 +92,11 @@ import { createVillageClock } from "../adapters/time/clock-service.js";
 import { parseCompactFoundingCompletion } from "../domain/rules/compact-founding-rules.js";
 
 import { createReturnCatchup, existingReturnActivities } from "../features/background/return-catchup-service.js";
-import { advanceReturnCatchup, configureReturnCatchup } from "../features/background/return-catchup.js";
+import {
+  advanceReturnCatchup,
+  checkingReturnCatchup,
+  configureReturnCatchup,
+} from "../features/background/return-catchup.js";
 import { createFoundingArtworkSources } from "../features/founding/founding-artwork.js";
 import { createCompactFounding } from "../features/founding/founding-compact-service.js";
 import { configureCompactFounding, proposeCompactFounding } from "../features/founding/founding-compact.js";
@@ -582,7 +586,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
         prepareIntroductionVisitor(state, at, mutateVillageMemoryState, (id) => spriteSetup().automaticManager(id)),
       queueStartingTies: startingTies.queue,
       selectActiveScene: sceneRepository.selectActiveScene,
-      readTerminal: sceneTerminals.read,
       withSceneWork: backendWork.sceneFence.run,
       generate,
       loadPrivateSpaceImages: () => import("../features/media/location-image.js"),
@@ -669,6 +672,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       }),
     withSceneNavigation: (operation) => sceneWork().serializeNavigation(operation),
     ...createSceneQueryService({
+      retryTarget: sceneRetry.target,
       readSession,
       readVillageState,
       villagesDocuments,
@@ -689,7 +693,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     }),
   );
   const weeklyAgenda = createWeeklyAgenda({
-    presence: hasVillagePresence,
+    mutateVillageState,
     job: backgroundJobSnapshot,
     queue: queueBackgroundJob,
     models: villagesLanguageModels,
@@ -895,7 +899,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     readVillageState,
     mutateVillageState,
     withSceneNavigation: (work) => sceneWork().serializeNavigation(work),
-    hasActiveScene: async () => !!(await readActive()).sessionId,
+    attendanceScene: async () => readReturnScene(),
     readEffectiveVillagerCard,
     queueBackgroundJob,
     backgroundJobSnapshot,
@@ -904,9 +908,10 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     completeWithRoom,
   });
   const narrative = createNarrative({
+    activeVenueSession,
     read: readVillageAuthority,
     mutate: (update) => villageRepository.mutateAuthority(update),
-    socialSnapshot: readVillageSnapshot,
+    socialSnapshot: () => readVillageSnapshot({ memories: true }),
     resident: residentPlanning.reconcile,
     queue: queueBackgroundJob,
     job: backgroundJobSnapshot,
@@ -937,11 +942,15 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const worldCoordination = createWorldCoordination({
     existingReturnActivities: (state, at) =>
       existingReturnActivities(state, { world: state }, at, backgroundJobSnapshot),
-    withClockReturn: async (work) => {
-      if (!(await settleReturnScene()))
+    withClockReturn: async (work, { settleScene = true } = {}) => {
+      if (settleScene && !(await settleReturnScene()))
         throw operations.venueRefusal("SCENE_BUSY", "The saved Scene is still settling.");
       const scene = await readReturnScene();
       return withReturnAdmission(async () => {
+        if (!settleScene && scene)
+          throw operations.venueRefusal("SCENE_BUSY", "End the active Scene before returning to real time.");
+        if (!settleScene && checkingReturnCatchup())
+          throw operations.venueRefusal("SCENE_BUSY", "Wait for the Village to finish checking your return.");
         if (
           !(await returnSceneStillSettled(scene)) ||
           (scene?.operation && scene.operation.status !== "complete") ||
@@ -958,6 +967,10 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     readVillageAuthority: (options) => villageRepository.readAuthority({ ...options, memories: true }),
     // Manual history edits preserve current mechanics and do not reconcile the world.
     mutateMemoryAuthority: (update) => villageRepository.mutateAuthority(update, { memories: true }),
+    simulationPending: async () =>
+      (await backgroundWorkSummaries(true)).some(
+        (row) => row.simulation && !["completed", "obsolete"].includes(row.status),
+      ),
     reconcileNarrative: narrative.reconcile,
     reconcileWeeklyAgenda: weeklyAgenda.reconcile,
     settleResidentAttendance: residentPlanning.settleAttendance,
@@ -1042,7 +1055,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     job: backgroundJobSnapshot,
     decidingAutomaticRetry,
     retryJob: retryBackgroundJob,
-    afterSettle: () => reconcileVillage({ returning: true }),
+    afterSettle: () => reconcileVillage(),
     settleScene: settleReturnScene,
     withReturnAdmission,
     stillSettled: returnSceneStillSettled,

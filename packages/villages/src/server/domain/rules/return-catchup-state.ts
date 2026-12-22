@@ -1,14 +1,15 @@
+import { dueSleepingZoneReviews } from "./sleeping-zone-touches.js";
+import { admitNarrative } from "./narrative-development.js";
+import { planningView, simulationAbsence } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT, type ReturnCatchupBatch, type VillageState } from "../models/world.js";
 import { placeRegistry } from "./places.js";
 import { calendarReplay } from "./clock-state.js";
-import { dueRelationshipAnswers } from "./continuity-library.js";
 import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
-import { localDateKey, planningAllowance } from "./resident-planning.js";
-import { capturedSceneCalendar } from "./scene-calendar.js";
+import { activityUsed, localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
 import { activityMoments } from "./activity-followup.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { settleElapsedMeetups } from "./social-rules.js";
@@ -52,47 +53,6 @@ export function recordReturnVisibility(state: VillageState, now: Date): void {
   state.returnCatchup.capture = captureReturnContext(state, now);
 }
 
-function dueOnReturn(state: VillageState, at: string) {
-  const foundersReady = foundingHistoryReady(state);
-  return dueRelationshipAnswers(
-    state,
-    capturedSceneCalendar({ startedAt: at }, state.timeZone),
-    state.villagers
-      .filter(
-        (resident) =>
-          resident.relationshipScene &&
-          resident.relationshipScene.endedAt <= at &&
-          (!foundersReady || historyReviewed(state.startingHistory, resident)),
-      )
-      .map((resident) => resident.characterId),
-  ).owners.slice(0, 4);
-}
-
-/** Append once after historical outcomes settle, under the batch's original allowance. */
-export function appendReturnRelationshipRefresh(state: VillageState, batch: ReturnCatchupBatch): boolean {
-  if (!batch.relationshipRefresh) return false;
-  delete batch.relationshipRefresh;
-  const { until, records, opportunities, budgetDate } = batch;
-  if (
-    !until ||
-    !records ||
-    !opportunities ||
-    opportunities.length >= batch.opportunityLimit ||
-    records.some((row) => row.status !== "settled" && row.status !== "rejected")
-  )
-    return false;
-  const actorIds = dueOnReturn(state, until).map(({ id }) => id);
-  if (!actorIds.length) return false;
-  const id = "relationship-" + budgetDate;
-  opportunities.push({ id, kind: "relationship", startsAt: until, endsAt: until, actorIds, venueId: "", facts: [] });
-  records.push({ opportunityId: id, status: "pending" });
-  if (batch.labels)
-    for (const resident of state.villagers)
-      if (actorIds.includes(resident.characterId))
-        batch.labels.residents[resident.characterId] = resident.cardSnapshot.name;
-  return true;
-}
-
 /** Discover a fixed return interval locally, before background work is admitted. */
 export function discoverReturnBatch(
   state: VillageState,
@@ -110,25 +70,24 @@ export function discoverReturnBatch(
   if (!Number.isFinite(elapsed) || elapsed < 60 * 60_000) return;
   const localNow = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const date = localDateKey(localNow);
-  const used = state.eventAttempts?.attempts.filter((row) => row.date === date).length ?? 0;
-  const dailyReviewLimit = planningAllowance(state.backgroundPace, state.seed, date);
-  const remaining = Math.max(0, dailyReviewLimit - used);
-  const opportunityLimit = Math.min(6, remaining);
+  const used = activityUsed(state, date);
+  const absence = simulationAbsence(state, id);
+  const planning = planningView(state, absence?.pace);
+  const dailyReviewLimit = planningAllowance(planning);
+  const remaining = Math.max(
+    0,
+    planning.villageLife ? optionalPlanningReviews(planning, now, new Set(), true) : dailyReviewLimit - used,
+  );
+  const life = state.villageLife;
+  const opportunityLimit = absence
+    ? Math.min(remaining, absence.limit)
+    : life
+      ? Math.min(remaining, life.mode === "visible" ? 0 : life.returnLimit)
+      : Math.min(6, remaining);
   let opportunities: NonNullable<NonNullable<VillageState["returnCatchup"]>["batch"]>["opportunities"] = [];
   let reason = "";
-  let relationshipRefresh = false,
-    reservedBlurb = false;
   if (calendarReplay(state, localNow)) reason = "The calendar is replaying a previously visited date.";
   else {
-    const at = now.toISOString();
-    const refreshedToday = [prior, ...(tracking.history ?? [])].some(
-      (batch) => batch?.budgetDate === date && batch.opportunities?.some((row) => row.kind === "relationship"),
-    );
-    relationshipRefresh =
-      opportunityLimit > 0 &&
-      !refreshedToday &&
-      state.villagers.some((resident) => resident.relationshipScene && resident.relationshipScene.endedAt <= at);
-    reservedBlurb = relationshipRefresh && dueOnReturn(state, at).length > 0;
     const residentEligible = departureContinuityAvailable(capture, state);
     const pending = new Set(
       foundingHistoryReady(state)
@@ -140,6 +99,9 @@ export function discoverReturnBatch(
     const historical = {
       ...defaultVillageState(),
       ...capture.world,
+      startingHistory: state.startingHistory,
+      villageLife: planning.villageLife,
+      processedActionIds: state.processedActionIds,
       villagers: capture.world.villagers.filter((person) => !pending.has(person.incarnation)),
       ...(residentEligible ? { continuity: state.continuity, episodes: state.episodes } : {}),
     };
@@ -147,12 +109,12 @@ export function discoverReturnBatch(
       historical,
       new Date(capture.at),
       now,
-      opportunityLimit - Number(reservedBlurb),
+      opportunityLimit,
       residentEligible || !!capture.evidence,
       (opportunity) => departureContinuityAvailable(capture, state, opportunity),
     );
     opportunities = selected.opportunities;
-    if (opportunities.length < opportunityLimit - Number(reservedBlurb)) {
+    if (opportunities.length < opportunityLimit) {
       const activity = Object.values(capture.world.residentPlans.activities ?? {})
         .toReversed()
         .find((saved) => {
@@ -174,14 +136,39 @@ export function discoverReturnBatch(
         opportunities.push({
           id: activity.id,
           kind: "activity",
-          startsAt: at,
-          endsAt: at,
+          startsAt: now.toISOString(),
+          endsAt: now.toISOString(),
           actorIds: [activity.resident.id],
           venueId: "",
           facts: [],
         });
     }
-    reason = reservedBlurb && !opportunities.length ? "Relationship blurbs are due on return." : selected.reason;
+    // A room may use a spare return update only after existing opportunities and follow-ups.
+    if (opportunities.length < opportunityLimit && (residentEligible || capture.evidence)) {
+      const at = now.toISOString();
+      for (const { resident, touches } of dueSleepingZoneReviews(historical, at, capture.at)) {
+        if (!(resident.addedAt <= capture.at && resident.cardSnapshot.capturedAt <= capture.at)) continue;
+        const room = { venueId: touches.placeId, zoneId: touches.zoneId };
+        const opportunity = {
+          id: "return-room-" + touches.id,
+          kind: "world" as const,
+          startsAt: at,
+          endsAt: at,
+          actorIds: [],
+          ...room,
+          sleepingZoneResidentId: resident.characterId,
+          facts: [],
+        };
+        if (
+          !departureContinuityAvailable(capture, state, opportunity) ||
+          !admitNarrative(historical, at, opportunity.id, "world", room)
+        )
+          continue;
+        opportunities.push(opportunity);
+        break;
+      }
+    }
+    reason = selected.reason;
     if (!residentEligible) reason += " Continuity changed after departure.";
   }
   if (prior?.id === id || tracking.history?.some((row) => row.id === id)) return;
@@ -193,7 +180,7 @@ export function discoverReturnBatch(
     publicAccounts.filter((row) => row.venueId && row.zoneId).map((row) => JSON.stringify([row.venueId, row.zoneId])),
   );
   const residents = Object.fromEntries(
-    capture.world.villagers
+    [...capture.world.villagers, ...(capture.world.visitors ?? [])]
       .filter((resident) => actorIds.has(resident.characterId))
       .map((resident) => [resident.characterId, resident.cardSnapshot.name]),
   );
@@ -214,11 +201,12 @@ export function discoverReturnBatch(
     budgetDate: date,
     opportunityLimit,
     dailyReviewLimit,
-    status: opportunities.length || reservedBlurb ? "queued" : "completed",
+    ...(!absence || absence.retryIncluded ? { retryIncluded: true as const } : {}),
+    ...(absence?.pace ? { simulationPace: absence.pace } : {}),
+    status: opportunities.length ? "queued" : "completed",
     from: capture.at,
     until: now.toISOString(),
     reason,
-    ...(relationshipRefresh && (opportunities.length || reservedBlurb) ? { relationshipRefresh: true } : {}),
     labels: { residents, venues, zones },
     opportunities,
     records: opportunities.map((opportunity) => ({ opportunityId: opportunity.id, status: "pending" })),

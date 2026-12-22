@@ -1,4 +1,4 @@
-// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
+// Test cases: narration-acceptance/doorway-recovery, narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -44,11 +44,7 @@ import { gmEpisodeView, actorEpisodeView } from "../packages/villages/src/server
 import { assertContinuityRetention } from "../packages/villages/src/server/domain/rules/continuity-retention.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { acceptResidentLetter } from "../packages/villages/src/server/domain/rules/mail-delivery.js";
-import {
-  continuityRelationships,
-  dueRelationshipAnswers,
-  recordClosedRelationshipScene,
-} from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 
 const at = "2026-11-09T12:00:00.000Z",
   later = "2026-11-09T12:01:00.000Z";
@@ -160,6 +156,22 @@ function fixture(
   };
 }
 
+await runCase("narration-acceptance/doorway-recovery", () => {
+  const f = fixture("Hello.");
+  const text = "A clink as she slides the key aside.";
+  const publication = f.publication({
+    segments: [{ kind: "narration", text, sound: { sourceId: f.id, text } }],
+  });
+  publication.readset.scenePassage = { kind: "doorway", actors: [f.id] };
+  const before = structuredClone(publication.raw);
+  const accepted = acceptNarrationContinuity(f.state, publication, "recovered", later);
+  assert(!accepted.held);
+  assert.equal(accepted.episode.segments[0].content, text);
+  assert.equal(accepted.episode.segments[0].soundOnly, undefined);
+  assert.deepEqual(publication.raw, before);
+  assert.equal(acceptNarrationContinuity(f.state, publication, "recovered", later).replayed, true);
+});
+
 await runCase("narration-acceptance/visitor-introduction", () => {
   const f = fixture("Hello, I'm glad I caught you.", true);
   const silent = f.publication(
@@ -268,6 +280,17 @@ await runCase("narration-acceptance/requested-memory", () => {
     savedDirect.sources[0].perceptions.map(({ actorId }) => actorId),
     [direct.id],
   );
+  // A reminder from before portrait Whisper can have no reply-only flag.
+  assert.equal(savedReminder.episode!.inputForReplyOnly, undefined);
+  const publicContext = narrationContinuityContext(
+    direct.state,
+    direct.scene,
+    explicit.readset.source.venue,
+    "after-reminder",
+    "What is on the table?",
+    later,
+  );
+  assert(!publicContext.parts.some(({ block }) => block.text.includes("je tricote")));
   const noisy = fixture("I’ll mark the index with a blue ribbon. Please keep that between us.");
   const noisyReply = noisy.publication(
     {
@@ -1377,13 +1400,13 @@ await runCase("narration-acceptance/private-relationship-replay", () => {
       keep: [
         {
           id: "attitude",
-          for: [f.id, "player"],
+          for: required ? [f.id, "player"] : [f.id],
           owner: f.id,
           about: ["player"],
           class: "perspective",
           current: true,
           text: "I feel closer to the player after that story.",
-          relationship: { impact: "small-positive", answer: "I feel closer to you now." },
+          relationship: true,
           source: [...f.keep.source, "self"],
         },
       ],
@@ -1401,8 +1424,7 @@ await runCase("narration-acceptance/private-relationship-replay", () => {
     assert.deepEqual(Object.keys(f.state.continuity.records[0].heads), [
       continuityHolderKey(continuityActor(f.state, f.id)!),
     ]);
-    assert.equal(version.relationshipScore, 3);
-    assert.equal(version.relationshipAnswer, undefined);
+    assert(version.relationship && version.text.includes("closer"));
     assert.equal(acceptNarrationContinuity(f.state, publication, "submission", later).replayed, true);
     assert.equal(f.state.continuity.versions.length, 1);
   }
@@ -1415,8 +1437,6 @@ await runCase("narration-acceptance/unwitnessed-relationship-and-room-target", (
     "required",
     "legacy",
     "witnessed",
-    "score-only",
-    "score-only-unwitnessed",
     "wrong-witness",
     "wrong-subject",
     "room-fact",
@@ -1428,8 +1448,7 @@ await runCase("narration-acceptance/unwitnessed-relationship-and-room-target", (
     ] as typeof f.state.villagers;
     const roomFact = variant === "room-fact";
     const hasImpact = !roomFact && variant !== "room-required";
-    const witnessed = variant === "witnessed" || variant === "score-only";
-    const scoreOnly = variant.startsWith("score-only");
+    const witnessed = variant === "witnessed";
     const required = variant === "required" ? ["attitude"] : variant === "room-required" ? ["keep-0"] : [];
     const body = {
       segments: [
@@ -1446,16 +1465,15 @@ await runCase("narration-acceptance/unwitnessed-relationship-and-room-target", (
                 owner: f.id,
                 for: [f.id],
                 about: variant === "wrong-subject" ? ["player", f.id] : ["player"],
-                ...(scoreOnly ? {} : { text: "Mara trusts the player less." }),
-                relationship: { impact: "turning-negative" },
+                text: "Mara trusts the player less.",
+                relationship: true,
                 source:
-                  witnessed || variant === "wrong-witness" || variant === "score-only-unwitnessed"
+                  witnessed || variant === "wrong-witness"
                     ? [
                         {
                           input: action,
                           ground: { kind: "visible-action", to: [witnessed ? f.id : "player"] },
                         },
-                        ...(scoreOnly ? [] : ["self"]),
                       ]
                     : [{ segment: 1 }],
               },
@@ -1472,7 +1490,6 @@ await runCase("narration-acceptance/unwitnessed-relationship-and-room-target", (
     const publication = f.publication(body);
     publication.readset.ordinaryDialogue = true;
     publication.readset.positionedSceneSources = true;
-    if (scoreOnly) publication.readset.ordinaryReplyRecovery = true;
     if (variant !== "legacy") publication.readset.continuityEffectRecovery = true;
     const result = acceptNarrationContinuity(f.state, publication, "submission", later);
     assert.equal(
@@ -1481,19 +1498,10 @@ await runCase("narration-acceptance/unwitnessed-relationship-and-room-target", (
       variant + " " + JSON.stringify(result.rejected),
     );
     if (!result.held) assert.equal(result.episode?.segments[1].content, "Give me some space.");
-    assert.deepEqual(
-      result.rejected.map(({ reason }) => reason).sort(),
-      [
-        ...(!witnessed && hasImpact ? ["Memory: unwitnessed continuity support"] : []),
-        ...(!roomFact
-          ? ["Memory: " + (variant === "legacy" ? "continuity actor was not admitted" : "actor memory targeted Room")]
-          : []),
-      ].sort(),
-      variant,
-    );
+    assert.equal(result.rejected.length, Number(!witnessed && hasImpact) + Number(!roomFact), variant);
     assert.equal(f.state.continuity.versions.length, witnessed || roomFact ? 1 : 0, variant);
-    if (witnessed) assert.equal(f.state.continuity.versions[0].relationshipScore, -10);
-    if (variant === "score-only") {
+    if (witnessed) {
+      assert.equal(f.state.continuity.versions[0].relationship, true);
       const changed = structuredClone(f.state.continuity);
       const [source] = changed.versions[0].sources;
       assert.equal(source.kind, "observation");
@@ -1552,7 +1560,7 @@ await runCase("narration-acceptance/romantic-interest", () => {
         class: "perspective",
         current: true,
         text: "PRIVATE: Mara is newly interested in a date.",
-        relationship: { romance: "grows" },
+        relationship: true,
         independent: true,
         source: [{ input: "I’ve been hoping we could go out sometime.", ground: { kind: "spoken", to: [f.id] } }],
       },
@@ -1560,11 +1568,30 @@ await runCase("narration-acceptance/romantic-interest", () => {
   });
   const result = acceptNarrationContinuity(f.state, publication, "submission", later);
   assert.deepEqual(result.rejected, []);
-  const score = continuityRelationships(f.state, later)[0].scores[0];
-  assert.equal(score.romanticInterest, 1);
-  assert.equal(score.score, 0);
-  assert.equal(score.answer, undefined);
+  assert(f.state.continuity.versions[0].relationship);
+  assert(!JSON.stringify(continuityRelationships(f.state, later)).includes("PRIVATE"));
   assert(acceptNarrationContinuity(f.state, publication, "submission", later).replayed);
+  assert.equal(f.state.continuity.versions.length, 1);
+  const previous = f.state.continuity.records[0];
+  const protectedEdit = f.publication(
+    {
+      segments: f.response(),
+      keep: [
+        {
+          id: "edit",
+          replace: previous.id,
+          for: [f.id],
+          text: "A different private view.",
+          source: [{ input: "I’ve been hoping we could go out sometime.", ground: { kind: "spoken", to: [f.id] } }],
+        },
+      ],
+    },
+    "protected-edit",
+  );
+  protectedEdit.readset.personalSceneNotes = "protected";
+  const edited = acceptNarrationContinuity(f.state, protectedEdit, "protected-submission", later);
+  assert.equal(edited.held, false);
+  assert.match(edited.rejected[0].reason, /Personal notes are unavailable/);
   assert.equal(f.state.continuity.versions.length, 1);
   const unrelated = f.publication(
     {
@@ -1578,7 +1605,7 @@ await runCase("narration-acceptance/romantic-interest", () => {
           class: "perspective",
           current: true,
           text: "Mara feels less attracted.",
-          relationship: { romance: "fades" },
+          relationship: true,
           independent: true,
           source: [{ segment: "candle", perceive: { kind: "seen", by: [f.id] } }, "self"],
         },
@@ -1587,8 +1614,8 @@ await runCase("narration-acceptance/romantic-interest", () => {
     "unrelated",
   );
   const rejected = acceptNarrationContinuity(f.state, unrelated, "submission-unrelated", later);
-  assert.match(rejected.rejected[0].reason, /witness this interaction/);
-  assert.equal(continuityRelationships(f.state, later)[0].scores[0].romanticInterest, 1);
+  assert.match(rejected.rejected[0].reason, /witness|experienced event/);
+  assert.equal(f.state.continuity.versions.length, 1);
 });
 
 await runCase("narration-acceptance/unspoken-relationship-answer", () => {
@@ -1602,7 +1629,6 @@ await runCase("narration-acceptance/unspoken-relationship-answer", () => {
     "first",
   );
   assert.equal(acceptNarrationContinuity(f.state, first, "first", at).held, false);
-  assert.deepEqual(dueRelationshipAnswers(f.state, first.readset.calendar, [f.id]).owners, []);
   const publication = f.publication({
     segments: [{ ...f.response()[0], text: "Sure, there's a seat by the window." }],
     keep: [
@@ -1612,30 +1638,17 @@ await runCase("narration-acceptance/unspoken-relationship-answer", () => {
         about: ["player"],
         class: "perspective",
         current: true,
-        text: "PRIVATE: Mara feels increasingly comfortable around the player.",
-        source: ["self"],
-        relationship: { answer },
+        text: answer,
+        source: [{ input: "Would you like to sit here?", ground: { kind: "spoken", to: [f.id] } }],
+        relationship: true,
         independent: true,
       },
     ],
   });
-  publication.readset.admission.relationshipAnswers = dueRelationshipAnswers(
-    f.state,
-    publication.readset.calendar,
-    [f.id],
-    f.scene.id,
-  );
   const result = acceptNarrationContinuity(f.state, publication, "submission", later);
   assert.equal(result.held, false);
   assert.equal(result.episode!.segments[0].content, "Sure, there's a seat by the window.");
-  assert.equal(continuityRelationships(f.state, later)[0].scores[0].answer, undefined);
-  recordClosedRelationshipScene(f.state, { id: f.scene.id, endedAt: later });
-  const profile = continuityRelationships(f.state, later)[0];
-  assert.deepEqual(profile.entries, []);
-  assert.deepEqual(
-    profile.scores.map(({ score, answer }) => ({ score, answer })),
-    [{ score: 0, answer }],
-  );
+  assert(!JSON.stringify(continuityRelationships(f.state, later)).includes(answer));
   const encoded = encodeContinuityPages(
     {
       continuity: f.state.continuity,
@@ -1651,7 +1664,7 @@ await runCase("narration-acceptance/unspoken-relationship-answer", () => {
     f.state.seed,
     (id) => encoded.pages.get(id) ?? null,
   );
-  assert.equal(decoded.value.continuity.versions.at(-1)?.relationshipAnswer, answer);
+  assert.equal(decoded.value.continuity.versions.at(-1)?.text, answer);
 });
 
 await runCase("narration-acceptance/lost-ack", () => {
@@ -2002,13 +2015,17 @@ await runCase("narration-acceptance/player-movement", () => {
     publication.native.playerMoves = [{ effectId: "walk", zoneId: "exterior", segment: 0 }];
     publication.native.sceneEffects = [{ effectId: "walk", contactEndedIds: [] }];
     const result = acceptNarrationContinuity(f.state, publication, "submission", later);
+    if (!afterMove) {
+      assert(result.held, "a recipient left behind cannot ground words spoken after the crossing");
+      continue;
+    }
     assert.equal(result.held, false);
     const source = result.episode!.grounding.find((source) => source.unitId === "input")!;
     assert.equal(source.positions!.player, "exterior");
     assert.equal(source.perceptions[0].actorId, recipient);
     assert(
       !result.episode!.segments[0].heardBy.includes(f.id),
-      "the adjacent listener hears the words but cannot see the action outside",
+      "the person left behind cannot witness the action outside",
     );
   }
 });

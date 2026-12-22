@@ -16,7 +16,6 @@ export type VenueScreenController = {
   readonly openPlace: (place: VillageVenue) => void;
   readonly venueSection: VenuesState["venueSection"];
   readonly setVenueSection: VenuesState["setVenueSection"];
-  readonly openHousingRequests: (venueId: string) => void;
   readonly busy: boolean;
   readonly drawPlaceImage: (venueId: string, zoneId: string) => Promise<void>;
   readonly dropPlaceImage: (venueId: string, zoneId: string) => Promise<void>;

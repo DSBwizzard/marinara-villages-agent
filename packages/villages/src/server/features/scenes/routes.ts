@@ -1,3 +1,5 @@
+import { sceneRoomActionOptions } from "../../domain/rules/narration-circumstance.js";
+import { sceneActionInput } from "../../domain/decoding/narration-submission.js";
 import { trespassReactionIdPattern } from "../../domain/models/scene-model.js";
 import { validSceneComposition, validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
 import { villagesDebugAgentsEnabled } from "../../adapters/engine/runtime-host.js";
@@ -27,6 +29,7 @@ import {
   leaveVenueSession,
   moveVenueZone,
   reactToTrespass,
+  retryReply,
   sendVenueTurn,
   travelVenue,
 } from "./venue-session.js";
@@ -34,8 +37,18 @@ import { dismissSceneNotice, readSceneChanges, readSceneErrorDetails, replayScen
 import { activeVenueSession, requireLiveVenueSession, touchVenueSession } from "./live-session.js";
 import { readVillageState, mutateVillageState } from "../world/village-store.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
-import { sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
+import { acceptSceneAccess, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
+import { scenePlan } from "../../domain/decoding/agenda-codec.js";
+import { sceneAccessRequest } from "../../domain/decoding/narration-submission.js";
+import { contactPosition } from "../../domain/rules/venue-contact.js";
+import { agendaDateKey } from "../../domain/rules/agenda-week.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import {
+  sceneAgendaPlaces,
+  sceneAppointmentChoices,
+  suggestedPlanning,
+  suggestedMeetingTimes,
+} from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
@@ -48,6 +61,62 @@ function readPlayerOperationId(value: unknown) {
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
+  app.get<{ Params: { id: string }; Querystring: { actorId?: string } }>(
+    "/rooms/:id/planning",
+    async (request, reply) => {
+      try {
+        const scene = await requireLiveVenueSession(readChatId(request.params.id));
+        const world = await readVillageState({ memories: true });
+        const now = villageNow(world.clock?.advanceMs ?? 0);
+        const actorId = request.query.actorId;
+        const residents = world.villagers
+          .filter(
+            (v) =>
+              v.agenda &&
+              (!actorId || v.characterId === actorId) &&
+              scene.activeIds.includes(v.characterId) &&
+              contactPosition(scene, v.characterId) === scene.zoneId,
+          )
+          .map((v) => ({ id: v.characterId, name: v.cardSnapshot.name }));
+        const places = sceneAgendaPlaces(
+          world,
+          scene,
+          actorId ? residents.map(({ id }) => id) : ["player"],
+          Object.values(world.worldPlaces.places),
+          now,
+        )
+          .map(({ id, name, zones }) => ({
+            id,
+            name,
+            zones: zones.filter((z) => z.speakers.includes(actorId ?? "player")).map(({ id, name }) => ({ id, name })),
+          }))
+          .filter((place) => place.zones.length);
+        return {
+          residents,
+          places,
+          ...(actorId &&
+            residents.length && { suggestions: suggestedMeetingTimes(world, scene, actorId, now, places) }),
+          today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
+        };
+      } catch (error) {
+        return fail(reply, error, "reading Scene planning options");
+      }
+    },
+  );
+  app.get<{ Params: { id: string } }>("/rooms/:id/room-actions", async (request, reply) => {
+    try {
+      const scene = await requireLiveVenueSession(readChatId(request.params.id));
+      const world = await readVillageState({ memories: true });
+      const at = villageNow(world.clock?.advanceMs ?? 0).toISOString();
+      const options = sceneRoomActionOptions(world, scene, at);
+      return {
+        details: options.details.map(({ token, text }) => ({ id: token, text })),
+        repairs: options.repairs.map(({ token, text }) => ({ id: token, text })),
+      };
+    } catch (error) {
+      return fail(reply, error, "reading local Room actions");
+    }
+  });
   app.get<{ Params: { id: string } }>("/rooms/:id/offers", async (request, reply) => {
     try {
       const scene = await requireLiveVenueSession(readChatId(request.params.id));
@@ -55,6 +124,16 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       const now = villageNow(world.clock?.advanceMs ?? 0);
       return {
         offers: sceneOfferChoices(world, scene, now.toISOString()),
+        residents: world.villagers
+          .filter(
+            (row) =>
+              scene.activeIds.includes(row.characterId) && contactPosition(scene, row.characterId) === scene.zoneId,
+          )
+          .map((row) => ({
+            id: row.characterId,
+            name: row.cardSnapshot.name,
+            ...(suggestedPlanning(world, scene, row.characterId) && { suggestsPlan: true }),
+          })),
         appointments: sceneAppointmentChoices(world, scene, now),
       };
     } catch (error) {
@@ -66,24 +145,20 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
     async (request, reply) => {
       try {
         const { token, act } = request.body ?? {};
-        if (
-          typeof token !== "string" ||
-          !/^[a-f0-9]{64}$/u.test(token) ||
-          (act !== "accept" && act !== "refuse" && act !== "withdraw")
-        )
-          throw badRequest("Choose a current offer.");
+        if (typeof token !== "string" || !/^[a-f0-9]{64}$/u.test(token) || act !== "accept")
+          throw badRequest("Choose a current permission.");
         const sceneId = readChatId(request.params.id);
         return await sceneQueries().withSceneDecision(sceneId, async (scene) => {
           const world = await mutateVillageState(
             (world) => {
-              decideSceneOffer(world, scene, token, act, villageNow(world.clock?.advanceMs ?? 0).toISOString());
+              acceptSceneAccess(world, scene, token, villageNow(world.clock?.advanceMs ?? 0).toISOString());
             },
             { memories: true },
           );
           return { offers: sceneOfferChoices(world, scene, villageNow(world.clock?.advanceMs ?? 0).toISOString()) };
         });
       } catch (error) {
-        return fail(reply, error, "recording the player’s offer decision");
+        return fail(reply, error, "accepting access");
       }
     },
   );
@@ -99,6 +174,13 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       return await sceneQueries().readHistoryPage(readChatId(request.params.id), request.query);
     } catch (error) {
       return fail(reply, error, "reading Scene history");
+    }
+  });
+  app.get<{ Params: { id: string }; Querystring: unknown }>("/rooms/:id/turn-report", async (request, reply) => {
+    try {
+      return await sceneQueries().readTurnReport(readChatId(request.params.id), request.query);
+    } catch (error) {
+      return fail(reply, error, "reading the Scene turn report");
     }
   });
   app.get("/progress/debug", async (_request, reply) => {
@@ -230,6 +312,20 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       }
     },
   );
+  app.post<{ Body: { sessionId?: unknown; requestId?: unknown; token?: unknown } }>(
+    "/rooms/retry",
+    async (request, reply) => {
+      try {
+        await assertFoundedVillageReady();
+        const token = request.body?.token;
+        if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw badRequest("Invalid Retry target.");
+        return await retryReply(readChatId(request.body?.sessionId), readSubmissionId(request.body?.requestId), token);
+      } catch (error) {
+        return fail(reply, error, "retrying a Scene reply");
+      }
+    },
+  );
+
   app.post<{ Body: { sessionId?: unknown } }>("/rooms/continue", async (request, reply) => {
     try {
       await assertFoundedVillageReady();
@@ -355,7 +451,55 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       const message = readMessage(request.body?.message);
       const sayLength = request.body?.sayLength;
       const composition = request.body?.composition;
-      if (mode === "chat" && composition === undefined && sayLength === undefined)
+      const plan = request.body?.plan === undefined ? undefined : scenePlan.safeParse(request.body.plan);
+      if (plan && (!plan.success || mode !== "chat" || plan.data.actorId !== request.body.targetId))
+        throw badRequest("Choose a resident, activity, place and a valid time interval.");
+      const access =
+        request.body?.accessRequest === undefined
+          ? undefined
+          : sceneAccessRequest.safeParse(request.body.accessRequest);
+      if (
+        access &&
+        (!access.success ||
+          mode !== "chat" ||
+          access.data.actorId !== request.body.targetId ||
+          !!plan ||
+          request.body.moveWithZoneId !== undefined)
+      )
+        throw badRequest("Choose one resident, known destination and permission.");
+      const action =
+        request.body.sceneAction === undefined ? undefined : sceneActionInput.safeParse(request.body.sceneAction);
+      if (
+        action &&
+        (!action.success ||
+          mode !== "chat" ||
+          plan ||
+          access ||
+          request.body.moveWithZoneId !== undefined ||
+          (action.data.kind === "address" || action.data.kind === "call"
+            ? composition === undefined && sayLength === undefined
+            : action.data.kind !== "whisper" &&
+              action.data.kind !== "availability" &&
+              (composition !== undefined || sayLength !== undefined)) ||
+          ("actorId" in action.data ? action.data.actorId : "") !== request.body.targetId)
+      )
+        throw badRequest("Choose one Scene action.");
+      const moveWithZoneId =
+        request.body?.moveWithZoneId === undefined ? undefined : readPlaceId(request.body.moveWithZoneId);
+      if (
+        moveWithZoneId &&
+        (mode !== "chat" || plan || !request.body?.targetId || typeof request.body.targetId !== "string")
+      )
+        throw badRequest("Choose one character and a destination for your invitation.");
+      if (
+        mode === "chat" &&
+        !moveWithZoneId &&
+        !plan?.success &&
+        !access?.success &&
+        !action?.success &&
+        composition === undefined &&
+        sayLength === undefined
+      )
         throw badRequest("Choose Say or Do before sending.");
       if (sayLength !== undefined && (mode !== "chat" || !validSceneSayLength(message, sayLength)))
         throw badRequest("The Scene draft has an invalid Say or Do section.");
@@ -369,6 +513,10 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         message,
         mode,
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
+        ...(plan?.success && { plan: plan.data }),
+        ...(moveWithZoneId && { moveWithZoneId }),
+        ...(access?.success && { accessRequest: access.data }),
+        ...(action?.success && { sceneAction: action.data }),
         ...(typeof sayLength === "number" ? { sayLength } : {}),
         ...(Array.isArray(composition) ? { composition: composition.map(({ kind, end }) => ({ kind, end })) } : {}),
         ...(mode === "contact"

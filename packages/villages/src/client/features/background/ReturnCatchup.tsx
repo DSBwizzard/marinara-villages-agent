@@ -4,6 +4,7 @@ import { AgendaWaiting } from "../../shared/agenda-access.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
 import { requestNotice, supportReason, type SupportNotice } from "../../shared/support-report.js";
 
 const reviewActivities = {
@@ -96,6 +97,8 @@ export function ReturnCatchup({
   const [readProblem, setReadProblem] = useState<SupportNotice>();
   const [startProblem, setStartProblem] = useState<SupportNotice>();
   const [starting, setStarting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryProblem, setRetryProblem] = useState<{ batchId: string; message: string }>();
   const previous = useRef({ blocked: false, preparing: false });
   const overlay = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -159,14 +162,18 @@ export function ReturnCatchup({
   const label = outage
     ? "Village unavailable"
     : canStart
-      ? "Catch-up needs attention"
-      : blocked
-        ? "Catch-up blocked"
-        : checking || settlingScene || batch || waiting
-          ? "Catching up…"
-          : agenda
-            ? "Preparing Agendas"
-            : undefined;
+      ? "Agendas need attention"
+      : !batch && !checkProblem && (startProblem || agenda?.failure)
+        ? "Agendas need attention"
+        : blocked
+          ? "Catch-up blocked"
+          : checking || settlingScene || batch
+            ? "Catching up…"
+            : agenda
+              ? waiting && !agenda.working
+                ? "Agendas need attention"
+                : "Preparing Agendas"
+              : undefined;
   const visible = enabled && !!label;
 
   useLayoutEffect(() => {
@@ -205,6 +212,26 @@ export function ReturnCatchup({
     }
   };
 
+  const retryTarget = batch?.savedApplication ?? batch?.retryPreparation ?? batch?.retryGeneration;
+
+  const retryCatchup = async () => {
+    if (!batch || !retryTarget || retrying) return;
+    const batchId = batch.id;
+    setRetrying(true);
+    setRetryProblem(undefined);
+    try {
+      const result = await request<{ batch: ReturnCatchupView }>("/background/catchup/retry", {
+        method: "POST",
+        body: JSON.stringify({ batchId, ...retryTarget, actionId: createVillagesClientId() }),
+      });
+      setBatch((current) => (current?.id === batchId ? result.batch : current));
+    } catch (cause) {
+      setRetryProblem({ batchId, message: messageFrom(cause, "Couldn’t retry catch-up.") });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const reviewMessage =
     batch?.issue === "authority"
       ? (batch.failureMessage ?? "Villages couldn’t recover the saved departure.")
@@ -214,7 +241,7 @@ export function ReturnCatchup({
           ? "Couldn’t start catch-up."
           : (batch?.failureMessage ?? supportReason(batch?.diagnostic) ?? "Couldn’t finish an activity request.");
   const unavailable = outage && { ...outage, message: "The Village service is temporarily unavailable." };
-  const playBlocked = enabled && (waiting || checking || settlingScene || !!batch || !!checkProblem);
+  const playBlocked = enabled && (checking || settlingScene || !!batch || !!checkProblem);
 
   return (
     <AgendaWaiting value={playBlocked}>
@@ -267,12 +294,36 @@ export function ReturnCatchup({
                           </>
                         ) : null}
                         {batch.status === "failed" ? (
-                          <ErrorNotice
-                            action="catchup"
-                            diagnostic={batch.diagnostic}
-                            outcome={batch.savedWork ? "held" : undefined}
-                            message={reviewMessage}
-                          />
+                          <>
+                            <ErrorNotice
+                              action="catchup"
+                              diagnostic={batch.diagnostic}
+                              outcome={batch.savedWork ? "held" : undefined}
+                              message={retryProblem?.batchId === batch.id ? retryProblem.message : reviewMessage}
+                            />
+                            {retryTarget ? (
+                              <>
+                                <p>
+                                  {batch.savedApplication
+                                    ? "Villages already has this reply. Applying it uses no model credits."
+                                    : batch.retryPreparation
+                                      ? "This activity can use a model request once preparation succeeds."
+                                      : "Retry uses a new model request."}
+                                </p>
+                                <button type="button" disabled={retrying} onClick={() => void retryCatchup()}>
+                                  {retrying
+                                    ? batch.savedApplication
+                                      ? "Applying…"
+                                      : "Retrying…"
+                                    : batch.savedApplication
+                                      ? "Use saved reply"
+                                      : batch.retryPreparation
+                                        ? "Resume catch-up"
+                                        : "Retry catch-up"}
+                                </button>
+                              </>
+                            ) : null}
+                          </>
                         ) : batch.issue === "authority" ? (
                           <p role="status">Looking for a matching checkpoint…</p>
                         ) : batch.activity ? (
@@ -285,7 +336,7 @@ export function ReturnCatchup({
                         <strong>
                           {agenda?.failure
                             ? "Agendas couldn’t be prepared"
-                            : canStart || startProblem
+                            : canStart || startProblem || (waiting && !agenda?.working && !batch)
                               ? "Today’s Agendas need preparation"
                               : waiting
                                 ? "Preparing today’s Agendas"

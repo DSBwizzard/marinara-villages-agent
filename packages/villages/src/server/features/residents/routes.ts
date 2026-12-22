@@ -16,7 +16,6 @@ import { applyVillagerRefresh, previewVillagerRefresh } from "./resident-cards.j
 import { addVillager, editIdentityDescription, removeVillager, setVisitor } from "./resident-roster.js";
 import { generateResidentSignature, readResidentSignature } from "./resident-signature.js";
 import { socialMail } from "./social-mail.js";
-import { wishes } from "./wishes/service.js";
 import { continuityWishes } from "../../domain/rules/continuity-library.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { agendaWeek, cancelAgendaAppointment, confirmAgendaAppointment } from "../../domain/rules/agenda-overview.js";
@@ -67,23 +66,6 @@ export function registerRelationshipRoutes(engine: FastifyInstance) {
       return fail(reply, error, "inspect Wishes");
     }
   });
-  engine.patch<{ Params: { characterId: string; wishId: string }; Body: { followed: boolean } }>(
-    "/villagers/:characterId/wishes/:wishId/follow",
-    async (request, reply) => {
-      try {
-        if (typeof request.body?.followed !== "boolean") throw badRequest("Choose following.");
-        await wishes().setWishFollowing(
-          readCharacterId(request.params.characterId),
-          request.params.wishId,
-          request.body.followed,
-        );
-        const state = await readVillageState({ memories: true });
-        return { wishes: continuityWishes(state, request.params.characterId, false, villageNow().toISOString()) };
-      } catch (error) {
-        return fail(reply, error, "following Wish");
-      }
-    },
-  );
   engine.get("/mailbox", async (request, reply) => {
     try {
       return await socialMail().readMailbox(request.query);

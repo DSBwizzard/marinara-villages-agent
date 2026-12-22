@@ -13,8 +13,6 @@ import { managerResidentSprite } from "../../domain/rules/sprite-manager-model.j
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { completeOpeningGathering } from "../../domain/rules/opening-gathering.js";
-import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { completeVisitorIntroduction, PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { queueTrespassReaction } from "../../domain/rules/scene-trespass.js";
@@ -28,12 +26,16 @@ import {
 import { captureSceneContinuity, sceneContinuityView } from "../../domain/rules/scene-continuity.js";
 import { requireSceneZoneId, captureSceneLayout } from "../../domain/rules/scene-layout.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
-import { agendaCoverage } from "../../domain/rules/weekly-agenda.js";
 import { expirePlayerVisitsOnReturn, playerVisitAbsenceElapsed } from "../../domain/rules/return-catchup-state.js";
 import { narrationBlocker } from "../../domain/rules/scene-submissions.js";
 import { appendLine } from "../../domain/rules/scene-record.js";
 import { claimVisitPermission, evaluateZoneAccess } from "../../domain/rules/venue-access.js";
-import { contactPath, contactPosition, sceneAccessContext } from "../../domain/rules/venue-contact.js";
+import {
+  contactPath,
+  contactPosition,
+  retainsCompanyRefusal,
+  sceneAccessContext,
+} from "../../domain/rules/venue-contact.js";
 import { resolveVenueZone, zoneArea, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 export interface LiveScenePorts {
@@ -226,15 +228,13 @@ export function createLiveScenes({
   }
 
   async function recordClosure(session: VenueScene) {
-    if (!session.openingGatheringId && !["player", "scene"].includes(session.endReason)) return;
+    if (!["player", "scene"].includes(session.endReason)) return;
     await mutateVillageState((state) => {
       if (session.visitorIntroduction) {
         completeVisitorIntroduction(state, session);
         return;
       }
-      if (session.openingGatheringId) completeOpeningGathering(state, session);
       if (state.seed === session.villageSeed && session.endedAt && ["player", "scene"].includes(session.endReason)) {
-        recordClosedRelationshipScene(state, session);
         recordSceneFollowup(state, session);
       }
     });
@@ -400,9 +400,11 @@ export function createLiveScenes({
             state.accessPreviousZones ??= {};
             state.accessPreviousZones[exit.actor] = exit.from;
             state.actorTrespasses = state.actorTrespasses?.filter((row) => row.actorId !== exit.actor);
+            state.companyRefusals = state.companyRefusals?.filter((row) => row.actorId !== exit.actor);
             state.movementAgreements = state.movementAgreements?.filter((row) => row.actorId !== exit.actor);
             if (exit.actor === "player") {
               state.movementAgreements = [];
+              delete state.companyRefusals;
               const destination = resolveVenueZone(venue, exit.to)!;
               state.enteredFromZoneId = exit.from;
               state.zoneId = exit.to;
@@ -454,10 +456,11 @@ export function createLiveScenes({
       throw conflict("Five residents occupy this Zone in the Scene. Choose another Zone.");
     const activeIds = people.map((person) => person.characterId);
     const projected = structuredClone(session);
-    queueTrespassReaction(projected, village.spontaneousEvents === true);
+    queueTrespassReaction(projected);
     if (
       session.zoneId === zoneId &&
       JSON.stringify(activeIds) === JSON.stringify(session.activeIds) &&
+      JSON.stringify(projected.unawareOccupants) === JSON.stringify(session.unawareOccupants) &&
       JSON.stringify(projected.trespassReaction) === JSON.stringify(session.trespassReaction) &&
       JSON.stringify(projected.trespassEncounterKeys) === JSON.stringify(session.trespassEncounterKeys)
     )
@@ -471,7 +474,7 @@ export function createLiveScenes({
       }
       if (activeIds.some((id) => !state.activeIds.includes(id))) state.recap = "";
       state.activeIds = activeIds;
-      queueTrespassReaction(state, village.spontaneousEvents === true);
+      queueTrespassReaction(state);
     });
   }
   async function settleEntryInvitation(admission: VenueScene): Promise<VenueScene> {
@@ -629,8 +632,6 @@ export function createLiveScenes({
     }
     const now = villageNow();
     if (village.seed !== session.villageSeed) throw conflict("That Village changed. Its saved Scene is preserved.");
-    const coverage = agendaCoverage(village, now);
-    if (coverage.ready.length !== coverage.residents.length) return session;
     village = (await settleVisitorAttendance?.(village, now)) ?? village;
     const venue = findLocation(village, session.placeId);
     if (!venue) return session;
@@ -644,6 +645,22 @@ export function createLiveScenes({
         now: at,
       });
     const currentMoment = moment(now);
+    // A staged cast in an unstarted legacy gathering was never witnessed.
+    // Clear it before deriving attendance, atomically with the first ordinary visit.
+    const retiredOpening =
+      !!session.openingGatheringId &&
+      session.status === "opening" &&
+      !session.operation &&
+      !session.submissions.length &&
+      !session.lines.length;
+    if (retiredOpening && session.sceneAttendance) {
+      session = {
+        ...session,
+        activeIds: [],
+        participants: [],
+        sceneAttendance: { ...session.sceneAttendance, occupants: [] },
+      };
+    }
     const previousAt = session.sceneAttendance?.capturedAt ?? session.startedAt;
     const previousMoment = moment(new Date(previousAt));
     const { attendance, accompanying, departedIds, sameRoutine, doorwayContacts } = projectLiveAttendance(
@@ -685,10 +702,13 @@ export function createLiveScenes({
       : village;
     const continuity = captureSceneContinuity(appearance, { ...session, sceneAttendance: attendance }, now.getTime());
     if (
+      !retiredOpening &&
       session.continuity &&
       Math.floor(Date.parse(session.continuity.capturedAt) / 60_000) === Math.floor(now.getTime() / 60_000) &&
       JSON.stringify(session.continuity.facts) === JSON.stringify(continuity.facts) &&
       JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants) &&
+      JSON.stringify(session.accompanying ?? []) === JSON.stringify(accompanying) &&
+      JSON.stringify(session.departedIds ?? []) === JSON.stringify(departedIds) &&
       JSON.stringify(session.doorwayContacts ?? []) === JSON.stringify(doorwayContacts)
     )
       return session;
@@ -700,14 +720,25 @@ export function createLiveScenes({
         narrationBlocker(state)
       )
         return;
+      if (retiredOpening) {
+        if (state.operation || state.status !== "opening" || state.submissions.length || state.lines.length) return;
+        state.status = "active";
+        state.activeIds = [];
+        state.participants = [];
+      }
       state.sceneAttendance = attendance;
       state.continuity = continuity;
       state.accompanying = accompanying;
       state.departedIds = departedIds;
+      state.companyRefusals = state.companyRefusals?.filter(
+        (row) => sameRoutine(row.actorId) && retainsCompanyRefusal(state, row),
+      );
       state.movementAgreements = state.movementAgreements?.filter(
         (row) =>
           sameRoutine(row.actorId) &&
-          contactPosition(state, row.actorId) === state.zoneId &&
+          (row.outingVenue
+            ? !!contactPosition(state, row.actorId)
+            : contactPosition(state, row.actorId) === state.zoneId) &&
           (row.following || row.from === state.zoneId),
       );
       state.departureDestinations = Object.fromEntries(
@@ -739,7 +770,10 @@ export function createLiveScenes({
         !hasAssociatedNpc(village, venue.id)
       )
         state.status = "active";
-      if (departed.length || arrived.length || currentMoment.dayIndex !== previousMoment.dayIndex) {
+      if (
+        !retiredOpening &&
+        (departed.length || arrived.length || currentMoment.dayIndex !== previousMoment.dayIndex)
+      ) {
         // Report current presence, never fabricate witnessed departures or player activity during an absence.
         appendLine(state, {
           id: randomUUID(),

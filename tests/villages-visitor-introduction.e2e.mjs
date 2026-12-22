@@ -25,6 +25,9 @@ await withBrowser(browser, async () => {
       framing: { mode: "full", cropPercent: 0 },
     };
     fixture.visitors = [mari];
+    await page.route("**/api/characters/summaries", (route) =>
+      route.fulfill({ json: [{ id: mari.characterId, avatarUrl: spriteUrl.replace("Neutral.png", "Happy.png") }] }),
+    );
     let ended = false;
     let forbidden = 0;
     let closes = 0;
@@ -47,13 +50,14 @@ await withBrowser(browser, async () => {
       submissions: [],
     };
     const savedLines = [
-      "A story can bump into you here.",
+      "A story can bump into you here.\n\nYou look unconvinced.",
       "Anyway, wondering why I'm here?",
       "Me too!",
       "I'm off to see the stalls.",
       "Do keep in touch.",
     ].map((content, i) => ({
       id: "mari-" + i,
+      readingBeat: i === 0 ? "welcome" : "farewell",
       role: "assistant",
       speakerId: mari.characterId,
       name: mari.name,
@@ -64,6 +68,18 @@ await withBrowser(browser, async () => {
         { characterId: mari.characterId, expression: ["Neutral", "Thinking", "Surprised", "Neutral", "Neutral"][i] },
       ],
     }));
+    savedLines.splice(1, 0, {
+      ...savedLines[0],
+      id: "aside",
+      kind: "side",
+      asideFor: "mari-0",
+      presentation: "aside",
+      content: "Give it a minute.",
+      staging: [{ characterId: mari.characterId, expression: "Surprised" }],
+    });
+    // Simulate an older saved welcome that already ends with the scripted question.
+    savedLines[2].id = session.id + "-visitors-0";
+    savedLines.splice(2, 0, { ...savedLines[2], id: "welcome-end" });
     await page.route("**/api/capability-packages/villages/assets/mari-visitor-sprites/*.png", (route) =>
       fulfill(route, {
         contentType: "image/png",
@@ -85,6 +101,13 @@ await withBrowser(browser, async () => {
         ended = true;
         closes++;
         value = { session: { ...session, status: "closed", endedAt: now }, recordEvents: [] };
+      } else if (path.endsWith("/history")) {
+        value = {
+          scope: new URL(route.request().url()).searchParams.get("scope"),
+          sceneId: session.id,
+          lines: savedLines,
+          participants: session.participants,
+        };
       } else if (path.endsWith("/rooms/greet")) {
         greetings++;
         session.status = "active";
@@ -112,6 +135,34 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const paragraph = page.getByRole("region", { name: "Current paragraph" });
     await expect(paragraph).toContainText("A story can bump into you here.");
+    const transcript = page.getByLabel("Transcript messages");
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    await expect(transcript).toContainText("A story can bump into you here.");
+    await expect(transcript).not.toContainText(
+      /unconvinced|Give it a minute|wondering why|Me too|stalls|keep in touch/,
+    );
+    const face = transcript
+      .locator("article")
+      .first()
+      .locator("." + tag + "-chat-vn-portrait");
+    const name = transcript
+      .locator("article")
+      .first()
+      .locator("." + tag + "-scene-message-name");
+    const portrait = face.locator("img");
+    await expect(portrait).toBeVisible();
+    // A lazy portrait can have a layout box before Chromium has started loading it.
+    await expect.poll(() => portrait.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+    await portrait.evaluate((image) => image.decode());
+    const box = await face.boundingBox();
+    const title = await name.boundingBox();
+    const photo = await portrait.boundingBox();
+    assert.ok(
+      photo.x + photo.width <= title.x && photo.height <= box.height + 1,
+      "Loaded portrait stays inside its column",
+    );
+    assert.ok(box.x + box.width <= title.x, "The portrait must stay clear of the speaker and text");
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     const sprite = page.locator(`img[src="${spriteUrl}"]`).first();
     await expect(sprite).toBeVisible();
     await sprite.evaluate(async (image) => {
@@ -119,11 +170,25 @@ await withBrowser(browser, async () => {
       if (image.naturalWidth !== 1024 || image.naturalHeight !== 1536) throw Error("Wrong Mari sprite");
     });
     await expect(page.getByRole("textbox", { name: /Message at/ })).toHaveCount(0);
+    await expect(page.getByText("Give it a minute.", { exact: true })).toBeHidden();
+    await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
+    await expect(paragraph).toContainText("You look unconvinced.");
+    await expect(page.getByText("Give it a minute.", { exact: true })).toBeVisible();
+    await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("Anyway, wondering why I'm here?");
     await expect(page.locator('img[src$="/Thinking.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("Me too!");
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const history = page.getByLabel("Transcript messages");
+    await expect(history.getByText("Anyway, wondering why I'm here?", { exact: true })).toHaveCount(1);
+    await expect(history).toContainText("Me too!");
+    await expect(history).toContainText("Give it a minute.");
+    await expect(history).not.toContainText(/stalls|keep in touch/);
+    mkdirSync(".build-tmp/visitor-introduction", { recursive: true });
+    await page.screenshot({ path: ".build-tmp/visitor-introduction/history-" + width + ".png" });
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("I'm off to see the stalls.");
@@ -135,6 +200,9 @@ await withBrowser(browser, async () => {
     }
     await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
     await expect(paragraph).toContainText("Do keep in touch.");
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    await expect(transcript).toContainText("Do keep in touch.");
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     await expect(page.getByRole("textbox", { name: /Message at/ })).toHaveCount(0);
     mkdirSync(".build-tmp/visitor-introduction", { recursive: true });
     await page.screenshot({ path: `.build-tmp/visitor-introduction/${width}.png` });

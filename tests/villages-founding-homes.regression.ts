@@ -151,11 +151,11 @@ assert.equal(
   "Unrelated edits preserve explicit access in an already-vacant home",
 );
 // Selecting people never creates places or assignments.
-assert.deepEqual(selectFoundingHomes([], [], actors, "community").venues, []);
+assert.deepEqual(selectFoundingHomes([], [], actors).venues, []);
 const beforeCleanup = structuredClone(rows);
-const cleaned = selectFoundingHomes(rows, [], [actors[0], actors[2]], "community", ["a"]);
+const cleaned = selectFoundingHomes(rows, [], [actors[0], actors[2]], ["a"]);
 assert.equal(cleaned.venues.length, rows.length);
 assert.ok(cleaned.venues.every((row) => !row.residentIds?.includes("a") && !row.workerIds?.includes("a")));
 assert.deepEqual(rows, beforeCleanup);
-const returning = selectFoundingHomes(cleaned.venues, [], actors, "community");
+const returning = selectFoundingHomes(cleaned.venues, [], actors);
 assert.deepEqual(returning.venues, cleaned.venues, "Returning people require an explicit assignment");

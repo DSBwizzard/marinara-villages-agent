@@ -42,6 +42,9 @@ export type VillageAgenda = {
 export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned";
 
 export type VillageAgendaBlock = {
+  /** Local planning hints only. Never a receipt, new work agreement or access grant. */
+  pursuit?: "habit" | "interest" | "volunteer";
+  project?: { key: string; step: number; displaced?: true };
   restKind?: "sleep" | "other" | "nap";
   purpose?: AgendaPurpose;
   essential?: boolean;
@@ -56,9 +59,6 @@ export type VillageAgendaBlock = {
 /** One library card the village has adopted. */
 export type VillageCardCharacter = {
   incarnation: string;
-  relationshipScene?: { id: string; endedAt: string; answerSceneId?: string };
-  perceptionDue?: { id: string; at: string };
-  perceptionAssessed?: string;
   letterFontId: string;
   identityDescription?: import("../../../shared/contracts/resident-description.js").ResidentIdentityDescription & {
     initialGenerationComplete: boolean;
@@ -96,6 +96,7 @@ export type VisitorTrip = {
 };
 
 export type VillageVillager = VillageCardCharacter & {
+  /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
   /** Private record of the current sleeping Zone's optional text preparation. */
   sleepingZoneTouches?: {
@@ -305,7 +306,16 @@ export type ZoneObservation = {
 };
 export type VillageZoneDraft = Pick<
   VillageVenueZone,
-  "id" | "name" | "kind" | "description" | "roomSpecification" | "purpose" | "controllerIds" | "ownerId" | "connectedTo"
+  | "id"
+  | "name"
+  | "kind"
+  | "description"
+  | "roomSpecification"
+  | "purpose"
+  | "controllerIds"
+  | "ownerId"
+  | "connectedTo"
+  | "access"
 >;
 
 export type VillagePrivateSpace = VillageVenueSpace & {
@@ -323,7 +333,6 @@ export type VillageVenue = {
   access?: import("../../../shared/helpers/venue-access.js").VenueAccessState;
   accessView?: import("../../../shared/helpers/venue-access.js").VenueAccessView;
   destinations?: Record<string, { home?: string; sleep?: string; work?: string }>;
-  knownSleepDestinations?: Record<string, string>;
   /** Explicit layouts never synthesize absent interiors. */
   layoutVersion?: 1;
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
@@ -415,7 +424,7 @@ export type { VillageBackgroundPace } from "../../../shared/contracts/village.js
 
 export type ResidentPlanningOpportunity = {
   id: string;
-  kind: "encounter" | "routine" | "world" | "relationship" | "activity";
+  kind: "encounter" | "routine" | "world" | "activity";
   sleepingZoneResidentId?: string;
   startsAt: string;
   endsAt: string;
@@ -434,10 +443,11 @@ export type ReturnCatchupBatch = {
   budgetDate: string;
   opportunityLimit: number;
   dailyReviewLimit?: number;
+  retryIncluded?: true;
+  simulationPace?: VillageBackgroundPace;
   from?: string;
   until?: string;
   reason?: string;
-  relationshipRefresh?: true;
   opportunities?: ResidentPlanningOpportunity[];
   records?: {
     opportunityId: string;
@@ -475,6 +485,7 @@ export type ReturnCatchupCapture = {
     | "playerIdentityRepair"
     | "playerPersonaMissing"
     | "villagers"
+    | "visitors"
     | "venues"
     | "residences"
     | "residentPlans"
@@ -508,6 +519,8 @@ export type VillageState = {
     batch?: ReturnCatchupBatch;
     history?: ReturnCatchupBatch[];
   };
+  /** A returning card is a new arrival, even when it used to be a founder. */
+  founderIncarnations?: string[];
   opening?: import("../rules/opening-gathering.js").OpeningRecord;
   dismissedNoticeIds: string[];
   backgroundReceipts: Record<string, string>;
@@ -517,6 +530,7 @@ export type VillageState = {
   narrationStyle: VillageNarrationStyle;
   characterSpeechColors: boolean;
   menuAppearance?: "auto" | "day" | "night";
+  mapTintEnabled?: boolean;
   lorebookChipsEnabled?: boolean;
   sendOnEnter: boolean;
   spontaneousEvents?: true;
@@ -571,6 +585,7 @@ export type VillageState = {
     tasks?: import("../../../shared/contracts/founding-tasks.js").FoundingResidentTasks;
     retryActions?: string[];
     selectedTasks?: string[];
+    retryingOptionalRoutines?: true;
     currentTask?: "routine" | "wish";
     currentId: string;
     error: string;
@@ -601,12 +616,12 @@ export type VillageState = {
   clock: import("../../../shared/contracts/clock.js").VillageClockRecord | null;
   /** Optional resident planning and Wish pace; deterministic life always advances. */
   backgroundPace: VillageBackgroundPace;
+  villageLife?: import("../../../shared/contracts/village.js").VillageLife;
   /** Last local calendar day on which resident planning committed. */
   lastPlanningDate: string;
   planningUsage: { dateKey: string; count: number };
   processedActionIds: string[];
   /** Versioned evidence-backed task records; empty for villages that have not adopted the Progress Engine. */
-  wishFollowing?: Record<string, boolean>;
   villagers: VillageVillager[];
   /** Writing styles retained when residents leave, keyed by character ID. */
   formerLetterFonts?: Record<string, string>;
@@ -907,12 +922,13 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   foundingPreparation:
     | (NonNullable<VillageState["foundingPreparation"]> & {
         canPlay: boolean;
+        basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
         startingHistoryReady: boolean;
+        historyConflict?: true;
         startingLoreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
       })
     | null;
   village: VillageMomentView;
-  residences: VillageResidence[];
   /** Newest first, so the window on the map opens on what just happened. */
   villagers: VillageVillagerView[];
   visitors?: import("../../../shared/contracts/village.js").VillageVisitorView[];

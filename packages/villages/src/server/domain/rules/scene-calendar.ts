@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { ZonedDate, validTimeZone } from "../../../shared/helpers/zoned-date.js";
 import { asRecord } from "./coerce.js";
+import { villageLighting } from "../../../shared/helpers/village-lighting.js";
 import { badGateway } from "./errors.js";
-import { VILLAGE_WEEKDAYS } from "./village-clock.js";
+import { dayPhaseForHour, VILLAGE_WEEKDAYS } from "./village-clock.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 export const sceneDateKey = (date: Date) =>
@@ -28,6 +29,38 @@ export function capturedSceneCalendar(
     weekday: VILLAGE_WEEKDAYS[(local.getDay() + 6) % 7]!,
     time: `${String(local.getHours()).padStart(2, "0")}:${String(local.getMinutes()).padStart(2, "0")}`,
     timeZone,
+  };
+}
+
+/** Use calendar days for yesterday and real elapsed time within a day, even across a clock change. */
+export function sceneElapsed(
+  then: ReturnType<typeof capturedSceneCalendar>,
+  now: ReturnType<typeof capturedSceneCalendar>,
+) {
+  const minutes = Math.floor((Date.parse(now.instant) - Date.parse(then.instant)) / 60_000);
+  if (minutes < 0) return;
+  const days = (Date.parse(now.date) - Date.parse(then.date)) / 86_400_000;
+  if (days === 1) return "yesterday";
+  if (days > 1) return days + " days ago";
+  if (!minutes) return "just now";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return (
+    [hours && (hours === 1 ? "1 hour" : hours + " hours"), rest && (rest === 1 ? "1 minute" : rest + " minutes")]
+      .filter(Boolean)
+      .join(" ") + " ago"
+  );
+}
+
+/** The writer sees the local clock the player sees. Settlement retains the captured instant. */
+export function sceneWritingCalendar(calendar: ReturnType<typeof capturedSceneCalendar>) {
+  const { date, weekday, time } = calendar;
+  return {
+    date,
+    weekday,
+    time,
+    dayPhase: dayPhaseForHour(Number(time.slice(0, 2))),
+    outdoorLight: villageLighting(calendar.instant, calendar.timeZone),
   };
 }
 

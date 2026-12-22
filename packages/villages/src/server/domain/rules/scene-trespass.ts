@@ -4,7 +4,13 @@ import { contactPosition } from "./venue-contact.js";
 import { z } from "zod";
 import { isTrespassReason, type TrespassReason } from "../../../shared/helpers/venue-access.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
-import { actorTrespassReason, contactNeighbors, physicallyUsableZone, sceneAccessContext } from "./venue-contact.js";
+import {
+  acceptsCompanyHop,
+  actorTrespassReason,
+  contactNeighbors,
+  physicallyUsableZone,
+  sceneAccessContext,
+} from "./venue-contact.js";
 import { continuityActor } from "./continuity-actors.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
@@ -18,6 +24,7 @@ export function prepareMovementParty(
   zoneId: string,
   selected: string[],
   escort = scene.accompanying,
+  playerTrespass = false,
 ) {
   const zone = venue.zones?.find((row) => row.id === zoneId),
     from = scene.zoneId ?? "",
@@ -37,13 +44,15 @@ export function prepareMovementParty(
       !zone ||
       !capturedZone ||
       !agreement ||
+      (playerTrespass && !agreement.trespass) ||
       actorId === "player" ||
+      !acceptsCompanyHop(state, scene, actorId, from, zoneId, zoneId) ||
       contactPosition(scene, actorId) !== from ||
       continuityActor(state, actorId)?.incarnation !== agreement.incarnation ||
       !contactNeighbors(venue, from, scene).includes(zoneId) ||
       !contactNeighbors(venue, from).includes(zoneId) ||
-      !physicallyUsableZone(state, venue, zone, at) ||
-      !physicallyUsableZone(sceneAccessState(state, scene), captured, capturedZone, at)
+      !physicallyUsableZone(zone) ||
+      !physicallyUsableZone(capturedZone)
     )
       throw conflict("That companion's agreement or position changed. Ask them again.");
     const decision = evaluateZoneAccess(venue, zone, actorId, {
@@ -95,6 +104,14 @@ const fields = z.object({
     .array(z.object({ actorId: id, zoneId: id, reason: z.custom<TrespassReason>(isTrespassReason) }).strict())
     .max(32)
     .optional(),
+  companyRefusals: z
+    .array(
+      z
+        .object({ actorId: id, incarnation: id, refusedAt: z.record(id, z.number().int().nonnegative().safe()) })
+        .strict(),
+    )
+    .max(32)
+    .optional(),
   movementAgreements: z
     .array(
       z
@@ -111,6 +128,7 @@ const fields = z.object({
     )
     .max(64)
     .optional(),
+  unawareOccupants: ids.optional(),
   trespassEncounterKeys: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   trespassReaction: z
     .object({
@@ -161,16 +179,25 @@ export function trespassEncounter(scene: VenueScene): Omit<TrespassReaction, "id
     .map((row) => row.characterId)
     .sort();
   if (!witnesses.length) return;
-  const key = memoryHash([scene.zoneId, intruders, witnesses]);
+  const arrival = scene.navigationReceipts?.at(-1);
+  const prior = memoryHash([scene.zoneId, intruders, witnesses]);
+  const key = arrival && scene.trespassReaction?.key !== prior ? memoryHash([prior, arrival.id]) : prior;
   return { key, zoneId: scene.zoneId, intruders, witnesses };
 }
 
 /** Queuing is free. Only the deliberate reaction endpoint may purchase a turn. */
-export function queueTrespassReaction(scene: VenueScene, enabled: boolean) {
-  const encounter = enabled ? trespassEncounter(scene) : undefined;
+export function queueTrespassReaction(scene: VenueScene) {
+  const encounter = trespassEncounter(scene);
+  if (!encounter) delete scene.unawareOccupants;
+  else if (scene.unawareOccupants)
+    scene.unawareOccupants = scene.unawareOccupants.filter((id) => encounter.witnesses.includes(id));
   if (scene.trespassReaction?.key !== encounter?.key) delete scene.trespassReaction;
-  if (!encounter || !encounterPairs(encounter).some((key) => !scene.trespassEncounterKeys?.includes(key))) return;
-  scene.trespassReaction = { ...encounter, id: "trespass-" + encounter.key };
+  if (!encounter) return;
+  const witnesses = encounter.witnesses.filter((witness) =>
+    encounterPairs({ ...encounter, witnesses: [witness] }).some((key) => !scene.trespassEncounterKeys?.includes(key)),
+  );
+  if (!witnesses.length) return;
+  scene.trespassReaction = { ...encounter, witnesses, id: "trespass-" + encounter.key };
 }
 
 /** A normal reply can already address the encounter, so it must not cause another automatic reply. */
@@ -183,6 +210,27 @@ export function settleTrespassReaction(scene: VenueScene, reactionId?: string) {
   ];
   if (seen.length) scene.trespassEncounterKeys = [...new Set([...(scene.trespassEncounterKeys ?? []), ...seen])];
   delete scene.trespassReaction;
+}
+
+export function unawareAtStart(scene: VenueScene) {
+  const waiting = new Set([
+    ...(scene.unawareOccupants ?? []),
+    ...(scene.contactGeneration?.trespassReactionId ? (scene.trespassReaction?.witnesses ?? []) : []),
+  ]);
+  const direct = addressedOccupant(scene);
+  if (direct) waiting.delete(direct);
+  return waiting;
+}
+
+export function addressedOccupant(scene: VenueScene) {
+  const request = scene.contactGeneration,
+    target = request?.sceneAction;
+  return (
+    request?.accessRequest?.actorId ??
+    request?.moveWith?.actorId ??
+    request?.plan?.actorId ??
+    (target && "actorId" in target ? target.actorId : undefined)
+  );
 }
 
 function encounterPairs(encounter: Omit<TrespassReaction, "id">) {

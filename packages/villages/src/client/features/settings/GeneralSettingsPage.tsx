@@ -1,6 +1,4 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import type { VillageBackgroundPace } from "../../../shared/contracts/village.js";
-import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { AgentConnectionsControls } from "./AgentConnections.js";
 import type { GeneralSettingsPagePorts } from "./page-contracts.js";
@@ -25,6 +23,30 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
     <section className={`${ELEMENT_TAG}-panel ${ELEMENT_TAG}-menu-content`} role="main">
       {category === "general" ? (
         <>
+          <details>
+            <summary>How Scenes work</summary>
+            <p>
+              In Say, put speech in double quotes. Words outside the quotes guide the GM privately. Use Do for visible
+              actions. You can combine both before you send.
+            </p>
+            <p>
+              Choose Whisper on a portrait. Only that person shares your Say and Do. Stop whispering before doing
+              something others should see.
+            </p>
+            <p>
+              Use portrait actions to arrange a time, move together, ask for access or change a relationship. Write your
+              own words in Say. Talk alone won’t change those records. Exclusivity is a promise. Either person can break
+              it.
+            </p>
+            <p>
+              People shows what you’ve learned. REPAIR gives you administrative access to private records and
+              corrections. Check Progress there if a task needs attention.
+            </p>
+            <p>
+              Sending a turn, generating images and requesting new background work can cost money through your
+              connections.
+            </p>
+          </details>
           <AgentConnectionsControls connections={connections} disabled={busy} />
           {snapshot?.isFounded ? <VillageWritingSettings writing={writing} /> : null}
 
@@ -56,28 +78,13 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                 <span>Spontaneous events</span>
               </label>
               <p id={`${ELEMENT_TAG}-spontaneous-events-cost`} className={`${ELEMENT_TAG}-empty`}>
-                A visit may use one GM call for an event at Entrance or after your first Move.
+                An arrival can use one GM call. Trespassing can prompt a separate response even with arrivals off.
               </p>
             </div>
           ) : null}
 
           {snapshot ? (
             <div className={`${ELEMENT_TAG}-field`}>
-              <label className={`${ELEMENT_TAG}-label`} htmlFor={`${ELEMENT_TAG}-background-pace`}>
-                Pace
-              </label>
-              <select
-                id={`${ELEMENT_TAG}-background-pace`}
-                value={snapshot.settings.backgroundPace}
-                disabled={busy}
-                onChange={(event) => void saveBackgroundPace(event.target.value as VillageBackgroundPace)}
-              >
-                {snapshot.settings.backgroundPaces.map((pace) => (
-                  <option key={pace} value={pace}>
-                    {VILLAGE_ACTIVITY_POLICY[pace].label}
-                  </option>
-                ))}
-              </select>
               <label className={`${ELEMENT_TAG}-label`} htmlFor={`${ELEMENT_TAG}-consequence`}>
                 Consequence
               </label>
@@ -102,9 +109,10 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
       ) : (
         <>
           <div className={`${ELEMENT_TAG}-field`}>
-            <span className={`${ELEMENT_TAG}-label`}>Erase Village</span>
+            <span className={`${ELEMENT_TAG}-label`}>Start over</span>
             <p className={`${ELEMENT_TAG}-empty`}>
-              Permanently erase this Village and its progress. This cannot be undone.
+              Remove this Village, visits, checkpoints, keepsake art and local error details. You keep your connections
+              and library. Recovery records and external backups can remain. You cannot undo this.
             </p>
             <div className={`${ELEMENT_TAG}-row`}>
               {resetArmed ? (
@@ -115,7 +123,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                     disabled={busy || writing.busy || connections.saving}
                     onClick={() => void startOver()}
                   >
-                    Erase Village permanently
+                    Confirm start over
                   </button>
                   <button
                     type="button"
@@ -133,7 +141,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                   disabled={busy || writing.busy || connections.saving || !snapshot}
                   onClick={() => setResetArmed(true)}
                 >
-                  Erase Village
+                  Start over
                 </button>
               )}
             </div>

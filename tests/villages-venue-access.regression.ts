@@ -669,44 +669,16 @@ const recoveryCommand = {
   zoneId: "office",
   managerIds: ["mara"],
 } as AccessCommand;
-assert.throws(
-  () => applyAccessCommand(recovery, recoveryCommand, "jim", stamp, known),
-  /do not manage/,
-  "Recovery cannot override a valid independent manager.",
-);
-recovery.zones!.find((zone) => zone.id === "office")!.access!.managerIds = ["departed"];
-applyAccessCommand(
-  recovery,
-  { action: "ban", operationId: "recovery-ban", expectedRevision: 0, zoneId: "living", visitorId: "visitor" },
-  "jim",
-  stamp,
-  known,
-);
-assert.throws(() => applyAccessCommand(recovery, recoveryCommand, "jim", stamp, known), /Access changed/);
-applyAccessCommand(recovery, { ...recoveryCommand, expectedRevision: 1 }, "jim", stamp, known);
-applyAccessCommand(recovery, { ...recoveryCommand, expectedRevision: 0 }, "jim", stamp, known);
-assert.equal(recovery.access!.revision, 2, "Recovery is replay-safe.");
-assert.equal(recovery.access!.bans[0].active, true, "Recovery preserves bans.");
-assert.deepEqual(recovery.zones!.find((zone) => zone.id === "office")!.access!.managerIds, ["mara"]);
-assert.throws(
-  () =>
-    applyAccessCommand(
-      recovery,
-      { ...recoveryCommand, operationId: "recover-venue", expectedRevision: 2, zoneId: null },
-      "player",
-      stamp,
-      known,
-    ),
-  /do not manage/,
-);
-recovery.access!.managerIds = [];
-applyAccessCommand(
-  recovery,
-  { ...recoveryCommand, operationId: "recover-empty-venue", expectedRevision: 2, zoneId: null, managerIds: ["player"] },
-  "player",
-  stamp,
-  known,
-);
+assert.throws(() => applyAccessCommand(recovery, recoveryCommand, "jim", stamp, known), /Repair/);
+recovery.zones!.find((z) => z.id === "office")!.access!.managerIds = ["departed"];
+recovery.access!.managerIds = ["departed"];
+reconcileVenueAccess(recovery, known);
+assert.deepEqual(recovery.access!.managerIds, ["departed"]);
+assert.deepEqual(recovery.zones!.find((z) => z.id === "office")!.access!.managerIds, ["departed"]);
+for (const zoneId of ["office", null]) {
+  assert.throws(() => applyAccessCommand(recovery, { ...recoveryCommand, zoneId }, "player", stamp, known), /Repair/);
+}
+assert.equal(recovery.access!.revision, 0);
 
 const planningWorld = defaultVillageState();
 const cafe = fixture();

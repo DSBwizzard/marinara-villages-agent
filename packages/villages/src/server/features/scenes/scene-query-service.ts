@@ -13,6 +13,8 @@ import type { VenueScene } from "../../domain/models/scene-model.js";
 import {
   publicSceneAuthority,
   publicSceneLiveReply,
+  publicSceneResponse,
+  sceneLineVisibility,
   sceneTravelOffers,
   sceneTurnPublished,
 } from "../../domain/rules/scene-public.js";
@@ -43,11 +45,15 @@ import {
   projectSceneHistoryPage,
 } from "../../adapters/storage/scene-public-history.js";
 import { asRecord } from "../../domain/rules/coerce.js";
+import { memoryHash } from "../../domain/rules/memory-integrity.js";
+
+import type { PublishedSceneTurnReport } from "../../../shared/contracts/scene-failure-diagnostic.js";
 
 import { withRepairWork } from "../../adapters/storage/repair-gate.js";
 import { readVillageRoot } from "../../adapters/storage/village-repository.js";
 import { readSceneMomentFrames, readSceneMomentRange } from "../../adapters/storage/scene-presentation-pages.js";
 export interface SceneQueryPorts {
+  retryTarget?: ReturnType<typeof import("./retry-service.js").createSceneRetry>["target"];
   readSession: typeof import("../../adapters/storage/scene-store.js").readSession;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
   villagesDocuments(): Pick<CapabilityDocumentStore, "list" | "getById" | "create" | "update">;
@@ -81,7 +87,12 @@ const playbackCursor = z
   })
   .strict();
 /** Inert Scene history and backlog queries with explicit originating connections. */
-export function createSceneQueryService({ readSession, readVillageState, villagesDocuments }: SceneQueryPorts) {
+export function createSceneQueryService({
+  retryTarget,
+  readSession,
+  readVillageState,
+  villagesDocuments,
+}: SceneQueryPorts) {
   // Polling an unchanged active Scene reuses only its public NPC captions.
   let lastNames:
     | {
@@ -133,7 +144,35 @@ export function createSceneQueryService({ readSession, readVillageState, village
       row.revision,
       head.publicVersion,
     ]);
-    return { documents, scope, scene, transcript, head, nameOwner };
+    return { documents, scope, scene, transcript, head, nameOwner, setupAt: world.setupAt };
+  }
+  // A visible reading action and the player's own copy of its words have different audiences.
+  let lastReadings: { owner: string; words: Map<string, string> } | undefined;
+  async function showReadings(
+    owner: Awaited<ReturnType<typeof readPublicOwner>>,
+    rawLines: VenueScene["lines"],
+    lines: ScenePlaybackWindow["lines"],
+  ) {
+    const playerActions = new Set(rawLines.filter((line) => line.performedBy === "player").map((line) => line.id));
+    if (!lines.some((line) => playerActions.has(line.id))) return lines;
+    if (lastReadings?.owner !== owner.nameOwner) {
+      const world = await readVillageState({ memories: true });
+      if (villageWorldScope(world) !== owner.scope) throw conflict("That Village changed. Reopen the Scene.");
+      const words = new Map<string, string>();
+      for (const ep of world.episodes.records) {
+        if (ep.sceneId !== owner.scene.id) continue;
+        for (const receipt of ep.commandReceipts) {
+          if (receipt.reading && receipt.targetId === "player" && receipt.witnesses.includes("player")) {
+            words.set(receipt.reading.lineId, receipt.text);
+          }
+        }
+      }
+      lastReadings = { owner: owner.nameOwner, words };
+    }
+    const words = lastReadings.words;
+    return lines.map((line) =>
+      words.has(line.id) ? { ...line, content: line.content + "\n" + words.get(line.id) } : line,
+    );
   }
   async function showLineCorrections(
     scene: Pick<VenueScene, "id" | "status">,
@@ -153,11 +192,8 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const parsed = historyQuery.safeParse(value);
     if (!parsed.success) throw badRequest("Invalid Scene history query.");
     const query = parsed.data;
-    const { documents, scope, scene, transcript, head } = await readPublicOwner(
-      id,
-      query.scope,
-      SCENE_PUBLIC_HISTORY_POLICY,
-    );
+    const owner = await readPublicOwner(id, query.scope, SCENE_PUBLIC_HISTORY_POLICY);
+    const { documents, scope, scene, transcript, head } = owner;
     let direction: "older" | "newer" = "older",
       anchor = head.count;
     if (query.cursor) {
@@ -188,7 +224,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const projected = await showLineCorrections(
       scene,
       scope,
-      projectSceneHistoryPage(source, entries, scene.participants),
+      await showReadings(owner, source, projectSceneHistoryPage(source, entries, scene.participants)),
     );
     let first = 0,
       last = projected.length,
@@ -240,6 +276,34 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const parsed = playbackQuery.safeParse(value);
     if (!parsed.success) throw badRequest("Invalid Scene playback query.");
     return playbackWindow(await readPublicOwner(id, parsed.data.scope), parsed.data.cursor, parsed.data.first === "1");
+  }
+  async function readTurnReport(id: string, value: unknown): Promise<PublishedSceneTurnReport> {
+    const query = z
+      .object({ scope: hash, line: z.string().min(1).max(240) })
+      .strict()
+      .safeParse(value);
+    if (!query.success) throw badRequest("Choose a line in the Scene transcript.");
+    const owner = await readPublicOwner(id, query.data.scope);
+    const scene = await readSession(id);
+    if (scene.villageSeed !== owner.scene.villageSeed || scene.continuity?.setupAt !== owner.setupAt)
+      throw notFound("That Scene is no longer available.");
+    const visible = sceneLineVisibility(scene.submissions);
+    const line = publicSceneResponse(scene.lines.filter((entry) => entry.id === query.data.line && visible(entry)))[0];
+    const turn =
+      line &&
+      scene.submissions.findLast(
+        (row) => sceneTurnPublished(row) && (line.inputOf === row.id || row.replyLineIds?.includes(line.id)),
+      );
+    if (!turn) throw notFound("That line has no saved Scene turn.");
+    const ids = new Set(turn.replyLineIds);
+    const lines = publicSceneResponse(scene.lines.filter((entry) => ids.has(entry.id) && visible(entry))).length;
+    const diagnostic = describeSceneReplyValidation(turn);
+    return {
+      reference: memoryHash([owner.scope, id, turn.id, turn.episodeId ?? turn.replyLineIds?.[0] ?? null]).slice(0, 24),
+      outcome: diagnostic?.parseStatus === "salvaged" || !!diagnostic?.rejected ? "partial" : "published",
+      lines,
+      diagnostic,
+    };
   }
   async function projectSceneResponse(value: Record<string, unknown>) {
     let scene = value as VenueScene;
@@ -325,21 +389,24 @@ export function createSceneQueryService({ readSession, readVillageState, village
     return {
       ...authority,
       movementCompanions: authority.movementCompanions.map((p) => ({ ...p, name: publicName(p.id, p.name) })),
+      historyVersion: owner.head.publicVersion,
       ...(active ? { liveReplyId: reply.id } : {}),
-      lines: active ? currentLines : lines,
+      lines: active ? await showReadings(owner, scene.lines, currentLines) : lines,
       playback,
       participants: people.map((p) => ({ ...p, name: publicName(p.characterId, p.name) })),
       operation: operationSummary(scene.operation),
+      ...(active && { retryReply: await retryTarget?.(scene) }),
       ...(retryStart ? { retryStart } : {}),
     };
   }
   async function playbackWindow(
-    { documents, scope, scene, transcript, head }: Awaited<ReturnType<typeof readPublicOwner>>,
+    owner: Awaited<ReturnType<typeof readPublicOwner>>,
     encodedCursor?: string,
     fromBeginning = false,
     replacement?: ReadonlySet<string>,
     tailOnly = false,
   ): Promise<ScenePlaybackWindow & { retryStart?: Pick<ScenePlaybackMoment, "id" | "index" | "anchorCursor"> }> {
+    const { documents, scope, scene, transcript, head } = owner;
     const id = scene.id;
     const presentation = head.presentation;
     let direction: "older" | "newer" | "around" = fromBeginning ? "newer" : "older",
@@ -381,7 +448,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const projected = await showLineCorrections(
       scene,
       scope,
-      projectSceneHistoryPage(lines, positions, scene.participants),
+      await showReadings(owner, lines, projectSceneHistoryPage(lines, positions, scene.participants)),
     );
     const byId = new Map(projected.map((line) => [line.id, line]));
     const cursor = (direction: "older" | "newer" | "around", index: number) => {
@@ -492,6 +559,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
   return {
     progressBacklog: () => withRepairWork(progressBacklog),
     readHistoryPage: (id: string, query: unknown) => withRepairWork(() => readHistoryPage(id, query)),
+    readTurnReport: (id: string, query: unknown) => withRepairWork(() => readTurnReport(id, query)),
     readPlaybackPage: (id: string, query: unknown) => withRepairWork(() => readPlaybackPage(id, query)),
     projectSceneResponse: (scene: Record<string, unknown>) => withRepairWork(() => projectSceneResponse(scene)),
   };

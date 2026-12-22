@@ -1,5 +1,8 @@
+import { refreshWorkReservations } from "./venue-work.js";
+import { agendaCalendar } from "./weekly-agenda.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
+import { restoreResidenceRequests } from "./residence-agreement.js";
 import { capturePlaceContext } from "./places.js";
 import { requireSceneZoneId, sceneLayoutVenue } from "./scene-layout.js";
 import { contactNeighbors, contactPosition } from "./venue-contact.js";
@@ -8,6 +11,42 @@ import { scheduledPublicHours } from "./venue-access.js";
 import { venueZones } from "./venue-zones.js";
 import { immutableMemoryValue, memoryHash } from "./memory-integrity.js";
 import { continuityActor } from "./continuity-actors.js";
+
+/** Only the two visible crossings establish a shared absence. The route and events
+ * elsewhere are never part of the account for someone who stayed behind. */
+export function sharedSceneReturn(scene: VenueScene, world: VillageState, listeners: readonly string[]) {
+  if (!listeners.length || scene.trespass || scene.trespassReaction || scene.unawareOccupants?.length) return;
+  const moves = scene.navigationReceipts?.filter((r) => r.originZoneId !== r.destinationZoneId);
+  const arrival = moves?.at(-1);
+  if (!arrival || arrival.trespass || arrival.destinationZoneId !== scene.zoneId) return;
+  const departure = moves?.findLast((r) => r.originZoneId === scene.zoneId);
+  if (!departure?.departureWitnesses) return;
+  const line = scene.lines.findLast((l) => l.id.startsWith("arrival-"));
+  if (
+    line?.at !== arrival.at ||
+    line.zoneId !== scene.zoneId ||
+    line.id !== "arrival-" + memoryHash([scene.id, arrival.id]).slice(0, 32)
+  )
+    return;
+  const shared = listeners.every(
+    (id) =>
+      line.physicalIdsAfter?.includes(id) &&
+      departure.departureWitnesses!.some(
+        (actor) => actor.id === id && actor.incarnation === continuityActor(world, id)?.incarnation,
+      ),
+  );
+  if (!shared) return;
+  const awayMs = Date.parse(arrival.at) - Date.parse(departure.at);
+  if (!Number.isFinite(awayMs) || awayMs < 0) return;
+  const minutes = Math.floor(awayMs / 60000);
+  const together = (move: typeof arrival) => move.companions?.filter((id) => listeners.includes(id));
+  return {
+    playerAwayFromRoom: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "under a minute",
+    leftWith: together(departure),
+    returnedWith: together(arrival),
+    sharedObservation: "Player left this room and came back.",
+  };
+}
 
 /** Current writer context, never evidence or a public attendance/room disclosure. */
 export function sceneLocationContext(
@@ -131,6 +170,8 @@ export function captureSceneContinuity(state: VillageState, scene: VenueScene, n
   const facts = cloneSceneFacts(
     Object.fromEntries(sceneContinuityFields.map((key) => [key, state[key]])) as unknown as SceneContinuity["facts"],
   );
+  // The simulation cursor can lag behind an arrival. Project shifts once at admission.
+  refreshWorkReservations(facts, agendaCalendar(state, new Date(now)));
   const attending = new Set([
     ...scene.participants.map((person) => person.characterId),
     ...(scene.sceneAttendance?.occupants ?? []).map((person) => person.characterId),
@@ -155,10 +196,12 @@ export function captureSceneContinuity(state: VillageState, scene: VenueScene, n
 export function sceneContinuityView(current: VillageState, scene: VenueScene): VillageState {
   const context = scene.continuity;
   if (!context || context.seed !== current.seed || scene.villageSeed !== current.seed) return current;
-  return {
+  const view = {
     ...current,
     ...cloneSceneFacts(context.facts),
     playerIdentityRepair: context.facts.playerIdentityRepair,
     visitors: context.facts.visitors ?? [],
   };
+  restoreResidenceRequests(view);
+  return view;
 }

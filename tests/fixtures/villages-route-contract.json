@@ -22,10 +22,6 @@
       "path": "/villagers/:characterId/wishes/inspect"
     },
     {
-      "method": "patch",
-      "path": "/villagers/:characterId/wishes/:wishId/follow"
-    },
-    {
       "method": "get",
       "path": "/mailbox"
     },
@@ -201,6 +197,14 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/planning"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/room-actions"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/offers"
     },
     {
@@ -214,6 +218,10 @@
     {
       "method": "get",
       "path": "/rooms/:id/history"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/turn-report"
     },
     {
       "method": "get",
@@ -258,6 +266,10 @@
     {
       "method": "post",
       "path": "/rooms/greet"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/retry"
     },
     {
       "method": "post",
@@ -474,32 +486,16 @@
       "path": "/locations/venue/:venueId"
     },
     {
-      "method": "post",
-      "path": "/residences/proposals"
-    },
-    {
-      "method": "post",
-      "path": "/locations/venue/:venueId/player-move"
-    },
-    {
-      "method": "post",
-      "path": "/residences/approvals"
-    },
-    {
-      "method": "post",
-      "path": "/residences/denials"
-    },
-    {
-      "method": "post",
-      "path": "/residences/debug/complete-now"
-    },
-    {
       "method": "get",
       "path": "/clock"
     },
     {
       "method": "post",
       "path": "/clock/advance"
+    },
+    {
+      "method": "post",
+      "path": "/clock/realtime"
     },
     {
       "method": "post",
@@ -512,6 +508,10 @@
     {
       "method": "get",
       "path": "/background/catchup"
+    },
+    {
+      "method": "get",
+      "path": "/debug/weekly-planner"
     },
     {
       "method": "get",

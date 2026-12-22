@@ -9,7 +9,6 @@ import {
   MISSING_RELATIONSHIP_EVENT,
   INVALID_RELATIONSHIP_RECORD,
   INELIGIBLE_RELATIONSHIP_ACTOR,
-  UNWITNESSED_ROMANTIC_INTERACTION,
   ROOM_OUTCOME_UNVERIFIED,
   UNWITNESSED_CONTINUITY_SUPPORT,
 } from "../../domain/rules/continuity.js";
@@ -26,7 +25,20 @@ import { badGateway } from "../../domain/rules/errors.js";
 import { SCENE_EXPRESSION_REJECTION } from "../../domain/rules/sprite-expressions.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
 
+import { UNSUPPLIED_ACCESS_ZONE } from "../../domain/rules/narration-access.js";
+import { UNRESTRICTED_ENTRANCE } from "../../domain/rules/venue-access.js";
+
 const ruleChecks = new Map([
+  [
+    "Mari's introduction needs a greeting and a final spoken farewell.",
+    { code: "invalid_visitor_introduction", path: ["segments"] },
+  ],
+  [
+    "Mari's introduction can only contain her opening greeting; no commands or lasting changes.",
+    { code: "invalid_visitor_introduction", path: ["commands"] },
+  ],
+  [UNSUPPLIED_ACCESS_ZONE, { code: "access_zone_not_offered", path: ["zone"] }],
+  [UNRESTRICTED_ENTRANCE, { code: "entrance_must_stay_open", path: ["zone"] }],
   ["separate Room entries need distinct witnessed outcomes", { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_EXPRESSION_REJECTION, { code: "invalid_sprite_cue", path: [] }],
   [
@@ -58,7 +70,6 @@ const ruleChecks = new Map([
   [MISSING_RELATIONSHIP_EVENT, { code: "missing_relationship_event", path: ["source"] }],
   [INVALID_RELATIONSHIP_RECORD, { code: "invalid_relationship_record", path: ["relationship"] }],
   [INELIGIBLE_RELATIONSHIP_ACTOR, { code: "ineligible_relationship_actor", path: ["relationship"] }],
-  [UNWITNESSED_ROMANTIC_INTERACTION, { code: "unwitnessed_relationship_interaction", path: ["source"] }],
   [UNKNOWN_SPOKEN_LINE, { code: "unknown_spoken_line", path: ["source"] }],
   [UNKNOWN_SCENE_LINE, { code: "unknown_scene_line", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],
@@ -140,9 +151,12 @@ function describeReplyFailure(turn: VenueSubmission, checks: unknown[], rejected
     checks,
     rejected,
     parseStatus: turn.responseDiagnostics?.parseStatus,
+    replyIssue: turn.responseDiagnostics?.replyIssue,
+    jsonIssue: turn.responseDiagnostics?.jsonIssue,
     finishReason: turn.responseDiagnostics?.finishReason,
     requestedOutputTokens: turn.responseDiagnostics?.requestedOutputTokens,
     modelAttempts: turn.requestMetrics?.length,
+    residentCrossings: turn.responseDiagnostics?.residentCrossings,
   });
 }
 

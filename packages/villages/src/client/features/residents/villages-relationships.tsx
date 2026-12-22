@@ -1,6 +1,6 @@
+import { personalOutcomes } from "../../../shared/contracts/relationships.js";
 import { StartingLoreChoice } from "../../shared/StartingLoreChoice.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { WarmthMeter, RomanticInterest, RELATIONSHIP_METER_STYLES } from "../../shared/RelationshipMeters.js";
 import { HistoryClarifications } from "../../shared/HistoryClarifications.js";
 import { DisclosureSummary } from "../../shared/DisclosureSummary.js";
 import { useVillageActivity } from "../../shared/activity.js";
@@ -10,7 +10,6 @@ import { useEffect, useRef, useState } from "react";
 import type {
   RelationshipEntry,
   RelationshipInspectView,
-  RelationshipScore,
   RelationshipView,
 } from "../../../shared/contracts/relationships.js";
 export type { RelationshipProfile, RelationshipView } from "../../../shared/contracts/relationships.js";
@@ -74,50 +73,6 @@ function RelationshipEntries({
     </div>
   ) : (
     <p>{empty}</p>
-  );
-}
-
-function RelationshipMeters({
-  person,
-  score,
-  romanticInterest,
-  labeled = false,
-}: RelationshipScore & { labeled?: boolean }) {
-  const target = labeled ? "you" : person.name;
-  return (
-    <div className="villages-relationship-meters" data-labeled={labeled}>
-      {labeled ? <span>Warmth</span> : null}
-      <WarmthMeter score={score} target={target} />
-      {labeled ? <span>Romantic interest</span> : null}
-      <RomanticInterest score={romanticInterest ?? 0} target={target} />
-    </div>
-  );
-}
-
-function RelationshipScores({ scores }: { scores: RelationshipScore[] }) {
-  const player = scores.find(({ person }) => person.id === "player");
-  const others = scores.filter(({ person }) => person.id !== "player");
-  return (
-    <div className="villages-relationship-scores">
-      {player ? (
-        <article className="villages-player-relationship" aria-label="Toward you">
-          <RelationshipMeters {...player} labeled />
-          {player.answer ? <p>{player.answer}</p> : null}
-        </article>
-      ) : null}
-      {others.length ? (
-        <article aria-label="Other Villagers">
-          <ul>
-            {others.map((relationship) => (
-              <li key={relationship.person.id}>
-                <h4>{relationship.person.name}</h4>
-                <RelationshipMeters {...relationship} />
-              </li>
-            ))}
-          </ul>
-        </article>
-      ) : null}
-    </div>
   );
 }
 
@@ -188,20 +143,6 @@ export function VillagesRelationships({
       .villages-relationships blockquote {margin:.5rem 0;padding-left:.75rem;border-left:2px solid #8c90b0;white-space:pre-wrap}
       .villages-relationships details {margin:.75rem 0}
       .villages-relationships summary {cursor:pointer}
-      .villages-relationship-scores {display:grid;gap:.75rem;margin-bottom:1rem;container-type:inline-size}
-      .villages-relationship-scores h4 {margin:0 0 .6rem;overflow-wrap:anywhere}
-      .villages-relationship-scores p {margin:.5rem 0 0;font-style:italic}
-      .villages-relationship-scores .villages-player-relationship {padding:1.05rem;background:rgba(146,126,170,.07)}
-      [data-theme=day] .villages-relationship-scores .villages-player-relationship {background:rgba(230,244,246,.20)}
-      .villages-player-relationship > p {margin-top:.89rem}
-      .villages-relationship-scores ul {list-style:none;margin:0;padding:0}
-      .villages-relationship-scores li {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:.4rem .8rem;align-items:center}
-      .villages-relationship-scores li + li {margin-top:.65rem;padding-top:.65rem;border-top:1px solid #a39b8460}
-      .villages-relationship-scores li h4 {margin:0;font-weight:normal}
-      ${RELATIONSHIP_METER_STYLES}
-      @container (width < 395px) {
-        .villages-relationship-scores li {grid-template-columns:minmax(0,1fr)}
-      }
     `}</style>
       {error ? <ErrorNotice action="person" message={error} /> : null}
       {view?.starting.loreReview ? (
@@ -214,11 +155,27 @@ export function VillagesRelationships({
       ) : (
         view.profiles
           .filter((person) => !characterId || person.characterId === characterId)
-          .map((person) => ({ ...person, entries: person.entries.filter((entry) => entry.kind !== "information") }))
           .map((person) => (
             <section key={person.characterId}>
               {!characterId ? <h3>{person.name}</h3> : null}
-              {person.scores?.length ? <RelationshipScores scores={person.scores} /> : null}
+              {!person.entries.length && !person.milestones?.length && !person.access.length ? (
+                <p>No shared history yet.</p>
+              ) : null}
+              {!!person.milestones?.length && (
+                <section>
+                  <h4>Recent agreements and changes</h4>
+                  <ul>
+                    {person.milestones
+                      .slice()
+                      .reverse()
+                      .map((entry, i) => (
+                        <li key={i}>
+                          {personalOutcomes[entry.choice]} — {date(entry.at)}
+                        </li>
+                      ))}
+                  </ul>
+                </section>
+              )}
               {person.entries.length ? <RelationshipEntries entries={person.entries} /> : null}
               {person.access.map((access) => (
                 <button

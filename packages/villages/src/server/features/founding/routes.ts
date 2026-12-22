@@ -12,7 +12,13 @@ import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
 import { peekVillageAuthority } from "../world/village-store.js";
 import type { FastifyInstance } from "fastify";
 
-export function registerFoundingRoutes(engine: FastifyInstance) {
+export function registerFoundingRoutes(
+  engine: FastifyInstance,
+  startOver?: (
+    scope: string,
+    replace: (seed: string) => ReturnType<typeof resetVillage>,
+  ) => ReturnType<typeof resetVillage>,
+) {
   const app = engine;
   app.post<{
     Body: {
@@ -123,11 +129,14 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
       }
     },
   );
-  app.post("/setup/reset", async (_request, reply) => {
+  app.post<{ Body: { worldScope?: string } }>("/setup/reset", async (request, reply) => {
     try {
-      await peekVillageAuthority();
-      await resetVenueSessions();
-      return await resetVillage();
+      const scope = request.body?.worldScope;
+      if (!scope || !startOver) throw conflict("Reload this Village before starting over.");
+      return await startOver(scope, async (seed) => {
+        await resetVenueSessions(seed);
+        return resetVillage();
+      });
     } catch (error) {
       return fail(reply, error, "resetting the village");
     }

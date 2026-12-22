@@ -1,9 +1,20 @@
-import { matchesProposalEffect, proposalEffect, type ProposalAnswer } from "./scene-pending-proposals.js";
+import {
+  allowsProposalAnswer,
+  matchesProposalEffect,
+  proposalEffect,
+  type ProposalAnswer,
+} from "./scene-pending-proposals.js";
+import { readScenePassage } from "./scene-passage.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
-import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import {
+  sceneInputComposition,
+  sceneDraftSpeech,
+  sceneDraftParts,
+  sceneApproachRanges,
+} from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
-import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { mapNpcReferences } from "./npc-participation.js";
 import { npcNameKey } from "./npc-index.js";
 import {
@@ -14,6 +25,7 @@ import {
   knownSceneKeepClass,
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
+import { INVITATION_OUTCOMES, sceneWriterParts, writerObjectText } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { nestedSceneEnvelope, isSceneQualifier, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
@@ -21,17 +33,8 @@ import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
-import { contactPosition } from "./venue-contact.js";
+import { contactNeighbors, contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
-
-export const TAGGED_SCENE_FORMAT = [
-  "Use the turn's supplied narration and speech headers. When the turn requires an entrance viewpoint, scope each visible part to the scene, present actors or its crossing. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use a speaker header for audible words. A speaker’s body is a JSON object with a single words field containing only what a listener could transcribe. Use narration for everything a witness would have to see. Quotation marks inside words belong to the speaker. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
-  "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
-  "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
-  "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
-  "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
-].join("\n");
 
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
 const isEffectLabel = (value: unknown): value is string =>
@@ -39,7 +42,8 @@ const isEffectLabel = (value: unknown): value is string =>
 const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*action(?=[ \t]+[+-]?\d)/iu;
 const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?=[\s:\]]|$)/iu;
-const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture))?$/iu;
+const numberedDecision =
+  /^(action|grant-entry|follow)[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture|escort gesture|trespass))?$/iu;
 const unmarkedQuotation = /["“”«»「」『』‘]|(?:^|[^\p{L}\p{N}])'\S/u;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
@@ -81,17 +85,39 @@ function publicSpokenPart(text: string) {
   );
 }
 
+type ActorPart = { kind: "words" | "visible" | "private"; text: string };
+
+function actorParts(record: Record<string, unknown>): ActorPart[] | undefined {
+  if (!Array.isArray(record.parts) || !record.parts.length) return;
+  const parts: ActorPart[] = [];
+  for (const part of record.parts) {
+    const entries = Object.entries(asRecord(part));
+    if (entries.length !== 1) return;
+    const [[kind, text]] = entries;
+    if (
+      (kind !== "words" && kind !== "visible" && kind !== "private") ||
+      typeof text !== "string" ||
+      text.length > NARRATION_SEGMENT_CHARACTERS ||
+      !publicSpokenPart(text)
+    )
+      return;
+    parts.push({ kind, text });
+  }
+  return parts;
+}
+
 const npcHandle = /^(?:npc|new):[A-Za-z0-9_.:-]+$/u;
 const agendaTerms = agendaEvidence.omit({ actorId: true, kind: true, available: true });
 type Beat = { id: string; kind: "narration" | "dialogue"; text: string; requires: string[] } & Record<string, unknown>;
 
 function plainNarration(
   content: string,
-  relaxed: boolean,
-  speakerOrControl: (label: string) => boolean,
+  mode: "strict" | "relaxed" | "marked" = "strict",
+  speakerOrControl: (label: string) => boolean = () => false,
 ): { narration?: Beat[]; issue?: SceneReplyIssue } {
   // A damaged control or JSON reply cannot fall back to prose.
   const normalized = content.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const relaxed = mode === "relaxed";
   const structured = relaxed ? /^\s*[\[<]|[{}]|\[\s*["'\[“‘]|\x60\x60\x60/mu : /[\[\]{}<>\x60]/u;
   if (structured.test(normalized)) return { issue: "structured_reply" };
   const paragraphs: string[] = [];
@@ -102,7 +128,7 @@ function plainNarration(
       .normalize("NFKC")
       .replace(/\p{Cf}/gu, "")
       .trimStart();
-    if (quotedSpeakerHeader.test(visibleText) || /^["“'‘]/u.test(visibleText)) {
+    if ((mode !== "marked" && quotedSpeakerHeader.test(visibleText)) || /^["“'‘]/u.test(visibleText)) {
       if (!paragraphs.length) return { issue: "structured_reply" };
       break;
     }
@@ -116,9 +142,13 @@ function plainNarration(
           /^[#"“'‘]/u.test(syntax) ||
           (relaxed &&
             (/^[\[<{]|^\x60\x60\x60/u.test(syntax) ||
-              [...syntax.matchAll(/\[([^\]\r\n]{1,100})\]/gu)].some((match) => speakerOrControl(match[1])) ||
-              (syntax.includes(":") && speakerOrControl(syntax.slice(0, syntax.indexOf(":")))))) ||
-          (!relaxed && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax.replace(/(?<=\d):(?=\d)/gu, " ")))
+              /\[[^\]\r\n]+\][ \t]*[:：]/u.test(syntax) ||
+              [...syntax.matchAll(/\[([^\]\r\n]+)\]/gu)].some(
+                (match) => speakerOrControl(match[1]) || isSceneQualifier(match[1].trim()),
+              ))) ||
+          (mode === "strict"
+            ? /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax.replace(/(?<=\d):(?=\d)/gu, " "))
+            : syntax.includes(":") && speakerOrControl(syntax.slice(0, syntax.indexOf(":")).trim()))
         );
       })
     )
@@ -140,6 +170,7 @@ export function sceneSpeakerDirectory(
   scene: NarrationReadset["source"]["scene"],
   names: NarrationReadset["npcSpeakerNames"],
   candidates: readonly Pick<NarrationReadset["npcCandidates"][number], "npc">[],
+  labels: NarrationReadset["npcSpeakerLabels"] = {},
   aliasKey: (s: string) => string = npcNameKey,
   requireUniqueIdentity = true,
 ) {
@@ -151,6 +182,7 @@ export function sceneSpeakerDirectory(
     ...scene.participants.map((p) => [p.characterId, p.name]),
     ...(scene.sceneAttendance?.occupants ?? []).map((p) => [p.characterId, p.name]),
     ...Object.entries(names ?? {}),
+    ...Object.entries(labels),
     ...candidates.flatMap(({ npc }) => [
       [npc.id, npc.name],
       [npc.id, npc.label],
@@ -178,6 +210,8 @@ export function sceneSpeakerDirectory(
   for (const { characterId, name } of scene.participants) {
     if (!speakers.has(characterId)) continue;
     addAlias(name, characterId);
+    const publicLabel = labels[characterId];
+    if (publicLabel) addAlias(publicLabel, characterId);
     const npcName = names?.[characterId];
     if (npcName) addAlias(npcName, characterId, npcName);
   }
@@ -188,6 +222,22 @@ export function sceneSpeakerDirectory(
       ? match
       : undefined;
   };
+  function shortCaption(label: string) {
+    if (!/^[\p{L}][\p{L}\p{M}'’-]*$/u.test(label)) return undefined;
+    const owners = new Set(
+      identities.filter(([, name]) => aliasKey(name.trim().split(/\s+/u)[0]) === aliasKey(label)).map(([id]) => id),
+    );
+    const [id] = owners;
+    return owners.size === 1 &&
+      speakers.has(id) &&
+      belongsOnlyTo(label, id) &&
+      !labels[id] &&
+      scene.participants.some(
+        (person) => person.characterId === id && aliasKey(person.name.trim().split(/\s+/u)[0]) === aliasKey(label),
+      )
+      ? id
+      : undefined;
+  }
   const preferred = (id: string, display: string | undefined) => {
     if (
       !display ||
@@ -195,6 +245,7 @@ export function sceneSpeakerDirectory(
       !/^[\p{L}][\p{L}\p{M}'’ -]*$/u.test(display) ||
       controlPrefix.test(display) ||
       namedActionPrefix.test(display) ||
+      (labels[id] === display && /^(?:move|memories|impression|speaker)(?: |$)/iu.test(display)) ||
       /^(?:beat|proposals?|return|enter|remember|narration|player)(?: |$)/iu.test(display)
     )
       return id;
@@ -221,6 +272,7 @@ export function sceneSpeakerDirectory(
     capturedIdentities,
     addAlias,
     resolveAlias,
+    shortCaption,
     preferred,
     attributed,
     belongsOnlyTo,
@@ -234,12 +286,181 @@ export function decodeTaggedSceneReply(
 ): {
   value: Record<string, unknown> | null;
   repaired?: true;
+  offered?: true;
+  acceptedProposal?: true;
   issue?: SceneReplyIssue;
 } {
+  if (readset.plainWhisper) {
+    const action = readset.source.scene.contactGeneration?.sceneAction;
+    const composition = sceneInputComposition(readset.source);
+    if (action?.kind === "whisper" && composition !== undefined) {
+      const directory = sceneSpeakerDirectory(
+        readset.source.scene,
+        readset.npcSpeakerNames,
+        readset.npcCandidates,
+        readset.npcSpeakerLabels,
+      );
+      const accepted = !!action.proposal && /^\[agree\]\s+/u.test(content.trim());
+      const result = readScenePassage(
+        (accepted ? content.trim().replace(/^\[agree\]\s+/u, "") : content).replace(
+          /^(\[action[ \t]+player\][^\r\n]*)\r?\n(?!\s*\n)/gmu,
+          "$1\n\n",
+        ),
+        {
+          kind: "room",
+          actors: [action.actorId],
+          publicLines: true,
+          privateReply: true,
+          contributions: {
+            words: sceneDraftSpeech(readset.source.input, composition).length,
+            attempt:
+              !action.proposal && sceneDraftParts(readset.source.input, composition).some((p) => p.kind === "do"),
+          },
+        },
+        (name) => directory.resolveAlias(name)?.id ?? directory.shortCaption(name),
+        !action.proposal && readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+      );
+      return {
+        ...result,
+        ...(result.value && (accepted || action.proposal === "separate") && { acceptedProposal: true as const }),
+      };
+    }
+    if (action?.kind === "whisper" && action.proposal) {
+      const accepted = /^\[agree\]\s+/u.test(content.trim());
+      const prose = content.trim().replace(/^\[agree\]\s+/u, "");
+      if (/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return { value: null, issue: "structured_reply" };
+      const answer = readScenePassage(prose, { kind: "room", actors: [] });
+      return {
+        ...answer,
+        ...(answer.value &&
+          (accepted || action.proposal === "separate" || action.proposal === "stopSharing") && {
+            acceptedProposal: true as const,
+          }),
+      };
+    }
+    const publicPart = content.split(/\n[^\S\r\n]*\[[^\S\r\n]*memories\b/iu, 1)[0];
+    if (action?.kind !== "whisper" || /[\[\]{}<>`]/u.test(publicPart.normalize("NFKC")))
+      return { value: null, issue: "structured_reply" };
+    return readScenePassage(
+      content,
+      { kind: "room", actors: [action.actorId], contributions: { words: 1, attempt: false } },
+      undefined,
+      readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+    );
+  }
+  const focus = readset.focusedDecision;
+  const room = readset.source.scene.contactGeneration?.sceneAction;
+  if (
+    room?.kind === "room" &&
+    room.operation === "change" &&
+    readset.scopedSceneActions &&
+    !content.trimStart().startsWith("{")
+  ) {
+    const result = /^\[(room|remove)\][ \t]+([^\r\n]+)(?:\r?\n([\s\S]*))?$/u.exec(content.trim());
+    if (!result) return readScenePassage(content, { kind: "room", actors: [] });
+    if (
+      (result[1] === "remove" && !readset.scopedRoomTarget) ||
+      /[\[\]{}<>`]/u.test(
+        content
+          .normalize("NFKC")
+          .trim()
+          .slice(result[1].length + 2),
+      )
+    )
+      return { value: null, issue: "structured_reply" };
+    content = JSON.stringify({
+      scene: [
+        {
+          kind: "room",
+          text: result[2].trim(),
+          replace: readset.scopedRoomTarget,
+          ...(result[1] === "remove" && { remove: true }),
+        },
+        ...(result[3]?.trim() ? [{ kind: "visible", text: result[3].trim() }] : []),
+      ],
+    });
+  }
+  // Preserve paragraph and speaker boundaries for playback. Without a resolver these lines cannot grant speech evidence.
+  const publicAnswer = (prose: string) => readScenePassage(prose, { kind: "room", actors: [], publicLines: true });
+  if (focus?.reply === "offer") {
+    const [yes, no] = INVITATION_OUTCOMES[focus.kind === "plan" && focus.planAnswer ? "planAnswer" : focus.kind];
+    // A single misplaced public invitation marker has no authority. Preserve its surrounding dialogue.
+    const marker = "[" + yes + "]";
+    if (!content.trimStart().startsWith(marker) && content.includes(marker)) {
+      const prose = content.replace(" " + marker + " ", " ").replace(marker, "");
+      if (!/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return publicAnswer(prose);
+    }
+    if (!/[\[\]{}<>`]/u.test(content.normalize("NFKC"))) return publicAnswer(content);
+    const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
+    // The tag can offer one captured action. The rest is public prose, never a
+    // verbatim utterance, an instruction, or evidence for authority.
+    if (!match || (match[1] !== yes && match[1] !== no) || /[\[\]{}<>`]/u.test(match[2].normalize("NFKC")))
+      return { value: null, issue: "structured_reply" };
+    const answer = publicAnswer(match[2]);
+    return { ...answer, ...(answer.value && match[1] === yes && { offered: true as const }) };
+  }
+  if (readset.scenePassage) {
+    const directory = sceneSpeakerDirectory(
+      readset.source.scene,
+      readset.npcSpeakerNames,
+      readset.npcCandidates,
+      readset.npcSpeakerLabels,
+    );
+    const meet =
+      readset.scenePassage.meetLocal &&
+      /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\]:?[ \t]+([^\r\n]+)/u.exec(content);
+    const text = meet
+      ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
+      : content;
+    const answer = readScenePassage(
+      text,
+      readset.scenePassage,
+      (name, exact) => directory.resolveAlias(name)?.id ?? (exact ? undefined : directory.shortCaption(name)),
+      readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+    );
+    if (!meet || !answer.value || !readset.localNpcBeats) return answer;
+    const name = meet[1].trim(),
+      label = meet[2].trim();
+    const matches = readset.npcCandidates.filter(({ npc }) => npcNameKey(npc.name) === npcNameKey(name));
+    const visible = answer.value.segments.filter(
+      (line) => line.kind === "narration" && !line.narratorOnly && line.text === meet[3].trim(),
+    );
+    if (
+      !name ||
+      !label ||
+      visible.length !== 1 ||
+      matches.length > 1 ||
+      readset.source.scene.participants.some((person) => npcNameKey(person.name) === npcNameKey(name))
+    )
+      return answer;
+    const existing = matches[0];
+    const at = "segment-" + answer.value.segments.indexOf(visible[0]);
+    const draft = sceneInputComposition(readset.source);
+    const approach =
+      readset.npcFirstContact === "approach" && !existing && Array.isArray(draft)
+        ? sceneApproachRanges(readset.source.input, draft).at(-1)
+        : undefined;
+    const input = approach && readset.source.input.slice(approach.start, approach.end);
+    const arrival = {
+      id: "arrival-" + at,
+      type: "npc.admit",
+      at,
+      localKey: "new:local",
+      ...(input &&
+        input.length <= 4000 &&
+        readset.source.input.indexOf(input) === readset.source.input.lastIndexOf(input) && { firstContact: { input } }),
+      ...(existing ? { existingId: existing.npc.id, ...(existing.met && { returning: true }) } : { name, label }),
+      source: [{ segment: at, perceive: { kind: "seen", by: ["player"] } }],
+    };
+    return { ...answer, value: { ...answer.value, commands: [arrival] } };
+  }
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
+  const flatWriter = readset.writerBeats === 5;
+  const orderedWriter = flatWriter || readset.writerBeats === 4;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const authoredDecisions = readset.decisionBeats || sceneInputComposition(readset.source) !== undefined;
+  const authoredDecisions =
+    readset.decisionBeats || !!readset.focusedDecision || sceneInputComposition(readset.source) !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
@@ -261,14 +482,28 @@ export function decodeTaggedSceneReply(
   const aliasKey = readset.explicitNpcIntroduction
     ? npcNameKey
     : (label: string) => label.normalize("NFKC").trim().toLowerCase();
-  const { speakers, aliases, ambiguous, capturedIdentities, addAlias, resolveAlias, attributed, belongsOnlyTo } =
-    sceneSpeakerDirectory(
-      scene,
-      readset.npcSpeakerNames,
-      readset.npcCandidates,
-      aliasKey,
-      readset.normalizedSceneHeaders === 2,
-    );
+  const {
+    speakers,
+    aliases,
+    ambiguous,
+    capturedIdentities,
+    addAlias,
+    resolveAlias,
+    shortCaption,
+    attributed,
+    belongsOnlyTo,
+  } = sceneSpeakerDirectory(
+    scene,
+    readset.npcSpeakerNames,
+    readset.npcCandidates,
+    readset.npcSpeakerLabels,
+    aliasKey,
+    readset.normalizedSceneHeaders === 2,
+  );
+  const isActorLabel = (label: string) => {
+    const key = aliasKey(label);
+    return speakers.has(label) || capturedIdentities.has(key) || aliases.has(key) || ambiguous.has(key);
+  };
   const isArrivalHeader = (label: string) =>
     !!readset.sceneArrivals &&
     /^enter(?:\s|:|\]|$)/iu.test(label) &&
@@ -286,9 +521,21 @@ export function decodeTaggedSceneReply(
     return "action";
   };
   const knownNames = new Map(Object.entries(readset.npcSpeakerNames ?? {}));
+  const speakerLabel = (label: string) =>
+    speakers.has(label) || aliases.has(aliasKey(label)) || ambiguous.has(aliasKey(label)) || npcHandle.test(label);
+  const markedNarrationHeader = (label: string) =>
+    speakerLabel(label) ||
+    capturedIdentities.has(aliasKey(label)) ||
+    /^return\s+(?:npc|new)$/iu.test(label) ||
+    /^(?:keep|cue|command|visit|beat|proposals?|narration!?|player|npc|new)$/iu.test(label) ||
+    /^(?:proposal|enter|return|action|follow|grant-entry)\s+[+-]?\d/iu.test(label);
   const newcomers = new Map<string, string>();
   // A response-local key can also be written with the NPC namespace after its declaration.
   const actorReference = (id: string) => {
+    if (orderedWriter) {
+      const actor = resolveAlias(id)?.id;
+      if (actor && newcomers.has(actor)) return actor;
+    }
     if (readset.normalizedSceneHeaders !== 2 || !id.startsWith("npc:new:") || !newcomers.has(id.slice(4))) return id;
     const key = aliasKey(id);
     return capturedIdentities.has(key) || aliases.has(key) || ambiguous.has(key) || speakers.has(id) ? id : id.slice(4);
@@ -317,15 +564,30 @@ export function decodeTaggedSceneReply(
     if (arrival !== undefined) return arrivalZones.get(arrival) ?? "";
     return actor === "player" ? (scene.zoneId ?? "") : contactPosition(scene, actor);
   };
+  const unwitnessedScenery = new Set<string>();
+  const separatedView = () => {
+    const playerZone = positionAtBeat("player");
+    const venue = scene.contactGeneration?.venue;
+    const neighbors = readset.sceneReplyContract && venue ? contactNeighbors(venue, playerZone, scene) : [];
+    const audibleBodies = readset.source.actors.flatMap(({ id }) =>
+      neighbors.includes(positionAtBeat(id)) ? [id] : [],
+    );
+    return [...speakers.keys(), ...newcomers.keys(), ...audibleBodies].some((actor) => {
+      const zone = positionAtBeat(actor);
+      return actor !== "player" && !!zone && zone !== playerZone;
+    });
+  };
   let visit: { segment: string; option: number; escort: boolean } | undefined;
   let anchor: Beat | undefined;
   let ongoingNarration: Beat | undefined;
   let localPublicSpeech: Beat | undefined;
   const requireEntranceViewpoint = readset.groundedEntrance === 2;
   let plainVisible = readset.witnessedSceneNarration === true;
+  let entranceViewpoint = false;
   const unnumberedNarration = new Set<string>();
   let leadingLines = 0;
   let readingGroup: string | undefined;
+  let nextSpeech: { index: number; actor: string; group: string } | undefined;
   const readingGroups = new Map<string, string>();
   let actionAnchor: Beat | undefined;
   let crossingAnchor: Beat | undefined;
@@ -333,6 +595,17 @@ export function decodeTaggedSceneReply(
   let effectIndex = 0;
   let issue: SceneReplyIssue | undefined;
   let cueRejected = false;
+  let omittedProsePart: SceneReplyIssue | undefined;
+  let omittedUnseenAction = false;
+  let playerPerceivedLocalActor = false;
+  const localContribution = (beat: Beat) => {
+    if (!beat.text || beat.narratorOnly || beat.requires.length) return false;
+    const zone = positionAtBeat("player");
+    const local = (actor: unknown) => !!zone && typeof actor === "string" && positionAtBeat(actor) === zone;
+    if (beat.kind === "dialogue")
+      return local(beat.speakerId) && (beat.delivery !== "whisper" || beat.targetId === "player");
+    return beat.kind === "narration" && Array.isArray(beat.actors) && beat.actors.some(local);
+  };
   const parsePrivateRecord = (text: string) => {
     const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
     if (!record) issue = "invalid_private_record";
@@ -349,7 +622,7 @@ export function decodeTaggedSceneReply(
     if (typeof effect.localKey !== "string" || newcomers.has(effect.localKey)) return;
     newcomers.set(effect.localKey, id);
     if (candidate && !newcomers.has(candidate.id)) newcomers.set(candidate.id, id);
-    if (readset.groundedEntrance) arrivalZones.set(id, positionAtBeat("player"));
+    if (readset.groundedEntrance || readset.actorBeatParts) arrivalZones.set(id, positionAtBeat("player"));
     if (!readset.npcSpeakerNames) return;
     addAlias(effect.localKey, effect.localKey, undefined, candidate?.id);
     if (candidate) addAlias(candidate.id, effect.localKey, undefined, candidate.id);
@@ -364,15 +637,100 @@ export function decodeTaggedSceneReply(
   };
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
-  const lines = readset.normalizedSceneHeaders
-    ? sceneReplyLines(content, speakers, readset.orderedSceneBeats)
-    : content
-        .split(/\r?\n/u)
-        .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
-        .filter(Boolean);
+  const structuredBeats = !!readset.writerBeats;
+  // A paragraph break belongs to the display of one source. It never creates a citation position.
+  const paragraphs = new Map<number, { text: string; starts: number[] }>();
+  if (structuredBeats) content = writerObjectText(content);
+  const writer = structuredBeats
+    ? sceneWriterParts(
+        content,
+        readset,
+        (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
+        shortCaption,
+        (text, starts) => paragraphs.set(positions.length, { text, starts }),
+        positionAtBeat,
+        (explicitView) => {
+          // Preserve witnessed local scenery on older captures, and let a previously missing viewpoint play safely.
+          if (
+            readset.unattributedPlayback ||
+            (requireEntranceViewpoint && (readset.sceneReplyContract || !explicitView)) ||
+            (readset.sceneReplyContract && commands.some(({ type }) => type === "move" || type === "depart")) ||
+            separatedView()
+          )
+            unwitnessedScenery.add("beat-" + (positions.length + 1));
+        },
+        (who, profile, channel) => {
+          if (who === "player" || speakers.has(who) || newcomers.has(who)) return !profile;
+          const candidate = readset.npcCandidates.find((row) => row.npc.id === who);
+          if (
+            (!candidate && !profile) ||
+            (candidate && profile) ||
+            !["visible", "words"].includes(channel) ||
+            readset.spontaneousOpening ||
+            commands.length + Number(!!visit) >= 16
+          )
+            return false;
+          const at = "beat-" + (positions.length + 1);
+          const id = "arrival-" + at;
+          if (ids.has(id)) return false;
+          const effect = {
+            id,
+            at,
+            type: "npc.admit",
+            ...(candidate
+              ? { existingId: who, ...(candidate.met && { returning: true }) }
+              : { ...profile, localKey: who }),
+            source: [{ segment: at, ...(channel === "visible" && { perceive: { kind: "seen" } }) }],
+          };
+          registerArrival(effect, id, "new:" + id);
+          ids.add(id);
+          commands.push(effect);
+          return true;
+        },
+        () => {
+          const zone = positionAtBeat("player");
+          const venue = scene.contactGeneration?.venue;
+          const neighbors = venue ? contactNeighbors(venue, zone, scene) : [];
+          const eligible = [...speakers.keys(), ...newcomers.keys()].filter((id) => {
+            const position = positionAtBeat(id);
+            return id !== "player" && !!position && (position === zone || neighbors.includes(position));
+          });
+          return eligible.length === 1 ? eligible[0] : undefined;
+        },
+        // Keep the original citation position without creating a line or a witness.
+        () => positions.push("ignored-witness-" + (positions.length + 1)),
+        (omission) => {
+          if (omission === "invalid_action_option" || !omittedProsePart) omittedProsePart = omission;
+        },
+      )
+    : undefined;
+  const lines = writer
+    ? []
+    : readset.normalizedSceneHeaders
+      ? sceneReplyLines(content, speakers, readset.orderedSceneBeats)
+      : content
+          .split(/\r?\n/u)
+          .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
+          .filter(Boolean);
   if (!lines) return { value: null, issue: "structured_reply" };
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
+  for (let index = 0; index < lines.length || writer; index++) {
+    if (writer && index === lines.length) {
+      // Finish each part, including admitting new identities, before resolving who owns the next one.
+      const next = writer.next();
+      if (next.done === true) {
+        if (typeof next.value === "string") return { value: null, issue: next.value };
+        if (!next.value) return { value: null, issue: omittedProsePart ?? "structured_reply" };
+        break;
+      }
+      lines.push(...next.value);
+    }
+    // Only an immediately adjacent typed speech part can inherit a public beat's actor.
+    const record =
+      nextSpeech?.index === index && lines[index].startsWith("{") && modelJsonWithinBounds(lines[index])
+        ? parseSceneObject(lines[index])
+        : undefined;
+    const continued = record && Object.hasOwn(record, "words") ? nextSpeech : undefined;
+    const line = continued ? "[" + continued.actor + "]: " + lines[index] : lines[index];
     const previousNarration = ongoingNarration;
     ongoingNarration = undefined;
     if (line.startsWith("```")) break;
@@ -380,7 +738,9 @@ export function decodeTaggedSceneReply(
       readingGroup = "reading-" + (index + 1);
       continue;
     }
-    // Reading-step markers change playback grouping only.
+    // Reading-step markers change playback grouping only. Any other record must establish its own scope.
+    const continuingEntrance: boolean = entranceViewpoint;
+    entranceViewpoint = false;
     const previousSpeech = localPublicSpeech;
     localPublicSpeech = undefined;
     const mayStartVisible = plainVisible;
@@ -392,6 +752,13 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    if (taggedHeader?.[1] === "" && !taggedHeader[3] && !taggedHeader[4] && readset.relaxedNarrationProse) {
+      const next = lines[index + 1];
+      if (next && plainNarration(next, "marked", markedNarrationHeader).narration?.length) {
+        taggedHeader[4] = next;
+        index++;
+      }
+    }
     if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
       const marked = taggedHeader[2].startsWith("!");
       const token = marked ? taggedHeader[2].slice(1) : taggedHeader[2];
@@ -401,13 +768,7 @@ export function decodeTaggedSceneReply(
     if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
       const label = taggedHeader[2];
       const fullActor = label.startsWith("!") ? label.slice(1) : label;
-      if (
-        !speakers.has(fullActor) &&
-        !capturedIdentities.has(aliasKey(fullActor)) &&
-        !aliases.has(aliasKey(fullActor)) &&
-        !ambiguous.has(aliasKey(fullActor)) &&
-        !reservedControl(label)
-      ) {
+      if (!isActorLabel(fullActor) && !reservedControl(label)) {
         // Prefer a complete captured name, including spaces, before a real qualifier.
         for (const boundary of [...fullActor.slice(0, 161).matchAll(/[ \t]+/gu)].reverse()) {
           const actor = fullActor.slice(0, boundary.index);
@@ -434,13 +795,15 @@ export function decodeTaggedSceneReply(
       const withActor = /^\s*\[proposal\s+([^\]]+)\]\s*$/iu.exec(taggedHeader[3]);
       const mark = /^proposal\s+(.+)$/iu.exec(label);
       if (mark || withActor) {
-        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer)$/iu.exec((mark ?? withActor)![1].trim());
+        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer|present|withdraw)$/iu.exec(
+          (mark ?? withActor)![1].trim(),
+        );
         const n = Number(parts?.[1]),
           option = proposals[n - 1];
         if (
           !parts ||
           !option ||
-          (option.kind === "appointment" && !option.canAgree && parts[2].toLowerCase() === "agree") ||
+          !allowsProposalAnswer(option, parts[2].toLowerCase()) ||
           declaredProposals.has(n) ||
           (mark && taggedHeader[3]) ||
           (withActor && label !== option.actor && resolveAlias(label)?.id !== option.actor)
@@ -470,7 +833,7 @@ export function decodeTaggedSceneReply(
     if (readset.normalizedSceneHeaders && taggedHeader?.[2] && !taggedHeader[3]) {
       const label = taggedHeader[2];
       const scope = /^(scene|actors\s+(.+))$/iu.exec(label);
-      if (scope && !speakers.has(label) && !aliases.has(aliasKey(label))) {
+      if (scope && !isActorLabel(label)) {
         taggedHeader[1] = "";
         taggedHeader[2] = "";
         taggedHeader[3] = scope[2] ? "[actors " + scope[2].trim() + "]" : "[scene]";
@@ -487,7 +850,6 @@ export function decodeTaggedSceneReply(
         const authorId = speakers.has(author) ? author : resolveAlias(author)?.id;
         if (
           !choice ||
-          tags.length !== 1 ||
           author === "player" ||
           reservedControl(author) ||
           !authorId ||
@@ -496,8 +858,10 @@ export function decodeTaggedSceneReply(
           (markedAuthor && numbered[3]?.toLowerCase() === "gesture")
         )
           return { value: null, issue: "invalid_action_option" };
+        // The actor and the numbered choice identify the same speaker. Preserve their delivery and its audience.
         taggedHeader[2] = decision;
-        taggedHeader[3] = "";
+        tags.splice(tags.indexOf(decision), 1);
+        taggedHeader[3] = tags.map((tag) => "[" + tag + "]").join(" ");
       }
     }
     if (authoredDecisions && taggedHeader?.[2]?.toLowerCase() === "command" && !taggedHeader[3]) {
@@ -523,12 +887,31 @@ export function decodeTaggedSceneReply(
         lines.splice(index + 1, 0, "[command]: " + JSON.stringify(command));
       }
     }
+    let arrivingActor: string | undefined;
+    if (readset.orderedSceneBeats === 2 && taggedHeader?.[2] && taggedHeader[3]) {
+      const qualified = /^\s*\[(enter\s+[1-9]\d?)\]\s*$/iu.exec(taggedHeader[3]);
+      if (qualified) {
+        const author = taggedHeader[2];
+        const who = readset.sceneArrivals?.[Number(qualified[1].slice(5)) - 1];
+        if (
+          !who ||
+          author === "player" ||
+          reservedControl(author) ||
+          (author !== who && resolveAlias(author)?.id !== who) ||
+          !belongsOnlyTo(author, who)
+        )
+          return { value: null, issue: "invalid_action_option" };
+        taggedHeader[2] = "enter " + Number(qualified[1].slice(5));
+        taggedHeader[3] = "";
+      }
+    }
     if (taggedHeader?.[2] && isArrivalHeader(taggedHeader[2])) {
       const choice = /^enter ([1-9]\d?)$/iu.exec(taggedHeader[2]);
       const who = choice && readset.sceneArrivals?.[Number(choice[1]) - 1];
       if (!who || !scene.zoneId || positionAtBeat(who) === scene.zoneId || taggedHeader[3] || !taggedHeader[4].trim())
         return { value: null, issue: "invalid_action_option" };
       // Treat the chosen arrival as one marked narration beat with the ordinary validated move attached.
+      arrivingActor = who;
       taggedHeader[1] = "!";
       delete taggedHeader[2];
       lines.splice(index + 1, 0, "[command]: " + JSON.stringify({ type: "move", who, to: scene.zoneId }));
@@ -547,14 +930,17 @@ export function decodeTaggedSceneReply(
         index++;
       }
     }
+    const speakerLine = line.replace(/^(\*\*|__)([^:\r\n]{1,100})[:：]\1(?=\s*\{)/u, "$2:");
     const namedSpeaker =
       !taggedHeader &&
       (quotedSpeakerHeader.exec(line) ??
-        (readset.namedSpeechActions || readset.groundedEntrance ? namedSpeakerHeader.exec(line) : null));
+        (readset.namedSpeechActions || readset.groundedEntrance ? namedSpeakerHeader.exec(speakerLine) : null));
     const namedAlias = namedSpeaker && !reservedControl(namedSpeaker[1]) && resolveAlias(namedSpeaker[1]);
     const header =
       taggedHeader ?? (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
     if (!header) {
+      if (readset.actorBeatParts && /^\{\s*"(?:parts|words)"\s*:/u.test(line))
+        return { value: null, issue: "missing_spoken_part" };
       if (readset.sceneArrivals && /^enter[ \t]+[+-]?\d+\s*:/iu.test(line))
         return { value: null, issue: "invalid_action_option" };
       if (authoredDecisions && /^\s*\{?\s*"(?:staging|expression|look)"\s*:/u.test(line)) {
@@ -589,13 +975,18 @@ export function decodeTaggedSceneReply(
       if (malformed === "action") issue = "invalid_action_option";
       if (authoredDecisions && readset.normalizedSceneHeaders && line.startsWith("["))
         return { value: null, issue: "invalid_dialogue_tag" };
-      if (requireEntranceViewpoint) return { value: null, issue: "missing_entrance_viewpoint" };
+      if (requireEntranceViewpoint && !continuingEntrance) return { value: null, issue: "missing_entrance_viewpoint" };
       if (
+        continuingEntrance ||
         previousSpeech ||
         (mayStartVisible && !previousNarration && (readingGroup || positions.length || segments.length))
       ) {
         // A closed public words record ends speech. Plain prose has no performer or decision anchor.
-        const plain = plainNarration(line, false, () => false);
+        const plain = plainNarration(
+          line,
+          continuingEntrance && readset.relaxedNarrationProse ? "marked" : "strict",
+          markedNarrationHeader,
+        );
         if (!plain.narration?.length || unmarkedQuotation.test(line))
           return { value: null, issue: plain.issue ?? "structured_reply" };
         if (segments.length >= MAX_NARRATION_SEGMENTS) return { value: null, issue: "reply_limits" };
@@ -610,11 +1001,13 @@ export function decodeTaggedSceneReply(
           requires: [],
         };
         segments.push(ongoingNarration);
+        entranceViewpoint = continuingEntrance;
         anchor = undefined;
         continue;
       }
       if (previousNarration) {
-        const plain = plainNarration(line, false, () => false);
+        const markedPassage = readset.relaxedNarrationProse && !unnumberedNarration.has(previousNarration.id);
+        const plain = plainNarration(line, markedPassage ? "marked" : "strict", markedNarrationHeader);
         if (!plain.narration?.length || (unnumberedNarration.has(previousNarration.id) && unmarkedQuotation.test(line)))
           return { value: null, issue: plain.issue ?? "structured_reply" };
         const continued = previousNarration.text + "\n\n" + line;
@@ -648,12 +1041,13 @@ export function decodeTaggedSceneReply(
     let text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
     const control = speaker?.trim().toLowerCase();
     const reserved = taggedHeader ? reservedControl(speaker ?? "") : undefined;
+    if (meta.includes("work")) return { value: null, issue: "invalid_action_option" };
     const declaresDecision =
       authoredDecisions &&
       (reserved === "action" ||
         narration === "!" ||
         speaker?.startsWith("!") ||
-        meta.some((tag) => ["agenda", "appointment", "work", "introduce", "trip"].includes(tag.split(" ", 1)[0])));
+        meta.some((tag) => ["agenda", "appointment", "introduce", "trip"].includes(tag.split(" ", 1)[0])));
     if (
       authoredDecisions &&
       (reserved === "visit" || (reserved === "command" && (control !== reserved || meta.length)))
@@ -820,6 +1214,14 @@ export function decodeTaggedSceneReply(
         continue;
       }
       const decision = asRecord(effect.decision);
+      if (
+        control === "command" &&
+        (effect.type === "residence.request" ||
+          effect.type === "residence.decide" ||
+          (effect.type === "access.decide" &&
+            ["work-propose", "work-decide"].includes(String(asRecord(decision.management).action))))
+      )
+        return { value: null, issue: "invalid_action_option" };
       const playerDecision =
         authoritative &&
         control === "command" &&
@@ -837,10 +1239,7 @@ export function decodeTaggedSceneReply(
             marked
           )) ||
           effect.type === "permission.grant" ||
-          (["access.decide", "permission.revoke", "residence.request", "residence.decide"].includes(
-            String(effect.type),
-          ) &&
-            !marked))
+          (["access.decide", "permission.revoke"].includes(String(effect.type)) && !marked))
       )
         return { value: null, issue: "invalid_action_option" };
       if (playerDecision && anchor && ((anchor.targetId !== undefined && anchor.targetId !== "player") || hasCommand)) {
@@ -858,7 +1257,9 @@ export function decodeTaggedSceneReply(
         anchor &&
         anchor !== actionAnchor &&
         (control === "command" ||
-          (marked && !(authoredDecisions && anchor.requires.some((key) => key.startsWith("decision-")))))
+          (structuredBeats
+            ? isSceneDecisionKeep(effect)
+            : marked && !(authoredDecisions && anchor.requires.some((key) => key.startsWith("decision-")))))
       )
         bind(anchor, id);
       if (authoritative && crossing && anchor?.kind === "narration") {
@@ -914,6 +1315,22 @@ export function decodeTaggedSceneReply(
       }
       if (control === "command" && effect.type === "npc.admit")
         registerArrival(effect, id, "new:returning-" + effectIndex);
+      // The writer binds Room results within this incident. Retain both the local result
+      // and the witnessed completion so reload and Repair verify the same causal record.
+      if (
+        orderedWriter &&
+        control === "command" &&
+        effect.type === "circumstance" &&
+        anchor &&
+        Array.isArray(effect.requires)
+      ) {
+        for (const room of keep.filter(
+          (row) => row.roomResult === true && (effect.requires as unknown[]).includes(row.id),
+        )) {
+          if (Array.isArray(room.source) && !room.source.some((proof) => asRecord(proof).segment === anchor!.id))
+            room.source.push({ segment: anchor.id, perceive: { kind: "seen" } });
+        }
+      }
       list.push(effect);
       if (authoredDecisions && control === "keep" && !proposal) continue;
       if (
@@ -928,6 +1345,12 @@ export function decodeTaggedSceneReply(
         const condition = asRecord(effect.conditions[0]);
         // The typed repair closes the reply. Access status comes from the committed room.
         if (condition.clear === true && readset.repairs.some(({ id }) => id === condition.id)) {
+          if (writer && !orderedWriter) {
+            const end = writer.next();
+            if (!end.done || end.value !== true || index + 1 !== lines.length)
+              return { value: null, issue: "invalid_action_option" };
+          }
+          if (orderedWriter) continue;
           if (authoredDecisions && lines.slice(index + 1).some((rest) => /^(?:\[|Narration!)/u.test(rest)))
             return { value: null, issue: "invalid_action_option" };
           break;
@@ -962,6 +1385,7 @@ export function decodeTaggedSceneReply(
     anchor = undefined;
     if (positions.length >= MAX_NARRATION_SEGMENTS) {
       if (declaresDecision) return { value: null, issue: "invalid_action_option" };
+      if (readset.actorBeatParts) return { value: null, issue: "reply_limits" };
       continue;
     }
     const startsFarewell =
@@ -975,13 +1399,12 @@ export function decodeTaggedSceneReply(
     }
     const id = encounterBeat ?? (startsFarewell ? MARI_FAREWELL_BEAT : "beat-" + (positions.length + 1));
     positions.push(id);
-    if (readingGroup) readingGroups.set(id, readingGroup);
+    if (continued || readingGroup) readingGroups.set(id, continued?.group ?? readingGroup!);
     if (declaresDecision || encounterBeat || proposalAnswer) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
-    const work = !!readset.explicitSceneEvidence && meta.includes("work");
     const agenda = authoredDecisions && meta.includes("agenda");
-    const decisionTag = appointment || work || agenda;
+    const decisionTag = appointment || agenda;
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
     const gameSpeech = authoritative && !authoredDecisions && (introduction || reserved === "action");
     const emptyAnchor = authoritative && narration === "!" && !text;
@@ -990,21 +1413,40 @@ export function decodeTaggedSceneReply(
       narration === undefined &&
       !decisionTag &&
       !returnId &&
-      !(reserved === "action" && numberedDecision.exec(speaker.trim())?.[3]?.toLowerCase() === "gesture");
+      !(reserved === "action" && numberedDecision.exec(speaker.trim())?.[3]?.toLowerCase().endsWith("gesture"));
     let hasWords = false;
+    let parts: ActorPart[] | undefined;
     if (spokenRecord && text.startsWith("{")) {
       const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
-      if (record && Object.keys(record).length === 1 && typeof record.words === "string") {
+      if (!record && (speakers.has(speaker) || resolveAlias(speaker)))
+        return { value: null, issue: "missing_spoken_part" };
+      if (record && Object.hasOwn(record, "parts") && readset.actorBeatParts) {
+        if (meta.length || reserved || speaker.startsWith("!") || encounterBeat || proposalAnswer || startsFarewell)
+          return { value: null, issue: "invalid_dialogue_tag" };
+        parts = actorParts(record);
+        // An obsolete display line can repeat the authored text or be an empty template.
+        // Different prose and all unknown effect fields still require a new reply.
+        if (
+          Object.keys(record).some((key) => key !== "parts" && key !== "line") ||
+          (Object.hasOwn(record, "line") &&
+            (typeof record.line !== "string" ||
+              (!/^[\s.…]*$/u.test(record.line) && !parts?.some((p) => p.text === record.line))))
+        )
+          return { value: null, issue: "extra_beat_field" };
+        if (!parts) return { value: null, issue: "missing_spoken_part" };
+        if (positions.length + parts.length - 1 > MAX_NARRATION_SEGMENTS) return { value: null, issue: "reply_limits" };
+      } else if (record && Object.keys(record).length === 1 && typeof record.words === "string") {
         if (!publicSpokenPart(record.words)) return { value: null, issue: "missing_spoken_part" };
         text = record.words;
         hasWords = true;
       }
     }
-    if (authoredDecisions && !decisionTag && !hasWords && text.startsWith("{"))
+    if (authoredDecisions && !decisionTag && !hasWords && !parts && text.startsWith("{"))
       return { value: null, issue: "unknown_update_kind" };
     if (
       (!text && !(introduction && !authoredDecisions) && !decisionTag && !returnId && !gameSpeech && !emptyAnchor) ||
       (!gameSpeech &&
+        !parts &&
         (text.length > NARRATION_SEGMENT_CHARACTERS || (!hasWords && !decisionTag && /^[{`]/u.test(text))))
     ) {
       if (authoredDecisions)
@@ -1081,17 +1523,26 @@ export function decodeTaggedSceneReply(
         issue = "unknown_speaker";
         continue;
       }
+      const inheritsSetting = !structuredBeats && continuingEntrance && narration === "" && !meta.length;
+      if (inheritsSetting && unmarkedQuotation.test(text)) return { value: null, issue: "structured_reply" };
       const setting =
-        (readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene";
+        ((readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene") ||
+        inheritsSetting;
       const actors = meta[0]?.startsWith("actors ")
-        ? meta[0].slice(7).trim().split(/\s+/u).map(actorReference)
+        ? meta[0]
+            .slice(7)
+            .trim()
+            .split(/[\s,]+/u)
+            .map(actorReference)
         : !setting && readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
           ? [meta[0]]
           : [];
       if (readset.spontaneousOpening && actors.some((actor) => !speakers.has(actor)))
         return { value: null, issue: "unknown_speaker" };
+      if (structuredBeats && actors.some((actor) => positionAtBeat(actor) !== positionAtBeat("player")))
+        return { value: null, issue: "invalid_dialogue_tag" };
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
-      if (requireEntranceViewpoint && !meta.length && !nativeAnchor)
+      if (requireEntranceViewpoint && !setting && !meta.length && !nativeAnchor)
         return { value: null, issue: "missing_entrance_viewpoint" };
       if (
         readset.groundedEntrance &&
@@ -1129,7 +1580,14 @@ export function decodeTaggedSceneReply(
       }
       const prose = handles.length ? text.replace(privateNpcHandle, "").trim() : text;
       if (!prose && !emptyAnchor) continue;
-      anchor = { id, kind: "narration", text: prose, requires: requirements, ...(actors.length ? { actors } : {}) };
+      anchor = {
+        id,
+        kind: "narration",
+        text: prose,
+        requires: requirements,
+        ...(actors.length ? { actors } : {}),
+        ...(unwitnessedScenery.has(id) ? { narratorOnly: true } : {}),
+      };
       if (
         readset.normalizedSceneHeaders &&
         narration === "" &&
@@ -1137,17 +1595,29 @@ export function decodeTaggedSceneReply(
         !handles.length &&
         !requirements.length
       ) {
-        if (previousSpeech) anchor.afterSpeech = previousSpeech.id;
+        if (previousSpeech && !anchor.narratorOnly) anchor.afterSpeech = previousSpeech.id;
         ongoingNarration = anchor;
       }
+      entranceViewpoint = requireEntranceViewpoint && setting && !marked && !requirements.length;
       if (nativeAnchor) nativeAnchors.add(anchor);
     } else {
       const token = actorReference(markedSpeaker ? speaker.slice(1) : speaker);
       const action = reserved === "action" ? numberedDecision.exec(speaker.trim()) : null;
       const choice = action ? readset.sceneSpeechActions?.[Number(action[2]) - 1] : undefined;
       const modifier = action?.[3]?.toLowerCase();
-      const escort = modifier === "escort";
-      const gesture = modifier === "gesture";
+      const escort = modifier === "escort" || (structuredBeats && modifier === "escort gesture");
+      const gesture = modifier === "gesture" || (structuredBeats && modifier === "escort gesture");
+      const agreedTrespass = modifier === "trespass";
+      if (
+        agreedTrespass &&
+        (!structuredBeats ||
+          choice?.kind !== "follow" ||
+          (orderedWriter && !choice.agrees) ||
+          !(choice.outingVenue || choice.helpTrespass || choice.trespass) ||
+          choice.residentsOnly)
+      )
+        return { value: null, issue: "invalid_action_option" };
+      if (modifier === "escort gesture" && !structuredBeats) return { value: null, issue: "invalid_action_option" };
       if (
         reserved === "action" &&
         (!choice ||
@@ -1157,7 +1627,9 @@ export function decodeTaggedSceneReply(
           (choice.kind === "follow" && choice.residentsOnly) ||
           (readset.namedSpeechActions && (text.match(privateNpcHandle) || /^\[[^\]\r\n]+\]\s*:/u.test(text))) ||
           (gesture &&
-            (!readset.namedSpeechActions || choice.kind !== "follow" || choice.trespass || meta.length > 0)) ||
+            (!readset.namedSpeechActions ||
+              (choice.kind === "visit" ? !structuredBeats : choice.trespass) ||
+              meta.length > 0)) ||
           commands.length + Number(!!visit) >= 16 ||
           (choice.kind === "visit"
             ? granted.has(choice.option) ||
@@ -1179,6 +1651,40 @@ export function decodeTaggedSceneReply(
         continue;
       }
       if (admission) requirements.push(admission);
+      if (parts) {
+        const playerZone = positionAtBeat("player");
+        const local = !!playerZone && positionAtBeat(speakerId) === playerZone;
+        const group = readingGroup ?? id;
+        for (const [i, part] of parts.entries()) {
+          const partId = i === 0 ? id : "beat-" + (positions.length + 1);
+          if (i > 0) positions.push(partId);
+          if (!local && part.kind !== "words") {
+            if (structuredBeats && part.kind === "visible" && !requirements.length) {
+              const establishedVoice = scene.contactGeneration?.doorwayVoiceIds?.includes(speakerId);
+              if (establishedVoice) continue;
+              if (!requireEntranceViewpoint) {
+                omittedUnseenAction = true;
+                continue;
+              }
+            }
+            return { value: null, issue: "invalid_dialogue_tag" };
+          }
+          readingGroups.set(partId, group);
+          const base = { id: partId, text: part.text, requires: [...requirements] };
+          const beat: Beat =
+            part.kind === "words"
+              ? { ...base, kind: "dialogue", speakerId }
+              : part.kind === "visible"
+                ? { ...base, kind: "narration", actors: [speakerId] }
+                : { id: partId, text: part.text, kind: "narration", narratorOnly: true, requires: [] };
+          segments.push(beat);
+          playerPerceivedLocalActor ||= localContribution(beat);
+          anchor = part.kind === "private" ? undefined : beat;
+        }
+        if (anchor?.kind === "dialogue" && local && !requirements.length) localPublicSpeech = anchor;
+        plainVisible = anchor?.kind === "narration" && !requirements.length;
+        continue;
+      }
       const introducedName = introduction ? knownNames.get(speakerId) : undefined;
       const introductionSpeech = introducedName
         ? authoredDecisions
@@ -1188,7 +1694,7 @@ export function decodeTaggedSceneReply(
       if (
         (introduction &&
           (!introducedName || introductionSpeech.length > NARRATION_SEGMENT_CHARACTERS || choice || decisionTag)) ||
-        (decisionTag && (choice || admission || Number(appointment) + Number(work) + Number(agenda) !== 1))
+        (decisionTag && (choice || admission || Number(appointment) + Number(agenda) !== 1))
       ) {
         issue = "invalid_dialogue_tag";
         continue;
@@ -1199,15 +1705,9 @@ export function decodeTaggedSceneReply(
             id,
             kind: "dialogue",
             speakerId,
-            text: introducedName
-              ? introductionSpeech
-              : appointment
-                ? "Appointment offered."
-                : work
-                  ? "Work proposed."
-                  : text,
+            text: introducedName ? introductionSpeech : appointment ? "Appointment offered." : text,
             requires: requirements,
-            ...(choice || work || agenda ? { targetId: "player" } : {}),
+            ...(choice || agenda ? { targetId: "player" } : {}),
           };
       let valid = true;
       for (const tag of meta) {
@@ -1222,17 +1722,18 @@ export function decodeTaggedSceneReply(
             option.actorId !== speakerId ||
             !option.outingVenue ||
             option.outingVenue === "*" ||
+            option.companyOnly ||
             meta.length !== 1 ||
             choice ||
             !text
           )
             return { value: null, issue: "invalid_action_option" };
           residentTripBeats.push({ venue: option.outingVenue, speaker: speakerId, beat });
-        } else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
+        } else if (tag === "decline plan" && readset.proposedTime?.actorId === speakerId) beat.declinePlan = true;
+        else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
         else if (tag === "appointment" && appointment && !beat.offerAppointment) beat.offerAppointment = true;
-        else if (tag === "work" && work && !beat.offerWork) beat.offerWork = true;
         else if (tag === "agenda" && agenda && !beat.shareAgenda) beat.shareAgenda = true;
         else if (kind === "name" && !readset.explicitNpcIntroduction && index >= 0 && target && !beat.speakerLabel)
           beat.speakerLabel = target;
@@ -1262,7 +1763,7 @@ export function decodeTaggedSceneReply(
       }
       if (spokenRecord && !hasWords) return { value: null, issue: "missing_spoken_part" };
       if (!readset.explicitNpcIntroduction && alias?.name && !beat.speakerLabel) beat.speakerLabel = alias.name;
-      if ((appointment && (text || readset.compactSceneDecisions)) || work || agenda) {
+      if ((appointment && (text || readset.compactSceneDecisions)) || agenda) {
         if (appointment) beat.compactAppointment = true;
         // These beats own their effect and exact spoken evidence.
         const record = text ? parsePrivateRecord(text) : null;
@@ -1311,7 +1812,19 @@ export function decodeTaggedSceneReply(
               bind(beat, effectId);
             }
           } else if (appointment && readset.agendaVenues?.length) {
-            const { protection, ...fields } = termsRecord;
+            const { protection, counter, ...fields } = termsRecord;
+            const prior = typeof counter === "number" ? proposals[counter - 1] : undefined;
+            if (
+              counter !== undefined &&
+              ((readset.writerBeats !== 3 && !orderedWriter) ||
+                !prior ||
+                prior.kind !== "appointment" ||
+                !prior.meeting ||
+                prior.actor !== speakerId ||
+                declaredProposals.has(Number(counter)) ||
+                keep.length >= 31)
+            )
+              return { value: null, issue: "invalid_action_option" };
             const { destination, ...timeFields } = asRecord(fields.time);
             const location =
               readset.indexedAppointmentDestinations &&
@@ -1330,6 +1843,31 @@ export function decodeTaggedSceneReply(
             if (terms.success && terms.data.time.venueId) {
               const { activity, time } = terms.data;
               const people = [speakerId, "player"];
+              if (prior?.kind === "appointment") {
+                const previous = prior.meeting!;
+                if (
+                  activity === previous.activity &&
+                  time.date === previous.time.date &&
+                  time.startMinute === previous.time.startMinute &&
+                  time.endMinute === previous.time.endMinute &&
+                  time.venueId === previous.time.venueId &&
+                  (time.zoneId ?? "exterior") === (previous.time.zoneId ?? "exterior")
+                )
+                  return { value: null, issue: "invalid_action_option" };
+                const closeId = "counter-" + id;
+                if (ids.has(closeId)) return { value: null, issue: "invalid_action_option" };
+                keep.push({
+                  id: closeId,
+                  for: prior.holders,
+                  replace: prior.id,
+                  closeOffer: { by: speakerId, reason: prior.signed ? "withdrawn" : "refused" },
+                  source: [{ segment: id, act: prior.signed ? "withdraw" : "refuse" }],
+                });
+                ids.add(closeId);
+                bind(beat, closeId);
+                declaredProposals.add(Number(counter));
+                answers.set(Number(counter), { beat: id, answer: "counter" });
+              }
               const when = `${time.date} from ${workTime(time.startMinute)} to ${workTime(time.endMinute)}`;
               keep.push({
                 id: effectId,
@@ -1349,29 +1887,6 @@ export function decodeTaggedSceneReply(
               ids.add(effectId);
               bind(beat, effectId);
             }
-          } else if (work && readset.access.some((row) => row.venueId === scene.placeId)) {
-            const terms = venueWorkSchema.safeParse(termsRecord);
-            if (terms.success && terms.data.characterId !== "player") {
-              const { activity, days, startMinute, endMinute } = terms.data;
-              beat.text = authoredDecisions
-                ? line
-                : `The proposed shift is ${activity}, ${days.join(", ")}, ${workTime(startMinute)} to ${workTime(endMinute)}.`;
-              commands.push({
-                id: effectId,
-                type: "access.decide",
-                by: speakerId,
-                venue: scene.placeId,
-                zone: null,
-                at: id,
-                source,
-                decision: {
-                  outcome: "access-management",
-                  management: { action: "work-propose", characterId: terms.data.characterId, terms: terms.data },
-                },
-              });
-              ids.add(effectId);
-              bind(beat, effectId);
-            }
           }
         }
         if (authoredDecisions && !ids.has(effectId)) return { value: null, issue: "invalid_action_option" };
@@ -1385,7 +1900,7 @@ export function decodeTaggedSceneReply(
             let effectId = "grant-" + id;
             while (ids.has(effectId)) effectId += "-";
             ids.add(effectId);
-            commands.push(numberedVisitCommand(option, readset.source.scene.placeId, effectId, id, escort));
+            commands.push(numberedVisitCommand(option, readset.source.scene.placeId, effectId, id, escort, gesture));
             bind(beat, effectId);
           } else {
             visit = { segment: id, option: choice.option, escort };
@@ -1407,7 +1922,7 @@ export function decodeTaggedSceneReply(
             agrees: choice.agrees,
             ...(choice.to ? { to: choice.to } : {}),
             ...(choice.outingVenue ? { outingVenue: choice.outingVenue } : {}),
-            ...(choice.trespass ? { trespass: true } : {}),
+            ...(choice.trespass || agreedTrespass ? { trespass: true } : {}),
             source: [{ segment: id, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
           });
           bind(beat, effectId);
@@ -1424,18 +1939,33 @@ export function decodeTaggedSceneReply(
         return { value: null, issue: "missing_proposal_answer" };
       const { number, answer } = proposalAnswer;
       answers.set(number, { beat: id, answer });
-      if (answer === "agree" || answer === "decline") {
-        const effect = proposalEffect(proposals[number - 1], answer, id);
-        const list = effect.command ? commands : keep;
-        const record = effect.command ?? effect.keep!;
-        if (list.length >= (effect.command ? 16 : 32) || ids.has(record.id))
-          return { value: null, issue: "reply_limits" };
-        list.push(record);
+      if (answer === "agree" || answer === "decline" || answer === "withdraw") {
+        const record = proposalEffect(proposals[number - 1], answer, id);
+        if (keep.length >= 32 || ids.has(record.id)) return { value: null, issue: "reply_limits" };
+        keep.push(record);
         ids.add(record.id);
         bind(anchor, record.id);
       }
     }
-    if (anchor) segments.push(anchor);
+    if (anchor) {
+      segments.push(anchor);
+      playerPerceivedLocalActor ||= localContribution(anchor);
+    }
+    if (readset.orderedSceneBeats === 2 && anchor) {
+      const actor =
+        arrivingActor ??
+        (anchor.kind === "dialogue" &&
+        !meta.length &&
+        !marked &&
+        !anchor.requires.length &&
+        !proposalAnswer &&
+        !encounterBeat &&
+        !startsFarewell
+          ? anchor.speakerId
+          : undefined);
+      if (typeof actor === "string")
+        nextSpeech = { index: index + (arrivingActor ? 2 : 1), actor, group: readingGroups.get(id) ?? id };
+    }
     plainVisible =
       !!readset.witnessedSceneNarration && anchor?.kind === "narration" && !marked && !anchor.requires.length;
     if (
@@ -1452,20 +1982,18 @@ export function decodeTaggedSceneReply(
       localPublicSpeech = anchor;
   }
   const all = positions.map((id) => segments.find((beat) => beat.id === id) ?? { id });
+  for (const [position, layout] of paragraphs) {
+    const part = all[position];
+    if (part && "text" in part && part.text === layout.text) part.paragraphStarts = layout.starts;
+  }
   if (proposals.length) {
     // A fully specified native decision already identifies its topic. Give it the same evidence and publication checks.
     const bound = bindSceneSourcePositions({ segments: all, commands, keep }, true, readset.recognizeDirectOfferSpeech);
-    for (const effect of [
-      ...(bound.commands as Record<string, unknown>[]),
-      ...(bound.keep as Record<string, unknown>[]),
-    ]) {
+    for (const effect of bound.keep as Record<string, unknown>[]) {
       if (
         (effect.retire || effect.current === false || effect.text === null) &&
         proposals.some(
-          (p) =>
-            (p.kind === "offer" || p.kind === "appointment") &&
-            typeof effect.replace === "string" &&
-            (p.id === effect.replace || p.refs.includes(effect.replace)),
+          (p) => typeof effect.replace === "string" && (p.id === effect.replace || p.refs.includes(effect.replace)),
         )
       )
         return { value: null, issue: "missing_proposal_answer" };
@@ -1475,9 +2003,11 @@ export function decodeTaggedSceneReply(
       if (
         previous &&
         effect.id === "decision-" + previous.beat &&
-        (previous.answer === "agree" || previous.answer === "decline")
+        (previous.answer === "agree" || previous.answer === "decline" || previous.answer === "withdraw")
       )
         continue;
+      if (previous?.answer === "counter" && effect.id === "counter-" + previous.beat) continue;
+      if (structuredBeats) return { value: null, issue: "missing_proposal_answer" };
       const decidingSources = Array.isArray(effect.source)
         ? effect.source
             .map(asRecord)
@@ -1491,15 +2021,11 @@ export function decodeTaggedSceneReply(
           (effect.at !== undefined ? row.id === effect.at : decidingSources.includes(row.id)),
       );
       const answer =
-        effect.type === "access.decide"
-          ? asRecord(asRecord(effect.decision).management).accept
-          : effect.type === "residence.decide"
-            ? effect.approved
-            : effect.accept === proposals[index].actor
-              ? true
-              : asRecord(effect.closeOffer).reason === "refused"
-                ? false
-                : undefined;
+        effect.accept === proposals[index].actor
+          ? true
+          : asRecord(effect.closeOffer).reason === "refused"
+            ? false
+            : undefined;
       if (
         previous ||
         typeof answer !== "boolean" ||
@@ -1513,7 +2039,7 @@ export function decodeTaggedSceneReply(
       requiredDecisionBeats.push(beat.id);
       answers.set(index + 1, { beat: beat.id, answer: answer ? "agree" : "decline" });
     }
-    if ([...declaredProposals].some((n) => !answers.has(n)) || (otherTopic ? answers.size > 0 : answers.size === 0))
+    if ([...declaredProposals].some((n) => !answers.has(n)) || (otherTopic && answers.size > 0))
       return { value: null, issue: "missing_proposal_answer" };
   }
   if (residentTripBeats.length) {
@@ -1553,31 +2079,30 @@ export function decodeTaggedSceneReply(
   )
     return { value: null, issue: "missing_entrance_viewpoint" };
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
+  // A remote voice and an unseen action alone cannot establish a local encounter.
+  if (omittedUnseenAction && !playerPerceivedLocalActor) return { value: null, issue: "invalid_dialogue_tag" };
   if (
     readset.automaticTrespass === 2 &&
     !playable.some(({ id }) => id === encounterBeats.quiet || id === encounterBeats.response)
   )
     return { value: null, issue: "missing_encounter_response" };
+  if (structuredBeats && issue) return { value: null, issue };
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
     return { value: null, issue: "invalid_action_option" };
+  const readSurroundings = (prose: string) =>
+    plainNarration(prose, readset.relaxedNarrationProse ? "relaxed" : "strict", markedNarrationHeader);
   if (!playable.length) {
+    if (readset.finalResidentCrossings && omittedProsePart) return { value: null, issue: omittedProsePart };
     if (requireEntranceViewpoint || (readset.groundedEntrance && !readset.witnessedSceneNarration))
       return { value: null, issue: issue ?? "no_playable_lines" };
-    const plain = plainNarration(
+    const plain = readSurroundings(
       otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
-      readset.relaxedNarrationProse === true,
-      (label) =>
-        !!reservedControl(label) ||
-        speakers.has(label) ||
-        aliases.has(aliasKey(label)) ||
-        ambiguous.has(aliasKey(label)) ||
-        npcHandle.test(label),
     );
     const narration = readset.orderedSceneBeats
       ? plain.narration?.map((part) => ({ ...part, readingBeat: "surroundings" }))
       : plain.narration;
     if (narration)
-      return { value: { segments: narration, ...(otherTopic ? { proposalAnswers: [] } : {}) }, repaired: true };
+      return { value: { segments: narration, ...(proposals.length ? { proposalAnswers: [] } : {}) }, repaired: true };
     if (content.trimStart().startsWith("\x60\x60\x60")) issue = "fenced_reply";
     return { value: null, issue: issue ?? plain.issue ?? "no_playable_lines" };
   }
@@ -1589,9 +2114,15 @@ export function decodeTaggedSceneReply(
     // Direct quotation in an unmarked preface has no established speaker.
     if (lines.slice(0, leadingLines).some((line) => unmarkedQuotation.test(line)))
       return { value: null, issue: "structured_reply" };
-    const prefix = plainNarration(lines.slice(0, leadingLines).join("\n\n"), false, () => false);
-    if (!prefix.narration || prefix.narration.length !== leadingLines)
-      return { value: null, issue: prefix.issue ?? "structured_reply" };
+    // Leading unmarked lines map directly to physical lines. Preserve the writer's paragraph breaks.
+    const opening: string[] = [];
+    let remaining = leadingLines;
+    for (const line of content.trimStart().split(/\r\n|[\r\n\u2028\u2029]/u)) {
+      opening.push(line);
+      if (line.trim() && --remaining === 0) break;
+    }
+    const prefix = readSurroundings(opening.join("\n"));
+    if (!prefix.narration) return { value: null, issue: prefix.issue ?? "structured_reply" };
     preface = prefix.narration.map((beat, i) => ({ ...beat, id: "preface-" + (i + 1) }));
   }
   // Bind positional citations before any invalid beat can be removed or change a later line's number.
@@ -1666,7 +2197,10 @@ export function decodeTaggedSceneReply(
   const recoverAsides = !readset.orderedSceneBeats && available > 0 && !commands.length && !visit;
   const hasUnnumbered = Boolean(preface.length || unnumberedNarration.size);
   if (!hasUnnumbered && !recoverAsides && !mixed.size && !simpleAsides.size)
-    return { value: { ...raw, segments: playable } };
+    return {
+      value: { ...raw, segments: playable },
+      ...(omittedProsePart ? { repaired: true as const, issue: omittedProsePart } : {}),
+    };
   const cited = new Set<unknown>();
   const required = new Set<unknown>(requiredDecisionBeats);
   const nativeCommands = raw.commands as Record<string, unknown>[];
@@ -1716,10 +2250,10 @@ export function decodeTaggedSceneReply(
       (parts !== undefined || simpleAsides.has(beat)) &&
       (required.has(beat.id) ||
         beat.introduceName ||
-        beat.offerWork ||
         beat.offerAppointment ||
         beat.compactAppointment ||
         beat.shareAgenda ||
+        beat.declinePlan ||
         beat.id === MARI_FAREWELL_BEAT ||
         beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit")))
     )
@@ -1789,5 +2323,9 @@ export function decodeTaggedSceneReply(
       },
     );
   }
-  return { value: { ...raw, segments: recovered }, ...(recovered.length > playable.length ? { repaired: true } : {}) };
+  return {
+    value: { ...raw, segments: recovered },
+    ...(omittedProsePart || recovered.length > playable.length ? { repaired: true } : {}),
+    ...(omittedProsePart ? { issue: omittedProsePart } : {}),
+  };
 }

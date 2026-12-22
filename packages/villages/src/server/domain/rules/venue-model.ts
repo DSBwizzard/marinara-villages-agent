@@ -1,4 +1,16 @@
 import type { VillageVenue, VillageVenueSpace } from "../models/world.js";
+
+/** Familiarity guides portrayal only. It grants neither access nor control. */
+export function familiarWithZone(venue: VillageVenue, zoneId: string, id: string): boolean {
+  const where = venue.destinations?.[id];
+  return !!(
+    where &&
+    zoneId !== "exterior" &&
+    ((venue.residentIds?.includes(id) && (where.home === zoneId || where.sleep === zoneId)) ||
+      (venue.workerIds?.includes(id) && where.work === zoneId))
+  );
+}
+
 export const MAX_ZONE_VILLAGERS = 4;
 export function venueResidentIds(venue: Pick<VillageVenue, "residentIds" | "occupancy">): string[] {
   return venue.residentIds ?? [];

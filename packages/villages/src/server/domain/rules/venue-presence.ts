@@ -1,6 +1,7 @@
+import { tripBooking, visitingCharacter } from "./visitors.js";
 import type { VillageState } from "../models/world.js";
 import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
-import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { villagePresence } from "./village-projections.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 
@@ -21,6 +22,15 @@ export function zoneActivityFits(
   const include = (minute: number) => {
     if (minute > startMinute && minute < endMinute) boundaries.add(minute);
   };
+  for (const plan of state.residentPlans.plans)
+    if (
+      plan.dateKey === dateKey &&
+      plan.venueId === venueId &&
+      plan.actors.some((a) => state.visitors?.some((v) => v.characterId === a.id))
+    ) {
+      include(plan.startMinute);
+      include(plan.endMinute);
+    }
   for (const resident of state.villagers) {
     if (!resident.agenda) continue;
     for (const block of agendaBlocksFor(resident.agenda, date)) {
@@ -38,14 +48,6 @@ export function zoneActivityFits(
         for (const { start, end } of hours) {
           for (const clock of [start, end]) include(Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)));
         }
-      }
-    }
-    for (const condition of state.narrative?.conditions ?? []) {
-      for (const instant of [condition.startsAt, condition.endsAt, condition.clearedAt]) {
-        if (!instant) continue;
-        const at = date instanceof ZonedDate ? new ZonedDate(instant, date.zone) : new Date(instant);
-        const minute = at.getHours() * 60 + at.getMinutes();
-        if (minute >= startMinute && minute < endMinute && agendaDateKey(at) === dateKey) exact.push([at, minute]);
       }
     }
     const offsetChange =
@@ -68,7 +70,10 @@ export function zoneActivityFits(
     const others = [...villagePresence(state, minute, at)].filter(
       ([id, position]) => !actorIds.includes(id) && position.id === venueId && position.zoneId === zoneId,
     );
-    if (others.length + actorIds.length > MAX_ZONE_VILLAGERS) return false;
+    const guest = visitingCharacter(state, at);
+    const booked = guest && !actorIds.includes(guest.characterId) && tripBooking(state, guest, at);
+    const held = booked && booked.venueId === venueId && booked.zoneId === zoneId ? 1 : 0;
+    if (others.length + actorIds.length + held > MAX_ZONE_VILLAGERS) return false;
   }
   return true;
 }

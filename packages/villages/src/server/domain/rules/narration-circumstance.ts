@@ -74,6 +74,36 @@ export function sceneRepairOffers(
   );
 }
 
+export function sceneRoomActionOptions(state: VillageState, scene: VenueScene, at: string) {
+  const room = { kind: "room" as const, placeId: scene.placeId, zoneId: scene.zoneId };
+  const observable = currentRoomViews(state.continuity, state.episodes, room, at).filter(
+    ({ version }) => version.room?.visibility === "observable",
+  );
+  const damageEntries = new Set(
+    activeNarrativeConditions(state.narrative, at)
+      .filter((condition) => condition.venueId === room.placeId && condition.zoneId === room.zoneId)
+      .flatMap((condition) => condition.repairEntries ?? []),
+  );
+  const token = (value: unknown) => memoryHash([state.seed, scene.id, scene.placeId, scene.zoneId, value]);
+  return {
+    details: observable
+      .filter(({ id }) => !damageEntries.has(id))
+      .map(({ id, version }) => ({
+        id,
+        token: token(["change", id, version.id]),
+        text: version.text,
+      })),
+    repairs: sceneRepairOffers(state, scene, room, at).map((repair) => {
+      const entries = observable.filter((row) => repair.entries.includes(row.id));
+      return {
+        ...repair,
+        token: token(["repair", repair.id, repair.revision, entries.map(({ version }) => version.id)]),
+        text: entries.map(({ version }) => version.text).join(" "),
+      };
+    }),
+  };
+}
+
 /** Tentative until Scene acceptance validates every required Room keep and its actual source. */
 export function applyNarrationRepair(
   state: VillageState,
@@ -151,22 +181,13 @@ export function applyNarrationRepair(
 }
 
 /** Only finite native circumstance metadata: appearance remains common room continuity. */
-export function narrationCircumstancePrompt(grant: NarrationReadset["circumstance"], includeRoomDamage = true) {
+export function narrationCircumstancePrompt(grant: NarrationReadset["circumstance"]) {
   return grant
     ? {
         id: grant.id,
         consequence: grant.consequence,
         zoneId: grant.targets[0]!.zoneId,
         ordinaryUseRestrictionAllowed: grant.targets[0]!.ordinaryUseRestrictionAllowed,
-        ...(includeRoomDamage &&
-        grant.targets[0]!.ordinaryUseRestrictionAllowed &&
-        !grant.targets[0]!.exterior &&
-        grant.targets[0]!.correctiveActorIds.length
-          ? {
-              roomDamage:
-                "For a new enduring ordinary-use restriction caused by physical damage, add roomKeeps:[same-reply keep labels] to its condition. Link at most four distinct observable enduring Room adds or replacements across the occurrence, each to one condition. Cite the same Player-seen narration on each keep. The narration requires the circumstance, and the restriction and Room changes are one required outcome.",
-            }
-          : {}),
         situations: grant.situations.map(({ id, status, scope }) => ({ id, status, scope })),
         conditions: grant.conditions.map(({ id, restriction, endsAt, clearedAt }) => ({
           id,
@@ -210,7 +231,11 @@ export function applyNarrationCircumstance(
     (condition.roomKeeps ?? []).map((id) => {
       const proposed = keeps.filter((keep) => asRecord(keep).id === id);
       memoryRequire(proposed.length === 1, "Room damage needs its exact same-reply keep label");
-      const keep = readContinuityProposal(proposed[0]);
+      const keep = readContinuityProposal(
+        proposed[0],
+        false,
+        (readset.writerBeats === 4 || readset.writerBeats === 5) && asRecord(proposed[0]).roomResult === true,
+      );
       memoryRequire(keep.for === "room", "Room damage cannot link an actor keep");
       return { id, root: keep.replace ?? continuityRootId(state.seed, readset.admission.operationId + ":" + id) };
     }),

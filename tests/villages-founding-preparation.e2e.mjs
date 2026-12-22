@@ -12,7 +12,9 @@ const screenshotDir = process.env.VILLAGES_SCREENSHOT_DIR;
 if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 await withBrowser(browser, async () => {
   for (const width of [1366, 390, 320]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const page = await browser.newPage({
+      viewport: { width, height: width === 320 ? 480 : width === 390 ? 720 : 768 },
+    });
     await mockEngineLookups(page);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -112,11 +114,23 @@ await withBrowser(browser, async () => {
     const root = page.locator(".villages-forging-preparing");
     await expect(root.getByRole("heading", { name: "Preparing your village" })).toBeVisible();
     await expect(root.getByRole("button", { name: "Enter village", exact: true })).toHaveCount(0);
-    const details = root.getByRole("region", { name: "Current preparation" });
-    await expect(details).toBeVisible();
-    await expect(details).toContainText("Waiting for Fixture System to write starting venue details");
-    await expect(details).toContainText("Attempt 1");
-    await expect(details).not.toContainText("of 3");
+    const status = root.getByRole("status");
+    const progress = root.getByRole("progressbar", { name: "Founding progress" });
+    const fits = async () => {
+      await expect(root.locator(".villages-founding-progress")).toBeInViewport({ ratio: 1 });
+      assert.ok(
+        await root.evaluate(
+          (element) =>
+            element.scrollWidth <= element.clientWidth + 1 && element.scrollHeight <= element.clientHeight + 1,
+        ),
+        "Founding fits without scrolling",
+      );
+    };
+    await expect(status).toHaveText("Setting up venues…");
+    await expect(progress).toBeVisible();
+    await expect(root).not.toContainText("Fixture System");
+    await expect(root).not.toContainText("Attempt");
+    await fits();
     snapshot.foundingPreparation = {
       ...snapshot.foundingPreparation,
       venueDetailsSeeded: true,
@@ -125,9 +139,10 @@ await withBrowser(browser, async () => {
       currentZoneId: "private:base",
       privateSpacesReady: 1,
     };
-    await expect(details).toContainText("Waiting for Fixture System to write this private space for Signal Loft");
-    await expect(root.getByText("1 of 4 private spaces ready", { exact: true })).toBeVisible();
-    await expect(details).not.toContainText("PRIVATE CONTENT");
+    await expect(status).toHaveText("Furnishing private spaces (2 of 4)…");
+    await expect(progress).toHaveAttribute("value", "1");
+    await expect(root).not.toContainText("Signal Loft");
+    await fits();
     if (screenshotDir && width !== 320)
       await page.screenshot({ path: resolve(screenshotDir, `private-preparation-${width}.png`) });
     snapshot.foundingPreparation = {
@@ -141,10 +156,10 @@ await withBrowser(browser, async () => {
       attempt: 4,
       completedIds: ["feddy"],
     };
-    await expect(details).toContainText("Waiting for Fixture System to write an Agenda for Aqua");
-    await expect(root.getByRole("row", { name: /Aqua/ })).toContainText("Attempt 4");
-    await expect(root.getByRole("columnheader", { name: "Initial Wish" })).toBeVisible();
-    await expect(root.getByRole("status").filter({ hasText: "1 of 3 residents ready" })).toBeVisible();
+    await expect(status).toHaveText("Planning Aqua’s week…");
+    await expect(progress).toHaveAttribute("value", "6");
+    await expect(root.getByRole("table")).toHaveCount(0);
+    await fits();
     if (screenshotDir && width !== 320)
       await page.screenshot({ path: resolve(screenshotDir, `resident-preparation-${width}.png`) });
     snapshot.foundingPreparation = {
@@ -155,20 +170,23 @@ await withBrowser(browser, async () => {
       error: "",
       venueDetailsSeeded: true,
     };
-    await expect(details).toContainText("Preparing private spaces");
+    await expect(status).toHaveText("Getting everyone settled…");
     snapshot.foundingPreparation = {
       ...snapshot.foundingPreparation,
       status: "failed",
-      error: "Signal Loft · Fixture System · limit 3000 · finish length: Output was truncated.",
+      error: "Signal Loft. Output was truncated.",
     };
-    await expect(root.getByRole("button", { name: "Retry failed", exact: true })).toBeVisible();
-    await expect(root.getByRole("alert")).toContainText("Output was truncated");
-    const connections = root.getByText("Change connections", { exact: true });
-    await expect(connections).toHaveCSS("list-style-type", "none");
-    await expect(root).not.toContainText("Completed work is saved");
-    await root.getByRole("button", { name: "Retry failed", exact: true }).click();
+    await expect(root.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    await expect(root.getByText("Copy error report")).toBeHidden();
+    await expect(root.getByText(/may charge for both/)).toBeVisible();
+    await fits();
+    const connections = root.getByText("Details and connections", { exact: true });
+    await connections.click();
+    await expect(root.getByText(/Output was truncated/)).toBeVisible();
+    await connections.click();
+    await root.getByRole("button", { name: "Retry", exact: true }).click();
     await expect.poll(() => retries).toBe(1);
-    await expect(details).toContainText("Preparing private spaces");
+    await expect(status).toHaveText("Getting everyone settled…");
     snapshot.foundingPreparation = {
       ...snapshot.foundingPreparation,
       status: "failed",
@@ -182,13 +200,16 @@ await withBrowser(browser, async () => {
       },
     };
     snapshot.villagers.push({ characterId: "newcomer", name: "New arrival" });
-    await expect(root.getByRole("button", { name: "Retry failed", exact: true })).toBeVisible();
+    await expect(root.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
-    await expect(root.getByText("Invalid response", { exact: true })).toBeVisible();
+    await expect(root.getByRole("alert")).toContainText("Aqua’s Wish");
+    await expect(root.getByText(/Invalid response/)).toBeHidden();
+    await expect(root.getByRole("button", { name: /Retry/ })).toHaveCount(1);
+    await fits();
     await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
     assert.equal(retries, 1, "Reloading a failed Founding does not retry it");
-    const retry = root.getByRole("button", { name: "Retry failed", exact: true });
+    const retry = root.getByRole("button", { name: "Retry", exact: true });
     assert.ok((await retry.boundingBox()).height >= 44);
     if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, `preparation-recovery-${width}.png`) });
     await retry.click();
@@ -272,15 +293,17 @@ await withBrowser(browser, async () => {
         text: "They are siblings.",
       });
       snapshot.backgroundWork[0].status = "running";
+      delete snapshot.foundingPreparation.historyConflict;
       return fulfill(route, { json: inspection });
     });
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(root).toBeVisible();
     const history = root.getByRole("region", { name: "Starting history" });
-    await expect(history).toContainText("Needs review");
+    await fits();
     const lore = history.getByRole("region", { name: "Starting lore" });
     await expect(lore.getByRole("button", { name: "Use all 30 entries this time" })).toBeVisible();
+    await expect(history.getByText("Model connections", { exact: true })).toBeInViewport({ ratio: 1 });
     assert.equal(loreChoices, 0);
     assert(await lore.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, "starting-lore-" + width + ".png") });
@@ -288,15 +311,27 @@ await withBrowser(browser, async () => {
     await expect(lore).toHaveCount(0);
     assert.equal(loreChoices, 1);
     assert.equal(inspected, 0, "Private history is read only after explicit Inspect");
-    await expect(root.getByText("Inspect starting history", { exact: true })).toHaveCSS("list-style-type", "none");
-    await root.getByRole("button", { name: "Retry starting history", exact: true }).click();
+    const retryHistory = history.getByRole("button", { name: "Retry", exact: true });
+    await retryHistory.click();
     await expect.poll(() => retries).toBe(3);
-    await expect(root.getByText("Starting history output was truncated.")).toBeVisible();
-    await root.getByRole("button", { name: "Retry starting history", exact: true }).click();
+    await expect(history.getByText("Starting history output was truncated.")).toBeHidden();
+    await expect(history.getByRole("alert")).toContainText("may charge for both");
+    await fits();
+    await connections.click();
+    await expect(history.getByText("Starting history output was truncated.")).toBeVisible();
+    await connections.click();
+    await retryHistory.click();
     await expect.poll(() => historyRetries).toBe(1);
-    await root.getByText("Inspect starting history", { exact: true }).click();
+    await expect(status).toHaveText("Reading starting history…");
     inspection = { ...inspection, conflicts: [conflict] };
     snapshot.backgroundWork[0].status = "completed";
+    snapshot.foundingPreparation.historyConflict = true;
+    const review = root.getByText("Review question", { exact: true });
+    await expect(review).toBeVisible();
+    await expect(retryHistory).toHaveCount(0);
+    assert.equal(inspected, 0, "No private content before review");
+    await fits();
+    await review.click();
     await expect(root.getByText(conflict.question, { exact: true })).toBeVisible();
     await root.getByRole("textbox", { name: "Clarification", exact: true }).fill("They are siblings.");
     assert.ok(

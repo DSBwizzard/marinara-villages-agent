@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createRepairTransactionCodec, type ReplayWrite } from "./repair-transaction-codec.js";
 import { BACKGROUND_COMPLETION_KIND, retainReplacedBackgroundReceipts } from "./background-completions.js";
 import {
+  repairClock,
   repairDigest,
   repairDocumentDigest,
   type RepairDocument,
@@ -229,8 +230,13 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
         if (current && !(await raw.remove(PACKAGE, id, current.revision))) throw conflict("Repair deletion changed.");
       } else {
         let data = write.after.data;
-        if (id === "villages-village" && current)
-          data = { ...(data as object), clock: (current.data as Record<string, unknown>).clock };
+        if (
+          id === "villages-village" &&
+          current &&
+          (data as Record<string, unknown>).seed === (current.data as Record<string, unknown>).seed &&
+          (data as Record<string, unknown>).setupAt === (current.data as Record<string, unknown>).setupAt
+        )
+          data = { ...(data as object), clock: repairClock(current.data, data) };
         const fields = { ...write.after, data, packageId: PACKAGE, updatedAt: new Date().toISOString() };
         if (current) {
           if (!(await raw.update({ ...fields, expectedRevision: current.revision })))
@@ -483,7 +489,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       if (mode === "scene-retry")
         throw new VillagesRequestError(
           409,
-          "Other Village work is saving. Try Retry again shortly.",
+          "Other Village work is saving. Choose Recover saved retry in the Scene menu to finish without a new GM request.",
           "SCENE_RETRY_BUSY",
         );
       if (mode === "departure-recovery") throw conflict("Earlier Village work is still settling.", "STORAGE_SETTLING");
@@ -544,7 +550,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
               throw conflict("A reviewed record changed. Review the repair again.");
             const after = write.after ? structuredClone(write.after) : null;
             if (after?.id === "villages-village" && current)
-              after.data = { ...(after.data as object), clock: (current.data as Record<string, unknown>).clock };
+              after.data = { ...(after.data as object), clock: repairClock(current.data, after.data) };
             staged.set(id, { before: clean(current), after });
             if (after) revisions.set(id, (current?.revision ?? 0) + 1);
           }
@@ -566,6 +572,12 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
   }
   async function publish(id: string, transaction: RepairTransaction) {
     const writes = transaction.writes;
+    // Reject a stale clock before writing a recovery journal. Ordinary observation is harmless.
+    const root = writes.find((write) => write.after?.id === "villages-village");
+    if (root?.after && root.before) {
+      const live = await physicalGet(PACKAGE, "villages-village");
+      if (live) repairClock(live.data, root.after.data);
+    }
     admission.epoch++;
     try {
       const saved = await saveControl({ version: 3, epoch: admission.epoch, pending: { id, writes } });

@@ -4,8 +4,7 @@ import type { VillageState } from "../models/world.js";
 import type { MailContinuityPlan } from "../models/social-mail.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { readMailboxState, assertMailboxRetention } from "../decoding/mailbox-codec.js";
-import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
-import { capturedSceneCalendar } from "./scene-calendar.js";
+import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import {
   applyContinuityWrite,
   assertContinuityProvenance,
@@ -19,7 +18,7 @@ import {
   continuityVersionId,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode, protectedGenerationSources } from "./episodes.js";
+import { appendEpisode, gmEpisodeView, protectedGenerationSources } from "./episodes.js";
 import { mailReceipt, mailEvidence, type MailIdentity } from "./mail-evidence.js";
 import { prepareContinuityKeep } from "./narration-keep.js";
 import { applySceneAppointment, assertCurrentOfferDecision, cloneAppointmentState } from "./agenda-overview.js";
@@ -110,6 +109,17 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       : original?.status === "delivered" && !original.readAt,
     "mail stage is no longer eligible",
   );
+  if (phase === "read" && reading && original) {
+    const proof = mailReceipt(state.seed, original, text, "written", memoryHash(reading));
+    const written = state.episodes.records.find((row) => row.id === proof.id);
+    memoryRequire(
+      written?.commandReceipts.some((row) => memoryHash(row) === memoryHash(proof)),
+      "delivered letter lost its writing receipt",
+    );
+    const body = gmEpisodeView(written, state.continuity, [{ kind: "actor", ...original.from }], state.episodes);
+    if (original.withheld || !body?.letters?.some((row) => row.id === "mail:" + proof.mail!.sourceHash))
+      throw new MailProtectionChanged("mail source protection changed");
+  }
   const generated = phase === "written" && mail.from.id !== "player",
     roomContext = publication.roomContext,
     references = episodeContextActors(
@@ -124,13 +134,22 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           (unit) => !roomContext.provenance.includes(unit),
         ),
     );
+  // A frozen read receipt learns only the checked letter body. Stages writing
+  // new memories still require the entire captured screening context.
+  const receiptOnly =
+    phase === "read" &&
+    !!reading &&
+    mail.to.id === "player" &&
+    !publication.keep.length &&
+    !publication.requires.length;
   const protectionCurrent =
+    receiptOnly ||
     publication.admission.protectionFingerprint ===
-    continuityProtectionFingerprint(state.continuity, [
-      ...[mail.from, mail.to].map((party) => ({ kind: "actor" as const, ...party })),
-      ...references.filter((holder) => holder.id !== mail.from.id && holder.id !== mail.to.id),
-      ...(phase === "read" && !publication.keep.length ? [] : rooms),
-    ]);
+      continuityProtectionFingerprint(state.continuity, [
+        ...[mail.from, mail.to].map((party) => ({ kind: "actor" as const, ...party })),
+        ...references.filter((holder) => holder.id !== mail.from.id && holder.id !== mail.to.id),
+        ...(phase === "read" && !publication.keep.length ? [] : rooms),
+      ]);
   if (!protectionCurrent && phase === "read") throw new MailProtectionChanged("mail continuity protection changed");
   memoryRequire(protectionCurrent, "mail continuity protection changed");
   memoryRequire(
@@ -210,11 +229,6 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       at: relationshipAt,
       actors: parties.map(({ id, incarnation }) => ({ id, incarnation })),
       relationshipActors: relationshipActors(state),
-      relationshipCalendar: relationshipCalendar(
-        state,
-        capturedSceneCalendar({ startedAt: relationshipAt }, state.timeZone),
-        publication.historical,
-      ),
       blockedSources: blocked,
     },
     effects: SceneEffectResult[] = [],

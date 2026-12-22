@@ -13,7 +13,16 @@ export async function openCharacterTools(page) {
 
 export async function clickCharacterTool(page, name) {
   const tools = await openCharacterTools(page);
-  await tools.getByRole("button", { name, exact: true }).click();
+  if (
+    name === "Inspect" ||
+    (name === "Inspect Agenda" && !(await tools.getByRole("button", { name: "View private Agenda" }).isVisible()))
+  )
+    await tools.getByRole("button", { name: "REPAIR", exact: true }).click();
+  const label =
+    { Inspect: "View private records", "Inspect Agenda": "View private Agenda", "Leave Inspect": "Leave REPAIR" }[
+      name
+    ] ?? name;
+  await tools.getByRole("button", { name: label, exact: true }).click();
 }
 const expectations = new WeakMap();
 const deskAssets = {

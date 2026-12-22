@@ -1,3 +1,8 @@
+import type { SimulationRepeat } from "../../../shared/contracts/clock.js";
+import { isVillageBackgroundPace, simulationAllowance } from "../../../shared/helpers/activity-policy.js";
+import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
+import { allResidentHistoriesPending } from "../../domain/rules/starting-history.js";
+import { activityDate } from "../../domain/rules/event-attempts.js";
 import { placeRegistry } from "../../domain/rules/places.js";
 import { cardCharacters, findCardCharacter } from "../../domain/rules/visitors.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
@@ -47,7 +52,12 @@ import type { VillageState } from "../../domain/models/world.js";
 import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
 import { continuityHolderKey } from "../../domain/rules/continuity.js";
-import { repairableSceneLines, repairSceneLine } from "../../domain/rules/scene-line-repair.js";
+import {
+  publicSceneReply,
+  repairableSceneLines,
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../../domain/rules/scene-line-repair.js";
 import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
 import { validateBackgroundJobRecord } from "../../adapters/storage/background-responses.js";
 import { readDeliveredLetter } from "../../domain/rules/mail-delivery.js";
@@ -77,6 +87,17 @@ import {
   type HistoryHeader,
 } from "./repair-storage.js";
 
+import { villageWorldScope } from "../../domain/rules/village-identity.js";
+import { PRIVATE_DIAGNOSTICS_ID } from "../../adapters/observability/private-diagnostics.js";
+import { readSceneResponseReceipt, sceneResponseReceiptId } from "../../adapters/storage/scene-response-receipts.js";
+import { readSceneTerminal } from "../scenes/scene-terminal.js";
+import {
+  backgroundCompletionId,
+  readBackgroundCompletion,
+  worldBackgroundCompletions,
+} from "../../adapters/storage/background-completions.js";
+import { backgroundSlotId } from "../../domain/rules/background-revision.js";
+import type { Job } from "../../domain/models/background-model.js";
 const PKG = "villages",
   PLAN = "repair-plan",
   HISTORY = "repair-history",
@@ -126,6 +147,12 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
         row.revision =
           Math.max(row.revision, current.narrative?.[key].find((item) => item.id === row.id)?.revision ?? 0) + 1;
   }
+  prior.backgroundPace = current.backgroundPace;
+  prior.villageLife = current.villageLife;
+  prior.eventAttempts = structuredClone(current.eventAttempts);
+  prior.automaticZonePictures = current.automaticZonePictures;
+  if (current.spontaneousEvents) prior.spontaneousEvents = true;
+  else delete prior.spontaneousEvents;
   prior.zonePictureBudget = structuredClone(current.zonePictureBudget);
   prior.zonePictureEpoch = Math.max(prior.zonePictureEpoch ?? 0, current.zonePictureEpoch ?? 0) + 1;
   for (const map of prior.maps)
@@ -152,7 +179,7 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
 }
 function assertSettledMail(state: VillageState) {
   if (Object.values(state.mailbox.messages).some((message) => message.status === "pending"))
-    throw conflict("Resolve pending correspondence before restoring a checkpoint.");
+    throw conflict("Resolve pending correspondence before changing the Village.");
 }
 function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId: string) {
   const display = (field: RepairField | undefined) => {
@@ -434,6 +461,44 @@ export function createRepairService(ports: RepairPorts) {
           });
         if (scene.status !== "closed") {
           openSceneIds.add(scene.id);
+          const turn = scene.submissions.at(-1);
+          if (
+            scene.status === "active" &&
+            !unfinished.length &&
+            (!scene.operation || scene.operation.status === "complete") &&
+            turn?.mode === "chat" &&
+            turn.acceptance.status === "applied" &&
+            !turn.plan &&
+            !turn.sceneAction &&
+            !turn.accessRequest &&
+            !turn.moveWithZoneId &&
+            !turn.rememberFor
+          ) {
+            const episode = episodesByScene.get(scene.id)?.find((row) => row.id === turn.episodeId);
+            const lines = episode && publicSceneReply(state, episode);
+            if (episode && lines) {
+              const corrections = sceneLineCorrections(state, scene.id, [episode]);
+              result.push({
+                id: repairId("scene-line", episode.id + ":reply"),
+                topic: "world",
+                title: scene.placeName + ", latest reply",
+                summary: "Correct what witnesses remember. Keep the original playback and saved outcomes.",
+                fields: [
+                  {
+                    key: "text",
+                    label: "What actually happened",
+                    type: "text",
+                    value: corrections.get(lines.at(-1)!.id) ?? "",
+                    multiline: true,
+                  },
+                ],
+                source: lines.map((line) => line.content),
+                actions: [{ id: "correct", label: "Correct reply" }],
+                related: [],
+                revision: scene.sceneRevision,
+              });
+            }
+          }
           continue;
         }
         const annotation = await documents.getById(PKG, docId("repair-annotation", scene.id));
@@ -868,6 +933,8 @@ export function createRepairService(ports: RepairPorts) {
             "management",
             "zone-details",
             "appointment",
+            "home",
+            "home-proposal",
             "routine",
             "work",
             "visitor",
@@ -1365,6 +1432,96 @@ export function createRepairService(ports: RepairPorts) {
     await gate.commit(id, result.transaction);
     return result.value;
   }
+  // Validate the retiring world while the same exclusive journal owns every
+  // deletion. An interrupted publication will finish before the next activation.
+  async function startOver<T>(scope: string, replace: (seed: string) => Promise<T>) {
+    return gate.commitDepartureRecovery(randomUUID(), async () => {
+      const state = await read();
+      if (villageWorldScope(state) !== scope) throw conflict("This Village changed. Reload before starting over.");
+      if (await sceneOpen()) throw conflict("Finish the active Scene before starting over.");
+      if (state.returnCatchup?.batch && !["completed", "cancelled"].includes(state.returnCatchup.batch.status))
+        throw conflict("Finish Village catch-up before starting over.");
+      assertSettledMail(state);
+      const sources: Doc[] = [];
+      for (const kind of [...GAME_KINDS, "background-work", "background-history"])
+        sources.push(...(await documents.list(PKG, kind)));
+      const owned = storage.worldSources(sources, state, false);
+      const retired: Doc[] = [];
+
+      const acknowledged = new Set(worldBackgroundCompletions(state).map(backgroundCompletionId));
+      for (const row of owned) {
+        if (row.kind === "venue-visit") {
+          const scene = await readSceneWorkIndex(documents, row.data);
+          if (
+            scene.status !== "closed" ||
+            scene.abandonedOperations?.some((op) =>
+              Object.values(op.attempts).some((attempt) => attempt.status === "dispatching"),
+            ) ||
+            (scene.operation && scene.operation.status !== "complete") ||
+            (scene.submissions && pendingProgressTurns(scene, state.foundedAt).length)
+          )
+            throw conflict("Resolve unfinished Scene work before starting over.");
+        } else if (row.kind === "scene-terminal") {
+          const id = row.id.slice("villages-scene-terminal-".length);
+          if (readSceneTerminal(row.data, id).villageSeed !== state.seed)
+            throw conflict("This Scene belongs to another Village.");
+        } else if (row.kind === "background-work" || row.kind === "background-history") {
+          const job = row.data as Job;
+          const proof = backgroundCompletionId({
+            format: 1,
+            seed: job.seed,
+            slotId: backgroundSlotId(job),
+            jobId: job.id,
+          });
+          const receipt = await documents.getById(PKG, proof);
+          if (receipt) readBackgroundCompletion(receipt);
+          const recovery = backgroundRecoveryState(job);
+          const untouched =
+            job.status === "paused" &&
+            !job.requests &&
+            !job.steps.length &&
+            !job.attemptHistory?.length &&
+            !job.hasResult &&
+            !job.partialResult &&
+            job.result === undefined;
+          if (
+            job.replacement ||
+            backgroundRecoveryState({ ...job, status: "obsolete" }) === "uncertain" ||
+            (recovery === "pending" && !untouched) ||
+            (recovery === "recoverable" && job.status !== "completed" && !receipt && !acknowledged.has(proof))
+          )
+            throw conflict("Resolve pending or uncertain background work before starting over.");
+          retired.push(row);
+        } else if (row.kind === "repair-annotation") retired.push(row);
+      }
+      for (const row of await documents.list(PKG, "generation-response")) {
+        const data = asRecord(row.data);
+        if (data.purpose !== "scene" || data.villageSeed !== state.seed) continue;
+        const receipt = readSceneResponseReceipt(row.data);
+        // Restoring or deleting a checkpoint can remove both visit and terminal.
+        // The validated receipt is scoped to the retiring Village independently.
+        if (
+          row.id !== sceneResponseReceiptId(receipt.signature) ||
+          receipt.villageSeed !== state.seed ||
+          receipt.pending.length
+        )
+          throw conflict("Resolve pending Scene responses before starting over.");
+        retired.push(row);
+      }
+      for (const kind of [PLAN, HISTORY, CHECKPOINT]) {
+        for (const row of await documents.list(PKG, kind)) {
+          const data = asRecord(row.data);
+          if (data.seed === state.seed && data.setupAt === state.setupAt) retired.push(row);
+        }
+      }
+      await storage.retireReferences(retired);
+      const log = await documents.getById(PKG, PRIVATE_DIAGNOSTICS_ID);
+      if (log?.kind === "private-diagnostics") retired.push(log);
+      for (const row of retired)
+        if (!(await documents.remove(PKG, row.id, row.revision))) throw conflict("Saved work changed. Try again.");
+      return replace(state.seed);
+    });
+  }
   async function recoverDeparture(target: { seed: string; setupAt: string; batchId: string }) {
     return gate.commitDepartureRecovery(randomUUID(), async () => {
       const state = await read();
@@ -1388,8 +1545,8 @@ export function createRepairService(ports: RepairPorts) {
           value.until,
           value.budgetDate,
           value.dailyReviewLimit,
+          value.retryIncluded,
           value.opportunityLimit,
-          value.relationshipRefresh,
           value.opportunities,
           value.records?.map(({ opportunityId, status, outcome }) => [
             opportunityId,
@@ -1488,7 +1645,15 @@ export function createRepairService(ports: RepairPorts) {
       return "unmatched";
     });
   }
-  async function restore(id: string, operationId: string): Promise<RepairReview> {
+  async function restore(id: string, operationId: string, repeat?: SimulationRepeat): Promise<RepairReview> {
+    if (
+      repeat !== undefined &&
+      (!repeat ||
+        !isVillageBackgroundPace(repeat.pace) ||
+        typeof repeat.runId !== "string" ||
+        !Number.isSafeInteger(repeat.revision))
+    )
+      throw badRequest("Review the simulation again.");
     validateId(id);
     validateId(operationId);
     if (await sceneOpen())
@@ -1523,7 +1688,37 @@ export function createRepairService(ports: RepairPorts) {
         ? await createMemoryPayloadStore(documents).read(targetHead, targetData as unknown as VillageState)
         : emptyMemoryPayload();
       if (!targetPayload) throw conflict("The checkpoint continuity payload is unavailable.");
-      assertSettledMail(coerceVillageState({ ...targetData, ...targetPayload }));
+      const target = coerceVillageState({ ...targetData, ...targetPayload });
+      assertSettledMail(target);
+      const previous = state.eventAttempts?.simulation;
+      const clock = state.clock;
+      if (repeat) {
+        // The original step 1 receipt must immediately follow the checkpoint. Never accept a client date.
+        const first = clock?.advanceReceipts?.[target.clock?.advanceReceipts?.length ?? 0];
+        if (
+          !clock ||
+          !previous ||
+          previous.restored ||
+          previous.steps !== 336 ||
+          !previous.startedAt ||
+          previous.id !== repeat.runId ||
+          previous.startingPoint !== id ||
+          clock.revision !== repeat.revision ||
+          clock.lastAdvance?.actionId !== previous.actionId ||
+          previous.step === 0 ||
+          checkpointData.mode !== "manual" ||
+          target.clock?.simulationAt !== undefined ||
+          first?.actionId !== (previous.repeatOf ?? previous.id) ||
+          first.milliseconds !== 1800000 ||
+          !foundingActivityReady(target) ||
+          target.timeZone !== state.timeZone ||
+          target.villagers.length !== repeat.residents ||
+          checkpointDocuments.some((row) => row.kind === "venue-active" && !!asRecord(row.data).sessionId)
+        )
+          throw conflict("This week or its starting point changed. Refresh Debug.");
+        if (repeat.pace !== "off" && allResidentHistoriesPending(target))
+          throw conflict("Starting histories were incomplete at this starting point. Choose Off or start a new week.");
+      }
       for (const row of await documents.list(PKG, "background-work")) {
         validateBackgroundJobRecord(row);
         if (["pending", "recoverable", "uncertain"].includes(backgroundRecoveryState(row.data)))
@@ -1571,13 +1766,13 @@ export function createRepairService(ports: RepairPorts) {
       const data = root.data as Record<string, unknown>;
       for (const key of [
         "clock",
-        "eventAttempts",
         "returnCatchup",
         "planningUsage",
         "lastPlanningDate",
         "processedActionIds",
         "backgroundReceipts",
         "backgroundPace",
+        "villageLife",
         "narrativeConsequence",
         "selectedLorebookIds",
         "loreTokenBudget",
@@ -1599,9 +1794,55 @@ export function createRepairService(ports: RepairPorts) {
         : emptyMemoryPayload();
       if (!payload) throw conflict("The checkpoint’s Memories payload is unavailable.");
       const restored = coerceVillageState({ ...data, ...payload });
-      if (restored.residentPlans.selectedDate < state.residentPlans.selectedDate)
+      if (!repeat && restored.residentPlans.selectedDate < state.residentPlans.selectedDate)
         restored.residentPlans.selectedDate = state.residentPlans.selectedDate;
+      // Spending and retry identities survive a restore. Decisions describe only the restored world.
+      const savedDecisions = restored.eventAttempts?.decisions;
       advanceRestoredRevisions(restored, state);
+      if (restored.eventAttempts) {
+        if (repeat && previous?.startedAt && clock) {
+          const start = Date.parse(previous.startedAt);
+          const through = activityDate(state, new Date(Date.parse(clock.trustedAt)));
+          const repeatId = randomUUID();
+          // Hold before step one. Only the confirming browser can request actual simulation steps.
+          // The ordinary clock and delivered/charged work keep all prior receipts.
+          restored.clock = {
+            ...structuredClone(clock),
+            revision: clock.revision + 1,
+            simulationAt: start,
+            advanceMs: Math.max(0, start - Date.now()),
+            replayUntilDate: clock.replayUntilDate > through ? clock.replayUntilDate : through,
+          };
+          restored.eventAttempts.simulation = {
+            id: repeatId,
+            retryIncluded: true,
+            repeatOf: previous.repeatOf ?? previous.id,
+            actionId: previous.actionId,
+            step: 0,
+            steps: 336,
+            startingPoint: id,
+            startedAt: previous.startedAt,
+            advancedAt: Date.now(),
+            pace: repeat.pace,
+            limit: simulationAllowance(repeat.pace, restored.villagers.length, 336),
+            used: 0,
+            meetings: 0,
+          };
+          restored.processedActionIds = target.processedActionIds;
+          restored.planningUsage = target.planningUsage;
+          restored.lastPlanningDate = target.lastPlanningDate;
+        } else if (restored.eventAttempts.simulation) {
+          // A restored world cannot resume the discarded run. Keep its usage and identity.
+          restored.eventAttempts.simulation.restored = true;
+          if (restored.clock?.simulationAt !== undefined) {
+            restored.clock.advanceMs = Math.max(0, restored.clock.simulationAt - Date.now());
+            delete restored.clock.simulationAt;
+            restored.clock.revision++;
+          }
+        }
+        if (savedDecisions) restored.eventAttempts.decisions = savedDecisions;
+        else delete restored.eventAttempts.decisions;
+      }
       if (restored.narrative) restored.narrative.claims = [];
       for (const venue of restored.venues) {
         const live = state.venues.find((v) => v.id === venue.id);
@@ -1632,18 +1873,18 @@ export function createRepairService(ports: RepairPorts) {
           ),
         })),
       };
+      const restoredAt = (
+        restored.clock?.simulationAt !== undefined
+          ? new Date(restored.clock.simulationAt)
+          : villageNow(restored.clock?.advanceMs ?? 0)
+      ).toISOString();
       for (const situation of restored.narrative?.situations ?? [])
-        retainAdministrativeCircumstance(
-          restored,
-          situation.id,
-          operationId,
-          villageNow(restored.clock?.advanceMs ?? 0).toISOString(),
-        );
+        retainAdministrativeCircumstance(restored, situation.id, operationId, restoredAt);
       restored.dismissedNoticeIds = [...new Set([...restored.dismissedNoticeIds, ...state.dismissedNoticeIds])];
       for (const letter of Object.values(restored.mailbox.messages))
         if (letter.status === "delivered" && letter.to.id === "player" && !letter.readAt) {
           try {
-            readDeliveredLetter({ ...restored }, letter.id, villageNow(restored.clock?.advanceMs ?? 0).toISOString());
+            readDeliveredLetter({ ...restored }, letter.id, restoredAt);
           } catch (error) {
             throw conflict(
               "The checkpoint's unread mail needs recovery: " +
@@ -1703,14 +1944,17 @@ export function createRepairService(ports: RepairPorts) {
       kind: "restore",
       id: operationId,
       token: randomUUID(),
-      title: `Restore ${checkpointData.title}`,
+      ...(repeat ? { repeatId: simulation.value.after.eventAttempts?.simulation?.id } : {}),
+      title: repeat ? "Repeat simulation week" : `Restore ${checkpointData.title}`,
       changes: [
         { label: "Whole Village", before: "Current progress", after: `Checkpoint from ${checkpointData.at}` },
         ...before.map((field, i) => ({ label: field.label, before: field.value, after: after[i].value })),
       ],
       affected: [
         "Memories, people, places, relationships, progress and saved Scenes return to this checkpoint.",
-        "Current time, spending records and purchased responses are retained.",
+        repeat
+          ? "The clock returns to the simulation start. Previous charges and purchased responses remain."
+          : "Current time, spending records and purchased responses are retained.",
         "A new checkpoint preserves the current Village.",
       ],
       related: [],
@@ -1721,7 +1965,7 @@ export function createRepairService(ports: RepairPorts) {
       operationId,
       recordId: repairId("checkpoint", id),
       action: "restore",
-      values: {},
+      values: repeat ? { repeat: repairDigest(repeat) } : {},
       knowers: [],
       expectedRecord: repairDigest(checkpointData),
     };
@@ -1801,7 +2045,19 @@ export function createRepairService(ports: RepairPorts) {
     cancelReview: owned(cancelReview),
     undo: owned(undo),
     createCheckpoint: owned(createCheckpoint),
+    hasStartingPoint: owned(async (id: string, state: Pick<VillageState, "seed" | "setupAt">) => {
+      validateId(id);
+      const saved = await storage.readCheckpoint(id);
+      return (
+        !!saved &&
+        !("deleted" in saved.value) &&
+        saved.value.mode === "manual" &&
+        saved.value.seed === state.seed &&
+        saved.value.setupAt === state.setupAt
+      );
+    }),
     restore: owned(restore),
+    startOver,
     recoverDeparture,
     deleteCheckpoint: owned(deleteCheckpoint),
     runScheduledCheckpoint: owned(runScheduledCheckpoint),

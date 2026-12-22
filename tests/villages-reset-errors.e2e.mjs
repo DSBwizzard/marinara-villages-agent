@@ -111,14 +111,14 @@ await withBrowser(browser, async () => {
         db.close();
         return record;
       }, name);
-    const reset = page.getByRole("button", { name: "Erase Village", exact: true });
+    const reset = page.getByRole("button", { name: "Start over", exact: true });
     await reset.click();
     assert.equal(resets, 0, "Arming reset never deletes data");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     assert.equal(resets, 0);
     for (let attempt = 1; attempt <= 3; attempt++) {
       await reset.click();
-      await page.getByRole("button", { name: "Erase Village permanently", exact: true }).click();
+      await page.getByRole("button", { name: "Confirm start over", exact: true }).click();
       await expect.poll(async () => !(await state()).busy).toBe(true);
       assert.equal(resets, attempt, "No automatic reset retry");
       if (attempt < 3) {

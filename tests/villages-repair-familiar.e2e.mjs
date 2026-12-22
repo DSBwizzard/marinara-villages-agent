@@ -48,64 +48,19 @@ await withBrowser(browser, async () => {
       const partner = page.getByRole("combobox", { name: "Relationship with" });
       await expect(partner).toHaveValue('["relationship","nora","player"]');
       await expect(page.getByRole("button", { name: "Back to Relationships" })).toHaveCount(0);
-      const slider = page.getByRole("slider", { name: "Adjust Warmth", exact: true });
-      await expect(slider).toHaveValue("50");
-      await expect(slider).toBeInViewport({ ratio: 1 });
-      const romance = page.getByRole("slider", { name: "Adjust Romantic interest", exact: true });
-      await expect(romance).toHaveValue("3");
-      await expect(romance).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("meter", { name: "Warmth toward the selected person" })).toHaveAttribute(
-        "aria-valuenow",
-        "50",
-      );
-      if (width >= 390) {
-        const score = page.getByRole("spinbutton", { name: "Warmth", exact: true });
-        const sliderBox = await slider.boundingBox();
-        const scoreBox = await score.boundingBox();
-        expect(scoreBox.x).toBeGreaterThan(sliderBox.x + sliderBox.width);
-        expect(Math.abs(scoreBox.y - sliderBox.y)).toBeLessThan(2);
-        const tracks = await page
-          .locator('.repair-field[data-score] :is(.villages-relationship-bar, input[type="range"])')
-          .evaluateAll((nodes) =>
-            nodes.map((node) => {
-              const { x, width } = node.getBoundingClientRect();
-              return { x, width };
-            }),
-          );
-        expect(tracks).toHaveLength(3);
-        expect(tracks[1]).toEqual(tracks[0]);
-        expect(tracks[2]).toEqual(tracks[0]);
-        await slider.click({ position: { x: sliderBox.width / 2, y: sliderBox.height / 2 } });
-        await expect(slider).toHaveValue("0");
-        await partner.selectOption('["relationship","nora","ellis"]');
-        await expect(slider).toHaveValue("-25");
-        await page.getByRole("button", { name: "Discard", exact: true }).click();
-        await partner.selectOption('["relationship","nora","player"]');
-        await expect(slider).toHaveValue("0");
-        await page.getByRole("button", { name: "Discard", exact: true }).click();
-        await expect(slider).toHaveValue("50");
-      }
+      const view = page.getByRole("textbox", { name: /Perspective/ });
+      await expect(view).toHaveValue("I trust you with the key.");
+      await expect(view).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("meter")).toHaveCount(0);
       await capture("relationships");
-      if (name === "compact") {
-        await page.getByRole("button", { name: "Next", exact: true }).click();
-        await expect(page.getByRole("textbox", { name: "Perspective Note", exact: true })).toHaveValue(
-          "I trust you with the key.",
-        );
-        await page.getByRole("button", { name: "Previous", exact: true }).click();
-        await expect(romance).toBeInViewport({ ratio: 1 });
-      }
-      if (name === "phone")
-        await page
-          .locator(".villages-repair")
-          .screenshot({ path: ".build-tmp/repair-captures/390-mobile-relationship-scores.png" });
-      await page.getByRole("spinbutton", { name: "Warmth", exact: true }).fill("-42");
-      await expect(page.getByRole("meter", { name: "Warmth toward the selected person" })).toHaveAttribute(
-        "aria-valuenow",
-        "-42",
-      );
-      await expect(page.locator('.villages-romantic-hearts [data-fill="full"]')).toHaveCount(1);
-      await expect(page.locator('.villages-romantic-hearts [data-fill="half"]')).toHaveCount(1);
-      await capture("hearts");
+      await view.fill("I still want the key back.");
+      await partner.selectOption('["relationship","nora","ellis"]');
+      await expect(view).toHaveValue("I want to hear Ellis out.");
+      await partner.selectOption('["relationship","nora","player"]');
+      await expect(view).toHaveValue("I still want the key back.");
+      await page.getByRole("button", { name: "Discard", exact: true }).click();
+      await expect(view).toHaveValue("I trust you with the key.");
+      await view.fill("I still want the key back.");
       await f.section("home");
       await expect(page.getByRole("combobox", { name: "Home", exact: true })).toBeVisible();
       await capture("home");

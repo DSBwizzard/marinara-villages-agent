@@ -25,6 +25,11 @@ import {
 import { establishPlace } from "./helpers/places.fixture.js";
 import { findLocation } from "../packages/villages/src/server/domain/rules/places.js";
 import { applyAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
+import {
+  captureSleepingZoneTouches,
+  publishSleepingZoneTouches,
+} from "../packages/villages/src/server/domain/rules/sleeping-zone-touches.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import {
@@ -760,6 +765,7 @@ await runCase("native-repair/checkpoint", async () => {
   const f = await fixture();
   await f.repository.mutateAuthority((state) => {
     state.venues = [...[venueFixture({ id: "hall", name: "Hall" })], ...sharedVenuesFixture()];
+    state.venues[0].access!.managerIds = ["player"];
   });
   const checkpoint = await f.api.createCheckpoint("Before edit", "before-edit"),
     record = await wishRecord(f),
@@ -1071,6 +1077,47 @@ await runCase("repair-familiar/targets", async () => {
   });
   await f.api.apply(review.id, review.token);
   assert.deepEqual((await f.read()).venues[0].access?.managerIds, ["leo"]);
+
+  const zone = venue.zones!.find((zone) => zone.kind !== "exterior")!;
+  const zoneAccess = await f.api.inspect(repairId("access", venue.id, zone.id));
+  const appoint = await f.api.prepare({
+    operationId: "appoint-zone-manager",
+    recordId: zoneAccess.id,
+    expectedRecord: zoneAccess.token!,
+    action: "correct",
+    values: { inheritManagers: "custom", "manager:mara": true },
+    knowers: [],
+  });
+  await f.api.apply(appoint.id, appoint.token);
+
+  const managed = await f.api.inspect(management.id);
+  const vacancy = await f.api.prepare({
+    operationId: "clear-venue-manager",
+    recordId: managed.id,
+    expectedRecord: managed.token!,
+    action: "correct",
+    values: { "manager:leo": false },
+    knowers: [],
+  });
+  assert(vacancy.changes.some(({ after }) => after.includes(`Venue control: Nobody\n${zone.name}: Mara`)));
+  await f.api.apply(vacancy.id, vacancy.token);
+  assert.deepEqual((await f.read()).venues[0].access!.managerIds, []);
+
+  const delegated = await f.api.inspect(zoneAccess.id);
+  const clearZone = await f.api.prepare({
+    operationId: "clear-zone-manager",
+    recordId: delegated.id,
+    expectedRecord: delegated.token!,
+    action: "correct",
+    values: { "manager:mara": false },
+    knowers: [],
+  });
+  assert(clearZone.changes.some(({ after }) => after.includes(`${zone.name}: Nobody`)));
+  await f.api.apply(clearZone.id, clearZone.token);
+  f.reopen();
+  const vacant = (await f.read()).venues[0];
+  assert.deepEqual(vacant.zones!.find((row) => row.id === zone.id)!.access!.managerIds, []);
+  assert.deepEqual((await f.api.inspect(management.id)).source, ["Venue control: Nobody", `${zone.name}: Nobody`]);
 });
 
 await runCase("repair-familiar/work-booking", async () => {
@@ -1245,7 +1292,7 @@ await runCase("native-repair/scores", async () => {
     operationId: "exact-scores",
     recordId: id,
     action: "correct",
-    values: { warmth: 42, romance: 3 },
+    values: { perspective: "I enjoy his company but I still have doubts." },
     knowers: [],
     expectedRecord: (await f.api.inspect(id)).token!,
   };
@@ -1258,9 +1305,9 @@ await runCase("native-repair/scores", async () => {
   assert.deepEqual(await f.read(), saved);
   f.reopen();
   const rows = continuityRelationships(await f.read(), later);
-  assert.equal(rows[0].scores.find((row) => row.person.id === "leo")!.score, 42);
-  assert.equal(rows[0].scores.find((row) => row.person.id === "leo")!.romanticInterest, 3);
-  assert.equal(rows[1].scores.find((row) => row.person.id === "mara")!.score, 0);
+  assert(!JSON.stringify(rows).includes(request.values.perspective));
+  assert.equal((await f.api.inspect(id)).fields[0].value, request.values.perspective);
+  assert.equal((await f.api.inspect(repairId("relationship", "leo", "mara"))).fields[0].value, "");
 });
 
 await runCase("native-repair/snapshot-schedule", async () => {
@@ -1348,6 +1395,30 @@ await runCase("native-repair/expanded-editors", async () => {
   let saved = await f.read();
   assert(saved.venues.find((v) => v.id === venue.id)!.occupancy.playerHome);
   assert.equal(saved.venues.find((v) => v.id === venue.id)!.destinations!.mara!.sleep, zone.id);
+  const first = saved.villagers[0].sleepingZoneTouches!.id;
+  const furnish = () =>
+    f.repository.mutateAuthority(
+      (world) => {
+        const scope = captureSleepingZoneTouches(world, world.villagers[0]!, at)!;
+        publishSleepingZoneTouches(world, scope, "A basket of copper wire.\nA slate.\nA cloth roll.", at, true);
+      },
+      { memories: true },
+    );
+  await furnish();
+  f.reopen();
+  assert.match(observableRoomDescription(await f.read(), venue.id, zone.id, later), /copper wire/);
+  await apply(repairId("home", "mara"), "remove-home", { homeId: "", homeZoneId: "", sleepZoneId: "" });
+  f.reopen();
+  assert.doesNotMatch(observableRoomDescription(await f.read(), venue.id, zone.id, later), /copper wire/);
+  await apply(repairId("home", "mara"), "return-to-room", {
+    homeId: venue.id,
+    homeZoneId: zone.id,
+    sleepZoneId: zone.id,
+  });
+  assert.notEqual((await f.read()).villagers[0].sleepingZoneTouches!.id, first);
+  await furnish();
+  f.reopen();
+  assert.match(observableRoomDescription(await f.read(), venue.id, zone.id, later), /copper wire/);
   await apply(repairId("hours-mode", venue.id, zone.id), "custom-hours", { mode: "custom" });
   await apply(
     repairId("hours-period", venue.id, zone.id, "0"),
@@ -1538,12 +1609,13 @@ await runCase("native-repair/physical-environment", async () => {
   await apply(
     repairId("new-condition", venue.id, zone.id),
     "add-condition",
-    { observation: "The bench needs repair.", remedy: "Mend the bench.", restriction: "ordinary-use", endsAt: "" },
+    { observation: "The bench needs repair.", remedy: "Mend the bench.", endsAt: "" },
     "add",
   );
   state = await f.read();
   const condition = state.narrative!.conditions.at(-1)!;
   assert.equal(condition.zoneId, zone.id);
+  assert.equal(condition.restriction, "none");
   await apply(repairId("narrative-condition", condition.id), "clear-condition", { cleared: "yes" });
   await apply(
     repairId("narrative-weather", "new"),
@@ -1611,9 +1683,6 @@ await runCase("native-repair/metadata-identity", async () => {
     )!.about,
     subjects,
   );
-  await f.repository.mutateAuthority((state) => {
-    (state.wishFollowing ??= {})["mara:" + root.id] = false;
-  });
   const fulfilled = await f.prepare(record.id, "subject-fulfilled", undefined, ["mara"], "fulfill");
   await f.api.apply(fulfilled.id, fulfilled.token);
   const fix = async (id: string, op: string, values: Record<string, string | boolean>) => {
@@ -1636,7 +1705,6 @@ await runCase("native-repair/metadata-identity", async () => {
     wish.text.startsWith("Visit the fair only"),
   )!;
   assert.equal(wish.status, "fulfilled");
-  assert.equal(wish.followed, false);
   await fix(repairId("memory", wish.wishId), "closed-to-information", { class: "information" });
   state = await f.read();
   let version = state.continuity.versions.findLast((version) => version.text.startsWith("Visit the fair only"))!;

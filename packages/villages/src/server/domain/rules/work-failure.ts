@@ -7,6 +7,12 @@ import {
   type SceneFailureMetadata,
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
 
+/** The captured opportunity ended. Background work can retire without retrying. */
+export class ObsoleteBackgroundWork extends Error {}
+
+export const RESIDENT_SOURCE_REQUIRED = "lasting resident meaning needs its actual encounter or reflection";
+export const RESIDENT_SOURCE_STAGE = "resident-planning-source";
+
 /** Technical failures are distinct from a valid negative or uncertain interpretation. */
 export type WorkFailure = {
   /** Exact bounded parser cause, available only in explicit owner diagnostics. */
@@ -41,6 +47,15 @@ export class WorkFailureError extends Error {
   }
 }
 
+export function isResidentSourceFailure(failure?: WorkFailure): boolean {
+  return (
+    (failure?.cause === "missing_result" && failure.stage === RESIDENT_SOURCE_STAGE) ||
+    (failure?.cause === "storage_application" &&
+      failure.stage === "application" &&
+      failure.message === "Memory: " + RESIDENT_SOURCE_REQUIRED)
+  );
+}
+
 const workProblemCodes: Partial<Record<WorkFailure["cause"], SupportCode>> = {
   unknown_request: "WORK_PROVIDER_OUTCOME_UNKNOWN",
   empty_output: "WORK_REPLY_EMPTY",
@@ -51,6 +66,8 @@ const workProblemCodes: Partial<Record<WorkFailure["cause"], SupportCode>> = {
 };
 
 export function supportWorkDiagnostic(failure?: WorkFailure): SupportDiagnostic | undefined {
+  if (failure?.cause === "storage_application" && failure.stage === "application")
+    return { code: "WORK_APPLICATION_FAILED" };
   const code = failure && workProblemCodes[failure.cause];
   return code ? { code } : undefined;
 }

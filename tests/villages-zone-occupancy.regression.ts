@@ -159,7 +159,7 @@ const scene = coerceSession({
   lines: [],
   submissions: [],
 });
-const selected = zoneEventScene(scene, venue, { targetId: ids[4] });
+const selected = zoneEventScene(scene, venue, { targetId: ids[4], contactKind: "call" });
 assert.equal(selected.participants.length, 4);
 assert.equal(selected.contactGeneration!.actorIds![0], ids[4]);
 assert.equal(selected.activeIds.length, 4, "all four locals remain physically present");
@@ -167,7 +167,7 @@ const narration = narrationContinuityContext(state, selected, venue, "contact", 
 assert.equal(narration.source.scene.contactGeneration!.actorIds.length, 4);
 assert.equal(narration.source.actors.length, 13, "The writer's cast and complete captured witnesses are distinct");
 assert.deepEqual(
-  zoneEventScene(structuredClone(scene), venue, { targetId: ids[4] }).contactGeneration!.actorIds,
+  zoneEventScene(structuredClone(scene), venue, { targetId: ids[4], contactKind: "call" }).contactGeneration!.actorIds,
   selected.contactGeneration!.actorIds,
   "selection is stable for the same admitted Scene",
 );

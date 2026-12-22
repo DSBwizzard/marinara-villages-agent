@@ -7,7 +7,7 @@ import { IdentityDescriptionEditor } from "./IdentityDescriptionEditor.js";
 import { VillagerMemoriesPanel } from "./MemoriesPanel.js";
 import { AvatarFace } from "./ResidentPanels.js";
 import type { ResidentsScreenController } from "./screen-contracts.js";
-import { type DossierLink, type DossierVenue, VillagerDossier } from "./villages-dossier.js";
+import { type DossierVenue, VillagerDossier } from "./villages-dossier.js";
 import { Appearance } from "./Appearance.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
 import { useContext } from "react";
@@ -37,7 +37,6 @@ export function ResidentsScreen({
     forgetMemory,
     loadMemoryLibrary,
     memoryLibrary,
-    openMenu,
     openVenue,
     personProfile,
     portraits,
@@ -46,8 +45,6 @@ export function ResidentsScreen({
     refreshPreviews,
     rewriteAgenda,
     screen,
-    setFocusedRequestId,
-    setHousingVenueId,
     setProfileInspection,
     setSnapshot,
     setSpriteManagerId,
@@ -78,7 +75,14 @@ export function ResidentsScreen({
       const connections: string[] = [];
       const home = (venue.residentIds ?? [venue.occupancy.residentCharacterId]).includes(personProfile.actorId);
       const work = venue.workerIds?.includes(personProfile.actorId) ?? false;
-      const publicConnections = [...(home ? ["Home"] : []), ...(work ? ["Work"] : [])];
+      const assignment = venue.destinations?.[personProfile.actorId];
+      const room = (id?: string) => venue.zones?.find((zone) => zone.id === id)?.name;
+      const sleepAt = room(assignment?.sleep);
+      const workAt = room(assignment?.work);
+      const publicConnections = [
+        ...(home ? [sleepAt ? "Sleeps in " + sleepAt : "Home"] : []),
+        ...(work ? [workAt ? "Works in " + workAt : "Work"] : []),
+      ];
       connections.push(...publicConnections);
       const controlled = venue.zones?.some(
         (zone) => zone.ownerId === personProfile.actorId || zone.controllerIds?.includes(personProfile.actorId),
@@ -93,40 +97,7 @@ export function ResidentsScreen({
         publicConnections,
       };
     });
-    const relatedLinks: DossierLink[] = [];
-    relatedLinks.push({
-      id: "requests-all",
-      title: "Housing Requests",
-      detail: "Open Housing Requests",
-      playerVisible: true,
-      onOpen: async () => {
-        if (!(await canLeaveDocument())) return;
-        setHousingVenueId("");
-        await openMenu("housingRequests");
-      },
-    });
-    for (const residence of snapshot?.residences ?? []) {
-      if (
-        residence.characterId !== personProfile.actorId ||
-        residence.status !== "pending" ||
-        residence.requestedBy !== "villager"
-      )
-        continue;
-      relatedLinks.push({
-        id: "residence:" + residence.characterId,
-        title: "Residence request",
-        detail: "Pending housing request",
-        onOpen: async () => {
-          if (!(await canLeaveDocument())) return;
-          await openMenu("housingRequests");
-          if (!navigationLifetime.isCurrent()) return;
-          setFocusedRequestId("residence:" + residence.characterId);
-        },
-      });
-    }
-    const wishInspection = (
-      <VillagerWishJournal request={request} characterId={personProfile.actorId} prefix={ELEMENT_TAG} inspect />
-    );
+    const wishInspection = <VillagerWishJournal request={request} characterId={personProfile.actorId} inspect />;
     const agendaStatus = selectedAgendas[0]?.agenda;
     const agendaJob = snapshot?.backgroundWork?.find(
       ({ kind, subjectId }) => kind === "agenda" && subjectId === personProfile.actorId,
@@ -216,7 +187,6 @@ export function ResidentsScreen({
           }
           request={request}
           venues={relevantVenues}
-          links={relatedLinks}
           error={error}
           onInspectSection={setProfileInspection}
           onVenue={async (id) => {

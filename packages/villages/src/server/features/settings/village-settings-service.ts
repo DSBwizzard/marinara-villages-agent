@@ -1,7 +1,11 @@
 import { readWorldName } from "../../../shared/helpers/resident-admission.js";
 import { readSceneryStyleProfileId } from "../../domain/rules/image-style-profiles.js";
 import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
-import { isVillageBackgroundPace } from "../../../shared/helpers/activity-policy.js";
+import {
+  VILLAGE_ACTIVITY_POLICY,
+  isVillageLife,
+  isVillageBackgroundPace,
+} from "../../../shared/helpers/activity-policy.js";
 import { badRequest, conflict } from "../../domain/rules/errors.js";
 import { readLoreTokenBudget, readSelectedLorebookIds } from "../../domain/rules/lore-policy.js";
 import { readSceneryStyle } from "../../domain/rules/scenery-context.js";
@@ -9,7 +13,7 @@ import { readBool } from "../../domain/rules/village-projections.js";
 import { readVillageName } from "../../domain/rules/world-input.js";
 
 export function readVillageBackgroundPace(value: unknown) {
-  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Quiet, Average or Busy for Pace.");
+  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Off, Quiet, Average or Busy for Activity.");
   return value;
 }
 
@@ -38,12 +42,24 @@ export function createVillageSettings({
   }
 
   /** Set the allowance for optional resident planning and new Wishes. */
-  async function setVillageBackgroundPace(value: unknown): Promise<VillageSnapshot> {
+  async function setVillageBackgroundPace(value: unknown, life?: unknown): Promise<VillageSnapshot> {
     const pace = readVillageBackgroundPace(value);
+    if (life !== undefined && !isVillageLife(life)) throw badRequest("Choose a valid Activity setting.");
     const state = await mutateVillageState((state) => {
       const catchup = state.returnCatchup?.batch?.status;
       if (catchup === "queued" || catchup === "running")
         throw conflict("Wait for Village catch-up before changing Pace.");
+      const batch = state.returnCatchup?.batch;
+      if (batch?.status === "failed" && batch.dailyReviewLimit === undefined)
+        batch.dailyReviewLimit = Math.max(
+          batch.opportunityLimit,
+          VILLAGE_ACTIVITY_POLICY[state.backgroundPace === "off" ? "lively" : state.backgroundPace].reviews,
+        );
+      if (isVillageLife(life)) {
+        if (batch?.status === "failed") throw conflict("Resolve catch-up before changing Village Life.");
+        state.villageLife = { mode: life.mode, returnLimit: life.returnLimit };
+      }
+      if (pace === "off" && state.villageLife) state.villageLife.mode = "visible";
       state.backgroundPace = pace;
     });
     if (state.returnCatchup?.batch?.status !== "failed") activityChanged?.();
@@ -108,6 +124,15 @@ export function createVillageSettings({
     });
     return buildVillageSnapshot();
   }
+
+  async function setMapTintEnabled(value: unknown): Promise<VillageSnapshot> {
+    if (typeof value !== "boolean") throw badRequest("Map tint must be on or off.");
+    await mutateVillageState((state) => {
+      state.mapTintEnabled = value;
+    });
+    return buildVillageSnapshot();
+  }
+
   async function setLorebookChipsEnabled(value: unknown): Promise<VillageSnapshot> {
     if (typeof value !== "boolean") throw badRequest("Lorebook chips must be on or off.");
     await mutateVillageState((state) => {
@@ -214,6 +239,7 @@ export function createVillageSettings({
     setSpontaneousEvents,
     setVillageCharacterSpeechColors,
     setMenuAppearance,
+    setMapTintEnabled,
     setLorebookChipsEnabled,
     setVillageName,
     setVillagePlayer,

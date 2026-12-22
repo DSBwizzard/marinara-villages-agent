@@ -2,7 +2,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { planRoutineDays } from "./resident-agenda.js";
 import { localDateKey } from "./resident-planning.js";
 import { cloneVillageContext } from "./world-context-copy.js";
-import { agendaPersonalPlansPending, ordinaryAgendaBlocksFor } from "./agenda-week.js";
+import { agendaTerms as terms, agendaPersonalPlansPending, ordinaryAgendaBlocksFor } from "./agenda-week.js";
 import { canEnter } from "./social-rules.js";
 import { resolveVenueZone, venueZones } from "./venue-zones.js";
 import { memoryHash } from "./memory-integrity.js";
@@ -94,7 +94,8 @@ export function sameReturnResident(
     reservations: routine.reservations?.filter((row) => row.source !== "work"),
   });
   if (JSON.stringify(withoutWork(oldRoutine)) !== JSON.stringify(withoutWork(newRoutine))) return false;
-  if (oldDay?.dateKey === newDay?.dateKey && JSON.stringify(oldDay) !== JSON.stringify(newDay)) {
+  const dayTerms = (day: typeof oldDay) => day && { ...day, blocks: terms(day.blocks) };
+  if (oldDay?.dateKey === newDay?.dateKey && JSON.stringify(dayTerms(oldDay)) !== JSON.stringify(dayTerms(newDay))) {
     const rebuiltPendingDay =
       oldDay?.dateKey === date &&
       newDay?.dateKey === date &&
@@ -111,7 +112,7 @@ export function sameReturnResident(
       planRoutineDays(projected, at);
       expected = projected.villagers.find((row) => row.characterId === before.characterId)?.agenda?.plannedDays?.[date];
     }
-    if (JSON.stringify(expected) !== JSON.stringify(newPlans[date])) return false;
+    if (JSON.stringify(terms(expected)) !== JSON.stringify(terms(newPlans[date]))) return false;
   }
   return true;
 }

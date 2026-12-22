@@ -1,8 +1,7 @@
 import type { VillageState } from "../models/world.js";
-import type { ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
+import type { ContinuityHolder } from "../models/continuity-model.js";
 import { findNpc } from "./places.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { capturedSceneCalendar } from "./scene-calendar.js";
 import { cardCharacters, findCardCharacter } from "./visitors.js";
 
 export function continuityActor(
@@ -28,23 +27,4 @@ export function relationshipActors(state: VillageState) {
     continuityActor(state, "player")!,
     ...cardCharacters(state).map(({ characterId: id, incarnation }) => ({ id, incarnation })),
   ];
-}
-
-export function relationshipCalendar(
-  state: VillageState,
-  calendar: { date: string; timeZone: string },
-  historical: Record<string, ContinuityEvidence>,
-) {
-  const fitted = new Set(Object.values(historical).map((source) => source.episodeId));
-  return {
-    date: calendar.date,
-    historical: Object.fromEntries(
-      state.episodes.records
-        .filter((episode) => fitted.has(episode.id))
-        .map((episode) => [
-          episode.id,
-          capturedSceneCalendar({ startedAt: episode.capturedAt }, calendar.timeZone).date,
-        ]),
-    ),
-  };
 }

@@ -120,7 +120,6 @@ export function createResidentRoster({
           spriteManager: visitor?.spriteManager ?? spriteManager,
           ...(visitor?.sprite ? { sprite: visitor.sprite } : {}),
           ...(visitor?.signature ? { signature: visitor.signature } : {}),
-          ...(visitor?.relationshipScene ? { relationshipScene: visitor.relationshipScene } : {}),
           identityDescription: visitor?.identityDescription ?? initialIdentityDescription(),
           agendaGeneration: "arrival-" + addedAt,
           cardSnapshot: visitor?.cardSnapshot ?? { ...snapshotFromCard(card!, 1), capturedAt: addedAt },
@@ -238,9 +237,6 @@ export function createResidentRoster({
           venue.occupancy.residentCharacterId = venue.residentIds[0] ?? null;
         }
         if (venue.destinations) delete venue.destinations[characterId];
-        if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
-        if (venue.destinations) delete venue.destinations[characterId];
-        if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
         venue.workerIds = venue.workerIds?.filter((id) => id !== characterId);
         if (venue.access) {
           venue.access.work = venue.access.work?.filter((row) => row.characterId !== characterId);

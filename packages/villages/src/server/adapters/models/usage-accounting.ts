@@ -17,6 +17,8 @@ export function coerce(raw: unknown): Ledger {
   const data = raw && typeof raw === "object" ? (raw as Partial<Ledger>) : {};
   const ledger: Ledger = {
     requests: data.requests ?? [],
+    automatic: data.automatic,
+    automaticDroppedAt: data.automaticDroppedAt,
     since: data.since ?? new Date().toISOString(),
     periodId: data.periodId ?? "initial",
     all: totals(data.all),

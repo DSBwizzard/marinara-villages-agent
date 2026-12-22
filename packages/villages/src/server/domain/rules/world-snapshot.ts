@@ -208,10 +208,14 @@ export function villageSettings(
       ),
     ].filter((row) => row.entries.length),
     backgroundPace: village.backgroundPace,
+    ...(village.villageLife
+      ? { villageLife: { mode: village.villageLife.mode, returnLimit: village.villageLife.returnLimit } }
+      : {}),
     narrativeConsequence: village.narrativeConsequence ?? "gentle",
     backgroundPaces: VILLAGE_BACKGROUND_PACES,
     characterSpeechColors: village.characterSpeechColors,
     menuAppearance: village.menuAppearance ?? "auto",
+    mapTintEnabled: village.mapTintEnabled !== false,
     lorebookChipsEnabled: village.lorebookChipsEnabled !== false,
     sendOnEnter: village.sendOnEnter,
     spontaneousEvents: village.spontaneousEvents === true,
@@ -468,12 +472,17 @@ export function villageSettings(
         form: authoring ? venue.form : venue.zones?.find((zone) => zone.kind === "exterior")?.observed?.form,
         presentation: { ...venue.presentation, image: entrance?.image ?? null },
         access: undefined,
-        knownSleepDestinations: undefined,
         destinations: authoring
           ? structuredClone(venue.destinations ?? {})
           : {
               ...Object.fromEntries(
-                Object.entries(venue.knownSleepDestinations ?? {}).map(([id, sleep]) => [id, { sleep }]),
+                village.villagers.flatMap(({ characterId: id }) => {
+                  const assignment = venue.destinations?.[id];
+                  const sleep =
+                    (venue.residentIds ?? [venue.occupancy.residentCharacterId]).includes(id) && assignment?.sleep;
+                  const work = venue.workerIds?.includes(id) && assignment?.work;
+                  return sleep || work ? [[id, { ...(sleep && { sleep }), ...(work && { work }) }]] : [];
+                }),
               ),
               ...(venue.destinations?.player ? { player: venue.destinations.player } : {}),
             },

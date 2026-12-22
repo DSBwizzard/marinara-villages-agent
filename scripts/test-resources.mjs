@@ -129,6 +129,8 @@ export const isolatedTests = new Set([
   "tests/villages-space-json.regression.ts",
   "tests/villages-json-repair.regression.ts",
   "tests/villages-resident-planning.regression.ts",
+  "tests/villages-resident-planning-menus.regression.ts",
+  "tests/villages-resident-planning-twelve.regression.ts",
   "tests/villages-reading-pages.e2e.mjs",
   "tests/villages-reading-pages.regression.ts",
   "tests/villages-relationships.regression.ts",

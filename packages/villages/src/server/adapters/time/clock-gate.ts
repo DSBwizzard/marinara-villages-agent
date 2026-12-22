@@ -1,12 +1,13 @@
 import { createActivationBinding } from "../engine/activation-scope.js";
 import { withRepairWork, assertRepairGeneration } from "../storage/repair-gate.js";
-import type { VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import type { VillageClockRevision, VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type { VillageState } from "../../domain/models/world.js";
 export type ClockAdvanceEffect = (state: VillageState, from: Date, until: Date) => void;
 export interface VillageClockAuthority {
   observe(): Promise<VillageClockView>;
   now(advanceMs?: number): Date;
   advance?(request: VillageTimeAdvance, effect?: ClockAdvanceEffect): Promise<VillageClockView>;
+  returnToRealTime?(request: VillageClockRevision): Promise<VillageClockView>;
   onAdvance?(listener: () => void): () => void;
   advanceSettled?(): void;
 }
@@ -24,6 +25,11 @@ export function advanceVillageClock(request: VillageTimeAdvance, effect?: ClockA
   const clock = binding.get();
   if (!clock.advance) throw new Error("Time advancement is unavailable.");
   return clock.advance(request, effect);
+}
+export function returnVillageClockToRealTime(request: VillageClockRevision) {
+  const clock = binding.get();
+  if (!clock.returnToRealTime) throw new Error("Returning to real time is unavailable.");
+  return clock.returnToRealTime(request);
 }
 export function onVillageClockAdvance(listener: () => void): () => void {
   return binding.maybe()?.onAdvance?.(listener) ?? (() => {});

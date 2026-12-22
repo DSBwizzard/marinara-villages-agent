@@ -4,7 +4,7 @@ import type { ActiveVenue, VenueScene } from "../models/scene-model.js";
 import { asRecord, asString, asTrimmedString } from "../rules/coerce.js";
 import { conflict } from "../rules/errors.js";
 import { z } from "zod";
-import { outingPosition } from "./resident-plans-codec.js";
+import { agendaActivityKey, outingPosition } from "./resident-plans-codec.js";
 
 import { sceneContinuityFields, type SceneContinuity } from "../rules/scene-continuity.js";
 import { readSceneLayout } from "../rules/scene-layout.js";
@@ -28,6 +28,24 @@ export function coerceActive(value: unknown): ActiveVenue {
     ...(raw.playbackSceneId ? { playbackSceneId: asTrimmedString(raw.playbackSceneId) } : {}),
   };
 }
+const frozenReservations = z.array(
+  z
+    .object({
+      id: z.string(),
+      source: z.enum(["work", "appointment", "social"]),
+      dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      startMinute: z.number().int().min(0).max(1439),
+      endMinute: z.number().int().min(1).max(1440),
+      venueId: z.string(),
+      zoneId: z.string().optional(),
+      activity: z.string(),
+      continues: agendaActivityKey.optional(),
+      replaces: z.enum(["routine", "flexible"]),
+    })
+    .strict()
+    .refine((row) => row.startMinute < row.endMinute && (row.continues === undefined || row.source === "social")),
+);
+
 function readSceneContinuity(value: unknown): SceneContinuity | undefined {
   if (value === undefined) return undefined;
   const raw = asRecord(value),
@@ -55,6 +73,16 @@ function readSceneContinuity(value: unknown): SceneContinuity | undefined {
     },
     { applySpriteDefaults: false, preserveCapturedAgenda: true },
   );
+  // Only restore the historical view. Live claims still come from agreements and plans.
+  const originals = (facts.villagers as unknown[]).map(asRecord);
+  for (const resident of decoded.villagers) {
+    const original = originals.find((row) => row.characterId === resident.characterId);
+    const saved = asRecord(original?.agenda).reservations;
+    if (!resident.agenda || saved === undefined) continue;
+    const parsed = frozenReservations.safeParse(saved);
+    if (!parsed.success) throw conflict("This Scene has invalid saved Agenda reservations. Its history is preserved.");
+    resident.agenda.reservations = parsed.data;
+  }
   const keepCapturedLighting = (venue: import("../models/world.js").VillageVenue, value: unknown) => {
     const zones = asRecord(value).zones;
     if (!Array.isArray(zones)) return;
@@ -115,6 +143,8 @@ export function coerceSession(value: unknown): VenueScene {
   const lines = readSceneLines(raw.lines, participantIds);
   return {
     version: 5,
+    ...(typeof raw.conversationThrough === "string" &&
+      raw.conversationThrough && { conversationThrough: raw.conversationThrough }),
     changeSequence: Math.max(0, Math.floor(Number(raw.changeSequence) || 0)),
     ...(raw.villageSeed ? { villageSeed: asString(raw.villageSeed) } : {}),
     sceneRevision: sceneRevision(raw),
@@ -147,6 +177,14 @@ export function coerceSession(value: unknown): VenueScene {
             return {
               id: String(row.id),
               originZoneId: String(row.originZoneId),
+              ...(row.departureWitnesses !== undefined
+                ? {
+                    departureWitnesses: z
+                      .array(z.object({ id: z.string().min(1), incarnation: z.string().min(1) }).strict())
+                      .max(32)
+                      .parse(row.departureWitnesses),
+                  }
+                : {}),
               destinationZoneId: String(row.destinationZoneId),
               at: String(row.at),
               ...(row.trespass === true ? { trespass: true as const } : {}),

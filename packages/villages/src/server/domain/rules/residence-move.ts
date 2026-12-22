@@ -6,7 +6,7 @@ import { keepAgendaPlaces } from "./resident-agenda.js";
 import { personalDestinationSpace } from "./venue-authoring.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
 import { venueZones } from "./venue-zones.js";
-import { assertResidenceAgreement, residenceProposal } from "./residence-agreement.js";
+import { assertResidenceAgreement, matchesResidenceScope, residenceProposal } from "./residence-agreement.js";
 import { initializeVenueAccess } from "./venue-access.js";
 import { assignSleepingZoneTouches } from "./sleeping-zone-touches.js";
 
@@ -43,13 +43,6 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
         now.toISOString(),
       );
   };
-  const remember = () => {
-    if (!known) return;
-    for (const venue of state.venues)
-      if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
-    destination.knownSleepDestinations ??= {};
-    destination.knownSleepDestinations[characterId] = residence.agreement!.sleepZoneId;
-  };
   if (old === destination) {
     destination.destinations ??= {};
     destination.destinations[characterId] = {
@@ -70,7 +63,6 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
     )
       destination.destinations[characterId].home = residence.agreement!.sleepZoneId;
     destination.access!.revision++;
-    remember();
     personalize();
     residence.proposedVenueId = "";
     residence.status = "current";
@@ -146,7 +138,6 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   }
   destination.occupancy.residentCharacterId = destination.residentIds[0] ?? null;
   residence.venueId = destination.id;
-  remember();
   personalize();
   residence.proposedVenueId = "";
   residence.status = "current";
@@ -192,6 +183,7 @@ export function requestResidenceMove(
   privateZoneId: string,
   requestId: string,
   now: Date,
+  proposerId = requestedBy === "player" ? "player" : characterId,
 ) {
   if (characterId !== "player" && !state.villagers.some((villager) => villager.characterId === characterId)) {
     throw notFound("That villager is not in this village.");
@@ -216,24 +208,23 @@ export function requestResidenceMove(
     now.toISOString(),
     privateZoneId,
     requestId,
+    proposerId,
   );
+  if (venueSleepers(destination, next.agreement!.sleepZoneId).includes(characterId))
+    throw conflict("This is already the person's home and sleeping Zone.");
   const index = state.residences.findIndex((residence) => residence.characterId === characterId);
   if (index < 0) state.residences.push(next);
   else state.residences[index] = next;
-  if (characterId === "player") {
-    let agreed = false;
-    try {
-      assertResidenceAgreement(state, next, true, now.toISOString());
-      agreed = true;
-    } catch {
-      /* Other household members still need to decide. */
-    }
-    if (agreed) {
-      next.status = "moving";
-      next.completesAt = now.toISOString();
-      completeResidenceMove(state, "player", true, now);
-    }
-  }
+  if (next.agreement!.requiredIds.every((id) => next.agreement!.approvals[id]))
+    decideResidenceMove(
+      state,
+      characterId,
+      true,
+      proposerId === "player" ? "player" : "villager",
+      proposerId,
+      next.agreement!.scope,
+      now,
+    );
 }
 
 export function decideResidenceMove(
@@ -256,7 +247,7 @@ export function decideResidenceMove(
   ];
   if (!allowed.includes(approver))
     throw conflict("Only the incoming person, housemates and destination managers may decide this move.");
-  if (!expectedScope || expectedScope !== residence.agreement?.scope)
+  if (!expectedScope || !matchesResidenceScope(state, residence, expectedScope))
     throw conflict("This decision does not match the reviewed move. Review the current request.");
   if (!approved) {
     if (actor === "villager") residence.villagerDecision = "denied";

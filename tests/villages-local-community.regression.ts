@@ -13,6 +13,7 @@ import {
   seedFoundingCircumstances,
 } from "../packages/villages/src/server/domain/rules/founding-circumstances.js";
 import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { canEnter } from "../packages/villages/src/server/domain/rules/social-rules.js";
 import {
   admitNarrative,
   applyNarrativeDevelopment,
@@ -22,9 +23,9 @@ import { backgroundRevision } from "../packages/villages/src/server/domain/rules
 import { villageCurrentSetting } from "../packages/villages/src/server/domain/rules/prompt-preset.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityViews } from "../packages/villages/src/server/domain/rules/continuity.js";
-import { createResidences } from "../packages/villages/src/server/features/venues/residence-service.js";
 import { residenceProposal } from "../packages/villages/src/server/domain/rules/residence-agreement.js";
 import {
+  requestResidenceMove,
   completeResidenceMove,
   decideResidenceMove,
 } from "../packages/villages/src/server/domain/rules/residence-move.js";
@@ -261,20 +262,11 @@ async function housing() {
   let state = world({ a: "a", b: "a" });
   const target = state.venues.find((venue) => venue.residentIds?.includes("a"))!;
 
-  const service = createResidences({
-    mutateVillageState: async (update) => {
-      const next = structuredClone(state);
-      update(next);
-      state = next;
-      return state;
-    },
-    buildVillageSnapshot: async () => state as any,
-  });
-  await service.proposeVillageResidence("c", target.id);
+  requestResidenceMove(state, "c", target.id, "player", "", "initial-move", new Date());
   let move = state.residences.find((row) => row.characterId === "c")!;
   const oldScope = move.agreement!.scope;
-  await service.decideVillageResidence("c", false, oldScope);
-  await service.proposeVillageResidence("c", target.id);
+  decideResidenceMove(state, "c", false, "player", undefined, oldScope, new Date());
+  requestResidenceMove(state, "c", target.id, "player", "", "replacement-move", new Date());
   move = state.residences.find((row) => row.characterId === "c")!;
   const scope = move.agreement!.scope;
   assert.notEqual(scope, oldScope, "replacement requests have independent consent identities");
@@ -291,7 +283,7 @@ async function housing() {
   assert.equal(completeResidenceMove(state, "c", false, new Date(Date.parse(completesAt!) - 1)), false);
   assert.equal(completeResidenceMove(state, "c", false, new Date(completesAt!)), true);
   assert.deepEqual(state.venues.find((venue) => venue.id === target.id)!.residentIds, ["a", "b", "c"]);
-  await service.movePlayerToResidence(target.id);
+  requestResidenceMove(state, "player", target.id, "player", "", "player-move", new Date());
   move = state.residences.find((row) => row.characterId === "player")!;
   for (const id of ["a", "b", "c"])
     decideResidenceMove(state, "player", true, "villager", id, move.agreement!.scope, new Date());
@@ -348,15 +340,14 @@ await housing();
   ];
   const access = evaluateZoneAccess(target, zone, "player", { environment: state.narrative, at: new Date(at) });
   assert.equal(access.allowed, true);
-  assert.equal(access.canManage, true);
-  assert.equal(access.canInvite, true);
-  assert.match(access.explanation, /inspection/i);
-  assert.equal(
-    accessibleVenueRoute(state, target, "player", zone.id, new Date(at)),
-    false,
-    "ordinary use stays restricted",
-  );
-  assert.equal(accessibleVenueRoute(state, target, "player", zone.id, new Date(at), false, false), true);
+  assert.equal(access.canManage, false);
+  assert.equal(access.canInvite, false);
+  assert.equal(access.reason, "public");
+  assert.equal(accessibleVenueRoute(state, target, "player", zone.id, new Date(at)), true);
+  assert(canEnter(state, target.id, zone.id, "a", new Date(at)), "Residents can meet in a damaged hall");
+  zone.access!.mode = "permission-required";
+  assert(!canEnter(state, target.id, zone.id, "a", new Date(at)), "Damage does not grant access");
+  assert(!accessibleVenueRoute(state, target, "player", zone.id, new Date(at)));
 }
 {
   for (const corrupt of [
@@ -462,7 +453,7 @@ console.log(
 }
 
 {
-  let state = world({ a: "a", b: "a" });
+  const state = world({ a: "a", b: "a" });
   const target = state.venues.find((v) => v.residentIds?.includes("a"))!;
 
   const source = target.zones!.find((z) => z.kind !== "exterior")!;
@@ -483,19 +474,10 @@ console.log(
       accompanied: false,
     },
   });
-  const service = createResidences({
-    mutateVillageState: async (update) => {
-      const next = structuredClone(state);
-      update(next);
-      state = next;
-      return state;
-    },
-    buildVillageSnapshot: async () => state as any,
-  });
-  await service.movePlayerToResidence(target.id, "guest-room");
+  requestResidenceMove(state, "player", target.id, "player", "guest-room", "player-bed", new Date());
   let move = state.residences.find((row) => row.characterId === "player")!;
   const scope = move.agreement!.scope;
-  await service.proposeVillageResidence("c", target.id, "player", "", "guest-room");
+  requestResidenceMove(state, "c", target.id, "player", "guest-room", "guest-request", new Date());
   assert.equal(
     state.residences.find((row) => row.characterId === "c")!.status,
     "pending",

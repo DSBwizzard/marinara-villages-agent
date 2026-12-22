@@ -48,19 +48,7 @@ function WishDetails({ wish, section }: { wish: KnownWish; section: string }) {
     </section>
   );
 }
-function WishDetail({
-  entry,
-  prefix,
-  busy,
-  onBack,
-  onFollow,
-}: {
-  entry: Entry;
-  prefix: string;
-  busy: boolean;
-  onBack: () => void;
-  onFollow: (wish: KnownWish) => void;
-}) {
+function WishDetail({ entry, onBack }: { entry: Entry; onBack: () => void }) {
   const [section, setSection] = useState("wish");
   const tabId = useId();
   const sections = [
@@ -74,17 +62,6 @@ function WishDetail({
         <button type="button" className="villages-wish-back" onClick={onBack}>
           ← Wishes
         </button>
-        {entry.known ? (
-          <button
-            type="button"
-            className={`${prefix}-button villages-wish-follow`}
-            aria-pressed={entry.known.followed}
-            disabled={busy}
-            onClick={() => onFollow(entry.known!)}
-          >
-            {entry.known.followed ? "Following" : "Follow"}
-          </button>
-        ) : null}
       </div>
       <header>
         <h3>Wish</h3>
@@ -140,18 +117,12 @@ function WishDetail({
 export function VillagerWishJournal({
   request,
   characterId,
-  prefix,
   focusWishId = "",
-  onWishes,
-  onFollowing,
   inspect = false,
 }: {
   request: Request;
   characterId: string;
-  prefix: string;
   focusWishId?: string;
-  onWishes?: (wishes: KnownWish[]) => void;
-  onFollowing?: () => void;
   inspect?: boolean;
 }) {
   const { visible, backgroundRevision, worldScope } = useVillageActivity();
@@ -165,10 +136,7 @@ export function VillagerWishJournal({
   const backFocus = useRef("");
   const focusedSelection = useRef("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
   const readEpoch = useRef(0);
-  const currentIdentity = useRef(identity);
-  currentIdentity.current = identity;
   useEffect(() => {
     const denied = (event: Event) => {
       readEpoch.current++;
@@ -251,31 +219,6 @@ export function VillagerWishJournal({
     target?.focus();
     backFocus.current = "";
   }, [selectedId]);
-  const follow = async (wish: KnownWish) => {
-    const epoch = ++readEpoch.current;
-    onFollowing?.();
-    setBusy(wish.wishId);
-    setError("");
-    try {
-      const view = await request<View>(
-        `/villagers/${encodeURIComponent(characterId)}/wishes/${encodeURIComponent(wish.wishId)}/follow`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ followed: !wish.followed }),
-        },
-      );
-      if (currentIdentity.current !== identity || epoch !== readEpoch.current) return;
-      const next = view.wishes;
-      readEpoch.current++;
-      setWishes({ identity, wishes: next });
-      onWishes?.(next);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Wish could not be followed.");
-    } finally {
-      setBusy("");
-    }
-  };
   const entries: Entry[] | null = inspect
     ? (privateWishes?.map((wish) => ({
         id: wish.wishId,
@@ -308,9 +251,6 @@ export function VillagerWishJournal({
         <WishDetail
           key={selected.id}
           entry={selected}
-          prefix={prefix}
-          busy={!!busy}
-          onFollow={(wish) => void follow(wish)}
           onBack={() => {
             backFocus.current = selected.id;
             setSelection({ characterId, inspect, id: "" });
@@ -343,7 +283,6 @@ export function VillagerWishJournal({
                       </span>
                       <span className="villages-wish-meta">
                         {entry.status ? <span className="villages-wish-status">{statuses[entry.status]}</span> : null}
-                        {entry.known?.followed ? <span>Following</span> : null}
                         {timestamp(entry.at)}
                       </span>
                     </button>

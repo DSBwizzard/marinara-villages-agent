@@ -9,15 +9,8 @@ import type {
   ContinuityVersion,
   ContinuityView,
   ContinuityWrite,
-  RelationshipImpact,
 } from "../models/continuity-model.js";
 import { memoryHash, memoryKnowerId, memoryRequire, memoryString, memoryTimestamp } from "./memory-integrity.js";
-import {
-  ROMANCE_LIMIT,
-  ROMANCE_THRESHOLDS,
-  WARMTH_THRESHOLDS,
-  relationshipBehaviorBand,
-} from "../../../shared/contracts/relationships.js";
 
 export const CONTINUITY_TEXT_BYTES = 2400;
 export const ROOM_CONTINUITY_TEXT_BYTES = 16000;
@@ -37,59 +30,68 @@ export function completeObservedMeaning(
   const observed = observedMemorySources(sources);
   return observed.length > 0 && text === observed.map((source) => source.excerpt).join("\n");
 }
-export const RELATIONSHIP_ANSWER_WORD_LIMIT = 15;
-const relationshipSentence = new Intl.Segmenter("en", { granularity: "sentence" });
-const relationshipWords = new Intl.Segmenter("en", { granularity: "word" });
-
-export function isRelationshipAnswer(answer: unknown): answer is string {
-  if (typeof answer !== "string" || Buffer.byteLength(answer) > 320 || /[\r\n\u0085\u2028\u2029]/u.test(answer))
-    return false;
-  // ICU suppresses breaks before lowercase words; check those as sentence starts too.
-  const sentence = answer.replace(/(\.["'”’)]*\s+)(\p{Ll})/gu, (_, end, letter: string) => end + letter.toUpperCase());
-  const words = [...relationshipWords.segment(answer)].filter((word) => word.isWordLike).length;
-  return (
-    words > 0 && words <= RELATIONSHIP_ANSWER_WORD_LIMIT && [...relationshipSentence.segment(sentence)].length === 1
-  );
+export const PERSPECTIVE_BYTES = 640;
+export function isPerspective(text: unknown): text is string {
+  return typeof text === "string" && !!text.trim() && Buffer.byteLength(text) <= PERSPECTIVE_BYTES;
 }
-
-export const RELATIONSHIP_IMPACTS = {
-  "small-positive": 3,
-  "meaningful-positive": 6,
-  "turning-positive": 10,
-  "small-negative": -3,
-  "meaningful-negative": -6,
-  "turning-negative": -10,
-} satisfies Record<RelationshipImpact, number>;
 
 type ActorIdentity = { id: string; incarnation: string };
 export const relationshipKey = (owner: ActorIdentity, subject: ActorIdentity) =>
   JSON.stringify([owner.id, owner.incarnation, subject.id, subject.incarnation]);
 
-function latestRelationshipVersions(collection: ContinuityCollection, field: "relationshipScore" | "romanticInterest") {
-  const owners = new Map(collection.records.map((record) => [record.id, record.owner]));
-  const latest = new Map<
-    string,
-    Pick<
-      ContinuityVersion,
-      "createdRevision" | "relationshipScore" | "romanticInterest" | "relationshipDay" | "romanticDay"
-    >
-  >();
+export function isDirectionalPerspective(version: ContinuityVersion) {
+  return (
+    version.relationship ||
+    (version.class === "perspective" &&
+      version.about.length === 1 &&
+      version.sources.some(
+        // A cited view about oneself belongs in personal recall, never in the relationship graph.
+        (source) =>
+          source.kind === "native" &&
+          source.committedReceiptId?.startsWith("starting-history:") &&
+          source.perceptions.length === 1 &&
+          source.perceptions[0]!.actorId !== version.about[0]!.id,
+      ))
+  );
+}
+/** Use the original event order. Editing an old entry must not supersede a newer view. */
+export function latestPerspectives(collection: ContinuityCollection) {
+  const records = new Map(collection.records.map((record) => [record.id, record]));
+  const versions = new Map(collection.versions.map((v) => [v.id, v]));
+  const order = new Map<string, number>();
+  const latest = new Map<string, { createdRevision: number; text: string; at: string; id?: string }>(
+    Object.entries(collection.relationshipBaselines ?? {}),
+  );
   for (const version of collection.versions) {
-    if (version[field] === undefined) continue;
-    const owner = owners.get(version.rootId);
-    if (!owner || !version.about[0]) continue;
-    const key = relationshipKey(owner, version.about[0]);
-    if ((latest.get(key)?.createdRevision ?? 0) < version.createdRevision) latest.set(key, version);
+    if (!isDirectionalPerspective(version)) continue;
+    const record = records.get(version.rootId),
+      owner = record?.owner,
+      subject = version.about[0];
+    if (!record || !owner || !subject) continue;
+    const key = relationshipKey(owner, subject);
+    if ((order.get(key) ?? latest.get(key)?.createdRevision ?? 0) >= version.createdRevision) continue;
+    order.set(key, version.createdRevision);
+    const holder = continuityHolderKey(owner),
+      head = record.heads[holder];
+    const current = head && versions.get(head.versionId);
+    const visible =
+      head?.current &&
+      current &&
+      !record.protection[holder]?.forgotten &&
+      (current === version ||
+        (current.administrative &&
+          current.class === "perspective" &&
+          current.about.length === 1 &&
+          same(current.about[0], subject)));
+    latest.set(key, {
+      id: current?.id ?? version.id,
+      createdRevision: current?.createdRevision ?? version.createdRevision,
+      at: current?.at ?? version.at,
+      text: visible ? current.text : "",
+    });
   }
-  for (const [key, baseline] of Object.entries(collection.relationshipBaselines ?? {}))
-    if ((latest.get(key)?.createdRevision ?? 0) < baseline.createdRevision) latest.set(key, baseline);
   return latest;
 }
-
-export const latestRelationshipScores = (collection: ContinuityCollection) =>
-  latestRelationshipVersions(collection, "relationshipScore");
-export const latestRomanticInterests = (collection: ContinuityCollection) =>
-  latestRelationshipVersions(collection, "romanticInterest");
 
 export const ownedContinuityClass = (value: string) =>
   ["perspective", "desire", "motivation", "commitment"].includes(value);
@@ -126,22 +128,50 @@ export const emptyContinuity = (): ContinuityCollection => ({
   receipts: {},
 });
 export const continuityVersionUnit = (id: string) => JSON.stringify(["version", id]);
-export function continuityProtectionFingerprint(collection: ContinuityCollection, holders: ContinuityHolder[]) {
-  return memoryHash(
-    collection.records.flatMap((record) =>
-      holders.flatMap((holder) => {
-        const key = continuityHolderKey(holder),
-          protection = record.protection[key];
-        return protection ? [[record.id, key, protection]] : [];
-      }),
+export function continuityProtectionFingerprint(
+  collection: ContinuityCollection,
+  holders: ContinuityHolder[],
+  rootId?: string,
+) {
+  const corrections = rootId
+    ? []
+    : Object.entries(collection.relationshipBaselines ?? {}).flatMap(([key, entry]) =>
+        holders.some((h) => h.kind === "actor" && h.id === entry.owner.id && h.incarnation === entry.owner.incarnation)
+          ? [[key, entry.operationId, entry.createdRevision]]
+          : [],
+      );
+  return memoryHash([
+    ...corrections,
+    ...collection.records.flatMap((record) =>
+      rootId && rootId !== record.id
+        ? []
+        : holders.flatMap((holder) => {
+            const key = continuityHolderKey(holder),
+              protection = record.protection[key];
+            return protection ? [[record.id, key, protection]] : [];
+          }),
     ),
-  );
+  ]);
 }
-export function continuityConstraints(collection: ContinuityCollection, holders: ContinuityHolder[]) {
+export function continuityConstraints(collection: ContinuityCollection, holders: ContinuityHolder[], scene = false) {
   return collection.records.flatMap((record) =>
     holders.flatMap((holder) => {
       const protection = record.protection[continuityHolderKey(holder)];
       if (!protection) return [];
+      // Reply substitutions have exact blocked source units. They stay in the protection
+      // fingerprint and provenance checks, but require no GM screening of unrelated Scene writes.
+      if (
+        scene &&
+        holder.kind === "actor" &&
+        protection.repair &&
+        protection.sourceUnits[0]?.startsWith('["episode-') &&
+        /^scene-reply-correction-[0-9a-f]{32}$/u.test(protection.operationId)
+      ) {
+        const [episode] = JSON.parse(protection.sourceUnits[0]);
+        const original =
+          "scene-reply-correction-" + memoryHash([episode, "reply", holder.id, holder.incarnation]).slice(0, 32);
+        if (collection.receipts[original]?.roots[0] === record.id) return [];
+      }
       return [
         {
           id: record.id,
@@ -240,23 +270,40 @@ export const UNWITNESSED_CONTINUITY_SUPPORT = "unwitnessed continuity support";
 export const ROOM_OUTCOME_UNVERIFIED = "room condition needs an actual outcome";
 export const MISSING_PRIVATE_STATE_EVIDENCE = "private state needs its owner's evidence";
 export const MISSING_RELATIONSHIP_EVENT = "relationship change needs a current experienced event";
-export const INELIGIBLE_RELATIONSHIP_ACTOR = "relationship scores require eligible actors";
+export const INELIGIBLE_RELATIONSHIP_ACTOR = "a perspective requires eligible actors";
 export const INVALID_RELATIONSHIP_RECORD =
   "relationship change needs a current villager-owned perspective about one person";
-export function witnessedSubject(sources: ContinuityEvidence[], owner: string, subject: string, episodeId: string) {
+export function witnessedSubject(
+  sources: ContinuityEvidence[],
+  owner: string,
+  subject: string,
+  episodeId: string,
+  reconsideredSpeechId?: string,
+) {
   return sources.some(
     (source) =>
-      source.episodeId === episodeId &&
+      (source.episodeId === episodeId || (source.kind === "speech" && source.id === reconsideredSpeechId)) &&
       source.actorId === subject &&
       isRelationshipEvent(source) &&
       source.perceptions.some((row) => row.actorId === owner && (row.channel === "words" || row.channel === "sight")),
   );
 }
-export const UNWITNESSED_ROMANTIC_INTERACTION = "romantic interest needs the owner to witness this interaction";
 export function isRelationshipEvent(source: ContinuityEvidence) {
   return ["speech", "written", "observation", "native"].includes(source.kind);
 }
+export function sceneAppointmentOffer(source: ContinuityEvidence) {
+  return (
+    source.kind === "native" &&
+    !!source.actorId &&
+    source.actorId !== "player" &&
+    source.act === "offer" &&
+    !!source.committedReceiptId?.startsWith("scene-appointment-offer-") &&
+    source.unitId === "native:" + source.committedReceiptId
+  );
+}
 function heardWords(source: ContinuityEvidence, actorId: string) {
+  if (sceneAppointmentOffer(source))
+    return source.perceptions.some((row) => row.actorId === actorId && row.channel === "private");
   return (
     (source.kind === "speech" || source.kind === "written" || playerOfferDecision(source)) &&
     (source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId && row.channel === "words"))
@@ -290,7 +337,7 @@ export function continuityOfferSource(
     .flatMap((row) => row.sources);
   if (heardWords(source, holder.id) && known.some((row) => memoryHash(row) === memoryHash(source))) return source;
   if (
-    playerOfferDecision(source) &&
+    (playerOfferDecision(source) || sceneAppointmentOffer(source)) &&
     heardWords(source, holder.id) &&
     known.some((row) => row.id === source.id && row.fingerprint === source.fingerprint && heardWords(row, holder.id))
   )
@@ -440,6 +487,7 @@ function contribution(
     (source) =>
       (source.kind === "speech" ||
         playerOfferDecision(source) ||
+        sceneAppointmentOffer(source) ||
         (source.kind === "written" && source.committedReceiptId?.startsWith("mail-written-"))) &&
       source.actorId === actorId &&
       source.act === act &&
@@ -731,15 +779,6 @@ export function applyContinuityWrite(
       .flatMap((version) => version.about.map((subject) => [subject.id, subject.incarnation] as const)),
   );
   const created: ContinuityVersion[] = [];
-  let relationshipScore: number | undefined;
-  let romanticInterest: number | undefined;
-  let romanticDay: ContinuityVersion["romanticDay"];
-  let relationshipDay: ContinuityVersion["relationshipDay"];
-  let relationshipMilestone: true | undefined;
-  let perceptionChanged = false;
-  let relationshipAnswer: string | undefined;
-  let relationshipAnswerScore: number | undefined;
-  let ownerAnswer = false;
   if (write.relationship) {
     const ownerBefore = before.find(({ holder }) => owner && same(holder, owner));
     const about = write.about ?? [];
@@ -763,188 +802,38 @@ export function applyContinuityWrite(
         write.current === true,
       INVALID_RELATIONSHIP_RECORD,
     );
-    const baseline = collection.relationshipBaselines?.[relationshipKey(owner, subject)];
+    const previous = latestPerspectives(collection).get(relationshipKey(owner, subject));
     memoryRequire(
-      !baseline || (context.continuityRevision !== undefined && baseline.createdRevision <= context.continuityRevision),
-      "relationship changed in REPAIR after admission",
+      context.continuityRevision !== undefined && (!previous || previous.createdRevision <= context.continuityRevision),
+      "perspective changed since admission or already changed in this exchange",
     );
-    const experienced = sources.filter(isRelationshipEvent);
-    const { impact, romance, perception } = write.relationship;
-    ownerAnswer = write.holders.length === 1;
+    memoryRequire(write.holders.length === 1 && !original && isPerspective(write.text), INVALID_RELATIONSHIP_RECORD);
+    if (context.reconsideredSpeechId) {
+      const priorLine = sources.find((s) => s.id === context.reconsideredSpeechId && s.kind === "speech");
+      memoryRequire(
+        priorLine &&
+          subject.id !== "player" &&
+          context.actors.length === 1 &&
+          context.sourceActors?.[priorLine.episodeId]?.some(
+            (a) => a.id === subject.id && a.incarnation === subject.incarnation,
+          ) &&
+          sources.some((s) => s.kind === "self" && s.actorId === owner.id && s.episodeId === context.episodeId) &&
+          priorLine.perceptions.some((p) => p.actorId === owner.id && p.channel === "words"),
+        MISSING_RELATIONSHIP_EVENT,
+      );
+    }
     memoryRequire(
-      experienced.some((source) => source.episodeId === context.episodeId) ||
-        (!impact &&
-          !romance &&
-          !perception &&
-          ownerAnswer &&
-          sources.some((source) => source.episodeId === context.episodeId && source.kind === "self")),
+      witnessedSubject(sources, owner.id, subject.id, context.episodeId, context.reconsideredSpeechId),
       MISSING_RELATIONSHIP_EVENT,
     );
-    memoryRequire(impact || romance || perception || write.relationship.answer, "empty relationship update");
-    if (write.relationship.answer !== undefined) {
-      if (isRelationshipAnswer(write.relationship.answer)) relationshipAnswer = write.relationship.answer;
-      else
-        memoryRequire(
-          impact || romance || perception,
-          `relationship answer must be one sentence of at most ${RELATIONSHIP_ANSWER_WORD_LIMIT} words`,
-        );
-    }
-    if (impact) {
-      memoryRequire(Number.isInteger(RELATIONSHIP_IMPACTS[impact]), "invalid relationship impact");
-      const latest = latestRelationshipScores(collection).get(relationshipKey(owner, subject));
-      memoryRequire(
-        context.continuityRevision !== undefined && (!latest || latest.createdRevision <= context.continuityRevision),
-        "relationship changed since admission or already changed in this exchange",
-      );
-      const calendar = context.relationshipCalendar;
-      memoryRequire(
-        calendar && /^\d{4}-\d{2}-\d{2}$/.test(calendar.date),
-        "relationship scoring needs the Village day",
-      );
-      const score = latest?.relationshipScore ?? 0;
-      const previous = latest?.relationshipDay;
-      relationshipDay =
-        previous && previous.date >= calendar.date
-          ? { ...previous }
-          : { date: calendar.date, start: score, gained: 0, lost: 0, breach: 0 };
-      const turningPoint =
-        impact === "turning-positive" &&
-        experienced.some((source) => {
-          const date = calendar.historical[source.episodeId];
-          return source.episodeId !== context.episodeId && date && date < calendar.date;
-        });
-      const delta =
-        impact === "turning-positive" && !turningPoint
-          ? RELATIONSHIP_IMPACTS["meaningful-positive"]
-          : RELATIONSHIP_IMPACTS[impact];
-      if (delta > 0) {
-        const base = turningPoint ? 10 : 6;
-        const limit = Math.ceil((base * (100 - Math.max(0, relationshipDay.start))) / 100);
-        const gained = Math.max(0, Math.min(delta, limit - relationshipDay.gained, 100 - score));
-        relationshipDay.gained += gained;
-        relationshipScore = score + gained;
-      } else {
-        const budget = impact === "turning-negative" ? "breach" : "lost";
-        const limit = budget === "breach" ? 10 : 6;
-        const lost = Math.min(-delta, limit - relationshipDay[budget], score + 100);
-        relationshipDay[budget] += lost;
-        relationshipScore = score - lost;
-      }
-      if (relationshipScore !== score && (turningPoint || impact === "turning-negative")) relationshipMilestone = true;
-      perceptionChanged =
-        !!relationshipMilestone ||
-        relationshipBehaviorBand(score, WARMTH_THRESHOLDS) !==
-          relationshipBehaviorBand(relationshipScore, WARMTH_THRESHOLDS);
-    }
-    if (romance) {
-      memoryRequire(
-        ownerAnswer &&
-          context.actors.some((actor) => actor.id === subject.id && actor.incarnation === subject.incarnation) &&
-          experienced.some(
-            (source) =>
-              source.episodeId === context.episodeId &&
-              source.actorId === subject.id &&
-              ((source.kind === "observation" &&
-                source.perceptions.some((row) => row.actorId === owner.id && row.channel === "sight")) ||
-                ((source.kind === "speech" || source.kind === "written") &&
-                  source.perceptions.some((row) => row.actorId === owner.id && row.channel === "words"))),
-          ),
-        UNWITNESSED_ROMANTIC_INTERACTION,
-      );
-      const latest = latestRomanticInterests(collection).get(relationshipKey(owner, subject));
-      memoryRequire(
-        context.continuityRevision !== undefined && (!latest || latest.createdRevision <= context.continuityRevision),
-        "romantic interest changed since admission or already changed in this exchange",
-      );
-      const date = context.relationshipCalendar?.date;
-      memoryRequire(date && /^\d{4}-\d{2}-\d{2}$/.test(date), "romantic interest needs the Village day");
-      const previous = latest?.romanticDay;
-      if (!previous || date >= previous.date) {
-        const score = latest?.romanticInterest ?? 0;
-        const gained = previous?.date === date && previous.gained;
-        if (romance === "grows" || romance === "eases") {
-          const applies = romance === "grows" ? score >= 0 : score < 0;
-          romanticInterest = Math.min(ROMANCE_LIMIT, score + Number(applies && !gained));
-        } else if (romance === "fades" || romance === "drops") {
-          romanticInterest = score > 0 ? Math.max(0, score - (romance === "fades" ? 1 : 3)) : score;
-        } else {
-          romanticInterest = Math.max(-ROMANCE_LIMIT, score - (romance === "unwelcome" ? 1 : 3));
-        }
-        romanticDay = { date, gained: gained || romanticInterest > score };
-        perceptionChanged ||=
-          (score === 0 && romanticInterest !== 0) ||
-          relationshipBehaviorBand(score, ROMANCE_THRESHOLDS) !==
-            relationshipBehaviorBand(romanticInterest, ROMANCE_THRESHOLDS);
-      }
-    }
-    if (perception) {
-      memoryRequire(
-        ownerAnswer && subject.id === "player" && write.text,
-        "Perception needs a private new impression of the player",
-      );
-      const text = write.text.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en");
-      const currentVersions = new Set(
-        collection.records.flatMap((root) => {
-          const head = root.heads[continuityHolderKey(owner)];
-          return head?.current ? [head.versionId] : [];
-        }),
-      );
-      perceptionChanged ||= !collection.versions.some(
-        (version) =>
-          currentVersions.has(version.id) &&
-          version.about[0]?.id === subject.id &&
-          version.text.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en") === text,
-      );
-    }
-    perceptionChanged &&= subject.id === "player";
-    if (relationshipAnswer !== undefined) {
-      memoryRequire(
-        subject.id === "player" &&
-          context.relationshipAnswers?.owners.some(
-            (actor) => actor.id === owner.id && actor.incarnation === owner.incarnation,
-          ),
-        "relationship answer is not due for this villager",
-      );
-      const ownedRoots = new Set(
-        collection.records.filter((root) => root.owner && same(root.owner, owner)).map((root) => root.id),
-      );
-      memoryRequire(
-        context.continuityRevision !== undefined &&
-          !collection.versions.some(
-            (version) =>
-              version.relationshipAnswer &&
-              version.createdRevision > context.continuityRevision! &&
-              ownedRoots.has(version.rootId) &&
-              version.about[0]?.id === subject.id &&
-              version.about[0]?.incarnation === subject.incarnation,
-          ),
-        "relationship answer already refreshed",
-      );
-      relationshipAnswerScore =
-        relationshipScore ??
-        latestRelationshipScores(collection).get(relationshipKey(owner, subject))?.relationshipScore ??
-        0;
-      memoryRequire(
-        ownerAnswer ||
-          (before.some(({ holder }) => holder.kind === "actor" && holder.id === "player") &&
-            sources.some(
-              (source) =>
-                source.episodeId === context.episodeId && source.actorId === owner.id && heardWords(source, "player"),
-            )),
-        "relationship answer needs the villager's words heard or read by the player",
-      );
-    }
   }
-  // A private score records the owner's reaction to the verified event.
   if (owner && !original)
     memoryRequire(
       sources.some((source) => source.actorId === owner.id || source.kind === "native") ||
         (write.holders.length === 1 &&
           write.class === "perspective" &&
           write.about?.length === 1 &&
-          witnessedSubject(sources, owner.id, write.about[0].id, context.episodeId)) ||
-        (write.holders.length === 1 &&
-          (relationshipScore !== undefined || romanticInterest !== undefined || perceptionChanged)),
+          witnessedSubject(sources, owner.id, write.about[0].id, context.episodeId)),
       MISSING_PRIVATE_STATE_EVIDENCE,
     );
   const inheritedMotive = npcOwner && hasMotiveHead(collection, original ?? parentRecord);
@@ -989,29 +878,24 @@ export function applyContinuityWrite(
     memoryRequire(!prior?.closed || write.current !== true, "closed continuity cannot be reopened");
     const parentId = observedNpcDesire ? undefined : (write.parentId ?? prior?.parentId);
     const facet = parentId ? (write.facet ?? prior?.facet) : undefined;
+    const wishPlace = write.wishPlace ?? prior?.wishPlace;
+    if (wishPlace) {
+      memoryRequire(kind === "desire" && !parentId && !room, "Only a Wish can require a place");
+      if (write.wishPlace || write.retire === "fulfilled")
+        memoryRequire(
+          context.room?.placeId === wishPlace.placeId && context.room.zoneId === wishPlace.zoneId,
+          "This Wish requires its chosen Zone",
+        );
+    }
     const version: ContinuityVersion = {
+      ...(wishPlace ? { wishPlace: { ...wishPlace } } : {}),
       id: continuityVersionId(context.seed, operationId, holder),
       rootId,
       createdRevision: collection.revision + 1,
       text,
       class: room ? "information" : kind,
       ...(write.agenda ? { agenda: structuredClone(write.agenda) } : {}),
-      ...(relationshipScore !== undefined && owner && same(holder, owner)
-        ? { relationshipScore, relationshipDay, ...(relationshipMilestone ? { relationshipMilestone } : {}) }
-        : {}),
-      ...(romanticInterest !== undefined && owner && same(holder, owner) ? { romanticInterest, romanticDay } : {}),
-      ...(perceptionChanged && owner && same(holder, owner) ? { perceptionChanged: true as const } : {}),
-      ...(holder.kind === "actor" &&
-      (ownerAnswer ? holder.id === owner?.id : holder.id === "player") &&
-      relationshipAnswer
-        ? {
-            relationshipAnswer,
-            relationshipAnswerScore,
-            ...(context.relationshipAnswers?.sceneId
-              ? { relationshipAnswerScene: context.relationshipAnswers.sceneId }
-              : {}),
-          }
-        : {}),
+      ...(write.relationship ? { relationship: true as const } : {}),
       about: (observedNpcDesire ? [] : (write.about ?? prior?.about ?? [])).map(({ id, incarnation }) => ({
         id,
         incarnation,
@@ -1097,10 +981,12 @@ export function applyContinuityWrite(
         "invalid room expiry",
       );
       memoryRequire(duration === undefined || !original, "temporary expiry cannot restore a replaced description");
+      const inscription = write.room?.inscription === undefined ? prior?.room?.inscription : write.room.inscription;
       version.room = {
         order:
           prior?.room?.order ?? collection.versions.reduce((max, row) => Math.max(max, row.room?.order ?? 0), 0) + 1,
         visibility: write.room?.visibility ?? prior?.room?.visibility ?? "observable",
+        ...(!write.retire && inscription ? { inscription } : {}),
         ...(duration !== undefined
           ? { expiresAt: new Date(Date.parse(context.at) + duration * 60000).toISOString() }
           : prior?.room?.expiresAt
@@ -1381,18 +1267,24 @@ export function protectContinuity(
       );
     const previous = restored ?? collection.versions.find((version) => version.id === head.versionId)!;
     if ("text" in action) {
+      const directional =
+        record.owner &&
+        same(record.owner, holder) &&
+        collection.versions.some((v) => v.rootId === record.id && isDirectionalPerspective(v));
+      if (directional) memoryRequire(isPerspective(action.text), "A Perspective must be a short private account.");
+      const preserveSubjects = action.preserveSubjects || directional;
       const version: ContinuityVersion = {
         ...previous,
         id: "continuity-version-" + memoryHash([record.id, operationId, key]).slice(0, 32),
         createdRevision: collection.revision + 1,
         text: action.text,
         sources: [],
-        about: restored || action.preserveSubjects ? structuredClone(previous.about) : [],
+        about: restored || preserveSubjects ? structuredClone(previous.about) : [],
         operationId,
         administrative: {
           holder: structuredClone(holder),
           at,
-          ...(action.preserveSubjects && previous.about.length ? { subjectsFrom: previous.id } : {}),
+          ...(preserveSubjects && previous.about.length ? { subjectsFrom: previous.id } : {}),
         },
       };
       if (!restored) {
@@ -1403,15 +1295,7 @@ export function protectContinuity(
       else if (action.closed) version.closed = { reason: action.closed };
       if (action.current !== undefined) head.current = action.current;
       if (action.room) version.room = structuredClone(action.room);
-      delete version.relationshipScore;
-      delete version.relationshipDay;
-      delete version.romanticInterest;
-      delete version.romanticDay;
-      delete version.relationshipAnswer;
-      delete version.relationshipAnswerScore;
-      delete version.relationshipAnswerScene;
-      delete version.relationshipMilestone;
-      delete version.perceptionChanged;
+      delete version.relationship;
       created.push(version);
       head.versionId = version.id;
       head.revision++;
@@ -1427,9 +1311,12 @@ export function protectContinuity(
             .filter((row) => row.rootId === record.id || row.parentId === record.id)
             .flatMap((row) => [
               continuityVersionUnit(row.id),
-              ...row.sources
-                .filter((source) => holder.kind === "room" || perceivedContinuitySource(source, holder.id))
-                .map(unit),
+              // Correcting the recorded disclosure invalidates that version. Its witnessed words remain evidence.
+              ...("text" in action && row.rootId === record.id && row.agenda?.kind === "told"
+                ? []
+                : row.sources
+                    .filter((source) => holder.kind === "room" || perceivedContinuitySource(source, holder.id))
+                    .map(unit)),
             ]),
         ]),
       ],

@@ -119,7 +119,6 @@ export type ZoneAccessView = {
 };
 export type VenueAccessView = {
   work?: import("./venue-work.js").VenueWork[];
-  workOffers?: import("./venue-work.js").WorkOfferView[];
   revision: number;
   canManage: boolean;
   canRecover?: boolean;

@@ -129,8 +129,6 @@ import { useSpriteVisualSettings } from "../features/settings/SpriteVisualSettin
 import { useSettingsState } from "../features/settings/useSettingsState.js";
 import { useVillageWriting } from "../features/settings/WritingSettings.js";
 import { useLeaveVenue, useOpenVenue, useRemoveVenue } from "../features/venues/actions.js";
-import { useHousingRequestFocus } from "../features/venues/controller-hooks.js";
-import { useHousingRequestCommands } from "../features/venues/request-commands.js";
 import { useVenueScreenCommands } from "../features/venues/screen-commands.js";
 import { useVenuesState } from "../features/venues/useVenuesState.js";
 import { useVenueZoneSelection } from "../features/venues/zone-selection.js";
@@ -228,7 +226,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     "home",
   );
 
-  const [focusedRequestId, setFocusedRequestId] = useState("");
   const foundingBlocked = snapshot?.foundingPreparation?.canPlay === false;
   const screen = foundingBlocked
     ? "preparing"
@@ -244,8 +241,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueSection,
     venueReturnTo,
     setVenueReturnTo,
-    housingVenueId,
-    setHousingVenueId,
     setVenueId,
     venuePage,
     setVenuePage,
@@ -321,8 +316,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const [menuPage, setMenuPage] = useState<MenuPage>("index");
   const generalOpen = screen === "menu" && (menuPage === "index" || menuPage === "general");
   const connections = useAgentConnections(snapshot?.isFounded === true || generalOpen, generalOpen);
-
-  useHousingRequestFocus({ element, focusedRequestId, menuPage, screen });
 
   const menuSection = menuCategory(menuPage);
 
@@ -499,10 +492,11 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
     setBusy(false);
+    setResetArmed(false);
     const denied = () => setBusy(false);
     window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
     return () => window.removeEventListener(VILLAGE_ACCESS_DENIED, denied);
-  }, [snapshot?.worldScope]);
+  }, [snapshot?.worldScope, setResetArmed]);
 
   /** Accept each server receipt once, regardless of which visit-ending path returned it. */
   const receiveRoomRecordEvents = useReceiveRoomRecordEvents(scenes);
@@ -628,7 +622,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     loadProgressDebug,
     menuPage,
     screen,
-    setFocusedRequestId,
     setMenuPage,
     setScreen,
     setSettingsError,
@@ -1056,6 +1049,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   /** The destructive half of the pair the General settings panel offers. */
   const startOver = useFoundingStartOver({
+    worldScope: snapshot?.worldScope,
     ...founding,
     openSetup,
     setBusy,
@@ -1090,13 +1084,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   // and a destination has a name and Class. Each row saves by its
   // own id, so an older panel cannot replace a newly approved destination.
   const removeVenue = useRemoveVenue({ setBusy, setSettingsError, setSnapshot, setVenuesDraft, snapshot });
-
-  const { completeResidenceMove, decideResidenceMove } = useHousingRequestCommands({
-    snapshot,
-    setBusy,
-    setSettingsError,
-    setSnapshot,
-  });
 
   const venueScreenCommands = useVenueScreenCommands({
     snapshot,
@@ -1259,8 +1246,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     connectionSetupProblem: founding.connectionSetupProblem,
     continueRoomWithoutGreeting,
     debugDiscardEnabled: scenes.debugDiscardEnabled,
-    completeResidenceMove,
-    decideResidenceMove,
     dismissRoomNotice,
     draftPins,
     draftSaveError: founding.draftSaveError,
@@ -1361,6 +1346,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setRoomNotices: scenes.setRoomNotices,
     sceneReading: scenes.sceneReading,
     roomOpen: scenes.roomOpen,
+    roomCompletionRef: scenes.roomCompletionRef,
     roomSubmissionIdRef: scenes.roomSubmissionIdRef,
     roomTargetId: scenes.roomTargetId,
     roomUnresolvedChanges: scenes.roomUnresolvedChanges,
@@ -1387,7 +1373,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setError,
     setExplorationSearch,
     setExploreSheet,
-    setFocusedRequestId,
     setLoreTokenBudgetDraft,
     setLorebookDraft,
     setMailboxOpen: scenes.setMailboxOpen,
@@ -1519,12 +1504,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     venueId,
     venueSection,
     setVenueSection,
-    housingVenueId,
-    setHousingVenueId,
-    openHousingRequests: (venueId: string) => {
-      setHousingVenueId(venueId);
-      openMenu("housingRequests");
-    },
     venuePage,
     venueSearch,
     venueZoneKey,

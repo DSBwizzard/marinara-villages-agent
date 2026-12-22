@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
   capturedSceneCalendar,
+  sceneWritingCalendar,
   readSceneCalendar,
   sceneAppointment,
 } from "../packages/villages/src/server/domain/rules/scene-calendar.js";
@@ -137,6 +138,15 @@ await runCase("scene-calendar/captured", () => {
   assert.equal(capturedSceneCalendar({ startedAt: "2027-01-01T07:30:00.000Z" }, zone).date, "2026-12-31");
   assert.throws(() => capturedSceneCalendar({ startedAt: "invalid" }, zone), /calendar/);
   const captured = capturedSceneCalendar(scene, zone);
+  const exterior = (instant: string) => sceneWritingCalendar(capturedSceneCalendar({ startedAt: instant }, zone));
+  assert.deepEqual(exterior("2026-12-04T21:10:13.299Z"), {
+    date: "2026-12-04",
+    weekday: "Friday",
+    time: "13:10",
+    dayPhase: "afternoon",
+    outdoorLight: "day",
+  });
+  assert.equal(exterior("2026-12-05T05:10:00.000Z").outdoorLight, "night");
   assert.throws(() => readSceneCalendar({ ...captured, date: "2026-10-20" }), /identity/);
   const f = fixture();
   assert.deepEqual(f.readset.calendar, capturedSceneCalendar({ startedAt: at }, zone));

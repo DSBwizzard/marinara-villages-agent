@@ -5,7 +5,7 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import { narrationPositions, narrationWitnesses, type NarrationSourceContext } from "./narration-sources.js";
 import { assertNarrationPlayerIntent } from "./narration-scene.js";
 import { continuityActor } from "./continuity-actors.js";
-import { sceneMovementAgreements } from "./scene-delta.js";
+import { sceneCompany } from "./scene-delta.js";
 import { committedOutingParty, outingPartyFits, outingAvailable, outingPresence, outingRoute } from "./venue-outing.js";
 import { findLocation } from "./places.js";
 import { captureSceneLayout } from "./scene-layout.js";
@@ -232,7 +232,6 @@ export function applyNarrationMovementDecision(
     memoryRequire(
       command.agrees &&
         !command.to &&
-        !command.trespass &&
         !!readset.outingVenues?.length &&
         readset.sceneSpeechActions?.some(
           (choice) =>
@@ -258,7 +257,10 @@ export function applyNarrationMovementDecision(
       actor &&
       continuityActor(state, actor.id)?.incarnation === actor.incarnation &&
       positions.player &&
-      positions[command.who] === positions.player,
+      (positions[command.who] === positions.player ||
+        (command.outingVenue &&
+          line?.kind === "dialogue" &&
+          contactNeighbors(venue, positions.player, context.scene).includes(positions[command.who]))),
     "following needs this current local actor",
   );
   const localScene = {
@@ -271,15 +273,15 @@ export function applyNarrationMovementDecision(
   if (command.outingVenue) {
     const instant = new ZonedDate(readset.calendar.instant, readset.calendar.timeZone);
     const presence = outingPresence(state, instant);
-    const scene = { ...localScene, movementAgreements: sceneMovementAgreements(localScene, priorReceipts) };
+    const scene = { ...localScene, ...sceneCompany(localScene, priorReceipts) };
     const destinations = command.outingVenue === "*" ? readset.outingVenues! : [command.outingVenue];
     memoryRequire(
       outingAvailable(state, actor.id, instant) &&
         destinations.some(
           (id) =>
-            outingPartyFits(presence, id, committedOutingParty(state, scene, id, instant, presence), actor.id) &&
-            outingRoute(state, venue.id, positions.player, id, actor.id, instant, scene) &&
-            outingRoute(state, venue.id, positions.player, id, "player", instant, scene),
+            outingPartyFits(presence, id, committedOutingParty(state, scene, id, instant), actor.id) &&
+            outingRoute(state, venue.id, "exterior", id, actor.id, instant, scene) &&
+            outingRoute(state, venue.id, "exterior", id, "player", instant, scene),
         ),
       "the party needs a usable route and an available companion",
     );
@@ -344,15 +346,17 @@ export function applyNarrationMovementDecision(
   memoryRequire(
     !command.to ||
       !command.agrees ||
-      (command.trespass ? options.destinations[0]?.trespassZoneIds : options.destinations[0]?.zoneIds)?.includes(
-        command.to,
-      ),
+      (command.trespass
+        ? options.destinations[0]?.trespassZoneIds.includes(command.to) ||
+          (options.playerTrespassZoneIds.includes(command.to) && options.destinations[0]?.zoneIds.includes(command.to))
+        : options.destinations[0]?.zoneIds.includes(command.to)),
     "movement agreement needs a current usable destination and explicit consent to unauthorized entry",
   );
+  const agreementZone = command.to ?? positions[command.who];
   const receipt: AcceptedEpisode["commandReceipts"][number] = {
     id: receiptId,
     kind: "movement-agreement",
-    targetId: command.to ?? positions.player,
+    targetId: agreementZone,
     revision: readset.sceneRevision,
     text:
       command.who +
@@ -368,14 +372,16 @@ export function applyNarrationMovementDecision(
             : " declined to cross with the Player."
           : command.agrees
             ? " is following the Player."
-            : " stopped following the Player."),
+            : " stopped following the Player.") +
+      (command.trespass ? " This agreement covers accompanying the player during unauthorized entry." : ""),
     witnesses: [...new Set([...narrationWitnesses(sources), ...(enacted ? [actor.id] : [])])],
     movementAgreement: {
       actorId: command.who,
       incarnation: actor.incarnation,
-      from: positions.player,
-      zoneId: command.to ?? positions.player,
+      from: positions[command.who],
+      zoneId: agreementZone,
       agrees: command.agrees,
+      ...(!command.agrees && command.to && { refusedAtAccessRevision: venue.access!.revision }),
       segment,
       ...(command.trespass ? { trespass: true as const } : {}),
       ...(command.to === undefined ? { following: true as const } : {}),
@@ -398,13 +404,19 @@ export function applyNarrationDeparture(
     line = context.lines[segment],
     venue = findLocation(state, context.scene.placeId);
   const positions = narrationPositions(context, { index: segment, side: "before" });
+  const remoteDeparture =
+    readset.proseSceneReply &&
+    line?.narratorOnly &&
+    readset.sceneCrossings?.some(
+      (route) => route.actorId === who && route.from === positions[who] && route.to === null,
+    );
   memoryRequire(
     who !== "player" &&
       actor &&
       continuityActor(state, who)?.incarnation === actor.incarnation &&
       venue &&
       positions[who] &&
-      positions[who] === positions.player &&
+      (positions[who] === positions.player || remoteDeparture) &&
       line?.kind === "narration",
     "departure needs this current locally present resident and crossing narration",
   );
@@ -413,13 +425,14 @@ export function applyNarrationDeparture(
     "the admitted departure route changed",
   );
   memoryRequire(
-    sources.some(
-      (source) =>
-        source.unitId === line.id &&
-        source.kind === "observation" &&
-        source.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"),
-    ),
-    "departure needs an actual observed exit, not a promise or remote voice",
+    remoteDeparture ||
+      sources.some(
+        (source) =>
+          source.unitId === line.id &&
+          source.kind === "observation" &&
+          source.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"),
+      ),
+    "departure needs an admitted endpoint and a valid crossing result",
   );
   const scene = {
       ...context.scene,

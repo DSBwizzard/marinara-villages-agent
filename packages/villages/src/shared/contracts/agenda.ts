@@ -8,6 +8,14 @@ export type AgendaTime = {
   zoneId?: string;
 };
 
+export type ScenePlan = { actorId: string; activity: string; time: AgendaTime };
+export type ScenePlanningOptions = {
+  suggestions?: AgendaTime[];
+  residents: { id: string; name: string }[];
+  places: { id: string; name: string; zones: { id: string; name: string }[] }[];
+  today: string;
+};
+
 export type AgendaAppointmentOffer = {
   id: string;
   token: string;
@@ -17,11 +25,11 @@ export type AgendaAppointmentOffer = {
 };
 
 export type AgendaWeek = {
-  disclosures?: { id: string; date: string; startMinute: number; endMinute: number; current?: [number, number][] }[];
+  disclosures?: { id: string; date: string; startMinute: number; endMinute: number }[];
   pending?: AgendaAppointmentOffer[];
   confirmed?: (Omit<AgendaAppointmentOffer, "time" | "place"> &
     Partial<Pick<AgendaAppointmentOffer, "time" | "place">>)[];
-  visibility: "known" | "shared" | "inspect";
+  visibility: "known" | "inspect";
   days: {
     date: string;
     weekday: string;

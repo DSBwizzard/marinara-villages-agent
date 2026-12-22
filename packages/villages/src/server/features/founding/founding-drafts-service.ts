@@ -199,7 +199,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
     const context = readFoundingDraftContext(input.context);
     if (!setting || setting.length > MAX_SETTING_LENGTH) throw badRequest("Describe the place first.");
     const rows = rowsOf(input.venues);
-    const openingVenueId = asTrimmedString(input.openingVenueId);
     const residents = input.foundingCharacterIds ?? Object.keys(record(input.foundingResidentAdmissions));
     if (
       !Array.isArray(residents) ||
@@ -298,7 +297,7 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
             "Each Venue needs a short name, form (overall Description), description (Entrance appearance) and one to six Zones besides Entrance. Each Zone needs id, name, purpose, description, private (boolean) and connectedTo (Zone IDs or exterior). New room IDs may be short unique labels; keep existing room IDs unchanged. Use private:true for dedicated bedrooms; new rooms have no owner. Connections work in both directions and every Zone must connect to exterior. New entry may be public or permission-required; opening times stay manual.",
             "Fit the actual setting: rooms, tents, apartments, train cars and outdoor places are valid. Do not invent relationships or completed actions. Separate bedrooms do not assign anyone; sharing a building does not imply sharing a bedroom.",
             ZONE_DAY_NIGHT_INSTRUCTION,
-            "Keep names, forms and purposes short, and descriptions to one sentence. Return no commentary, Markdown or alternative answers.",
+            "Keep names, forms and purposes short. Give each Zone one sentence with a distinctive visible detail of everyday use. Draw on the cast's tastes without naming occupants or revealing private histories. Return no commentary, Markdown or alternative answers.",
           ].join("\n"),
         },
         { text: persona ? `Player Persona: ${persona.name}\n${persona.identity}` : "" },
@@ -314,7 +313,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
         venueBrief,
         worldName: asTrimmedString(input.worldName),
         villageName,
-        openingVenueId,
         worldRules,
         currentCircumstances,
         foundingCharacterIds: residents,
@@ -484,7 +482,9 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
         venueImageCompositionPrompt(area === "exterior" ? "exterior" : "interior"),
       ],
       [
-        character ? `Occupant context, reflect preferences in the space without depicting people: ${character}.` : "",
+        character
+          ? `Reflect these tastes through color and arrangement of the described furnishings. Show no people or extra possessions. ${character}.`
+          : "",
         lorePart,
         ...(Array.isArray(context.circumstances)
           ? context.circumstances

@@ -70,25 +70,17 @@ try {
   ) {
     throw new Error("Private Engine Decisions implementations cannot be bundled.");
   }
-  const description = feature.description;
   const agents = [
     {
       id: feature.id,
       name: feature.name,
-      description: feature.agent?.description ?? feature.description,
       author: "Pasta Devs",
-      phase: feature.agent?.phase ?? "pre_generation",
+      phase: "pre_generation",
       enabledByDefault: false,
-      category: feature.category ?? "misc",
-      runtimeDisabled: feature.agent?.runtimeDisabled ?? true,
-      ...(feature.agent?.defaultInjectAsSection === undefined
-        ? {}
-        : { defaultInjectAsSection: feature.agent.defaultInjectAsSection }),
-      modeAllowlist: feature.modes,
-      defaultTools: [],
-      defaultSettings: feature.agent?.defaultSettings ?? {},
-      defaultPromptTemplate: feature.agent?.defaultPromptTemplate ?? "",
-      execution: feature.agent?.execution ?? "feature",
+      category: "misc",
+      defaultPromptTemplate: "",
+      execution: "feature",
+      ...feature.agent,
     },
   ];
   await writeFile(join(packageRoot, feature.entrypoints.agents), `${JSON.stringify(agents, null, 2)}\n`);
@@ -120,7 +112,7 @@ try {
     id: feature.id,
     name: feature.name,
     version: feature.version,
-    description,
+    description: feature.description,
     engine: { min: feature.minEngineVersion, maxExclusive: feature.maxEngineExclusive },
     kind: feature.kind,
     entrypoints: feature.entrypoints,

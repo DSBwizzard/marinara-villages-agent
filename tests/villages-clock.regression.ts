@@ -255,6 +255,43 @@ async function main() {
 async function verify() {
   await runCase("village-clock", main);
   await runCase("village-time-advance", async () => {
+    {
+      const h = fixture();
+      await h.repository.mutateAuthority((state) => {
+        state.seed = "stepped";
+        state.foundedAt = state.setupAt;
+      });
+      const view = await h.clock.observe();
+      const step = {
+        worldId: view.worldId!,
+        revision: view.revision,
+        milliseconds: 1800000,
+        actionId: "sim",
+        simulation: { id: "sim", pace: "balanced" as const, steps: 336, step: 1, limit: 64 },
+      };
+      const first = await h.clock.advance!(step, (state) => {
+        state.eventAttempts = {
+          attempts: [],
+          lastAttemptAt: "",
+          highWaterDate: "",
+          simulation: { ...step.simulation, actionId: "sim", used: 1, advancedAt: h.wall },
+        };
+      });
+      h.jump(60 * 60_000);
+      const restarted = createVillageClock(h.repository, h.sources);
+      assert.equal((await restarted.observe()).instant, first.instant);
+      assert.equal(restarted.now().toISOString(), first.instant);
+      const second = await restarted.advance!({
+        ...step,
+        revision: first.revision,
+        actionId: "second",
+        simulation: { ...step.simulation, step: 2 },
+      });
+      assert.equal(Date.parse(second.instant!) - Date.parse(first.instant!), 1800000);
+      await restarted.returnToRealTime!({ worldId: view.worldId!, revision: second.revision });
+      h.jump(5000);
+      assert.equal(restarted.now().getTime(), h.wall);
+    }
     const f = fixture();
     await f.repository.mutateAuthority((state) => {
       state.seed = "time-test";
@@ -350,6 +387,38 @@ async function verify() {
       );
     }
     assert.equal(f.state.clock!.advanceMs, request.milliseconds + DAY);
+    await f.repository.mutateAuthority((state) => {
+      state.simulatedThrough = new Date(restarted.now().getTime()).toISOString();
+      state.residentPlans.appointments = [
+        {
+          id: "appointment",
+          resident: { id: "resident", incarnation: "one" },
+          playerIncarnation: "one",
+          time: { date: "2026-10-17", startMinute: 1170, endMinute: 1230, venueId: "hall" },
+          activity: "Walk together",
+        },
+      ];
+    });
+    const previous = f.state;
+    const advanced = await restarted.observe();
+    const reset = { worldId: advanced.worldId!, revision: advanced.revision };
+    await assert.rejects(restarted.returnToRealTime!({ ...reset, revision: reset.revision - 1 }), /already changed/);
+    const realTime = await restarted.returnToRealTime!(reset);
+    assert.equal(realTime.instant, new Date(f.wall).toISOString());
+    assert.equal(realTime.advanceMs, 0);
+    assert.equal(realTime.revision, advanced.revision + 1);
+    assert.ok(calendarReplay(f.state, restarted.now()));
+    assert.equal(f.state.clock?.trustedAt, advanced.instant);
+    assert.equal(f.state.simulatedThrough, previous.simulatedThrough);
+    assert.deepEqual(f.state.residentPlans.appointments, previous.residentPlans.appointments);
+    assert.deepEqual(f.state.clock?.advanceReceipts, previous.clock?.advanceReceipts);
+    assert.equal((await restarted.returnToRealTime!(reset)).revision, realTime.revision);
+    assert.equal(
+      (await restarted.advance!(request)).advanceMs,
+      0,
+      "An old advance receipt cannot add back its offset.",
+    );
+    assert.equal((await createVillageClock(f.repository, f.sources).observe()).advanceMs, 0);
     await f.repository.mutateAuthority((state) => {
       state.seed = "replacement";
       state.clock = null;

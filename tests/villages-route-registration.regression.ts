@@ -188,6 +188,10 @@ async function currentSceneAndWritingHttp() {
       ] as const) {
         assert.equal((await app.inject({ method, url })).statusCode, 404, `${method} ${url} is retired`);
       }
+      const history = await app.inject({ method: "GET", url: "/debug/weekly-planner" });
+      assert.equal(history.statusCode, 200, "Private history opens before the first simulation step");
+      assert.deepEqual(history.json().events, []);
+      assert.match(history.json().selected, /^\d{4}-\d{2}-\d{2}$/);
       const scene = await app.inject({ method: "GET", url: "/rooms/active" });
       assert.equal(scene.statusCode, 200);
       assert.equal(scene.json().session, null, "the current Scene route remains available in a fresh world");
@@ -233,7 +237,7 @@ async function currentSceneAndWritingHttp() {
         const invalidPace = await app.inject({
           method: "PATCH",
           url: "/settings",
-          payload: { name: "Unwanted change", backgroundPace: "off" },
+          payload: { name: "Unwanted change", backgroundPace: "invalid" },
         });
         assert.equal(invalidPace.statusCode, 400);
         assert.equal((await peekVillageAuthority()).name, nameBefore, "Rejected Pace must leave other settings intact");
@@ -293,6 +297,8 @@ async function currentSceneAndWritingHttp() {
           404,
           "the old Continue route cannot dismiss a catch-up",
         );
+        assert.equal((await settings({ backgroundPace: "off" })).json().settings.backgroundPace, "off");
+        assert((await peekVillageAuthority()).returnCatchup!.batch!.dailyReviewLimit! > 0);
         const pace = await settings({ backgroundPace: "quiet" });
         assert.equal(pace.statusCode, 200, pace.body);
         assert.equal(pace.json().settings.backgroundPace, "quiet");
@@ -302,7 +308,7 @@ async function currentSceneAndWritingHttp() {
           state.returnCatchup!.batch!.status = "running";
         });
         assert.equal((await settings({ backgroundPace: "lively" })).statusCode, 409);
-        assert.equal((await settings({ backgroundPace: "off" })).statusCode, 400);
+        assert.equal((await settings({ backgroundPace: "off" })).statusCode, 409);
       }
     } finally {
       await app.close();

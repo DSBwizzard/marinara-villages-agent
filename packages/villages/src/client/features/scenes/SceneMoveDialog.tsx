@@ -11,11 +11,11 @@ export type SceneMoveZone = {
   label: string;
   connectedTo?: string[];
   status?: string;
+  callable?: boolean;
   allowed?: boolean;
   canTrespass?: boolean;
   image?: string;
   companions?: { id: string; name: string; trespass?: true; staying?: true }[];
-  automaticReactions?: boolean;
 };
 export function SceneMoveDialog({
   zones,
@@ -206,9 +206,8 @@ export function SceneMoveDialog({
               <div className="villages-scene-move-confirm">
                 <p>
                   {target.allowed ? `Move to ${target.label}?` : `Enter ${target.label} without permission?`}
-                  {target.automaticReactions &&
-                  (!target.allowed || target.companions?.some((row) => row.trespass && !row.staying)) ? (
-                    <small>May start a GM response.</small>
+                  {!target.allowed || target.companions?.some((row) => row.trespass && !row.staying) ? (
+                    <small>Someone here might notice. This can use one GM call.</small>
                   ) : null}
                 </p>
                 <button

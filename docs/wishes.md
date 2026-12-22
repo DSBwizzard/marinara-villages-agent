@@ -1,6 +1,6 @@
 # Social Wishes
 
-Villagers can have Wishes. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
+Villagers can have Wishes about people or personal projects. During free time they can use an existing Wish to guide an outing or invitation. Their motivation stays private. They can revise or withdraw their own Wish. A booked conversation can inspire a new Wish or fulfill an existing one when the owner hears a decisive contribution from the other participant. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
 
 ## One retained meaning
 
@@ -14,7 +14,7 @@ There is no separate Wish processor, active-Wish slot cap, intensity score, expi
 
 Preparation can establish one grounded initial desire or a quiet result. Later desires and changes arise through accepted narration in Scenes, correspondence, resident encounters or private reflection within the existing resident activity allowance.
 
-Current desires, complete authored identity, relationships and circumstances inform initiative. Residents may ask, invite, refuse, wait or reconsider. A retained desire does not select the cast or require action during an unrelated conversation. Following a Wish changes the player's notebook preference, not the resident's motivation or activity priority.
+Current desires, complete authored identity, relationships and circumstances inform initiative. Residents may ask, invite, refuse, wait or reconsider. A retained desire does not select the cast or require action during an unrelated conversation.
 
 An invitation, promise, claim, gratitude or elapsed time alone does not establish a desired shared experience. Apologizing and being forgiven are different outcomes. An actual resident-only interaction can satisfy a desire without the player participating or learning about it. Private reflection can establish the owner's internal perspective; it proves no shared interaction.
 
@@ -28,9 +28,9 @@ The canonical Episode and its common versions publish together with native effec
 
 ## Books and prototype boundary
 
-Known Wishes projects what the player has learned. Inspect's All Wishes includes eligible private and closed records for the resident. Status, complete text, related details and history derive from those same versions.
+Known Wishes projects what the player has learned. REPAIR’s All Wishes includes eligible private and closed records for the resident. Status, complete text, related details and history derive from those same versions.
 
-Select a Wish to open its details in the profile reading area. Longer collections use list pages. Following changes the player's notebook and notices.
+Select a Wish to open its details in the profile reading area. Longer collections use list pages.
 
 The current build requires a fresh Village as described in [saved-state contracts](architecture-migration.md#saved-work-and-compatibility). There is no migration, old response adoption, compatibility reader or retained Wish/Pursuit implementation. Existing storage is left untouched.
 

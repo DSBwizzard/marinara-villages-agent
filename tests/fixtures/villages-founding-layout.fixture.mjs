@@ -238,7 +238,7 @@ export async function verifyFoundingLayout(group) {
                 result: null,
                 error: "Language model connection not found: stale-model-id",
               });
-            assert.equal(body.openingVenueId, "founding-community");
+            assert.equal(body.openingVenueId, undefined);
             assert.equal(body.draftEntranceImage, false);
             assert.equal(body.context.rules, "The sun never sets.");
             const result = {
@@ -1946,7 +1946,7 @@ export async function verifyFoundingLayout(group) {
           return canvas.toDataURL("image/png").split(",")[1];
         });
         generationImage = "data:image/png;base64," + image;
-        const mapWarning = root.getByText("Upload or generate a map image before continuing.", { exact: true });
+        const mapWarning = root.getByText("Choose a starter map, upload an image or generate one.", { exact: true });
         await expect(root.locator(".villages-quick-venue-card")).toHaveCount(0);
         await expect(root.getByRole("navigation", { name: "Venue sections" })).toHaveCount(0);
         await advance();
@@ -3173,7 +3173,7 @@ export async function verifyFoundingLayout(group) {
           "Old Harbour",
           "The saved draft retains the location separately from the Village",
         );
-        assert.equal(payload.openingVenueId, undefined, "The server chooses the opening host");
+        assert.equal(payload.openingVenueId, undefined, "Founding no longer reserves an opening");
         assert.equal(payload.worldRules, "The sun never sets.");
         assert.deepEqual(
           payload.circumstances,

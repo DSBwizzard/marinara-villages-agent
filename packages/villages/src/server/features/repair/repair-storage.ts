@@ -318,6 +318,14 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
     );
     return { row, value: structuredClone(value) as Retention };
   }
+  async function retireReferences(retired: Doc[]) {
+    const { row, value } = await retention();
+    if (!row) return;
+    const ids = new Set(retired.map((doc) => doc.id));
+    value.undoIds = value.undoIds.filter((id) => !ids.has(repairStorageId(REPAIR_HISTORY_KIND, id)));
+    value.automaticIds = value.automaticIds.filter((id) => !ids.has(repairStorageId(REPAIR_CHECKPOINT_KIND, id)));
+    await replace(row, value);
+  }
   function summary(value: CheckpointData): RepairCheckpoint {
     return {
       id: value.id,
@@ -511,6 +519,7 @@ export function createRepairStorage(documents: CapabilityDocumentStore, artifact
     deleteCheckpoint,
     readHistory,
     saveHistory,
+    retireReferences,
     encodeHistory,
     decodeHistory,
     restoreCheckpoint,

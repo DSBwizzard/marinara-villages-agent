@@ -122,6 +122,7 @@ export function readNarrativeState(value: unknown): NarrativeState | undefined {
         (typeof c.roomArrangement !== "string" || !/^[a-f0-9]{32}$/u.test(c.roomArrangement))
       )
         fail();
+      if (c.roomArrangement !== undefined) time(c.roomReviewAt);
       if (c.batchId !== undefined) string(c.batchId, 100);
       if (c.sceneId !== undefined) {
         string(c.sceneId, 300);
@@ -266,6 +267,7 @@ const worldInput = z
     sleepingZone: z
       .object({
         residentId: id,
+        excluded: z.array(digest),
         assignmentId: z.string().regex(/^[a-f0-9]{32}$/u),
         basis: digest,
         packet: z
@@ -273,19 +275,18 @@ const worldInput = z
             setting: z.string().max(800),
             worldRules: z.string().max(800),
             room: z
-              .object({ name: z.string(), purpose: z.string(), form: z.string(), existingDetails: z.string() })
-              .strict(),
-            inspiration: z.object({ personality: z.string(), summary: z.string(), backstory: z.string() }).strict(),
-            arrangement: z.array(z.string().max(240)).max(7),
-            capacity: z.number().int().min(3).max(7),
-            recent: z.array(z.string().max(210)).max(4),
-            choices: z
               .object({
-                items: z.array(z.string().max(100)).max(64),
-                accents: z.array(z.string().max(100)).max(16),
-                placements: z.array(z.string().max(100)).max(16),
+                shared: z.boolean(),
+                publicUse: z.boolean(),
+                purpose: z.string().max(240),
+                form: z.string().max(350),
+                existingDetails: z.string().max(3200),
               })
               .strict(),
+            inspiration: z.object({ personality: z.string().max(400) }).strict(),
+            arrangement: z.array(z.string().max(220)).max(8),
+            daysHere: z.union([z.number().int().nonnegative(), z.literal("established")]).optional(),
+            recent: z.array(z.string().max(160)).max(4),
           })
           .strict(),
       })

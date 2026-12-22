@@ -11,6 +11,8 @@ import {
   captureSceneAttendance,
   liveSceneEncounterConflicts,
 } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { refreshAgendaReservations } from "../packages/villages/src/server/domain/rules/agenda-reservations.js";
+import { activityIdentity } from "../packages/villages/src/server/domain/rules/agenda-week.js";
 import { residentPlanningOpportunity } from "../packages/villages/src/server/domain/rules/resident-planning.js";
 import { deriveVillageMoment } from "../packages/villages/src/server/domain/rules/village-clock.js";
 import {
@@ -160,6 +162,21 @@ function fixture(initializeCharacterSprites?: Parameters<typeof createLiveScenes
   };
 }
 try {
+  // The last witnessed position carries over an unprepared day only while the resident is free.
+  now = new Date("2026-11-02T23:58:00Z");
+  const overnight = fixture();
+  const freeResident = overnight.world.villagers[0]!;
+  freeResident.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2000-01-01" });
+  overnight.scene.sceneAttendance!.occupants = [
+    { characterId: "maya", name: "Maya", doing: "Visiting", zoneId: "community" },
+  ];
+  overnight.scene.continuity = captureSceneContinuity(overnight.world, overnight.scene, now.getTime());
+  now = new Date("2026-11-03T00:03:00Z");
+  await overnight.service.activeVenueSession();
+  assert(
+    overnight.scene.activeIds.includes("maya"),
+    "the witnessed resident remains available across midnight in free time",
+  );
   for (const interruption of ["none", "left and returned", "new incarnation"]) {
     now = new Date("2026-11-02T09:50:00Z");
     const conversation = fixture();
@@ -190,6 +207,36 @@ try {
     assert.equal(conversation.scene.doorwayContacts?.length, interruption === "none" ? 1 : 0, interruption);
   }
   now = new Date("2026-11-02T09:50:00Z");
+  // Another resident continued an Agenda activity before this unrelated Scene.
+  const linked = fixture();
+  const dateKey = "2026-11-01";
+  const key = activityIdentity(dateKey, linked.world.villagers[1]!.agenda!.day[1]!);
+  linked.world.residentPlans.selectedDate = dateKey;
+  linked.world.residentPlans.plans.push({
+    id: "read-in-garden",
+    dateKey,
+    actors: [{ id: "jimmy", incarnation: "one" }],
+    venueId: "garden",
+    zoneId: "community",
+    startMinute: 690,
+    endMinute: 750,
+    revisions: { jimmy: "a".repeat(64) },
+    kind: "avoidance",
+    status: "completed",
+    followThrough: true,
+    personal: true,
+    continuation: { owner: "jimmy", key },
+  });
+  refreshAgendaReservations(linked.world);
+  linked.scene.continuity = captureSceneContinuity(linked.world, linked.scene, now.getTime());
+  linked.restart();
+  const reservation = sceneContinuityView(linked.world, linked.scene).villagers[1]!.agenda!.reservations![0]!;
+  assert.equal(reservation.continues, key);
+  for (const invalid of [{ continues: "invalid" }, { source: "work" }, { unknown: true }]) {
+    const corrupted = JSON.parse(JSON.stringify(linked.scene));
+    Object.assign(corrupted.continuity.facts.villagers[1].agenda.reservations[0], invalid);
+    assert.throws(() => coerceSession(corrupted), /invalid saved Agenda reservations/);
+  }
   const f = fixture();
   const nativeCapture = structuredClone(f.scene.continuity),
     liveBefore = structuredClone(f.world);
@@ -203,6 +250,20 @@ try {
   assert.throws(() => coerceSession(unsupported), /captured context/);
   now = new Date("2026-11-02T09:57:00Z");
   await f.service.activeVenueSession();
+  f.scene.submissions.push({
+    id: "garden-talk",
+    message: "Good morning",
+    mode: "chat",
+    targetId: "",
+    at: now.toISOString(),
+    requestFingerprint: "a".repeat(64),
+    acceptance: { status: "applied", rejected: [] },
+    episodeId: "garden-exchange",
+    progressProcessedAt: now.toISOString(),
+  });
+  const swap = fixture();
+  await swap.service.activeVenueSession();
+  swap.scene.submissions.push(structuredClone(f.scene.submissions.at(-1)!));
   const admitted = structuredClone(f.scene);
   const expected = f.scene.sceneRevision;
   f.setBusy(true);
@@ -212,13 +273,22 @@ try {
   f.setBusy(false);
   await f.service.activeVenueSession();
   assert.deepEqual(f.scene.activeIds, [], "Maya leaves without requiring another player message");
+  assert.equal(f.scene.conversationThrough, "garden-exchange");
   assert.equal(f.scene.lines.at(-1)!.presenceChange, true);
   assert.equal(f.scene.zoneId, "community", "the player remains in the garden");
   assert(f.scene.sceneRevision > expected, "a stale send cannot use its old audience revision");
   assert.deepEqual(admitted.activeIds, ["maya"]);
   assert.equal(admitted.continuity!.capturedAt, "2026-11-02T09:57:00.000Z");
   now = new Date("2026-11-02T11:57:00Z");
+  await swap.service.activeVenueSession();
+  assert.deepEqual(swap.scene.activeIds, ["jimmy"]);
+  assert.equal(
+    swap.scene.conversationThrough,
+    "garden-exchange",
+    "A different person taking the same spot starts a fresh conversation.",
+  );
   f.restart();
+  assert.equal(f.scene.conversationThrough, "garden-exchange", "A restart keeps the conversation boundary.");
   assert.equal(f.scene.lines.at(-1)!.presenceChange, true, "attendance notice survives saved-world decoding");
   await f.service.activeVenueSession();
   assert.deepEqual(f.scene.activeIds, ["jimmy"]);

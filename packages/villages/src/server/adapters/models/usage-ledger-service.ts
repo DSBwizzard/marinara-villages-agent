@@ -1,3 +1,4 @@
+import { automaticReport, type AutomaticInput } from "../../domain/rules/automatic-input.js";
 import type { Ledger, UsagePurpose, UsageRate, UsageRequest } from "../../domain/models/usage-model.js";
 import { badRequest } from "../../domain/rules/errors.js";
 import { isLinkApi } from "../../domain/rules/linkapi-pricing.js";
@@ -46,7 +47,7 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
   } = ports;
   const owner = ports.owner;
 
-  const purposeContext = new AsyncLocalStorage<UsagePurpose>();
+  const purposeContext = new AsyncLocalStorage<{ purpose: UsagePurpose; automatic?: AutomaticInput }>();
 
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -100,14 +101,14 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
     await task;
   }
 
-  function withUsagePurpose<T>(purpose: UsagePurpose, work: () => T): T {
-    return purposeContext.run(purpose, work);
+  function withUsagePurpose<T>(purpose: UsagePurpose, work: () => T, automatic?: AutomaticInput): T {
+    return purposeContext.run({ purpose, automatic }, work);
   }
 
   function inferredPurpose(): UsagePurpose {
     const stage = String(venueDebugContext().stage ?? "");
     return (
-      purposeContext.getStore() ??
+      purposeContext.getStore()?.purpose ??
       (backgroundCalls.getStore()
         ? "background"
         : /interpretation|verdict|judgment|comparison/u.test(stage)
@@ -166,6 +167,33 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
     };
   }
 
+  // Keep only bounded, text-free diagnostics. One full simulated week can exceed
+  // the ordinary usage detail window of 200 calls, especially with retries.
+  function sample(ledger: Ledger, automatic: AutomaticInput, id: string, at: number) {
+    const rows = (ledger.automatic ??= []);
+    rows.push({ ...automatic, id, at });
+    if (rows.length > 1024) ledger.automaticDroppedAt = rows.splice(0, rows.length - 1024).at(-1)?.at;
+  }
+  async function recordBlockedInput(automatic: AutomaticInput) {
+    if (!automatic.blocked) return;
+    const id = randomUUID(),
+      at = Date.now();
+    await write((ledger) => sample(ledger, automatic, id, at)).catch(() => {
+      lastFailure = "Usage accounting is incomplete";
+    });
+  }
+  async function readAutomaticReport(state: Parameters<typeof automaticReport>[1]) {
+    await queue;
+    const ledger = coerce((await villagesDocuments().getById(VILLAGES_PACKAGE_ID, DOC))?.data);
+    const since = Date.now() - 86_400_000;
+    return automaticReport(
+      ledger.automatic ?? [],
+      state,
+      since,
+      !!lastFailure || (ledger.automaticDroppedAt ?? 0) > since,
+    );
+  }
+
   async function trackUsage<T>(
     meta: {
       connectionId?: string;
@@ -215,6 +243,8 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
       await write((ledger) => {
         request!.periodId = ledger.periodId;
         ledger.requests.push(request!);
+        const automatic = purposeContext.getStore()?.automatic;
+        if (automatic) sample(ledger, automatic, id, Date.parse(request!.startedAt));
         tally(ledger, request!, true);
       });
     } catch (error) {
@@ -255,7 +285,10 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
           meta.refusedBeforeDispatch?.()
             ? write((ledger) => {
                 const index = ledger.requests.findIndex((row) => row.id === request!.id && row.status === "running");
-                if (index >= 0) tally(ledger, ledger.requests.splice(index, 1)[0]!, true, -1);
+                if (index >= 0) {
+                  tally(ledger, ledger.requests.splice(index, 1)[0]!, true, -1);
+                  if (ledger.automatic) ledger.automatic = ledger.automatic.filter((row) => row.id !== request!.id);
+                }
               })
             : finish(request, "unknown")
         ).catch(() => {
@@ -283,6 +316,11 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
             ? usageNativeCost(usage, saved.rate, saved.provider)
             : null,
       });
+      const automatic = ledger.automatic?.find((row) => row.id === saved.id);
+      if (automatic) {
+        automatic.input = usage?.promptTokens;
+        automatic.output = usage?.completionTokens;
+      }
       tally(ledger, saved, false);
     });
   }
@@ -334,6 +372,8 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
       ledger.days = {};
       ledger.connections = {};
       ledger.requests = [];
+      ledger.automatic = [];
+      ledger.automaticDroppedAt = undefined;
     });
     lastFailure = "";
     return readUsageLedger();
@@ -416,6 +456,8 @@ export function createUsageLedger(ports: UsageLedgerPorts) {
     return readUsageLedger();
   }
   return {
+    recordBlockedInput,
+    readAutomaticReport,
     withUsagePurpose,
     inferredPurpose,
     trackUsage,

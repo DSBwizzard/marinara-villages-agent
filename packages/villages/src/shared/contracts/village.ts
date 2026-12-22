@@ -109,7 +109,8 @@ export type VillagerRefreshPreview = {
   sourceAvailable: boolean;
   changed: boolean;
 };
-export type VillageBackgroundPace = "quiet" | "balanced" | "lively";
+export type VillageLife = { mode: "visible" | "return" | "continuous"; returnLimit: number };
+export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
 export type VillageNarrativeConsequence = "gentle" | "moderate" | "dramatic";
 
 export type BackgroundWork = {
@@ -134,9 +135,12 @@ export type BackgroundWork = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  foundingTask?: true;
   savedHistoryDigest?: string;
   supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
+  simulation?: true;
+  canSkip?: true;
   updatedAt?: string;
   failedAt?: string;
   failure?: {
@@ -161,6 +165,9 @@ export type ReturnCatchupView = {
   failureMessage?: string;
   diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
+  retryGeneration?: { instanceId: string; attempt: number };
+  savedApplication?: { instanceId: string; attempt: number; savedReply: string };
+  retryPreparation?: { opportunityId: string };
 };
 
 export type AgendaCatchupView = {
@@ -186,7 +193,6 @@ export type VillageSnapshot = {
   mailboxUnread?: boolean;
   sceneChanges?: { sceneId: string; revision: string };
   sceneVenue?: { sceneId: string; venue: VillageSettings["venues"][number] };
-  opening?: import("./opening.js").OpeningView;
   clock?: import("./clock.js").VillageClockView;
   backgroundWork?: BackgroundWork[];
   status: string;
@@ -207,17 +213,6 @@ export type VillageSnapshot = {
     dayIndex: number;
     nextTransitionAt: string;
   };
-  residences: {
-    agreement?: ResidenceAgreement;
-    holdReason?: string;
-    characterId: string;
-    venueId: string;
-    proposedVenueId: string;
-    proposedPrivateZoneId?: string;
-    status: "current" | "pending" | "moving";
-    requestedBy?: "player" | "villager";
-    completesAt?: string;
-  }[];
   villagers: VillageVillagerView[];
   visitors?: VillageVisitorView[];
   visitorNotice?: { venueId: string; venueName: string; name?: string };
@@ -226,10 +221,12 @@ export type VillageSnapshot = {
    * fact about the village, not something the player can edit.
    */
   isFounded: boolean;
-  arrivalHistory?: { people: string[]; loreReview?: import("./relationships.js").StartingLoreReview };
+  arrivalHistory?: { people: string[]; conflict?: true; loreReview?: import("./relationships.js").StartingLoreReview };
   foundingPreparation: {
     canPlay: boolean;
+    basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
     startingHistoryReady?: boolean;
+    historyConflict?: true;
     startingLoreReview?: import("./relationships.js").StartingLoreReview;
     status: "pending" | "failed" | "ready";
     completedIds: string[];
@@ -446,12 +443,14 @@ export type VillageSettings = {
   foundingLore?: { label: string; entries: import("./lore.js").LoreUse[] }[];
   characterSpeechColors: boolean;
   menuAppearance?: "auto" | "day" | "night";
+  mapTintEnabled?: boolean;
   lorebookChipsEnabled?: boolean;
   sendOnEnter: boolean;
   spontaneousEvents?: boolean;
   spriteCardFlipEnabled: boolean;
   spriteVariantsEnabled: boolean;
   backgroundPace: VillageBackgroundPace;
+  villageLife?: VillageLife;
   narrativeConsequence?: VillageNarrativeConsequence;
   backgroundPaces: readonly VillageBackgroundPace[];
   /** How long the village's own name may be, as the founding wizard asks for it. */
@@ -649,6 +648,28 @@ type RoomParticipant = {
   /** What they were doing at that hour, in this village's terms, or `""`. */
   doing: string;
 };
+export type SceneAction =
+  | { kind: "availability"; actorId: string; date: string }
+  | { kind: "offer"; actorId: string; token: string }
+  | { kind: "room"; operation: "change" | "repair"; target?: string }
+  | { kind: "approach" }
+  | { kind: "whisper"; actorId: string; proposal?: import("./relationships.js").PersonalChoice }
+  | { kind: "call"; zoneId: string }
+  | { kind: "address"; actorId: string };
+
+export type SceneMoveWith = { actorId: string; zoneId: string };
+export type SceneAccessRequest = {
+  actorId: string;
+  venueId: string;
+  zoneId: string;
+  duration: "visit" | "standing";
+};
+export type SceneAccessDestination = {
+  venueId: string;
+  zoneId: string;
+  label: string;
+  durations: SceneAccessRequest["duration"][];
+};
 export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailureMetadata & {
   freshReply?: true;
   acceptance?: "pending" | "held" | "applied" | "abandoned";
@@ -661,6 +682,10 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   /** Player input from an exact, published turn whose operation has since changed. */
   submittedMessage?: string;
   submittedRememberFor?: string;
+  submittedPlan?: import("./agenda.js").ScenePlan;
+  submittedMoveWith?: SceneMoveWith;
+  submittedAccessRequest?: SceneAccessRequest;
+  submittedSceneAction?: SceneAction;
   submittedSayLength?: number;
   submittedComposition?: ScenePartEnd[];
   id: string;
@@ -679,6 +704,10 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     mode?: string;
     targetId?: string;
     rememberFor?: string;
+    plan?: import("./agenda.js").ScenePlan;
+    moveWithZoneId?: string;
+    accessRequest?: SceneAccessRequest;
+    sceneAction?: SceneAction;
     sayLength?: number;
     composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
@@ -717,6 +746,11 @@ export type SceneView = {
   /** Latest player-visible arrival; earlier dialogue remains in History. */
   zoneArrivalId?: string;
   trespassReactionId?: string;
+  whisperRecipientIds?: string[];
+  moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
+  relationshipResidentIds?: string[];
+  planningResidentIds?: string[];
+  accessDestinations?: { actorId: string; destinations: SceneAccessDestination[] }[];
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
   outingVenues?: {
     id: string;
@@ -739,11 +773,13 @@ export type SceneView = {
   participants: RoomParticipant[];
   lines: RoomLine[];
   /** Active lines contain one complete published reply, or the latest arrival. */
+  historyVersion?: string;
   liveReplyId?: string;
   replyWarning?: "expression" | "detail";
   replyWarningDiagnostic?: import("./scene-failure-diagnostic.js").SceneFailureDiagnostic;
   playback: Omit<import("./scene-playback.js").ScenePlaybackWindow, "lines" | "participants">;
   latestTurn?: { id: string; at: string; published: boolean };
+  retryReply?: { token: string; resumeRequestId?: string };
   retryStart?: Pick<import("./scene-playback.js").ScenePlaybackMoment, "id" | "index" | "anchorCursor">;
   travel?: { id: string; label: string; alternatives?: { id: string; label: string }[] };
 };

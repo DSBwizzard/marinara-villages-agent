@@ -243,9 +243,6 @@ function VillagesContent({ element }: { element: HTMLElement }) {
         controller.openVenue(place);
       });
     },
-    openHousingRequests: (id) => {
-      void move("settings", () => controller.openHousingRequests(id));
-    },
     returnToScene: () => {
       void move(null, controller.returnToScene);
     },
@@ -362,7 +359,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       <DeskLeaveGuard value={guardRegistration}>
         <DeskWorkspace
           active={active}
-          daylight={daylight}
+          daylight={daylight || (active === "settings" && controller.menuPage === "progress")}
           venue={active === "places" && controller.screen === "venue"}
           phase={phase}
           disabled={navigationDisabled}

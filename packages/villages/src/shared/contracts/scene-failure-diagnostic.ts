@@ -12,6 +12,8 @@ const validationCodes = new Set([
   "invalid_effect_dependency",
   "unwitnessed_requested_memory",
   "invalid_movement_route",
+  "access_zone_not_offered",
+  "entrance_must_stay_open",
   "continuity_evidence_not_witnessed",
   "player_confirmation_required",
   "invalid_sprite_cue",
@@ -32,6 +34,7 @@ const validationCodes = new Set([
   "scene_action_out_of_view",
   "scene_capacity",
   "invalid_scene_speaker",
+  "invalid_visitor_introduction",
   "invalid_scene_invitation",
   "no_perceived_scene_lines",
   "past_scene_appointment",
@@ -124,12 +127,13 @@ export function readSceneJsonIssue(value: unknown): SceneJsonIssue | undefined {
 
 export const sceneReplyIssues = {
   no_playable_lines: "no usable narration or dialogue",
-  missing_proposal_answer: "an open proposal needs a resident answer or an explicit other-topic choice",
+  missing_proposal_answer: "the resident’s response could not be linked to an available proposal",
   missing_encounter_response: "the trespass encounter needs one observable response or a quiet outcome",
   fenced_reply: "the reply starts with a code fence",
   structured_reply: "the reply contains unrecognized markup or structured data",
   unknown_speaker: "dialogue uses a speaker the Scene did not admit",
-  missing_spoken_part: "the speaker line did not identify the words that were actually spoken",
+  missing_spoken_part: "a resident beat was missing its speaker or a clearly identified part",
+  extra_beat_field: "the GM added a field outside the resident’s speech, action or impression",
   invalid_dialogue_tag: "a dialogue tag or recipient was invalid",
   missing_entrance_viewpoint: "the reply did not identify the viewpoint of narration at the entrance",
   invalid_action_option: "a Scene action was unavailable or used an invalid header",
@@ -153,7 +157,33 @@ export type SceneFailureDiagnostic = {
   responseLength?: number;
   requestedOutputTokens?: number;
   modelAttempts?: number;
+  residentCrossings?: ReturnType<typeof readResidentCrossingCounts>;
 };
+
+export type PublishedSceneTurnReport = {
+  reference: string;
+  outcome: "published" | "partial";
+  lines: number;
+  diagnostic?: SceneFailureDiagnostic;
+};
+
+export function readResidentCrossingCounts(value: unknown) {
+  if (!value || typeof value !== "object") return;
+  const row = value as { offered?: unknown; selected?: unknown; committed?: unknown };
+  const count = (number: unknown) =>
+    typeof number === "number" && Number.isSafeInteger(number) && number >= 0 && number <= 256 ? number : undefined;
+  const offered = count(row.offered),
+    selected = count(row.selected),
+    committed = count(row.committed);
+  if (
+    offered === undefined ||
+    selected === undefined ||
+    selected > offered ||
+    (committed !== undefined && committed > selected)
+  )
+    return;
+  return { offered, selected, ...(committed !== undefined && { committed }) };
+}
 
 export type SceneFailureMetadata = {
   failureCause?: string;
@@ -189,16 +219,19 @@ export function sceneFailureDiagnostic(value: unknown): SceneFailureDiagnostic |
     });
     if (checks.length === 3) break;
   }
+  const residentCrossings = readResidentCrossingCounts(row.residentCrossings);
   return {
     rejected,
     checks,
     parseStatus: row.parseStatus && parseStatuses.has(row.parseStatus) ? row.parseStatus : undefined,
-    ...(row.parseStatus === "invalid"
-      ? { jsonIssue: readSceneJsonIssue(row.jsonIssue), replyIssue: readSceneReplyIssue(row.replyIssue) }
+    ...(row.parseStatus === "invalid" ? { jsonIssue: readSceneJsonIssue(row.jsonIssue) } : {}),
+    ...(row.parseStatus === "invalid" || row.parseStatus === "salvaged"
+      ? { replyIssue: readSceneReplyIssue(row.replyIssue) }
       : {}),
     finishReason: row.finishReason && finishReasons.has(row.finishReason) ? row.finishReason : undefined,
     responseLength: count(row.responseLength),
     requestedOutputTokens: count(row.requestedOutputTokens),
     modelAttempts: count(row.modelAttempts),
+    ...(residentCrossings && { residentCrossings }),
   };
 }

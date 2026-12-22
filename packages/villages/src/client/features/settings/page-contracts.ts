@@ -16,6 +16,7 @@ export type GeneralSettingsPagePorts = {
   readonly saveBackgroundPace: (
     backgroundPace: VillageBackgroundPace,
     consequence?: import("../../../shared/contracts/village.js").VillageNarrativeConsequence,
+    villageLife?: import("../../../shared/contracts/village.js").VillageLife,
   ) => Promise<void>;
   readonly setResetArmed: React.Dispatch<React.SetStateAction<boolean>>;
   readonly settingsError: string;

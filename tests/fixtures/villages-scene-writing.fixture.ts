@@ -153,7 +153,15 @@ export async function prepareScenePrompt(
       : forbidden,
   };
   const writing = createSceneWriting(ports);
-  const result = await writing.prepareVenueTurnMessages(session, message, mode, undefined, undefined, !!gameplay);
+  const result = await writing.prepareVenueTurnMessages(
+    "fixture-request",
+    session,
+    message,
+    mode,
+    undefined,
+    undefined,
+    !!gameplay,
+  );
   const prompt = result.fitted.messages.map((entry) => entry.content).join("\n");
   assert.doesNotMatch(prompt, /no longer resident/u);
   for (const field of [
@@ -190,7 +198,10 @@ export async function currentScenePrompt(...args: Parameters<typeof prepareScene
   return (await prepareScenePrompt(...args)).prompt;
 }
 
-export function scenePromptPacket(prompt: string, root: "calendar" | "player" | "location" | "interaction"): any {
+export function scenePromptPacket(
+  prompt: string,
+  root: "calendar" | "player" | "location" | "interaction" | "venue",
+): any {
   const packet = prompt.split("\n").find((line) => line.startsWith(`{"${root}":`));
   assert(packet, "The GM receives the requested structured Scene packet");
   return JSON.parse(packet);

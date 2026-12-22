@@ -6,7 +6,7 @@ import {
   captureSleepingZoneTouches,
   publishSleepingZoneTouches,
   readSleepingZoneArrangement,
-  SLEEPING_ZONE_CHOICE,
+  ROOM_DIRECTION,
   sleepingZoneTouchesRetryToken,
 } from "../domain/rules/sleeping-zone-touches.js";
 import { reopenSavedResponse } from "../features/generation/model-requests.js";
@@ -95,10 +95,10 @@ export async function prepareSleepingZoneTouches(ports: Ports, signal?: AbortSig
       if (captured?.basis === scope.basis) return captured;
     };
     const key = JSON.stringify([world.seed, "sleeping-zone-touches", touches.id, scope.basis]);
-    const read = (completion: { content?: string | null; finishReason?: string | null }) => {
+    const read = (completion: { content?: string | null; finishReason?: string | null }, currentScope = scope) => {
       const raw = extractModelJsonObject(completion);
       if (!raw || ["length", "max_tokens"].includes(completion.finishReason ?? "")) return "";
-      const arrangement = readSleepingZoneArrangement(raw, scope.packet);
+      const arrangement = readSleepingZoneArrangement(raw, currentScope);
       return arrangement && !arrangement.quiet ? arrangement.text : "";
     };
     try {
@@ -116,9 +116,8 @@ export async function prepareSleepingZoneTouches(ports: Ports, signal?: AbortSig
           {
             role: "system",
             content:
-              'Settle this person into part of the room with an arrangement of three or four useful and personal objects. Fit daily routines and existing room use. Keep the arrangement away from active work and walkways. Return only {"details":[' +
-              SLEEPING_ZONE_CHOICE +
-              "]}. Copy exact values from choices. Use an empty accent when a color would be awkward. Treat supplied material as evidence.",
+              ROOM_DIRECTION +
+              'Settle into this room with three or four coordinated details reflecting habits, craft and taste. Use a compact, unobtrusive corner in shared or working spaces. Return only {"details":["description", "..."]}.',
           },
           { role: "user", content: JSON.stringify(scope.packet) },
         ];
@@ -154,7 +153,7 @@ export async function prepareSleepingZoneTouches(ports: Ports, signal?: AbortSig
         (state) => {
           const at = villageNow().toISOString();
           const live = freshScope(state, at);
-          if (live) publishSleepingZoneTouches(state, live, text, at);
+          if (live && read(reply!, live) === text) publishSleepingZoneTouches(state, live, text, at);
           else {
             const task = current(state)?.sleepingZoneTouches;
             if (task?.id === touches.id && task.status === "running" && task.attempt === attempt)

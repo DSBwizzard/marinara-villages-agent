@@ -14,10 +14,7 @@ import type {
   BackgroundSummary,
   Job,
 } from "../packages/villages/src/server/domain/models/background-model.js";
-import {
-  continuityRelationships,
-  perceptionPrompt,
-} from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { canAutomaticallyRetryBackgroundJob } from "../packages/villages/src/server/domain/rules/work-recovery.js";
 import { readPersonalMailInput } from "../packages/villages/src/server/domain/decoding/mailbox-codec.js";
@@ -221,7 +218,7 @@ await runCase("social-mail/romantic-interest", async () => {
             class: "perspective",
             current: true,
             text: "PRIVATE: Ada feels the start of a crush.",
-            relationship: { romance: "grows" },
+            relationship: true,
             source: ["letter", "self"],
             independent: true,
           },
@@ -235,13 +232,7 @@ await runCase("social-mail/romantic-interest", async () => {
   const result = await f.service.handler.generate(input);
   const saved = await f.apply(input, result);
   const profiles = continuityRelationships(saved, at);
-  assert.equal(profiles[0].scores[0].romanticInterest, 1);
-  assert.equal(profiles[0].scores[0].score, 0);
-  assert.equal(
-    perceptionPrompt(saved, ["ada"])[0]?.romance,
-    1,
-    "first answered correspondence makes the signed score ready for Perception",
-  );
+  assert(saved.continuity.versions.some((v) => v.relationship && v.text.includes("crush")));
   assert(!JSON.stringify(profiles).includes("PRIVATE"));
   assert.equal(f.requests, 1);
 });
@@ -295,7 +286,7 @@ await runCase("social-mail/visitor", async () => {
             class: "perspective",
             current: true,
             text: "Ada feels the start of a crush.",
-            relationship: { romance: "grows" },
+            relationship: true,
             source: ["letter", "self"],
             independent: true,
           },
@@ -329,7 +320,7 @@ await runCase("social-mail/visitor", async () => {
   const delivered = saved.mailbox.messages[input.incoming.id + ":reply"];
   assert.equal(delivered.text, replyQuote);
   assert.equal(delivered.readAt, undefined);
-  assert.equal(continuityRelationships(saved, at)[0].scores[0].romanticInterest, 1);
+  assert(saved.continuity.versions.some((v) => v.relationship));
   assert.deepEqual(await f.apply(input, result), saved, "recovery cannot extend the invitation");
   const writerVersion = saved.continuity.versions.find((entry) => entry.text === replyQuote)!;
   assert(
@@ -391,7 +382,7 @@ await runCase("social-mail/visitor", async () => {
   assert.equal(promoted.visitors?.length, 0);
   assert.equal(promoted.villagers[0].incarnation, input.incarnation);
   assert.equal(promoted.startingHistory.reviewed.ada, input.incarnation);
-  assert.equal(continuityRelationships(promoted, at)[0].scores[0].romanticInterest, 1);
+  assert(promoted.continuity.versions.some((v) => v.relationship));
   assert.deepEqual(promoted.mailbox, latest.mailbox);
   assert.equal((await f.service.readMailbox({ scope: f.scope })).letters[0].thread.residentName, "Ada");
   assert.equal(f.requests, 3);

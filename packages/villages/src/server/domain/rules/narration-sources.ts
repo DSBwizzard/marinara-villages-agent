@@ -1,3 +1,4 @@
+import { addressedOccupant } from "./scene-trespass.js";
 import { sceneDraftSpeech, sceneInputComposition, type ScenePartEnd } from "../../../shared/helpers/scene-composer.js";
 import type {
   ContinuityClass,
@@ -272,13 +273,7 @@ export function readSceneNarrationReply(
         segments.length > 0 &&
         segments.every((value) => {
           const row = asRecord(value);
-          return (
-            row.kind === "dialogue" &&
-            row.speakerId === recipient &&
-            !row.introduceName &&
-            !row.offerAppointment &&
-            !row.offerWork
-          );
+          return row.kind === "dialogue" && row.speakerId === recipient && !row.introduceName && !row.offerAppointment;
         }),
       "only the reminder recipient can reply",
     );
@@ -364,6 +359,13 @@ export function readSceneNarrationReply(
           })
         : undefined;
     const parsed = readNarrationReply(segments ? { ...payload, segments } : payload, speakers);
+    // A pre-decoded doorway checkpoint duplicated local prose as a sound.
+    // Drop the routing hint on the parsed copy only. The original owns the replay digest.
+    if (readset.scenePassage?.kind === "doorway") {
+      for (const row of parsed.segments) {
+        if (row.kind === "narration" && row.sound?.text === row.text && !row.sound.loud) delete row.sound;
+      }
+    }
     const command = sceneVisitCommand(parsed, readset, visit);
     const commands = [...parsed.commands, ...(command ? [command] : [])];
     memoryRequire(commands.length + movements.length <= 16, "too many native Scene actions");
@@ -674,12 +676,19 @@ export function narrationPositions(
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
 }
 
+function noticedPlayer(context: NarrationSourceContext, id: string) {
+  return (
+    !context.scene.unawareOccupants?.includes(id) ||
+    addressedOccupant(context.scene) === id ||
+    context.lines.some((line) => line.speakerId === id || line.performedBy === id || line.targetId === id)
+  );
+}
 function spokenListeners(context: NarrationSourceContext, moment: { index: number; side: "before" | "after" }) {
   const origin = position(context, "player", moment);
   const neighbors = contactNeighbors(context.venue, origin, context.scene);
   return context.actors.flatMap(({ id }) => {
     const zone = position(context, id, moment);
-    return hearsPlayerSpeech(context.scene, id, zone, origin, neighbors) ? [id] : [];
+    return noticedPlayer(context, id) && hearsPlayerSpeech(context.scene, id, zone, origin, neighbors) ? [id] : [];
   });
 }
 
@@ -694,16 +703,34 @@ function spokenReference(
     index = context.input.indexOf(text, index + 1)
   )
     occurrence++;
+  const action = context.scene.contactGeneration?.sceneAction;
+  if (action?.kind === "whisper")
+    return {
+      input: text,
+      occurrence,
+      ground: { kind: "spoken", to: [action.actorId], at: "start", delivery: "whisper", targetId: action.actorId },
+    };
   const listeners = spokenListeners(context, { index: 0, side: "before" });
   return { input: text, occurrence, ground: { kind: "spoken", to: listeners, at: "start" } };
 }
 
-export function admittedSceneSpeech(context: NarrationSourceContext): ContinuityEvidence[] {
+function submittedSceneSpeech(context: NarrationSourceContext) {
   const composition = sceneInputComposition(context);
-  if (composition === undefined) return [];
-  return sceneDraftSpeech(context.input, composition).map((line) =>
-    bindNarrationSource(spokenReference(context, line), context),
-  );
+  if (
+    composition === undefined &&
+    (context.scene.contactGeneration?.moveWith ||
+      context.scene.contactGeneration?.accessRequest ||
+      context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
+      context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
+      (context.scene.contactGeneration?.sceneAction?.kind === "whisper" && composition === undefined) ||
+      context.scene.contactGeneration?.plan)
+  )
+    return [{ text: context.input, start: 0, end: context.input.length }];
+  return composition === undefined ? [] : sceneDraftSpeech(context.input, composition);
+}
+
+export function admittedSceneSpeech(context: NarrationSourceContext): ContinuityEvidence[] {
+  return submittedSceneSpeech(context).map((line) => bindNarrationSource(spokenReference(context, line), context));
 }
 
 /** Only fitted aliases, code-routed segments and exact consequential excerpts can become evidence. */
@@ -714,9 +741,7 @@ export function bindNarrationSource(
 ): ContinuityEvidence {
   let ref = narrationSourceSchema.parse(raw) as NarrationSource;
   if (typeof ref === "object" && "spoken" in ref) {
-    const composition = sceneInputComposition(context);
-    const line =
-      composition !== undefined && !context.rememberFor && sceneDraftSpeech(context.input, composition)[ref.spoken - 1];
+    const line = !context.rememberFor && submittedSceneSpeech(context)[ref.spoken - 1];
     memoryRequire(line, UNKNOWN_SPOKEN_LINE);
     ref = { ...spokenReference(context, line), ...(ref.act ? { act: ref.act } : {}) };
   }
@@ -761,8 +786,17 @@ export function bindNarrationSource(
   if ("input" in ref) {
     const composition = sceneInputComposition(context);
     const selected = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input);
-    const submitted =
-      composition !== undefined && ref.ground?.kind === "spoken" ? sceneDraftSpeech(context.input, composition) : [];
+    const action = context.scene.contactGeneration?.sceneAction;
+    const whisper = action?.kind === "whisper" ? action.actorId : undefined;
+    const structuredSpeech =
+      !!whisper ||
+      composition !== undefined ||
+      !!context.scene.contactGeneration?.moveWith ||
+      !!context.scene.contactGeneration?.accessRequest ||
+      context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
+      context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
+      !!context.scene.contactGeneration?.plan;
+    const submitted = ref.ground?.kind === "spoken" ? submittedSceneSpeech(context) : [];
     const spokenIndex = submitted.findIndex((line) => selected.start >= line.start && selected.end <= line.end);
     const spoken = submitted[spokenIndex];
     const addressed =
@@ -776,7 +810,7 @@ export function bindNarrationSource(
     const moment = inputMoment(
       context.rememberFor
         ? { ...ref, ground: { kind: "spoken", to: [context.rememberFor], at: "start" } }
-        : composition !== undefined && ref.ground?.kind === "spoken"
+        : structuredSpeech && ref.ground?.kind === "spoken"
           ? { ...ref, ground: { ...ref.ground, at: "start" } }
           : ref,
       context,
@@ -788,13 +822,18 @@ export function bindNarrationSource(
     source.moment = moment;
     source.actorId = "player";
     const ground =
-      context.rememberFor && ref.ground?.kind === "spoken"
-        ? { ...ref.ground, to: [context.rememberFor], delivery: "whisper" as const, targetId: context.rememberFor }
-        : ref.ground;
+      whisper && ref.ground?.kind === "spoken"
+        ? { ...ref.ground, to: [whisper], delivery: "whisper" as const, targetId: whisper }
+        : context.rememberFor && ref.ground?.kind === "spoken"
+          ? { ...ref.ground, to: [context.rememberFor], delivery: "whisper" as const, targetId: context.rememberFor }
+          : ref.ground;
     if (context.rememberFor) memoryRequire(ground?.kind === "spoken", "the reminder was submitted as spoken words");
-    if (composition !== undefined && ground?.kind === "spoken")
+    if (structuredSpeech && ground?.kind === "spoken")
       memoryRequire(
-        (ground.delivery === undefined || ground.delivery === "ordinary") && ground.targetId === undefined && spoken,
+        spoken &&
+          (whisper
+            ? ground.delivery === "whisper" && ground.targetId === whisper
+            : (ground.delivery === undefined || ground.delivery === "ordinary") && ground.targetId === undefined),
         "the player did not declare that excerpt as spoken words",
       );
     if (composition !== undefined)
@@ -807,7 +846,10 @@ export function bindNarrationSource(
       const origin = position(context, "player", moment);
       memoryRequire(origin, "input has no captured player position");
       const neighbors = contactNeighbors(context.venue, origin, context.scene);
-      const words = ground.kind === "spoken" && ground.delivery === "shout" ? [origin, ...neighbors] : [origin];
+      const words =
+        ground.kind === "spoken" && ground.delivery === "shout" && context.scene.contactGeneration?.hearing !== "local"
+          ? [origin, ...neighbors]
+          : [origin];
       if (ground.kind === "spoken" && ground.delivery === "whisper")
         memoryRequire(
           ground.targetId &&
@@ -826,6 +868,8 @@ export function bindNarrationSource(
           context.actors.some((actor) => actor.id === actorId) &&
             actorZone &&
             (words.includes(actorZone) || doorway) &&
+            (noticedPlayer(context, actorId) ||
+              (ground.kind === "spoken" && ground.delivery === "whisper" && ground.targetId === actorId)) &&
             !(
               ground.kind === "spoken" &&
               ground.delivery === "whisper" &&
@@ -837,7 +881,7 @@ export function bindNarrationSource(
         source.perceptions.push({ actorId, channel: ground.kind === "spoken" ? "words" : "sight", text: span.text });
       }
       source.kind = ground.kind === "spoken" ? "speech" : "observation";
-      if (composition !== undefined && ground.kind === "spoken" && !context.rememberFor)
+      if (structuredSpeech && ground.kind === "spoken" && !context.rememberFor && !whisper)
         source.perceptions = [...new Set([...spokenListeners(context, moment), ...addressed])].map((actorId) => ({
           actorId,
           channel: "words",

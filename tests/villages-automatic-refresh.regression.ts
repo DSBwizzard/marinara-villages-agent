@@ -11,7 +11,10 @@ import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { emptyContinuity } from "../packages/villages/src/server/domain/rules/continuity.js";
-import { decideResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
+import {
+  requestResidenceMove,
+  decideResidenceMove,
+} from "../packages/villages/src/server/domain/rules/residence-move.js";
 import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
@@ -46,7 +49,7 @@ async function main() {
   const { deriveVillageMoment } = await import(moduleUrl("packages/villages/src/server/domain/rules/village-clock.ts"));
   const { reconcileVillage } = await import(moduleUrl("packages/villages/src/server/features/world/village.ts"));
   const { villageSettings } = await import(moduleUrl("packages/villages/src/server/domain/rules/world-snapshot.ts"));
-  const { proposeVillageResidence, decideVillageResidence, completeVillageResidence } = await import(
+  const { completeVillageResidence } = await import(
     moduleUrl("packages/villages/src/server/features/venues/residences.ts")
   );
   const { clearVillagerAgenda } = await import(
@@ -55,9 +58,8 @@ async function main() {
   const { updateVillageVenue } = await import(moduleUrl("packages/villages/src/server/features/venues/services.ts"));
   const { rollActiveAgendas } = await import("../packages/villages/src/server/features/residents/resident-agendas.ts");
   const { workingAgendaWeek } = await import(moduleUrl("packages/villages/src/server/domain/rules/agenda-week.ts"));
-  const { REFRESH_MAX_DELAY_MS, REFRESH_MIN_DELAY_MS, villageSchedulerDelayMs } = await import(
-    moduleUrl("packages/villages/src/server/jobs/village-refresh-scheduler.ts")
-  );
+  const { REFRESH_MAX_DELAY_MS, REFRESH_MIN_DELAY_MS, villageSchedulerDelayMs, startVillageRefreshScheduler } =
+    await import(moduleUrl("packages/villages/src/server/jobs/village-refresh-scheduler.ts"));
 
   const at = (hour: number, minute: number, second = 0) => new Date(2026, 8, 22, hour, minute, second, 0);
   const before = deriveVillageMoment({ foundedAt: "2026-09-01T00:00:00.000Z", seed: "fixture", now: at(11, 59) });
@@ -146,6 +148,8 @@ async function main() {
   let failWednesday = false;
   const agendaRequests: string[] = [];
   let weeklyResponses = 0;
+  const renewalStarted = Promise.withResolvers<void>();
+  const finishRenewal = Promise.withResolvers<void>();
   const requestsByResident = new Map<string, number>();
   let weeklyOutputLimit = 12_288;
   let minimumWeeklyReplyTokens = 0;
@@ -189,9 +193,14 @@ async function main() {
               const input = JSON.parse(String(messages.at(-1).content));
               return { content: JSON.stringify(keyedStarterReply(input, "Astronomy activity")), finishReason: "stop" };
             }
-            if (String(messages[0]?.content).includes("Plan the entire coming week")) {
+            if (JSON.parse(String(messages.at(-1)?.content)).residents) {
               weeklyResponses++;
-              assert.equal(options.maxTokens, Math.min(8_192, weeklyOutputLimit));
+              if (weeklyResponses === 9) {
+                renewalStarted.resolve();
+                await finishRenewal.promise;
+              }
+              const automatic = !!JSON.parse(String(messages.at(-1)?.content)).residents[0].week;
+              assert.equal(options.maxTokens, Math.min(automatic ? 2048 : 8_192, weeklyOutputLimit));
               if (options.maxTokens < minimumWeeklyReplyTokens)
                 return { content: '{"plans":{', finishReason: "length" };
               const request = String(messages.at(-1)?.content);
@@ -199,13 +208,60 @@ async function main() {
                 residents: Array<{
                   name: string;
                   brief?: string;
-                  characterCard?: string;
-                  days: [string, string, number][];
+                  characterCard?: object;
+                  week?: string[];
+                  calendar?: { date: string; free: string[]; booked: string[]; shifts: unknown[] }[];
+                  recent?: { label: string; days: number }[];
+                  days: [string, number][];
                   slots?: unknown[];
                 }>;
               };
-              assert.doesNotMatch(request, /"recent"|"interests"|Reading| pursuit \d+\//);
+              if (!automatic) assert.doesNotMatch(request, /"recent"|"interests"|Reading| pursuit \d+\//);
               assert.doesNotMatch(String(messages[0]?.content), /Tend seedlings|Buy twine/);
+              if (automatic) {
+                const [resident] = input.residents;
+                assert.equal(input.residents.length, 1);
+                const { name, week, days, characterCard } = resident!;
+                const onDay = (offset: number) =>
+                  new Date(Date.parse(week![0]!) + offset * 86400000).toISOString().slice(0, 10);
+                assert.equal(days, undefined);
+                assert.equal(week?.length, 2);
+                assert.match(String(messages[0]?.content), /\bjson\b/i, "JSON mode needs an explicit format request");
+                assert.equal(resident!.calendar?.length, 7);
+                assert.equal(resident!.calendar?.[0]?.date, week![0]);
+                assert(Array.isArray(resident!.recent));
+                assert(
+                  !resident!.recent.some((r) => r.label.includes("pursuit") && !r.label.startsWith(name + " pursuit")),
+                  "Only this resident's past plans",
+                );
+                assert(
+                  resident!.recent.length <= 4 && resident!.recent.every((r) => r.days > 1),
+                  "Only a few recurring habits reach the model",
+                );
+                assert.match(JSON.stringify(characterCard), /Curious and inventive/);
+                const attempt = (requestsByResident.get(name) ?? 0) + 1;
+                requestsByResident.set(name, attempt);
+                const activities: unknown[] = Array.from({ length: 18 }, (_, i) => ({
+                  label: name + " pursuit " + attempt + "/" + (i + 1),
+                  times: i < 3 ? 4 : 2,
+                }));
+                if (weeklyResponses === 1)
+                  activities.unshift(
+                    { kind: "nap", minutes: 30, label: "Porch doze", date: onDay(0) },
+                    { kind: "break", minutes: 45, label: "Quiet pause off-duty", date: onDay(1) },
+                    { kind: "nap", minutes: 60, label: "Afternoon catnap", date: onDay(2) },
+                  );
+                if (repeatSameDay)
+                  activities.unshift(
+                    activities[0],
+                    { label: recentSuggestion, date: onDay(1) },
+                    { label: "Try an unavailable venue", place: 999 },
+                  );
+                return {
+                  content: JSON.stringify({ activities: incompleteWeek ? [{ place: 999 }] : activities }),
+                  finishReason: "stop",
+                };
+              }
               const plans: Record<
                 string,
                 Array<string | [string, number] | { kind: string; minutes: number; label?: string }>
@@ -214,11 +270,11 @@ async function main() {
               for (const { name, brief, characterCard, days, slots } of input.residents) {
                 const attempt = (requestsByResident.get(name) ?? 0) + 1;
                 requestsByResident.set(name, attempt);
-                assert.match(characterCard ?? brief ?? "", new RegExp(`${name} values independence`));
-                assert.match(characterCard ?? brief ?? "", /Curious and inventive/);
+                assert.match(JSON.stringify(characterCard ?? brief), new RegExp(`${name} values independence`));
+                assert.match(JSON.stringify(characterCard ?? brief), /Curious and inventive/);
                 assert.equal(slots, undefined, "The provider sees day counts without exact schedule slots.");
                 let index = 0;
-                for (const [id, , count] of days) {
+                for (const [id, count] of days) {
                   assert.ok(!Object.hasOwn(plans, id), "Each resident and date has its own ID.");
                   plans[id] = Array.from({ length: count }, () => `${name} pursuit ${attempt}/${++index}`);
                 }
@@ -483,6 +539,7 @@ async function main() {
           ...sharedVenuesFixture(),
         ];
         const home = state.venues[0]!;
+        home.access = { ...home.access!, managerIds: ["player"] };
         const nook = home.zones!.find((zone) => zone.ownerId === "housing-resident")!;
         initializeRoomContinuity(state, home.id, nook.id, nook.description, "original-nook", start.toISOString());
       },
@@ -492,6 +549,13 @@ async function main() {
       () => updateVillageVenue("rosa-home", { presentation: { x: 0.8, y: 0.8 } }),
       /Physical changes use gameplay or REPAIR/u,
     );
+    let requestNumber = 0;
+    const propose = (venue: string, by: "player" | "villager") => {
+      const id = "clock-test-" + ++requestNumber;
+      return mutateVillageState((state) => {
+        requestResidenceMove(state, "housing-resident", venue, by, "", id, new Date());
+      });
+    };
     const decideAsResident = (approved: boolean) =>
       mutateVillageState((state) => {
         const move = state.residences[0];
@@ -505,10 +569,10 @@ async function main() {
           new Date(),
         );
       });
-    await proposeVillageResidence("housing-resident", "empty-venue");
+    await propose("empty-venue", "player");
     await decideAsResident(false);
     assert.equal((await readVillageState()).residences.length, 0, "the villager can decline the player's request");
-    await proposeVillageResidence("housing-resident", "empty-venue");
+    await propose("empty-venue", "player");
     await decideAsResident(true);
     const moving = await readVillageState();
     assert.equal(moving.residences[0]?.status, "moving");
@@ -541,8 +605,18 @@ async function main() {
       ),
       "a move into a public venue remains in the home projection",
     );
-    await proposeVillageResidence("housing-resident", "rosa-home", "villager");
-    await decideVillageResidence("housing-resident", true, (await readVillageState()).residences[0].agreement!.scope);
+    await propose("rosa-home", "villager");
+    await mutateVillageState((state) =>
+      decideResidenceMove(
+        state,
+        "housing-resident",
+        true,
+        "player",
+        undefined,
+        state.residences[0].agreement!.scope,
+        new Date(),
+      ),
+    );
     const dueAt = Date.parse((await readVillageState()).residences[0]!.completesAt!);
     await reconcileVillage({ now: new Date(dueAt + 1_000) });
     assert.equal(
@@ -736,8 +810,19 @@ async function main() {
     await reconcileVillage({ now: date(21) });
     await settleBackgroundWork();
     assert.equal(weeklyResponses, 6, "An incomplete reply spends only one automatic request per resident.");
-    const incomplete = (await backgroundWorkSummaries()).find((job) => job.kind === "weekly-agenda");
-    assert.match(incomplete?.error ?? "", /too few usable activities/i);
+    const incomplete = (await backgroundWorkSummaries()).filter((job) => job.kind === "weekly-agenda");
+    assert.equal(incomplete.length, 2);
+    for (const job of incomplete) {
+      assert.equal(job.status, "completed", "Unusable optional day lists must not stall the simulation.");
+      assert.equal(job.requests, 1);
+    }
+    for (const resident of (await readVillageState()).villagers) {
+      assert.equal(resident.agenda?.weeklyThrough, agendaDateKey(date(28)));
+      assert.ok(agendaBlocksFor(resident.agenda!, date(22)).some((block) => block.activity === "Sleeping"));
+    }
+    await reconcileVillage({ now: date(21) });
+    await settleBackgroundWork();
+    assert.equal(weeklyResponses, 6, "Ordinary coverage prevents a second automatic charge for the same week.");
     assert.ok(
       !(await readVillageState()).villagers.some((resident) =>
         agendaBlocksFor(resident.agenda!, date(22)).some(({ activity }) => activity.includes("pursuit 3/")),
@@ -745,7 +830,7 @@ async function main() {
     );
     setToday(28);
     incompleteWeek = false;
-    minimumWeeklyReplyTokens = 4_500;
+    minimumWeeklyReplyTokens = 1_500;
     await mutateVillageState((state) => {
       const agenda = state.villagers.find(({ characterId }) => characterId === "Ari")!.agenda!;
       agenda.plannedDays![agendaDateKey(date(29))] = [
@@ -794,18 +879,62 @@ async function main() {
     setToday(35);
     await mutateVillageState((state) => {
       state.villagers = state.villagers.filter(({ characterId }) => characterId === "Ari");
+      state.backgroundPace = "off";
+      state.villageLife = { mode: "visible", returnLimit: 0 };
+      state.eventAttempts = {
+        attempts: [],
+        lastAttemptAt: "",
+        highWaterDate: "",
+        requests: [{ id: "already-used", wallTime: Date.now() }],
+      };
     });
     await villageBackgroundPresence("visible-story-fixture", false);
-    await reconcileVillage({ now: date(35), returning: true });
+    const stopTimer = startVillageRefreshScheduler();
+    const timeout = setTimeout(() => renewalStarted.reject(new Error("Hidden activation missed renewal")), 8000);
+    try {
+      await renewalStarted.promise;
+      await assert.rejects(
+        clearVillagerAgenda("Ari", "later-personal-week"),
+        /weekly Agenda preparation is already in progress/i,
+      );
+      await mutateVillageState((state) => {
+        state.returnCatchup = {
+          batch: {
+            id: "scheduled-return",
+            status: "running",
+            opportunityLimit: 1,
+            budgetDate: agendaDateKey(date(35)),
+          },
+        };
+      });
+    } finally {
+      clearTimeout(timeout);
+      stopTimer();
+      finishRenewal.resolve();
+    }
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 8, "A queued automatic week waits for browser presence.");
-    await assert.rejects(
-      clearVillagerAgenda("Ari", "later-personal-week"),
-      /weekly Agenda preparation is already in progress/i,
+    assert.equal(
+      (await backgroundWorkSummaries()).find((job) => job.kind === "weekly-agenda" && job.subjectId === "Ari-1")
+        ?.status,
+      "paused",
     );
+    await mutateVillageState((state) => {
+      delete state.returnCatchup;
+    });
+    await reconcileVillage({ now: date(35) });
+    await settleBackgroundWork();
+    assert.equal(weeklyResponses, 9, "Agendas only renews without browser presence even at the request limit.");
+    const hidden = await readVillageState();
+    assert.equal(hidden.villagers[0]!.agenda!.weeklyThrough, agendaDateKey(date(42)));
+    assert.deepEqual(
+      hidden.eventAttempts?.requests?.map((row) => row.id),
+      ["already-used"],
+    );
+    assert.equal(hidden.eventAttempts?.attempts.length, 0);
+    await reconcileVillage({ now: date(35) });
     await villageBackgroundPresence("visible-story-fixture", true);
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 9, "The pending automatic job resumes after the player returns.");
+    assert.equal(weeklyResponses, 9, "Neither another wake nor a return buys the same week twice.");
 
     setToday(42);
     recentSuggestion = agendaBlocksFor((await readVillageState()).villagers[0]!.agenda!, date(42)).find(
@@ -821,16 +950,18 @@ async function main() {
     assert.equal(repeated.status, "completed");
     assert.equal(repeated.requests, 1);
     const recoveredWeek = (await readVillageState()).villagers[0]!.agenda!;
-    const firstDay = agendaBlocksFor(recoveredWeek, date(43));
-    assert.equal(firstDay.filter(({ activity }) => activity === "Ari pursuit 6/1").length, 1);
-    assert.ok(firstDay.some(({ activity }) => activity === "Ari pursuit 6/3"));
-    const secondDay = agendaBlocksFor(recoveredWeek, date(44));
-    assert.ok(secondDay.some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
-    assert.ok(
-      secondDay.every(
-        ({ activity }) => !["Ari pursuit 6/1", recentSuggestion, "Try an unavailable venue"].includes(activity),
-      ),
+    const layouts = Array.from({ length: 7 }, (_, i) =>
+      agendaBlocksFor(recoveredWeek, date(43 + i)).map((b) => b.activity),
     );
+    for (const rows of layouts) {
+      const labels = rows.filter((l) => l.startsWith("Ari pursuit 6/"));
+      assert.equal(new Set(labels).size, labels.length);
+      assert(!rows.includes("Try an unavailable venue"));
+    }
+    assert.equal(new Set(layouts.map((rows) => rows.join("/"))).size, 7);
+    const visits = layouts.filter((rows) => rows.includes("Ari pursuit 6/1")).length;
+    assert(visits >= 2 && visits <= 5);
+    assert(layouts[1]!.includes(recentSuggestion), "A habit can carry over from last week");
     assert.ok(agendaBlocksFor(recoveredWeek, date(49)).some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
 
     setToday(43);

@@ -25,8 +25,8 @@ setVenueEditBusy=useCallback(v=>{window.calls.editBusy++;rawEditBusy(v)},[]),set
 setVenueEditDraft=useCallback(v=>{window.calls.draft++;rawDraft(v)},[]),setPlaceProblem=useCallback(v=>{window.calls.problem++;rawProblem(v)},[]);
 const ports={snapshot,screen,venueId,venuePage,venueZoneKey,venueEditDraft,setSnapshot,setBusy,setSettingsError,setVenueEditBusy,setVenueEditError,setVenueEditNotice,setVenueEditDraft,setPlaceProblem};
 const commands=useVenueScreenCommands(ports),pace=useSaveBackgroundPace(ports),place=snapshot.settings.venues.find(v=>v.id===venueId);
-const actions={name:()=>commands.saveVenueName(place,venueEditDraft.name),image:()=>commands.saveVenueImageContext(place,{useAssignedVillagerContext:false,useVisualLore:true}),player:()=>commands.requestPlayerMove(place.id,' private / target '),access:()=>commands.changeVenueAccess(place.id,window.accessCommand),retry:()=>commands.retryPrivateSpacePreparation(),
-zone:()=>commands.saveVenueZone(place.id,venueZoneKey,window.zoneBody),residence:()=>commands.proposeResidenceMove('resident / A','target / B',' private / target '),
+const actions={name:()=>commands.saveVenueName(place,venueEditDraft.name),image:()=>commands.saveVenueImageContext(place,{useAssignedVillagerContext:false,useVisualLore:true}),access:()=>commands.changeVenueAccess(place.id,window.accessCommand),retry:()=>commands.retryPrivateSpacePreparation(),
+zone:()=>commands.saveVenueZone(place.id,venueZoneKey,window.zoneBody),
 layout:()=>commands.commitVenueZoneLayout(place.id),discard:()=>commands.discardVenueZoneLayout(place.id),pace:()=>pace('quiet')};
 const capture=p=>{window.pending.push(Promise.resolve(p).then(value=>({value}),cause=>({error:cause.message})));return window.pending.length-1};
 const run=kind=>capture(actions[kind]());const ui=Object.fromEntries(Object.entries(commands).map(([key,fn])=>[key,typeof fn==='function'?(...args)=>{const p=fn(...args);capture(p);return p}:fn]));
@@ -43,7 +43,6 @@ revision:()=>rawSnapshot(current=>({...current,settings:{...current.settings,ven
 read:()=>({setting:snapshot.settings.setting,founded:snapshot.isFounded,screen,venueId,venuePage,venueZoneKey,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,placeProblem})};
 return <><pre id='state'>{JSON.stringify(window.h.read())}</pre>{<VenueScreen controller={{...ports,...ui,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,placeProblem,
 homeBuildings:[],mobile:true,room,roomBusy:false,drawPlaceImage:async()=>{},dropPlaceImage:async()=>{},keepPlaceImage:async()=>{},leaveVenue:()=>jump({id:null,active:false}),openRoom:async()=>{},retryWork:async()=>{},
-moveTargetId:'target / B',movePrivateZoneId:' private / target ',playerMovePrivateZoneId:' private / target ',setMoveTargetId:()=>{},setMovePrivateZoneId:()=>{},setPlayerMovePrivateZoneId:()=>{},
 placeBusyId:'',nameOfCharacter:id=>id??'',standingAt:()=>[],setScreen,setVenuePage,setVenueZoneKey,
 venueSection,setVenueSection,planVenueRenovation:()=>{},openVenueRequests:()=>{}}}/>}
 </>;
@@ -204,15 +203,13 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
 /** Actual owner and delegated panels; HTTP is held independently and never reaches providers. */
 export async function verifyVenueScreenLifetimes(browser) {
   const mount = await createVenueScreenHarness(browser);
-  const kinds = ["name", "image", "player", "access", "retry", "zone", "residence"];
+  const kinds = ["name", "image", "access", "retry", "zone"];
   const paths = {
     name: "/locations/venue/A%20%2F%20venue",
     image: "/locations/venue/A%20%2F%20venue",
-    player: "/locations/venue/A%20%2F%20venue/player-move",
     access: "/venues/A%20%2F%20venue/access",
     retry: "/private-spaces/retry",
     zone: "/venues/A%20%2F%20venue/zones/zone%20%2F%20same/name",
-    residence: "/residences/proposals",
   };
   const bodies = (f) => ({
     name: { name: "Draft A" },
@@ -221,11 +218,9 @@ export async function verifyVenueScreenLifetimes(browser) {
       imageContext: { useAssignedVillagerContext: false, useVisualLore: true },
     },
 
-    player: { privateZoneId: " private / target " },
     access: f.accessCommand,
     retry: null,
     zone: f.zoneBody,
-    residence: { characterId: "resident / A", venueId: "target / B", privateZoneId: " private / target " },
   });
   async function settled(f, index) {
     const outcome = await f.settle(index);
@@ -310,8 +305,7 @@ export async function verifyVenueScreenLifetimes(browser) {
       // Each existing admission group rejects an immediate second command.
       for (const group of [
         ["image", "retry", "pace"],
-        ["name", "residence"],
-        ["player", "player"],
+        ["name", "name"],
         ["access", "access"],
         ["zone", "zone"],
       ]) {
@@ -419,7 +413,7 @@ export async function verifyVenueScreenLifetimes(browser) {
         assert.equal((await f.read()).setting, hydrate ? "Reply 0" : "A");
         await f.finish();
       }
-      for (const kind of ["image", "name", "access", "zone", "player"]) {
+      for (const kind of ["image", "name", "access", "zone"]) {
         const f = await mount(strict, width);
         await f.run(kind);
         await expect.poll(() => f.requests.length).toBe(1);

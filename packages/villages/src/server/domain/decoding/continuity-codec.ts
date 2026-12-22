@@ -1,3 +1,4 @@
+import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
 import { z } from "zod";
 import { savedAgendaEvidence } from "./agenda-codec.js";
 import type { ContinuityCollection, ContinuityVersion } from "../models/continuity-model.js";
@@ -5,8 +6,11 @@ import {
   continuityHolderKey,
   continuityVersionId,
   continuityOfferSource,
+  sceneAppointmentOffer,
   ownedContinuityClass,
   relationshipKey,
+  isPerspective,
+  witnessedSubject,
   completeObservedMeaning,
   OBSERVED_MEMORY_BYTES,
   CONTINUITY_TEXT_BYTES,
@@ -49,7 +53,7 @@ export const continuityEvidenceSchema = z
       .refine((value) => value.end > value.start)
       .optional(),
     moment: z
-      .object({ index: z.number().int().nonnegative().max(24), side: z.enum(["before", "after"]) })
+      .object({ index: z.number().int().nonnegative().max(MAX_PASSAGE_SEGMENTS), side: z.enum(["before", "after"]) })
       .strict()
       .optional(),
     positions: z.record(z.string(), z.string()).optional(),
@@ -80,6 +84,7 @@ export const continuityEvidenceSchema = z
       (!["native", "written"].includes(value.kind) || Boolean(value.committedReceiptId)) &&
       (value.kind !== "context" || !value.perceptions.length) &&
       (!value.act ||
+        sceneAppointmentOffer(value) ||
         value.kind === "speech" ||
         value.kind === "written" ||
         (value.kind === "native" &&
@@ -89,21 +94,6 @@ export const continuityEvidenceSchema = z
 const closed = z.object({ reason: z.enum(["fulfilled", "withdrawn", "ended"]) }).strict();
 const completeNativeMeaning = (value: Pick<ContinuityVersion, "text" | "sources">) =>
   value.sources.length === 1 && value.sources[0].kind === "native" && value.sources[0].excerpt === value.text;
-const romanticDaySchema = z
-  .object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), gained: z.boolean() })
-  .strict()
-  .optional();
-const relationshipDaySchema = z
-  .object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    start: z.number().int().min(-100).max(100),
-    gained: z.number().int().min(0).max(10),
-    lost: z.number().int().min(0).max(6),
-    breach: z.number().int().min(0).max(10),
-    adjustment: z.number().int().min(-210).max(216).optional(),
-  })
-  .strict()
-  .optional();
 const version = z
   .object({
     id,
@@ -112,17 +102,8 @@ const version = z
     text: text(OBSERVED_MEMORY_BYTES),
     class: z.enum(["experience", "information", "perspective", "desire", "motivation", "commitment", "open-matter"]),
     agenda: savedAgendaEvidence.optional(),
-    relationshipScore: z.number().int().min(-100).max(100).optional(),
-    romanticInterest: z.number().int().min(-20).max(20).optional(),
-    romanticDay: romanticDaySchema,
-    relationshipDay: relationshipDaySchema,
-    relationshipAnswer: text(320)
-      .refine((value) => !/[\r\n]/.test(value))
-      .optional(),
-    relationshipAnswerScore: z.number().int().min(-100).max(100).optional(),
-    relationshipAnswerScene: id.optional(),
-    relationshipMilestone: z.literal(true).optional(),
-    perceptionChanged: z.literal(true).optional(),
+    relationship: z.literal(true).optional(),
+    wishPlace: z.object({ placeId: id, zoneId: id }).strict().optional(),
     about: z
       .array(actorReference)
       .max(32)
@@ -138,11 +119,26 @@ const version = z
     offerEvents: ids.optional(),
     closed: closed.optional(),
     room: z
-      .object({ order: revision.min(1), visibility: z.enum(["observable", "concealed"]), expiresAt: at.optional() })
+      .object({
+        order: revision.min(1),
+        visibility: z.enum(["observable", "concealed"]),
+        expiresAt: at.optional(),
+        inscription: z
+          .object({
+            episodeId: id,
+            start: z.number().int().nonnegative(),
+            end: z.number().int().positive(),
+            digest: z.string().regex(/^[a-f0-9]{64}$/u),
+          })
+          .strict()
+          .refine((span) => span.end > span.start)
+          .optional(),
+      })
       .strict()
       .optional(),
   })
   .strict()
+  .refine((value) => !value.wishPlace || (value.class === "desire" && !value.room && !value.parentId))
   .refine(
     (value) =>
       ((value.room || completeNativeMeaning(value)) && Buffer.byteLength(value.text) <= ROOM_CONTINUITY_TEXT_BYTES) ||
@@ -228,19 +224,7 @@ const collection = z
             operationId: id,
             at,
             createdRevision: revision.min(1),
-            relationshipScore: z.number().int().min(-100).max(100),
-            romanticInterest: z.number().int().min(-20).max(20),
-            relationshipDay: relationshipDaySchema,
-            romanticDay: romanticDaySchema,
-            answer: z
-              .object({
-                text: z.string().max(320),
-                at,
-                createdRevision: revision.min(1),
-                score: z.number().int().min(-100).max(100),
-              })
-              .strict()
-              .optional(),
+            text: z.union([z.literal(""), z.string().refine(isPerspective)]),
           })
           .strict(),
       )
@@ -265,16 +249,6 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
         baseline.createdRevision <= value.revision,
       "invalid administrative relationship baseline",
     );
-    if (baseline.answer)
-      memoryRequire(baseline.answer.createdRevision <= baseline.createdRevision, "future repaired relationship answer");
-    if (baseline.relationshipDay) {
-      const { start, gained, lost, breach, adjustment = 0 } = baseline.relationshipDay;
-      memoryRequire(
-        baseline.relationshipScore === start + gained - lost - breach + adjustment &&
-          gained <= Math.ceil((100 - Math.max(0, start)) / 10),
-        "invalid repaired relationship day",
-      );
-    }
   }
   value.records = value.records.map((row, i) => (isImmutableMemoryValue(prior.records[i]) ? prior.records[i] : row));
   value.versions = prior.versions.map((row) => {
@@ -304,20 +278,7 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
     }
     subjectsByRoot.set(entry.rootId, subjects);
     memoryRequire(!ownedContinuityClass(entry.class) || root.owner || root.offer, "saved private state has no owner");
-    memoryRequire(
-      (!entry.relationshipMilestone || entry.relationshipDay) &&
-        (!entry.romanticDay || entry.romanticInterest !== undefined) &&
-        (entry.relationshipAnswerScore === undefined || entry.relationshipAnswer) &&
-        (!entry.relationshipAnswerScene || entry.relationshipAnswerScore !== undefined),
-      "invalid saved relationship metadata",
-    );
-    if (
-      entry.relationshipScore !== undefined ||
-      entry.romanticInterest !== undefined ||
-      entry.relationshipAnswer !== undefined ||
-      entry.perceptionChanged ||
-      entry.relationshipDay
-    ) {
+    if (entry.relationship) {
       const owner = root.owner;
       const evidenceSeed = entry.sources[0]?.seed;
       memoryRequire(
@@ -334,35 +295,14 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
         "invalid saved relationship update",
       );
       const ownerVersion = entry.id === continuityVersionId(evidenceSeed, entry.operationId, owner);
-      if (entry.perceptionChanged)
-        memoryRequire(ownerVersion && entry.about[0].id === "player", "Perception change needs its Villager owner");
-      if (entry.relationshipScore !== undefined || entry.romanticInterest !== undefined)
-        memoryRequire(ownerVersion, "relationship score belongs to its owner");
-      if (entry.relationshipDay) {
-        const { start, gained, lost, breach } = entry.relationshipDay;
-        memoryRequire(
-          entry.relationshipScore === start + gained - lost - breach + (entry.relationshipDay.adjustment ?? 0) &&
-            gained <= Math.ceil((100 - Math.max(0, start)) / 10),
-          "invalid saved relationship day",
-        );
-      }
-      if (entry.relationshipAnswer !== undefined)
-        memoryRequire(
-          ownerVersion ||
-            (Object.values(root.heads).some(
-              ({ holder }) =>
-                holder.kind === "actor" &&
-                holder.id === "player" &&
-                entry.id === continuityVersionId(evidenceSeed, entry.operationId, holder),
-            ) &&
-              entry.sources.some(
-                (source) =>
-                  source.actorId === owner.id &&
-                  ["speech", "written"].includes(source.kind) &&
-                  source.perceptions.some((row) => row.actorId === "player" && row.channel === "words"),
-              )),
-          "saved relationship answer needs its owner or the player who received it",
-        );
+      memoryRequire(
+        ownerVersion &&
+          isPerspective(entry.text) &&
+          entry.sources.some((source) =>
+            witnessedSubject(entry.sources, owner.id, entry.about[0].id, source.episodeId),
+          ),
+        "saved perspective needs its owner and a witnessed contribution",
+      );
     }
     if (entry.administrative) {
       const key = continuityHolderKey(entry.administrative.holder),
@@ -533,7 +473,8 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
               (source) =>
                 (source.kind === "speech" ||
                   source.kind === "written" ||
-                  (source.kind === "native" && source.actorId === "player")) &&
+                  (source.kind === "native" && source.actorId === "player") ||
+                  sceneAppointmentOffer(source)) &&
                 source.actorId === event.by &&
                 source.act === event.act &&
                 (!seed || source.seed === seed),

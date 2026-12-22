@@ -2,11 +2,6 @@ import type { VillageVenue } from "../../shared/contracts/village.js";
 
 type Zone = NonNullable<VillageVenue["zones"]>[number];
 
-export function invitationLabel(invitation: NonNullable<NonNullable<Zone["accessView"]>["invitation"]>) {
-  if (invitation.duration === "standing") return "Standing invitation";
-  return invitation.future ? "Invited for next visit" : "Invited for this visit";
-}
-
 export function zoneAccessLabel(zone: Zone, venue: VillageVenue, inScene = false): string {
   const access = zone.accessView;
   if (zone.closed) return "Closed for renovation";
@@ -32,7 +27,9 @@ export function zoneAccessLabel(zone: Zone, venue: VillageVenue, inScene = false
     case "permission-required":
       return zone.kind === "restricted" ? "Staff only" : "Permission required";
     case "invitation":
-      return access.invitation ? invitationLabel(access.invitation) : "Invited";
+      if (access.invitation?.duration === "standing") return "Standing invitation";
+      if (access.invitation?.future) return "Invited for next visit";
+      return `Invited to ${zone.name}`;
     case "member":
       return zone.kind === "restricted" ? "Staff access" : "Open to you";
     case "entrance":

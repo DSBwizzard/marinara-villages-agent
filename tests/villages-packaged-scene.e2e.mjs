@@ -57,7 +57,7 @@ await withBrowser({ close: server.stop }, async () => {
     const turns = [];
     let rejectFirstReply;
     let dropFailedResponse = false;
-    let inlineAside = true;
+    let inlineAside = false;
     let completionRequests = 0;
     const complete = server.model.chatComplete;
     server.model.chatComplete = async (...args) => {
@@ -66,11 +66,12 @@ await withBrowser({ close: server.stop }, async () => {
         inlineAside = false;
         return {
           ...(await complete(...args)),
-          content: [
-            "[beat]",
-            "[mara]: " + JSON.stringify({ words: mainText }),
-            "[mara] [aside]: " + JSON.stringify({ words: asideText }),
-          ].join("\n"),
+          content: JSON.stringify({
+            beats: [
+              { who: "mara", parts: [{ words: mainText }] },
+              { who: "mara", parts: [{ words: asideText, aside: true }] },
+            ],
+          }),
         };
       }
       if (!rejectFirstReply) return complete(...args);
@@ -79,34 +80,54 @@ await withBrowser({ close: server.stop }, async () => {
       if (rejected === "json")
         return {
           finishReason: "stop",
-          content: '[mara]: {"words":"Private parser text."}\n[keep]: {"text":"Private replacement"',
+          content:
+            '{"beats":[{"who":"mara","parts":[{"words":"Private parser text.","keep":{"text":"Private replacement"',
         };
       if (rejected === "format")
         return {
           finishReason: "stop",
-          content:
-            '[!mara]: {"words":"Private model narration."}\n[keep]: {"id":"private-effect-id","for":["mara"],"class":"information","text":"Private continuity note","source":99}',
+          content: JSON.stringify({
+            beats: [
+              {
+                who: "mara",
+                parts: [
+                  {
+                    words: "Private model narration.",
+                    choice: "appointment",
+                    terms: { activity: "Private appointment terms.", time: "invalid" },
+                  },
+                ],
+              },
+            ],
+          }),
         };
       if (rejected === "expression")
         return {
           finishReason: "stop",
-          content: '[mara]: {"words":"I see."}\n[cue]: {"expression":"unavailable-fixture-expression"}',
+          content: JSON.stringify({
+            beats: [
+              { who: "mara", parts: [{ words: "I see.", cue: { expression: "unavailable-fixture-expression" } }] },
+            ],
+          }),
         };
       if (rejected === "optional-continuity")
         return {
           finishReason: "stop",
           content: JSON.stringify({
-            segments: [
-              { kind: "narration", actors: ["mara"], text: "Mara puts down her cup and listens." },
-              { kind: "dialogue", speakerId: "mara", text: "The bell is ringing." },
-            ],
-            keep: [
+            beats: [
               {
-                independent: true,
-                id: "private-optional-effect",
-                text: "Private continuity fixture.",
-                source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
+                who: "mara",
+                parts: [
+                  {
+                    visible: "Mara puts down her cup and listens.",
+                    keep: {
+                      id: "private-optional-effect",
+                      text: "Private continuity fixture.",
+                    },
+                  },
+                ],
               },
+              { who: "mara", parts: [{ words: "The bell is ringing." }] },
             ],
           }),
         };
@@ -114,27 +135,21 @@ await withBrowser({ close: server.stop }, async () => {
         return {
           finishReason: "stop",
           content: JSON.stringify({
-            segments: [
+            beats: [
               {
-                kind: "dialogue",
-                speakerId: "mara",
-                text: "Private fixture dialogue.",
-                requires: ["private-attitude-id"],
+                who: "mara",
+                parts: [
+                  {
+                    words: "Private fixture dialogue.",
+                    choice: "access.decide",
+                    terms: {
+                      venue: "mill",
+                      zone: "unavailable-fixture-zone",
+                      decision: { outcome: "standing", visitor: "player" },
+                    },
+                  },
+                ],
               },
-            ],
-            keep: [
-              {
-                id: "private-attitude-id",
-                class: "perspective",
-                current: true,
-                for: ["mara"],
-                owner: "mara",
-                about: ["player"],
-                text: "Private relationship note.",
-                relationship: { impact: "turning-negative" },
-                source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
-              },
-              { for: ["room"], class: "experience", text: "Private room note.", source: [{ segment: 1 }] },
             ],
           }),
         };
@@ -167,7 +182,13 @@ await withBrowser({ close: server.stop }, async () => {
         if (dropFailedResponse) {
           dropFailedResponse = false;
           assert.equal(response.statusCode, 502, response.body);
-          assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "held");
+          const submissionId = request.postDataJSON().submissionId;
+          assert(
+            !server
+              .scene()
+              .submissions.some((turn) => turn.id === submissionId && turn.acceptance.status === "applied"),
+          );
+          assert.equal(response.json().sceneFailure.diagnostic.replyIssue, "structured_reply");
           return abort(route);
         }
       }
@@ -242,12 +263,10 @@ await withBrowser({ close: server.stop }, async () => {
       { kind: "do", end: turns[0].input.message.length },
     ]);
     assert.equal(server.calls(), 1, "one combined GM response");
-    const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
-    const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
-    assert(main && aside);
-    assert.equal(aside.asideFor, main.id);
-    assert.equal(aside.presentation, "aside");
-    await expectFloatingAside();
+    const ordinary = "Mara says, “Hello there.”";
+    assert.equal(turns[0].response.statusCode, 200, turns[0].response.body);
+    assert(server.scene().lines.some((line) => line.content === ordinary));
+    await expect(page.getByText(ordinary, { exact: true })).toBeVisible();
     const saved = structuredClone(server.records.get("villages-venue-visit-browser"));
     const replay = await server.app.inject({
       method: "POST",
@@ -263,6 +282,26 @@ await withBrowser({ close: server.stop }, async () => {
         "replay preserves saved content and its revision",
       );
     }
+    async function changePlace(message) {
+      await page.getByRole("button", { name: "Venue actions" }).click();
+      await page.getByRole("menuitem", { name: "Change this place" }).click();
+      const dialog = page.getByRole("dialog", { name: "Change this place" });
+      await dialog.getByRole("textbox").fill(message);
+      const before = turns.length;
+      await dialog.getByRole("button", { name: "Send" }).click();
+      await expect.poll(() => turns.length).toBe(before + 1);
+      const { input, response } = turns.at(-1);
+      assert.equal(input.sceneAction.kind, "room");
+      assert.equal(response.statusCode, 200, response.body);
+    }
+    inlineAside = true;
+    await changePlace("I try to shift the bench out of the way.");
+    const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
+    const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
+    assert(main && aside);
+    assert.equal(aside.asideFor, main.id);
+    assert.equal(aside.presentation, "aside");
+    await expectFloatingAside();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
@@ -275,7 +314,7 @@ await withBrowser({ close: server.stop }, async () => {
       })
       .toBe(true);
     await expectFloatingAside();
-    assert.equal(server.calls(), 1, "reload restores saved output without dispatch");
+    assert.equal(server.calls(), 2, "reload restores saved output without dispatch");
     await page.getByRole("button", { name: "Transcript", exact: true }).click();
     const history = page.getByRole("log", { name: "Scene history" });
     await expect(history.getByText(mainText, { exact: true })).toBeVisible();
@@ -315,14 +354,14 @@ await withBrowser({ close: server.stop }, async () => {
         const report = await page.evaluate(() => window.sceneReport);
         assert.match(report, /Server build: [a-f0-9]{16}/);
         assert.match(report, /Result: HTTP 502/);
-        assert.match(report, /Phase: reply validation/);
-        assert.match(report, /Validator: invalid_type at source \(expected array\)/);
-        assert.match(report, /parse complete.*finish stop.*token output limit/);
+        assert.match(report, /Phase: scene response/);
+        assert.match(report, /Reply parser: .*\(structured_reply\)/);
+        assert.match(report, /parse invalid.*finish stop.*token output limit/);
         assert.match(report, /Saved request:/);
         assert(!report.includes(failed));
         assert.doesNotMatch(
           report,
-          /Private model narration|Private continuity note|private malformed reference|private-effect-id|An ordinary line|Mara|The Mill/iu,
+          /Private model narration|Private appointment terms|An ordinary line|Mara|The Mill/iu,
         );
         await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
         await composer.fill(original + " with edits");
@@ -344,7 +383,7 @@ await withBrowser({ close: server.stop }, async () => {
         .toBe(true);
       await expect(composer).toHaveText("");
     }
-    assert.equal(server.calls(), 3, "each deliberate replacement makes one request");
+    assert.equal(server.calls(), 4, "each deliberate replacement makes one request");
     const receipt = await server.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + turns[0].input.submissionId,
@@ -369,7 +408,7 @@ await withBrowser({ close: server.stop }, async () => {
     assert.match(report, /Stage: input validation, before model dispatch/);
     assert.doesNotMatch(report, /Private story text|The Mill|Mara|Original error|Scene ID/);
     await expect(composer).toHaveText(oversized);
-    assert.equal(server.calls(), 3, "the repeatable error occurs before buying another reply");
+    assert.equal(server.calls(), 4, "the repeatable error occurs before buying another reply");
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
     await composer.fill("I knock the cup to the floor.");
     rejectFirstReply = "continuity";
@@ -385,7 +424,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
-    assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
+    assert.match(droppedReport, /Reply parser: .*\(structured_reply\)/);
     assert.match(droppedReport, /Saved request:/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
@@ -412,15 +451,17 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const parserReport = await page.evaluate(() => window.sceneReport);
     assert.match(parserReport, /Cause: invalid_reply/);
-    assert.match(parserReport, /Reply parser: a private record was malformed \(invalid_private_record\)/);
+    assert.match(
+      parserReport,
+      /Reply parser: the reply contains unrecognized markup or structured data \(structured_reply\)/,
+    );
     assert.match(parserReport, /parse invalid/);
     assert.doesNotMatch(parserReport, /Private parser text|Private replacement|Private draft|Mara|The Mill/i);
     assert.equal(turns.length, nextTurn, "reload never submits the failed reply");
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
-    await composer.fill("Thanks for listening.");
     rejectFirstReply = "expression";
-    await send.click();
+    await changePlace("I try to straighten the bench.");
     await expect.poll(() => server.scene().submissions.at(-1)?.acceptance.status).toBe("applied");
     await expect(page.getByText("I see.", { exact: true })).toBeVisible();
     await expect(chip).toHaveAccessibleName("1 Scene error");
@@ -450,10 +491,10 @@ await withBrowser({ close: server.stop }, async () => {
     await send.click();
     await expect.poll(() => turns.at(-1).input.message).toBe("Good morning again.");
     await expect(composer).toHaveText("");
-    await composer.fill("A private fixture line.");
+
     const beforeWarning = completionRequests;
     rejectFirstReply = "optional-continuity";
-    await send.click();
+    await changePlace("I try to set out a cup.");
     const paragraph = page.getByRole("region", { name: "Current paragraph" });
     await expect(paragraph.getByText("Mara puts down her cup and listens.", { exact: true })).toBeVisible();
     const dialogue = paragraph.locator("p.marinara-capability-villages-chat-vn-text");

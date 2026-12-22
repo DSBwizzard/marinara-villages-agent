@@ -7,7 +7,6 @@ export function useScenesOpenMenu(ports: {
   debugDiscardEnabled: boolean;
   menuPage: import("../shared/types.js").MenuPage;
   screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
-  setFocusedRequestId: React.Dispatch<React.SetStateAction<string>>;
   setMenuPage: React.Dispatch<React.SetStateAction<import("../shared/types.js").MenuPage>>;
   setScreen: React.Dispatch<
     React.SetStateAction<"home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person">
@@ -21,7 +20,6 @@ export function useScenesOpenMenu(ports: {
     debugDiscardEnabled,
     menuPage,
     screen,
-    setFocusedRequestId,
     setMenuPage,
     setScreen,
     setSettingsError,
@@ -29,7 +27,6 @@ export function useScenesOpenMenu(ports: {
   } = ports;
   return useCallback(
     (tab: MenuPage) => {
-      setFocusedRequestId("");
       setSettingsError("");
       if (tab === "village") void loadLorebooks();
       if (tab === "progress" && debugDiscardEnabled) void loadProgressDebug();
@@ -40,7 +37,6 @@ export function useScenesOpenMenu(ports: {
       setScreen("menu");
     },
     [
-      setFocusedRequestId,
       setSettingsError,
       loadLorebooks,
       loadProgressDebug,

@@ -13,7 +13,10 @@ import { residenceProposal } from "../packages/villages/src/server/domain/rules/
 import assert from "node:assert/strict";
 import { configureVillageClock, villageNow } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { createVillageClock } from "../packages/villages/src/server/adapters/time/clock-service.js";
-import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  coerceVillageState,
+  defaultVillageState,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
 import { agendaDateKey } from "../packages/villages/src/server/domain/rules/agenda-week.js";
@@ -37,6 +40,8 @@ const start = Date.parse("2026-10-24T12:00:00Z");
 async function fixture() {
   const state = socialWorldFixture();
   state.simulatedThrough = new Date(start).toISOString();
+  const ready = state.villagers[0];
+  state.startingHistory.reviewed[ready.characterId] = ready.incarnation;
   for (const resident of state.villagers) {
     resident.agenda = unwrittenVillageAgenda(new Date(start));
     resident.agenda.personalizationPending = false;
@@ -127,16 +132,27 @@ async function fixture() {
     return structuredClone(state);
   };
   const agendas = createResidentAgendas({ readVillageState, mutateVillageState, weeklyAgenda: { handler: {} } } as any);
+  const liveReviews: string[] = [];
+  const reviewSteps: (string | undefined)[] = [];
+  const clockSceneChecks: boolean[] = [];
   const world = createWorldCoordination({
     readVillageAuthority: async () => structuredClone(state),
     readVillageState,
     mutateVillageState,
     buildVillageSnapshot: async (now = villageNow()) =>
-      ({ village: { instant: now.toISOString() }, clock: await clock.observe() }) as VillageSnapshot,
+      ({
+        village: { instant: now.toISOString() },
+        clock: await clock.observe(),
+        backgroundWork: [],
+      }) as VillageSnapshot,
     villagesLogger: () => ({ warn() {} }),
     completeVillageResidence: async (characterId: string, _force: boolean, now: Date) => {
       completeResidenceMove(state, characterId, false, now);
       return {} as VillageSnapshot;
+    },
+    reconcileNarrative: async (now: Date, step?: string) => {
+      reviewSteps.push(step);
+      liveReviews.push(now.toISOString());
     },
     rollActiveAgendas: agendas.rollActiveAgendas,
     respondDueVenueMail: async () => {},
@@ -145,6 +161,13 @@ async function fixture() {
     retryResidencePrivateSpaceAdaptation: async () => {},
     queuePendingAgendas: async (value: VillageState) => value,
     listVillagerCards: async () => [],
+    withClockReturn: async (
+      work: (scene: typeof originalScene) => Promise<unknown>,
+      { settleScene = true }: { settleScene?: boolean } = {},
+    ) => {
+      clockSceneChecks.push(settleScene);
+      return work(scene);
+    },
   } as any);
   return {
     state,
@@ -155,6 +178,9 @@ async function fixture() {
     originalScene,
     agendas,
     world,
+    clockSceneChecks,
+    liveReviews,
+    reviewSteps,
     readVillageState,
     mutateVillageState,
     wall: (at: number) => {
@@ -163,6 +189,127 @@ async function fixture() {
   };
 }
 
+{
+  const f = await fixture();
+  try {
+    f.state.founderIncarnations = f.state.villagers.map((v) => v.incarnation);
+    f.state.startingHistory.reviewed = {};
+    f.state.startingHistory.deferredFounders = [...f.state.founderIncarnations];
+    const first = await f.clock.observe();
+    const advance = {
+      worldId: first.worldId!,
+      revision: first.revision,
+      actionId: "missing-first",
+      milliseconds: 1800000,
+      simulation: { pace: "balanced" as const, id: "missing-first", step: 1, steps: 336 },
+    };
+    await assert.rejects(f.world.reconcileVillage({ advanceTime: advance }), /starting histories/i);
+    assert.equal((await f.clock.observe()).revision, first.revision);
+    assert.equal(f.reviewSteps.length, 0);
+    await f.world.reconcileVillage({ advanceTime: { ...advance, simulation: { ...advance.simulation, pace: "off" } } });
+    assert.equal((await f.clock.observe()).revision, first.revision + 1);
+  } finally {
+    f.release();
+  }
+}
+
+{
+  const f = await fixture();
+  try {
+    for (const step of [1, 2]) {
+      const clock = await f.clock.observe();
+      await f.world.reconcileVillage({
+        advanceTime: {
+          simulation: { pace: "off", id: "simulate-1", step, steps: 2 },
+          worldId: clock.worldId!,
+          revision: clock.revision,
+          actionId: "simulate-" + step,
+          milliseconds: 1800000,
+        },
+      });
+      assert.equal(f.liveReviews.length, step, "Schedule a live review at each step before another advance");
+      assert.equal(f.reviewSteps.at(-1), "simulate-" + step);
+      assert.equal(f.state.clock?.simulationAt !== undefined, step < 2, "Release the clock after the final idle step");
+      await f.world.reconcileVillage();
+      await f.world.reconcileVillage({
+        advanceTime: {
+          worldId: clock.worldId!,
+          revision: clock.revision,
+          actionId: "simulate-" + step,
+          milliseconds: 1_800_000,
+          simulation: { pace: "balanced", id: "simulate-1", step, steps: 2 },
+        },
+      });
+      assert.equal(f.liveReviews.length, step, "Clock wakes and replayed actions cannot start another review");
+      assert.equal(f.state.eventAttempts?.simulation?.limit, 0, "Replaying cannot increase the allowance");
+    }
+  } finally {
+    f.release();
+  }
+}
+for (const reset of [true, false, "finish"] as const) {
+  const f = await fixture();
+  try {
+    const first = await f.clock.observe();
+    const advance = {
+      worldId: first.worldId!,
+      revision: first.revision,
+      actionId: "resume-1",
+      milliseconds: 1800000,
+      simulation: { pace: "balanced" as const, id: "resume-1", step: 1, steps: 336 },
+    };
+    await f.world.reconcileVillage({ advanceTime: advance });
+    const after = await f.clock.observe();
+    if (reset === "finish") {
+      for (const [limit, used, expected] of [
+        [64, 2, 28],
+        [3, 1, 3],
+        [64, 30, 30],
+      ] as const) {
+        const legacy = structuredClone(f.state);
+        const run = legacy.eventAttempts!.simulation!;
+        delete run.startedAt;
+        Object.assign(run, { limit, used });
+        const resumed = coerceVillageState(legacy).eventAttempts!.simulation!;
+        assert.equal(resumed.used, used);
+        assert.equal(resumed.limit, expected);
+        assert.equal(resumed.startedAt, new Date(legacy.clock!.simulationAt! - 1_800_000).toISOString());
+      }
+      await assert.rejects(
+        f.world.reconcileVillage({
+          realTime: { worldId: first.worldId!, revision: after.revision, finishSimulation: "stale" },
+        }),
+        /simulation changed/,
+      );
+      await f.world.reconcileVillage({
+        realTime: { worldId: first.worldId!, revision: after.revision, finishSimulation: "resume-1" },
+      });
+      const released = await f.clock.observe();
+      assert.equal(released.simulationHeld, undefined);
+      assert.equal(released.advanceMs, after.advanceMs);
+    } else if (reset)
+      await f.world.reconcileVillage({ realTime: { worldId: first.worldId!, revision: after.revision } });
+    else
+      await f.world.reconcileVillage({
+        advanceTime: { worldId: first.worldId!, revision: after.revision, actionId: "manual", milliseconds: 60_000 },
+      });
+    const changed = await f.clock.observe();
+    await assert.rejects(
+      f.world.reconcileVillage({
+        advanceTime: {
+          ...advance,
+          actionId: "resume-2",
+          revision: changed.revision,
+          simulation: { ...advance.simulation, step: 2 },
+        },
+      }),
+      /Time changed after this simulation/,
+    );
+    assert.equal(f.state.eventAttempts?.simulation?.step, 1);
+  } finally {
+    f.release();
+  }
+}
 for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
   const results: unknown[] = [];
   for (const advanced of [false, true]) {
@@ -225,6 +372,30 @@ for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
     results[0],
     "An offset and ordinary elapsed time have identical observable catch-up outcomes.",
   );
+}
+
+{
+  const f = await fixture();
+  try {
+    const before = await f.clock.observe();
+    await f.world.reconcileVillage({
+      advanceTime: {
+        worldId: before.worldId!,
+        revision: before.revision,
+        actionId: "visit-tomorrow",
+        milliseconds: day,
+      },
+    });
+    const advanced = await f.clock.observe();
+    const after = await f.world.reconcileVillage({
+      realTime: { worldId: advanced.worldId!, revision: advanced.revision },
+    });
+    assert.equal(after.village.instant, new Date(start).toISOString());
+    assert.deepEqual(f.clockSceneChecks, [true, false], "Returning to real time does not settle a saved Scene.");
+    assert.deepEqual(f.scene, f.originalScene);
+  } finally {
+    f.release();
+  }
 }
 
 // Attendance and offscreen meetings use the Village timezone and advanced date.

@@ -5,6 +5,7 @@ import {
   sceneLineParser,
   sceneNarrationNodes,
   sceneReadingSteps,
+  transcriptLimit,
 } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { parseVillagesInlineMarkdown } from "../packages/villages/src/client/shared/villages-inline-markdown.js";
 import {
@@ -85,6 +86,59 @@ assert.deepEqual(
   ],
 );
 assert.equal(readingText(formatted), paragraphs);
+const mari = {
+  role: "assistant" as const,
+  kind: "dialogue" as const,
+  speakerId: "mari",
+  name: "Mari",
+  at: "",
+  readingBeat: "tea",
+};
+const staged = sceneReadingSteps(
+  [
+    { ...mari, id: "smile", content: "Tea?\n\nHere.", staging: [{ characterId: "mari", expression: "smile" }] },
+    { ...mari, id: "frown", content: "Cold.", staging: [{ characterId: "mari", expression: "frown" }] },
+  ],
+  "intro",
+  true,
+);
+assert.deepEqual(
+  staged.map(({ id, text }) => [id, text]),
+  [
+    ["smile", "Tea?"],
+    ["smile", "Here."],
+    ["frown", "Cold."],
+  ],
+);
+assert.equal(new Set(staged.map((step) => step.key)).size, 3);
+const groupLines = [
+  { ...mari, id: "tea", content: "**Tea?**" },
+  { ...mari, id: "friend", speakerId: "friend", name: "Eli", content: "Just a little.\n\nNo milk." },
+  { ...mari, id: "secret", content: "One more thing.", readingBeat: "later" },
+];
+const groupSteps = sceneReadingSteps(groupLines, "group");
+const prefix = groupSteps[0].text.indexOf("little");
+assert.ok(prefix > 0);
+const limits = transcriptLimit(groupLines, groupSteps, 0, prefix, []);
+assert.match(readingText(limits.get("tea")!), /Tea\?/);
+assert.equal(readingText(limits.get("friend")!).trim(), "“Just a");
+assert.deepEqual(limits.get("secret"), []);
+const beforeOther = transcriptLimit(groupLines, groupSteps, 0, 2, []);
+assert.deepEqual(beforeOther.get("friend"), []);
+const next = transcriptLimit(groupLines, groupSteps, 1, groupSteps[1].text.length, []);
+assert.match(readingText(next.get("friend")!), /No milk/);
+assert.deepEqual(next.get("secret"), []);
+const quoted = sceneReadingSteps(
+  [
+    { ...mari, id: "hello", content: "“Welcome.\n\nCome this way.”" },
+    { ...mari, kind: "narration", speakerId: "__venue_scene__", id: "point", content: "She points." },
+  ],
+  "intro",
+);
+assert.deepEqual(
+  quoted.map((step) => step.text),
+  ["“Welcome.", "Come this way.” She points."],
+);
 assert.equal(formatted.filter((node) => node.kind === "styled" && node.style === "scene-direction").length, 1);
 assert(isAttributedSceneDialogue({ role: "assistant", kind: "whisper", speakerId: "resident" }));
 assert(!isAttributedSceneDialogue({ role: "user", kind: "dialogue", speakerId: "player" }));
@@ -96,6 +150,13 @@ const source =
 const nodes = parseVillagesInlineMarkdown(source);
 const text = readingText(nodes);
 const pages = paginateReading(nodes, (start, end) => end - start <= 45);
+const fullThought =
+  "She leans against the wall by the fountain, a book tucked under her arm, and raises a finger just as he opens his mouth to ask what time it is. He waits.";
+assert.equal(
+  paginateReading(parseVillagesInlineMarkdown(fullThought), () => true, false, true).length,
+  1,
+  "A Scene that fits stays together regardless of word count",
+);
 const longSentence = "She folds the letter, sets it beside the cup, and looks out across the empty garden.";
 const clauses = paginateReading(parseVillagesInlineMarkdown(longSentence), (a, b) => b - a <= 54, false, true);
 assert.equal(longSentence.slice(0, clauses[0].end), "She folds the letter, sets it beside the cup, ");

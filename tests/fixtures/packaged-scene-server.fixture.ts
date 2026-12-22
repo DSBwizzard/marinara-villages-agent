@@ -13,7 +13,7 @@ import { seedVillageFixtureDocuments, fixtureSceneState } from "../helpers/villa
 import { initializeRoomContinuity } from "../../packages/villages/src/server/domain/rules/native-continuity.js";
 import { captureSceneContinuity } from "../../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { agendaFixture } from "../helpers/agenda.fixture.js";
-import { sceneFixtureText } from "../helpers/tagged-scene.fixture.js";
+import { flatFixtureReply, sceneFixtureText } from "../helpers/tagged-scene.fixture.js";
 
 export async function packagedSceneServer(
   options: {
@@ -189,6 +189,14 @@ export async function packagedSceneServer(
     }),
     chatComplete: async (messages: any[], _options?: unknown) => {
       calls++;
+      if (messages.some((row) => row.content.includes("Write the public scene directly in natural paragraphs."))) {
+        assert(messages.some((row) => row.content === "## Current player submission"));
+        return {
+          content: "Mara says, “Hello there.”",
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
       assert.match(messages[0].content, /GM of Villages/, "Only the current GM writer may dispatch");
       return {
         content: JSON.stringify({
@@ -205,7 +213,9 @@ export async function packagedSceneServer(
       const response = await model.chatComplete(messages, requestOptions);
       return {
         ...response,
-        content: options.rawCompletion ? response.content : sceneFixtureText(messages, response.content),
+        content: options.rawCompletion
+          ? flatFixtureReply(messages, response.content)
+          : sceneFixtureText(messages, response.content),
       };
     },
   });

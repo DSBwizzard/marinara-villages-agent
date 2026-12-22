@@ -1,3 +1,4 @@
+import { discardNarrativeClaims } from "./sleeping-zone-touches.js";
 import { visitorRepairRecords, applyVisitorRepair } from "./repair-visitors.js";
 import { environmentRepairRecords, applyEnvironmentRepair } from "./repair-environment.js";
 import { addRoomRepairRecords, roomRepairFields, applyRoomRepair } from "./repair-rooms.js";
@@ -19,7 +20,13 @@ import { badRequest, conflict, repairFieldError } from "./errors.js";
 import { memoryHash, memoryRequire, memoryString, memoryTimestamp } from "./memory-integrity.js";
 import { continuityRepairEntries, changeContinuityMemory } from "./continuity-library.js";
 import { continuityActor } from "./continuity-actors.js";
-import { continuityHolderKey, continuityVersionId, protectContinuity } from "./continuity.js";
+import {
+  continuityHolderKey,
+  isDirectionalPerspective,
+  continuityVersionId,
+  protectContinuity,
+  witnessedMemoryText,
+} from "./continuity.js";
 import { agendaRepairRecords, applyAgendaRepair, routineRepairRecord, applyRoutineRepair } from "./repair-agenda.js";
 import { homeRepairRecords, applyHomeRepair } from "./repair-homes.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
@@ -29,10 +36,10 @@ import { venueZones } from "./venue-zones.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { addRepairMemory, moveRepairMemoryFacets } from "./repair-memory.js";
-import { initializeVenueAccess, venueManagers, zoneManagers } from "./venue-access.js";
+import { canAssignVenueControl, initializeVenueAccess, venueManagers, zoneManagers } from "./venue-access.js";
 import { arrangementRepairRecords, applyArrangementRepair } from "./repair-arrangements.js";
 import { relationshipRepairRecords, applyRelationshipRepair } from "./repair-relationships.js";
-import { accessRepairRecords, applyAccessRepair } from "./repair-access.js";
+import { accessRepairRecords, applyAccessRepair, repairManagerNames } from "./repair-access.js";
 import { readPlayerIdentity } from "./village-projections.js";
 
 export function retainAdministrativeCircumstance(
@@ -135,13 +142,6 @@ const choices = (
   options: { value: string; label: string }[],
 ): RepairField => ({ key, label, value, type: "choice", options });
 const actions = [{ id: "correct", label: "Modify" }];
-const relationshipMeaning = (version: ContinuityVersion) =>
-  version.relationshipScore !== undefined ||
-  version.romanticInterest !== undefined ||
-  version.relationshipAnswer !== undefined ||
-  !!version.relationshipDay ||
-  !!version.romanticDay ||
-  !!version.perceptionChanged;
 type ScopedRepairRecord = RepairRecord & { location?: { kind: "place" | "venue"; id: string; zoneId?: string } };
 
 export function worldRepairRecords(
@@ -152,6 +152,7 @@ export function worldRepairRecords(
   includePlaceScopes = false,
 ): ScopedRepairRecord[] {
   const records: ScopedRepairRecord[] = [];
+  const directions = new Set(state.continuity.versions.filter(isDirectionalPerspective).map((v) => v.rootId));
   records.push(...arrangementRepairRecords(state), ...homeRepairRecords(state, at));
   records.push(...relationshipRepairRecords(state, personId));
   const add = (
@@ -197,7 +198,7 @@ export function worldRepairRecords(
       ["narrative-claim", claim.id],
       "world",
       claim.sceneId ? "Held Scene introduction" : "Held world proposal",
-      claim.zoneId,
+      claim.roomArrangement ? "Room arrangement" : claim.zoneId,
       [],
       {
         actions: [{ id: "reject", label: "Reject saved proposal" }],
@@ -289,6 +290,8 @@ export function worldRepairRecords(
       .filter((npc) => !npc.disabled)
       .map((npc) => ({ id: npc.id, name: npc.label || npc.name })),
   ];
+  const venueControllers = (current?: readonly string[] | null) =>
+    people.filter((person) => canAssignVenueControl(state, person.id) || current?.includes(person.id));
   const memoryFields = (
     kind: string,
     subjects: { id: string; incarnation: string }[],
@@ -392,13 +395,31 @@ export function worldRepairRecords(
       const focused = rows.find((row) => row.holder.id === personId),
         row = focused ?? rows[0];
       if (personId && !focused) continue;
+      const evidence =
+        row.entry.kind === "perspective" &&
+        !row.entry.forgotten &&
+        !row.entry.playerCorrection &&
+        row.version.sources.some((s) => s.kind === "self")
+          ? witnessedMemoryText(row.version.sources)
+          : "";
       add(
         ["memory", row.record.id],
         "memories",
         row.entry.text,
         row.entry.kind + ", " + new Date(row.entry.occurredAt).toLocaleDateString("en-US"),
         [
-          text("text", "Text", row.entry.text),
+          text(
+            "text",
+            evidence
+              ? "Private reaction"
+              : row.entry.kind === "desire"
+                ? "Wish"
+                : row.entry.kind === "motivation"
+                  ? "Motivation"
+                  : "Text",
+            row.entry.text,
+          ),
+          ...(evidence ? [{ ...text("witnessed", "Witnessed words", evidence), readOnly: true }] : []),
           ...(row.record.owner
             ? [
                 {
@@ -413,7 +434,7 @@ export function worldRepairRecords(
                     !!row.version.agenda ||
                     !!row.version.parentId ||
                     continuityHolderKey(row.record.owner) !== continuityHolderKey(row.holder) ||
-                    relationshipMeaning(row.version),
+                    directions.has(row.record.id),
                 },
               ]
             : []),
@@ -425,7 +446,9 @@ export function worldRepairRecords(
           ).map((field) =>
             row.record.offer ||
             row.version.agenda ||
-            relationshipMeaning(row.version) ||
+            (row.record.owner &&
+              continuityHolderKey(row.record.owner) === continuityHolderKey(row.holder) &&
+              directions.has(row.record.id)) ||
             (field.key === "current" && row.version.closed)
               ? { ...field, readOnly: true }
               : field,
@@ -595,7 +618,7 @@ export function worldRepairRecords(
       "places",
       venue.name + ", Runs this Venue",
       "Runs this Venue",
-      people.map((person) => ({
+      venueControllers(venue.access?.managerIds).map((person) => ({
         key: "manager:" + person.id,
         label: person.name,
         type: "boolean",
@@ -604,20 +627,10 @@ export function worldRepairRecords(
       {
         location: { kind: "venue", id: venue.id },
         source: [
-          "Venue control: " +
-            venueManagers(venue)
-              .map((id) => people.find((person) => person.id === id)?.name ?? "Unavailable person")
-              .join(", "),
+          "Venue control: " + repairManagerNames(venueManagers(venue), people),
           ...venueZones(venue)
             .filter((zone) => zone.kind !== "exterior")
-            .map(
-              (zone) =>
-                zone.name +
-                ": " +
-                zoneManagers(venue, zone)
-                  .map((id) => people.find((person) => person.id === id)?.name ?? "Unavailable person")
-                  .join(", "),
-            ),
+            .map((zone) => zone.name + ": " + repairManagerNames(zoneManagers(venue, zone), people)),
         ],
       },
     );
@@ -661,20 +674,18 @@ export function worldRepairRecords(
               { value: "inherit", label: "Venue managers" },
               { value: "custom", label: "Selected managers" },
             ]),
-            ...people.flatMap((p) => [
-              {
-                key: `manager:${p.id}`,
-                label: `${p.name}, manager`,
-                value: (zone.access!.managerIds ?? []).includes(p.id),
-                type: "boolean" as const,
-              },
-              {
-                key: `member:${p.id}`,
-                label: `${p.name}, member`,
-                value: zone.access!.memberIds.includes(p.id),
-                type: "boolean" as const,
-              },
-            ]),
+            ...venueControllers(zone.access.managerIds).map((p) => ({
+              key: `manager:${p.id}`,
+              label: `${p.name}, manager`,
+              value: (zone.access!.managerIds ?? []).includes(p.id),
+              type: "boolean" as const,
+            })),
+            ...people.map((p) => ({
+              key: `member:${p.id}`,
+              label: `${p.name}, member`,
+              value: zone.access!.memberIds.includes(p.id),
+              type: "boolean" as const,
+            })),
           ],
           { location: { kind: "venue", id: venue.id, zoneId: zone.id } },
         );
@@ -745,7 +756,7 @@ export function worldRepairRecords(
                   ]),
                   group: "Control",
                 },
-                ...people.map((p) => ({
+                ...venueControllers(zone.controllerIds).map((p) => ({
                   key: "controller:" + p.id,
                   label: p.name + ", controller",
                   type: "boolean" as const,
@@ -1056,7 +1067,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
     const narrative = state.narrative,
       claim = narrative?.claims?.find((row) => row.id === id);
     if (!narrative || !claim || request.action !== "reject") throw conflict("The world proposal changed.");
-    narrative.claims = narrative.claims?.filter((row) => row.id !== id);
+    discardNarrativeClaims(state, (row) => row.id === id);
     narrative.receipts.push({
       id,
       at,
@@ -1154,7 +1165,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
           root.offer ||
           ownershipVersion.parentId ||
           ownershipVersion.agenda ||
-          relationshipMeaning(ownershipVersion) ||
+          state.continuity.versions.some((v) => v.rootId === root.id && isDirectionalPerspective(v)) ||
           !["perspective", "desire", "motivation", "commitment"].includes(str("class")) ||
           !continuityActor(state, newOwner))
       )
@@ -1199,10 +1210,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
           ...(closed ? { closed } : {}),
         },
       );
-      const following = state.wishFollowing?.[person + ":" + id];
       if (replacement) moveRepairMemoryFacets(state, previous, replacement, person, request.operationId, at, newOwner);
-      if (following !== undefined && replacement)
-        (state.wishFollowing ??= {})[newOwner + ":" + replacement] = following;
       return;
     }
     if (request.action === "correct") {
@@ -1347,8 +1355,6 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
           const ids = ["player", ...sceneActorIds(state)],
             managers = ids.filter((p) => values[`manager:${p}`] === true),
             members = ids.filter((p) => values[`member:${p}`] === true);
-          if (str("inheritManagers") === "custom" && !managers.length)
-            throw badRequest("Choose at least one manager or inherit Venue managers.");
           z.access!.mode = str("mode") as "public" | "permission-required";
           z.access!.managerIds = str("inheritManagers") === "inherit" ? null : managers;
           z.access!.memberIds = members;

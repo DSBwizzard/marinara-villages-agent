@@ -119,7 +119,7 @@ const model = {
     assert.equal(options.responseFormat?.type, "json_object");
     const wish = messages[0].content.includes("{wish:null}"),
       packet = JSON.parse(messages[1].content);
-    assert(!Object.hasOwn(options, "reasoningEffort"));
+    assert.equal(options.reasoningEffort, wish ? undefined : "none");
     assert.equal(options.maxTokens, wish ? 1536 : 4096);
     const plan = wish ? undefined : keyedStarterReply(packet);
     const setup = {
@@ -141,6 +141,7 @@ const model = {
                     plans: {
                       ...plan!.plans,
                       [napDay]: [
+                        ["Visit an unavailable venue", 999],
                         { kind: "nap", minutes: 45, label: "Courtyard doze" },
                         ...plan!.plans[napDay]!.slice(1),
                       ],

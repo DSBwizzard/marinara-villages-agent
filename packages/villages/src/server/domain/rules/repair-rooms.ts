@@ -70,7 +70,8 @@ export function applyRoomRepair(
   const priorHead = Object.values(priorRoot?.heads ?? {}).find(
     (head) => head.holder.kind === "room" && record.target?.heads[continuityHolderKey(head.holder)] !== undefined,
   );
-  const priorExpiry = state.continuity.versions.find((version) => version.id === priorHead?.versionId)?.room?.expiresAt;
+  const prior = state.continuity.versions.find((version) => version.id === priorHead?.versionId);
+  const priorExpiry = prior?.room?.expiresAt;
   const expiresAt =
       priorExpiry && values.expiresAt === record.fields.find((field) => field.key === "expiresAt")?.value
         ? priorExpiry
@@ -81,6 +82,7 @@ export function applyRoomRepair(
     order,
     visibility: values.visibility as "observable" | "concealed",
     ...(expiresAt ? { expiresAt } : {}),
+    ...(prior?.room?.inscription && values.text === prior.text ? { inscription: prior.room.inscription } : {}),
   };
   if (kind === "new-room") {
     const venue = findLocation(state, id),

@@ -18,11 +18,13 @@ import {
 } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
-import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
-import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { narrationSourceSchema, readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
+import { sceneDraftParts, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { exactInputSpan } from "./source-span.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationSource,
+  narrationWitnesses,
   type NarrationSourceContext,
   type NarrationSourceOwner,
 } from "./narration-sources.js";
@@ -73,6 +75,7 @@ export function prepareContinuityKeep(
     ordinaryReplyRecovery?: true;
     explicitSceneEvidence?: true;
     exactObservedMemory?: boolean;
+    privateReaction?: boolean;
   },
 ) {
   const proposal = readContinuityProposal(
@@ -225,22 +228,16 @@ export function prepareContinuityKeep(
     "a player offer decision requires player confirmation",
   );
   if (sourceContext.exactObservedMemory) {
-    const answerOnly =
-      proposal.relationship?.answer &&
-      !proposal.relationship.impact &&
-      !proposal.relationship.romance &&
-      !proposal.relationship.perception;
-    if (proposal.relationship && !answerOnly) memoryRequire(observed.length, MISSING_RELATIONSHIP_EVENT);
+    if (proposal.relationship) memoryRequire(observed.length, MISSING_RELATIONSHIP_EVENT);
     if (
       otherSubject &&
       owner &&
-      !answerOnly &&
       sourceOwner.class === "perspective" &&
       (!proposal.replace || proposal.text || proposal.relationship)
     )
       memoryRequire(
         (about ?? prior?.about ?? []).some((subject) =>
-          witnessedSubject(observed, owner.id, subject.id, sourceContext.episodeId),
+          witnessedSubject(observed, owner.id, subject.id, sourceContext.episodeId, admission.reconsideredSpeechId),
         ) ||
           (!proposal.relationship &&
             observed.some(
@@ -249,8 +246,25 @@ export function prepareContinuityKeep(
         "a perspective about another person needs their witnessed contribution",
       );
   }
+  // A witnessed resident reaction has two distinct sources. Keep the owner's
+  // interpretation private and the cited evidence verbatim. Never promote
+  // that interpretation to a fact or use it for a shared or inherited head.
+  const privateReaction =
+    (sourceContext.privateReaction || proposal.relationship) &&
+    owner &&
+    !shared &&
+    !record &&
+    !proposal.parent &&
+    proposal.class === "perspective" &&
+    proposal.text &&
+    about?.length === 1 &&
+    observed.length &&
+    witnessedSubject(observed, owner.id, about[0].id, sourceContext.episodeId, admission.reconsideredSpeechId) &&
+    (proposal.relationship || sources.some((s) => s.kind === "self" && s.actorId === owner.id));
+  if (proposal.relationship) memoryRequire(privateReaction, MISSING_RELATIONSHIP_EVENT);
   const exactObservedMemory =
     sourceContext.exactObservedMemory &&
+    !privateReaction &&
     !proposal.agenda &&
     !record?.offer &&
     !proposal.accept &&
@@ -259,9 +273,9 @@ export function prepareContinuityKeep(
       (proposal.for === "room" &&
         proposal.text === undefined &&
         proposal.retire === undefined &&
-        !proposal.visibility &&
+        (!proposal.visibility || proposal.roomResult === true) &&
         !proposal.knownBy &&
-        proposal.expiresInMinutes === undefined) ||
+        (proposal.expiresInMinutes === undefined || proposal.roomResult === true)) ||
       ((!owner || shared || (otherSubject && observed.length > 0)) &&
         (typeof proposal.text === "string" || !proposal.replace)) ||
       (["information", "experience"].includes(sourceOwner.class) &&
@@ -331,36 +345,12 @@ export function prepareContinuityKeep(
       proposal.protection.roots.every((id) => admission.protectedRoots.includes(id)),
       "protection root was not fitted",
     );
-  let relationship = proposal.relationship;
-  const answerOffered =
-    about?.length === 1 &&
-    about[0].id === "player" &&
-    admission.relationshipAnswers?.owners.some(
-      (actor) => actor.id === owner?.id && actor.incarnation === owner.incarnation,
-    );
-  if (
-    relationship?.answer &&
-    !answerOffered &&
-    (relationship.impact || relationship.romance || relationship.perception || holders.length > 1)
-  ) {
-    // Scene recovery still needs to recognize older mixed private/shared proposals.
-    if (!(
-      relationship.impact &&
-      !relationship.romance &&
-      !relationship.perception &&
-      holders.length > 1 &&
-      sources.some((source) => source.kind === "self")
-    )) {
-      const { answer: _answer, ...changes } = relationship;
-      relationship = changes.impact || changes.romance || changes.perception ? changes : undefined;
-    }
-  }
   const write: ContinuityWrite = {
     id: header.id,
     holders,
     ...(owner || dialogueOwner ? { owner: owner ?? dialogueOwner } : {}),
     sourceIds: sources.map((source) => source.id),
-    ...(relationship ? { relationship } : {}),
+    ...(proposal.relationship ? { relationship: true } : {}),
     ...(target ? { target } : {}),
     ...(observedText !== undefined
       ? { text: observedText }
@@ -410,6 +400,7 @@ export function prepareContinuityKeep(
   return {
     header,
     write,
+    effectiveClass: sourceOwner.class,
     admission: {
       ...admission,
       sources,
@@ -432,7 +423,21 @@ export function prepareNarrationKeep(
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
   decisionBeats?: true,
+  writerBeats?: NarrationReadset["writerBeats"],
 ) {
+  if (writerBeats) {
+    const note = asRecord(raw);
+    if (
+      note.class === "information" &&
+      note.for === undefined &&
+      Array.isArray(note.source) &&
+      note.source.length === 1
+    ) {
+      const proof = narrationSourceSchema.parse(note.source[0]);
+      if (typeof proof === "object" && "segment" in proof)
+        raw = { ...note, for: narrationWitnesses([bindNarrationSource(proof, sourceContext)]) };
+    }
+  }
   const exactObservedMemory = decisionBeats || sceneInputComposition(sourceContext) !== undefined;
   if (ordinaryReplyRecovery || decisionBeats) {
     const row = asRecord(raw);
@@ -511,7 +516,7 @@ export function prepareNarrationKeep(
       }
     }
   }
-  return prepareContinuityKeep(raw, ordinal, collection, admission, {
+  const result = prepareContinuityKeep(raw, ordinal, collection, admission, {
     ...sourceContext,
     operationId: sourceContext.episodeId,
     ordinaryDialogue,
@@ -547,4 +552,51 @@ export function prepareNarrationKeep(
       return version.rootId;
     },
   });
+  const note = asRecord(raw);
+  if (note.roomResult || note.inscription !== undefined) {
+    const outcome = result.roomOutcome;
+    memoryRequire(
+      writerBeats &&
+        note.roomResult === true &&
+        note.for === "room" &&
+        outcome?.kind === "observation" &&
+        outcome.unitId !== "input" &&
+        outcome.episodeId === sourceContext.episodeId &&
+        outcome.positions?.player === admission.room?.zoneId &&
+        outcome.perceptions.some((p) => p.actorId === "player" && p.channel === "sight"),
+      "a lasting change needs its local, observed result",
+    );
+    if (!result.write.retire) result.write.text = outcome.excerpt;
+    if (note.inscription === null) {
+      const record = collection.records.find((row) => row.id === result.write.target?.id);
+      const head = admission.room && record?.heads[continuityHolderKey(admission.room)];
+      memoryRequire(
+        head?.current && collection.versions.some((row) => row.id === head.versionId && row.room?.inscription),
+        "erasing needs the actual writing",
+      );
+      result.write.room = { ...result.write.room, inscription: null };
+    } else if (note.inscription !== undefined) {
+      const words = note.inscription;
+      memoryRequire(
+        typeof words === "string" && words.trim() && !result.write.retire,
+        "invalid writing on Room result",
+      );
+      const matches = sceneDraftParts(sourceContext.input, sceneInputComposition(sourceContext)).filter(
+        (part) => part.kind === "do" && part.text.includes(words),
+      );
+      memoryRequire(matches.length === 1, "written words need their exact submitted action");
+      const part = matches[0];
+      const span = exactInputSpan({ text: words }, part.text);
+      result.write.room = {
+        ...result.write.room,
+        inscription: {
+          episodeId: sourceContext.episodeId,
+          start: part.start + span.start,
+          end: part.start + span.end,
+          digest: memoryHash(words),
+        },
+      };
+    }
+  }
+  return result;
 }

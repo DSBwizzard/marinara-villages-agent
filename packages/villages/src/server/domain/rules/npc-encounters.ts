@@ -2,7 +2,7 @@ import type { VillageState } from "../models/world.js";
 import type { NpcPage, VillageNpcView } from "../../../shared/contracts/village.js";
 import { actorEpisodeViews } from "./episodes.js";
 import { continuityActor } from "./continuity-actors.js";
-import { witnessedNpcArrivals } from "./episode-sources.js";
+import { positionedEpisodeLines, witnessedNpcArrivals } from "./episode-sources.js";
 import { memoryHash } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
 import { DEFAULT_NPC_LABEL } from "./npc-participation.js";
@@ -32,22 +32,30 @@ export function npcEncounterIndex(
         onMeeting?.(id, episode.sceneId, source.unitId);
       }
     }
-    const positions = new Map(episode.actors.map((actor) => [actor.id, actor.zoneId]));
-    for (const [index, raw] of episode.segments.entries()) {
-      for (const receipt of episode.commandReceipts) {
-        if (receipt.movement?.segment === index) positions.set(receipt.movement.actorId, receipt.movement.zoneId);
-        if (receipt.departure?.segment === index) positions.delete(receipt.departure.actorId);
-        if (receipt.admission?.segment === index) positions.set(receipt.targetId, receipt.admission.zoneId);
-      }
+    for (const { line: raw, positions } of positionedEpisodeLines(episode)) {
+      const id = raw.contributorId ?? raw.speakerId;
       if (
-        raw.speakerId.startsWith("npc:") &&
-        !raw.contactHidden &&
-        positions.has(raw.speakerId) &&
-        positions.get(raw.speakerId) === positions.get("player") &&
-        view.segments.some((line) => line.id === raw.id && line.speakerId === raw.speakerId && line.channel === "words")
-      ) {
-        met.add(raw.speakerId);
-        onMeeting?.(raw.speakerId, episode.sceneId, raw.id);
+        !id.startsWith("npc:") ||
+        raw.contactHidden ||
+        !positions.has(id) ||
+        positions.get(id) !== positions.get("player")
+      )
+        continue;
+      const seen = view.segments.some(
+        (line) =>
+          line.id === raw.id &&
+          (raw.contributorId
+            ? line.channel === "sight" &&
+              line.text === raw.content &&
+              raw.heardBy.includes(id) &&
+              episode.actors.some(
+                (actor) => actor.id === id && actor.incarnation === continuityActor(state, id)?.incarnation,
+              )
+            : line.speakerId === id && line.channel === "words"),
+      );
+      if (seen) {
+        met.add(id);
+        onMeeting?.(id, episode.sceneId, raw.id);
       }
     }
     for (const id of met) {

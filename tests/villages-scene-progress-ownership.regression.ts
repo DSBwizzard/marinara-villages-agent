@@ -1260,7 +1260,7 @@ await runCase("scene-narration/lost-ack", async () => {
 });
 
 await runCase("scene-narration/accepted-notices", async () => {
-  for (const preference of ["follow", "unfollow", "forget"] as const) {
+  for (const preference of ["known", "forget"] as const) {
     const f = fixture("world", false, true);
     const text = "I want a quiet studio of my own.";
     const raw = {
@@ -1302,7 +1302,6 @@ await runCase("scene-narration/accepted-notices", async () => {
     const wish = f.world.continuity.records.find((record) => record.owner?.id === f.actorId && record.heads[key]);
     assert(wish);
     assert(f.world.continuity.records.some((record) => record.owner?.id === f.actorId && !record.heads[key]));
-    if (preference === "unfollow") f.world.wishFollowing = { [f.actorId + ":" + wish.id]: false };
     if (preference === "forget")
       f.world.continuity = protectContinuity(
         f.world.continuity,
@@ -1320,7 +1319,7 @@ await runCase("scene-narration/accepted-notices", async () => {
       turn.acceptance.rejected.map((row) => row.id),
       ["optional"],
     );
-    if (preference === "follow") {
+    if (preference !== "forget") {
       assert.equal(turn.recordEvents?.length, 1);
       assert.deepEqual(turn.recordEvents?.[0].wishUpdate, { actorId: f.actorId, wishId: wish.id, state: "revealed" });
       assert.equal(turn.recordEvents?.[0].text, "Wish shared");
@@ -1550,22 +1549,25 @@ await runCase("scene-narration/connected-turn", async () => {
       promptBody = messages.map((message) => message.content).join("\n");
       if (operationId === "contact-turn")
         return {
-          content: "Narration: The doorway stays quiet.",
+          content: JSON.stringify({ scene: [{ kind: "visible", text: "The doorway stays quiet.", view: "scene" }] }),
           finishReason: "stop",
         };
       return {
-        content:
-          "[!" +
-          f.actorId +
-          "]: " +
-          JSON.stringify({ words: "I will remember that you are learning weaving." }) +
-          "\n[keep]: " +
-          JSON.stringify({
-            id: "remember",
-            for: [f.actorId],
-            text: "The player said they are learning weaving.",
-            source: [{ input: "I am learning weaving.", ground: { kind: "spoken", to: [f.actorId] } }],
-          }),
+        content: JSON.stringify({
+          scene: [
+            {
+              kind: "speech",
+              who: f.actorId,
+              text: "I will remember that you are learning weaving.",
+              keep: {
+                id: "remember",
+                for: [f.actorId],
+                text: "The player said they are learning weaving.",
+                source: [{ input: "I am learning weaving.", ground: { kind: "spoken", to: [f.actorId] } }],
+              },
+            },
+          ],
+        }),
         finishReason: "stop",
       };
     },

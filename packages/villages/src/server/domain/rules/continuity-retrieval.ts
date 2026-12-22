@@ -3,6 +3,7 @@ import type {
   ContinuityCollection,
   ContinuityHolder,
   ContinuityTarget,
+  ContinuityVersion,
   ContinuityView,
 } from "../models/continuity-model.js";
 import type { EpisodeCollection } from "../models/episode-model.js";
@@ -11,6 +12,7 @@ import {
   completeObservedMeaning,
   observedMemorySources,
   continuityHolderKey,
+  continuitySourceUnit,
   continuityGuidesHolder,
   isNpcMotiveFacet,
   npcMemoryClass,
@@ -18,16 +20,16 @@ import {
   continuityProtectionUnits,
   continuityViews,
   continuityVersionUnit,
-  latestRelationshipScores,
-  latestRomanticInterests,
+  latestPerspectives,
+  isDirectionalPerspective,
   relationshipKey,
 } from "./continuity.js";
-import { memoryRequire } from "./memory-integrity.js";
+import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
 import { recallTerms } from "./text-recall.js";
 import { protectedGenerationSources, recentSharedEpisodes } from "./episodes.js";
 
-function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
+export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => string) {
   const terms = new Set(recallTerms(query)),
     frequencies = new Map<string, number>();
   const documents = rows.map((row, index) => {
@@ -35,10 +37,13 @@ function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
       counts = new Map<string, number>();
     for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
     for (const term of counts.keys()) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
-    return { row, index, counts, length: tokens.length, score: 0 };
+    return { row, index, counts, length: tokens.length, score: 0, specificity: 0 };
   });
   const average = documents.reduce((sum, row) => sum + row.length, 0) / Math.max(1, rows.length);
-  for (const row of documents)
+  for (const row of documents) {
+    // Rare words help allocate a cold search slot. They are not evidence of a match.
+    for (const term of row.counts.keys()) row.specificity += 1 / frequencies.get(term)!;
+    row.specificity /= Math.max(1, row.counts.size);
     for (const term of terms) {
       const frequency = row.counts.get(term) ?? 0,
         count = frequencies.get(term) ?? 0;
@@ -47,6 +52,7 @@ function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
           (Math.log(1 + (rows.length - count + 0.5) / (count + 0.5)) * frequency * 2.2) /
           (frequency + 1.2 * (0.25 + (0.75 * row.length) / Math.max(1, average)));
     }
+  }
   return documents.sort((a, b) => b.score - a.score || b.index - a.index);
 }
 
@@ -54,36 +60,33 @@ function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
 export function relationshipAttitudes(
   collection: ContinuityCollection,
   actors: Extract<ContinuityHolder, { kind: "actor" }>[],
+  views: ContinuityView[],
+  provenance: Record<string, string[]>,
+  owners = actors,
 ) {
-  const scores = latestRelationshipScores(collection);
-  const interests = latestRomanticInterests(collection);
-  if (!scores.size && !interests.size) return [];
-  return actors
+  const perspectives = latestPerspectives(collection);
+  const eligible = new Set(views.map((v) => v.version.id));
+  const rows = owners
     .filter((owner) => owner.id !== "player")
     .flatMap((owner) =>
       actors.flatMap((subject) => {
         if (owner.id === subject.id) return [];
         const key = relationshipKey(owner, subject);
-        const score = scores.get(key)?.relationshipScore;
-        const romanticInterest = interests.get(key)?.romanticInterest;
-        if (score === undefined && romanticInterest === undefined) return [];
-        return [
-          {
-            for: owner.id,
-            about: subject.id,
-            ...(score !== undefined ? { score } : {}),
-            ...(romanticInterest !== undefined ? { romanticInterest } : {}),
-          },
-        ];
+        const current = perspectives.get(key);
+        if (!current?.text || (current.id && !eligible.has(current.id))) return [];
+        return [{ for: owner.id, about: subject.id, perspective: current.text, owner, version: current.id }];
       }),
     )
-    .sort(
-      (a, b) =>
-        Number(b.about === "player") - Number(a.about === "player") ||
-        Math.max(Math.abs(b.score ?? 0), Math.abs(b.romanticInterest ?? 0) * 5) -
-          Math.max(Math.abs(a.score ?? 0), Math.abs(a.romanticInterest ?? 0) * 5),
-    )
+    .sort((a, b) => Number(b.about === "player") - Number(a.about === "player"))
     .slice(0, 16);
+  return rows.map(({ owner, version, ...row }) => {
+    if (version) {
+      const units = (provenance[continuityHolderKey(owner)] ??= []);
+      const unit = continuityVersionUnit(version);
+      if (!units.includes(unit)) units.push(unit);
+    }
+    return row;
+  });
 }
 
 function targets(views: ContinuityView[]): ContinuityTarget[] {
@@ -98,6 +101,7 @@ function targets(views: ContinuityView[]): ContinuityTarget[] {
 const roomEntry = (view: ContinuityView) => ({
   id: view.id,
   text: view.version.text,
+  ...(view.version.room?.inscription ? { readable: true } : {}),
   ...(view.version.room?.visibility === "concealed" ? { concealed: true, knownBy: view.roomKnownBy ?? [] } : {}),
   ...(view.version.room?.expiresAt ? { expiresAt: view.version.room.expiresAt } : {}),
 });
@@ -132,6 +136,122 @@ export function generationRoomViews(
   );
 }
 
+/** A solo slot fits one current writing the scheduled Villager has never read in this form. */
+export function unreadRoomWriting(
+  state: Pick<import("../models/world.js").VillageState, "continuity" | "episodes" | "processedActionIds" | "seed">,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  reader: { id: string; incarnation: string },
+  at: string,
+) {
+  const all = generationRoomViews(state.continuity, state.episodes, room, at);
+  const current = all.filter((view) => view.version.room?.inscription);
+  if (!current.length) return;
+  const readVersions = new Set(
+    state.episodes.records
+      .filter((ep) => ep.actors.some((a) => a.id === reader.id && a.incarnation === reader.incarnation))
+      .flatMap((ep) =>
+        ep.commandReceipts.flatMap((r) => (r.targetId === reader.id && r.reading ? [r.reading.versionId] : [])),
+      ),
+  );
+  const settled = new Set(
+    state.episodes.records.flatMap((episode) => (episode.opportunity ? [episode.opportunity.id] : [])),
+  );
+  const known = new Set(
+    state.continuity.versions.filter((v) => readVersions.has(v.id)).map((v) => memoryHash(v.room?.inscription)),
+  );
+  for (const view of current) {
+    const writing = view.version.room!.inscription;
+    if (known.has(memoryHash(writing))) continue;
+    const opportunityId =
+      "discovery-" + memoryHash([state.seed, reader.id, reader.incarnation, view.id, writing]).slice(0, 32);
+    if (!settled.has(opportunityId) && !state.processedActionIds.includes(opportunityId))
+      return {
+        id: view.id,
+        opportunityId,
+        supplied: targets([view]),
+        packet: { total: all.length, partial: all.length > 1, entries: [roomEntry(view)] },
+      };
+  }
+}
+
+/** Resolve the current physical writing only when its exact fitted Room entry is still available. */
+export function roomReadingReceipt(
+  { continuity: collection, episodes }: Pick<import("../models/world.js").VillageState, "continuity" | "episodes">,
+  holder: Extract<ContinuityHolder, { kind: "room" }>,
+  supplied: ContinuityTarget[],
+  read: {
+    id: string;
+    reader: string;
+    entry: string;
+    line: import("../models/scene-model.js").VenueLine;
+    sources: import("../models/continuity-model.js").ContinuityEvidence[];
+    at: string;
+  },
+) {
+  const { id, reader, entry, line, sources, at } = read;
+  const [seen] = sources;
+  memoryRequire(
+    line.kind === "narration" &&
+      line.performedBy === reader &&
+      line.zoneId === holder.zoneId &&
+      sources.length === 1 &&
+      seen.unitId === line.id &&
+      seen.kind === "observation" &&
+      seen.positions?.[reader] === holder.zoneId &&
+      seen.perceptions.some((person) => person.actorId === reader && person.channel === "sight"),
+    "reading needs its local performer and observed action",
+  );
+  const view = generationRoomViews(collection, episodes, holder, at).find((row) => row.id === entry);
+  const target = supplied.find((row) => row.id === entry);
+  const writing = view?.version.room?.inscription;
+  memoryRequire(
+    view &&
+      writing &&
+      target &&
+      target.recordRevision === view.recordRevision &&
+      target.heads[continuityHolderKey(holder)] === view.headRevision,
+    "the fitted writing has changed",
+  );
+  const original = episodes.records.find((row) => row.id === writing.episodeId);
+  const words = original?.privateInput.slice(writing.start, writing.end);
+  memoryRequire(
+    original?.room &&
+      continuityHolderKey(original.room) === continuityHolderKey(holder) &&
+      original.privateInput.length >= writing.end &&
+      words &&
+      memoryHash(words) === writing.digest,
+    "the original written words are unavailable",
+  );
+  return {
+    id,
+    kind: "room-reading" as const,
+    targetId: reader,
+    revision: view.recordRevision,
+    witnesses: [reader],
+    text: words,
+    reading: { versionId: view.version.id, lineId: line.id },
+  };
+}
+
+/** The read names a fitted version. An earlier accepted change in this reply invalidates that choice. */
+export function checkReadingOrder(
+  collection: ContinuityCollection,
+  reading: { versionId: string; lineId: string },
+  lines: { id: string }[],
+  roomChanges: { target?: ContinuityTarget; moment?: { index: number } }[],
+) {
+  const version = collection.versions.find((row) => row.id === reading.versionId);
+  const index = lines.findIndex((line) => line.id === reading.lineId);
+  memoryRequire(
+    version &&
+      index >= 0 &&
+      !roomChanges.some(
+        (change) => change.target?.id === version.rootId && change.moment && change.moment.index <= index,
+      ),
+    "the writing changed before this reading",
+  );
+}
+
 /** Every current entry stays stored; only complete selected entries become legal mutation targets. */
 export function selectRoomContinuity(
   collection: ContinuityCollection,
@@ -145,10 +265,12 @@ export function selectRoomContinuity(
     preferredIds?: string[];
     wholeRoom: boolean;
     recall?: RecallPriority;
+    withheldVersions?: ReadonlySet<string>;
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid room context budget");
-  const all = generationRoomViews(collection, episodes, holder, at);
+  const current = generationRoomViews(collection, episodes, holder, at);
+  const all = current.filter((view) => view.repaired || !request.withheldVersions?.has(view.version.id));
   const required = new Set(
     request.wholeRoom ? all.map((row) => row.id) : [...request.requiredIds, ...(all[0] ? [all[0].id] : [])],
   );
@@ -158,8 +280,8 @@ export function selectRoomContinuity(
   );
   const selected = all.filter((row) => required.has(row.id));
   const packet = () => ({
-    partial: selected.length < all.length,
-    total: all.length,
+    partial: selected.length < current.length,
+    total: current.length,
     entries: selected.toSorted((a, b) => a.version.room!.order - b.version.room!.order).map(roomEntry),
   });
   const size = () => Buffer.byteLength(JSON.stringify(packet()));
@@ -243,6 +365,88 @@ function actorEntry(
   };
 }
 
+export function unavailableEvidenceVersions(
+  collection: ContinuityCollection,
+  episodes: EpisodeCollection,
+  readers: Extract<ContinuityHolder, { kind: "actor" }>[],
+  heard?: ReadonlySet<string>,
+) {
+  const unheard = new Set<string>();
+  const anchors = new Map<string, string>();
+  const generatedFrom = new Map<string, string[][]>();
+  for (const episode of episodes.records) {
+    const absentReadings = new Set(
+      episode.commandReceipts
+        .filter(
+          (receipt) =>
+            receipt.reading &&
+            !readers.some(
+              (reader) =>
+                reader.id === receipt.targetId &&
+                episode.actors.some((actor) => actor.id === reader.id && actor.incarnation === reader.incarnation),
+            ),
+        )
+        .map((receipt) => receipt.id),
+    );
+    for (const source of episode.grounding) {
+      const unit = continuitySourceUnit(source);
+      if (source.committedReceiptId && absentReadings.has(source.committedReceiptId)) unheard.add(unit);
+      if (source.kind === "knowledge") anchors.set(unit, source.unitId);
+      if (source.kind === "speech" && source.unitId === "input" && heard && !heard.has(unit)) unheard.add(unit);
+    }
+    for (const entries of Object.values(episode.holderDependencies ?? {})) {
+      for (const [output, units] of Object.entries(entries)) {
+        if (!output.startsWith("version:")) continue;
+        const id = output.slice("version:".length);
+        const groups = generatedFrom.get(id) ?? [];
+        groups.push(units);
+        generatedFrom.set(id, groups);
+      }
+    }
+  }
+  const withheld = new Set<string>();
+  for (const version of collection.versions.toSorted((a, b) => a.createdRevision - b.createdRevision)) {
+    const direct = version.sources.some((source) =>
+      source.kind === "knowledge" ? withheld.has(source.unitId) : unheard.has(continuitySourceUnit(source)),
+    );
+    // A verbatim witnessed account has its own evidence. Freeform summaries can also
+    // inherit words from the writing context, even if the writer cited something else.
+    const inherited =
+      !completeObservedMeaning(version.class, version.text, version.sources) &&
+      generatedFrom
+        .get(version.id)
+        ?.some((units) => units.some((unit) => unheard.has(unit) || withheld.has(anchors.get(unit) ?? "")));
+    if (direct || inherited) {
+      withheld.add(version.id);
+      unheard.add(continuityVersionUnit(version.id));
+    }
+  }
+  return withheld;
+}
+
+// A resident's deferred next step expires after seven days. Keep the
+// historical account, Wishes, their facets and administrative corrections.
+export function elapsedIntention(v: ContinuityVersion, actor: string, episodes: EpisodeCollection, at: string) {
+  return (
+    v.class === "motivation" &&
+    !v.administrative &&
+    !v.parentId &&
+    Date.parse(at) - Date.parse(v.at) >= 7 * 86400000 &&
+    v.sources.some(
+      (s) =>
+        s.kind === "self" &&
+        s.actorId === actor &&
+        episodes.records.some(
+          (ep) =>
+            ep.id === s.episodeId &&
+            ep.opportunity?.kind === "routine" &&
+            ep.opportunity.id.startsWith("initiative-") &&
+            !ep.opportunity.id.startsWith("initiative-answer-"),
+        ),
+    )
+  );
+}
+
 /** Protect generated descendants across evidence holders without changing their historical playback. */
 export function generationActorViews(
   collection: ContinuityCollection,
@@ -250,9 +454,10 @@ export function generationActorViews(
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
   at: string,
   npcs?: Readonly<Record<string, unknown>>,
+  withheld?: ReadonlySet<string>,
 ) {
   const lineage = protectedGenerationSources(collection, episodes);
-  const views = holders.flatMap((holder) =>
+  let views = holders.flatMap((holder) =>
     continuityViews(
       collection,
       holder,
@@ -263,6 +468,48 @@ export function generationActorViews(
       ]),
     ),
   );
+  views = views.map((view) =>
+    view.current &&
+    !view.repaired &&
+    view.holder.kind === "actor" &&
+    elapsedIntention(view.version, view.holder.id, episodes, at)
+      ? { ...view, current: false }
+      : view,
+  );
+  if (withheld?.size) {
+    const hiddenParents = new Set(
+      views
+        .filter((view) => !view.repaired && withheld.has(view.version.id))
+        .map((view) => JSON.stringify([continuityHolderKey(view.holder), view.id])),
+    );
+    views = views.filter(
+      (view) =>
+        (view.repaired || !withheld.has(view.version.id)) &&
+        !(
+          view.version.parentId &&
+          hiddenParents.has(JSON.stringify([continuityHolderKey(view.holder), view.version.parentId]))
+        ),
+    );
+  }
+  const directions = new Set(collection.versions.filter(isDirectionalPerspective).map((v) => v.rootId));
+  if (directions.size) {
+    const current = new Set([...latestPerspectives(collection).values()].filter((v) => v.text).map((v) => v.id));
+    const key = (v: ContinuityView, id: string) => JSON.stringify([continuityHolderKey(v.holder), id]);
+    const superseded = new Set(
+      views
+        .filter(
+          (v) =>
+            directions.has(v.id) &&
+            v.owner &&
+            continuityHolderKey(v.owner) === continuityHolderKey(v.holder) &&
+            !current.has(v.version.id),
+        )
+        .map((v) => key(v, v.id)),
+    );
+    views = views.filter(
+      (v) => !superseded.has(key(v, v.id)) && !(v.version.parentId && superseded.has(key(v, v.version.parentId))),
+    );
+  }
   return npcs ? eligibleActorRecall(views, npcs, collection) : views;
 }
 
@@ -320,9 +567,11 @@ export function selectActorContinuity(
     bytes: number;
     requiredIds: string[];
     identity: (id: string) => { incarnation: string } | undefined;
+    optionalBytes?: number;
     requiredOfferHolders?: ReadonlyMap<string, ReadonlySet<string>>;
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
+    prioritizeWishes?: { wishId?: string };
     views?: ContinuityView[];
     supportingNpcs?: Readonly<Record<string, unknown>>;
     recall?: RecallPriority;
@@ -373,6 +622,7 @@ export function selectActorContinuity(
       if (!required.includes(parent)) required.push(parent);
     }
   const selected = [...required];
+  const optionalBytes = request.optionalBytes ?? request.bytes;
   const sourceEpisodes = new Map(episodes.records.map((episode) => [episode.id, episode]));
   const entry = (view: ContinuityView) => ({
     ...actorEntry(view, request.identity, sourceEpisodes),
@@ -403,7 +653,7 @@ export function selectActorContinuity(
       if (!selected.includes(parent)) group.unshift(parent);
     }
     selected.push(...group);
-    if (size() > request.bytes) {
+    if (size() > (minimum ? request.bytes : optionalBytes)) {
       memoryRequire(!minimum, "minimum resident initiative does not fit before generation");
       selected.splice(-group.length);
     }
@@ -441,6 +691,23 @@ export function selectActorContinuity(
     }
     if (available[1] && request.includeExtraInitiative !== false) surplus.push(available[1]);
   }
+  // Fit one open goal per participant after everyone's guaranteed initiative.
+  // Optional recall can shrink all the way to zero under the input ceiling.
+  if (request.prioritizeWishes)
+    for (const holder of initiativeHolders) {
+      const eligible = all.filter(
+        (row) =>
+          row.current &&
+          row.version.class === "desire" &&
+          !row.version.closed &&
+          !row.version.parentId &&
+          continuityHolderKey(row.holder) === continuityHolderKey(holder) &&
+          row.owner?.id === holder.id &&
+          row.owner.incarnation === holder.incarnation,
+      );
+      const wish = eligible.find((v) => v.id === request.prioritizeWishes?.wishId) ?? eligible[0];
+      if (wish) take(wish);
+    }
   for (const holder of initiativeHolders) {
     const foreground = all.find(
       (row) =>
@@ -461,7 +728,7 @@ export function selectActorContinuity(
     (row) => row.id,
   );
   let includedRelationship = false;
-  for (const { row } of rank(recentRelationships, request.query, (row) => row.version.text)) {
+  for (const { row } of rankRecallText(recentRelationships, request.query, (row) => row.version.text)) {
     const group = shared.get(row.id);
     if (!group) continue;
     shared.delete(row.id);
@@ -476,7 +743,7 @@ export function selectActorContinuity(
     if (cost > allowance) continue;
     const before = selected.length;
     selected.push(...group.filter((view) => !selected.includes(view)));
-    if (size() > request.bytes) {
+    if (size() > optionalBytes) {
       selected.length = before;
       continue;
     }
@@ -485,6 +752,16 @@ export function selectActorContinuity(
     required.push(...group.filter((view) => !required.includes(view)));
   }
   for (const row of surplus) take(row);
+  // A resident planning alone needs recent interpretations even when their
+  // subjects are elsewhere. Use the existing optional budget after fair turns.
+  if (holders.length === 1 && initiativeHolders.length && request.includeExtraInitiative !== false) {
+    const personal = all
+      .filter((r) => r.current && !r.version.closed && r.owner?.id === holders[0].id && continuityGuidesHolder(r))
+      .sort((a, b) => b.version.createdRevision - a.version.createdRevision);
+    for (const kind of ["desire", "perspective", "motivation"]) {
+      for (const row of personal.filter((r) => r.version.class === kind).slice(0, 3)) take(row);
+    }
+  }
   for (const holder of request.includeExtraInitiative === false ? initiativeHolders : []) {
     const desire = all.find(
       (row) =>

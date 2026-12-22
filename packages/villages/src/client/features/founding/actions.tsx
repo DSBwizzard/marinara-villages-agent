@@ -318,7 +318,6 @@ export function useOpenSetup(ports: {
       setSetupContext({
         rules: "",
         circumstances: [],
-        openingVenueId: "founding-community",
       });
       const foundingPlaces =
         fresh || !village

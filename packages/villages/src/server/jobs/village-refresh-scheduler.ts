@@ -1,5 +1,5 @@
 import { copyDate } from "../../shared/helpers/zoned-date.js";
-import { VILLAGE_ACTIVITY_POLICY } from "../../shared/helpers/activity-policy.js";
+import { VILLAGE_ACTIVITY_POLICY, continuousLife } from "../../shared/helpers/activity-policy.js";
 import { createActivationBinding } from "../adapters/engine/activation-scope.js";
 import { villagesLogger } from "../adapters/engine/runtime-host.js";
 import { onVillageClockAdvance, villageNow } from "../adapters/time/clock-gate.js";
@@ -9,6 +9,7 @@ import { nextEventAttemptAt } from "../domain/rules/event-attempts.js";
 import { arrangementActivityAt } from "../domain/rules/activity-arbitration.js";
 import { nextEnvironmentDeadline } from "../domain/rules/narrative-environment.js";
 import { nextClockChangeAt } from "../domain/rules/village-clock.js";
+import { agendaCoverage } from "../domain/rules/weekly-agenda.js";
 import { readVillageAuthority, readVillageSnapshot } from "../features/world/village-store.js";
 import { reconcileVillage } from "../features/world/village.js";
 import { hasVillagePresence } from "./background-work.js";
@@ -75,7 +76,11 @@ export function villageSchedulerDelayMs(
 }
 
 export function startVillageRefreshScheduler(
-  options: { delayMs?: (now: Date, village: VillageState) => number } = {},
+  options: {
+    continuousWake?: (now: Date, state: VillageState) => Promise<void>;
+    continuousCheckpoint?: (now: Date) => Promise<void>;
+    delayMs?: (now: Date, village: VillageState) => number;
+  } = {},
 ): () => void {
   const delayMs = options.delayMs ?? villageSchedulerDelayMs;
   let stopped = false;
@@ -102,10 +107,19 @@ export function startVillageRefreshScheduler(
       const village = await readVillageSnapshot().catch(() => readVillageAuthority());
       if (stopped || revision !== armRevision) return;
       const now = villageNow();
-      const activityNotBefore = hasVillagePresence()
-        ? lastActivityCheckAt + VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs
-        : Number.POSITIVE_INFINITY;
-      arm(options.delayMs ? delayMs(now, village) : villageSchedulerDelayMs(now, village, activityNotBefore));
+      const continuous = continuousLife(village);
+      const activityNotBefore =
+        hasVillagePresence() || continuous
+          ? lastActivityCheckAt + VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs
+          : Number.POSITIVE_INFINITY;
+      const delay = options.delayMs ? delayMs(now, village) : villageSchedulerDelayMs(now, village, activityNotBefore);
+      // Only overdue work needs an early wake. Leave unrelated Scene clocks alone.
+      const coverage =
+        !Number.isFinite(lastActivityCheckAt) && !continuous && village?.setupAt ? agendaCoverage(village, now) : null;
+      const initial = continuous
+        ? !Number.isFinite(lastActivityCheckAt)
+        : coverage && coverage.residents.length > coverage.prepared.length;
+      arm(initial ? Math.min(delay, REFRESH_MIN_DELAY_MS) : continuous ? Math.min(delay, 15 * 60_000) : delay);
     } catch (error) {
       villagesLogger().warn("[villages] could not read the next village deadline: %s", String(error));
       if (!stopped && revision === armRevision) arm(REFRESH_MAX_DELAY_MS);
@@ -117,7 +131,18 @@ export function startVillageRefreshScheduler(
       running = true;
       try {
         lastActivityCheckAt = villageNow().getTime();
-        await reconcileVillage();
+        if (options.continuousWake) {
+          const state = await readVillageAuthority();
+          if (continuousLife(state) && !hasVillagePresence()) await options.continuousWake(villageNow(), state);
+        }
+        if (!stopped) await reconcileVillage();
+        if (
+          !stopped &&
+          options.continuousCheckpoint &&
+          !hasVillagePresence() &&
+          continuousLife(await readVillageSnapshot())
+        )
+          await options.continuousCheckpoint(villageNow());
       } catch (error) {
         villagesLogger().warn("[villages] could not reconcile village time: %s", String(error));
       } finally {

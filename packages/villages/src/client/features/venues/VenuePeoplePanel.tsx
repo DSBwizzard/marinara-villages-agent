@@ -2,9 +2,8 @@ import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { playerDisplayName } from "../../shared/presentation.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { ArrangementRoster, type ArrangementPage } from "./ArrangementNavigation.js";
+import { ArrangementDetails } from "./ArrangementDetails.js";
 import { VenueRunners } from "./VenueRunners.js";
-import { VenueHomePanel } from "./VenueHomePanel.js";
-import { VenueWorkPanel } from "./VenueWorkPanel.js";
 import type { VenueScreenController } from "./screen-contracts.js";
 export function VenuePeoplePanel({
   place,
@@ -28,7 +27,6 @@ export function VenuePeoplePanel({
     })),
   ];
   const person = people.find((row) => row.id === page.personId);
-  const back = () => onPage({ kind: page.kind });
   if (page.kind === "runners")
     return (
       <VenueRunners
@@ -50,21 +48,5 @@ export function VenuePeoplePanel({
       />
     );
   if (!person) return <ArrangementRoster place={place} people={people} page={page} onPage={onPage} />;
-  return page.kind === "home" ? (
-    <VenueHomePanel
-      place={place}
-      person={person.id}
-      controller={controller}
-      onBack={back}
-      onBusyChange={onBusyChange}
-    />
-  ) : (
-    <VenueWorkPanel
-      place={place}
-      person={person.id}
-      controller={controller}
-      onBack={back}
-      onBusyChange={onBusyChange}
-    />
-  );
+  return <ArrangementDetails person={person.id} places={[place]} kind={page.kind} />;
 }

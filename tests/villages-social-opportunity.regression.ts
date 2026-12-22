@@ -384,11 +384,24 @@ const retryCoordinator = createReturnCatchup({
     return structuredClone(working);
   },
   queue: async () => {},
-  job: async () => ({ id: "1".repeat(64), instanceId: retryInstance, status: "failed", attempt: 1 }),
+  job: async () => ({
+    id: "1".repeat(64),
+    kind: "resident-planning",
+    instanceId: retryInstance,
+    status: "failed",
+    attempt: 1,
+    failure: { cause: "output_limit" },
+    failedStep: 0,
+    steps: [{ status: "completed", timing: { outcome: "complete" }, responseRef: "saved" }],
+    usageComplete: true,
+  }),
   decidingAutomaticRetry: () => decidingRetry,
   settleScene: async () => settledScene,
   retryJob: async (...args: unknown[]) => {
-    assert.deepEqual(args, [retrySlot, 1, "retry-action", retryInstance]);
+    const [slot, attempt, action, instance, historyReview, savedReply] = args;
+    assert.deepEqual([slot, attempt, action, instance], [retrySlot, 1, "retry-action", retryInstance]);
+    assert.equal(historyReview, undefined);
+    assert.equal(savedReply, undefined);
     return new Promise<void>((resolve) => {
       releaseRetry = resolve;
     });
@@ -410,7 +423,11 @@ assert.equal(
 decidingRetry = false;
 await retryCoordinator.advance();
 assert.equal(working.returnCatchup!.batch!.status, "failed", "A settled failure needs a deliberate retry.");
-const retrying = retryCoordinator.retry("grounded-return", "retry-action");
+await assert.rejects(
+  retryCoordinator.retry("grounded-return", "stale-preparation", { opportunityId: retryOpportunity.id }),
+  /preparation changed/,
+);
+const retrying = retryCoordinator.retry("grounded-return", "retry-action", { instanceId: retryInstance, attempt: 1 });
 for (let count = 0; count < 20 && !releaseRetry; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(releaseRetry);
 await retryCoordinator.advance();
@@ -441,6 +458,31 @@ working.returnCatchup!.batch!.status = "completed";
 rejectQueue(new Error("queue interrupted"));
 await pendingAdvance;
 assert.equal(working.returnCatchup!.batch!.status, "completed", "A late queue error cannot reopen a settled batch.");
+{
+  const village = structuredClone(tracking);
+  village.clock = { revision: 3, trustedAt: afterTwoHours.toISOString(), replayUntilDate: "" };
+  const original = structuredClone(village.returnCatchup);
+  const returnDuringReset = createReturnCatchup({
+    readSnapshot: async () => structuredClone(village),
+    mutate: async (change: (state: typeof village) => void) => {
+      change(village);
+      return structuredClone(village);
+    },
+    queue: async () => {
+      throw Error("A stale clock cannot start work.");
+    },
+    job: async () => null,
+    retryJob: async () => {},
+    hasPresence: () => true,
+    now: () => afterTwoHours,
+    async withReturnAdmission(commit) {
+      village.clock!.revision++;
+      return commit();
+    },
+  });
+  await assert.rejects(returnDuringReset.prepare(afterTwoHours, "old-clock-return", 3), /Village time changed/);
+  assert.deepEqual(village.returnCatchup, original, "A return measured before a clock change cannot commit.");
+}
 const inaccessible = structuredClone(capture);
 for (const resident of inaccessible.villagers) resident.agenda!.activeDay!.blocks[0]!.zoneId = "missing-zone";
 assert.ok(

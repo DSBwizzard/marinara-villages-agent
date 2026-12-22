@@ -55,10 +55,16 @@ export const nativeCommand = z.discriminatedUnion("type", [
       ...base,
       type: z.literal("npc.admit"),
       ...npcAdmissionFields,
-      firstContact: z.array(z.number().int().positive()).min(1).max(1024).optional(),
+      firstContact: z
+        .union([
+          z.object({ input: z.string().min(1).max(4000), occurrence: z.number().int().positive().optional() }).strict(),
+          z.array(z.number().int().positive()).min(1).max(1024),
+        ])
+        .optional(),
     })
     .strict(),
   z.object({ ...base, type: z.literal("npc.introduce"), who: id, name: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ ...base, type: z.literal("room.read"), who: id, entry: id }).strict(),
   z.object({ ...base, type: z.literal("contact.end"), who: id }).strict(),
   z.object({ ...base, type: z.literal("scene.end") }).strict(),
   z.object({ ...base, type: z.literal("move"), who: id, to: id, trespass: z.literal(true).optional() }).strict(),
@@ -107,7 +113,16 @@ export const nativeCommand = z.discriminatedUnion("type", [
       place: placeDraftSchema.optional(),
     })
     .strict(),
-  z.object({ ...base, type: z.literal("residence.request"), by: id, venue: id }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("residence.request"),
+      by: id,
+      person: id.optional(),
+      venue: id,
+      zone: id.optional(),
+    })
+    .strict(),
   z
     .object({ ...base, type: z.literal("residence.decide"), by: id, person: id, venue: id, approved: z.boolean() })
     .strict(),
@@ -186,7 +201,7 @@ export const NARRATION_NATIVE =
 export const NARRATION_ACCESS_COMMANDS =
   'Access commands use supplied venue and zone IDs. Use access.decide {by,venue,zone,decision:{outcome:"standing|refuse|dismiss|ban-zone|ban-venue",visitor,accompanies?} or {outcome:"access-management",management:exact native action fields without operationId, expectedRevision, zoneId or sceneId}}. For a visitor other than the player, access.decide also accepts invite-now, invite-later and invite-outside-hours. Use permission.revoke {by,visitor,venue,zone} to withdraw standing permission. Put the deciding words on a [!resident-id] line. Only accompaniment is an allowed access condition.';
 export const NARRATION_HOUSING_COMMANDS =
-  "Housing commands: residence.request {by,venue}; residence.decide {by,person,venue,approved}. Cite the request or current resident decision about its exact terms. The player decides through Housing Requests.";
+  "Housing commands: residence.request {by,person,venue,zone}; residence.decide {by,person,venue,approved}. Use the resident’s marked speech and exact terms. Use only arrangements residents can decide themselves.";
 
 export const NARRATION_CIRCUMSTANCE_COMMANDS =
   'circumstance with a supplied grant: {severity?:"gentle|moderate|dramatic",occurrence?,situation:{id?,title,summary,status?:"active|resolved"},conditions?:[{id?,observation?,restriction?:"none|ordinary-use",remedy?,durationMinutes?,clear?}]}. Cite Player-seen narration of the occurrence. A completed repair can use conditions:[{id,clear:true}] without a grant. It requires same-reply Room keeps for every linked entry citing the same completed repair.';

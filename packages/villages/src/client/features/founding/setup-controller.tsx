@@ -204,7 +204,6 @@ export function createFoundingSuggestSetupVenues(ports: {
           "",
         villageName: ports.setupName,
         context: ports.setupContext,
-        openingVenueId: ports.setupContext?.openingVenueId,
         playerPersonaId: personaDraft,
         selectedLorebookIds: setupLorebookDraft,
         loreTokenBudget: setupLoreTokenBudgetDraft,
@@ -441,6 +440,7 @@ export function createFoundingGotoSetupStep(ports: {
 
 /** The destructive half of the pair the General settings panel offers. */
 export function useFoundingStartOver(ports: {
+  readonly worldScope?: string;
   readonly draftRevision: FoundingState["draftRevision"];
   readonly draftSaveQueue: FoundingState["draftSaveQueue"];
   readonly openSetup: (fresh: boolean, village: import("../../../shared/contracts/village").VillageSnapshot) => void;
@@ -473,7 +473,10 @@ export function useFoundingStartOver(ports: {
     setBusy(true);
     setSettingsError("");
     try {
-      const next = await request<VillageSnapshot>("/setup/reset", { method: "POST" });
+      const next = await request<VillageSnapshot>("/setup/reset", {
+        method: "POST",
+        body: JSON.stringify({ worldScope: ports.worldScope }),
+      });
       setSnapshot(next);
       setCatalog(null);
       // The offer to found the village is made again by hand: the player asked
@@ -491,6 +494,7 @@ export function useFoundingStartOver(ports: {
       setResetArmed(false);
     }
   }, [
+    ports.worldScope,
     draftRevision,
     draftSaveQueue,
     openSetup,

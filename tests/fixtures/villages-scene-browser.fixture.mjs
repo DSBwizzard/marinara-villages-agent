@@ -52,8 +52,9 @@ const place = (id, x, y) =>
     },
     occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
   });
-export function venueSnapshotFixture(input) {
+export function venueSnapshotFixture(input, managerIds) {
   const venue = venueFixture(input);
+  if (managerIds) venue.access.managerIds = managerIds;
   const zones = venue.zones.map((zone) => ({
     ...zone,
     access: undefined,

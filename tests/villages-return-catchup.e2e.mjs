@@ -8,7 +8,7 @@ import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
 const { authorSceneResponse } = await scenePlaybackFixtures();
 
 const catchupButtons =
-  /^(?:Village unavailable|Catch-up needs attention|Catch-up blocked|Catching up…|Preparing Agendas)$/;
+  /^(?:Village unavailable|Agendas need attention|Catch-up blocked|Catching up…|Preparing Agendas)$/;
 const noRecovery = /retry|repair|recover departure|end scene/i;
 const scene = {
   id: "catchup-scene",
@@ -114,6 +114,29 @@ await withBrowser(browser, async () => {
         value = { agenda };
       } else if (path.endsWith("/background/catchup/retry") || path.endsWith("/background/retry")) {
         retryWrites++;
+        if (path.endsWith("/background/catchup/retry") && batch?.retryPreparation) {
+          const { batchId, opportunityId, actionId, instanceId, attempt } = route.request().postDataJSON();
+          assert.equal(batchId, batch.id);
+          assert.equal(opportunityId, batch.retryPreparation.opportunityId);
+          assert.match(actionId, /^[a-zA-Z0-9-]+$/);
+          assert.equal(instanceId, undefined);
+          assert.equal(attempt, undefined);
+          batch = { id: batchId, status: "running", completed: 1, total: 2 };
+          await fulfill(route, { status: 200, json: { batch } });
+          return;
+        }
+        if (path.endsWith("/background/catchup/retry") && (batch?.savedApplication || batch?.retryGeneration)) {
+          const recovery = batch.savedApplication ?? batch.retryGeneration;
+          assert.equal(route.request().postDataJSON().savedReply, recovery.savedReply);
+          const { batchId, actionId, instanceId, attempt } = route.request().postDataJSON();
+          assert.equal(batchId, batch.id);
+          assert.equal(instanceId, recovery.instanceId);
+          assert.equal(attempt, recovery.attempt);
+          assert.match(actionId, /^[a-zA-Z0-9-]+$/);
+          batch = { id: batchId, status: "running", completed: 0, total: 1 };
+          await fulfill(route, { status: 200, json: { batch } });
+          return;
+        }
         await fulfill(route, { status: 409, json: { error: "No retry expected." } });
         return;
       } else if (path.endsWith("/background/catchup")) value = { batch, agenda };
@@ -236,7 +259,7 @@ await withBrowser(browser, async () => {
     failPresence = false;
     failCatchup = false;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(chip).toHaveAccessibleName("Catch-up needs attention");
+    await expect(chip).toHaveAccessibleName("Agendas need attention");
     await showDetails();
     await expect(details.getByRole("button", { name: "Prepare today’s Agendas" })).toBeEnabled();
     await page.screenshot({ path: resolve(".build-tmp/catchup-chip-action-" + width + ".png") });
@@ -245,13 +268,22 @@ await withBrowser(browser, async () => {
     assert.equal(agendaStarts, 1);
     if (failStart) {
       await expect(chip).toHaveAccessibleName("Village unavailable");
-      await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
+      await expect(chip).toHaveAccessibleName("Agendas need attention", { timeout: 8000 });
       await expect(details.getByRole("button", { name: "Prepare today’s Agendas" })).toHaveCount(0);
     } else {
-      await expect(chip).toHaveAccessibleName("Catching up…");
+      await expect(chip).toHaveAccessibleName("Preparing Agendas");
       await expect(details).toContainText("1 of 2 ready");
     }
 
+    if (!failStart) {
+      activeScene = true;
+      await load();
+      const live = page.getByRole("complementary", { name: "Outside The Mill" });
+      await expect(chip).toHaveAccessibleName("Preparing Agendas");
+      await live.getByRole("textbox").first().fill("Hello again.");
+      await expect(live.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+      await showDetails();
+    }
     agenda = null;
     batch = { id: "batch", status: "running", completed: 0, total: 1, issue: "authority" };
     await expect(details).toContainText("Looking for a matching checkpoint…", { timeout: 8000 });
@@ -281,6 +313,47 @@ await withBrowser(browser, async () => {
       await expect(sceneView.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     }
 
+    batch = {
+      id: "purchased",
+      status: "failed",
+      completed: 0,
+      total: 1,
+      issue: "generation",
+      savedWork: true,
+      savedApplication: { instanceId: "local-instance", attempt: 1, savedReply: "a".repeat(64) },
+    };
+    await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
+    if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
+    await expect(details).toContainText("Applying it uses no model credits.");
+    await details.getByRole("button", { name: "Use saved reply", exact: true }).click();
+    await expect(chip).toHaveAccessibleName("Catching up…");
+
+    batch = {
+      id: "blocked-prep",
+      status: "failed",
+      completed: 1,
+      total: 2,
+      issue: "preparation",
+      retryPreparation: { opportunityId: "remaining" },
+    };
+    await showDetails();
+    await expect(details).toContainText("1 of 2 complete");
+    await details.getByRole("button", { name: "Resume catch-up", exact: true }).click();
+    await expect(chip).toHaveAccessibleName("Catching up…");
+    batch = {
+      id: "limited-output",
+      status: "failed",
+      completed: 0,
+      total: 1,
+      issue: "generation",
+      failureMessage: "The model’s reply was cut short.",
+      retryGeneration: { instanceId: "retry-instance", attempt: 1 },
+    };
+    await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
+    if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
+    await expect(details).toContainText("Retry uses a new model request.");
+    await details.getByRole("button", { name: "Retry catch-up", exact: true }).click();
+    await expect(chip).toHaveAccessibleName("Catching up…");
     batch = null;
     agenda = { expired: false, completed: 1, total: 2 };
     await expect(chip).toHaveAccessibleName("Preparing Agendas", { timeout: 8000 });
@@ -288,7 +361,7 @@ await withBrowser(browser, async () => {
     await expect(details).toContainText("Preparing next week’s Agendas");
     agenda = null;
     await expect(chip).toHaveCount(0, { timeout: 8000 });
-    assert.equal(retryWrites, 0);
+    assert.equal(retryWrites, 3);
     await page.close();
   }
 });

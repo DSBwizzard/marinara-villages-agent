@@ -130,7 +130,7 @@ export const DOSSIER_STYLES = `
 .${P}-directory-paper{height:100%;min-height:0;min-width:0;display:flex;flex-direction:column}
 .${P}-directory-root .${P}-dossier-book{overflow:hidden}
 .${P}-directory-head{--menu-heading-size:clamp(50px,3.2vw,76px);display:flex;align-items:center;gap:20px;flex:none;margin:0 0 26px}
-.${P}-directory-head .${P}-directory-flourish{width:64px;height:40px}
+.${P}-directory-head>.${P}-storybook-heading{flex:none;min-height:44px}
 .${P}-directory-search{position:relative;display:block;flex:none;width:100%;max-width:620px;margin:0 0 28px}
 .${P}-directory-search svg{position:absolute;left:18px;top:50%;transform:translateY(-50%);width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;pointer-events:none}
 .${P}-directory-root .${P}-directory-search input{width:100%;min-height:56px;padding:10px 16px 10px 56px;border:1px solid var(--menu-field-border,#b47f92aa);border-radius:13px;background:var(--menu-field,#74536755);font:400 22px/1.4 var(--notebook-hand)}
@@ -156,10 +156,8 @@ export const DOSSIER_STYLES = `
 .${P}-dossier-root[data-visitor=true] .${P}-dossier-tabs>div{gap:6px}
 .${P}-dossier-root[data-visitor=true] .${P}-dossier-tabs button{background:var(--menu-card,#969b7eb0);border-radius:10px 10px 0 0;padding:10px;font-size:18px}
 .${P}-dossier-root[data-visitor=true] .${P}-dossier-tabs button[aria-pressed=true]{background:var(--menu-field,#74536755);border-bottom-color:var(--menu-selected-ink,#fff0d5)}
-.${P}-directory-filters{display:flex;align-items:flex-start;gap:.5rem}
-.${P}-directory-filters label{min-width:0;flex:1 1 0;width:auto}
-.${P}-directory-head>button{margin-left:auto;flex:none;width:44px}
-.${P}-directory-filters button{flex:none}
+.${P}-directory-root .${P}-directory-head>button{margin-left:auto;flex:none;width:44px;padding-block:0}
+.${P}-directory-root .${P}-directory-head>.${P}-directory-find-visitor{flex:0 1 auto;width:auto;min-width:0;padding-inline:8px;font-size:16px;line-height:1.2}
 .villages-founding-overlay:has(>.${P}-visitor-picker){padding:16px;background:#172c3b88}
 dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto;width:min(960px,100%);height:min(760px,100%);max-height:100%;margin:0;padding:0;border:1px solid var(--menu-card-line,#a39b84);border-radius:18px;background:var(--popover,#393047);color:var(--menu-dossier-ink,#f0dfbc);box-shadow:0 18px 60px #0005;font:400 20px/1.4 var(--menu-font,Georgia,serif)}
 .${P}-visitor-picker button{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid var(--menu-card-line,#a39b84);border-radius:8px;background:var(--secondary,#514157);color:inherit;font:inherit;cursor:pointer;overflow-wrap:anywhere}
@@ -202,7 +200,7 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-people-layout{grid-template-columns:220px minmax(0,1fr);gap:24px}
  .${P}-directory-head{--menu-heading-size:44px}
  .${P}-dossier-journal h1{font-size:40px}
- .${P}-directory-head{flex-wrap:wrap;gap:8px}
+ .${P}-directory-head{gap:8px}
  .${P}-directory-root .${P}-directory-card{padding:8px 8px 5px}
  .${P}-directory-card strong{font-size:18px}
  .${P}-dossier-root{grid-template-columns:minmax(0,1fr) 120px;gap:12px}

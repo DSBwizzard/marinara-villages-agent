@@ -108,44 +108,47 @@ export function createModelCompletions(ports: ModelCompletionPorts) {
           )
           .digest("hex"),
         bindCallback((operationSignal?: AbortSignal) =>
-          withUsagePurpose(options.usagePurpose ?? inferredPurpose(), () =>
-            model
-              .chatComplete(messages, {
-                // Left off entirely when the caller has no temperature to ask for, which is
-                // what a preset with temperature switched off means. Sending a number here
-                // would be the package overruling a switch it had already read.
-                ...(typeof options.temperature === "number" ? { temperature: options.temperature } : {}),
-                ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
-                ...(options.verbosity ? { verbosity: options.verbosity } : {}),
-                ...(options.responseFormat ? { responseFormat: options.responseFormat } : {}),
-                maxTokens: tokens,
-                debugMode: options.debugMode,
-                signal:
-                  operationSignal && options.signal
-                    ? AbortSignal.any([operationSignal, options.signal])
-                    : (operationSignal ?? options.signal),
-              })
-              .catch((error) => {
-                if (!options.responseFormat || operationSignal?.aborted || options.signal?.aborted) throw error;
-                const message = safeFailureMessage(error);
-                const unsupported =
-                  !!options.responseFormat &&
-                  /response[_ ]?format|json[_ ]?(?:object|mode|schema)/iu.test(message) &&
-                  /unsupported|not support|invalid|unknown|not allowed|unrecognized/iu.test(message);
-                const failure = new WorkFailureError({
-                  cause: "provider_exception",
-                  stage: "dispatch",
-                  model: model.model,
-                  connectionId: model.connectionId,
-                  ...(unsupported ? { detail: message } : {}),
-                  requestedOutputTokens: tokens,
-                  message: unsupported
-                    ? "The selected connection rejected JSON mode. Choose a connection supporting JSON responses, then explicitly retry. No fallback request was made."
-                    : message,
-                });
-                carryLateProviderResponse(error, failure);
-                throw failure;
-              }),
+          withUsagePurpose(
+            options.usagePurpose ?? inferredPurpose(),
+            () =>
+              model
+                .chatComplete(messages, {
+                  // Left off entirely when the caller has no temperature to ask for, which is
+                  // what a preset with temperature switched off means. Sending a number here
+                  // would be the package overruling a switch it had already read.
+                  ...(typeof options.temperature === "number" ? { temperature: options.temperature } : {}),
+                  ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
+                  ...(options.verbosity ? { verbosity: options.verbosity } : {}),
+                  ...(options.responseFormat ? { responseFormat: options.responseFormat } : {}),
+                  maxTokens: tokens,
+                  debugMode: options.debugMode,
+                  signal:
+                    operationSignal && options.signal
+                      ? AbortSignal.any([operationSignal, options.signal])
+                      : (operationSignal ?? options.signal),
+                })
+                .catch((error) => {
+                  if (!options.responseFormat || operationSignal?.aborted || options.signal?.aborted) throw error;
+                  const message = safeFailureMessage(error);
+                  const unsupported =
+                    !!options.responseFormat &&
+                    /response[_ ]?format|json[_ ]?(?:object|mode|schema)/iu.test(message) &&
+                    /unsupported|not support|invalid|unknown|not allowed|unrecognized/iu.test(message);
+                  const failure = new WorkFailureError({
+                    cause: "provider_exception",
+                    stage: "dispatch",
+                    model: model.model,
+                    connectionId: model.connectionId,
+                    ...(unsupported ? { detail: message } : {}),
+                    requestedOutputTokens: tokens,
+                    message: unsupported
+                      ? "The selected connection rejected JSON mode. Choose a connection supporting JSON responses, then explicitly retry. No fallback request was made."
+                      : message,
+                  });
+                  carryLateProviderResponse(error, failure);
+                  throw failure;
+                }),
+            options.automatic,
           ),
         ),
         options.beforeSceneDispatch,

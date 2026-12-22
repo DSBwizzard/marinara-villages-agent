@@ -4,6 +4,16 @@ import { asRecord, asString, asTrimmedString } from "./coerce.js";
 import { readStagingCues } from "../../../shared/helpers/scene-staging.js";
 
 const canonical = new WeakMap<object, readonly string[]>();
+
+export function sceneParagraphStarts(value: unknown, content: unknown): number[] | undefined {
+  if (typeof content !== "string" || !Array.isArray(value) || !value.length || value.length > content.length) return;
+  if (
+    value.every(
+      (n, i) => Number.isSafeInteger(n) && n > (value[i - 1] ?? 0) && n < content.length && content[n - 1] === " ",
+    )
+  )
+    return value;
+}
 /** The exact cast-dependent fields normalized by the line decoder. Hearing can include nonparticipants. */
 export function sceneTranscriptDependencies(value: unknown): string[] {
   const line = asRecord(value);
@@ -12,6 +22,8 @@ export function sceneTranscriptDependencies(value: unknown): string[] {
   );
   if (line.kind === "narration" && typeof line.performedBy === "string" && line.performedBy !== "player")
     ids.push(line.performedBy);
+  if (line.kind === "narration" && typeof line.contributorId === "string") ids.push(line.contributorId);
+  if (line.kind === "narration" && typeof line.respondentId === "string") ids.push(line.respondentId);
   for (const value of Array.isArray(line.staging) ? line.staging : []) {
     const cue = asRecord(value),
       look = asRecord(cue.look);
@@ -52,6 +64,7 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
           const canonical = reuseSceneLine(value, participantIds);
           if (canonical) return canonical;
           const row = asRecord(value);
+          const starts = sceneParagraphStarts(row.paragraphStarts, row.content);
           memoryRequire(!Object.hasOwn(row, "speechSource"), "unsupported Scene speech metadata");
           if (row.narratorOnly === true)
             memoryRequire(
@@ -100,12 +113,14 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
             content: asString(row.content),
             at: asString(row.at),
             zoneId: asTrimmedString(row.zoneId) || undefined,
+            ...(starts ? { paragraphStarts: starts } : {}),
             ...(typeof row.readingBeat === "string" && /^[a-f0-9]{32}$/u.test(row.readingBeat)
               ? { readingBeat: row.readingBeat }
               : {}),
             ...(typeof row.agendaDetail === "string" && row.agendaDetail.length <= 700
               ? { agendaDetail: row.agendaDetail }
               : {}),
+            ...(row.suggestsPlan === true && { suggestsPlan: true as const }),
             ...(row.viaDoorway === true ? { viaDoorway: true } : {}),
             ...(Array.isArray(row.physicalIdsAfter)
               ? {
@@ -117,6 +132,21 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
                     ),
                   ],
                 }
+              : {}),
+            ...(row.kind === "narration" &&
+            !row.narratorOnly &&
+            typeof row.contributorId === "string" &&
+            participantIds.has(row.contributorId)
+              ? { contributorId: row.contributorId }
+              : {}),
+            ...(row.kind === "narration" &&
+            !row.narratorOnly &&
+            row.role === "assistant" &&
+            typeof row.respondentId === "string" &&
+            participantIds.has(row.respondentId) &&
+            Array.isArray(row.heardBy) &&
+            row.heardBy.includes(row.respondentId)
+              ? { respondentId: row.respondentId }
               : {}),
             ...(row.kind === "narration" &&
             typeof row.performedBy === "string" &&
