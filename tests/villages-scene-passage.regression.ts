@@ -549,9 +549,8 @@ await runCase("scene-passage/full-room", async () => {
       assert(messages[0].content.includes("Leave room for the player"));
       assert(!format.includes("Stay with a personal exchange"));
       const names = ["Mara", "jay", "kit", "nell"];
-      assert(format.includes("an immediate comeback"));
-      const captions = format.split("Speech format:\n")[1];
-      assert(!captions.includes("\n"), "Speech examples must not form a scripted sequence of replies");
+      assert(format.includes("Put speech on its own line"));
+      const captions = format.split("\n").at(-1)!;
       assert.deepEqual(
         captions.split(" or ").sort(),
         names.map((name) => name + ": “…”"),
@@ -609,10 +608,12 @@ await runCase("scene-passage/full-room", async () => {
     const cold = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
     try {
       mock.timers.tick(60000);
+      const aside = "A laugh from the table. “Whose kettle?”";
       const tea = [
         ["Mara", "I saved you the seat by the window."],
         ["kit", "Who left the lid off my kettle?"],
         ["jay", "Your kettle? Read the initials."],
+        ["kit", "I did. I was hoping you hadn’t."],
         ["nell", "Those are mine. Both of you, out of my kitchen."],
         ["Mara", "Tea tomorrow, just us?"],
       ];
@@ -635,7 +636,9 @@ await runCase("scene-passage/full-room", async () => {
         assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
         return {
           content:
-            'Mara puts the kettle on.\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',
+            "Mara puts the kettle on.\n\n" +
+            aside +
+            '\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',
           finishReason: "stop",
         };
       };
@@ -648,7 +651,9 @@ await runCase("scene-passage/full-room", async () => {
       await checkWitnesses(cold);
       cold.model.chatComplete = async (messages) => {
         assert.doesNotMatch(JSON.stringify(messages), /hiding place|code is amber/);
-        assert(messages.some((m) => m.content.includes("Mara puts the kettle on.")));
+        // A gesture before an unlabelled quote does not identify the speaker.
+        assert.equal(messages.findLast((m) => m.role === "assistant")!.content, "Mara puts the kettle on.\n\n" + aside);
+        assert(messages[1].content.includes("Put speech on its own line"));
         return {
           content:
             tea
@@ -681,7 +686,7 @@ await runCase("scene-passage/full-room", async () => {
       cold.model.chatComplete = async (messages) => {
         const exchange = messages.findLast((row) => row.role === "assistant")!.content;
         assert.doesNotMatch(exchange, /\[plan\]|\[memories\]/u);
-        for (const [name, words] of tea) assert(exchange.includes(name + ": “" + words + "”"));
+        assert.equal(exchange, tea.map(([name, words]) => name + ": “" + words + "”").join("\n\n"));
         assert(messages.some((row) => row.content.includes("[action ID]:")));
         assert(!messages.some((row) => row.content.includes(" -> listenerID")));
         return {

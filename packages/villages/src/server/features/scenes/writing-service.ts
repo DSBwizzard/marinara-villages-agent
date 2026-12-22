@@ -672,11 +672,9 @@ export function createSceneWriting({
                     text:
                       "Write the public scene directly in natural paragraphs. " +
                       (labels.length
-                        ? (group
-                            ? "Speech can run straight from line to line. A friend might cut into a boast with a correction and get an immediate comeback. Give gestures and scenery their own paragraphs when they matter. Speech format:\n"
-                            : people.length > 1
-                              ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
-                              : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
+                        ? (people.length > 1
+                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
+                            : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
                           labels.join(" or ")
                         : "Keep private reflections internal."),
                   },
