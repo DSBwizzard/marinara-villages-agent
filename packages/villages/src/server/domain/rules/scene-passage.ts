@@ -476,7 +476,9 @@ export function readScenePassage(
         let evidence = line ? [line] : [];
         if (scope.boundedNotes) {
           if (seen || spoken || !scope.contributions) return [];
-          if (data.about !== undefined) {
+          // With speech alone, naming the player and omitting the subject
+          // identify the same utterance. On a mixed turn the ID means a deed.
+          if (data.about !== undefined && (about !== "player" || scope.contributions.attempt)) {
             // A mixed caption identifies the storyteller's focus, not the
             // performer of every gesture or the speaker of every quotation.
             evidence = segments.filter(

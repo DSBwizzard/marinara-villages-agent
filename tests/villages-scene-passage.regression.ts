@@ -565,7 +565,7 @@ await runCase("scene-passage/full-room", async () => {
           gesture +
           "\n\nMara: “" +
           promise +
-          '”\n[memories]: [{"owner":"kit","about":"mara","perspective":"I trust them."},{"owner":"nell","perspective":"I trust them."},{"owner":"guest","perspective":"I trust them."}]',
+          '”\n[memories]: [{"owner":"kit","about":"mara","perspective":"I trust them."},{"owner":"nell","about":"player","perspective":"I trust them."},{"owner":"guest","about":"player","perspective":"I trust them."}]',
         finishReason: "stop",
       };
     };
@@ -581,6 +581,12 @@ await runCase("scene-passage/full-room", async () => {
       assert.equal(viewNow(h, "nell"), "I trust them.");
       assert(!viewNow(h, "guest"));
       const { view, e } = episode(h, "cup-promise");
+      const { versions } = fixtureVillageState(h.records.get("villages-village").data, h.records).continuity;
+      const fromPlayer = versions.filter((v) => v.relationship && v.about[0]?.id === "player");
+      assert.deepEqual(
+        fromPlayer.flatMap((v) => v.sources.filter((s) => s.episodeId === e.id).map((s) => s.kind)),
+        ["speech"],
+      );
       assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
       assert(e.segments.some((s) => s.kind === "narration" && !s.contributorId && s.content === aside));
       assert(first.lines.some((line: { content: string }) => line.content === aside));
@@ -1296,7 +1302,10 @@ await runCase("scene-passage/private-guidance", async () => {
       const [direction, ...playerOnly] = messages.at(-1)!.content.split("\n");
       assert(direction.includes("If Mara invites"));
       assert.deepEqual(playerOnly, ['"Hello, Mara."']);
-      return { content: reply, finishReason: "stop" };
+      return {
+        content: reply + '\n[memories]: [{"owner":"mara","about":"player","perspective":"I am glad we speak again."}]',
+        finishReason: "stop",
+      };
     };
     const r = await h.app.inject({
       method: "POST",
@@ -1314,6 +1323,13 @@ await runCase("scene-passage/private-guidance", async () => {
     assert.equal(calls, 1);
     assert(episode(h, "guided").e.privateInput.includes(thought));
     assert(!JSON.stringify(episode(h, "guided").e.grounding).includes(thought));
+    const { versions } = fixtureVillageState(h.records.get("villages-village").data, h.records).continuity;
+    const saved = versions.find((v) => v.relationship && v.about[0]?.id === "player");
+    assert.deepEqual(
+      saved?.sources.map((s) => [s.kind, s.excerpt]),
+      [["speech", "Hello, Mara."]],
+    );
+    assert(!JSON.stringify(r.json().session.lines).includes("I am glad we speak again."));
     assert(
       episode(h, "guided")
         .view("mara")
@@ -1326,6 +1342,7 @@ await runCase("scene-passage/private-guidance", async () => {
         assert(!text.includes(thought));
         assert(text.includes(reply));
         assert(text.includes("Hello, Mara."));
+        assert(text.includes("I am glad we speak again."));
         return { content: "Mara waves.", finishReason: "stop" };
       };
       await send(cold, "after-guidance", "What did I say?");
@@ -1975,6 +1992,20 @@ await runCase("scene-passage/trailer", async () => {
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
+  const explicit = deed.replace('"about":"mara"', '"about":"player"');
+  const implicit = deed.replace('"about":"mara",', "");
+  const heard = readScenePassage(invite + explicit, group, names, true);
+  assert(heard.value?.keep?.length);
+  assert.deepEqual(heard, readScenePassage(invite + implicit, group, names, true));
+  for (const contributions of [
+    { words: 0, attempt: false },
+    { words: 2, attempt: false },
+    { words: 1, attempt: true },
+  ]) {
+    const reply = readScenePassage(invite + explicit, { ...group, contributions }, names, true);
+    assert(reply.value && !reply.value.keep);
+  }
+  assert(!readScenePassage(invite + explicit, { ...group, privateGuidance: true }, names, true).value?.keep);
   const long = Array.from({ length: 48 }, (_, i) => "Kit: “Line " + i + ".”");
   assert.equal(readScenePassage(long.join("\n\n"), group, names, true).value?.segments.length, 48);
   assert.equal(readScenePassage([...long, ...long].join("\n\n"), group, names, true).issue, "reply_limits");
