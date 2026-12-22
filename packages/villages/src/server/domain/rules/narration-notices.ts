@@ -78,9 +78,11 @@ export function narrationSceneNotices(
   for (const receipt of episode.commandReceipts) {
     if (turn?.plan && receipt.kind === "appointment") continue;
     const label =
-      receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
-        ? { kind: "venue" as const, text: "Contact established. They heard your words after you approached." }
-        : nativeNotices[receipt.kind];
+      receipt.kind === "appointment" && receipt.id.startsWith("scene-appointment-offer-")
+        ? { kind: "request" as const, text: "Invitation received. Open Appointment to reply." }
+        : receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
+          ? { kind: "venue" as const, text: "Contact established. They heard your words after you approached." }
+          : nativeNotices[receipt.kind];
     if (!label || !receipt.witnesses.includes(player.id)) continue;
     const proof = episode.grounding.find(
       (source) => source.kind === "native" && source.committedReceiptId === receipt.id,
@@ -134,7 +136,16 @@ export function narrationSceneNotices(
   } else if (action?.kind === "availability") {
     if (schedule) result("memory", schedule.version.agenda?.available ? "Shared availability" : "Shared schedule");
   } else if (turn?.plan) {
-    result("request", schedule ? "Confirm the appointment to book it" : "No appointment to confirm. Nothing booked.");
+    const booked =
+      schedule && state.residentPlans.appointments?.some((row) => row.id === schedule.id && !row.cancelled);
+    result(
+      "request",
+      booked
+        ? "Appointment booked"
+        : schedule
+          ? "New time proposed. Review the invitation."
+          : "No agreement. Nothing booked.",
+    );
   } else if (action?.kind === "room") {
     const updated = state.continuity.versions.some(
       (version) => accepted.has(version.id) && version.room?.visibility === "observable",

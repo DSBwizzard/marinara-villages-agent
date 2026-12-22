@@ -1,3 +1,4 @@
+import { ArrivalHistory } from "../shared/StartingHistoryPreparation.js";
 import { useVillageActivity } from "../shared/activity.js";
 import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { useConfirmation } from "../shared/confirmation.js";
@@ -83,6 +84,7 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
     return (
       <RepairPage
         controller={controller.repairController}
+        arrivalHistory={snapshot?.arrivalHistory ? <ArrivalHistory snapshot={snapshot} onChange={setSnapshot} /> : null}
         preparation={snapshot?.foundingPreparation}
         preparationProblem={preparationProblem}
         onRetryPreparation={retryPreparation}

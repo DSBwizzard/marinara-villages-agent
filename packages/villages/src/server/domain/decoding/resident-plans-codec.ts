@@ -31,6 +31,7 @@ export const socialPlanSchema = z
     kind: z.enum(["meeting", "avoidance"]),
     status: z.enum(["planned", "completed", "cancelled", "missed"]),
     followThrough: z.literal(true).optional(),
+    attendanceOrder: z.number().int().positive().optional(),
     continuation: z.object({ owner: id, key: agendaActivityKey }).strict().optional(),
     personal: z.literal(true).optional(),
     privateTime: z.literal(true).optional(),
@@ -140,6 +141,7 @@ const residentPlans = z
     invitations: z.array(pendingInvitation).max(32).optional(),
     outings: z.record(id, outingPosition).optional(),
     appointments: playerAppointments.optional(),
+    declinedTerms: z.array(id).max(256).optional(),
     appointmentRepairs: z.record(id, z.object({ operationId: id, at: z.iso.datetime() }).strict()).optional(),
     activities: z.record(id, completedActivity).optional(),
   })

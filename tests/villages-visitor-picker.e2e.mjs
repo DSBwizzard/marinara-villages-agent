@@ -44,6 +44,9 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
+      if (path.endsWith("/repair/records")) return fulfill(route, { json: { records: [], total: 0 } });
+      if (path.endsWith("/repair"))
+        return fulfill(route, { json: { identity: "test-village", people: [], sceneOpen: false } });
       if (path.endsWith("/catalog")) {
         catalogReads++;
         return fulfill(
@@ -152,29 +155,8 @@ await withBrowser(browser, async () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open Feddy Fastbayer profile" })).toBeVisible();
     const history = page.getByRole("region", { name: "Arrival history" });
-    await expect(history.getByText("Feddy Fastbayer", { exact: true })).toBeVisible();
-    await history.getByText("Inspect starting history", { exact: true }).click();
-    await expect(history.getByRole("status")).toHaveText("Waiting for the model’s response.");
-    village.backgroundWork[0].status = "failed";
-    village.backgroundWork[0].updatedAt = "2026-11-20T13:01:00Z";
-    if (width === 390) {
-      village.backgroundWork[0].savedHistoryDigest = savedHistoryDigest;
-      village.backgroundWork[0].error = '[\n  {"code":"invalid_type"}\n]';
-      await expect(history.getByRole("alert")).toHaveText("Villages couldn’t read the starting-history reply.", {
-        timeout: 18000,
-      });
-      await history.getByRole("button", { name: "Use cited history" }).click();
-      await expect(history).toHaveCount(0);
-      assert.equal(historyReviews, 1);
-      await expect(page.getByRole("button", { name: "Open Feddy Fastbayer profile" })).toBeVisible();
-    } else {
-      village.backgroundWork[0].error = "The request reached its output limit.";
-      await expect(history.getByText("The request reached its output limit.", { exact: true })).toBeVisible({
-        timeout: 18000,
-      });
-      await expect(history.getByRole("button", { name: "Retry starting history" })).toBeEnabled();
-      await history.getByText("Inspect starting history", { exact: true }).click();
-    }
+    await expect(history).toHaveCount(0);
+    await expect(page.getByText("Inspect starting history")).toHaveCount(0);
     await page.getByRole("button", { name: "Add Visitor", exact: true }).click();
     await expect(choices.getByRole("button")).toHaveCount(pageSize);
     await expect(choices.getByRole("button", { name: "Feddy Fastbayer", exact: true })).toHaveCount(0);
@@ -210,6 +192,48 @@ await withBrowser(browser, async () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Add Visitor", exact: true })).toBeFocused();
+    if (panelWidth <= 700) {
+      await page
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "More", exact: true })
+        .click();
+      await page.getByRole("combobox", { name: "Section", exact: true }).selectOption("repair");
+    } else {
+      await page
+        .getByRole("navigation", { name: "Village navigation" })
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
+      await page
+        .getByRole("navigation", { name: "Settings sections" })
+        .getByRole("button", { name: "REPAIR", exact: true })
+        .click();
+    }
+    if (width <= 700) await page.getByRole("combobox", { name: "REPAIR area" }).selectOption("progress");
+    else await page.getByRole("button", { name: "Recover work", exact: true }).click();
+    await expect(history.getByText("Feddy Fastbayer", { exact: true })).toBeVisible();
+    await history.getByText("Inspect starting history", { exact: true }).click();
+    await expect(history.getByRole("status")).toHaveText("Waiting for the model’s response.");
+    village.backgroundWork[0].status = "failed";
+    village.backgroundWork[0].updatedAt = "2026-11-20T13:01:00Z";
+    if (width === 390) {
+      village.backgroundWork[0].savedHistoryDigest = savedHistoryDigest;
+      village.backgroundWork[0].error = '[\n  {"code":"invalid_type"}\n]';
+      await expect(history.getByRole("alert")).toHaveText("Villages couldn’t read the starting-history reply.", {
+        timeout: 18000,
+      });
+      await history.getByRole("button", { name: "Use cited history" }).click();
+      await expect(history).toHaveCount(0);
+      assert.equal(historyReviews, 1);
+      await expect(page.locator(".villages-repair")).toBeVisible();
+    } else {
+      village.backgroundWork[0].error = "The request reached its output limit.";
+      await expect(history.getByText("The request reached its output limit.", { exact: true })).toBeVisible({
+        timeout: 18000,
+      });
+      await expect(history.getByRole("button", { name: "Retry starting history" })).toBeEnabled();
+      await history.getByText("Inspect starting history", { exact: true }).click();
+    }
+
     await page.close();
   }
 });

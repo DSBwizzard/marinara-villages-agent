@@ -1,7 +1,5 @@
 import { personalOutcomes } from "../../../shared/contracts/relationships.js";
-import { StartingLoreChoice } from "../../shared/StartingLoreChoice.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { HistoryClarifications } from "../../shared/HistoryClarifications.js";
 import { DisclosureSummary } from "../../shared/DisclosureSummary.js";
 import { useVillageActivity } from "../../shared/activity.js";
 import { invalidatesRead } from "../../shared/api.js";
@@ -133,6 +131,7 @@ export function VillagesRelationships({
     return () => controller.abort();
   }, [request, supplied, inspect, visible, backgroundRevision]);
   const view = suppliedView === undefined ? localView : suppliedView;
+  const processing = debug?.processing.filter((work) => work.kind !== "starting-ties") ?? [];
   return (
     <section className={prefix + "-overlay villages-relationships"} aria-label="Relationships">
       <style>{`
@@ -145,11 +144,6 @@ export function VillagesRelationships({
       .villages-relationships summary {cursor:pointer}
     `}</style>
       {error ? <ErrorNotice action="person" message={error} /> : null}
-      {view?.starting.loreReview ? (
-        <StartingLoreChoice review={view.starting.loreReview} />
-      ) : view?.starting.pending ? (
-        <p role="status">Starting history is not ready.</p>
-      ) : null}
       {!view ? (
         <p role="status">Reading relationships…</p>
       ) : (
@@ -196,10 +190,10 @@ export function VillagesRelationships({
             <p role="status">Reading relationships…</p>
           ) : (
             <>
-              {debug.processing.length ? (
+              {processing.length ? (
                 <section aria-label="Social processing">
                   <h4>Processing</h4>
-                  {debug.processing.map((work) => (
+                  {processing.map((work) => (
                     <p key={work.id}>
                       <strong>{work.label}:</strong> {work.status}
                       {work.message ? <> · {work.message}</> : null}
@@ -243,36 +237,11 @@ export function VillagesRelationships({
                   ))}
                 </section>
               ) : null}
-              <HistoryClarifications
-                conflicts={debug.conflicts}
-                sourceSummary={<DisclosureSummary show="Show source IDs" hide="Hide source IDs" />}
-                disabled={
-                  saving ||
-                  debug.processing.some(
-                    (work) => work.kind === "starting-ties" && ["queued", "running"].includes(work.status),
-                  )
-                }
-                onSubmit={async (conflict, text) => {
-                  setDebug(
-                    await request<RelationshipInspectView>("/relationships/clarifications", {
-                      method: "POST",
-                      body: JSON.stringify({
-                        sourceHash: conflict.sourceHash,
-                        actorIds: conflict.actorIds,
-                        question: conflict.question,
-                        text,
-                      }),
-                    }),
-                  );
-                }}
-              />
               {debug.residents
                 .filter((person) => !characterId || person.characterId === characterId)
                 .map((person) => (
                   <section key={person.characterId}>
-                    <h4>
-                      {person.name} · {person.initialized ? "History prepared" : "History pending"}
-                    </h4>
+                    <h4>{person.name}</h4>
                     <RelationshipEntries entries={person.entries} empty="Nothing recorded." />
                   </section>
                 ))}

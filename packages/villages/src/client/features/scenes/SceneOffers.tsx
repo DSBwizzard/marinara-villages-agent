@@ -4,7 +4,10 @@ import { request, messageFrom } from "../../shared/api.js";
 import { SceneActionDialog } from "./SceneActionDialog.js";
 import type { SceneAction } from "../../../shared/contracts/village.js";
 import { ModalDialog } from "../../shared/ModalDialog.js";
-import type { AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
+import { appointmentDay, calendarWarning, type PlanningActor } from "./ScenePlanning.js";
+import { AvatarFace } from "../residents/ResidentPanels.js";
+import type { PortraitMap } from "../../shared/types.js";
+import type { AgendaTime, AgendaWeek, ScenePlanningOptions } from "../../../shared/contracts/agenda.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 
 type Appointment = {
@@ -15,12 +18,16 @@ type Appointment = {
   terms: string;
   activity?: string;
   place?: string;
-  time?: Pick<AgendaTime, "date" | "startMinute" | "endMinute">;
+  time?: AgendaTime;
+  replaces?: string;
 };
 type Offers = {
+  today?: string;
+  myTimes?: ScenePlanningOptions["myTimes"];
   offers: {
     token: string;
     terms: string;
+    actorIds?: string[];
     permission?: true;
     move?: { actorId: string; zoneId: string };
   }[];
@@ -28,17 +35,11 @@ type Offers = {
   residents?: { id: string; name: string; suggestsPlan?: true }[];
 };
 
-const appointmentDate = new Intl.DateTimeFormat(undefined, {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-  timeZone: "UTC",
-});
-
 export function SceneOffers({
   sceneId,
   disabled,
   noticeChips,
+  portraits,
   onPlan,
   onMove,
   onAccess,
@@ -47,7 +48,8 @@ export function SceneOffers({
   sceneId: string;
   disabled: boolean;
   noticeChips: HTMLDivElement | null;
-  onPlan?: (actor: { id: string; name: string }) => void;
+  portraits: PortraitMap;
+  onPlan?: (actor: PlanningActor) => void;
   onMove: (zoneId: string, trespass: boolean, companions: string[]) => void;
   onAccess?: () => Promise<void>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
@@ -57,6 +59,7 @@ export function SceneOffers({
   const [residents, setResidents] = useState<NonNullable<Offers["residents"]>>([]);
   const [choices, setChoices] = useState<Offers["offers"]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [calendar, setCalendar] = useState<Pick<Offers, "today" | "myTimes">>({});
   const [appointmentsOpen, setAppointmentsOpen] = useState(false);
   const [appointmentError, setAppointmentError] = useState("");
   const [confirmed, setConfirmed] = useState("");
@@ -73,6 +76,7 @@ export function SceneOffers({
           setChoices(reply.offers ?? []);
           setResidents(reply.residents ?? []);
           setAppointments(reply.appointments ?? []);
+          setCalendar({ today: reply.today, myTimes: reply.myTimes });
           setError("");
         }
       })
@@ -84,20 +88,20 @@ export function SceneOffers({
       controller.abort();
     };
   }, [path, refresh]);
-  async function confirm(offer: Appointment) {
+  async function confirm(offer: Appointment, decline = false) {
     setAppointmentError("");
     setBusy(true);
     try {
       const week = await request<AgendaWeek>(`/agendas/${encodeURIComponent(offer.actorId)}/appointments`, {
         method: "POST",
-        body: JSON.stringify({ token: offer.token }),
+        body: JSON.stringify({ sceneId, token: offer.token, ...(decline && { decline: true }) }),
       });
       if (mounted.current) {
-        if (!week.confirmed?.some((entry) => entry.id === offer.id))
+        if (!decline && !week.confirmed?.some((entry) => entry.id === offer.id))
           throw new Error("Refresh to check the appointment.");
         setAppointments((entries) => entries.filter((entry) => entry.id !== offer.id));
         setAppointmentsOpen(false);
-        setConfirmed(`Appointment confirmed with ${offer.name}.`);
+        setConfirmed(decline ? "Invitation declined." : `Appointment confirmed with ${offer.name}.`);
         setRefresh((n) => n + 1);
       }
     } catch (cause) {
@@ -129,6 +133,10 @@ export function SceneOffers({
       if (mounted.current) setBusy(false);
     }
   }
+  const bookings = onSceneAction
+    ? choices.filter((choice) => choice.actorIds?.length && residents.some(({ id }) => choice.actorIds?.includes(id)))
+    : [];
+  const planCount = appointments.length + bookings.length;
   return (
     <>
       {noticeChips &&
@@ -151,7 +159,7 @@ export function SceneOffers({
                     </button>
                   ),
               )}
-            {!disabled && appointments.length > 0 && (
+            {!disabled && planCount > 0 && (
               <button
                 type="button"
                 className="villages-scene-appointment-chip"
@@ -161,7 +169,7 @@ export function SceneOffers({
                   setAppointmentsOpen(true);
                 }}
               >
-                {appointments.length === 1 ? "Appointment" : "Appointments"}
+                {planCount === 1 ? "Appointment" : "Appointments"}
               </button>
             )}
             {confirmed && (
@@ -169,35 +177,79 @@ export function SceneOffers({
                 {confirmed}
               </span>
             )}
-            {appointmentsOpen && appointments.length > 0 && (
+            {appointmentsOpen && planCount > 0 && (
               <ModalDialog
                 compact
-                title={appointments.length === 1 ? "Appointment" : "Appointments"}
+                title={planCount === 1 ? "Appointment" : "Appointments"}
                 className="villages-scene-appointment"
                 onClose={() => setAppointmentsOpen(false)}
               >
-                <p>Waiting for your confirmation.</p>
+                {appointments.length > 0 && (
+                  <p>{appointments.length > 1 ? "Choose an invitation." : "Accept to add this to your Agenda."}</p>
+                )}
                 {appointments.map((offer) => (
                   <section key={offer.token}>
-                    <strong>{offer.activity ? `${offer.activity} with ${offer.name}` : offer.name}</strong>
+                    <div className="villages-plan-person">
+                      <AvatarFace
+                        portrait={portraits[offer.actorId]}
+                        name={offer.name}
+                        className="villages-plan-avatar"
+                      />
+                      <strong>{offer.activity ? offer.activity + " with " + offer.name : offer.name}</strong>
+                    </div>
                     {offer.time && offer.place ? (
                       <>
-                        <p>
-                          <time dateTime={offer.time.date}>
-                            {appointmentDate.format(new Date(offer.time.date + "T00:00:00Z"))}
-                          </time>
+                        <div className="villages-plan-card">
+                          <time dateTime={offer.time.date}>{appointmentDay(offer.time.date, calendar.today)}</time>
                           <span>
                             {workTime(offer.time.startMinute)}–{workTime(offer.time.endMinute)}
                           </span>
-                        </p>
-                        <p>{offer.place}</p>
+                          <span>{offer.place}</span>
+                        </div>
+                        {calendarWarning(offer.time, calendar.myTimes, offer.replaces)}
                       </>
                     ) : (
                       <p>{offer.terms}</p>
                     )}
-                    <button type="button" disabled={disabled || busy} onClick={() => void confirm(offer)}>
-                      Confirm appointment
-                    </button>
+                    {offer.replaces && <p>Accepting replaces your original appointment.</p>}
+                    <div className="villages-plan-actions">
+                      <button type="button" disabled={disabled || busy} onClick={() => void confirm(offer, true)}>
+                        Decline
+                      </button>
+                      {onPlan &&
+                        offer.time?.venueId &&
+                        offer.activity &&
+                        residents.some((r) => r.id === offer.actorId) && (
+                          <button
+                            type="button"
+                            disabled={disabled || busy}
+                            onClick={() => {
+                              setAppointmentsOpen(false);
+                              onPlan({
+                                id: offer.actorId,
+                                name: offer.name,
+                                initial: {
+                                  actorId: offer.actorId,
+                                  time: offer.time!,
+                                  activity: offer.activity!,
+                                  replyTo: offer.token,
+                                  ...(offer.replaces && { replaces: offer.replaces }),
+                                },
+                              });
+                            }}
+                          >
+                            Suggest changes
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className="villages-plan-accept"
+                        disabled={disabled || busy}
+                        onClick={() => void confirm(offer)}
+                      >
+                        Accept
+                      </button>
+                    </div>
                     {onSceneAction && residents.some(({ id }) => id === offer.actorId) && (
                       <button
                         type="button"
@@ -210,6 +262,22 @@ export function SceneOffers({
                         Discuss appointment
                       </button>
                     )}
+                  </section>
+                ))}
+                {bookings.map(({ token, actorIds, terms }) => (
+                  <section key={token}>
+                    <strong>{residents.find(({ id }) => actorIds?.includes(id))?.name}</strong>
+                    <p>{terms}</p>
+                    <button
+                      type="button"
+                      disabled={disabled || busy}
+                      onClick={() => {
+                        setAppointmentsOpen(false);
+                        setDiscussion({ token, actorIds });
+                      }}
+                    >
+                      Discuss appointment
+                    </button>
                   </section>
                 ))}
                 {appointmentError && <p role="alert">{appointmentError}</p>}

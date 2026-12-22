@@ -457,6 +457,24 @@ await withBrowser(browser, async () => {
       else if (path.endsWith("/catalog")) value = { characters: [] };
       else if (path.endsWith("/agendas") && requestUrl.searchParams.has("characterId"))
         value = {
+          confirmed: [
+            {
+              id: "booked",
+              token: "test-booking",
+              activity: "Review maps",
+              time: { date: "2026-11-16", startMinute: 720, endMinute: 780 },
+              place: "The Mill",
+            },
+          ],
+          pending: [
+            {
+              id: "pending",
+              token: "test-invite",
+              activity: "Pending invitation",
+              time: { date: "2026-11-17", startMinute: 720, endMinute: 780 },
+              place: "The Mill",
+            },
+          ],
           visibility: requestUrl.searchParams.get("inspect") === "true" ? "inspect" : "known",
           days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map(
             (weekday, index) => ({
@@ -884,6 +902,8 @@ await withBrowser(browser, async () => {
     const chooseSection = async (label) => {
       if (["Agenda", "Venues"].includes(label))
         return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (width > 700 && ["Memories", "Assignments"].includes(label))
+        return tabs.getByRole("combobox", { name: "More sections" }).selectOption({ label });
       return width <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
@@ -912,7 +932,7 @@ await withBrowser(browser, async () => {
       await profile.locator(`.${P}-dossier-biography`).evaluate((node) => node.scrollHeight <= node.clientHeight + 1),
       "Biography has no clipped or separately scrolling text",
     );
-    await expect(tabs.getByRole("button", { name: "Agenda", exact: true })).toHaveCount(0);
+    await expect(tabs.getByRole("button", { name: "Agenda", exact: true })).toHaveCount(width <= 700 ? 0 : 1);
     await expect(tabs.getByRole("button", { name: "Venues", exact: true })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: "Inspect", exact: true })).toHaveCount(0);
     await expect(profile.getByRole("heading", { name: "Mara", exact: true })).toHaveCount(1);
@@ -947,8 +967,18 @@ await withBrowser(browser, async () => {
     await expect(overview.getByText("Mara and Eli are friends")).toHaveCount(0);
     await expect(overview.getByText("Learn to swim")).toHaveCount(0);
     await expect(overview.getByText("Often reads at the Mill")).toHaveCount(0);
+    await expect(overview.getByRole("group", { name: "Day planner" })).toHaveCount(0);
+    const agenda = profile.getByRole("region", { name: "Agenda content" });
+    if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption({ label: "Agenda" });
+    else await tabs.getByRole("button", { name: "Agenda", exact: true }).click();
+    await expect(agenda.getByRole("group", { name: "Day planner" })).toBeVisible();
+    await expect(agenda.getByRole("button", { name: /Cancel appointment|Accept invitation|Reschedule/ })).toHaveCount(
+      0,
+    );
+    await expect(agenda.getByText("Review maps", { exact: true })).toHaveCount(1);
+    await page.screenshot({ path: resolve(output, `known-agenda-${width}-${height}.png`) });
     if (exerciseActions) {
-      const planner = overview.getByRole("group", { name: "Day planner", exact: true });
+      const planner = agenda.getByRole("group", { name: "Day planner", exact: true });
       await planner.getByRole("button", { name: "Tuesday, Nov 17" }).click();
       const pm = planner.getByRole("group", { name: "PM", exact: true });
       await expect(pm.getByRole("button")).toHaveCount(1);
@@ -956,25 +986,25 @@ await withBrowser(browser, async () => {
       await expect(disclosed).toBeVisible();
       await planner.screenshot({ path: resolve(output, `agenda-discoveries-${width}-${height}.png`) });
       await disclosed.click();
-      await expect(overview.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill");
+      await expect(agenda.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill");
       await planner.getByRole("button", { name: "Monday, Nov 16" }).click();
     }
     if (width === 1440) {
-      const planner = overview.getByRole("group", { name: "Day planner", exact: true });
+      const planner = agenda.getByRole("group", { name: "Day planner", exact: true });
       const maps = planner.getByRole("button", { name: /Review maps/ });
       const monday = planner.getByRole("button", { name: "Monday, Nov 16" });
       const tuesday = planner.getByRole("button", { name: "Tuesday, Nov 17" });
       await expect(monday).toHaveAttribute("aria-pressed", "true");
       await maps.click();
-      await expect(overview.getByRole("status")).toContainText("Review maps");
-      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
+      await expect(agenda.getByRole("status")).toContainText("Review maps");
+      await expect(agenda.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
       await tuesday.click();
       await expect(maps).toHaveCount(0);
-      await expect(overview.getByRole("status")).toHaveCount(0);
+      await expect(agenda.getByRole("status")).toHaveCount(0);
       await clickCharacterTool(page, "Inspect");
       await expect(tuesday).toHaveAttribute("aria-pressed", "true");
       await monday.click();
-      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toBeVisible();
+      await expect(agenda.getByRole("button", { name: /PRIVATE scheduled task/ })).toBeVisible();
       const am = planner.getByRole("group", { name: "AM", exact: true });
       const pm = planner.getByRole("group", { name: "PM", exact: true });
       await expect(am.getByRole("button", { name: /Sleeping/ })).toBeVisible();
@@ -998,9 +1028,11 @@ await withBrowser(browser, async () => {
       );
       assert.equal(new Set(tints).size, 3, "Sleep, routine, and agreed plans are distinct");
       await clickCharacterTool(page, "Leave Inspect");
-      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
-      await expect(overview.getByRole("button", { name: /Review maps/ })).toBeVisible();
+      await expect(agenda.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
+      await expect(agenda.getByRole("button", { name: /Review maps/ })).toBeVisible();
     }
+    await chooseSection("Overview");
+    await overview.getByText("Home and work", { exact: true }).click();
     await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     await expect(overview.getByText("Works in Counter — The Harbour", { exact: true })).toBeVisible();
     await expect(overview.getByText("Work — The Market", { exact: true })).toBeVisible();
@@ -1026,7 +1058,7 @@ await withBrowser(browser, async () => {
     relationships.profiles = [];
     relationships.starting.pending = true;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(overview.getByText("Profile information is still being prepared.")).toBeVisible();
+    await expect(overview.getByText("Profile information is still being prepared.")).toHaveCount(0);
     await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     await expect(overview.getByText("No relationship shared yet.")).toHaveCount(0);
     relationships.profiles = savedProfiles;
@@ -1191,6 +1223,8 @@ await withBrowser(browser, async () => {
     if (width > 700) {
       await tabs.getByRole("button", { name: "Overview", exact: true }).focus();
       await page.keyboard.press("Tab");
+      await expect(tabs.getByRole("button", { name: "Agenda", exact: true })).toBeFocused();
+      await page.keyboard.press("Tab");
       const relationshipTab = tabs.getByRole("button", { name: "Relationships", exact: true });
       await expect(relationshipTab).toBeFocused();
       assert.ok(
@@ -1198,8 +1232,11 @@ await withBrowser(browser, async () => {
         "Keyboard focus is visible",
       );
     } else {
-      await profile.getByRole("combobox", { name: "Section" }).focus();
-      await expect(profile.getByRole("combobox", { name: "Section" })).toBeFocused();
+      const sectionPicker = profile.getByRole("combobox", { name: "Section", exact: true });
+      // Returning to Overview restores the last control in the retained view on the next frame.
+      await expect(overview.locator("summary").filter({ hasText: "Home and work" })).toBeFocused();
+      await sectionPicker.focus();
+      await expect(sectionPicker).toBeFocused();
     }
     for (const label of ["Relationships", "Wishes", "Memories", "Overview", "Venues"]) {
       await chooseSection(label);
@@ -1252,10 +1289,10 @@ await withBrowser(browser, async () => {
       .first()
       .screenshot({ path: resolve(output, "relationship-history-" + width + "-" + height + ".png") });
     await expect(profile.getByText("PRIVATE MARA STANCE", { exact: true })).toBeVisible();
-    await expect(profile.getByText("Starting history returned an invalid connection.", { exact: false })).toBeVisible();
-    await profile.getByRole("button", { name: "Retry unfinished work", exact: true }).click();
+    await expect(profile.getByText("Starting history returned an invalid connection.", { exact: false })).toHaveCount(
+      0,
+    );
     await expect(profile.getByRole("button", { name: "Retry unfinished work", exact: true })).toHaveCount(0);
-    assert.equal(writes.findLast((row) => row.path.endsWith("/background/retry")).body.expectedAttempt, 1);
     await profile.getByText("Show sources", { exact: true }).click();
     await expect(profile.locator("blockquote")).toContainText("I enjoyed talking.");
     await expect(profile.getByRole("spinbutton")).toHaveCount(0);
@@ -1289,6 +1326,12 @@ await withBrowser(browser, async () => {
       await clickCharacterTool(page, "Inspect");
     }
     await chooseSection("Overview");
+    const homes = profile.locator(`.${P}-profile-homes`);
+    if (await homes.evaluate((row) => row.open)) {
+      await homes.locator("summary").focus();
+      await page.keyboard.press("Escape");
+      await expect(homes).not.toHaveAttribute("open", "");
+    }
     await page.evaluate((tag) => {
       const game = document.querySelector(tag);
       game.style.height = "calc(100vh - 80px)";
@@ -1795,7 +1838,7 @@ await withBrowser(browser, async () => {
       await query.fill("PRIVATE");
       await page.setViewportSize({ width: 1440, height: 900 });
       await expect(query).toHaveValue("PRIVATE");
-      await expect(tabs.getByRole("button", { name: "Memories", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(tabs.getByRole("combobox", { name: "More sections" })).toHaveValue("memories");
       await page.setViewportSize({ width, height });
       await expect(query).toHaveValue("PRIVATE");
       await query.fill("");
@@ -1870,6 +1913,7 @@ await withBrowser(browser, async () => {
       await expect(profile.getByRole("button", { name: "Forget", exact: true })).toBeDisabled();
       await expect(profile.getByText("Forgotten", { exact: true }).first()).toBeVisible();
       await chooseSection("Overview");
+      await profile.getByText("Home and work", { exact: true }).click();
       await expect(profile.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
       await chooseSection("Memories");
       failMemories = true;
@@ -1887,6 +1931,7 @@ await withBrowser(browser, async () => {
     await expect(directory.getByRole("button", { name: "Open Mara profile" })).toBeFocused();
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
     await directory.getByRole("button", { name: `Open ${secondName} profile` }).click();
+    await page.getByText("Home and work", { exact: true }).click();
     await expect(page.getByText("No home or workplace assigned.", { exact: true })).toBeVisible();
     await expect(
       page
@@ -1895,7 +1940,7 @@ await withBrowser(browser, async () => {
     ).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByText(/PRIVATE/)).toHaveCount(0);
     await expect(page.getByText("No character summary recorded.", { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/Card missing · saved character remains available/)).toBeVisible();
+    await expect(page.getByText(/Card missing. You can still play with this character/)).toBeVisible();
     const otherSignature = page.getByRole("img", { name: `${secondName}'s signature`, exact: true });
     await expect(otherSignature).toBeVisible();
     await expect(otherSignature.locator('[data-hand="neat"]')).toHaveText(secondName);

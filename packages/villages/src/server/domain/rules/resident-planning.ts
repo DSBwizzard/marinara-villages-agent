@@ -818,6 +818,7 @@ const personalContext = z
       .optional(),
     windows: z.literal(true).optional(),
     reply: pendingInvitation.optional(),
+    promiseChoices: z.record(id, z.string().length(64)).optional(),
     contacts: z
       .array(
         z.object({ id, name: z.string(), resume: id.optional(), perspective: z.string().max(640).optional() }).strict(),
@@ -1311,6 +1312,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       const choice = choices[index]!;
       return {
         option: choice.option,
+        ...(context.personal?.promiseChoices?.[plan.id] && { overlapsPromise: true }),
         ...interruptions(plan),
         with: choice.contact,
         person: choice.person,
@@ -1353,7 +1355,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   ]
                 : []),
               "Only the listed calendar terms establish the place and time. The invitation provides a shared activity. Decide whether those terms suit you.",
-              "Each overlaps entry gives the minutes that option would take from one of your own flexible plans. Weigh what you would miss, what can fit together and what you would rather keep private.",
+              "Weigh what each option overlaps on your own Agenda. Accepting takes priority over earlier promises and may leave someone waiting. Decline or counter to keep your word. Keep private reasons to yourself.",
               'Decide first whether you want this particular company and activity today. A friendly relationship or an earlier meeting creates no obligation. If you prefer your own plans, want space or simply lack interest, return {"answer":"decline"} and stop. If you actively want these terms return {"answer":"accept"}. Treat a revised offer as a fresh decision.',
               ...(counters?.length
                 ? [

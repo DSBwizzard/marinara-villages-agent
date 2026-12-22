@@ -8,15 +8,19 @@ export type AgendaTime = {
   zoneId?: string;
 };
 
-export type ScenePlan = { actorId: string; activity: string; time: AgendaTime };
+export type ScenePlan = { actorId: string; activity: string; time: AgendaTime; replyTo?: string; replaces?: string };
 export type ScenePlanningOptions = {
   suggestions?: AgendaTime[];
+  myTimes?: (Pick<AgendaTime, "date" | "startMinute" | "endMinute"> & { token?: string })[];
+  minute?: number;
+  timeZone?: string;
   residents: { id: string; name: string }[];
   places: { id: string; name: string; zones: { id: string; name: string }[] }[];
   today: string;
 };
 
 export type AgendaAppointmentOffer = {
+  replaces?: string;
   id: string;
   token: string;
   time: AgendaTime;

@@ -23,7 +23,14 @@ import {
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
-import { sceneAgendaContext, scenePlanDestination, scenePlanningContext } from "../../domain/rules/agenda-overview.js";
+import {
+  sceneAgendaContext,
+  scenePlanDestination,
+  scenePlanningContext,
+  meetingMenu,
+  proposalProblem,
+  proposalCommitments,
+} from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
@@ -683,6 +690,12 @@ export function createSceneWriting({
           !remote && !passage.privateGuidance && !unaware.size && named.length
             ? scenePlanningContext(authority, scene, named, new Date(capturedAt))
             : [];
+        const menu = meetingMenu(
+          authority,
+          scene,
+          planning.map((p) => p.id),
+          new Date(capturedAt),
+        );
         const people = cast.filter((person) => passage.actors.includes(person.characterId));
         // The itinerary is shared only when every current local listener made that trip with the player.
         const travelers =
@@ -721,7 +734,7 @@ export function createSceneWriting({
             (planning.length === 1 ? planning[0].name : "a listed resident") +
             " invites the player to meet later or proposes a time, begin that paragraph with " +
             (planning.length === 1 ? planning[0].name : "Name") +
-            ": [plan] “…” so the player can arrange it. Only confirmed appointments are booked."
+            ": [plan] “…” for an open invitation or [plan 1 | activity] with their option number and event for a specific offer. Say the matching details. Leave the player free to answer."
           : "";
         const submissionText = remote
           ? player.name +
@@ -791,7 +804,9 @@ export function createSceneWriting({
             {
               text: planning.length
                 ? "Current hours replace earlier claims. Each resident knows their own.\n" +
-                  planning.map((p) => p.text).join("\n")
+                  planning.map((p) => p.text).join("\n") +
+                  "\n" +
+                  menu.text
                 : "",
             },
           ],
@@ -822,13 +837,17 @@ export function createSceneWriting({
         return {
           fitted,
           model: { model: model.model, connectionId: model.connectionId },
-          readset: passageReadset(
-            selectedContext,
-            fitted.evidenceIds,
-            labels.length > 0,
-            planning.map((p) => p.id),
-            reaction,
-          ),
+          readset: {
+            ...(menu.choices.length &&
+              fitted.messages.some((m) => m.content.includes(menu.text)) && { meetingChoices: menu.choices }),
+            ...passageReadset(
+              selectedContext,
+              fitted.evidenceIds,
+              labels.length > 0,
+              planning.map((p) => p.id),
+              reaction,
+            ),
+          },
         };
       }
       const repairs = ordinary
@@ -1067,7 +1086,12 @@ export function createSceneWriting({
           !initialListeners.includes(plan.actorId) ||
           contactPosition(scene, plan.actorId) !== scene.zoneId)
       )
-        throw conflict("That appointment is unavailable. Choose another time or place.");
+        throw conflict(
+          proposalProblem(authority, plan, requestTime) ??
+            "Choose a place you both know and ask while you’re together.",
+        );
+      const counters = plan ? meetingMenu(authority, scene, [plan.actorId], requestTime, plan) : undefined;
+      const promises = plan ? proposalCommitments(authority, plan) : [];
       const location = sceneLocationContext(scene, venue, selectedIds, activities, authority, requestTime);
       const otherPeople =
         spontaneousOpening || focused
@@ -1528,7 +1552,10 @@ export function createSceneWriting({
                       to: workTime(plan.time.endMinute),
                       place: destination.venue.name,
                       zone: destination.zone.name,
-                    }),
+                      ...(plan.replaces && { reschedule: true }),
+                      ...(promises.length && { privatePriorPromise: true }),
+                    }) +
+                    (counters?.text ? "\nCounter options for the same activity. " + counters.text : ""),
                 },
               ]
             : []),
@@ -1804,7 +1831,7 @@ export function createSceneWriting({
               focused.kind === "move"
                 ? "Would you go there with the player right now?\n[move together] = yes, ready now. A joke or teasing is fine.\n[stay here] = no, unsure, or need something first."
                 : focused.kind === "plan"
-                  ? `Will you meet the player as invited?\n[${INVITATION_OUTCOMES.planAnswer[0]}] = yes to those exact terms.\n[${INVITATION_OUTCOMES.planAnswer[1]}] = no, uncertain, conditional or conflicting terms.`
+                  ? `Will you meet the player as invited?\n[${INVITATION_OUTCOMES.planAnswer[0]}] = yes to those exact terms.\n[${INVITATION_OUTCOMES.planAnswer[1]}] = no, uncertain, conditional or conflicting terms.${counters?.choices.length ? "\n[counter 1] = suggest a listed alternative by number. State its matching details." : ""}`
                   : "[" +
                     INVITATION_OUTCOMES[focused.kind][0] +
                     "] = you choose to " +
@@ -1814,7 +1841,7 @@ export function createSceneWriting({
                     "] = refusal, conditions, different terms or uncertainty.",
               "First line: one bracketed decision above. Next paragraph: answer in your own voice. " +
                 (plan
-                  ? "Play that decision. The player confirms before booking."
+                  ? "Accept books these terms and gives them priority over earlier promises. Weigh those privately. Ask or decline if the player’s words conflict."
                   : "Stop before travel or entry. The player confirms."),
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
@@ -1964,6 +1991,8 @@ export function createSceneWriting({
           ...(plan && destination && fitted.evidenceIds.includes("appointment-proposal")
             ? {
                 proposedTime: plan,
+                proposedCommitments: memoryHash(promises),
+                ...(counters?.choices.length && { meetingChoices: counters.choices }),
                 agendaVenues: [
                   {
                     id: destination.venue.id,
@@ -2190,11 +2219,13 @@ export function createSceneWriting({
       });
       return {
         raw,
-        readset: taggedReply?.acceptedProposal
-          ? { ...request.readset, acceptedProposal: true as const }
-          : taggedReply?.offered && request.readset.focusedDecision
-            ? { ...request.readset, focusedDecision: { ...request.readset.focusedDecision, offered: true as const } }
-            : request.readset,
+        readset: taggedReply?.residentProposal
+          ? { ...request.readset, residentProposal: taggedReply.residentProposal }
+          : taggedReply?.acceptedProposal
+            ? { ...request.readset, acceptedProposal: true as const }
+            : taggedReply?.offered && request.readset.focusedDecision
+              ? { ...request.readset, focusedDecision: { ...request.readset.focusedDecision, offered: true as const } }
+              : request.readset,
         responseDigest: memoryHash([completion.content, completion.finishReason]),
         lore: request.fitted.lore,
         responseDiagnostics: diagnostics,
@@ -2353,7 +2384,15 @@ export function createSceneWriting({
                     throw conflict("That Room detail changed. Open Change this place again.");
                 }
                 if (freshScene && plan && !scenePlanDestination(current, freshScene, plan, now))
-                  throw conflict("That appointment is unavailable. Choose another time or place.");
+                  throw conflict(
+                    proposalProblem(current, plan, now) ?? "The meeting place changed. Choose another place.",
+                  );
+                if (
+                  plan &&
+                  request.readset.proposedCommitments &&
+                  request.readset.proposedCommitments !== memoryHash(proposalCommitments(current, plan))
+                )
+                  throw conflict("Plans changed. Review your invitation and send again.");
                 if (freshScene && !request.readset.automaticTrespass)
                   checkSceneAudience(current, freshScene, request.readset, now);
                 if (

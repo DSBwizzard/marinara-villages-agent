@@ -101,6 +101,7 @@ await withBrowser(browser, async () => {
       let turns = 0;
       let offerPending = count === 1;
       let appointmentPending = count === 2;
+      let planningResident = residents[1];
       await page.route("**/api/villages**", async (route) => {
         const path = new URL(route.request().url()).pathname;
         let value = fixture;
@@ -124,13 +125,13 @@ await withBrowser(browser, async () => {
           };
         else if (path.endsWith("/rooms/" + session.id + "/planning")) {
           const actorId = new URL(route.request().url()).searchParams.get("actorId");
-          assert.equal(actorId, residents[1].characterId);
+          assert.equal(actorId, planningResident.characterId);
           value = {
             today: "2027-04-02",
             suggestions: [
               { date: "2027-04-03", startMinute: 360, endMinute: 390, venueId: "mill", zoneId: "workshop" },
             ],
-            residents: [{ id: actorId, name: residents[1].name }],
+            residents: [{ id: actorId, name: planningResident.name }],
             places: [
               {
                 id: "mill",
@@ -149,7 +150,14 @@ await withBrowser(browser, async () => {
           }
           value = {
             residents:
-              count === 2 ? [{ id: residents[1].characterId, name: residents[1].name, suggestsPlan: true }] : [],
+              count === 2
+                ? [
+                    { id: residents[1].characterId, name: residents[1].name, suggestsPlan: true },
+                    { id: "mara", name: "Mara" },
+                  ]
+                : [],
+            today: "2027-04-02",
+            myTimes: [{ date: "2027-04-03", startMinute: 780, endMinute: 810 }],
             appointments: appointmentPending
               ? [
                   {
@@ -159,18 +167,21 @@ await withBrowser(browser, async () => {
                     token: "tea-token",
                     terms: "Tea, tomorrow at 13:00, The Mill",
                     activity: "Tea",
-                    time: { date: "2027-04-03", startMinute: 780, endMinute: 825 },
+                    time: { date: "2027-04-03", startMinute: 780, endMinute: 825, venueId: "mill", zoneId: "workshop" },
                     place: "The Mill",
                   },
                 ]
               : [],
-            offers: offerPending
-              ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
-              : [],
+            offers:
+              count === 2 && !appointmentPending
+                ? [{ token: "booked-tea", terms: "Tea tomorrow at The Mill", actorIds: ["mara"] }]
+                : offerPending
+                  ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
+                  : [],
           };
         } else if (path.endsWith("/agendas/mara/appointments")) {
           assert.equal(route.request().method(), "POST");
-          assert.deepEqual(route.request().postDataJSON(), { token: "tea-token" });
+          assert.deepEqual(route.request().postDataJSON(), { sceneId: session.id, token: "tea-token" });
           appointmentPending = false;
           value = { confirmed: [{ id: "tea" }] };
         } else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
@@ -316,15 +327,18 @@ await withBrowser(browser, async () => {
         await expect(invitation).toBeInViewport();
         await invitation.click();
         const planner = page.getByRole("dialog", { name: "Plan a time with " + residents[1].name });
+        await planner.getByText("Possible times", { exact: true }).click();
         await planner.getByRole("button", { name: /06:00–06:30/ }).click();
         await expect(planner.getByLabel("From", { exact: true })).toHaveValue("06:00");
         await expect(planner.getByLabel("Until")).toHaveValue("06:30");
         await expect(planner.getByLabel("Village date")).toHaveValue("2027-04-03");
         await expect(planner.getByRole("combobox", { name: "Place" })).toHaveValue("1");
         await planner.getByRole("textbox", { name: "Activity" }).fill("Compare maps");
-        await planner.getByRole("button", { name: "Continue in Say" }).click();
-        await expect(page.getByText(/Compare maps.*Workshop.*06:00/)).toBeVisible();
-        await page.getByRole("button", { name: "Remove request" }).click();
+        if (process.env.VILLAGES_VISUAL_OUTPUT)
+          await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "planner-" + width + ".png") });
+        await planner.getByRole("button", { name: "Send proposal" }).click();
+        await expect(planner.getByRole("alert")).toContainText("double quotes");
+        await planner.getByRole("button", { name: /Close/ }).click();
         await expect(composer).toContainText("A draft I want to keep.");
         const dockWithDraft = await dock.boundingBox();
         await appointmentChip.click();
@@ -336,10 +350,28 @@ await withBrowser(browser, async () => {
         await expect(composer).toContainText("A draft I want to keep.");
         assert.deepEqual(await dock.boundingBox(), dockWithDraft);
         await appointmentChip.click();
-        await appointment.getByRole("button", { name: "Confirm appointment" }).click();
+        await expect(appointment).toContainText("You already have plans");
+        await expect(appointment).toContainText("Tomorrow");
+        if (process.env.VILLAGES_VISUAL_OUTPUT)
+          await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "invitation-" + width + ".png") });
+        planningResident = residents[0];
+        await appointment.getByRole("button", { name: "Suggest changes" }).click();
+        const counter = page.getByRole("dialog", { name: "Suggest changes" });
+        await expect(counter.getByLabel("Activity")).toHaveValue("Tea");
+        await expect(counter.getByLabel("From", { exact: true })).toHaveValue("13:00");
+        await expect(counter.getByLabel("Your reply")).toContainText("A draft I want to keep.");
+        await counter.getByRole("button", { name: /Close/ }).click();
+        await appointmentChip.click();
+        await appointment.getByRole("button", { name: "Accept", exact: true }).click();
         await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
         await expect(appointment).toHaveCount(0);
-        await expect(appointmentChip).toHaveCount(0);
+        await appointmentChip.click();
+        await expect(appointment.getByText("Tea tomorrow at The Mill")).toBeVisible();
+        await expect(appointment.getByRole("button", { name: "Cancel appointment" })).toHaveCount(0);
+        await appointment.getByRole("button", { name: "Discuss appointment" }).click();
+        const discuss = page.getByRole("dialog", { name: "Discuss appointment" });
+        await expect(discuss.getByRole("textbox")).toBeVisible();
+        await discuss.getByRole("button", { name: "Close Discuss appointment" }).click();
         assert.equal(turns, 0);
       }
       if (count === 1) {

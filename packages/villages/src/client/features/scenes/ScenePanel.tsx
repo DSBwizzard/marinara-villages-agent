@@ -9,7 +9,7 @@ import {
   type SceneMode,
 } from "../../../shared/helpers/scene-composer.js";
 import { SceneActionDialog } from "./SceneActionDialog.js";
-import { ScenePlanning } from "./ScenePlanning.js";
+import { ScenePlanning, type PlanningActor } from "./ScenePlanning.js";
 import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
@@ -336,7 +336,8 @@ export function RoomPanel({
     setPortraitMenu(undefined);
     portraitTriggerRef.current?.focus({ preventScroll: true });
   }
-  const [planActor, setPlanActor] = useState<{ id: string; name: string }>();
+  const [appointmentRevision, setAppointmentRevision] = useState(0);
+  const [planActor, setPlanActor] = useState<PlanningActor>();
   const [sceneActionDialog, setSceneActionDialog] = useState<"room">();
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
@@ -1127,6 +1128,12 @@ export function RoomPanel({
           key={room.id + ":" + planActor.id}
           sceneId={room.id}
           actor={planActor}
+          onAccepted={() => setAppointmentRevision((n) => n + 1)}
+          portrait={portraits[planActor.id]}
+          draft={draft}
+          composition={draftComposition}
+          onDraft={onDraft}
+          sceneError={error}
           disabled={!canSend}
           onClose={() => {
             setPlanActor(undefined);
@@ -1140,8 +1147,13 @@ export function RoomPanel({
               });
             })
           }
-          onPlan={async (plan, message) => {
-            attach(planActor.name + " — " + message, { plan });
+          onPlan={async (plan) => {
+            const sent = await onPlan(plan, draft);
+            if (sent) {
+              setPlanActor(undefined);
+              setAttachment(undefined);
+            }
+            return sent;
           }}
         />
       )}
@@ -1666,10 +1678,11 @@ export function RoomPanel({
         </DialogueReader>
         {!waitingToCompose && !ended && !room.visitorIntroduction && room.status === "active" && (
           <SceneOffers
-            key={JSON.stringify([replyKey, room.sceneRevision])}
+            key={JSON.stringify([replyKey, room.sceneRevision, appointmentRevision])}
             sceneId={room.id}
             disabled={!canSend}
             noticeChips={noticeChips}
+            portraits={portraits}
             onPlan={onPlan && !requestDraft && !whisper && !recipient ? setPlanActor : undefined}
             onMove={onMovementTarget}
             onAccess={onAccess}
@@ -1781,6 +1794,24 @@ export function RoomPanel({
                   : !spoken.length
                     ? "Quote your words in Say."
                     : ""}
+                {"plan" in requestDraft.terms && (
+                  <button
+                    type="button"
+                    disabled={!canSend}
+                    onClick={() => {
+                      if ("plan" in requestDraft.terms) {
+                        const initial = requestDraft.terms.plan;
+                        setPlanActor({
+                          id: initial.actorId,
+                          name: cast.find((a) => a.characterId === initial.actorId)?.name ?? "resident",
+                          initial,
+                        });
+                      }
+                    }}
+                  >
+                    Edit
+                  </button>
+                )}
                 <button type="button" aria-label="Remove request" onClick={() => setAttachment(undefined)}>
                   ×
                 </button>

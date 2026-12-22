@@ -58,7 +58,11 @@ import {
   meetingHere,
   assertCurrentOfferDecision,
   cloneAppointmentState,
-  availableProposalAppointment,
+  proposalCommitments,
+  proposalProblem,
+  scenePlanDestination,
+  confirmAgreedPlan,
+  declineInvitation,
   sceneAgendaEvidence,
 } from "./agenda-overview.js";
 
@@ -1200,21 +1204,49 @@ export function acceptNarrationContinuity(
   const receiptDependencies: Record<string, string[]> = {};
   const additionalSources: ContinuityEvidence[] = [];
 
-  // The answer commits only to the captured terms. The accompanying prose
-  // remains public, without inventing a quotation or booking the meeting.
-  const plan = readset.proposedTime;
+  // Only exact captured terms can become a promise. A new invitation or counter
+  // still needs the player's decision, even when it accompanies enthusiastic prose.
+  const proposed = readset.residentProposal;
+  const plan = proposed ?? readset.proposedTime;
+  const captured =
+    proposed &&
+    readset.meetingChoices?.some(
+      (choice) =>
+        choice.actorId === proposed.actorId &&
+        memoryHash(choice.time) === memoryHash(proposed.time) &&
+        choice.replaces === proposed.replaces &&
+        (!planProse || choice.activity === proposed.activity),
+    );
+  const now = new Date(acceptedAt);
+  const answering = readset.proposedTime;
+  const canReply = answering?.replyTo && !proposalProblem(scheduledWorld, answering, now);
+  const destination =
+    proposed &&
+    captured &&
+    (!answering?.replyTo || canReply) &&
+    scenePlanDestination(scheduledWorld, scene, proposed, now);
+  let agreed: string | undefined;
   if (
-    planProse &&
     plan &&
-    readset.explicitPlanning &&
-    readset.focusedDecision?.offered &&
-    readset.focusedDecision.actorId === plan.actorId &&
-    availableProposalAppointment(scheduledWorld, plan.actorId, plan.time, acceptedAt)
+    !proposalProblem(scheduledWorld, plan, now) &&
+    (proposed
+      ? destination &&
+        !proposalCommitments(scheduledWorld, plan).length &&
+        (planProse
+          ? readset.focusedDecision?.actorId === plan.actorId
+          : readset.scenePassage?.planners?.includes(plan.actorId))
+      : planProse &&
+        readset.explicitPlanning &&
+        readset.focusedDecision?.offered &&
+        readset.focusedDecision.actorId === plan.actorId &&
+        (!readset.proposedCommitments ||
+          memoryHash(proposalCommitments(scheduledWorld, plan)) === readset.proposedCommitments))
   ) {
     const { actorId, activity, time } = plan;
     const actor = source.actors.find((a) => a.id === actorId);
     const player = source.actors.find((a) => a.id === "player");
     const witnessed = source.lines.flatMap((line, index) =>
+      (planProse || (line.suggestsPlan && (line.contributorId ?? line.speakerId) === actorId)) &&
       !line.contactHidden &&
       !line.narratorOnly &&
       line.heardBy.includes(actorId) &&
@@ -1253,19 +1285,48 @@ export function acceptNarrationContinuity(
         about: [{ id: actorId, incarnation: actor.incarnation }],
         sourceIds: [proof.id],
         offer: { proposer: actorId, participants },
-        agenda: { actorId, activity, time: structuredClone(time), kind: "offer", confirmable: true },
+        agenda: {
+          actorId,
+          activity,
+          time: structuredClone(time),
+          kind: "offer",
+          confirmable: true,
+          ...(plan.replaces && { replaces: plan.replaces }),
+          ...(!proposed && readset.proposedCommitments && { commitments: readset.proposedCommitments }),
+        },
       };
-      sceneAgendaEvidence(scheduledWorld, write, readset, [proof], acceptedAt);
+      sceneAgendaEvidence(
+        scheduledWorld,
+        write,
+        destination
+          ? {
+              ...readset,
+              explicitPlanning: true,
+              agendaVenues: [{ id: destination.venue.id, zones: [destination.zone.id] }],
+            }
+          : readset,
+        [proof],
+        acceptedAt,
+      );
       continuity = applyContinuityWrite(continuity, write, {
         ...admission,
         protectedRoots: [],
         sources: [proof],
         supplied: [],
       });
+      if (!proposed && readset.proposedCommitments)
+        agreed = continuity.receipts[admission.operationId + ":" + write.id]?.roots[0];
       commandReceipts.push(receipt);
       additionalSources.push(proof);
       receiptDependencies[proof.unitId] = witnessed.map((segment) =>
-        continuitySourceUnit(bindNarrationSource({ segment, perceive: { kind: "seen" } }, source)),
+        continuitySourceUnit(
+          bindNarrationSource(
+            reply.segments.find((b) => b.id === segment)?.kind === "dialogue"
+              ? { segment }
+              : { segment, perceive: { kind: "seen" } },
+            source,
+          ),
+        ),
       );
     }
   }
@@ -1569,5 +1630,7 @@ export function acceptNarrationContinuity(
   }
   state.residentPlans = scheduledWorld.residentPlans;
   state.villagers = scheduledWorld.villagers;
+  if (canReply && answering?.replyTo && planProse) declineInvitation(state, answering.actorId, answering.replyTo, now);
+  if (agreed && plan) confirmAgreedPlan(state, plan.actorId, agreed, now);
   return { ...selection, rejected, episode: episodes.records.at(-1)! };
 }

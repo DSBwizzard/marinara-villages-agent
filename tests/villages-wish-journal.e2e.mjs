@@ -219,7 +219,7 @@ await withBrowser(browser, async () => {
     const artBox = await art.boundingBox();
     await chooseSection("Wishes");
     await expect(profile.getByRole("region", { name: "Known wishes" })).toBeVisible();
-    await expect(profile.getByText("Feddy tends the orchard.")).toBeVisible();
+    await expect(profile.getByText("Feddy tends the orchard.")).toBeHidden();
     assert.deepEqual(await profile.getByRole("heading", { name: "Feddy", level: 1 }).boundingBox(), nameBox);
     assert.deepEqual(await art.boundingBox(), artBox, "Wishes retains the profile artwork and its position");
     assert.equal(privateReads, 0);

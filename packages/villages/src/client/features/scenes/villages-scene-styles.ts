@@ -168,11 +168,22 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
   background:var(--primary); color:var(--primary-foreground); font:inherit; cursor:pointer;
 }
 .villages-scene-appointment section > button:disabled { opacity:.6; cursor:default; }
-@media(max-width:540px) {
-  .villages-founding-dialog.villages-scene-appointment {
-    inset:auto 0 max(.75rem,env(safe-area-inset-bottom)); margin:0 auto;
-  }
-}
+.villages-scene-appointment header, .villages-plan-person, .villages-plan-actions { display:flex; align-items:center; gap:.55rem; }
+.villages-plan-avatar { position:relative;display:grid;place-items:center;background:color-mix(in srgb,var(--primary) 24%,transparent); width:3rem; height:3rem; border-radius:.75rem; flex:none; overflow:hidden; object-fit:cover; }
+.villages-plan-avatar img {width:100%;height:100%;object-fit:cover;}
+.villages-scene-planning summary {cursor:pointer;padding:.35rem 0;}
+.villages-plan-card { display:grid; gap:.3rem; border:1px solid var(--border); background:color-mix(in srgb,var(--primary) 9%,transparent); padding:.85rem; border-radius:.75rem; }
+.villages-plan-card time,.villages-plan-day {font-weight:600;}
+.villages-plan-actions {flex-wrap:wrap;justify-content:end;margin-top:.5rem;}
+.villages-scene-appointment .villages-plan-actions button, .villages-scene-planning form button {min-height:44px;border:1px solid var(--border); border-radius:.6rem;padding:.45rem .65rem;cursor:pointer;font:inherit;background:var(--popover);color:var(--foreground);}
+.villages-scene-appointment .villages-plan-actions .villages-plan-accept,.villages-scene-planning form button[type=submit],.villages-scene-planning form button[aria-pressed=true] {background:var(--primary);color:var(--primary-foreground);}
+.villages-scene-appointment .villages-plan-warning,.villages-scene-appointment [role=alert] {border-left:.22rem solid #d89234;padding:.35rem .55rem;background:#d8923417;}
+.villages-scene-appointment.villages-scene-planning form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));font-size:.92rem;}
+.villages-scene-planning form :is(.villages-plan-wide,fieldset,p),.villages-scene-planning form>button:first-of-type {grid-column:1/-1;}
+.villages-scene-appointment.villages-scene-planning :is(input,select,.villages-scene-editor) {width:100%;box-sizing:border-box;background:var(--popover);color:var(--foreground);padding:.45rem;border:1px solid var(--border);border-radius:.55rem;min-height:2.6rem;font-size:1rem;}
+.villages-scene-planning .villages-plan-wide .villages-scene-editor {margin:.35rem 0;min-height:4.5rem;max-height:8rem;}
+.villages-scene-planning .villages-plan-wide p {font-size:.84rem;margin-top:.3rem;overflow-wrap:anywhere;}
+.villages-scene-appointment form button:disabled {opacity:.6;cursor:default;}
 .${tag}-room-screen .${tag}-scene-notice-chips .${tag}-room-notices { position: static; }
 .${tag}-room-screen .${tag}-scene-notice-chips :is(.${tag}-room-stars, .${tag}-scene-error-panel) { top: calc(100% + .5rem); left: 0; max-width: 100%; }
 .${tag}-room-screen .${tag}-scene-travel-card {

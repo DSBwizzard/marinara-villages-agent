@@ -287,6 +287,7 @@ export function decodeTaggedSceneReply(
   value: Record<string, unknown> | null;
   repaired?: true;
   offered?: true;
+  residentProposal?: NarrationReadset["residentProposal"];
   acceptedProposal?: true;
   issue?: SceneReplyIssue;
 } {
@@ -383,6 +384,14 @@ export function decodeTaggedSceneReply(
   // Preserve paragraph and speaker boundaries for playback. Without a resolver these lines cannot grant speech evidence.
   const publicAnswer = (prose: string) => readScenePassage(prose, { kind: "room", actors: [], publicLines: true });
   if (focus?.reply === "offer") {
+    if (focus.kind === "plan" && readset.meetingChoices?.length) {
+      const counter = /^\[counter ([1-9]\d?)\]\s+([^\[\]{}<>\x60]+)$/u.exec(content.trim());
+      const choice = counter && readset.meetingChoices[Number(counter[1]) - 1];
+      if (counter && choice?.actorId === focus.actorId) {
+        const answer = publicAnswer(counter[2]);
+        return { ...answer, ...(answer.value && { residentProposal: choice }) };
+      }
+    }
     const [yes, no] = INVITATION_OUTCOMES[focus.kind === "plan" && focus.planAnswer ? "planAnswer" : focus.kind];
     // A single misplaced public invitation marker has no authority. Preserve its surrounding dialogue.
     const marker = "[" + yes + "]";
@@ -406,6 +415,21 @@ export function decodeTaggedSceneReply(
       readset.npcCandidates,
       readset.npcSpeakerLabels,
     );
+    let residentProposal: NarrationReadset["residentProposal"];
+    if (readset.meetingChoices?.length) {
+      let count = 0;
+      content = content.replace(
+        /^([^:\r\n]+):[ \t]*\[plan ([1-9]\d?) *\| *([^\[\]\r\n]{1,240})\](?=[ \t]+\S)/gmu,
+        (_raw, name: string, number: string, activity: string) => {
+          const choice = readset.meetingChoices?.[Number(number) - 1];
+          const actor = directory.resolveAlias(name)?.id ?? directory.shortCaption(name);
+          if (++count === 1 && choice && choice.actorId === actor && activity.trim())
+            residentProposal = { ...choice, activity: activity.trim() };
+          else residentProposal = undefined;
+          return name + ": [plan]";
+        },
+      );
+    }
     const meet =
       readset.scenePassage.meetLocal &&
       /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\]:?[ \t]+([^\r\n]+)/u.exec(content);
@@ -418,7 +442,8 @@ export function decodeTaggedSceneReply(
       (name, exact) => directory.resolveAlias(name)?.id ?? (exact ? undefined : directory.shortCaption(name)),
       readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
     );
-    if (!meet || !answer.value || !readset.localNpcBeats) return answer;
+    if (!meet || !answer.value || !readset.localNpcBeats)
+      return residentProposal && answer.value ? { ...answer, residentProposal } : answer;
     const name = meet[1].trim(),
       label = meet[2].trim();
     const matches = readset.npcCandidates.filter(({ npc }) => npcNameKey(npc.name) === npcNameKey(name));

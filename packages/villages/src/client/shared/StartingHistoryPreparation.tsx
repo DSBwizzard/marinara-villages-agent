@@ -7,6 +7,36 @@ import { useVillageActivity } from "./activity.js";
 import { request } from "./api.js";
 import { HistoryClarifications } from "./HistoryClarifications.js";
 import { createVillagesClientId } from "./request-id.js";
+export function ArrivalHistory({
+  snapshot,
+  onChange,
+}: {
+  snapshot: VillageSnapshot;
+  onChange(snapshot: VillageSnapshot): void;
+}) {
+  const history = snapshot.arrivalHistory;
+  if (!history) return null;
+  return (
+    <StartingHistoryPreparation
+      people={[...snapshot.villagers, ...(snapshot.visitors ?? [])]
+        .filter((person) => history.people.includes(person.characterId))
+        .map((person) => person.name)}
+      jobs={snapshot.backgroundWork}
+      conflict={history.conflict}
+      loreReview={history.loreReview}
+      onChange={async () => onChange(await request<VillageSnapshot>("/setup/preparation"))}
+      retryMissing={async () =>
+        onChange(
+          await request<VillageSnapshot>("/setup/preparation/retry", {
+            method: "POST",
+            body: JSON.stringify({ actionId: createVillagesClientId() }),
+          }),
+        )
+      }
+    />
+  );
+}
+
 export function StartingHistoryPreparation({
   conflict,
   connections,

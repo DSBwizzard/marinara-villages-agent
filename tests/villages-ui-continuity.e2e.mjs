@@ -46,7 +46,7 @@ function Harness(){
  onInspectSection={setInspection} onVenue={id=>window.h.openedVenue=id} inspectors={{
  wishes:<VillagerWishJournal request={request} characterId={actor} prefix='v' inspect/>,
  memories:<VillagerMemoriesPanel characterId={actor} library={library} busy={false} onQuery={(query,signal)=>loadMemory(signal,query)} onForget={()=>{}}/>,
- overview:<pre>{JSON.stringify(agendas)}</pre>
+ agenda:<pre>{JSON.stringify(agendas)}</pre>
  }}/></RetainedView><p role='alert'>{error}</p></VillageActivity>;
 }createRoot(document.getElementById('root')).render(<Harness/>);`,
     loader: "tsx",
@@ -230,6 +230,8 @@ await withBrowser(browser, async () => {
     const chooseSection = async (label) => {
       if (["Agenda", "Venues"].includes(label))
         return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (panelWidth > 700 && label === "Memories")
+        return tabs.getByRole("combobox", { name: "More sections" }).selectOption({ label });
       return panelWidth <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
@@ -239,13 +241,14 @@ await withBrowser(browser, async () => {
         ? page.getByRole("combobox", { name: "Section" })
         : tabs.getByRole("button", { name: "Relationships", exact: true });
     const overview = page.getByRole("region", { name: "Overview content" });
-    await expect(overview.getByRole("group", { name: "Day planner" })).toBeVisible();
+    await overview.getByText("Home and work", { exact: true }).click();
+    await expect(overview.getByRole("group", { name: "Day planner" })).toHaveCount(0);
 
     const scroller = page.locator(
       panelWidth <= 700 ? ".marinara-capability-villages-dossier-root" : ".marinara-capability-villages-dossier-book",
     );
     const position = await scroller.evaluate((element) => {
-      element.style.height = "320px";
+      element.style.height = "180px";
       element.style.maxHeight = "320px";
       element.scrollTop = 60;
       return element.scrollTop;

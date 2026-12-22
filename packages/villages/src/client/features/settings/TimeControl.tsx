@@ -5,7 +5,7 @@ import {
   type TokenBreakdown,
   type TokenTotals,
 } from "../../../shared/contracts/automatic-usage.js";
-import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
+import { ArrivalHistory } from "../../shared/StartingHistoryPreparation.js";
 import { DebugHeader, WeeklyPlanner, type DebugPage, type DebugNavigation } from "./WeeklyPlanner.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
@@ -888,21 +888,7 @@ export function VillageTimeControl({
       </header>
       {snapshot?.arrivalHistory ? (
         <div className="extra">
-          <StartingHistoryPreparation
-            people={missing.map((person) => person.name)}
-            jobs={snapshot.backgroundWork}
-            conflict={snapshot.arrivalHistory.conflict}
-            loreReview={snapshot.arrivalHistory.loreReview}
-            onChange={async () => onAdvanced(await request<VillageSnapshot>("/setup/preparation"))}
-            retryMissing={async () =>
-              onAdvanced(
-                await request<VillageSnapshot>("/setup/preparation/retry", {
-                  method: "POST",
-                  body: JSON.stringify({ actionId: createVillagesClientId() }),
-                }),
-              )
-            }
-          />
+          <ArrivalHistory snapshot={snapshot} onChange={onAdvanced} />
         </div>
       ) : (
         <p className="details">Starting histories are ready.</p>

@@ -21,6 +21,9 @@ export type NarrationReadset = {
   visitorIntroductionFarewell?: true | 2;
   visitorIds?: string[];
   explicitPlanning?: true;
+  meetingChoices?: import("../../../shared/contracts/agenda.js").ScenePlan[];
+  residentProposal?: import("../../../shared/contracts/agenda.js").ScenePlan;
+  proposedCommitments?: string;
   proposedTime?: import("../../../shared/contracts/agenda.js").ScenePlan;
   agendaAvailability?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaAvailability>;
   agendaOptions?: {

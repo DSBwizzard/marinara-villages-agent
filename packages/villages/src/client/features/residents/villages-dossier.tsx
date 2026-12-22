@@ -14,7 +14,8 @@ import type { ResidentSprite } from "../../../shared/contracts/village.js";
 import { ResidentArtwork } from "./ResidentArtwork.js";
 import { WeeklyAgenda } from "../../shared/WeeklyAgenda.js";
 
-export type DossierSection = "overview" | "relationships" | "wishes" | "memories" | "arrangements" | "venues";
+export type DossierSection =
+  "overview" | "agenda" | "relationships" | "wishes" | "memories" | "arrangements" | "venues";
 type ProfileSection = DossierSection | "tools";
 export type DossierNavigation = {
   actorId: string;
@@ -33,9 +34,10 @@ function readingArea(content: HTMLElement | null) {
       ? book
       : content;
 }
-const sections: DossierSection[] = ["overview", "relationships", "wishes", "memories", "arrangements"];
+const sections: DossierSection[] = ["overview", "agenda", "relationships", "wishes", "memories", "arrangements"];
 const titles: Record<ProfileSection, string> = {
   overview: "Overview",
+  agenda: "Agenda",
   relationships: "Relationships",
   wishes: "Wishes",
   memories: "Memories",
@@ -54,6 +56,7 @@ export type DossierVenue = {
 export function DossierIcon({ name }: { name: DossierSection | "inspect" }) {
   if (name === "arrangements" || name === "venues" || name === "overview") return <VillageIcon name="places" />;
   const paths = {
+    agenda: <path d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4" />,
     relationships: (
       <>
         <path d="M20 5c-3-3-6-1-8 1-2-2-5-4-8-1-4 4 1 9 8 15 7-6 12-11 8-15Z" />
@@ -165,7 +168,10 @@ export function VillagerDossier({
   const showingSprites = !!spriteManager;
   const canReadProfile = !visitor || visitor.met;
   const visibleSections = visitor
-    ? sections.filter((tab) => tab !== "wishes" && tab !== "arrangements" && (canReadProfile || tab === "overview"))
+    ? sections.filter(
+        (tab) =>
+          tab !== "agenda" && tab !== "wishes" && tab !== "arrangements" && (canReadProfile || tab === "overview"),
+      )
     : sections;
   const [section, setSection] = useState<ProfileSection>(
     navigation.section ?? (navigation.wishId ? "wishes" : "overview"),
@@ -324,17 +330,16 @@ export function VillagerDossier({
               <article className={`${P}-dossier-journal`} aria-label={`${name} journal`}>
                 <div className={`${P}-dossier-journal-content`}>
                   <h1>{name}</h1>
+                  {visitorStatus ? (
+                    <div className={`${P}-dossier-biography`}>
+                      <p>{visitorStatus}</p>
+                    </div>
+                  ) : null}
                   {inspect && (
                     <button type="button" onClick={() => setInspect(false)}>
                       Exit REPAIR
                     </button>
                   )}
-                  <div className={`${P}-dossier-biography`}>
-                    {visitorStatus ? <p>{visitorStatus}</p> : villager?.summary ? <p>{villager.summary}</p> : null}
-                    {villager?.missing ? (
-                      <p className={`${P}-dossier-warning`}>Card missing · saved character remains available.</p>
-                    ) : null}
-                  </div>
                 </div>
               </article>
             </div>
@@ -344,11 +349,27 @@ export function VillagerDossier({
                 aria-label={visitor ? "Visitor profile sections" : "Villager profile sections"}
               >
                 <div>
-                  {visibleSections.map((tab) => (
+                  {visibleSections.slice(0, 4).map((tab) => (
                     <button type="button" key={tab} aria-pressed={section === tab} onClick={() => choose(tab)}>
                       {titles[tab]}
                     </button>
                   ))}
+                  {visibleSections.length > 4 && (
+                    <select
+                      aria-label="More sections"
+                      value={visibleSections.slice(4).includes(section as DossierSection) ? section : ""}
+                      onChange={(event) => choose(event.target.value as DossierSection)}
+                    >
+                      <option value="" disabled>
+                        More
+                      </option>
+                      {visibleSections.slice(4).map((tab) => (
+                        <option key={tab} value={tab}>
+                          {titles[tab]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <label className={`${P}-dossier-section-picker`}>
                   <span className={`${P}-sr-only`}>Section</span>
@@ -429,8 +450,8 @@ export function VillagerDossier({
                           <button
                             type="button"
                             onClick={() => {
-                              positions.current.overview = 0;
-                              choose("overview", true);
+                              positions.current.agenda = 0;
+                              choose("agenda", true);
                             }}
                           >
                             View private Agenda
@@ -448,6 +469,14 @@ export function VillagerDossier({
                     {visited.includes("overview") ? (
                       <RetainedView active={section === "overview"} label="Overview content">
                         <div className={`${P}-dossier-overview`}>
+                          <div className={`${P}-dossier-biography`}>
+                            {!visitorStatus && villager?.summary ? <p>{villager.summary}</p> : null}
+                            {villager?.missing ? (
+                              <p className={`${P}-dossier-warning`}>
+                                Card missing. You can still play with this character.
+                              </p>
+                            ) : null}
+                          </div>
                           {visitor ? (
                             <div className={`${P}-visitor-overview`}>
                               {firstMetLabel ? (
@@ -458,31 +487,13 @@ export function VillagerDossier({
                               {visitorActions ? <div className={`${P}-visitor-actions`}>{visitorActions}</div> : null}
                             </div>
                           ) : null}
-                          {!canReadProfile ? null : !relationships ? (
-                            <p role="status">Reading profile…</p>
-                          ) : !profile ? (
-                            <p role="status">
-                              {relationships.starting?.pending
-                                ? "Profile information is still being prepared."
-                                : "Profile information is unavailable."}
-                            </p>
-                          ) : villager && !visitor ? (
-                            <div className={`${P}-dossier-sheet`}>
-                              {inspectedSection("overview") && viewing !== false ? inspectors.overview : null}
-                              <WeeklyAgenda
-                                key={inspect && viewing !== false ? "inspect" : "player"}
-                                actorId={navigation.actorId}
-                                inspect={inspect && viewing !== false}
-                                refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
-                                request={request}
-                                date={agendaDate}
-                                onDate={setAgendaDate}
-                              />
-                            </div>
-                          ) : null}
                           <div ref={setSignatureSurface} />
                           {!visitor ? (
-                            <Sheet title="Home and work" icon="venues">
+                            <details className={`${P}-profile-homes`}>
+                              <summary>
+                                <DossierIcon name="venues" />
+                                Home and work
+                              </summary>
                               {venues.some((venue) => venue.publicConnections.length) ? (
                                 <ul>
                                   {venues.flatMap((venue) =>
@@ -496,8 +507,30 @@ export function VillagerDossier({
                               ) : (
                                 <p>No home or workplace assigned.</p>
                               )}
-                            </Sheet>
+                            </details>
                           ) : null}
+                        </div>
+                      </RetainedView>
+                    ) : null}
+                    {!visitor && visited.includes("agenda") ? (
+                      <RetainedView active={section === "agenda"} label="Agenda content">
+                        <div className={`${P}-dossier-overview`}>
+                          {relationships && profile ? (
+                            <div className={`${P}-dossier-sheet`}>
+                              {inspectedSection("agenda") && viewing !== false ? inspectors.agenda : null}
+                              <WeeklyAgenda
+                                key={inspect && viewing !== false ? "inspect" : "player"}
+                                actorId={navigation.actorId}
+                                inspect={inspect && viewing !== false}
+                                refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
+                                request={request}
+                                date={agendaDate}
+                                onDate={setAgendaDate}
+                              />
+                            </div>
+                          ) : relationships ? null : (
+                            <p role="status">Reading Agenda…</p>
+                          )}
                         </div>
                       </RetainedView>
                     ) : null}

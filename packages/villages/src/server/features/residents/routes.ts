@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { type CharacterParams, fail, readCharacterId } from "../../adapters/http/route-support.js";
-import { badRequest } from "../../domain/rules/errors.js";
+import { sceneQueries } from "../scenes/services.js";
+import { badRequest, conflict } from "../../domain/rules/errors.js";
 import { buildVillageAgendas, clearVillagerAgenda, rebuildResidentAgendas } from "../residents/resident-agendas.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import { mutateVillageState, readVillageState } from "../world/village-store.js";
@@ -18,7 +19,12 @@ import { generateResidentSignature, readResidentSignature } from "./resident-sig
 import { socialMail } from "./social-mail.js";
 import { continuityWishes } from "../../domain/rules/continuity-library.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { agendaWeek, cancelAgendaAppointment, confirmAgendaAppointment } from "../../domain/rules/agenda-overview.js";
+import {
+  agendaWeek,
+  canAnswerAppointment,
+  confirmAgendaAppointment,
+  declineInvitation,
+} from "../../domain/rules/agenda-overview.js";
 import { readKeepsakes } from "../../domain/rules/mailbox-view.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { keepsakeArt } from "./keepsake-art.js";
@@ -301,20 +307,31 @@ export function registerAgendaRoutes(engine: FastifyInstance) {
     try {
       const id = readCharacterId(request.params.characterId);
       const command = z
-        .object({ token: z.string().regex(/^[a-f0-9]{64}$/u), cancel: z.literal(true).optional() })
+        .object({
+          token: z.string().regex(/^[a-f0-9]{64}$/u),
+          sceneId: z.string().trim().min(1),
+          decline: z.literal(true).optional(),
+        })
         .strict()
         .safeParse(request.body);
-      if (!command.success) throw badRequest("Choose an appointment from the Agenda.");
-      const { token, cancel } = command.data;
-      const state = await mutateVillageState(
-        (world) => {
-          const now = villageNow(world.clock?.advanceMs ?? 0);
-          if (cancel) cancelAgendaAppointment(world, id, token, now);
-          else confirmAgendaAppointment(world, id, token, now);
-        },
-        { memories: true },
-      );
-      return agendaWeek(state, id, villageNow(state.clock?.advanceMs ?? 0), false);
+      if (!command.success) throw badRequest("Talk to the villager in person to change plans.");
+      const { token, sceneId, decline } = command.data;
+      return await sceneQueries().withSceneDecision(sceneId, async (scene) => {
+        const state = await mutateVillageState(
+          (world) => {
+            if (!canAnswerAppointment(world, scene, id))
+              throw conflict(
+                "Return to the villager and finish the current turn before answering.",
+                "APPOINTMENT_CHANGED",
+              );
+            const now = villageNow(world.clock?.advanceMs ?? 0);
+            if (decline) declineInvitation(world, id, token, now);
+            else confirmAgendaAppointment(world, id, token, now);
+          },
+          { memories: true },
+        );
+        return agendaWeek(state, id, villageNow(state.clock?.advanceMs ?? 0), false);
+      });
     } catch (error) {
       return fail(reply, error, "confirming an appointment");
     }

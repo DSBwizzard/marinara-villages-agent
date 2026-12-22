@@ -9,6 +9,7 @@ export type SocialPlan = {
   revisions: Record<string, string>;
   kind: "meeting" | "avoidance";
   status: "planned" | "completed" | "cancelled" | "missed";
+  attendanceOrder?: number;
   followThrough?: true;
   continuation?: { owner: string; key: string };
   personal?: true;
@@ -28,6 +29,7 @@ export type ResidentPlans = {
   plans: SocialPlan[];
   invitations?: import("../decoding/resident-plans-codec.js").PendingInvitation[];
   appointments?: import("zod").infer<typeof import("../decoding/agenda-codec.js").playerAppointments>;
+  declinedTerms?: string[];
   appointmentRepairs?: Record<string, { operationId: string; at: string }>;
   activities?: Record<string, SceneFollowup>;
 };

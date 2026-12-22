@@ -81,6 +81,7 @@ import { liveSceneEncounterConflicts, sameSceneRoutine } from "../../domain/rule
 import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import {
   acceptSocialPlan,
+  competingRevision,
   completeSocialPlan,
   sceneMeeting,
   recordSocialAttendance,
@@ -687,7 +688,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         booked,
         recent: pending ? [...recent, pending.row] : recent,
         ...(!reply && knowsPlayer ? { player: { name: readPlayerIdentity(state).name, perspective } } : {}),
-        ...(reply ? { reply } : {}),
+        ...(reply
+          ? {
+              reply,
+              promiseChoices: Object.fromEntries(
+                plans.flatMap((p) => {
+                  const revision = competingRevision(state, actor, p);
+                  return revision ? [[p.id, revision]] : [];
+                }),
+              ),
+            }
+          : {}),
       },
     };
   }
@@ -1601,7 +1612,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const offers = input.context.plans
           .filter((p) => p.id === first.id || p.id === (proposal.resolvedOffer?.alternative ?? sent.alternative))
           .sort((a, b) => Number(b.id === first.id) - Number(a.id === first.id));
-        const live = offers.filter((p) => socialPlanValid(next, p, now));
+        const live = offers.filter((p) => !competingRevision(next, by, p) && socialPlanValid(next, p, now));
         const note = {
           id: opportunity.id,
           by,
@@ -1661,7 +1672,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         intent && "counter" in intent && intent.counter && intent.instead && personal?.reply && !personal.reply.counter
           ? personal.counters?.find((_, i) => intent.counter === "T" + (i + 1))
           : undefined;
-      const counterOpen = !!counter && socialPlanValid(next, counter.plan, now);
+      const counterOpen =
+        !!counter && !competingRevision(next, by, counter.plan) && socialPlanValid(next, counter.plan, now);
       if (counter && counterOpen && personal?.reply && intent && "instead" in intent && intent.instead) {
         const original = input.context.plans[0]!;
         const sameRoom = original.venueId === counter.plan.venueId && original.zoneId === counter.plan.zoneId;
@@ -1716,6 +1728,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         now,
         linkedWish,
         job?.simulation,
+        personal?.reply && selectedId
+          ? { actor: personal.reply.to, revision: personal.promiseChoices?.[selectedId] }
+          : undefined,
       );
       if (invite) {
         const ids = [invite.by, invite.to],
