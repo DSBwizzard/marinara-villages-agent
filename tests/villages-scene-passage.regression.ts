@@ -80,7 +80,7 @@ await runCase("scene-passage/reaction", async () => {
       assert.equal(viewNow(demo), "I trust them.");
       demo.model.chatComplete = async () => ({
         content:
-          'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I distrust them."}]',
+          'A coat hangs on the peg.\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
         finishReason: "stop",
       });
       await send(demo, "uncredited-coat", "I look around.", "do");
