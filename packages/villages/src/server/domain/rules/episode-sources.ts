@@ -18,6 +18,21 @@ export function* positionedEpisodeLines(
   }
 }
 
+// The starting positions cannot establish where a later conversation took place.
+export function witnessedMeetingRoom(episode: AcceptedEpisode, lineId: string, listener: string, speaker: string) {
+  for (const { line, positions } of positionedEpisodeLines(episode)) {
+    if (line.id !== lineId) continue;
+    const room = positions.get(listener);
+    return line.speakerId === speaker &&
+      (!line.contactHidden || episode.opportunity) &&
+      !line.contactReport &&
+      line.heardBy.includes(listener) &&
+      room === positions.get(speaker)
+      ? room
+      : undefined;
+  }
+}
+
 /** A visible arrival needs the accepted arrival or crossing and the sight on its own beat. */
 export function witnessedNpcArrivals(episode: AcceptedEpisode) {
   return episode.commandReceipts.flatMap((receipt) => {

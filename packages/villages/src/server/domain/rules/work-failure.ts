@@ -66,6 +66,8 @@ const workProblemCodes: Partial<Record<WorkFailure["cause"], SupportCode>> = {
 };
 
 export function supportWorkDiagnostic(failure?: WorkFailure): SupportDiagnostic | undefined {
+  if (failure?.cause === "storage_application" && failure.stage === "application")
+    return { code: "WORK_APPLICATION_FAILED" };
   const code = failure && workProblemCodes[failure.cause];
   return code ? { code } : undefined;
 }

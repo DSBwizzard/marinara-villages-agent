@@ -72,6 +72,7 @@ export function liveSceneEncounterConflicts(village: VillageState, scene: VenueS
   if (!scene || scene.status === "closed" || scene.villageSeed !== village.seed) return new Set();
   const at = new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const scheduled = villagePresence(village, at.getHours() * 60 + at.getMinutes(), at);
+  const guest = visitorPosition(village, at, scheduled);
   const positions = sceneAccessContext(scene).positions ?? {};
   const moved = village.villagers
     .filter((row) => {
@@ -84,6 +85,13 @@ export function liveSceneEncounterConflicts(village: VillageState, scene: VenueS
       );
     })
     .map((row) => row.characterId);
+  if (guest) {
+    const id = guest.person.characterId;
+    if (Object.hasOwn(positions, id) || scene.sceneAttendance?.occupants.some((o) => o.characterId === id)) {
+      scheduled.set(id, { id: guest.venueId, zoneId: guest.zoneId, name: guest.name, kind: "venue", image: null });
+      moved.push(id);
+    }
+  }
   return new Set(
     moved.filter(
       (id) =>

@@ -42,6 +42,9 @@ export type VillageAgenda = {
 export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned";
 
 export type VillageAgendaBlock = {
+  /** Local planning hints only. Never a receipt, new work agreement or access grant. */
+  pursuit?: "habit" | "interest" | "volunteer";
+  project?: { key: string; step: number; displaced?: true };
   restKind?: "sleep" | "other" | "nap";
   purpose?: AgendaPurpose;
   essential?: boolean;
@@ -56,9 +59,6 @@ export type VillageAgendaBlock = {
 /** One library card the village has adopted. */
 export type VillageCardCharacter = {
   incarnation: string;
-  relationshipScene?: { id: string; endedAt: string; answerSceneId?: string };
-  perceptionDue?: { id: string; at: string };
-  perceptionAssessed?: string;
   letterFontId: string;
   identityDescription?: import("../../../shared/contracts/resident-description.js").ResidentIdentityDescription & {
     initialGenerationComplete: boolean;
@@ -409,7 +409,7 @@ export type { VillageBackgroundPace } from "../../../shared/contracts/village.js
 
 export type ResidentPlanningOpportunity = {
   id: string;
-  kind: "encounter" | "routine" | "world" | "relationship" | "activity";
+  kind: "encounter" | "routine" | "world" | "activity";
   startsAt: string;
   endsAt: string;
   actorIds: string[];
@@ -427,10 +427,11 @@ export type ReturnCatchupBatch = {
   budgetDate: string;
   opportunityLimit: number;
   dailyReviewLimit?: number;
+  retryIncluded?: true;
+  simulationPace?: VillageBackgroundPace;
   from?: string;
   until?: string;
   reason?: string;
-  relationshipRefresh?: true;
   opportunities?: ResidentPlanningOpportunity[];
   records?: {
     opportunityId: string;
@@ -468,6 +469,7 @@ export type ReturnCatchupCapture = {
     | "playerIdentityRepair"
     | "playerPersonaMissing"
     | "villagers"
+    | "visitors"
     | "venues"
     | "residences"
     | "residentPlans"
@@ -598,6 +600,7 @@ export type VillageState = {
   clock: import("../../../shared/contracts/clock.js").VillageClockRecord | null;
   /** Optional resident planning and Wish pace; deterministic life always advances. */
   backgroundPace: VillageBackgroundPace;
+  villageLife?: import("../../../shared/contracts/village.js").VillageLife;
   /** Last local calendar day on which resident planning committed. */
   lastPlanningDate: string;
   planningUsage: { dateKey: string; count: number };

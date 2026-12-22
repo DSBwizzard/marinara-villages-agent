@@ -9,9 +9,7 @@ import {
   continuityOfferSource,
   sceneAppointmentOffer,
   assertContinuitySoundIdentity,
-  isRelationshipEvent,
   witnessedSubject,
-  perceivedContinuitySource,
 } from "./continuity.js";
 import {
   circumstanceRoomOrigins,
@@ -510,13 +508,7 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
                 (first.length === 1 &&
                   version.class === "perspective" &&
                   version.about.length === 1 &&
-                  witnessedSubject(version.sources, owner.id, version.about[0].id, episode.id)) ||
-                (first.length === 1 &&
-                  (version.relationshipScore !== undefined ||
-                    version.romanticInterest !== undefined ||
-                    version.perceptionChanged) &&
-                  version.sources.every((source) => perceivedContinuitySource(source, owner.id)) &&
-                  version.sources.some((source) => source.episodeId === episode.id && isRelationshipEvent(source)))) &&
+                  witnessedSubject(version.sources, owner.id, version.about[0].id, episode.id))) &&
               record.heads[key]
             );
           }),

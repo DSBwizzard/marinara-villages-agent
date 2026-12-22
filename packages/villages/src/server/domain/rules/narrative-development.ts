@@ -102,7 +102,8 @@ const revision = (value: unknown): number => {
   return Number(value);
 };
 const stamp = (value: unknown): string => {
-  if (typeof value !== "string" || new Date(value).toISOString() !== value) throw badGateway("Invalid narrative time.");
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value)
+    throw badGateway("Invalid narrative time.");
   return value;
 };
 export function ensureNarrative(state: VillageState, at: string): NarrativeState {

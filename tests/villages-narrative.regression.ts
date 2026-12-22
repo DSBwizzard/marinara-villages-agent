@@ -1216,6 +1216,19 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     attempts: [{ id: "saved-attempt", date: "2026-10-29", at, origin: "world" }],
   };
   assert.equal(preferredActivityLane(fixture.state), "resident");
+  for (const development of [
+    {},
+    { ...proposal(queued.input.grant), weather: { description: "heavy rain", endsAt: "tomorrow", supersedes: null } },
+  ]) {
+    answers = [{ quiet: false, development }];
+    await assert.rejects(
+      () => service.handler.generate(queued.input),
+      (error: unknown) =>
+        error instanceof WorkFailureError &&
+        error.failure.cause === "invalid_reply" &&
+        error.failure.stage === "world-development",
+    );
+  }
   for (const result of [{}, { quiet: false }, { quiet: false, proposal: {} }]) {
     answers = [result];
     await assert.rejects(
@@ -1225,7 +1238,17 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     assert.equal(answers.length, 0, "An invalid combined response makes no hidden review request");
   }
   answers = [{ quiet: false, development: proposal(queued.input.grant) }];
+  const recover = (content: string, finishReason = "stop") =>
+    service.handler.recoverSavedResult!(queued.input, [
+      { status: "completed", lateResponse: true, fingerprint: "world", response: { content, finishReason } },
+    ]);
+  assert.deepEqual(recover('{"quiet":true}'), { quiet: true });
+  assert.throws(() => recover('{"quiet":true}', "length"), WorkFailureError);
+  assert.throws(() => recover("malformed"), WorkFailureError);
+  assert.throws(() => recover('{"quiet":false,"development":{}}'), WorkFailureError);
+  const sameReply = JSON.stringify(answers[0]);
   const gm = await service.handler.generate(queued.input);
+  assert.deepEqual(recover(sameReply), gm);
   assert.equal(gm.quiet, false);
   assert.equal(answers.length, 0, "A new world development uses one typed GM response");
 }

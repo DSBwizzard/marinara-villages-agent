@@ -451,12 +451,12 @@ try {
   ]) {
     await send('"One more?"', sentence, "held", undefined, (scene) => scene + "\n" + tail);
   }
-  const warmth = {
+  const view = {
     class: "perspective",
     owner: "mara",
     about: ["player"],
     text: "It matters that they listened.",
-    relationship: { impact: "small-positive" },
+    relationship: true,
     source: [{ spoken: 1 }],
   };
   const scored = await send(
@@ -468,7 +468,7 @@ try {
     "published",
     [
       {
-        ...warmth,
+        ...view,
         text: "It matters that they made room.",
         source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
       },
@@ -479,7 +479,8 @@ try {
     scoredWorld.continuity.versions.some(
       (v) =>
         scored.episode!.continuityVersionIds.includes(v.id) &&
-        (v.relationshipScore ?? 0) > 0 &&
+        v.relationship &&
+        v.text.includes("made room") &&
         v.sources.some(
           (s) => s.actorId === "player" && s.perceptions.some((p) => p.actorId === "mara" && p.channel === "sight"),
         ),
@@ -489,7 +490,7 @@ try {
     "I privately hope she'll like my compliment.",
     [{ who: "mara", parts: [{ words: "Listen." }] }],
     "partial",
-    [warmth],
+    [view],
   );
   const entrance = {
     who: "new:pat",

@@ -225,8 +225,8 @@ assert.equal(
   sceneryPrompt(["Entrance"], [], "Pixel art") + "\nShort lore",
 );
 authored.venues[0]!.imageContext = { useAssignedVillagerContext: false, useVisualLore: false };
-assert.equal(sceneryCharacterContext(authored, authored.venues[0]!), "");
-assert.match(sceneryCharacterContext(authored, authored.venues[0]!, "a"), /Careful/);
+assert.equal(sceneryCharacterContext(authored, authored.venues[0]!, "exterior"), "");
+assert.match(sceneryCharacterContext(authored, authored.venues[0]!, "private:a"), /Careful/);
 let fail = true,
   calls = 0,
   lastInput: any;

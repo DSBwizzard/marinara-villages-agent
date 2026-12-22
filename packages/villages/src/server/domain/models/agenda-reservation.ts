@@ -8,6 +8,7 @@ export type AgendaReservation = {
   venueId: string;
   zoneId?: string;
   activity: string;
+  continues?: string;
   replaces: "routine" | "flexible";
 };
 

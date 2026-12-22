@@ -20,7 +20,6 @@ import { letterFontFamily, useLetterFont } from "../../shared/letter-font-css.js
 import type { RepairController } from "./useRepairController.js";
 import { PagedText, RepairFieldControl, useRepairSpace } from "./RepairFields.js";
 import { REPAIR_STYLES } from "./repair-styles.js";
-import { RELATIONSHIP_METER_STYLES } from "../../shared/RelationshipMeters.js";
 import { ZoneImageControls } from "../../shared/ZoneImageControls.js";
 
 const areas = [
@@ -258,7 +257,7 @@ export function RepairPage({
   preparationProblem?: string;
   onRetryPreparation?(target?: { characterId: string; task: "routine"; expectedAttempt: number }): Promise<void>;
   jobs?: BackgroundWork[];
-  onRetryWork?(job: BackgroundWork): Promise<void>;
+  onRetryWork?(job: BackgroundWork, skip?: boolean): Promise<void>;
   artwork?: import("../../shared/ZoneImageControls.js").ZoneArtworkCommands;
   onCharacterTools?(personId: string): void;
 }) {
@@ -553,12 +552,7 @@ export function RepairPage({
     ];
   });
   const fieldGroups = useMemo(() => {
-    if (isRelationship) {
-      const scores = fields.filter((field) => field.key === "warmth" || field.key === "romance");
-      const other = fields.filter((field) => !scores.includes(field));
-      if (space.height / space.scale >= 445) return [fields];
-      return [scores, ...other.map((field) => [field])];
-    }
+    if (isRelationship) return [fields];
     if (mainWorldSetting && space.height / space.scale >= (small ? 345 : 355)) {
       return [
         [
@@ -870,11 +864,11 @@ export function RepairPage({
           ? ["queued", "running"].includes(job.status)
           : job.status === recoveryFilter),
   );
-  const retry = async (job: BackgroundWork) => {
+  const retry = async (job: BackgroundWork, skip = false) => {
     setRetrying(job.id);
     setProblem("");
     try {
-      await onRetryWork?.(job);
+      await onRetryWork?.(job, skip);
     } catch (cause) {
       setProblem(messageFrom(cause, "Could not retry this work."));
     } finally {
@@ -919,7 +913,7 @@ export function RepairPage({
         }
       }}
     >
-      <style>{REPAIR_STYLES + RELATIONSHIP_METER_STYLES}</style>
+      <style>{REPAIR_STYLES}</style>
       <header className="repair-chrome">
         <button
           type="button"
@@ -1915,17 +1909,28 @@ export function RepairPage({
                               action="work"
                             />
                           ) : null}
-                          {!job.foundingTask &&
-                          ["failed", "interrupted", "paused"].includes(job.status) &&
-                          onRetryWork ? (
+                          {job.canSkip && !job.savedWork && job.requests >= 2 ? (
+                            <span>Both attempts failed. Your provider may have charged for them.</span>
+                          ) : !job.foundingTask &&
+                            ["failed", "interrupted", "paused"].includes(job.status) &&
+                            onRetryWork ? (
                             <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
                               {retrying === job.id
                                 ? "Queuing…"
-                                : job.status === "paused"
+                                : job.status === "paused" && !job.simulation
                                   ? "Run now"
-                                  : "Retry unfinished work"}
+                                  : job.simulation
+                                    ? job.savedWork
+                                      ? "Apply saved reply for free"
+                                      : "Retry with a paid request"
+                                    : "Retry unfinished work"}
                             </button>
                           ) : null}
+                          {job.canSkip && onRetryWork && (
+                            <button type="button" disabled={!!retrying} onClick={() => void retry(job, true)}>
+                              Skip decision for free
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

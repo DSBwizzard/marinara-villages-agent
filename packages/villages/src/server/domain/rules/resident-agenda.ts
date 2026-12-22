@@ -3,6 +3,7 @@ import { calendarDate } from "../../../shared/helpers/zoned-date.js";
 import type { VillageAgenda, VillageState, VillageVillager } from "../models/world.js";
 import {
   activeAgendaSleep,
+  rememberDisplacements,
   agendaDateKey,
   agendaPersonalPlansPending,
   ordinaryAgendaBlocksFor,
@@ -13,6 +14,9 @@ import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { AGENDA_WEEK_DAYS, shiftAgendaDate } from "./weekly-agenda.js";
 
 export function planRoutineDays(state: VillageState, now: Date): void {
+  // Live and historical projections must retain elapsed conflicts before
+  // advancing the seven-day work window.
+  for (const resident of state.villagers) if (resident.agenda) rememberDisplacements(resident.agenda, now);
   refreshWorkReservations(state, now);
   for (const resident of [...state.villagers].sort((a, b) => a.characterId.localeCompare(b.characterId))) {
     const agenda = resident.agenda;

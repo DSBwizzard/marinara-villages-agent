@@ -9,9 +9,8 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
+import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import {
-  INELIGIBLE_RELATIONSHIP_ACTOR,
   applyContinuityWrite,
   assertContinuityProvenance,
   continuityHolderKey,
@@ -19,10 +18,8 @@ import {
   continuityVersionUnit,
   acceptedVersionSources,
   continuitySourceUnit,
-  witnessedSubject,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { dueRelationshipAnswers } from "./continuity-library.js";
 import { checkReadingOrder } from "./continuity-retrieval.js";
 import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
@@ -446,35 +443,11 @@ export function acceptNarrationContinuity(
       provenance[continuityHolderKey(holder)] ?? [],
       new Set(blocked[continuityHolderKey(holder)]),
     );
-  const offeredAnswers = readset.admission.relationshipAnswers;
-  const closingEffect = offeredAnswers?.onSceneEnd && native.sceneEffects?.find((effect) => effect.closed)?.effectId;
-  const dueAnswers =
-    offeredAnswers?.sceneId === scene.id && (!offeredAnswers.onSceneEnd || closingEffect)
-      ? dueRelationshipAnswers(
-          state,
-          readset.calendar,
-          offeredAnswers.owners.map(({ id }) => id),
-          scene.id,
-          readset.continuityRevision,
-          source.input.trim()
-            ? source.actors.filter((actor) =>
-                source.lines.some((line) => line.speakerId === actor.id && line.heardBy?.includes("player")),
-              )
-            : [],
-        )
-      : undefined;
   const admission = {
     ...readset.admission,
     actors: source.actors,
     supportingNpcs: state.worldPlaces.npcs,
     relationshipActors: relationshipActors(state),
-    relationshipCalendar: relationshipCalendar(state, readset.calendar, source.historical),
-    relationshipAnswers: dueAnswers && {
-      ...dueAnswers,
-      owners: dueAnswers.owners.filter((actor) =>
-        offeredAnswers!.owners.some((row) => row.id === actor.id && row.incarnation === actor.incarnation),
-      ),
-    },
     blockedSources: blocked,
     sources: [],
   };
@@ -516,28 +489,6 @@ export function acceptNarrationContinuity(
     !admission.protectedRoots.length
       ? meetingHere(state, scene, new Date(readset.capturedAt))
       : undefined;
-  if (attended && readset.scenePassage?.actors.includes(attended.actorId)) {
-    const i = keeps.findIndex((raw) => {
-      const note = asRecord(raw);
-      return note.owner === attended.actorId && Array.isArray(note.about) && note.about.includes("player");
-    });
-    if (i >= 0) {
-      const note = asRecord(keeps[i]),
-        relationship = asRecord(note.relationship);
-      if (!relationship.impact && (relationship.romance === "grows" || relationship.romance === "eases"))
-        keeps[i] = { ...note, relationship: { ...relationship, impact: "small-positive" } };
-    } else
-      keeps.push({
-        class: "perspective",
-        current: true,
-        owner: attended.actorId,
-        for: [attended.actorId],
-        about: ["player"],
-        independent: true,
-        source: [{ spoken: 1 }],
-        relationship: { impact: "small-positive" },
-      });
-  }
   if (readset.codeRequestedMemory) {
     memoryRequire(
       requestedMemory?.recipientId && !admission.protectedRoots.length && !reply.commands.length,
@@ -709,26 +660,6 @@ export function acceptNarrationContinuity(
       (passiveActorNote || roomObservation)
     )
       incidentalNotes.add(header.id);
-    const optionalAnswer =
-      note.class === "perspective" &&
-      typeof asRecord(note.relationship).answer === "string" &&
-      asRecord(note.relationship).impact === undefined &&
-      asRecord(note.relationship).romance === undefined &&
-      Object.keys(note).every((key) =>
-        [
-          "id",
-          "for",
-          "owner",
-          "class",
-          "current",
-          "about",
-          "text",
-          "source",
-          "relationship",
-          "independent",
-          "requires",
-        ].includes(key),
-      );
     const reactionPerspective =
       readset.automaticTrespass &&
       note.class === "perspective" &&
@@ -737,7 +668,7 @@ export function acceptNarrationContinuity(
       Object.keys(note).every((key) => actorNoteFields.has(key));
     const effect: SceneEffectResult = {
       ...header,
-      independent: openingOfferEcho || optionalNote || optionalAnswer || reactionPerspective || header.independent,
+      independent: openingOfferEcho || optionalNote || reactionPerspective || header.independent,
     };
     try {
       memoryRequire(
@@ -774,7 +705,6 @@ export function acceptNarrationContinuity(
           proposal = { ...note, for: note.for.filter((id) => line?.heardBy?.includes(id)) };
         }
       }
-      const relationship = asRecord(note.relationship);
       if (
         readset.privateRelationshipAudience &&
         note.class === "perspective" &&
@@ -785,8 +715,7 @@ export function acceptNarrationContinuity(
         note.about.length === 1 &&
         typeof note.about[0] === "string" &&
         note.about[0] !== note.owner &&
-        !Object.hasOwn(relationship, "answer") &&
-        (relationship.impact || relationship.romance || relationship.perception) &&
+        note.relationship === true &&
         Object.keys(note).every((field) => field === "protection" || actorNoteFields.has(field))
       ) {
         // A witnessed contribution can change the owner's private attitude. It cannot disclose that attitude.
@@ -831,53 +760,6 @@ export function acceptNarrationContinuity(
           readset.personalSceneNotes !== "protected" && !admission.protectedRoots.length,
           "Personal notes are unavailable in this protected Scene.",
         );
-        memoryRequire(
-          relationship.impact === undefined ||
-            relationship.impact === "small-positive" ||
-            relationship.impact === "small-negative",
-          "A Scene can record only a small Warmth change.",
-        );
-        memoryRequire(
-          relationship.romance === undefined ||
-            ["grows", "fades", "eases", "unwelcome"].includes(String(relationship.romance)),
-          "A Scene can record only a small Romantic Interest change.",
-        );
-        if (!note.text && (relationship.impact || relationship.romance)) {
-          memoryRequire(
-            [write.owner?.id, write.about?.[0]?.id].every((id) =>
-              admission.relationshipActors.some((actor) => actor.id === id),
-            ),
-            INELIGIBLE_RELATIONSHIP_ACTOR,
-          );
-        }
-      }
-      const owner = write.owner;
-      const subject = write.about?.[0];
-      // The ordinary Memory must already have its own private holder, exact text and witnessed source.
-      if (
-        readset.privateRelationshipAudience &&
-        (write.relationship?.impact || write.relationship?.romance) &&
-        write.class === "perspective" &&
-        write.text &&
-        owner &&
-        owner.id !== "player" &&
-        write.holders.length === 1 &&
-        write.holders[0].kind === "actor" &&
-        write.holders[0].id === owner.id &&
-        write.about?.length === 1 &&
-        subject &&
-        subject.id !== owner.id &&
-        !isSceneDecisionKeep(note) &&
-        [owner, subject].some(
-          (person) =>
-            !admission.relationshipActors.some(
-              (actor) => actor.id === person.id && actor.incarnation === person.incarnation,
-            ),
-        ) &&
-        witnessedSubject(keep.sources, owner.id, subject.id, source.episodeId)
-      ) {
-        delete write.relationship;
-        if (note.current === undefined) delete write.current;
       }
       if (
         readset.coalesceOfferDecisions === true &&
@@ -1100,7 +982,7 @@ export function acceptNarrationContinuity(
     }
     if (failed) continue;
     const roomOutcomes = new Set<string>();
-    const scoredDirections = new Set<string>();
+    const changedDirections = new Set<string>();
     for (const id of ordered) {
       const keep = prepared.get(id);
       const roomOutcome =
@@ -1175,38 +1057,13 @@ export function acceptNarrationContinuity(
             if (evidence.kind !== "offer") write.text = evidence.activity;
           }
           const owner = write.owner;
-          const { answer, ...changes } = write.relationship ?? {};
-          // A private score and a shared answer may be proposed together even though self cannot support disclosure.
-          const privateScoreOnly =
-            owner &&
-            changes.impact &&
-            !changes.romance &&
-            !changes.perception &&
-            answer &&
-            !write.target &&
-            !referenced.has(id) &&
-            write.holders.length === 2 &&
-            write.holders.some((holder) => holder.kind === "actor" && holder.id === owner.id) &&
-            write.holders.some((holder) => holder.kind === "actor" && holder.id === "player") &&
-            keep.sources.some((proof) => proof.kind === "self" && proof.actorId === owner.id);
-          if (privateScoreOnly) write = { ...write, holders: [owner], relationship: changes };
-          if (write.relationship?.answer && closingEffect && !selection.acceptedIds.includes(closingEffect)) {
-            memoryRequire(
-              changes.impact || changes.romance || changes.perception,
-              "relationship answer needs the accepted Scene ending",
-            );
-            write = { ...write, relationship: changes };
-          }
           assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt, acceptedAt);
           const direction =
-            readset.sceneReplyContract &&
-            owner &&
-            write.about?.length === 1 &&
-            (write.relationship?.impact || write.relationship?.romance)
+            readset.sceneReplyContract && owner && write.about?.length === 1 && write.relationship
               ? JSON.stringify([owner.id, write.about[0].id])
               : undefined;
           memoryRequire(
-            !direction || !scoredDirections.has(direction),
+            !direction || !changedDirections.has(direction),
             "Only one feeling change per direction can be applied to the same exchange.",
           );
           const next = applyContinuityWrite(continuity, write, keep.admission);
@@ -1231,7 +1088,7 @@ export function acceptNarrationContinuity(
             );
           }
           continuity = next;
-          if (direction) scoredDirections.add(direction);
+          if (direction) changedDirections.add(direction);
         }
         const receipt = native.receipts[id];
         if (receipt?.reading)

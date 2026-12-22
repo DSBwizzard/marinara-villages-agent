@@ -4,7 +4,6 @@ import { publicSceneLiveReply } from "../packages/villages/src/server/domain/rul
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
@@ -405,18 +404,22 @@ for (const rating of ["sfw", "nsfw"] as const)
             owner: "mara",
             for: ["mara"],
             about: ["player"],
-            relationship: { impact: "small-negative" },
+            relationship: true,
+            text: "I want some space after that.",
             source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
       });
       await ok(api("POST", "/rooms/turn", first));
-      const score = continuityRelationships(village(), new Date().toISOString())[0].scores[0].score;
-      assert(score < 0, "a witnessed score-only change applied without model-written text");
+      const views = () =>
+        village()
+          .continuity.versions.filter((v) => v.relationship)
+          .map((v) => v.text);
+      assert.deepEqual(views(), ["I want some space after that."]);
       assert.equal((await operation(first.submissionId)).acceptance, "applied");
       await ok(api("POST", "/rooms/turn", first));
       assert.equal(completions, 1, "a lost acknowledgment cannot cause duplicate generation");
-      assert.equal(continuityRelationships(village(), new Date().toISOString())[0].scores[0].score, score);
+      assert.equal(views().length, 1);
 
       const apology = "I hold out the item and offer to make things right.";
       await send("score-with-text", apology, () => ({
@@ -432,16 +435,13 @@ for (const rating of ["sfw", "nsfw"] as const)
             for: ["mara"],
             about: ["player"],
             text: "Mara takes the offer as a first step toward putting things right.",
-            relationship: { impact: "small-positive", romance: "grows" },
+            relationship: true,
             source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
       }));
-      assert(continuityRelationships(village(), new Date().toISOString())[0].scores[0].score > score);
-      assert(
-        village().continuity.versions.some((row) => row.romanticInterest === 1),
-        "an attributed, witnessed action can change attraction",
-      );
+      assert.equal(views().length, 2);
+      assert.match(views()[1], /first step/);
       assert(village().continuity.versions.every((row) => row.sources.every((source) => source.kind !== "self")));
 
       const denied = await api("POST", "/rooms/zone", {

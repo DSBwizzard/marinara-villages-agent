@@ -12,6 +12,8 @@ import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { generatedAgendaActivityLabel } from "./agenda-plan.js";
 import { completeAgendaWeek, workingAgendaWeek, agendaDateKey } from "./agenda-week.js";
 import { AGENDA_NAP_ACTIVITY } from "./agenda-flexibility.js";
+import { venueSleepers } from "./venue-model.js";
+import { canOccupyZone, zoneClosed } from "./venue-zones.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import {
   AGENDA_WEEK_DAYS,
@@ -170,14 +172,24 @@ export function parseCompactFounding(
           row.weekdays.some((day) => !Number.isInteger(day) || Number(day) < 0 || Number(day) > 6))
       )
         throw new RoutineResponseError("Agenda weekday preferences must use Monday–Sunday indexes 0–6.");
-      if (
-        row.zoneId !== undefined &&
-        (typeof row.zoneId !== "string" ||
-          !(context.venues[Number(row.venue) - 1]?.zones ?? []).some(
-            (zone) => zone.id === row.zoneId && ["exterior", "public"].includes(zone.kind),
-          ))
-      )
-        throw new RoutineResponseError("Agenda activity has an unavailable Zone identifier.");
+      if (row.zoneId !== undefined) {
+        const venue = context.venues[Number(row.venue) - 1];
+        const zone = venue?.zones?.find((item) => item.id === row.zoneId);
+        if (!venue || !zone) throw new RoutineResponseError("Agenda activity has an unavailable Zone identifier.");
+        // Older routine replies name rooms directly. Residents can use their assigned
+        // sleeping room, even in a shop. Dated placement still checks live access and routes.
+        const actor = context.characterId ?? context.card.id;
+        if (
+          zone.kind !== "exterior" &&
+          zone.kind !== "public" &&
+          ((zone.ownerId && zone.ownerId !== actor) ||
+            zone.closed ||
+            zoneClosed(zone) ||
+            !venueSleepers(venue, zone.id).includes(actor) ||
+            !canOccupyZone(venue, zone, actor))
+        )
+          throw new RoutineResponseError("Agenda activity has an unavailable Zone identifier.");
+      }
     }
   const palette = checkedPalette(payload.palette, context);
   if (!Array.isArray(payload.palette) || payload.palette.length > ROUTINE_CONTRACT.maxActivities)
@@ -267,7 +279,8 @@ export function starterAgendaBase(payload: Record<string, unknown>, start: strin
       const { kind, label, startMinute, endMinute } = asRecord(rest);
       if (kind !== "sleep" && kind !== "nap" && kind !== "other")
         return invalid("A starter Agenda rest window needs a valid kind.");
-      activity = kind === "sleep" ? "Sleeping" : kind === "nap" ? AGENDA_NAP_ACTIVITY : label;
+      activity =
+        kind === "sleep" ? "Sleeping" : kind === "nap" ? AGENDA_NAP_ACTIVITY : label === undefined ? "Resting" : label;
       restKind = kind;
       from = startMinute;
       to = endMinute;

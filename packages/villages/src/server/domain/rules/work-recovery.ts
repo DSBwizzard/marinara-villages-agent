@@ -82,12 +82,47 @@ export function isBackgroundRecoveryRecord(value: unknown): value is Job {
   return true;
 }
 
+/** The last allowed send ended in a provider error. A late reply still needs validation. The provider may still have billed them.
+ * Only an explicit skip fences the unapplied effect, retaining the claims and timings. */
+export function exhaustedProviderFailure(job: Job) {
+  const step = job.steps[0];
+  return (
+    !!job.automaticDate &&
+    (job.kind === "resident-planning" || job.kind === "world-development") &&
+    job.requests === 2 &&
+    !job.hasResult &&
+    job.result === undefined &&
+    !job.replacement &&
+    !job.partialResult &&
+    job.failure?.cause === "provider_exception" &&
+    job.failure.stage === "dispatch" &&
+    job.steps.length === 1 &&
+    !!step.responseClaim &&
+    !!step.timing?.hostFinishedAt &&
+    ((step.status === "running" && step.timing.outcome === "unknown" && !step.response && !step.responseRef) ||
+      (step.status === "completed" &&
+        step.timing.outcome === "complete" &&
+        step.lateResponse === true &&
+        !!step.responseRef))
+  );
+}
+
 /** Background status alone cannot prove that a saved reply or interrupted request is disposable. */
 export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   if (!isBackgroundRecoveryRecord(value)) return "uncertain";
   const job = value;
   const scheduled = ["queued", "running", "paused"].includes(job.status);
   const steps = job.steps ?? [];
+  if (job.status === "obsolete" && job.closedReview === true && exhaustedProviderFailure(job)) return "abandoned";
+  const closed =
+    job.status === "obsolete" &&
+    job.closedReview === true &&
+    !job.partialResult &&
+    !job.replacement &&
+    (job.kind === "resident-planning" || job.kind === "world-development") &&
+    steps.length === 1 &&
+    steps[0].status === "completed" &&
+    steps[0].timing?.outcome === "complete";
   return workRecoveryState({
     pending: scheduled || !!job.replacement,
     uncertain:
@@ -100,11 +135,12 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
           !job.hasResult &&
           !steps.some((step) => step.response || step.responseRef))),
     savedWork:
-      !!job.hasResult ||
-      !!job.partialResult ||
-      job.result !== undefined ||
-      steps.some((step) => step.response != null || step.responseRef != null),
-    completed: job.status === "completed",
+      !closed &&
+      (!!job.hasResult ||
+        !!job.partialResult ||
+        job.result !== undefined ||
+        steps.some((step) => step.response != null || step.responseRef != null)),
+    completed: closed || job.status === "completed",
     // Obsolete is a scheduling label, not proof that every external callback/effect was reconciled.
     abandonmentFenced: false,
   });
@@ -143,7 +179,7 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
     return 0;
 }
 
-/** A finished encounter may be applied again from its purchased reply, without calling the provider. */
+/** A finished encounter or reflection may be applied again from its purchased reply, without calling the provider. */
 export function savedCatchupApplication(job: Job | null) {
   if (
     !job ||
@@ -161,7 +197,7 @@ export function savedCatchupApplication(job: Job | null) {
     job.steps.length !== 1 ||
     !record(job.result) ||
     !record(job.result.proposal) ||
-    !record(job.result.proposal.encounter)
+    (!record(job.result.proposal.encounter) && !record(job.result.proposal.reflection))
   )
     return;
   const step = job.steps[0];
@@ -196,6 +232,31 @@ export function catchupGenerationRetry(job: Job | null): { instanceId: string; a
     !job.replacement
   )
     return { instanceId: job.instanceId, attempt: job.attempt };
+}
+
+/** Only a finished, unusable model response can be retired when the Activity allowance runs out. */
+export function rejectedSimulationReply(job: Job): boolean {
+  const step = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  return (
+    job.status === "failed" &&
+    !job.replacement &&
+    !job.partialResult &&
+    !job.hasResult &&
+    backgroundRecoveryState(job) !== "uncertain" &&
+    step?.status === "completed" &&
+    step.timing?.outcome === "complete" &&
+    !!(step.response || step.responseRef) &&
+    [
+      "empty_output",
+      "invalid_json",
+      "invalid_reply",
+      "missing_result",
+      "duplicate_result",
+      "output_limit",
+      "invalid_citation",
+      "unsupported_outcome",
+    ].includes(job.failure?.cause ?? "")
+  );
 }
 
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {

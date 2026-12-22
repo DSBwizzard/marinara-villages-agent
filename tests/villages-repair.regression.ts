@@ -1,7 +1,14 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
-// Test cases: repair/visitors, repair/npcs, repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/checkpoints, repair/checkpoint-retention, repair/catchup-departure, repair/catchup-departure-http, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
+// Test cases: repair/visitors, repair/npcs, repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/repeat-week, repair/checkpoints, repair/checkpoint-retention, repair/catchup-departure, repair/catchup-departure-http, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
+import {
+  advanceSimulation,
+  reserveLifeRequest,
+  eventAttemptAvailable,
+  reserveEventAttempt,
+  emptyEventAttempts,
+} from "../packages/villages/src/server/domain/rules/event-attempts.js";
 import assert from "node:assert/strict";
 import { authorSceneFixture } from "./helpers/village-storage.fixture.js";
 import { LETTER_FONTS } from "../packages/villages/src/shared/helpers/letter-fonts.js";
@@ -623,6 +630,128 @@ await runCase("repair/visitors", async () => {
   assert.notEqual(restored.visitsRevision, saved.visitors![0]!.visitsRevision);
   assert.equal(restored.incarnation, saved.visitors![0]!.incarnation);
 });
+await runCase("repair/repeat-week", async () => {
+  for (const finish of ["play", "realtime", "resume"]) {
+    const f = await fixture();
+    await f.repo.mutateAuthority((state) => {
+      state.timeZone = "UTC";
+      state.foundedAt = state.setupAt;
+      state.clock = { revision: 1, trustedAt: memoryTime(), replayUntilDate: "" };
+      state.startingHistory.reviewed.aqua = "one";
+      state.eventAttempts = emptyEventAttempts();
+    });
+    const cp = await f.api.createCheckpoint("Simulation starting point", "before-week");
+    const receipts = Array.from({ length: 336 }, (_, i) => ({ actionId: "week-" + (i + 1), milliseconds: 1800000 }));
+    await f.repo.mutateAuthority((state) => {
+      state.clock = {
+        revision: 337,
+        advanceMs: 604800000,
+        trustedAt: memoryTime(168),
+        replayUntilDate: "",
+        lastAdvance: receipts.at(-1),
+        advanceReceipts: receipts,
+      };
+      state.eventAttempts = {
+        ...emptyEventAttempts(),
+        simulation: {
+          id: "week-1",
+          actionId: "week-336",
+          steps: 336,
+          step: 336,
+          pace: "balanced",
+          limit: 14,
+          used: 1,
+          startingPoint: cp.id,
+          advancedAt: Date.parse(memoryTime(168)),
+          startedAt: memoryTime(),
+          finishedAt: memoryTime(168),
+        },
+        highWaterDate: "2025-01-07",
+        lastAttemptAt: memoryTime(155),
+        attempts: [{ id: "charged", date: "2025-01-07", at: memoryTime(155) }],
+      };
+      state.processedActionIds.push("later-meeting");
+    });
+    const repeat = { runId: "week-1", revision: 337, pace: "quiet" as const, residents: 1 };
+    assert.ok(await f.api.hasStartingPoint(cp.id, f.initial));
+    await assert.rejects(
+      () => f.api.restore(cp.id, "repeat-old", { ...repeat, revision: 336 }),
+      /starting point changed/,
+    );
+    const review = await f.api.restore(cp.id, "repeat-current", repeat);
+    assert.ok(review.repeatId);
+    if (finish === "play") {
+      await f.repo.mutateAuthority((state) => {
+        state.clock!.revision++;
+      });
+      await assert.rejects(() => f.api.apply(review.id, review.token), /changed/);
+      f.reopen();
+      assert.equal((await f.read()).clock?.revision, 338);
+      const fresh = await f.api.restore(cp.id, "repeat-again", { ...repeat, revision: 338 });
+      Object.assign(review, fresh);
+    }
+    assert.equal((await f.read()).clock?.revision, finish === "play" ? 338 : 337);
+    await f.api.apply(review.id, review.token);
+    f.reopen();
+    const held = await f.read();
+    assert.equal(held.eventAttempts?.simulation?.step, 0);
+    assert.equal(held.eventAttempts?.simulation?.limit, 7);
+    assert.equal(held.clock?.simulationAt, Date.parse(memoryTime()));
+    assert.equal(held.clock?.replayUntilDate, "2025-01-08");
+    assert.equal(held.eventAttempts?.attempts[0]?.id, "charged");
+    assert.ok(!held.processedActionIds.includes("later-meeting"));
+    const clock = createVillageClock(f.repo, { wall: () => Date.parse(memoryTime(168)), zone: () => "UTC" });
+    const first = await clock.observe();
+    const request = {
+      worldId: first.worldId!,
+      revision: first.revision,
+      actionId: review.repeatId,
+      milliseconds: 1800000,
+      simulation: { id: review.repeatId, step: 1, steps: 336, pace: "quiet" as const, startingPoint: cp.id },
+    };
+    const step = (req: typeof request) =>
+      clock.advance(req, (s, _from, until) => advanceSimulation(s, req, Date.now(), until));
+    if (finish !== "resume") {
+      const released = await clock.returnToRealTime({
+        worldId: request.worldId,
+        revision: first.revision,
+        ...(finish === "play" ? { finishSimulation: "week-336" } : {}),
+      });
+      assert.ok(!released.simulationHeld);
+      assert.equal((await f.read()).eventAttempts?.simulation?.restored, true);
+      await step({
+        ...request,
+        revision: released.revision,
+        actionId: "fresh",
+        simulation: { ...request.simulation, id: "fresh" },
+      });
+      assert.equal((await f.read()).eventAttempts?.simulation?.repeatOf, undefined);
+      continue;
+    }
+    await assert.rejects(
+      step({ ...request, actionId: "fake", simulation: { ...request.simulation, id: "fake" } }),
+      /repeated week/,
+    );
+    await step(request);
+    await step(request);
+    const active = await f.read();
+    assert.equal(active.clock?.advanceReceipts?.length, 337);
+    assert.equal(active.clock?.simulationAt, Date.parse(memoryTime(0.5)));
+    const at = Date.parse(memoryTime(0.5)),
+      day = "2025-01-01";
+    assert.ok(!eventAttemptAvailable(active, day, at));
+    assert.ok(eventAttemptAvailable(active, day, at, undefined, review.repeatId));
+    reserveEventAttempt(active, "repeat-charge", day, at, undefined, "resident", review.repeatId);
+    reserveLifeRequest(active, "repeat-charge", undefined, review.repeatId);
+    reserveLifeRequest(active, "repeat-charge", undefined, review.repeatId, true);
+    assert.throws(() => reserveLifeRequest(active, "repeat-charge", undefined, review.repeatId, true), /allowance/);
+    assert.equal(active.eventAttempts?.simulation?.used, 1);
+    assert.equal(active.eventAttempts?.highWaterDate, "2025-01-07");
+    assert.equal(active.eventAttempts?.attempts.at(-1)?.repeatId, review.repeatId);
+    assert.equal(active.eventAttempts?.lastAttemptAt, memoryTime(155));
+  }
+});
+
 await runCase("repair/checkpoints", async () => {
   const f = await fixture();
   await f.repo.mutateAuthority((state) => {
@@ -647,6 +776,9 @@ await runCase("repair/checkpoints", async () => {
       s.zonePictureEpoch = 11;
       retainAuthoredNote(s, "later", "The player returned with a notebook.", ["player"], memoryTime(10));
       s.eventAttempts = {
+        decisions: [
+          { at: memoryTime(10), people: [], kind: "routine", result: "Later decision", updates: 0, historical: false },
+        ],
         highWaterDate: "2026-10-26",
         lastAttemptAt: memoryTime(10),
         attempts: [{ id: "spent", at: memoryTime(10), date: "2026-10-26" }],
@@ -676,7 +808,8 @@ await runCase("repair/checkpoints", async () => {
     },
     { memories: true },
   );
-  const spent = (await f.read()).eventAttempts;
+  const spent = structuredClone((await f.read()).eventAttempts);
+  delete spent!.decisions;
   await assert.rejects(() => f.api.restore(cp.id, "restore-during-catchup"), /catch-up/u);
   await f.repo.mutateAuthority((state) => {
     state.returnCatchup!.batch!.status = "completed";

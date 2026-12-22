@@ -232,8 +232,8 @@ export const DESK_STYLES = `
  .${P}-workspace-section-picker select{width:100%;background:var(--menu-field);color:var(--foreground);border-color:var(--menu-field-border)}
  .${P}-workspace-content .${P}-root.${P}-sectioned-menu{height:auto}
  .${P}-workspace-content .${P}-sectioned-menu>.${P}-header{padding:0 0 12px}
- .${P}-workspace-content .${P}-sectioned-menu[data-page="general"]>.${P}-header{display:contents}
- .${P}-workspace-content .${P}-sectioned-menu[data-page="general"]>.${P}-header>:is(div,button){display:none}
+ .${P}-workspace-content .${P}-sectioned-menu:is([data-page="general"],[data-page="simulation"])>.${P}-header{display:contents}
+ .${P}-workspace-content .${P}-sectioned-menu:is([data-page="general"],[data-page="simulation"])>.${P}-header>:is(div,button){display:none}
  .${P}-workspace-content .${P}-menu-content{overflow:visible;flex:none;padding:0;font-size:18px}
  .${P}-workspace-content .${P}-menu-content .${P}-row{flex-direction:column;align-items:stretch;gap:12px}
  .${P}-workspace-content .${P}-menu-content .${P}-row.${P}-send-toggle{flex-direction:row;align-items:center;justify-content:start}

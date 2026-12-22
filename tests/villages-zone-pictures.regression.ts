@@ -480,6 +480,48 @@ assert.equal(
   await f.service.updateZonePicture("home", "living");
   assert.equal(f.calls.length, 3);
 }
+for (const during of [true, false]) {
+  const f = fixture();
+  const world = f.world();
+  const venue = world.venues[0];
+  venue.zones!.push({ ...structuredClone(f.zone()), id: "other", name: "Upstairs" });
+  venue.residentIds = ["resident", "upstairs"];
+  venue.workerIds = ["painter"];
+  venue.destinations = { resident: { home: "living" }, painter: { work: "living" }, upstairs: { sleep: "other" } };
+  world.villagers = ["resident", "painter", "upstairs"].map((id) => ({
+    characterId: id,
+    incarnation: "incarnation-" + id,
+    addedAt: f.at(),
+    letterFontId: "caveat",
+    cardSnapshot: {
+      id,
+      name: id,
+      personality: id + "-taste",
+      capturedAt: f.at(),
+      revision: 1,
+      sourceStatus: "available",
+      tags: [],
+    },
+  }));
+  f.zone().image = null;
+  f.zone().picture = { base: null };
+  Object.assign(world, coerceVillageState(world));
+  const moveWorker = () => {
+    f.world().venues[0].destinations!.painter.work = "other";
+  };
+  if (during) f.during(moveWorker);
+  await f.enter();
+  assert.equal(f.calls.length, 1);
+  const prompt = String(f.calls[0].prompt);
+  assert.match(prompt, /resident-taste/);
+  assert.match(prompt, /painter-taste/);
+  assert.doesNotMatch(prompt, /upstairs/);
+  if (!during) moveWorker();
+  assert.equal(f.world().venues[0].destinations!.painter.work, "other");
+  assert.equal(!!f.zone().image, !during, "Only apply a new picture if the assignment still matches");
+  await f.enter();
+  assert.equal(f.calls.length, 1, "Moving a worker never buys a new picture");
+}
 {
   const f = fixture();
   f.zone().image = null;

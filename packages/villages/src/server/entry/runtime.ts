@@ -693,7 +693,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     }),
   );
   const weeklyAgenda = createWeeklyAgenda({
-    presence: hasVillagePresence,
+    mutateVillageState,
     job: backgroundJobSnapshot,
     queue: queueBackgroundJob,
     models: villagesLanguageModels,
@@ -899,7 +899,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     readVillageState,
     mutateVillageState,
     withSceneNavigation: (work) => sceneWork().serializeNavigation(work),
-    hasActiveScene: async () => !!(await readActive()).sessionId,
+    attendanceScene: async () => readReturnScene(),
     readEffectiveVillagerCard,
     queueBackgroundJob,
     backgroundJobSnapshot,
@@ -910,7 +910,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const narrative = createNarrative({
     read: readVillageAuthority,
     mutate: (update) => villageRepository.mutateAuthority(update),
-    socialSnapshot: readVillageSnapshot,
+    socialSnapshot: () => readVillageSnapshot({ memories: true }),
     resident: residentPlanning.reconcile,
     queue: queueBackgroundJob,
     job: backgroundJobSnapshot,
@@ -966,6 +966,10 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     readVillageAuthority: (options) => villageRepository.readAuthority({ ...options, memories: true }),
     // Manual history edits preserve current mechanics and do not reconcile the world.
     mutateMemoryAuthority: (update) => villageRepository.mutateAuthority(update, { memories: true }),
+    simulationPending: async () =>
+      (await backgroundWorkSummaries(true)).some(
+        (row) => row.simulation && !["completed", "obsolete"].includes(row.status),
+      ),
     reconcileNarrative: narrative.reconcile,
     reconcileWeeklyAgenda: weeklyAgenda.reconcile,
     settleResidentAttendance: residentPlanning.settleAttendance,
@@ -1050,7 +1054,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     job: backgroundJobSnapshot,
     decidingAutomaticRetry,
     retryJob: retryBackgroundJob,
-    afterSettle: () => reconcileVillage({ returning: true }),
+    afterSettle: () => reconcileVillage(),
     settleScene: settleReturnScene,
     withReturnAdmission,
     stillSettled: returnSceneStillSettled,

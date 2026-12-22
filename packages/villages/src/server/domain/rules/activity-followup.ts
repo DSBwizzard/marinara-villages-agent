@@ -9,7 +9,7 @@ import { continuitySourceUnit } from "./continuity.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { memoryHash } from "./memory-integrity.js";
 
-export function activityMoments(
+function sharedExchanges(
   state: VillageState,
   activity: Pick<SceneFollowup, "resident" | "playerIncarnation" | "sceneId" | "purpose">,
 ) {
@@ -53,7 +53,7 @@ export function activityMoments(
           ) &&
           shared.segments.some((row) => row.id === segment.id),
       );
-      return [
+      const moments = [
         ...input.flatMap((moment) => {
           const source = episode.grounding.find((row) => row.id === moment.id);
           return source
@@ -66,7 +66,13 @@ export function activityMoments(
           unit: episodeUnit(episode, moment.id),
         })),
       ];
-    })
+      return moments.length ? [{ episode, moments }] : [];
+    });
+}
+
+export function activityMoments(state: VillageState, activity: Parameters<typeof sharedExchanges>[1]) {
+  return sharedExchanges(state, activity)
+    .flatMap((row) => row.moments)
     .slice(-12);
 }
 
@@ -107,8 +113,12 @@ export function recordSceneFollowup(state: VillageState, scene: VenueScene) {
     }
   }
   const picked = [...candidates.values()]
-    .map((row) => ({ row, moments: activityMoments(state, row).length }))
-    .filter(({ moments }) => moments > 0)
+    .flatMap((row) => {
+      // Count witnessed, settled turns, never lines within one answer.
+      const turns = sharedExchanges(state, row).filter(({ episode }) => settled.has(episode.id));
+      if (turns.length < 2 && !turns.some(({ episode }) => episode.attended?.actorId === row.resident.id)) return [];
+      return [{ row, moments: turns.reduce((count, turn) => count + turn.moments.length, 0) }];
+    })
     .sort((a, b) => b.moments - a.moments)[0]?.row;
   if (picked) state.residentPlans.activities = { ...state.residentPlans.activities, [picked.id]: picked };
 }

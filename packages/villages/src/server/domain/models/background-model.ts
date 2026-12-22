@@ -28,6 +28,10 @@ export type BackgroundSummary = {
   connectionPaused: boolean;
   foundingTask?: true;
   savedHistoryDigest?: string;
+  savedWork?: true;
+  simulation?: true;
+  canSkip?: true;
+  supportDiagnostic?: import("../../../shared/contracts/support-diagnostic.js").SupportDiagnostic;
   failure?: WorkFailure;
   updatedAt?: string;
   failedAt?: string;
@@ -67,6 +71,8 @@ export type BackgroundInput = {
   input: unknown;
   initialError?: string;
   automaticDate?: string;
+  repeatWeekId?: string;
+  simulationStep?: string;
   expectedAttempt?: number;
   /** Paired with expectedAttempt; null asserts that the slot is empty. */
   expectedInstanceId?: string | null;
@@ -94,6 +100,8 @@ export type Job = BackgroundInput & {
   error: string;
   failedStep: number | null;
   retryActions: string[];
+  skipPending?: true;
+  closedReview?: true;
   automaticRetryUsed?: true;
   retrying: boolean;
   connectionId: string;
@@ -113,7 +121,12 @@ export type Handler = {
   generate(input: any, retry?: GenerationRetry): Promise<unknown>;
   beforeRetry?(input: any, retry: GenerationRetry): Promise<void>;
   valid(state: VillageState, input: any, admission?: { activityAttemptId: string; activityDate?: string }): boolean;
-  apply(state: VillageState, input: any, result: any, context: { retrying: boolean }): void | WorkFailure;
+  apply(
+    state: VillageState,
+    input: any,
+    result: any,
+    context: { retrying: boolean; simulation?: boolean; simulationId?: string },
+  ): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
   recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;
   /** A new revision may accept a paid reply only when its captured generation evidence still matches. */

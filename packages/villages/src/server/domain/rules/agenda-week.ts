@@ -9,6 +9,7 @@ import {
 } from "./agenda-flexibility.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { routineDay } from "./owned-routine.js";
+import { memoryHash } from "./memory-integrity.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 
 export { agendaDateKey } from "../../../shared/helpers/calendar-day.js";
@@ -98,6 +99,29 @@ export function completeAgendaWeek(
           return [
             {
               ...block(start as number, end as number, venueId, normalizeAgendaNap(activity)),
+              ...(row.pursuit === "habit" || row.pursuit === "interest" || row.pursuit === "volunteer"
+                ? { pursuit: row.pursuit }
+                : {}),
+              ...(row.project &&
+              typeof row.project === "object" &&
+              "key" in row.project &&
+              typeof row.project.key === "string" &&
+              /^\d{4}-\d\d-\d\d:[0-9]{1,2}$/.test(row.project.key) &&
+              "step" in row.project &&
+              typeof row.project.step === "number" &&
+              Number.isInteger(row.project.step) &&
+              row.project.step >= 1 &&
+              row.project.step <= 7
+                ? {
+                    project: {
+                      key: row.project.key,
+                      step: row.project.step,
+                      ...("displaced" in row.project && row.project.displaced === true
+                        ? { displaced: true as const }
+                        : {}),
+                    },
+                  }
+                : {}),
               ...(readAgendaPurpose(row.purpose) ? { purpose: readAgendaPurpose(row.purpose) } : {}),
               ...(row.restKind === "sleep" || row.restKind === "other" || row.restKind === "nap"
                 ? { restKind: row.restKind }
@@ -198,6 +222,7 @@ export function ordinaryAgendaBlocksFor(
   at: Date,
   activating = false,
   captured = false,
+  includeRecurringRest = false,
 ): VillageAgendaBlock[] {
   const key = agendaDateKey(at);
   const weekday = VILLAGE_WEEKDAYS[(at.getDay() + 6) % 7]!;
@@ -209,7 +234,10 @@ export function ordinaryAgendaBlocksFor(
   if (!captured && agendaTracksDatedPlans(agenda) && (!dated || (pending && !preserved))) {
     if (repeating) return repeating;
     const sleep = (agenda.week?.[weekday] ?? []).filter(
-      (row) => row.restKind === "sleep" || (row.activity === "Sleeping" && !flexibleAgendaBlock(row)),
+      (row) =>
+        (includeRecurringRest && fixedRestAgendaBlock(row)) ||
+        row.restKind === "sleep" ||
+        (row.activity === "Sleeping" && !flexibleAgendaBlock(row)),
     );
     return withRecurringRest(agenda, key, sleep, openDay(), 0);
   }
@@ -252,16 +280,148 @@ export function bookedAgendaDays(agenda: VillageAgenda, now: Date) {
   return Object.fromEntries([...dates].map((key) => [key, ordinaryAgendaBlocksFor(agenda, calendarAt(now, key, 720))]));
 }
 
+/** The overlap flag changes with time. Preserve the actual plan terms
+ * for both in-flight narration and historical comparisons. */
+export function agendaTerms(blocks: VillageAgendaBlock[] | undefined) {
+  return blocks?.map((b) => (b.project ? { ...b, project: { key: b.project.key, step: b.project.step } } : b));
+}
+
+/** Capture elapsed conflicts before the booking cache rolls over. Future
+ * bookings remain reversible until their actual overlap starts. */
+// Only the owner can carry this precise flexible activity into a reservation.
+// A later edit changes its identity. This is never proof of completion.
+export function activityIdentity(date: string, b: VillageAgendaBlock) {
+  return memoryHash([
+    date,
+    b.startMinute,
+    b.endMinute,
+    b.activity,
+    b.venueId,
+    b.zoneId,
+    b.project?.key,
+    b.project?.step,
+    b.pursuit,
+  ]).slice(0, 32);
+}
+export function rememberDisplacements(agenda: VillageAgenda, at: Date) {
+  const date = agendaDateKey(at);
+  const minute = at.getHours() * 60 + at.getMinutes();
+  for (const r of agenda.reservations ?? []) {
+    if (r.dateKey > date) continue;
+    const end = r.dateKey === date ? Math.min(r.endMinute, minute) : r.endMinute;
+    if (end <= r.startMinute) continue;
+    const remember = (blocks?: VillageAgendaBlock[]) => {
+      for (const b of blocks ?? [])
+        if (
+          b.project &&
+          r.startMinute < b.endMinute &&
+          b.startMinute < end &&
+          r.continues !== activityIdentity(r.dateKey, b)
+        )
+          b.project.displaced = true;
+    };
+    remember(agenda.plannedDays?.[r.dateKey]);
+    if (agenda.activeDay?.dateKey === r.dateKey) remember(agenda.activeDay.blocks);
+  }
+}
+
+/** Keep the proposal in the owner's calendar, but don't act on a dependent
+ * step while an earlier step is missing, displaced or explicitly corrected. */
+export function projectInterrupted(agenda: VillageAgenda, date: string, block: VillageAgendaBlock) {
+  const project = block.project;
+  if (!project || project.step === 1) return false;
+  const previous = new Set<number>();
+  for (const [day, blocks] of Object.entries(agenda.plannedDays ?? {})) {
+    if (day >= date) continue;
+    for (const item of blocks) {
+      if (
+        item.project?.key !== project.key ||
+        item.project.displaced ||
+        item.project.step >= project.step ||
+        item.purpose !== "ordinary"
+      )
+        continue;
+      if (
+        agenda.reservations?.some(
+          (r) =>
+            r.dateKey === day &&
+            r.startMinute < item.endMinute &&
+            r.endMinute > item.startMinute &&
+            r.continues !== activityIdentity(day, item),
+        )
+      )
+        continue;
+      previous.add(item.project.step);
+    }
+  }
+  return previous.size !== project.step - 1;
+}
+
 export function agendaBlocksFor(
   agenda: VillageAgenda,
   at: Date,
   capturedShape?: CapturedAgendaShape,
 ): VillageAgendaBlock[] {
+  const ordinary = ordinaryAgendaBlocksFor(agenda, at);
+  const key = agendaDateKey(at);
+  const empty =
+    ordinary.length === 1 &&
+    ordinary[0]!.startMinute === 0 &&
+    ordinary[0]!.endMinute === 1440 &&
+    !scheduledAgendaActivity(ordinary[0]!) &&
+    flexibleAgendaBlock(ordinary[0]!);
+  // A failed starter routine can be an all-day placeholder. Preserve authored nights,
+  // work and prior reservations, even if they cross our default rest window.
+  const basic =
+    !capturedShape &&
+    empty &&
+    !!agenda.personalizationFailure &&
+    !agenda.generatedAt &&
+    !agenda.repairedDays?.includes(key);
+  const fallback = (startMinute: number, endMinute: number, activity: string): VillageAgendaBlock => ({
+    startMinute,
+    endMinute,
+    venueId: "",
+    activity,
+    flexible: true,
+    purpose: "ordinary",
+  });
   const blocks = composeAgenda(
-    ordinaryAgendaBlocksFor(agenda, at),
+    basic
+      ? [
+          fallback(0, 420, "Quiet time"),
+          fallback(420, 600, "Starting the day"),
+          fallback(600, 930, "Personal time"),
+          fallback(930, 1200, "Free time"),
+          fallback(1200, 1380, "Winding down"),
+          fallback(1380, 1440, "Quiet time"),
+        ]
+      : ordinary.map((b) =>
+          projectInterrupted(agenda, key, b)
+            ? {
+                ...block(b.startMinute, b.endMinute, "", "Taking care of their own affairs"),
+                purpose: "unplanned" as const,
+                flexible: true,
+              }
+            : b,
+        ),
     (agenda.reservations ?? []).filter((reservation) => reservation.dateKey === agendaDateKey(at)),
     capturedShape,
   );
+  // Overlay prior commitments first. Only unreserved night fragments become sleep.
+  if (basic)
+    return blocks.map((block) =>
+      block.flexible && (block.endMinute <= 420 || block.startMinute >= 1380)
+        ? {
+            startMinute: block.startMinute,
+            endMinute: block.endMinute,
+            venueId: "",
+            activity: "Sleeping",
+            purpose: "rest",
+            restKind: "sleep",
+          }
+        : block,
+    );
   if (capturedShape !== "untyped-joined") return blocks;
   return blocks.map(({ purpose, ...row }) =>
     purpose === "unplanned" && row.activity === "Taking care of their own affairs" ? row : { ...row, purpose },

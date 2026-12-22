@@ -1,6 +1,4 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import type { VillageBackgroundPace } from "../../../shared/contracts/village.js";
-import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { AgentConnectionsControls } from "./AgentConnections.js";
 import type { GeneralSettingsPagePorts } from "./page-contracts.js";
@@ -87,28 +85,6 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
 
           {snapshot ? (
             <div className={`${ELEMENT_TAG}-field`}>
-              <label className={`${ELEMENT_TAG}-label`} htmlFor={`${ELEMENT_TAG}-background-pace`}>
-                Pace
-              </label>
-              <select
-                id={`${ELEMENT_TAG}-background-pace`}
-                aria-describedby={`${ELEMENT_TAG}-pace-cost`}
-                value={snapshot.settings.backgroundPace}
-                disabled={busy}
-                onChange={(event) => void saveBackgroundPace(event.target.value as VillageBackgroundPace)}
-              >
-                {snapshot.settings.backgroundPaces.map((pace) => (
-                  <option key={pace} value={pace}>
-                    {VILLAGE_ACTIVITY_POLICY[pace].label}
-                  </option>
-                ))}
-              </select>
-              <p id={`${ELEMENT_TAG}-pace-cost`} className={`${ELEMENT_TAG}-empty`}>
-                {!VILLAGE_ACTIVITY_POLICY[snapshot.settings.backgroundPace]?.reviews
-                  ? "Off pauses new resident and world reviews. Schedules and admitted catch-up continue."
-                  : `Up to ${VILLAGE_ACTIVITY_POLICY[snapshot.settings.backgroundPace].reviews} automatic reviews a day. Each can use one model call and one paid retry.`}{" "}
-                Weekly Agenda preparation can still use paid calls. Control pictures and spontaneous events separately.
-              </p>
               <label className={`${ELEMENT_TAG}-label`} htmlFor={`${ELEMENT_TAG}-consequence`}>
                 Consequence
               </label>

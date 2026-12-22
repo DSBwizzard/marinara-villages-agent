@@ -207,6 +207,9 @@ export function villageSettings(
       ),
     ].filter((row) => row.entries.length),
     backgroundPace: village.backgroundPace,
+    ...(village.villageLife
+      ? { villageLife: { mode: village.villageLife.mode, returnLimit: village.villageLife.returnLimit } }
+      : {}),
     narrativeConsequence: village.narrativeConsequence ?? "gentle",
     backgroundPaces: VILLAGE_BACKGROUND_PACES,
     characterSpeechColors: village.characterSpeechColors,

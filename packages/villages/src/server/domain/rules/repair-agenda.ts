@@ -382,6 +382,10 @@ export function applyAgendaRepair(
       venueId,
       zoneId,
     };
+    // A replacement is the player's own plan. It cannot complete, inherit
+    // or be suppressed by a generated project.
+    delete edited.project;
+    delete edited.pursuit;
     const checked = validateRoutineDay([edited], resident, state, day)[0]!;
     if (checked.venueId !== edited.venueId) {
       const message = "The activity's location is unavailable at the start time.";
@@ -405,8 +409,12 @@ export function applyAgendaRepair(
       !overlaps(block)
         ? [block]
         : [
-            ...(block.startMinute < item.startMinute ? [{ ...block, endMinute: item.startMinute }] : []),
-            ...(block.endMinute > item.endMinute ? [{ ...block, startMinute: item.endMinute }] : []),
+            ...(block.startMinute < item.startMinute
+              ? [{ ...block, project: undefined, pursuit: undefined, endMinute: item.startMinute }]
+              : []),
+            ...(block.endMinute > item.endMinute
+              ? [{ ...block, project: undefined, pursuit: undefined, startMinute: item.endMinute }]
+              : []),
           ],
     );
     blocks.push(item);

@@ -1,3 +1,5 @@
+import { measureAutomaticInput, INPUT_TOO_LARGE, AUTOMATIC_INPUT_TARGET } from "../domain/rules/automatic-input.js";
+import { recordBlockedInput } from "../adapters/models/usage-ledger.js";
 import { playSources, relationshipPlayView } from "../domain/rules/authored-relationships.js";
 import { ZONE_DAY_NIGHT_INSTRUCTION } from "../../shared/helpers/zone-day-night.js";
 import { applyZoneDayNightDefault } from "../domain/rules/zone-picture.js";
@@ -257,7 +259,19 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
           };
           let { fitted, intact } = fit(lore);
           retainedLore = inspectedLoreUse(inspection, "Private space");
-          if (!intact && lore.length) {
+          const measure = () =>
+            measureAutomaticInput(
+              connection,
+              fitted.messages,
+              requested,
+              { type: "json_object" },
+              village,
+              "room",
+              false,
+            );
+          const sample = measure();
+          const reduced = !!lore.length && (!intact || sample.blocked || sample.estimate > AUTOMATIC_INPUT_TARGET);
+          if (reduced) {
             ({ fitted, intact } = fit([]));
             retainedLore = [];
           }
@@ -266,7 +280,12 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
             throw new Error(
               "The complete Room and resident context does not fit the System connection. No request was sent.",
             );
-          return { connection, messages: fitted.messages, maxTokens };
+          const automatic = { ...measure(), reduced };
+          if (automatic.blocked) {
+            await recordBlockedInput(automatic);
+            throw new Error(INPUT_TOO_LARGE);
+          }
+          return { connection, messages: fitted.messages, maxTokens, automatic };
         };
         const request = saved ? undefined : await prepareRequest();
         signal?.throwIfAborted();
@@ -346,6 +365,7 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
               responseFormat: { type: "json_object" },
               temperature: 0.7,
               usagePurpose: "background",
+              automatic: request.automatic,
               debugMode: false,
               signal,
             })

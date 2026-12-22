@@ -9,8 +9,7 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { ResidentNarration, ResidentNarrationCapture } from "../models/resident-narration.js";
 import type { ResidentPlanningOpportunity, VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
-import { dueRelationshipAnswers } from "./continuity-library.js";
+import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import { RecallCapacityError, fitOptionalRecall } from "./recall-capacity.js";
 import { captureContinuityContext } from "./continuity-context.js";
 import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
@@ -22,6 +21,7 @@ import {
 } from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
+  actorContinuityEvidence,
   assertContinuityKnowledge,
   assertContinuityProvenance,
   continuityConstraints,
@@ -34,7 +34,7 @@ import {
   continuityVersionUnit,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode, protectedGenerationSources } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources, recallEpisodeSpeech } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
   readContinuityProposal,
@@ -48,10 +48,11 @@ import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication
 import { findLocation } from "./places.js";
 import { structuralShape } from "./venue-structure.js";
 import { selectSceneEffects, resolveNarrationEffects, type SceneEffectResult } from "./scene-acceptance.js";
+import { findCardCharacter, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
-import { agendaBlocksFor } from "./agenda-week.js";
+import { agendaBlocksFor, agendaTerms } from "./agenda-week.js";
 import { assertCurrentOfferDecision } from "./agenda-overview.js";
 import type { CapturedAgendaShape } from "./agenda-composition.js";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
@@ -68,6 +69,11 @@ const id = z.string().min(1).max(160),
 const encounter = z
   .object({
     opportunityId: id,
+    // Old envelopes sometimes repeat empty lists. Never discard a real
+    // effect or run a command nested inside a transcript.
+    commands: z.tuple([]).optional(),
+    keep: z.tuple([]).optional(),
+    requires: z.tuple([]).optional(),
     lines: z
       .array(
         z
@@ -84,18 +90,72 @@ const encounter = z
       .min(1)
       .max(8),
   })
-  .strict();
-const relationshipBlurb = z
-  .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
-  .strict();
+  .strict()
+  .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
 const privatePerspective = z.object({
   id: label.optional(),
   class: z.literal("perspective"),
   current: z.boolean().optional(),
   about: z.array(id).max(8).optional(),
-  relationship: z.unknown().optional(),
+  relationship: z.literal(true).optional(),
+  protection: z
+    .object({ roots: z.array(id), disposition: z.enum(["clear", "conflict", "uncertain"]) })
+    .strict()
+    .optional(),
   text: z.string(),
 });
+const singleResident = z.union([z.tuple([id]), id.transform((value) => [value] as [string])]);
+const witnessedReaction = privatePerspective
+  .extend({
+    class: z.literal("perspective").optional(),
+    for: singleResident,
+    owner: id.optional(),
+    about: singleResident,
+    source: z.union([z.array(label).min(1).max(7), label.transform((value) => [value])]),
+    current: z.literal(true).optional(),
+    independent: z.literal(true).optional(),
+  })
+  .strict()
+  .refine((r) => (!r.owner || r.owner === r.for[0]) && r.for[0] !== r.about[0]);
+
+// A model-supplied evidence label proves nothing. Reconstruct a shared
+// observation solely from cited dialogue that every named participant heard.
+const sharedObservation = z
+  .object({
+    id: label.optional(),
+    for: z.array(id).min(2).max(4),
+    about: z.array(id).max(4).optional(),
+    class: z.literal("experience"),
+    source: z.array(label).min(1).max(8),
+    evidence: z.tuple([z.object({ kind: z.literal("native") }).strict()]),
+    text: z.string(),
+  })
+  .strict();
+const personalWish = {
+  class: z.literal("desire"),
+  for: singleResident,
+  owner: id,
+  protection: z.unknown().optional(),
+  independent: z.literal(true).optional(),
+};
+const meetingWish = z
+  .union([
+    z
+      .object({
+        ...personalWish,
+        requireHere: z.boolean().optional(),
+        text: z.string().trim().min(1),
+        replace: id.optional(),
+        retire: z.literal("withdrawn").optional(),
+        source: z.tuple([z.literal("self")]),
+      })
+      .strict()
+      .refine((goal) => !goal.retire || !!goal.replace),
+    z
+      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label).min(1).max(2) })
+      .strict(),
+  ])
+  .refine((w) => w.owner === w.for[0]);
 const savedPrivatePerspective = z.union([
   privatePerspective
     .extend({
@@ -131,7 +191,6 @@ function nativeFingerprint(
   capturedShape?: CapturedAgendaShape,
 ) {
   if (
-    opportunity.kind === "relationship" ||
     opportunity.kind === "activity" ||
     (opportunity.kind === "routine" && !!opportunity.venueId && opportunity.actorIds.length === 1)
   )
@@ -148,19 +207,23 @@ function nativeFingerprint(
     seed: state.seed,
     setupAt: state.setupAt,
     actors: opportunity.actorIds.map((id) => {
-      const actor = state.villagers.find((row) => row.characterId === id);
+      const actor = findCardCharacter(state, id);
       return (
         actor && {
           id,
           incarnation: actor.incarnation,
           card: actor.cardSnapshot,
           identity: actor.identityDescription,
-          routine: actor.agenda && {
-            week: actor.agenda.week,
-            profile: actor.agenda.routineProfile,
-            influence: actor.agenda.scheduleInfluenceSnapshot,
-            sourceDay: agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
-          },
+          ...("visitsEnabled" in actor ? { trip: tripRevision(actor) } : {}),
+          routine: "agenda" in actor &&
+            actor.agenda && {
+              week: actor.agenda.week,
+              profile: actor.agenda.routineProfile,
+              influence: actor.agenda.scheduleInfluenceSnapshot,
+              sourceDay: agendaTerms(
+                agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
+              ),
+            },
         }
       );
     }),
@@ -191,9 +254,12 @@ export function captureResidentNarration(
   opportunity: ResidentPlanningOpportunity,
   historical = false,
   share?: number,
+  participantsOnly = false,
 ): ResidentNarrationCapture {
   if (share === undefined)
-    return fitOptionalRecall((share) => captureResidentNarration(state, opportunity, historical, share));
+    return fitOptionalRecall((share) =>
+      captureResidentNarration(state, opportunity, historical, share, participantsOnly),
+    );
   memoryRequire(opportunity.kind !== "world", "resident narration cannot admit a world development opportunity");
   memoryRequire(
     opportunity.actorIds.length > 0 &&
@@ -207,13 +273,18 @@ export function captureResidentNarration(
     actors = opportunity.actorIds.map((id) => {
       const actor = continuityActor(state, id);
       memoryRequire(
-        actor && state.villagers.some((row) => row.characterId === id),
+        actor &&
+          (state.villagers.some((row) => row.characterId === id) || tripParticipant(state, date)?.characterId === id),
         "resident opportunity actor is unavailable",
       );
       return { id: actor.id, incarnation: actor.incarnation, zoneId: opportunity.zoneId || "native" };
     });
   if (opportunity.venueId) {
-    const presence = villagePresence(state, date.getHours() * 60 + date.getMinutes(), date);
+    const presence = withVisitorPresence(
+      state,
+      date,
+      villagePresence(state, date.getHours() * 60 + date.getMinutes(), date),
+    );
     memoryRequire(
       actors.every(
         (actor) =>
@@ -248,12 +319,15 @@ export function captureResidentNarration(
       }
     : captureContinuityContext(
         state,
-        historical ? opportunity.actorIds : ["player", ...opportunity.actorIds],
-        opportunity.kind === "relationship" ? "player" : opportunity.facts.join(" "),
+        historical || participantsOnly || opportunity.id.startsWith("initiative-")
+          ? opportunity.actorIds
+          : ["player", ...opportunity.actorIds],
+        opportunity.facts.join(" "),
         at,
         opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
         undefined,
         share,
+        { wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId },
       );
   let room: ResidentNarrationCapture["room"];
   if (opportunity.venueId) {
@@ -310,10 +384,6 @@ export function captureResidentNarration(
     residence: narrationResidenceContext(state, opportunity.actorIds, at),
     ...(room ? { room } : {}),
   };
-  if (opportunity.kind === "relationship") {
-    const due = dueRelationshipAnswers(state, capture.calendar, opportunity.actorIds);
-    if (due.owners.length) capture.relationshipAnswerIds = due.owners.map(({ id }) => id);
-  }
   capture.protectionFingerprint = continuityProtectionFingerprint(
     state.continuity,
     contextHolders(capture),
@@ -337,7 +407,11 @@ export function assertResidentNarrationCurrent(
     "resident narration world or source changed",
   );
   const requireCurrent = (valid: unknown, reason: string) => {
-    if (!valid && capture.room?.soloEntry) throw new ObsoleteBackgroundWork(reason);
+    if (
+      !valid &&
+      (capture.room?.soloEntry || capture.actors.some((a) => state.visitors?.some((v) => v.characterId === a.id)))
+    )
+      throw new ObsoleteBackgroundWork(reason);
     memoryRequire(valid, reason);
   };
   requireCurrent(
@@ -346,14 +420,22 @@ export function assertResidentNarrationCurrent(
   );
   requireCurrent(
     capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity) ||
+      capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "original-starter") ||
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "typed-fragments") ||
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined"),
     "resident narration native authority changed",
   );
+  for (const actor of capture.actors) {
+    if (state.visitors?.some((v) => v.characterId === actor.id))
+      requireCurrent(
+        tripParticipant(state, new Date(capture.context.at))?.characterId === actor.id,
+        "Visitor trip changed",
+      );
+  }
   if (capture.opportunity.venueId) {
     const checkAt = capture.room?.soloEntry ? currentAt : capture.context.at;
     const at = localDate(state, checkAt),
-      presence = villagePresence(state, at.getHours() * 60 + at.getMinutes(), at);
+      presence = withVisitorPresence(state, at, villagePresence(state, at.getHours() * 60 + at.getMinutes(), at));
     if (capture.room?.soloEntry)
       requireCurrent(
         [...presence.values()].filter(
@@ -501,12 +583,6 @@ function prepareResidentNarration(
         }
       : existing,
   );
-  const relationship = capture.opportunity.kind === "relationship";
-  if (relationship)
-    memoryRequire(
-      !value.encounter && !value.reflection && !value.commands.length && !value.requires.length,
-      "relationship catch-up accepts only private blurbs",
-    );
   memoryRequire(!(value.encounter && value.reflection), "choose an encounter or private reflection");
   const actorIds = capture.actors.map((actor) => actor.id),
     reflector = value.reflection?.actorId;
@@ -518,10 +594,7 @@ function prepareResidentNarration(
     );
   if (reflector) memoryRequire(actorIds.includes(reflector), "private reflection actor was not offered");
   memoryRequire(
-    relationship ||
-      value.encounter ||
-      value.reflection ||
-      (!value.keep.length && !value.requires.length && !value.commands.length),
+    value.encounter || value.reflection || (!value.keep.length && !value.requires.length && !value.commands.length),
     RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
@@ -607,18 +680,6 @@ function prepareResidentNarration(
     at: capture.context.at,
     actors,
     relationshipActors: relationshipActors(state),
-    relationshipCalendar: relationshipCalendar(state, capture.calendar, historical),
-    ...(capture.relationshipAnswerIds?.length
-      ? {
-          relationshipAnswers: dueRelationshipAnswers(
-            state,
-            capture.calendar,
-            capture.relationshipAnswerIds.filter((id) => actors.some((actor) => actor.id === id)),
-            undefined,
-            capture.context.continuityRevision,
-          ),
-        }
-      : {}),
     subjects: capture.context.subjects,
     continuityRevision: capture.context.continuityRevision,
     sources: [],
@@ -828,44 +889,66 @@ function prepareResidentNarration(
   const provisional = effects
     .filter((effect) => receipts[effect.id])
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
-  const privateMemoryFallbacks = new Map<string, () => ReturnType<typeof prepareContinuityKeep>>();
-  const omittedRelationships = new Set<string>();
-  function takePrivateMemoryFallback(id: string, error: unknown) {
-    const fallback = privateMemoryFallbacks.get(id);
-    if (!fallback) throw error;
-    privateMemoryFallbacks.delete(id);
-    const memory = fallback();
-    omittedRelationships.add(id);
-    return memory;
-  }
-  const dependencies = new Set([
-    ...value.requires,
-    ...[...value.keep, ...value.commands].flatMap((raw) => {
-      const header = z.object({ requires: z.array(label) }).safeParse(raw);
-      return header.success ? header.data.requires : [];
-    }),
-  ]);
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
-    if (relationship) {
-      const blurb = relationshipBlurb.safeParse(raw);
-      if (!blurb.success || !admission.relationshipAnswers?.owners.some(({ id }) => id === blurb.data.owner)) continue;
-      const { owner, answer, protection } = blurb.data;
-      row = {
-        for: [owner],
-        owner,
-        about: ["player"],
-        current: true,
-        class: "perspective",
-        source: ["self"],
-        independent: true,
-        relationship: { answer },
-        ...(protection ? { protection } : {}),
-      };
-    } else if (capture.historical && value.encounter) {
-      row = recoverPrivatePerspective(raw, capture, lines, labels);
+    let personal = false,
+      privateReaction = false,
+      requireHere = false;
+    if (value.encounter) {
+      const parsed = witnessedReaction.safeParse(raw);
+      if (parsed.success) {
+        const { owner: _owner, independent: _optional, ...note } = parsed.data;
+        const reaction = {
+          ...note,
+          current: true,
+          class: "perspective",
+          relationship: true,
+        };
+        row = recoverPrivatePerspective(reaction, capture, lines, labels);
+        personal = row !== reaction;
+        privateReaction = personal;
+        if (!personal) row = raw;
+      } else {
+        const shared = sharedObservation.safeParse(raw);
+        const wish = meetingWish.safeParse(raw);
+        if (wish.success && actorIds.includes(wish.data.owner)) {
+          const goal = wish.data;
+          if ("requireHere" in goal) {
+            requireHere = goal.requireHere === true;
+            delete goal.requireHere;
+          }
+          row =
+            goal.retire === "fulfilled"
+              ? {
+                  ...goal,
+                  source: [
+                    ...goal.source.map((segment) => ({ segment, perceive: { kind: "words", by: [goal.owner] } })),
+                    "self",
+                  ],
+                }
+              : goal;
+          personal = true;
+        } else if (shared.success) {
+          const { evidence: _evidence, text: _summary, ...observed } = shared.data;
+          memoryRequire(
+            observed.for.every((who) => actorIds.includes(who)) &&
+              observed.source.every((ref) =>
+                lines.some(
+                  (l) =>
+                    l.id === labels[ref] &&
+                    l.kind === "dialogue" &&
+                    observed.for.every((who) => l.heardBy.includes(who)),
+                ),
+              ),
+            "Shared observation requires witnessed speech",
+          );
+          row = observed;
+        } else if (capture.historical) {
+          row = recoverPrivatePerspective(raw, capture, lines, labels);
+          personal = savedPrivatePerspective.safeParse(raw).success;
+        }
+      }
     }
-    const personal = capture.historical && value.encounter && savedPrivatePerspective.safeParse(raw).success;
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
       header = readNarrationEffectHeader(row, "keep-" + ordinal);
@@ -876,88 +959,177 @@ function prepareResidentNarration(
     const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
     const prepare = (candidate: unknown) => {
       const proposal = readContinuityProposal(candidate, false, true);
+      // A replacement can inherit its class and owner even when both are
+      // omitted. Classify the fitted root before checking the proposed holder.
+      const wishes = proposal.replace
+        ? capture.context.prompt.entries.filter((entry) => entry.id === proposal.replace && entry.class === "desire")
+        : [];
+      if (value.encounter && proposal.replace && (proposal.class === "desire" || wishes.length)) {
+        memoryRequire(
+          wishes.some(
+            (target) =>
+              target.for === proposal.owner &&
+              target.owner === proposal.owner &&
+              target.current === true &&
+              !target.closed &&
+              !target.parent &&
+              !target.pastOwner,
+          ) &&
+            Array.isArray(proposal.for) &&
+            proposal.for.length === 1 &&
+            proposal.for[0] === proposal.owner &&
+            actorIds.includes(proposal.owner!) &&
+            !capture.context.protectedRoots.includes(proposal.replace),
+          "Only the owner can change their fitted active Wish",
+        );
+      }
+      if (proposal.retire === "fulfilled" && (proposal.class === "desire" || wishes.length)) {
+        const target = wishes.find((entry) => entry.for === proposal.owner);
+        const speech = proposal.source.flatMap((ref) => {
+          if (typeof ref !== "object" || !("segment" in ref)) return [];
+          const line = lines.find(
+            (l) => l.id === labels[ref.segment] && l.kind === "dialogue" && l.heardBy.includes(proposal.owner!),
+          );
+          return line ? [line] : [];
+        });
+        memoryRequire(
+          value.encounter &&
+            target &&
+            target.class === "desire" &&
+            target.current === true &&
+            !target.parent &&
+            !target.closed &&
+            !target.pastOwner &&
+            target.owner === proposal.owner &&
+            Array.isArray(proposal.for) &&
+            proposal.for.length === 1 &&
+            proposal.for[0] === proposal.owner &&
+            speech.some((line) => line.speakerId !== proposal.owner) &&
+            (speech.length === 1 || (speech.length === 2 && speech.some((line) => line.speakerId === proposal.owner))),
+          "A shared Wish needs its owner's current aim and a witnessed contribution",
+        );
+      }
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
       );
-      return prepareContinuityKeep(candidate, ordinal, state.continuity, admission, {
-        seed: state.seed,
-        episodeId,
-        operationId: episodeId,
-        actors,
-        subjects: admission.subjects,
-        exactObservedMemory: true,
-        bindSource(raw, owner) {
-          const ref = narrationSourceSchema.parse(raw);
-          if (typeof ref === "string" && ref.startsWith("native:")) {
-            const receipt = receipts[ref.slice(7)];
-            memoryRequire(receipt, "native resident source was not validated");
-            return bindNarrationReceipt(receipt, communication, owner);
-          }
-          if (ref === "self") {
-            memoryRequire(
-              owner.holder.kind === "actor" &&
-                actorIds.includes(owner.holder.id) &&
-                (!reflector || owner.holder.id === reflector),
-              "resident self belongs only to its portrayed actor",
+      // A private planning turn can revisit one exact, fitted utterance. It
+      // cannot turn a private interpretation into another person's action.
+      let reconsideredSpeechId: string | undefined;
+      if (reflector && proposal.relationship) {
+        const [ref, self] = proposal.source;
+        const line = typeof ref === "string" ? historical[ref] : undefined;
+        const past = line && state.episodes.records.find((e) => e.id === line.episodeId);
+        const original = past?.grounding.find((s) => s.id === line?.id);
+        const recalled = original
+          ? actorContinuityEvidence(original, reflector)
+          : past &&
+            line &&
+            recallEpisodeSpeech(
+              past,
+              line.unitId,
+              state.continuity,
+              continuityActor(state, reflector)!,
+              state.episodes,
             );
-            return continuitySelfSource({ seed: state.seed, episodeId, operationId: episodeId }, owner);
-          }
-          if (typeof ref === "string" && ref.startsWith("h:")) {
-            memoryRequire(Object.hasOwn(historical, ref), "resident historical source was not fitted");
-            return structuredClone(historical[ref]);
-          }
-          memoryRequire(
-            typeof ref === "string" || "segment" in ref,
-            "resident narration cannot invent player input evidence",
-          );
-          let segmentRef = typeof ref === "string" ? { segment: ref } : ref;
-          if (reflector) {
-            memoryRequire(
-              !segmentRef.act &&
-                (!segmentRef.perceive ||
-                  (segmentRef.perceive.kind === "private" &&
-                    segmentRef.perceive.by.length === 1 &&
-                    segmentRef.perceive.by[0] === reflector)),
-              "reflection cannot establish an external observation or decision",
-            );
-            segmentRef = { ...segmentRef, perceive: { kind: "private", by: [reflector] } };
-          }
-          return bindNarrationSegment(
-            segmentRef,
-            {
-              seed: state.seed,
-              episodeId,
-              actors,
-              room: capture.room?.holder,
-              privateActorIds: reflector ? [reflector] : actorIds,
-              lines,
-              labels,
-              positions: () => Object.fromEntries(capture.actors.map((actor) => [actor.id, actor.zoneId])),
-            },
-            owner,
-          );
-        },
-      });
-    };
-    if (
-      personal &&
-      !dependencies.has(header.id) &&
-      row !== raw &&
-      row &&
-      typeof row === "object" &&
-      "relationship" in row
-    ) {
-      const { relationship: _score, ...memory } = row;
-      privateMemoryFallbacks.set(header.id, () => prepare(memory));
-    }
-    try {
-      let keep: ReturnType<typeof prepareContinuityKeep>;
-      try {
-        keep = prepare(row);
-      } catch (error) {
-        keep = takePrivateMemoryFallback(header.id, error);
+        memoryRequire(
+          capture.opportunity.id.startsWith("initiative-") &&
+            !capture.historical &&
+            capture.actors.length === 1 &&
+            proposal.owner === reflector &&
+            !admission.protectedRoots.length &&
+            proposal.source.length === 2 &&
+            self === "self" &&
+            line?.kind === "speech" &&
+            past?.opportunity?.kind === "encounter" &&
+            past.capturedAt < capture.context.at &&
+            recalled?.id === line.id &&
+            recalled.fingerprint === line.fingerprint &&
+            recalled.actorId === line.actorId &&
+            recalled.perceptions.some((p) => p.actorId === reflector && p.channel === "words"),
+          "A second look requires the listener's own witnessed conversation",
+        );
+        reconsideredSpeechId = line.id;
       }
+      const preparedKeep = prepareContinuityKeep(
+        candidate,
+        ordinal,
+        state.continuity,
+        reconsideredSpeechId ? { ...admission, reconsideredSpeechId } : admission,
+        {
+          seed: state.seed,
+          episodeId,
+          operationId: episodeId,
+          actors,
+          subjects: admission.subjects,
+          exactObservedMemory: true,
+          privateReaction,
+          bindSource(raw, owner) {
+            const ref = narrationSourceSchema.parse(raw);
+            if (typeof ref === "string" && ref.startsWith("native:")) {
+              const receipt = receipts[ref.slice(7)];
+              memoryRequire(receipt, "native resident source was not validated");
+              return bindNarrationReceipt(receipt, communication, owner);
+            }
+            if (ref === "self") {
+              memoryRequire(
+                owner.holder.kind === "actor" &&
+                  actorIds.includes(owner.holder.id) &&
+                  (!reflector || owner.holder.id === reflector),
+                "resident self belongs only to its portrayed actor",
+              );
+              return continuitySelfSource({ seed: state.seed, episodeId, operationId: episodeId }, owner);
+            }
+            if (typeof ref === "string" && ref.startsWith("h:")) {
+              memoryRequire(Object.hasOwn(historical, ref), "resident historical source was not fitted");
+              return structuredClone(historical[ref]);
+            }
+            memoryRequire(
+              typeof ref === "string" || "segment" in ref,
+              "resident narration cannot invent player input evidence",
+            );
+            // Older resident prompts gave this literal source for the one private reflection.
+            const label = reflector && ref === "segment:reflection" ? "reflection" : ref;
+            let segmentRef = typeof label === "string" ? { segment: label } : label;
+            if (reflector) {
+              memoryRequire(
+                !segmentRef.act &&
+                  (!segmentRef.perceive ||
+                    (segmentRef.perceive.kind === "private" &&
+                      segmentRef.perceive.by.length === 1 &&
+                      segmentRef.perceive.by[0] === reflector)),
+                "reflection cannot establish an external observation or decision",
+              );
+              segmentRef = { ...segmentRef, perceive: { kind: "private", by: [reflector] } };
+            }
+            return bindNarrationSegment(
+              segmentRef,
+              {
+                seed: state.seed,
+                episodeId,
+                actors,
+                room: capture.room?.holder,
+                privateActorIds: reflector ? [reflector] : actorIds,
+                lines,
+                labels,
+                positions: () => Object.fromEntries(capture.actors.map((actor) => [actor.id, actor.zoneId])),
+              },
+              owner,
+            );
+          },
+        },
+      );
+      if (requireHere) {
+        memoryRequire(
+          !proposal.replace && capture.room && proposal.class === "desire",
+          "Only a new Wish can name this Zone",
+        );
+        preparedKeep.write.wishPlace = { placeId: capture.room.holder.placeId, zoneId: capture.room.holder.zoneId };
+      }
+      return preparedKeep;
+    };
+    try {
+      const keep = prepare(row);
       effect.requires = [
         ...new Set([
           ...effect.requires,
@@ -988,13 +1160,7 @@ function prepareResidentNarration(
       try {
         if (keep) {
           assertCurrentOfferDecision(state, keep.write, capture.context.at);
-          try {
-            continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
-          } catch (error) {
-            const memory = takePrivateMemoryFallback(id, error);
-            continuity = applyContinuityWrite(continuity, memory.write, memory.admission);
-            prepared.set(id, memory);
-          }
+          continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
         }
         const receipt = receipts[id];
         if (receipt?.reading)
@@ -1082,13 +1248,6 @@ function prepareResidentNarration(
       ];
     }
   }
-  for (const id of omittedRelationships) {
-    if (selection.acceptedIds.includes(id))
-      selection.rejected.push({
-        id,
-        reason: "The private Memory was retained without an unsupported relationship change.",
-      });
-  }
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
@@ -1105,7 +1264,7 @@ function prepareResidentNarration(
     segments: lines,
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((version) => version.id),
-    offered: relationship ? [] : capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),
+    offered: capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),
     commandReceipts: selection.acceptedIds.flatMap((id) => (receipts[id] ? [receipts[id]] : [])),
     dependencies: {
       ...acceptedVersionSources(versions),

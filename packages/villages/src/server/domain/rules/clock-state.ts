@@ -1,6 +1,6 @@
 import type { VillageState } from "../models/world.js";
 import type { VillageClockRecord } from "../../../shared/contracts/clock.js";
-export function decodeVillageClock(raw: unknown): VillageClockRecord | null {
+export function decodeVillageClock(raw: unknown, atRepeatStart = false): VillageClockRecord | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "object") throw new Error("The saved village clock could not be read. Restore it from a backup.");
   if (Array.isArray(raw)) throw new Error("The saved village clock could not be read. Restore it from a backup.");
@@ -46,6 +46,12 @@ export function decodeVillageClock(raw: unknown): VillageClockRecord | null {
   )
     throw new Error("The saved village clock could not be read. Restore it from a backup.");
   if (
+    (value.simulationAt !== undefined &&
+      (!Number.isSafeInteger(value.simulationAt) ||
+        !lastAdvance ||
+        (!value.advanceMs && !(atRepeatStart && value.advanceMs === 0)) ||
+        Number(value.simulationAt) < 0 ||
+        Number(value.simulationAt) > Date.parse(String(value.trustedAt)))) ||
     !Number.isSafeInteger(value.revision) ||
     Number(value.revision) < 1 ||
     typeof value.trustedAt !== "string" ||
@@ -55,6 +61,7 @@ export function decodeVillageClock(raw: unknown): VillageClockRecord | null {
   return {
     revision: Number(value.revision),
     trustedAt: value.trustedAt,
+    ...(typeof value.simulationAt === "number" ? { simulationAt: value.simulationAt } : {}),
     replayUntilDate: typeof value.replayUntilDate === "string" ? value.replayUntilDate : "",
     ...(value.advanceMs !== undefined ? { advanceMs: Number(value.advanceMs) } : {}),
     ...(lastAdvance ? { lastAdvance: { actionId: lastAdvance.actionId, milliseconds: lastAdvance.milliseconds } } : {}),
@@ -71,4 +78,18 @@ export function calendarReplay(state: VillageState, now: Date): boolean {
     "-" +
     String(now.getDate()).padStart(2, "0");
   return !!state.clock?.replayUntilDate && key <= state.clock.replayUntilDate;
+}
+
+/** The exception ends with the hold. A wall-clock wake cannot borrow it. */
+export function repeatingWeek(state: VillageState, actionId?: string) {
+  const run = state.eventAttempts?.simulation;
+  return actionId &&
+    run?.repeatOf &&
+    !run.restored &&
+    run.step > 0 &&
+    state.clock?.simulationAt !== undefined &&
+    state.clock.lastAdvance?.actionId === actionId &&
+    run.actionId === actionId
+    ? run.id
+    : undefined;
 }

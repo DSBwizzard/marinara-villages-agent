@@ -170,7 +170,9 @@ export function ReturnCatchup({
           : checking || settlingScene || batch
             ? "Catching up…"
             : agenda
-              ? "Preparing Agendas"
+              ? waiting && !agenda.working
+                ? "Agendas need attention"
+                : "Preparing Agendas"
               : undefined;
   const visible = enabled && !!label;
 
@@ -334,7 +336,7 @@ export function ReturnCatchup({
                         <strong>
                           {agenda?.failure
                             ? "Agendas couldn’t be prepared"
-                            : canStart || startProblem
+                            : canStart || startProblem || (waiting && !agenda?.working && !batch)
                               ? "Today’s Agendas need preparation"
                               : waiting
                                 ? "Preparing today’s Agendas"

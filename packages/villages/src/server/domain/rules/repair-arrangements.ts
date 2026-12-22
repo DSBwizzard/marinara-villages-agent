@@ -215,6 +215,9 @@ export function applyArrangementRepair(state: VillageState, record: RepairRecord
     if (request.action === "cancel") plan.status = "cancelled";
     else {
       const values = Object.fromEntries(record.fields.map((f) => [f.key, request.values[f.key] ?? f.value]));
+      delete plan.wishId;
+      delete plan.purpose;
+      delete plan.agreement;
       plan.startMinute = repairClockMinutes(String(values.start))!;
       plan.endMinute = repairClockMinutes(String(values.end))!;
       plan.venueId = String(values.venueId);

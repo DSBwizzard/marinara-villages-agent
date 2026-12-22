@@ -38,3 +38,7 @@ export function advanceReturnCatchup() {
 export function retryReturnCatchup(...args: Parameters<Service["retry"]>) {
   return binding.get().retry(...args);
 }
+
+export async function checkpointContinuousLife(now: Date) {
+  return binding.get().checkpointContinuous(now);
+}

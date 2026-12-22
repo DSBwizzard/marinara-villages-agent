@@ -12,7 +12,9 @@ import {
   readNarrativeDevelopment,
   mergeNarrativeAfter,
 } from "../../domain/rules/narrative-development.js";
-import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
+import { repeatingWeek } from "../../domain/rules/clock-state.js";
+import { activityDate, eventAttemptAvailable, planningView, stepPace } from "../../domain/rules/event-attempts.js";
+import { optionalPlanningReviews } from "../../domain/rules/resident-planning.js";
 import { arrangementActivityAt, preferredActivityLane } from "../../domain/rules/activity-arbitration.js";
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import { cloneVillageContext } from "../../domain/rules/world-context-copy.js";
@@ -33,7 +35,7 @@ type Ports = {
   read: (options?: import("../../domain/models/world-repository.js").VillageMemoryRead) => Promise<VillageState>;
   mutate: (update: (state: VillageState) => void) => Promise<void>;
   socialSnapshot: () => Promise<VillageState>;
-  resident: (now: Date, dueOnly?: boolean) => Promise<boolean | void>;
+  resident: (now: Date, dueOnly?: boolean, simulationStep?: string) => Promise<boolean | void>;
   queue: typeof import("../../jobs/background-work.js").queueBackgroundJob;
   job: typeof import("../../jobs/background-work.js").backgroundJobSnapshot;
   models: typeof import("../../adapters/models/language-models.js").villagesLanguageModels;
@@ -80,11 +82,19 @@ export function createNarrative(ports: Ports) {
       "System",
     );
     const completion = await ports.complete(model, fitted.messages, fitted.maxTokens ?? allowance, {
+      reasoningEffort: "none",
       responseFormat: { type: "json_object" },
       temperature: 0.8,
     });
+    return { completion, maxTokens: fitted.maxTokens ?? allowance };
+  }
+  function parseWorld(
+    grant: NarrativeAdmission,
+    completion: Awaited<ReturnType<Ports["complete"]>>,
+    maxTokens: number,
+  ) {
     const result = extractModelJsonObject(completion);
-    const failure = completionFailure(completion, "world-development", fitted.maxTokens ?? allowance);
+    const failure = completionFailure(completion, "world-development", maxTokens);
     if (failure) throw new WorkFailureError(failure);
     if (!result)
       throw new WorkFailureError({
@@ -92,7 +102,19 @@ export function createNarrative(ports: Ports) {
         stage: "world-development",
         message: "World development returned no usable JSON. Its response is retained.",
       });
-    return result;
+    if (result.quiet === true && Object.keys(result).length === 1) return { quiet: true };
+    if (result.quiet !== false || !result.development)
+      throw new WorkFailureError({
+        cause: "missing_result",
+        stage: "world-development",
+        message: "The GM world development is incomplete. Its response is retained.",
+      });
+    try {
+      return { quiet: false, development: readNarrativeDevelopment(result.development, grant) };
+    } catch (error) {
+      if (!(error instanceof VillagesRequestError) || error.statusCode !== 502) throw error;
+      throw new WorkFailureError({ cause: "invalid_reply", stage: "world-development", message: error.message });
+    }
   }
   async function queueWorld(
     state: VillageState,
@@ -101,6 +123,7 @@ export function createNarrative(ports: Ports) {
     batchId?: string,
     opportunity?: ResidentPlanningOpportunity,
     capture?: ReturnCatchupCapture,
+    simulationStep?: string,
   ): Promise<boolean> {
     const subjectId = batchId && opportunity ? returnCatchupSubject(batchId, opportunity.id) : "village";
     const prior = await ports.job("world-development", subjectId);
@@ -114,6 +137,7 @@ export function createNarrative(ports: Ports) {
       finite: false,
       label: "World development",
       automaticDate: date,
+      ...(simulationStep ? { simulationStep } : {}),
       input: {
         version: 2,
         grant,
@@ -131,7 +155,7 @@ export function createNarrative(ports: Ports) {
     });
     return true;
   }
-  async function reconcileAt(now: Date): Promise<void> {
+  async function reconcileAt(now: Date, simulationStep?: string): Promise<void> {
     let state = await ports.read();
     if (!state.setupAt || !foundingActivityReady(state)) return;
     if (!state.narrative) {
@@ -140,25 +164,34 @@ export function createNarrative(ports: Ports) {
       });
       state = await ports.read();
     }
-    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime())) return;
+    if (!eventAttemptAvailable(state, activityDate(state, now), now.getTime(), undefined, simulationStep)) {
+      if (arrangementActivityAt(planningView(state, stepPace(state, simulationStep)), now) === now.getTime())
+        await ports.resident(now, true, simulationStep);
+      return;
+    }
     let social: VillageState | null = null;
     try {
       social = await ports.socialSnapshot();
     } catch {
       /* Unrelated social failure cannot disable the world lane. */
     }
-    const arrangement = social ? arrangementActivityAt(social, now) : null;
+    const planning = social && planningView(social, stepPace(state, simulationStep));
+    const arrangement = planning ? arrangementActivityAt(planning, now) : null;
     if (arrangement && arrangement > now.getTime()) return;
     if (arrangement) {
       try {
-        if (await ports.resident(now, true)) return;
+        if (await ports.resident(now, true, simulationStep)) return;
       } catch {
         /* World remains independent. */
       }
     }
+    if (planning?.villageLife && optionalPlanningReviews(planning, now) <= 0) {
+      await ports.resident(now, false, simulationStep);
+      return;
+    }
     if (preferredActivityLane(state) === "resident") {
       try {
-        if (await ports.resident(now)) return;
+        if (await ports.resident(now, false, simulationStep)) return;
       } catch {
         /* World remains independent. */
       }
@@ -166,18 +199,27 @@ export function createNarrative(ports: Ports) {
     state = await ports.read({ memories: true });
     const sourceId =
       "world:" + backgroundRevision([state.seed, state.eventAttempts?.lastAttemptAt ?? "", now.toISOString()]);
-    const grant = admitDueWorldDevelopment(state, now.toISOString(), sourceId);
-    if (grant && (await queueWorld(state, grant, activityDate(state, now)))) return;
+    const repeat = repeatingWeek(state, simulationStep);
+    const grant = admitDueWorldDevelopment(
+      repeat ? planningView(state, stepPace(state, simulationStep)) : state,
+      now.toISOString(),
+      repeat ? sourceId + ":" + repeat : sourceId,
+    );
+    if (
+      grant &&
+      (await queueWorld(state, grant, activityDate(state, now), undefined, undefined, undefined, simulationStep))
+    )
+      return;
     if (preferredActivityLane(state) !== "resident") {
       try {
-        await ports.resident(now);
+        await ports.resident(now, false, simulationStep);
       } catch {
         /* Resident recovery retains its saved jobs. */
       }
     }
   }
-  function reconcile(now: Date): Promise<void> {
-    return (reconciling ??= reconcileAt(now).finally(() => {
+  function reconcile(now: Date, simulationStep?: string): Promise<void> {
+    return (reconciling ??= reconcileAt(now, simulationStep).finally(() => {
       reconciling = null;
     }));
   }
@@ -219,15 +261,14 @@ export function createNarrative(ports: Ports) {
   const handler: Handler = {
     authority: "raw",
     async generate(input) {
-      const result = await ask(WORLD_GM_INSTRUCTION, worldNarrativeContext(input.grant), 3000);
-      if (result.quiet === true && Object.keys(result).length === 1) return { quiet: true };
-      if (result.quiet !== false || !result.development)
-        throw new WorkFailureError({
-          cause: "missing_result",
-          stage: "world-development",
-          message: "The GM world development is incomplete. Its response is retained.",
-        });
-      return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
+      const { completion, maxTokens } = await ask(WORLD_GM_INSTRUCTION, worldNarrativeContext(input.grant), 3000);
+      return parseWorld(input.grant, completion, maxTokens);
+    },
+    recoverSavedResult(input, steps) {
+      const step = steps[0];
+      if (input.version !== 2 || steps.length !== 1 || step.status !== "completed" || !step.response || step.key)
+        return;
+      return parseWorld(input.grant, step.response, step.timing?.requestedOutputTokens ?? 3000);
     },
     valid(state, input) {
       if (input.version !== 2) return false;
@@ -291,7 +332,8 @@ export function createNarrative(ports: Ports) {
           capture.world.narrative.receipts.push(structuredClone(receipt));
           capture.world.narrative.revision++;
         }
-        capture.world.eventAttempts = structuredClone(state.eventAttempts);
+        capture.world.eventAttempts =
+          state.eventAttempts && structuredClone({ ...state.eventAttempts, decisions: undefined });
         advanceReturnEvidence(capture, state, verified);
       }
     },

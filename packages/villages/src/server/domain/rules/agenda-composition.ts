@@ -2,7 +2,7 @@ import type { AgendaReservation } from "../models/agenda-reservation.js";
 import type { VillageAgendaBlock } from "../models/world.js";
 import { fixedRestAgendaBlock, flexibleAgendaBlock, restingAgendaBlock } from "./agenda-flexibility.js";
 
-export type CapturedAgendaShape = "typed-fragments" | "untyped-joined";
+export type CapturedAgendaShape = "typed-fragments" | "untyped-joined" | "original-starter";
 
 /** Reservations share one composition rule; their owners decide admission and cancellation. */
 export function composeAgenda(

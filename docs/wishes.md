@@ -1,6 +1,6 @@
 # Social Wishes
 
-Villagers can have Wishes. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
+Villagers can have Wishes about people or personal projects. During free time they can use an existing Wish to guide an outing or invitation. Their motivation stays private. They can revise or withdraw their own Wish. A booked conversation can inspire a new Wish or fulfill an existing one when the owner hears a decisive contribution from the other participant. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
 
 ## One retained meaning
 
