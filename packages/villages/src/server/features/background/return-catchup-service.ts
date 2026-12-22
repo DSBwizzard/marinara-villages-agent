@@ -1,3 +1,4 @@
+import { discardNarrativeClaims } from "../../domain/rules/sleeping-zone-touches.js";
 import { continuousLife } from "../../../shared/helpers/activity-policy.js";
 import { lifeRequestAvailable, simulationAbsence, simulationRunsHidden } from "../../domain/rules/event-attempts.js";
 import { randomUUID } from "node:crypto";
@@ -247,7 +248,15 @@ export function createReturnCatchup(ports: Ports) {
                 ?.filter((row) => !["settled", "rejected"].includes(row.status))
                 .map((row) => row.opportunityId),
             );
-            if (batch.opportunities?.some((o) => unfinished.has(o.id) && o.actorIds.some((id) => held.has(id)))) return;
+            if (
+              batch.opportunities?.some(
+                (o) =>
+                  unfinished.has(o.id) &&
+                  (o.actorIds.some((id) => held.has(id)) ||
+                    (!!o.sleepingZoneResidentId && held.has(o.sleepingZoneResidentId))),
+              )
+            )
+              return;
           }
         }
         const now = ports.now();
@@ -360,9 +369,7 @@ export function createReturnCatchup(ports: Ports) {
               pending.status = "rejected";
               pending.error = "Village Life exhausted its attempts for this review.";
               if (world.narrative?.claims)
-                world.narrative.claims = world.narrative.claims.filter(
-                  (claim) => claim.attemptId !== job.id || claim.batchId !== batch.id,
-                );
+                discardNarrativeClaims(world, (claim) => claim.attemptId === job.id && claim.batchId === batch.id);
             });
             continue;
           }
@@ -393,9 +400,7 @@ export function createReturnCatchup(ports: Ports) {
             row.status = "rejected";
             row.error = job.error || "The opportunity is no longer valid.";
             if (world.narrative?.claims)
-              world.narrative.claims = world.narrative.claims.filter(
-                (claim) => claim.attemptId !== job.id || claim.batchId !== batch.id,
-              );
+              discardNarrativeClaims(world, (claim) => claim.attemptId === job.id && claim.batchId === batch.id);
           });
           continue;
         }

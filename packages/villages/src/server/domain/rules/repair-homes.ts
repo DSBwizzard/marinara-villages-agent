@@ -10,6 +10,7 @@ import { initializeVenueAccess } from "./venue-access.js";
 import { keepAgendaPlaces } from "./resident-agenda.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
 import { conflict, badRequest } from "./errors.js";
+import { assignSleepingZoneTouches, clearSleepingZoneTouches } from "./sleeping-zone-touches.js";
 
 export function homeRepairRecords(state: VillageState, at = state.simulatedThrough || state.setupAt): RepairRecord[] {
   const people = [
@@ -124,8 +125,10 @@ export function applyHomeRepair(
           });
         return;
       }
+      const old = state.venues.find((v) => venueResidentIds(v).includes(actor!));
       const homeId = String(values.homeId),
         destination = state.venues.find((v) => v.id === homeId);
+      const changed = old?.id !== homeId || old?.destinations?.[actor!]?.sleep !== values.sleepZoneId;
       if (homeId && !destination) throw conflict("Choose a completed Venue.");
       for (const key of ["homeZoneId", "sleepZoneId"]) {
         const id = String(values[key] ?? "");
@@ -202,6 +205,21 @@ export function applyHomeRepair(
           !accessibleVenueRoute(state, destination, actor!, assignment.home, new ZonedDate(at, state.timeZone || "UTC"))
         )
           throw conflict("Choose a home area with an accessible route from Entrance.");
+      }
+      const resident = state.villagers.find((entry) => entry.characterId === actor);
+      if (resident && changed) {
+        if (destination && values.sleepZoneId)
+          assignSleepingZoneTouches(
+            state,
+            resident,
+            destination,
+            String(values.sleepZoneId),
+            "repair:" + request.operationId,
+            true,
+            at,
+            false,
+          );
+        else clearSleepingZoneTouches(state, resident);
       }
       keepAgendaPlaces(state);
     },
