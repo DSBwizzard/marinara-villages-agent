@@ -53,6 +53,7 @@ export function HistoryClarifications({
                   onChange={(event) => setAnswers((current) => ({ ...current, [key]: event.target.value }))}
                 />
               </label>
+              <p>After the last answer, Villages can make another model request.</p>
               <button type="submit" disabled={disabled || saving || !answers[key]?.trim()}>
                 Use this history
               </button>

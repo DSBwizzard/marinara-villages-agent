@@ -2,6 +2,7 @@ import type { VillageState } from "../models/world.js";
 import type { EpisodeCollection } from "../models/episode-model.js";
 import type { ContinuityCollection, ContinuityView } from "../models/continuity-model.js";
 import { memoryHash } from "./memory-integrity.js";
+import { descriptionSummary } from "./coerce.js";
 
 export const authoredCardFields = [
   "summary",
@@ -48,12 +49,32 @@ export function indexedAuthoredSources(state: VillageState) {
   return sources;
 }
 
+export function hasDescriptionPreview(card: { summary: string; description: string }) {
+  return !!card.summary && card.summary !== card.description && card.summary === descriptionSummary(card.description);
+}
+
 export function playSources(state: VillageState) {
   const sources = indexedAuthoredSources(state);
   for (const entry of [...sources.values()]) {
     const key = "copy:" + entry.fingerprint;
     const prior = sources.get(key);
     sources.set(key, prior ? { ...entry, spans: [...prior.spans, ...entry.spans] } : entry);
+  }
+  if (!sources.size) return sources;
+  // Older replies could cite just a condensed preview. Its offsets cannot edit
+  // the original or vice versa. Protect copies in both directions, in one pass
+  // before adding any derived masks so the roster order cannot affect them.
+  const copies = new Set<string>();
+  for (const { cardSnapshot: card, characterId } of [...state.villagers, ...(state.visitors ?? [])]) {
+    if (!hasDescriptionPreview(card)) continue;
+    const prefix = "card:" + characterId + ":";
+    if (playSourceText(sources, prefix + "summary", card.summary) !== card.summary) copies.add(card.description);
+    if (playSourceText(sources, prefix + "description", card.description) !== card.description)
+      copies.add(card.summary);
+  }
+  for (const content of copies) {
+    const fingerprint = memoryHash(content);
+    sources.set("copy:" + fingerprint, { fingerprint, spans: [{ start: 0, end: content.length }] });
   }
   return sources;
 }
@@ -100,9 +121,14 @@ export function relationshipPlayView(state: VillageState, sources = playSources(
         ]),
       ) as T;
     }
+    const original = row.cardSnapshot;
+    const cardSnapshot = fields(original, `card:${row.characterId}:`);
+    // Generate the card's preview only from the text that survived both checks.
+    if (cardSnapshot.description !== original.description && hasDescriptionPreview(original))
+      cardSnapshot.summary = descriptionSummary(cardSnapshot.description);
     return {
       ...row,
-      cardSnapshot: fields(row.cardSnapshot, `card:${row.characterId}:`),
+      cardSnapshot,
       ...("admission" in row && row.admission
         ? { admission: fields(row.admission, `admission:${row.characterId}:`) }
         : {}),
