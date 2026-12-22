@@ -22,7 +22,9 @@ import { nativeEpisodeId } from "../../domain/rules/episode-sources.js";
 import {
   cardSourcesForArrival,
   cardsToRead,
+  captureCardSentences,
   checkedCitation,
+  passageCitation,
   selectedCardPassages,
   type AuthoredSource,
 } from "./starting-card-passages.js";
@@ -46,9 +48,17 @@ export interface StartingTiesPorts {
 function promptSources(sources: AuthoredSource[]) {
   const unique = new Map<
     string,
-    { id: string; content: string; readForLater?: true; readLore?: true; loreTitle?: string; alsoFrom?: string[] }
+    {
+      id: string;
+      content: string;
+      sentenceStarts?: number[];
+      readForLater?: true;
+      readLore?: true;
+      loreTitle?: string;
+      alsoFrom?: string[];
+    }
   >();
-  for (const { id, content, cardId, readLore, loreTitle } of sources) {
+  for (const { id, content, sentenceStarts, cardId, readLore, loreTitle } of sources) {
     const key = JSON.stringify([!!cardId, readLore ? id : "", loreTitle, content]);
     const prior = unique.get(key);
     if (prior) (prior.alsoFrom ??= []).push(id);
@@ -56,12 +66,33 @@ function promptSources(sources: AuthoredSource[]) {
       unique.set(key, {
         id,
         content,
+        sentenceStarts,
         ...(cardId ? { readForLater: true as const } : {}),
         ...(readLore ? { readLore: true as const } : {}),
         ...(loreTitle ? { loreTitle } : {}),
       });
   }
   return [...unique.values()];
+}
+// Group each field once, then number the actual choices. Older jobs captured no
+// sentence boundaries, so their numbers still select whole fields.
+function numberedSources(sources: AuthoredSource[], reuseReading = false) {
+  const references: { id: string; readLore?: true; passage?: { content: string; start: number; end: number } }[] = [];
+  const rows = promptSources(sources).map(({ id, content, sentenceStarts, readLore, readForLater, ...row }) => {
+    const origin = {
+      ...row,
+      ...(!reuseReading ? { readLore, readForLater } : {}),
+      ...(row.loreTitle ? {} : { from: id }),
+    };
+    if (!sentenceStarts) return { content, ...origin, id: references.push({ id, readLore }) };
+    const passages = sentenceStarts.map((start, i) => {
+      const end = sentenceStarts[i + 1] ?? content.length;
+      const number = references.push({ id, passage: { content, start, end } });
+      return [number, content.slice(start, end)];
+    });
+    return { ...origin, passages };
+  });
+  return { rows, references };
 }
 function source(
   state: VillageState,
@@ -239,7 +270,7 @@ function roster(snapshot: ReturnType<typeof source>) {
 }
 function expandCitations(
   reply: Record<string, unknown>,
-  sources: ReturnType<typeof promptSources>,
+  sources: ReturnType<typeof numberedSources>["references"],
   people: { id: string; name: string }[],
 ) {
   const ids = new Set(people.map((person) => person.id));
@@ -266,6 +297,14 @@ function expandCitations(
     if (typeof row.sourceId !== "number") return value;
     const source = Number.isSafeInteger(row.sourceId) && sources[row.sourceId - 1];
     memoryRequire(source, "starting history contains an unknown source number");
+    if (source.passage) {
+      const { content, start, end } = source.passage;
+      try {
+        return passageCitation(content, start, end, citation.parse({ ...row, sourceId: source.id }));
+      } catch {
+        throw new Error("Starting history must cite an exact, unambiguous authored excerpt.");
+      }
+    }
     return { ...row, sourceId: source.id, ...(retain && Object.keys(row).length === 1 ? { whole: true } : {}) };
   }
   function withCitations(items: unknown) {
@@ -336,7 +375,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         note.class !== "perspective" || (note.for.length === 1 && note.for[0] !== "player"),
         "starting history needs one resident to own each private Perspective",
       );
-      for (const cite of note.citations) checkedCitation(input.sources, cite);
+      const fields = note.citations.map((cite) => checkedCitation(input.sources, cite).original.id);
       if (note.class === "perspective") {
         const key = JSON.stringify([note.for[0], note.about[0]]);
         memoryRequire(
@@ -347,9 +386,9 @@ export function createStartingTies(ports: StartingTiesPorts) {
           const card = "card:" + note.for[0] + ":";
           // Never infer a recipient. Keep the exact cited span out of ordinary prompts
           // even when the discarded description could contain a private relationship.
-          if (!note.citations.every((cite) => cite.sourceId === card + "personality")) {
+          if (!fields.every((id) => id === card + "personality")) {
             const descriptive = ["summary", "description", "appearance", "personality"].map((field) => card + field);
-            if (omitDescriptions && note.citations.every((cite) => descriptive.includes(cite.sourceId))) {
+            if (omitDescriptions && fields.every((id) => descriptive.includes(id))) {
               (parsed.covered ??= []).push(...note.citations);
               return false;
             }
@@ -426,7 +465,9 @@ export function createStartingTies(ports: StartingTiesPorts) {
       delete raw.retain;
       delete raw.retainLore;
     }
-    const expanded = numbered ? expandCitations(raw, promptSources(input.sources), roster(input.source)) : raw;
+    const expanded = numbered
+      ? expandCitations(raw, numberedSources(input.sources).references, roster(input.source))
+      : raw;
     // New Foundings use the same narrow omission as an explicit cited-history review.
     let omittedInformation = false;
     if (
@@ -544,7 +585,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
           {
             role: "system" as const,
             content:
-              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
+              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Read each field together. In passages, each [number,text] is one source. Cite every source stating the relationship by number, including any qualifiers. For a mixed source use {sourceId:number,quote,occurrence?} for just its relationship clause. Leave surrounding character and world details intact. ' +
               "Focus on pending people and both directions of each tie involving them. Use roster IDs or unique names, always IDs for useId. Never substitute absent people. For shared facts list only real knowers in for and the parties in about. Record each status, obligation or boundary separately. Use experience for past events. For private feelings use one perspective per direction, owner in for, recipient in about. Never infer reciprocity or author the player’s feelings, consent or obligations. Keep existing stances and clarifications. A newcomer’s account of established people is only their belief. " +
               "Write only views about another person. Skip self-descriptions and personality summaries. Write the owner’s complete current view in first person in up to three short sentences. Preserve uncertainty and boundaries. Distinguish feelings from history and illustrative dialogue. Friendship, kinship or marriage alone establishes no attraction. " +
               "Keep notes brief. Preserve family, friendships, marriages, boundaries and secrets. Cite short exact clauses. For evidence repeating established ties use optional covered[]. Ask for clarification with both citations only for incompatible claims. " +
@@ -576,12 +617,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
                   question,
                 }),
               ),
-              sources: promptSources(input.sources).map(({ id, readLore, readForLater, ...row }, index) => ({
-                ...row,
-                ...(!reuseReading ? { readLore, readForLater } : {}),
-                id: index + 1,
-                ...(row.loreTitle ? {} : { from: id }),
-              })),
+              sources: numberedSources(input.sources, reuseReading).rows,
             }),
           },
         ];
@@ -608,7 +644,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         const raw = asRecord(extractModelJsonObject(saved));
         const reading = expandCitations(
           { retain: raw.retain, retainLore: raw.retainLore },
-          promptSources(input.sources),
+          numberedSources(input.sources).references,
           roster(input.source),
         );
         const parsed = resultSchema.parse({ ...reading, notes: [], conflicts: [] });
@@ -881,6 +917,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
       authored,
       state.startingHistory.cardPassages,
     );
+    captureCardSentences(cards.sources);
     if (batch) await fitRequest({ source: snapshot, ...cards });
     const { sources, indexCards } = batch ? { sources: plan.batch, indexCards: {} } : cards;
     if (!batch) for (const entry of lore) sources.push(...entry.sources);

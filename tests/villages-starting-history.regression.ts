@@ -70,8 +70,19 @@ type HistoryPacket = {
   actors: { id: string; name: string; useId?: true }[];
   pending: string[];
   readCards: string[];
-  sources: { id: string; content: string; readForLater?: true; readLore?: true; alsoFrom?: string[] }[];
+  sources: {
+    id?: number;
+    from?: string;
+    content?: string;
+    passages?: [number, string][];
+    readForLater?: true;
+    readLore?: true;
+    alsoFrom?: string[];
+  }[];
 };
+const fieldText = (row: HistoryPacket["sources"][number]) =>
+  row.content ?? row.passages!.map(([, part]) => part).join("");
+const numbers = (row: HistoryPacket["sources"][number]) => row.passages?.map(([number]) => number) ?? [row.id!];
 async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => object = result, lore: string[] = []) {
   const storage = sceneHistoryFixture(),
     context = createBackgroundContext();
@@ -211,7 +222,7 @@ await runCase("starting-history/ten-card-cost", async () => {
     costs.push(bytes);
     if (costs.length === 1) {
       assert.equal(packet.pending.length, 10);
-      assert(packet.sources.some((row) => row.content.endsWith(tie) && row.readForLater));
+      assert(packet.sources.some((row) => fieldText(row).endsWith(tie) && row.readForLater));
       return {
         notes: [],
         conflicts: [],
@@ -226,37 +237,42 @@ await runCase("starting-history/ten-card-cost", async () => {
     }
     // Every existing character remains addressable, including those without a retained passage.
     assert.equal(packet.actors.filter((actor) => actor.id !== "player").length, 9 + costs.length);
-    assert(!packet.sources.some((row) => row.content.includes("Shelf ")));
-    const prior = packet.sources.find((row) => row.content === tie);
+    assert(!packet.sources.some((row) => fieldText(row).includes("Shelf ")));
+    const prior = packet.sources.find((row) => fieldText(row) === tie);
     assert(prior && !prior.readForLater);
-    assert.equal(new Set(packet.sources.map((row) => row.id)).size, packet.sources.length);
+    const ids = packet.sources.flatMap(numbers);
+    assert.deepEqual(
+      ids,
+      ids.map((_, index) => index + 1),
+    );
     assert(!packet.sources.some((row) => row.content === "La gardienne du phare"));
     if (costs.length === 2) {
-      const card = packet.sources.find((row) => row.content === incoming);
+      const card = packet.sources.find((row) => fieldText(row) === incoming);
       assert(card?.readForLater);
+      assert.equal(card.passages?.length, 2);
       assert(bytes < fullBytes / 5, "one Visitor should cost a fraction of the ten unchanged card bodies");
       return {
         conflicts: [],
-        retain: { guest: [{ sourceId: card.id, whole: true }] },
+        retain: { guest: numbers(card) },
         notes: [
           {
             for: ["mara"],
             about: ["guest"],
             class: "perspective",
             text: "Mara trusts the keeper.",
-            citations: [{ sourceId: prior.id }, { sourceId: card.id }],
+            citations: [...numbers(prior), numbers(card)[0]],
           },
           {
             for: ["guest"],
             about: ["mara"],
             class: "perspective",
             text: "The keeper avoids Mara.",
-            citations: [{ sourceId: card.id }],
+            citations: numbers(card),
           },
         ],
       };
     }
-    assert(packet.sources.some((row) => row.content === incoming && !row.readForLater));
+    assert(packet.sources.some((row) => fieldText(row) === incoming && !row.readForLater));
     assert(
       packet.sources.some((row) => row.content === edited && row.readForLater),
       "read changed card again",
@@ -305,11 +321,14 @@ await runCase("starting-history/ten-card-cost", async () => {
         .sort(),
       ["Mara trusts the keeper.", "The keeper avoids Mara."],
     );
-    const source = village.episodes.records.flatMap((episode) => episode.grounding).find((row) => row.excerpt === tie);
+    const trust = "Mara lui fait entièrement confiance.";
+    const source = village.episodes.records
+      .flatMap((episode) => episode.grounding)
+      .find((row) => row.excerpt === trust);
     assert(source);
     assert.equal(source.fingerprint, memoryHash(passages[0].content));
-    const start = passages[0].content.indexOf(tie);
-    assert.deepEqual(source.range, { start, end: start + tie.length });
+    const start = passages[0].content.indexOf(trust);
+    assert.deepEqual(source.range, { start, end: start + trust.length });
     await f.repository.mutateAuthority(
       (state) => {
         state.villagers[1].cardSnapshot.backstory = edited;
@@ -346,11 +365,11 @@ await runCase("starting-history/existing-save-cost", async () => {
     }
     assert.deepEqual(packet.readCards, ["second"]);
     assert.deepEqual(
-      packet.sources.filter((row) => row.content.includes("Leo trusts")).map((row) => row.content),
+      packet.sources.map(fieldText).filter((content) => content.includes("Leo trusts")),
       [dense],
       "keep one authored field when individual excerpt IDs would cost more",
     );
-    assert(!packet.sources.find((row) => row.content === dense)?.readForLater);
+    assert(!packet.sources.find((row) => fieldText(row) === dense)?.readForLater);
     return { notes: [], conflicts: [] };
   });
   try {
@@ -400,7 +419,7 @@ await runCase("starting-history/later-arrivals", async () => {
       const friendship = note("mara", "player", "The player is Mara's closest friend.", "persona:identity");
       if (packet.pending.includes("mara")) return { notes: [friendship], conflicts: [] };
       if (packet.pending.includes("ada")) {
-        const sourceId = packet.sources.find((row) => row.content.includes(lore))!.id;
+        const sourceId = packet.sources.find((row) => fieldText(row).includes(lore))!.id;
         return {
           notes: [
             note("mara", "ada", "Mara trusts Ada.", sourceId),
@@ -581,7 +600,7 @@ await runCase("starting-history/concurrent-arrivals", async () => {
               {
                 actorIds: ["visitor", "mara"],
                 question: "Have they met?",
-                citations: packet.sources.slice(0, 2).map((s: { id: string }) => s.id),
+                citations: packet.sources.flatMap(numbers).slice(0, 2),
               },
             ],
           }),
@@ -751,7 +770,9 @@ await runCase("starting-history/played-status", async () => {
   const f = await fixture((packet) => {
     packets.push(packet);
     if (packet.pending.includes("mara")) {
-      const book = packet.sources.find((row) => row.content.includes("Le registre"))!;
+      const book = packet.sources.find((row) => fieldText(row).includes("Le registre"))!;
+      const history = packet.sources.find((row) => fieldText(row) === original)!;
+      assert.equal(history.passages?.length, 3);
       return {
         notes: [
           {
@@ -759,17 +780,14 @@ await runCase("starting-history/played-status", async () => {
             about: ["mara", "player"],
             class: "information",
             text: oldStatus,
-            citations: [
-              { sourceId: "card:mara:backstory", quote: marriage },
-              { sourceId: book.id, quote: marriage },
-            ],
+            citations: [numbers(history)[1], { sourceId: book.id, quote: marriage }],
           },
           {
             for: ["mara", "leo"],
             about: ["mara", "leo"],
             class: "information",
             text: friends,
-            citations: [{ sourceId: "card:mara:backstory", quote: bond }],
+            citations: [numbers(history)[2]],
           },
         ],
         conflicts: [],
@@ -907,7 +925,8 @@ await runCase("starting-history/played-status", async () => {
     assert.deepEqual(packets[1].readCards, ["guest"]);
     assert(
       !packets[1].sources.some(
-        (row) => row.readLore || row.content.includes("Unrelated archival background") || row.content === original,
+        (row) =>
+          row.readLore || fieldText(row).includes("Unrelated archival background") || fieldText(row) === original,
       ),
     );
     assert.equal(lore[0], marriage + " Le registre est bleu.");
@@ -1045,21 +1064,36 @@ await runCase("starting-history/use-cited-history", async () => {
     "stale",
     "wrong-owner",
     "bad-quote",
+    "wrong-passage",
+    "private-key",
     "mixed",
     "multiple",
     "no-social-evidence",
   ]) {
-    const f = await fixture(() => {
+    const f = await fixture((packet) => {
+      const descriptionField = packet.sources.find((row) => row.from === "card:mara:description")!;
+      assert.deepEqual(descriptionField.alsoFrom, ["card:leo:description"]);
+      assert.equal(descriptionField.id, undefined);
+      assert.deepEqual(
+        descriptionField.passages?.map(([, text]) => text.trim()),
+        ["Blue scarf.", description],
+      );
+      const [scarf, secret] = numbers(descriptionField);
       const self = {
         for: ["mara"],
         about: variant === "multiple" ? ["mara", "leo"] : ["mara"],
         text: "I am in love.",
         class: "perspective",
         citations: [
-          {
-            sourceId: variant === "wrong-owner" ? "card:leo:description" : "card:mara:description",
-            quote: variant === "bad-quote" ? "Mara wears red." : description,
-          },
+          variant === "wrong-owner"
+            ? { sourceId: "card:leo:description", quote: description }
+            : variant === "bad-quote"
+              ? { sourceId: secret, quote: "Mara wears red." }
+              : variant === "wrong-passage"
+                ? { sourceId: scarf, quote: description }
+                : variant === "private-key"
+                  ? { sourceId: secret, [description]: true }
+                  : secret,
           ...(variant === "mixed" ? result().notes[1].citations : []),
         ],
       };
@@ -1090,6 +1124,10 @@ await runCase("starting-history/use-cited-history", async () => {
       await f.feature.prepare();
       const job = f.job();
       const summary = (await f.service.backgroundWorkSummaries()).find((s) => s.id === job.id)!;
+      if (variant === "private-key" || variant === "wrong-passage") {
+        assert.match(job.data.error, /exact, unambiguous authored excerpt/);
+        assert(!JSON.stringify(summary).includes(description));
+      }
       if (["saved", "stale"].includes(variant)) {
         assert.deepEqual(summary.arrivalIds, ["mara", "leo"]);
         assert.ok(summary.savedHistoryDigest);
@@ -1136,6 +1174,100 @@ await runCase("starting-history/use-cited-history", async () => {
       f.close();
     }
   }
+  const intro = "She collects ceramics.\r\n";
+  const mixed = "Her scarf is blue and she secretly trusts {{user}}.";
+  const long = intro + mixed + " " + "Fires porcelain. ".repeat(16);
+  const original = readVillagerCard({ id: "mara", comment: "", data: { name: "Mara", description: long } });
+  assert.match(original.summary, /secretly trusts the player/);
+  const f = await fixture((packet) => {
+    assert(!packet.sources.some((row) => row.from === "card:mara:summary"));
+    if (packet.pending.includes("guest")) {
+      assert.deepEqual(packet.readCards, ["guest"]);
+      const cached = packet.sources.find((row) => row.from?.startsWith("card:mara:description@"))!;
+      assert.equal(cached.content, "and she secretly trusts {{user}}");
+      return {
+        notes: [
+          { for: ["mara"], about: ["mara"], class: "perspective", text: "I am trusting.", citations: [cached.id] },
+        ],
+        conflicts: [],
+      };
+    }
+    const field = packet.sources.find((row) => row.from === "card:mara:description")!;
+    assert.equal(fieldText(field), long);
+    const [first, second] = numbers(field);
+    assert.equal(field.passages![0][1], intro);
+    return {
+      notes: [
+        {
+          for: ["mara"],
+          about: ["player"],
+          class: "perspective",
+          text: "I trust the player.",
+          citations: [{ sourceId: second, quote: "and she secretly trusts {{user}}" }],
+        },
+      ],
+      conflicts: [],
+      covered: [{ sourceId: first, quote: intro }, numbers(field)[4]],
+      retain: { mara: [{ sourceId: second, quote: "and she secretly trusts {{user}}" }], leo: [] },
+    };
+  });
+  try {
+    await f.repository.mutateAuthority((state) => {
+      const [mara, leo] = state.villagers;
+      mara.cardSnapshot.description = long;
+      mara.cardSnapshot.summary = original.summary;
+      leo.cardSnapshot.summary = "An independent authored summary.";
+      leo.cardSnapshot.appearance = long;
+      leo.cardSnapshot.scenario = original.summary;
+    });
+    await f.feature.prepare();
+    const state = await f.cold();
+    assert.ok(startingHistoryReady(state), f.job().data.error);
+    const [mara, leo] = relationshipPlayView(state).villagers.map((p) => p.cardSnapshot);
+    assert.match(mara.description, /Her scarf is blue/);
+    assert.match(mara.summary, /Her scarf is blue/);
+    assert.doesNotMatch(mara.description + mara.summary + leo.appearance, /secretly trusts|collects ceramics/);
+    assert.equal(leo.summary, "An independent authored summary.");
+    assert.equal(leo.scenario, "", "An exact copy of the condensed summary stays private");
+    const passages = state.startingHistory.playSources!["card:mara:description"].spans;
+    assert.equal(
+      passages.find((row) => row.text === "Fires porcelain.")!.start,
+      long.indexOf("Fires porcelain.") + 2 * "Fires porcelain. ".length,
+    );
+    assert.equal(state.villagers[0].cardSnapshot.description, long);
+    // An older save may have withheld only a synthetic preview. Its offsets
+    // do not describe the original, which may be copied on another card.
+    state.startingHistory.playSources = {
+      "card:mara:summary": {
+        fingerprint: memoryHash(original.summary),
+        spans: [{ start: 0, end: original.summary.length, text: original.summary }],
+      },
+    };
+    const legacy = relationshipPlayView(state);
+    assert.equal(legacy.villagers[0].cardSnapshot.description, "");
+    assert.equal(legacy.villagers[1].cardSnapshot.appearance, "");
+    assert.equal(f.calls(), 1);
+    await f.repository.mutateAuthority(
+      (village) => {
+        const base = village.villagers[1];
+        village.villagers.push({
+          ...base,
+          characterId: "guest",
+          incarnation: "guest",
+          cardSnapshot: { ...base.cardSnapshot, id: "guest", name: "Guest", appearance: "", scenario: "" },
+        });
+      },
+      { memories: true },
+    );
+    await f.feature.prepare();
+    const later = await f.cold();
+    assert.ok(startingHistoryReady(later));
+    assert.equal(later.continuity.records.length, 1);
+    assert.equal(relationshipPlayView(later).villagers[0].cardSnapshot.description, mara.description);
+    assert.equal(f.calls(), 2);
+  } finally {
+    f.close();
+  }
   const lore = "Historia:  \r\n- una carta\r\n\r\n- un libro.";
   const flattened = "Historia: una carta un libro.";
   const uncited = { for: ["leo"], about: ["mara"], text: "Sin evidencia.", class: "information", citations: [] };
@@ -1161,7 +1293,7 @@ await runCase("starting-history/use-cited-history", async () => {
         conflicts: [],
         retain: { " mara": [], leo: [], ...(variant === "duplicate-card" ? { mara: [] } : {}) },
         retainLore: {
-          [packet.sources.find((s) => s.readLore)!.id]: [
+          [packet.sources.find((s) => s.readLore)!.id!]: [
             { quote: variant === "wrong-quote" ? "carta nueva" : flattened },
           ],
         },
@@ -1337,7 +1469,7 @@ await runCase("starting-history/retained-reading-retry", async () => {
     (packet) => {
       attempts++;
       assert(packet.actors.some((actor) => actor.id === "player"));
-      const evidence = packet.sources.find((row) => row.content.endsWith(original))!;
+      const evidence = packet.sources.find((row) => fieldText(row).endsWith(original))!;
       const note = {
         for: ["Mara"],
         about: [attempts === 1 ? "Mara" : "player"],
@@ -1351,7 +1483,7 @@ await runCase("starting-history/retained-reading-retry", async () => {
           notes: [note],
           conflicts: [],
           retain: { Mara: [], leo: [] },
-          retainLore: { [evidence.id]: [{ quote: "Mara trusts the player." }] },
+          retainLore: { [evidence.id!]: [{ quote: "Mara trusts the player." }] },
         };
       }
       assert.equal(packet.readCards, undefined);
@@ -1440,6 +1572,19 @@ await runCase("starting-history/source-validation", async () => {
     const step = { ...job.steps[0], response };
     const recovered = capped.feature.handler.recoverSavedResult!(job.input, [step]) as ReturnType<typeof result>;
     assert.equal(recovered.notes[0]!.citations[0]!.sourceId, "card:mara:backstory");
+    assert.equal(recovered.notes[0]!.citations[0]!.quote, "Mara taught Leo pottery.");
+    // In a pre-passage request the same number still identifies the full field.
+    const older = structuredClone(job.input);
+    for (const row of older.sources) delete row.sentenceStarts;
+    older.sourceHash = memoryHash([older.source, older.sources, older.indexCards]);
+    assert.notEqual(older.sourceHash, job.input.sourceHash);
+    assert.ok(capped.feature.handler.valid(partial, older));
+    const oldReply = capped.feature.handler.recoverSavedResult!(older, [
+      { ...step, key: "starting-ties-v2:" + older.sourceHash },
+    ]) as ReturnType<typeof result>;
+    assert.deepEqual(oldReply.notes[0]!.citations, [{ sourceId: "card:mara:backstory" }]);
+    assert.equal(capped.feature.handler.recoverSavedResult!(older, [step]), undefined);
+    assert.equal(charges, 1);
     assert.throws(() =>
       capped.feature.handler.recoverSavedResult!(job.input, [
         { ...step, key: "starting-ties:" + job.input.sourceHash },
@@ -1686,15 +1831,15 @@ await runCase("starting-history/lore-admission", async () => {
       ...(packets.length === 2
         ? {
             retain: {
-              visitor: [backstory, tie].map((content) => ({
-                sourceId: packet.sources.find((row) => row.content === content)!.id,
-              })),
+              visitor: [backstory, tie].flatMap((content) =>
+                numbers(packet.sources.find((row) => fieldText(row) === content)!),
+              ),
             },
           }
         : {}),
       retainLore: packet.sources
         .filter((row) => row.readLore)
-        .map((row) => (row.content.includes(tie) ? [{ quote: tie }] : null)),
+        .map((row) => (fieldText(row).includes(tie) ? [{ quote: tie }] : null)),
     };
   }, library);
   try {
@@ -1725,12 +1870,13 @@ await runCase("starting-history/lore-admission", async () => {
     const sent = packets[1].sources;
     assert.equal(sent.filter((row) => row.readLore).length, 2);
     assert(sent.some((row) => row.content === tie));
-    assert(!sent.some((row) => row.content.includes("blue mist")));
+    assert(!sent.some((row) => fieldText(row).includes("blue mist")));
     const ready = await f.cold();
     assert(startingHistoryReady(ready));
-    assert.deepEqual(ready.startingHistory.cardPassages!.visitor.passages, [
-      { sourceId: "card:visitor:backstory", start: 0, end: backstory.length },
-    ]);
+    const passages = ready.startingHistory.cardPassages!.visitor.passages;
+    assert.equal(passages.length, 32);
+    assert(passages.every((p) => p.sourceId === "card:visitor:backstory"));
+    assert.equal(passages.map((p) => backstory.slice(p.start, p.end)).join(" "), backstory);
     await f.feature.prepare();
     assert.equal(f.calls(), 2);
   } finally {

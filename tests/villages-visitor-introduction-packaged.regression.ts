@@ -35,7 +35,9 @@ async function closeIntroduction(scene: { id: string; sceneRevision: number }) {
     const description = packet.sources.find(
       (row: { from: string }) => row.from === "card:__professor_mari__:description",
     );
-    assert.ok(description);
+    assert.equal(description.passages.length, 2);
+    assert.match(description.passages[0][1], /helped found the Village/);
+    assert.match(description.passages[1][1], /aware of the dialogue boxes/);
     preparations++;
     return {
       content: JSON.stringify({
@@ -45,7 +47,7 @@ async function closeIntroduction(scene: { id: string; sceneRevision: number }) {
             about: packet.pending,
             class: "perspective",
             text: "I am the guide.",
-            citations: [description.id],
+            citations: [description.passages[0][0]],
           },
         ],
         conflicts: [],
@@ -252,6 +254,8 @@ try {
   assert.equal(stay.visitorNotice?.venueId, publicVenue.id);
   const normalComplete = server.model.chatComplete;
   server.model.chatComplete = async (messages: any[]) => {
+    assert.match(JSON.stringify(messages), /She occasionally seems aware of the dialogue boxes/);
+    assert.doesNotMatch(JSON.stringify(messages), /warm, playful traveling guide who helped found the Village/);
     await normalComplete(messages);
     assert(
       !JSON.stringify(messages).includes("prepared explanation of Visitors"),
