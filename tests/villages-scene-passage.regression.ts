@@ -546,6 +546,7 @@ await runCase("scene-passage/full-room", async () => {
       const format = messages[1].content;
       assert(messages[0].content.includes("relationships shape who joins in"));
       assert(messages[0].content.includes("each voice its own rhythm"));
+      assert(messages[0].content.includes("answer each other or reconsider"));
       assert(messages[0].content.includes("Leave room for the player"));
       assert(!format.includes("Stay with a personal exchange"));
       const names = ["Mara", "jay", "kit", "nell"];
@@ -561,11 +562,12 @@ await runCase("scene-passage/full-room", async () => {
       assert.equal(sharedHours.length, 1);
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
       const changes = messages.find((m) => m.content.includes("[memories]"))!.content;
-      assert(changes.includes('"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"'));
+      assert(changes.includes('"owner":"listener ID","about":"speaker ID","perspective":"how I now feel about them"'));
       assert(changes.includes("Omit about for player speech."));
       assert(!changes.includes('"about":"player"'));
+      assert(changes.includes("without retelling events"));
       assert(changes.includes("[memories]: [] unless a lasting view changed"));
-      assert(changes.includes("only listeners whose own view changed"));
+      assert(changes.includes("subject’s own words"));
       const invitation = changes.indexOf("Keep the invitation in that spoken line.");
       assert(invitation >= 0 && invitation < changes.indexOf("one private line after all dialogue"));
       assert(messages[1].cacheBreakpoint);
@@ -625,15 +627,16 @@ await runCase("scene-passage/full-room", async () => {
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
         const last = messages.findLastIndex((row) => row.cacheBreakpoint);
-        assert.equal(messages[last + 1].content, "## Current player submission");
-        assert(messages[last + 2].content.endsWith('"Is the kettle on?"'));
+        assert.equal(messages.at(-2)!.content, "## Current player submission");
+        assert(messages.at(-1)!.content.endsWith('"Is the kettle on?"'));
         assert.equal(messages.filter((row) => row.content.includes("Is the kettle on?")).length, 1);
         const reference = messages
-          .slice(last + 3)
+          .slice(last + 1, -2)
           .map((row) => row.content)
           .join("\n");
         assert(reference.includes("[plan]") && reference.includes("[memories]"));
         assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
+        assert(reference.includes("private impressions cannot transfer credit"));
         return {
           content: kettleReply + '\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',
           finishReason: "stop",
@@ -655,12 +658,25 @@ await runCase("scene-passage/full-room", async () => {
           content:
             tea
               .map(([name, words], i) => name + (i === tea.length - 1 ? ": [plan] “" : ": “") + words + "”")
-              .join("\n") + "\n[memories]: []",
+              .join("\n") +
+            '\n[memories]: [{"owner":"mara","perspective":"I feel wanted."},{"owner":"jay","about":"mara","perspective":"I envy her nerve."}]',
           finishReason: "stop",
         };
       };
       const visit = await send(cold, "cup-return", "Mara, is there still time for tea?");
       const { e, view } = episode(cold, "cup-return");
+      // The player asked for tea. Mara chose to suggest tomorrow.
+      const state = fixtureVillageState(cold.records.get("villages-village")!.data, cold.records);
+      const sourcesOf = (text: string) =>
+        state.continuity.versions
+          .find((v) => v.relationship && v.text === text)
+          ?.sources.map((s) => [s.actorId, s.excerpt]);
+      assert.deepEqual(sourcesOf("I feel wanted."), [["player", "Mara, is there still time for tea?"]]);
+      assert.deepEqual(sourcesOf("I envy her nerve."), [
+        ["mara", tea[0][1]],
+        ["mara", tea.at(-1)![1]],
+      ]);
+      assert.doesNotMatch(JSON.stringify(visit.lines), /feel wanted|envy her nerve/);
       const offers = (await cold.app.inject("/api/villages/rooms/browser/offers")).json();
       assert.equal(offers.residents.find((r: { id: string }) => r.id === "mara").suggestsPlan, true);
       assert.equal(offers.appointments.length, 0);
@@ -684,6 +700,8 @@ await runCase("scene-passage/full-room", async () => {
         const exchange = messages.findLast((row) => row.role === "assistant")!.content;
         assert.doesNotMatch(exchange, /\[plan\]|\[memories\]/u);
         assert.equal(exchange, tea.map(([name, words]) => name + ": “" + words + "”").join("\n\n"));
+        assert(messages.some((m) => m.content.includes('["jay","mara","I envy her nerve."]')));
+        assert(messages.some((m) => m.content.includes('["mara","player","I feel wanted."]')));
         assert(messages.some((row) => row.content.includes("[action ID]:")));
         assert(!messages.some((row) => row.content.includes(" -> listenerID")));
         return {

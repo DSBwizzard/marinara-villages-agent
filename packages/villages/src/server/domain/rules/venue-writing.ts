@@ -107,23 +107,14 @@ export function buildVenueSceneBlocks(sections: VenueWritingSections): VenueWrit
   });
 }
 
-type VenueSubmission = string | { afterTranscript: string };
-
 /** Shared by live generation and isolated evaluations. Never silently shrink a character. */
 export function assembleVenueWritingMessages(
   blocks: readonly VenueWritingBlock[],
-  input: VenueSubmission,
+  input: string,
   replyReminder?: string,
 ) {
   const lore = blocks.filter((block) => block.optional === "lore").map((block) => block.text);
   const transcriptEnd = blocks.findLast((block) => block.transcript);
-  const submission = [
-    { role: "user" as const, content: "## Current player submission" },
-    { role: "user" as const, content: typeof input === "string" ? input : input.afterTranscript },
-  ];
-  // Decide from the fitted transcript, including any visit boundary. The
-  // player's new turn must never become part of the cached conversation.
-  const continueExchange = typeof input !== "string" && !!transcriptEnd?.sharedExchange;
   const breakAfter = blocks.findLast((block) => block.beforeBreak);
   const messages: CapabilityLanguageModelMessage[] = [];
   let text: string[] = [];
@@ -184,7 +175,6 @@ export function assembleVenueWritingMessages(
           (breakAfter.sinceBreak ? " (" + breakAfter.sinceBreak + ")" : "") +
           ". Intervening events unknown.",
       });
-    if (block === transcriptEnd && continueExchange) messages.push(...submission);
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);
   if (text.length) messages.push({ role, content: text.join("\n\n") });
@@ -200,7 +190,8 @@ export function assembleVenueWritingMessages(
           },
         ]
       : []),
-    ...(continueExchange ? [] : role === "user" ? submission : submission.slice(1)),
+    ...(role === "user" ? [{ role: "user" as const, content: "## Current player submission" }] : []),
+    { role: "user", content: input },
     ...(replyReminder ? [{ role: "user" as const, content: replyReminder }] : []),
   ] satisfies CapabilityLanguageModelMessage[];
 }
@@ -209,7 +200,7 @@ export function assembleVenueWritingMessages(
 export function fitSceneWritingMessages(
   model: Pick<CapabilityResolvedLanguageModel, "fitContext">,
   blocks: readonly VenueWritingBlock[],
-  input: VenueSubmission,
+  input: string,
   maxTokens: number,
   replyReminder?: string,
   acceptEvidence?: (blocks: readonly VenueWritingBlock[]) => boolean,

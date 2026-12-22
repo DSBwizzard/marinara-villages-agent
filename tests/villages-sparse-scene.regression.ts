@@ -127,8 +127,7 @@ assert.equal(
   "a retained exchange redeclares its audience after the preceding exchange drops out",
 );
 const old = { ...first, beforeBreak: true as const };
-// A group Send follows a surviving exchange, including the visit boundary.
-// Under pressure the same input must survive even if all history drops out.
+// The same player turn comes last with or without a retained exchange.
 const group: VenueWritingBlock[] = [
   { text: "Format", role: "user", cacheBreakpoint: true },
   { ...old, role: "user", optional: "history", sharedExchange: { player: "Tea?", reply: "Rosa: “Mint.”" } },
@@ -149,7 +148,7 @@ for (const keep of [true, false]) {
       },
     },
     group,
-    { afterTranscript: input },
+    input,
     4096,
   );
   assert.equal(trimmed, !keep);
@@ -157,7 +156,7 @@ for (const keep of [true, false]) {
   const tail = messages.slice(messages.findLastIndex((m) => m.cacheBreakpoint) + 1).map((m) => m.content);
   const turn = ["## Current player submission", input];
   if (keep) assert.match(tail.shift()!, /^Resuming after a break/);
-  assert.deepEqual(tail, keep ? [...turn, "Room and private views"] : ["Room and private views", ...turn]);
+  assert.deepEqual(tail, ["Room and private views", ...turn]);
   assert.equal(messages.filter((m) => m.content === input).length, 1);
 }
 const yesterday = { ...second, transcriptAt: "2026-11-12 09:00" };

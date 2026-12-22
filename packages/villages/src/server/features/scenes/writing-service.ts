@@ -621,7 +621,7 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Follow what matters to the person addressed. Let relationships shape who joins in. Give each voice its own rhythm, vocabulary and hesitations. Residents can talk to each other, interrupt, or let a silence stand. A quiet gesture can be enough. Leave room for the player when it’s their turn. " +
+                ? "Follow what matters to the person addressed. Let relationships shape who joins in. Stay with the exchange as people interrupt, answer each other or reconsider what they were saying. Give each voice its own rhythm, vocabulary and hesitations. A quiet gesture can be enough. Let a silence stand. Leave room for the player. " +
                   ownership +
                   " " +
                   publicView
@@ -764,13 +764,13 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End your reply with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. Include only listeners whose own view changed through the speaker’s words or [action ID]: deed. Use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}].'
+                ? 'End with one private line after all dialogue. Use [memories]: [] unless a lasting view changed. Base a change only on the subject’s own words or [action ID]: deed witnessed now. Use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"how I now feel about them"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['Use "about":"player" only for a witnessed result marked [action player]:.'] : []),
-              "Once per direction. Write in first person in one or two short sentences. Keep what still matters from before, including conflicting feelings or boundaries. Never assume another mind.",
+              "Once per direction. Give the listener’s own feelings in first person without retelling events. Keep what still matters, including doubts and boundaries. Never assume another mind.",
             ].join(" ")
           : "";
         const blocks = buildVenueSceneBlocks({
@@ -831,7 +831,7 @@ export function createSceneWriting({
             {
               text:
                 !remote && !solo && history.length
-                  ? "Trace past events to the original speaker’s words or witnessed action. Repetition and questions leave that credit unchanged."
+                  ? "Use the original speaker’s words or witnessed action for who did what. Questions, echoes and private impressions cannot transfer credit."
                   : "",
             },
           ],
@@ -842,7 +842,7 @@ export function createSceneWriting({
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          group ? { afterTranscript: input } : input,
+          input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {
