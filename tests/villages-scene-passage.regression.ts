@@ -569,9 +569,33 @@ async function checkGroupRecall() {
         const fitted = messages.map((m) => m.content).join("\n");
         for (const fact of [prompt, gesture, question, response]) assert.equal(fitted.split(fact).length, 2);
         assert(!fitted.includes("Mentions in one exchange"));
-        return { content: "Mara waits.", finishReason: "stop" };
+        return { content: "Mara: “The ribbon! Did I move the button?”", finishReason: "stop" };
       };
       await send(h, "ask", "Whose idea was the ribbon? Who moved the button?");
+      // Neither a resident echoing an idea nor the player's next question
+      // changes the earlier speech or the identity of a witnessed performer.
+      const turn = episode(h, "notions");
+      assert.equal(turn.e.segments.find((s) => s.content === gesture)?.performedBy, "kit");
+      for (const who of ["player", "kit", "mara"]) assert(turn.view(who).some((s) => s.text === gesture));
+      let calls = 0;
+      h.model.chatComplete = async (messages) => {
+        calls++;
+        const cut = messages.findLastIndex((m) => m.cacheBreakpoint);
+        const exchange = messages.slice(cut - 3, cut + 1);
+        assert.deepEqual(
+          exchange.map((m) => m.role),
+          ["user", "assistant", "user", "assistant"],
+        );
+        assert(exchange[0].content.endsWith('Player: "' + prompt + '"'));
+        assert(exchange[1].content.startsWith("Action by Kit: " + gesture));
+        assert.equal(exchange[3].content, "Mara: “The ribbon! Did I move the button?”");
+        assert(!messages.some((m) => m.content.includes("Action by Mara: " + gesture)));
+        assert(messages.at(-1)!.content.includes("Was it me who moved it?"));
+        return { content: "Kit: “I moved it.”", finishReason: "stop" };
+      };
+      await send(h, "ask-again", "Was it me who moved it?");
+      assert.equal(calls, 1);
+      assert.equal(episode(h, "ask-again").e.segments[0].speakerId, "kit");
     } finally {
       await h.stop();
     }
