@@ -1232,8 +1232,11 @@ await withBrowser(browser, async () => {
         "Keyboard focus is visible",
       );
     } else {
-      await profile.getByRole("combobox", { name: "Section" }).focus();
-      await expect(profile.getByRole("combobox", { name: "Section" })).toBeFocused();
+      const sectionPicker = profile.getByRole("combobox", { name: "Section", exact: true });
+      // Returning to Overview restores the last control in the retained view on the next frame.
+      await expect(overview.locator("summary").filter({ hasText: "Home and work" })).toBeFocused();
+      await sectionPicker.focus();
+      await expect(sectionPicker).toBeFocused();
     }
     for (const label of ["Relationships", "Wishes", "Memories", "Overview", "Venues"]) {
       await chooseSection(label);
@@ -1323,6 +1326,12 @@ await withBrowser(browser, async () => {
       await clickCharacterTool(page, "Inspect");
     }
     await chooseSection("Overview");
+    const homes = profile.locator(`.${P}-profile-homes`);
+    if (await homes.evaluate((row) => row.open)) {
+      await homes.locator("summary").focus();
+      await page.keyboard.press("Escape");
+      await expect(homes).not.toHaveAttribute("open", "");
+    }
     await page.evaluate((tag) => {
       const game = document.querySelector(tag);
       game.style.height = "calc(100vh - 80px)";
@@ -1768,11 +1777,6 @@ await withBrowser(browser, async () => {
       await expect(mail.locator(".villages-letter-text").first()).toContainText("A page of words from Mara");
 
       await mail.getByRole("button", { name: "Close Mailbox", exact: true }).click();
-      const openHomes = profile.locator(`.${P}-profile-homes[open]:visible`);
-      if (await openHomes.count()) {
-        await page.keyboard.press("Escape");
-        await expect(openHomes).toHaveCount(0);
-      }
       await closePeople();
       await expect(profile).not.toBeVisible();
       await expect(page.locator(`[data-desk]`)).toHaveAttribute("data-phase", "open");
@@ -1909,6 +1913,7 @@ await withBrowser(browser, async () => {
       await expect(profile.getByRole("button", { name: "Forget", exact: true })).toBeDisabled();
       await expect(profile.getByText("Forgotten", { exact: true }).first()).toBeVisible();
       await chooseSection("Overview");
+      await profile.getByText("Home and work", { exact: true }).click();
       await expect(profile.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
       await chooseSection("Memories");
       failMemories = true;

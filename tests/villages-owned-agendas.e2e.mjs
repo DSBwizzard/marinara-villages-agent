@@ -101,6 +101,9 @@ await withBrowser(browser, async () => {
       .click();
     await page.getByRole("button", { name: "Open Mara profile" }).click();
     const known = page.getByText(disclosed.activity, { exact: true });
+    await expect(known).toHaveCount(0);
+    if (width <= 700) await page.getByRole("combobox", { name: "Section" }).selectOption({ label: "Agenda" });
+    else await page.getByRole("button", { name: "Agenda", exact: true }).click();
     await expect(known).toBeVisible();
     const label = page.getByText(block.label, { exact: true });
     await expect(label).toHaveCount(0);

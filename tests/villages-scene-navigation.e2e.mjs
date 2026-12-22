@@ -253,7 +253,10 @@ import {ConfirmationProvider} from './packages/villages/src/client/shared/confir
     window.navigation.setScreen("person");
   });
   await expect(page.locator("#screen")).toHaveText("person");
-  await expect(page.getByText("Could not read the Agenda.", { exact: true })).toBeVisible();
+  const agendaError = page.getByText("Could not read the Agenda.", { exact: true });
+  await expect(agendaError).toHaveCount(0);
+  await page.getByRole("button", { name: "Agenda", exact: true }).click();
+  await expect(agendaError).toBeVisible();
   await openCharacterTools(page);
   await expect(page.getByRole("button", { name: "REPAIR", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Generate signature", exact: true })).toBeEnabled();
