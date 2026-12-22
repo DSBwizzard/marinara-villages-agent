@@ -102,13 +102,15 @@ await runCase("scene-passage/reaction", async () => {
         undefined,
         "mara",
       );
-      assert(captured.parts.some(({ block }) => block.sharedExchange?.reply.startsWith("Action by Rin (player): ")));
+      assert(
+        captured.parts.some(({ block }) => block.sharedExchange?.reply.startsWith("Rin (player) (witnessed action): ")),
+      );
       const coat = episode(demo, "dry-coat");
       assert.equal(coat.e.segments[0].performedBy, "player");
       assert.equal(coat.view("mara")[0].text, "You give Mara your last dry coat.");
       demo.model.chatComplete = async (messages) => {
         const result = messages.findLast((m) => m.role === "assistant")!;
-        assert(result.content.startsWith("Action by Rin (player): You give Mara your last dry coat."));
+        assert(result.content.startsWith("Rin (player) (witnessed action): You give Mara your last dry coat."));
         assert(result.content.includes("I won’t forget this."));
         assert(!messages.some((m) => m.content.includes("I give her my coat.")));
         return {
@@ -559,10 +561,10 @@ async function checkGroupRecall() {
         assert.equal(
           reply.content,
           [
-            "Action by Kit: " + gesture,
+            "Kit (witnessed action): " + gesture,
             "A pin lies nearby.",
             question,
-            "Action by Mara: Mara points at the pin.",
+            "Mara (witnessed action): Mara points at the pin.",
             response,
           ].join("\n\n"),
         );
@@ -587,9 +589,9 @@ async function checkGroupRecall() {
           ["user", "assistant", "user", "assistant"],
         );
         assert(exchange[0].content.endsWith('Player: "' + prompt + '"'));
-        assert(exchange[1].content.startsWith("Action by Kit: " + gesture));
+        assert(exchange[1].content.startsWith("Kit (witnessed action): " + gesture));
         assert.equal(exchange[3].content, "Mara: “The ribbon! Did I move the button?”");
-        assert(!messages.some((m) => m.content.includes("Action by Mara: " + gesture)));
+        assert(!messages.some((m) => m.content.includes("Mara (witnessed action): " + gesture)));
         const tail = messages.slice(cut + 1);
         const current = tail.findIndex((m) => m.content === "## Current player submission");
         assert(current >= 0);
@@ -619,7 +621,7 @@ async function checkGroupRecall() {
     assert(fitted.includes("Which button?"));
     assert(!fitted.includes(gesture));
     assert(!fitted.includes(prompt));
-    assert(!fitted.includes("Action by Kit"));
+    assert(!fitted.includes("Kit (witnessed action)"));
     assert(!fitted.includes(question));
   } finally {
     await host.stop();
@@ -732,9 +734,9 @@ await runCase("scene-passage/full-room", async () => {
           ["user", "assistant"],
         );
         const witnessed = messages.findLast((m) => m.role === "assistant")!.content;
-        assert(witnessed.includes("Action by Mara: " + gesture));
+        assert(witnessed.includes("Mara (witnessed action): " + gesture));
         assert(witnessed.includes("Mara: “" + promise + "”"));
-        assert(!witnessed.includes("Action by Mara: “" + promise));
+        assert(!witnessed.includes("Mara (witnessed action): “" + promise));
         assert(messages.some((row) => row.content.includes("save you the last slice")));
         assert(messages.some((row) => row.content.includes("leave the cup after closing")));
         return {

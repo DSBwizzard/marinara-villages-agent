@@ -383,7 +383,7 @@ export function sharedSceneExchange(
       if (channel === "words") heardSpeech.add(reply.length);
       reply.push(
         performer
-          ? "Action by " + performer + ": " + content
+          ? performer + " (witnessed action): " + content
           : (words?.prefix ?? "") +
               ((channel === "words" || contribution) && line.name ? line.name + ": " + content : content),
       );
