@@ -109,7 +109,7 @@ export function readScenePassage(
   scope: ScenePassage,
   resolveSpeaker?: (name: string, exact?: boolean) => string | undefined,
   allowReaction = false,
-  playerName?: string,
+  player?: { name: string; unique: boolean },
   everyoneAware = true,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
@@ -183,7 +183,7 @@ export function readScenePassage(
           assessmentActor(row.owner) &&
           (!row.about ||
             row.about === "player" ||
-            (publicRoom && row.about === playerName) ||
+            (publicRoom && row.about === player?.name) ||
             assessmentActor(row.about)),
       )
     )
@@ -491,11 +491,23 @@ export function readScenePassage(
     )
       return { value: { segments } };
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
+      // Only a single public utterance can use the player's name in place of the ID.
+      const speechName =
+        publicRoom &&
+        everyoneAware &&
+        player?.unique &&
+        scope.boundedNotes &&
+        scope.contributions?.exchange &&
+        scope.contributions.words === 1 &&
+        !scope.contributions.attempt
+          ? player.name
+          : undefined;
       const pairs = new Set<string>();
       const keep = batch.flatMap((raw) => {
         const data = reaction.safeParse(raw).data;
         if (!data) return [];
-        const { owner, about = "player", seen, spoken, perspective } = data;
+        const { owner, about: subject = "player", seen, spoken, perspective } = data;
+        const about = subject === speechName ? "player" : subject;
         const resident = (id: string) => !id.startsWith(NPC_PREFIX) && scope.actors.includes(id);
         const key = JSON.stringify([owner, about]);
         if (!resident(owner) || owner === about || (about !== "player" && !resident(about)) || pairs.has(key))

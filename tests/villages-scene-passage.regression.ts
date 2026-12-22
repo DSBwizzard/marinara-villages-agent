@@ -1,4 +1,4 @@
-// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/placeholder
+// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/player-name, scene-passage/placeholder
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import {
   personalOutcomes,
@@ -1859,8 +1859,8 @@ await runCase("scene-passage/voice", async () => {
     assert.equal(readScenePassage(JSON.stringify({ scene: [{ ...row, text: "Go." }] }), scope).value, null);
 });
 
-await runCase("scene-passage/assessment-boundaries", async () => {
-  const h = await packagedSceneServer({
+function assessmentRoom(name: string) {
+  return packagedSceneServer({
     rawCompletion: true,
     configure(world) {
       world.playerPersonaName = "Rin";
@@ -1869,10 +1869,14 @@ await runCase("scene-passage/assessment-boundaries", async () => {
         ...structuredClone(mara),
         characterId: "kit",
         incarnation: "kit:first",
-        cardSnapshot: { ...mara.cardSnapshot!, id: "kit", name: "Kit" },
+        cardSnapshot: { ...mara.cardSnapshot!, id: "kit", name },
       });
     },
   });
+}
+
+await runCase("scene-passage/assessment-boundaries", async () => {
+  const h = await assessmentRoom("Kit");
   const answer = "That was your idea, Rin.";
   const aside = "Kit, very quietly: “It was a good one.”";
   const hidden = '[assessment]: [{"owner":"Mara","about":"Rin","perspective":"I trust them."}]';
@@ -1925,6 +1929,49 @@ await runCase("scene-passage/assessment-boundaries", async () => {
     assert(!viewNow(h) && !viewNow(h, "kit"));
   } finally {
     await h.stop();
+  }
+});
+
+await runCase("scene-passage/player-name", async () => {
+  for (const name of ["Rin", "Rin Bell", "Kit"]) {
+    const h = await assessmentRoom(name);
+    const changed = name === "Kit";
+    const thought = "I trust them less after that.";
+    let calls = 0;
+    try {
+      h.model.chatComplete = async () => {
+        calls++;
+        return {
+          content:
+            'Mara: “You took credit?”\n[memories]: [{"owner":"mara","about":"Rin","perspective":"' + thought + '"}]',
+          finishReason: "stop",
+        };
+      };
+      const shown = await send(h, "credit", "I signed your work.");
+      assert.equal(calls, 1);
+      assert.equal(viewNow(h), changed ? thought : undefined);
+      assert(!viewNow(h, "mara", "kit"));
+      const { e, view } = episode(h, "credit");
+      assert.equal(e.commandReceipts.length, 0);
+      assert(!JSON.stringify(shown.lines).includes(thought));
+      for (const who of ["player", "mara", "kit"])
+        assert.deepEqual(
+          view(who).map((row) => row.text),
+          ["You took credit?"],
+        );
+      h.model.chatComplete = async (messages) => {
+        calls++;
+        assert.equal(
+          messages.some((m) => m.content.includes(thought)),
+          changed,
+        );
+        return { content: "Mara looks down.", finishReason: "stop" };
+      };
+      await send(h, "answer", "What happens now?");
+      assert.equal(calls, 2);
+    } finally {
+      await h.stop();
+    }
   }
 });
 
@@ -2059,13 +2106,21 @@ await runCase("scene-passage/trailer", async () => {
   const heard = readScenePassage(invite + explicit, group, names, true);
   assert(heard.value?.keep?.length);
   assert.deepEqual(heard, readScenePassage(invite + implicit, group, names, true));
+  const player = { name: "Rin", unique: true };
+  const addressed = explicit.replace('"about":"player"', '"about":"Rin"');
+  assert.deepEqual(heard, readScenePassage(invite + addressed, group, names, true, player));
+  assert(!readScenePassage(invite + addressed, group, names, true, player, false).value?.keep);
+  assert(!readScenePassage(invite + addressed, { ...group, privateReply: true }, names, true, player).value?.keep);
+  assert(!readScenePassage(invite + addressed, { ...group, privateGuidance: true }, names, true, player).value?.keep);
   for (const contributions of [
-    { words: 0, attempt: false },
-    { words: 2, attempt: false },
-    { words: 1, attempt: true },
+    { ...group.contributions, words: 0, attempt: false },
+    { ...group.contributions, words: 2, attempt: false },
+    { ...group.contributions, words: 1, attempt: true },
   ]) {
-    const reply = readScenePassage(invite + explicit, { ...group, contributions }, names, true);
-    assert(reply.value && !reply.value.keep);
+    for (const note of [explicit, addressed]) {
+      const reply = readScenePassage(invite + note, { ...group, contributions }, names, true, player);
+      assert(reply.value && !reply.value.keep);
+    }
   }
   assert(!readScenePassage(invite + explicit, { ...group, privateGuidance: true }, names, true).value?.keep);
   const long = Array.from({ length: 48 }, (_, i) => "Kit: “Line " + i + ".”");
@@ -2087,15 +2142,15 @@ await runCase("scene-passage/trailer", async () => {
   const isolated = readScenePassage(invite + wrongLabel, group, names, true);
   const named = '\n[assessment]: [{"owner":"Mara","about":"Rin","perspective":"I trust them."}]';
 
-  assert.deepEqual(readScenePassage(invite + named, group, names, true, "Rin"), isolated);
+  assert.deepEqual(readScenePassage(invite + named, group, names, true, player), isolated);
   for (const extra of ["", deed])
-    assert.equal(readScenePassage(invite + " " + named.trim() + extra, group, names, true, "Rin").value, null);
+    assert.equal(readScenePassage(invite + " " + named.trim() + extra, group, names, true, player).value, null);
   for (const bad of [named + " “Wait!”", named + "\n" + yes, named.replace(/Mara|mara/u, "Unknown")])
-    assert.equal(readScenePassage(invite + bad, group, names, true, "Rin").value, null);
-  assert.equal(readScenePassage(invite + named, current, names, true, "Rin").value, null);
-  assert.equal(readScenePassage(invite + named, group, names, false, "Rin").value, null);
+    assert.equal(readScenePassage(invite + bad, group, names, true, player).value, null);
+  assert.equal(readScenePassage(invite + named, current, names, true, player).value, null);
+  assert.equal(readScenePassage(invite + named, group, names, false, player).value, null);
   assert.equal(readScenePassage(invite + named, group, names, true).value, null);
-  assert.equal(readScenePassage(invite + named, group, () => undefined, true, "Rin").value, null);
+  assert.equal(readScenePassage(invite + named, group, () => undefined, true, player).value, null);
   assert.equal(readScenePassage(invite + "\n[mara toward player]: warmer", group, names, true).value, null);
   const emptyFooter = readScenePassage(invite + "\n\n[assessment]: []", group, names, true);
   assert.deepEqual(emptyFooter, isolated);
@@ -2110,7 +2165,7 @@ await runCase("scene-passage/trailer", async () => {
   const privateList = '\n\n["I hope nobody else knows."]';
   for (const ending of ["", "\n[memories]: []", named]) {
     const masked = invite + '\n\nKit: [ "Unspoken" ]' + ending;
-    assert.equal(readScenePassage(masked, group, names, true, "Rin").value, null);
+    assert.equal(readScenePassage(masked, group, names, true, player).value, null);
     // Duplicate display names can leave the room without any usable caption.
     assert.equal(readScenePassage(masked, { ...group, publicLines: undefined }, () => undefined, true).value, null);
   }
