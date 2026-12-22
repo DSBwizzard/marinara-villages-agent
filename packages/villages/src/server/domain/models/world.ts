@@ -98,6 +98,19 @@ export type VisitorTrip = {
 export type VillageVillager = VillageCardCharacter & {
   /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
+  /** Private record of the current sleeping Zone's optional text preparation. */
+  sleepingZoneTouches?: {
+    id: string;
+    placeId: string;
+    zoneId: string;
+    knownToPlayer: boolean;
+    status: "pending" | "running" | "failed" | "ready";
+    attempt: number;
+    basis?: string;
+    assignedAt?: string;
+    reviewedAt?: string;
+    appearanceRevision?: number;
+  };
   agendaGeneration?: string;
   /**
    * What they wish for, or null for a villager who has not been written for yet.
@@ -249,6 +262,8 @@ export type VillageVenueSpace = {
 
 export type VillageZoneKind = "exterior" | "public" | "personal" | "restricted";
 export type PrivateSpacePreparation = {
+  /** Projected for the player to retry one visible Room touch attempt. */
+  touchesRetryToken?: string;
   lore?: import("../../../shared/contracts/lore.js").LoreUse[];
   status: "pending" | "ready" | "failed";
   mode?: "renovation";
@@ -410,6 +425,7 @@ export type { VillageBackgroundPace } from "../../../shared/contracts/village.js
 export type ResidentPlanningOpportunity = {
   id: string;
   kind: "encounter" | "routine" | "world" | "activity";
+  sleepingZoneResidentId?: string;
   startsAt: string;
   endsAt: string;
   actorIds: string[];

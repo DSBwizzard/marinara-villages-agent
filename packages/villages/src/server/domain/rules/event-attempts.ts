@@ -11,6 +11,7 @@ import {
 import type { VillageState } from "../models/world.js";
 import { activityUsed, localDateKey, planningAllowance, updateUnits } from "./resident-planning.js";
 
+type AttemptOrigin = "resident" | "world" | "scene" | "room-arrangement";
 export type EventAttemptLedger = {
   highWaterDate: string;
   // Older previews stored a request allowance without a separate Pace.
@@ -63,7 +64,7 @@ export type EventAttemptLedger = {
     simulationStep?: string;
     retries?: number;
     batchId?: string;
-    origin?: "resident" | "world" | "scene";
+    origin?: AttemptOrigin;
   }[];
 };
 export const emptyEventAttempts = (): EventAttemptLedger => ({ highWaterDate: "", lastAttemptAt: "", attempts: [] });
@@ -396,7 +397,7 @@ export function reserveEventAttempt(
   date: string,
   now: number,
   batchId?: string,
-  origin: "resident" | "world" | "scene" = "resident",
+  origin: AttemptOrigin = "resident",
   simulationStep?: string,
   meeting?: string,
 ): void {

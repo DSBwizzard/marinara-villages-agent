@@ -159,7 +159,9 @@ export function admitNarrative(
           (zone) =>
             !zoneClosed(zone) &&
             (!zone.preparation || zone.preparation.status === "ready") &&
-            !narrative.claims?.some((claim) => claim.venueId === venue.id && claim.zoneId === zone.id) &&
+            !narrative.claims?.some(
+              (claim) => !claim.roomArrangement && claim.venueId === venue.id && claim.zoneId === zone.id,
+            ) &&
             (!local || (venue.id === local.venueId && zone.id === local.zoneId)),
         )
         .map((zone) => ({
