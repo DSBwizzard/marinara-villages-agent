@@ -1,5 +1,5 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BackgroundWork, VillageSnapshot } from "../../../shared/contracts/village.js";
 import type {
   RepairBrowseItem,
@@ -245,6 +245,7 @@ export function RepairPage({
   preparation,
   preparationProblem,
   onRetryPreparation,
+  arrivalHistory,
   jobs = [],
   onRetryWork,
   artwork,
@@ -255,6 +256,7 @@ export function RepairPage({
   inScene?: boolean;
   preparation?: VillageSnapshot["foundingPreparation"];
   preparationProblem?: string;
+  arrivalHistory?: ReactNode;
   onRetryPreparation?(target?: { characterId: string; task: "routine"; expectedAttempt: number }): Promise<void>;
   jobs?: BackgroundWork[];
   onRetryWork?(job: BackgroundWork, skip?: boolean): Promise<void>;
@@ -855,9 +857,14 @@ export function RepairPage({
   const historySize = Math.max(1, Math.floor((space.height / space.scale - (small ? 56 : 80)) / (small ? 96 : 66)));
   const historyRow = history.find((entry) => entry.id === historyDetail);
   const days = c.records.flatMap((record) => (record.agenda ? [{ record, ...record.agenda }] : []));
+  const arrivalWork =
+    arrivalHistory && recoveryFilter === "attention"
+      ? jobs.filter((job) => job.kind === "starting-ties" && !["completed", "obsolete"].includes(job.status))
+      : [];
   const visibleJobs = jobs.filter(
     (job) =>
       job.kind !== "personal-mail" &&
+      !(arrivalWork.length === 1 && arrivalWork[0] === job) &&
       (recoveryFilter === "attention"
         ? ["failed", "interrupted"].includes(job.status)
         : recoveryFilter === "active"
@@ -1856,6 +1863,9 @@ export function RepairPage({
               <section className="repair-directory">
                 {c.topic === "progress" ? (
                   <>
+                    {recoveryFilter === "attention" && arrivalHistory ? (
+                      <div className="repair-recovery-row">{arrivalHistory}</div>
+                    ) : null}
                     {recoveryFilter === "attention" &&
                     (preparation?.status === "failed" || preparation?.basicAgendas) &&
                     onRetryPreparation ? (
@@ -1954,7 +1964,12 @@ export function RepairPage({
                     </button>
                   ))}
                 </div>
-                {!c.records.length && !visibleJobs.length && !c.busy ? <p>No records here.</p> : null}
+                {!c.records.length &&
+                !visibleJobs.length &&
+                !c.busy &&
+                !(c.topic === "progress" && recoveryFilter === "attention" && arrivalHistory) ? (
+                  <p>No records here.</p>
+                ) : null}
                 {c.topic === "progress" && !c.records.length ? (
                   <Pages page={listPage} size={rowSize} total={visibleJobs.length} onPage={setListPage} />
                 ) : c.total > rowSize || c.offset > 0 ? (

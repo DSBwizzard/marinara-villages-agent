@@ -698,7 +698,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       const [choice] = agenda.confirmed;
       assert.equal(choice.activity, "Drink tea");
       assert.deepEqual(choice.time, { ...time, venueId: "mill", zoneId: "common" });
-      const result = await api("POST", "/agendas/mara/appointments", { token: discussion.token });
+      const result = await api("POST", "/agendas/mara/appointments", { sceneId: "browser", token: discussion.token });
       assert.ok(result.statusCode >= 400, "a discussion cannot book a second appointment");
       assert.deepEqual((await api("GET", "/agendas?characterId=mara")).json().confirmed, [choice]);
       assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);

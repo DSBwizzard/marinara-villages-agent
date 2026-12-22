@@ -236,7 +236,7 @@ export function ResidentsScreen({
           }
           inspectors={{
             wishes: wishInspection,
-            overview: agendaInspection,
+            agenda: agendaInspection,
             memories: (
               <div className={`${ELEMENT_TAG}-dossier-sheet`}>
                 <VillagerMemoriesPanel

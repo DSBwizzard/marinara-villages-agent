@@ -35,6 +35,7 @@ import {
 } from "./agenda-reservations.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { villageWorldScope } from "./village-identity.js";
+import { narrationBlocker } from "./scene-submissions.js";
 import { sceneLineVisibility } from "./scene-public.js";
 
 export const NO_RESIDENT_AGENDA = "The speaker has no resident Agenda for this decision";
@@ -517,6 +518,18 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
   return { resident, actor, player, known, pending, disclosures };
 }
 
+export function canAnswerAppointment(world: VillageState, scene: VenueScene, actorId: string) {
+  return (
+    scene.status === "active" &&
+    !narrationBlocker(scene) &&
+    (!scene.operation || (scene.operation.status === "complete" && !scene.operation.error)) &&
+    scene.villageSeed === world.seed &&
+    scene.continuity?.setupAt === world.setupAt &&
+    scene.activeIds.includes(actorId) &&
+    contactPosition(scene, actorId) === scene.zoneId
+  );
+}
+
 export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, now: Date) {
   if (
     scene.status !== "active" ||
@@ -537,7 +550,12 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
   return [
     ...new Set([...lines.map((line) => line.contributorId ?? line.speakerId), ...plans.map((turn) => turn.targetId)]),
   ].flatMap((actorId) => {
-    if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
+    if (
+      !scene.activeIds.includes(actorId) ||
+      contactPosition(scene, actorId) !== scene.zoneId ||
+      !world.villagers.some((resident) => resident.characterId === actorId)
+    )
+      return [];
     const { pending } = knownAgenda(world, actorId, now, true);
     return pending.flatMap(({ id, token, booked, termsVersionId, assentLines, activity, time, place }) => {
       if (booked) return [];
@@ -1320,22 +1338,6 @@ function appointmentCancellationToken(
   entry: NonNullable<VillageState["residentPlans"]["appointments"]>[number],
 ) {
   return memoryHash(["cancel-appointment", villageWorldScope(world), entry]);
-}
-
-export function cancelAgendaAppointment(world: VillageState, actorId: string, token: string, instant: Date) {
-  const resident = world.villagers.find((row) => row.characterId === actorId);
-  const player = continuityActor(world, "player");
-  const rows = currentAppointments(world, dateAt(world, instant));
-  const selected = rows.find(
-    (row) =>
-      !row.cancelled &&
-      row.resident.id === actorId &&
-      row.resident.incarnation === resident?.incarnation &&
-      row.playerIncarnation === player?.incarnation &&
-      appointmentCancellationToken(world, row) === token,
-  );
-  if (!selected) throw conflict("That appointment changed. Refresh the Agenda.", "APPOINTMENT_CHANGED");
-  saveAppointmentCancellation(world, rows, selected.id);
 }
 
 export function declineInvitation(world: VillageState, actorId: string, token: string, at: Date) {

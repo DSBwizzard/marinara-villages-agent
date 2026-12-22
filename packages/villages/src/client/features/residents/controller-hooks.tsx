@@ -10,11 +10,11 @@ export function useResidentInspection(ports: {
   screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
 }) {
   const { loadAgendas, personProfile, profileInspection, screen, visible } = ports;
-  const focusRevision = useFocusRevision(visible && screen === "person" && profileInspection === "overview");
+  const focusRevision = useFocusRevision(visible && screen === "person" && profileInspection === "agenda");
   useEffect(() => {
     if (!visible || screen !== "person" || !personProfile || !profileInspection) return;
     const controller = new AbortController();
-    if (profileInspection === "overview") {
+    if (profileInspection === "agenda") {
       void loadAgendas(controller.signal);
     }
     return () => controller.abort();
@@ -33,7 +33,7 @@ export function useResidentAgendaPolling(ports: {
   const pending =
     screen === "person" &&
     !!profileInspection &&
-    profileInspection === "overview" &&
+    profileInspection === "agenda" &&
     agendas?.some(
       (villager) =>
         villager.characterId === personProfile?.actorId &&

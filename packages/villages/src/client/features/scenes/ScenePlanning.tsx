@@ -55,6 +55,7 @@ export function ScenePlanning({
   disabled,
   onPlan,
   onAvailability,
+  onAccepted,
   onClose,
 }: {
   sceneId: string;
@@ -66,6 +67,7 @@ export function ScenePlanning({
   sceneError: string;
   disabled: boolean;
   onPlan: (plan: ScenePlan) => Promise<boolean | undefined>;
+  onAccepted: () => void;
   onAvailability?: (date: string, message: string) => void;
   onClose: () => void;
 }) {
@@ -372,6 +374,8 @@ export function ScenePlanning({
         <WeeklyAgenda
           key={resident}
           actorId={resident}
+          sceneId={sceneId}
+          onAccepted={onAccepted}
           onReschedule={
             options
               ? (row) => {

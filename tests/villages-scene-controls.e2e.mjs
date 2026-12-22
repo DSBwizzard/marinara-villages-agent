@@ -172,13 +172,16 @@ await withBrowser(browser, async () => {
                   },
                 ]
               : [],
-            offers: offerPending
-              ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
-              : [],
+            offers:
+              count === 2 && !appointmentPending
+                ? [{ token: "booked-tea", terms: "Tea tomorrow at The Mill", actorIds: ["mara"] }]
+                : offerPending
+                  ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
+                  : [],
           };
         } else if (path.endsWith("/agendas/mara/appointments")) {
           assert.equal(route.request().method(), "POST");
-          assert.deepEqual(route.request().postDataJSON(), { token: "tea-token" });
+          assert.deepEqual(route.request().postDataJSON(), { sceneId: session.id, token: "tea-token" });
           appointmentPending = false;
           value = { confirmed: [{ id: "tea" }] };
         } else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
@@ -362,7 +365,13 @@ await withBrowser(browser, async () => {
         await appointment.getByRole("button", { name: "Accept", exact: true }).click();
         await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
         await expect(appointment).toHaveCount(0);
-        await expect(appointmentChip).toHaveCount(0);
+        await appointmentChip.click();
+        await expect(appointment.getByText("Tea tomorrow at The Mill")).toBeVisible();
+        await expect(appointment.getByRole("button", { name: "Cancel appointment" })).toHaveCount(0);
+        await appointment.getByRole("button", { name: "Discuss appointment" }).click();
+        const discuss = page.getByRole("dialog", { name: "Discuss appointment" });
+        await expect(discuss.getByRole("textbox")).toBeVisible();
+        await discuss.getByRole("button", { name: "Close Discuss appointment" }).click();
         assert.equal(turns, 0);
       }
       if (count === 1) {

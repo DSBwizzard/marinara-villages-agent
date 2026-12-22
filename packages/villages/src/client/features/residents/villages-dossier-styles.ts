@@ -54,7 +54,7 @@ export const DOSSIER_STYLES = `
 .${P}-description-editor{width:100%;min-width:0}.${P}-description-editor label,.${P}-description-editor textarea{display:block;width:100%}
 .${P}-description-editor textarea{resize:vertical;margin:6px 0}
 .${P}-dossier-refresh{width:100%;border-top:1px solid var(--dossier-line);padding-top:10px}
-.${P}-dossier-identity{flex:none;min-width:0;padding:72px 0 24px}
+.${P}-dossier-identity{flex:none;min-width:0;padding:0 0 16px}
 .${P}-dossier-root .${P}-dossier-back{display:none;align-items:center;gap:8px;margin:0 0 16px;padding:4px 0;background:transparent;border:0;font-size:18px;text-align:left}
 .${P}-dossier-journal{display:flex;align-items:start;gap:20px;min-width:0}
 .${P}-dossier-journal-content{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
@@ -78,8 +78,14 @@ export const DOSSIER_STYLES = `
 .${P}-dossier-workspace{display:flex;flex-direction:column;min-width:0;min-height:220px;flex:1}
 .${P}-dossier-section-picker{display:none}
 .${P}-dossier-tabs{position:relative;display:flex;align-items:end;gap:8px;flex:none;margin:0 0 16px;border-bottom:1px solid var(--dossier-line)}
-.${P}-dossier-tabs>div{display:flex;flex-wrap:wrap;gap:6px 16px}
-.${P}-dossier-tabs button{background:transparent;color:inherit;border:0;border-bottom:3px solid transparent;border-radius:0;font:400 20px/1.35 var(--notebook-hand);padding:8px 4px;min-height:44px}
+.${P}-dossier-tabs>div{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.${P}-dossier-tabs>div select{field-sizing:content;width:auto;min-height:44px;max-width:145px;padding:3px;border:none;background:transparent;color:inherit;font:400 18px/1.35 var(--notebook-hand);cursor:pointer}
+.${P}-dossier-tabs>div select option{color:CanvasText;background:Canvas}
+.${P}-profile-homes{border-block:1px solid var(--dossier-line);margin-top:18px}
+.${P}-profile-homes summary{display:flex;align-items:center;gap:12px;min-height:52px;cursor:pointer}
+.${P}-profile-homes summary::after{content:"›";margin-left:auto;font-size:24px}
+.${P}-profile-homes[open] summary::after{transform:rotate(90deg)}
+.${P}-dossier-tabs button{background:transparent;color:inherit;border:0;border-bottom:3px solid transparent;border-radius:0;font:400 18px/1.35 var(--notebook-hand);padding:8px 2px;min-height:44px}
 .${P}-dossier-tabs button[aria-pressed="true"]{border-bottom-color:var(--menu-tab-line,#d29399);color:var(--menu-selected-ink,#fff0d5);background:transparent}
 .${P}-dossier-tabs .${P}-dossier-tools-toggle{display:grid;place-items:center;flex:none;width:44px;margin-left:auto}
 .${P}-dossier-root .${P}-dossier-inspect{display:flex;gap:10px;align-items:center}
@@ -196,7 +202,13 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-visitor-picker form>.${P}-dossier-warning{margin:0 12px 6px}
 }
 
+@container village-desk (min-width:701px) and (max-width:1500px){
+ .${P}-dossier-tabs>div{column-gap:6px}
+ .${P}-dossier-tabs>div :is(button,select){font-size:16px}
+}
 @container village-desk (min-width:701px) and (max-width:1100px){
+ .${P}-directory-root .${P}-people-sections button{padding-inline:3px;font-size:16px;white-space:nowrap}
+
  .${P}-people-layout{grid-template-columns:220px minmax(0,1fr);gap:24px}
  .${P}-directory-head{--menu-heading-size:44px}
  .${P}-dossier-journal h1{font-size:40px}
@@ -244,7 +256,7 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-directory-search{margin-bottom:12px}.${P}-directory-root .${P}-directory-search input{min-height:44px;padding-block:6px;font-size:18px}
  .${P}-dossier-journal h1{font-size:32px}
  .${P}-dossier-biography p{font-size:16px}
- .${P}-dossier-identity{padding-top:44px;padding-bottom:8px}
+ .${P}-dossier-identity{padding-bottom:8px}
  .${P}-dossier-tabs{margin-bottom:6px}
  .${P}-dossier-tabs>div{gap:4px 8px}
  .${P}-dossier-tabs>div button{font-size:17px;padding-inline:2px}

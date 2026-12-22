@@ -27,6 +27,7 @@ type Offers = {
   offers: {
     token: string;
     terms: string;
+    actorIds?: string[];
     permission?: true;
     move?: { actorId: string; zoneId: string };
   }[];
@@ -93,7 +94,7 @@ export function SceneOffers({
     try {
       const week = await request<AgendaWeek>(`/agendas/${encodeURIComponent(offer.actorId)}/appointments`, {
         method: "POST",
-        body: JSON.stringify({ token: offer.token, ...(decline && { decline: true }) }),
+        body: JSON.stringify({ sceneId, token: offer.token, ...(decline && { decline: true }) }),
       });
       if (mounted.current) {
         if (!decline && !week.confirmed?.some((entry) => entry.id === offer.id))
@@ -132,6 +133,10 @@ export function SceneOffers({
       if (mounted.current) setBusy(false);
     }
   }
+  const bookings = onSceneAction
+    ? choices.filter((choice) => choice.actorIds?.length && residents.some(({ id }) => choice.actorIds?.includes(id)))
+    : [];
+  const planCount = appointments.length + bookings.length;
   return (
     <>
       {noticeChips &&
@@ -154,7 +159,7 @@ export function SceneOffers({
                     </button>
                   ),
               )}
-            {!disabled && appointments.length > 0 && (
+            {!disabled && planCount > 0 && (
               <button
                 type="button"
                 className="villages-scene-appointment-chip"
@@ -164,7 +169,7 @@ export function SceneOffers({
                   setAppointmentsOpen(true);
                 }}
               >
-                {appointments.length === 1 ? "Appointment" : "Appointments"}
+                {planCount === 1 ? "Appointment" : "Appointments"}
               </button>
             )}
             {confirmed && (
@@ -172,14 +177,16 @@ export function SceneOffers({
                 {confirmed}
               </span>
             )}
-            {appointmentsOpen && appointments.length > 0 && (
+            {appointmentsOpen && planCount > 0 && (
               <ModalDialog
                 compact
-                title={appointments.length === 1 ? "Appointment" : "Appointments"}
+                title={planCount === 1 ? "Appointment" : "Appointments"}
                 className="villages-scene-appointment"
                 onClose={() => setAppointmentsOpen(false)}
               >
-                <p>{appointments.length > 1 ? "Choose an invitation." : "Accept to add this to your Agenda."}</p>
+                {appointments.length > 0 && (
+                  <p>{appointments.length > 1 ? "Choose an invitation." : "Accept to add this to your Agenda."}</p>
+                )}
                 {appointments.map((offer) => (
                   <section key={offer.token}>
                     <div className="villages-plan-person">
@@ -255,6 +262,22 @@ export function SceneOffers({
                         Discuss appointment
                       </button>
                     )}
+                  </section>
+                ))}
+                {bookings.map(({ token, actorIds, terms }) => (
+                  <section key={token}>
+                    <strong>{residents.find(({ id }) => actorIds?.includes(id))?.name}</strong>
+                    <p>{terms}</p>
+                    <button
+                      type="button"
+                      disabled={disabled || busy}
+                      onClick={() => {
+                        setAppointmentsOpen(false);
+                        setDiscussion({ token, actorIds });
+                      }}
+                    >
+                      Discuss appointment
+                    </button>
                   </section>
                 ))}
                 {appointmentError && <p role="alert">{appointmentError}</p>}

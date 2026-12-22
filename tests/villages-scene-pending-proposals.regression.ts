@@ -7,6 +7,7 @@ import { createVillageRepository } from "../packages/villages/src/server/adapter
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import {
   sceneAppointmentChoices,
+  canAnswerAppointment,
   meetingHere,
   playerTimes,
   suggestedPlanning,
@@ -289,14 +290,20 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(sceneAppointmentChoices(repaired, host.scene(), new Date()).length, 0);
     assert.throws(() => confirmAgendaAppointment(repaired, "mara", offer.token, new Date()), /changed/);
 
-    assert.equal((await post("/agendas/mara/appointments", { token: offer.token + "0" })).statusCode >= 400, true);
+    assert.equal(
+      (await post("/agendas/mara/appointments", { sceneId: "browser", token: offer.token + "0" })).statusCode >= 400,
+      true,
+    );
 
     const status = await host.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + submitted.id,
     });
     assert.deepEqual(status.json().operation.submittedPlan, plan);
-    assert.equal((await post("/agendas/mara/appointments", { token: offer.token })).statusCode, 409);
+    assert.equal(
+      (await post("/agendas/mara/appointments", { sceneId: "browser", token: offer.token })).statusCode,
+      409,
+    );
     assert.equal((await world()).residentPlans.appointments?.length, 1);
     await send("What did we arrange?", "Mara: “Next week, I think.”", [
       '"status":"upcoming"',
@@ -413,16 +420,36 @@ await runCase("scene-proposals/counter", async () => {
     assert.equal(invite?.activity, "Read the atlas");
     assert.equal(invite.time.date, "2026-11-11");
     const held = structuredClone(host.scene());
+    const state = await world();
+    assert(canAnswerAppointment(state, held, "mara"));
+    assert(!canAnswerAppointment(state, { ...held, activeIds: [] }, "mara"));
+    assert(!canAnswerAppointment(state, { ...held, zoneId: "elsewhere" }, "mara"));
     held.submissions.at(-1)!.acceptance!.status = "held";
+    assert(!canAnswerAppointment(state, held, "mara"));
     assert.deepEqual(sceneAppointmentChoices(await world(), held, new Date()), [], "withhold unreleased invitations");
+    assert.deepEqual(
+      sceneAppointmentChoices(await world(), { ...host.scene(), activeIds: [] }, new Date()),
+      [],
+      "No invitation actions after leaving the conversation",
+    );
     assert(!JSON.stringify((await world()).episodes.records.at(-1)).includes("[plan 2"));
     assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
     await discuss("Read the atlas", "Another day?", mara("Let’s leave it.", "proposal 1 withdraw"), ["already signed"]);
     await send("What else?", "Mara: [plan 2 | Tea] “Tea at noon?”", ["Mara options:"]);
     const [declined] = await offers();
-    assert.equal((await post("/agendas/mara/appointments", { token: declined.token, decline: true })).statusCode, 200);
+    for (const remote of [{ token: declined.token }, { token: declined.token, decline: true }]) {
+      assert.equal((await post("/agendas/mara/appointments", remote)).statusCode, 400);
+    }
+    assert.equal(
+      (await post("/agendas/mara/appointments", { sceneId: "browser", token: declined.token, decline: true }))
+        .statusCode,
+      200,
+    );
     assert.equal((await offers()).length, 0);
-    assert.equal((await post("/agendas/mara/appointments", { token: declined.token })).statusCode, 409);
+    assert.equal(
+      (await post("/agendas/mara/appointments", { sceneId: "browser", token: declined.token })).statusCode,
+      409,
+    );
     await propose("Compare maps", 750);
     const next = await offers();
     assert.equal(next.length, 1);
@@ -442,7 +469,7 @@ await runCase("scene-proposals/counter", async () => {
       ["already signed"],
     );
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await post("/agendas/mara/appointments", { token: next[0].token });
+      const result = await post("/agendas/mara/appointments", { sceneId: "browser", token: next[0].token });
       assert.equal(result.statusCode, 200, result.body);
       assert.deepEqual(
         result.json().confirmed.map((entry: { id: string }) => entry.id),
@@ -461,7 +488,7 @@ await runCase("scene-proposals/counter", async () => {
       mara("I had better leave that afternoon free.", "proposal 1 withdraw"),
       ["already signed"],
     );
-    assert.equal((await post("/agendas/mara/appointments", { token: tea.token })).statusCode, 409);
+    assert.equal((await post("/agendas/mara/appointments", { sceneId: "browser", token: tea.token })).statusCode, 409);
     assert.equal((await world()).residentPlans.appointments?.length, 1);
     const booked = (await world()).residentPlans.appointments![0]!;
     const meetingTime = new Date(Date.parse(booked.time.date + "T00:00:00Z") + (booked.time.startMinute + 5) * 60000);

@@ -21,7 +21,6 @@ import {
   coerceVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
-  cancelAgendaAppointment,
   meetingHere,
   confirmAgendaAppointment,
   sceneAgendaContext,
@@ -1553,7 +1552,7 @@ await runCase("weekly-agenda/agreement", () => {
       (entry) => entry.status === "confirmed" && entry.activity === "Read maps together",
     ),
   );
-  assert.throws(() => cancelAgendaAppointment(repaired, "mara", oldCancellation, when), /changed/);
+  assert.notEqual(correctedAgenda.confirmed![0]!.token, oldCancellation);
   assert.throws(() => confirmAgendaAppointment(repaired, "mara", pending[0]!.token, when), /changed/);
   assert(!recall().parts.some(({ block }) => block.evidenceId === offerEvidence));
   assert.deepEqual(repaired.episodes, originalEpisodes);
@@ -1589,12 +1588,10 @@ await runCase("weekly-agenda/agreement", () => {
   assert.equal(fresh.held, false, JSON.stringify(fresh.rejected));
   assert.equal(agendaWeek(sceneCancellation, "mara", when, false).confirmed, undefined);
 
-  const nativeCancellation = coerceVillageState(JSON.parse(JSON.stringify(repaired)));
-  cancelAgendaAppointment(nativeCancellation, "mara", correctedAgenda.confirmed![0]!.token, when);
-  assert(appointmentStates(nativeCancellation, at).some((entry) => entry.status === "cancelled"));
-  assert.equal(agendaWeek(nativeCancellation, "mara", when, false).pending, undefined);
-  assert.equal(agendaWeek(nativeCancellation, "mara", when, false).confirmed, undefined);
-  assert(!arrangementRepairRecords(nativeCancellation).some(({ id }) => JSON.parse(id)[2] === booking.id));
+  const withdrawn = coerceVillageState(JSON.parse(JSON.stringify(sceneCancellation)));
+  assert(appointmentStates(withdrawn, at).some((entry) => entry.status === "cancelled"));
+  assert.equal(agendaWeek(withdrawn, "mara", when, false).pending, undefined);
+  assert(!arrangementRepairRecords(withdrawn).some(({ id }) => JSON.parse(id)[2] === booking.id));
   repairSceneAppointment(repaired, booking.id, null, at, "cancel-booking");
   repaired = coerceVillageState(JSON.parse(JSON.stringify(repaired)));
   assert(!agendaWeek(repaired, "mara", when, false).days[1].blocks.some((block) => block.source === "agreed"));
@@ -1996,24 +1993,20 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         }
       }
       const cancelToken = returned.confirmed![0].token;
-      const cancelled = await host.app.inject({
-        method: "POST",
-        url: "/api/villages/agendas/mara/appointments",
-        payload: { token: cancelToken, cancel: true },
-      });
-      assert.equal(cancelled.statusCode, 200, cancelled.body);
-      assert.equal(cancelled.json().confirmed, undefined);
-      assert.equal(cancelled.json().pending, undefined);
-      assert.deepEqual(cancelled.json().disclosures, returned.disclosures);
-      assert.equal(cancelled.json().days[1].blocks.length, 0);
-      for (const payload of [{ token: cancelToken }, { token: cancelToken, cancel: true }]) {
-        const stale = await host.app.inject({
+      for (const payload of [
+        { token: cancelToken },
+        { token: cancelToken, cancel: true },
+        { sceneId: "browser", token: cancelToken, cancel: true },
+      ]) {
+        const remote = await host.app.inject({
           method: "POST",
           url: "/api/villages/agendas/mara/appointments",
           payload,
         });
-        assert.equal(stale.statusCode, 409, stale.body);
+        assert.equal(remote.statusCode, 400, remote.body);
       }
+      const unchanged = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      assert.deepEqual(agendaWeek(unchanged, "mara", new Date(), false).confirmed, returned.confirmed);
       for (const message of [
         "Could we move tomorrow's meeting elsewhere?",
         "Could we meet here tomorrow from ten until ten thirty?",
