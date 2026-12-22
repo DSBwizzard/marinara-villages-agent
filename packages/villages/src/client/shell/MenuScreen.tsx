@@ -83,10 +83,10 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
     return (
       <RepairPage
         controller={controller.repairController}
-        preparation={snapshot?.foundingPreparation}
+        snapshot={snapshot}
+        onSnapshot={setSnapshot}
         preparationProblem={preparationProblem}
         onRetryPreparation={retryPreparation}
-        jobs={snapshot?.backgroundWork}
         onRetryWork={controller.retryWork}
         artwork={{
           drawPlaceImage: controller.drawPlaceImage,

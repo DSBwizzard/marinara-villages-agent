@@ -53,6 +53,16 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-sections button{border:0;border-bottom:2px solid transparent;border-radius:0;padding:9px 0 12px;font-size:13px;color:var(--repair-muted)}
 .villages-repair .repair-sections button[aria-current=page]{border-color:var(--repair-primary);color:var(--repair-primary)}
 .villages-repair .repair-directory{display:flex;flex-direction:column;gap:16px;min-height:0;flex:1}
+.villages-repair .repair-directory[data-recovery=true]{overflow-y:auto}
+.villages-repair .repair-directory[data-recovery=true]>*{flex-shrink:0}
+.villages-repair .repair-arrival{display:grid;justify-items:start;gap:8px;padding:12px 0;border-bottom:1px solid var(--repair-line);font-size:14px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.villages-repair .repair-arrival :is(p,h3,h4){margin:0}
+.villages-repair .repair-arrival summary{cursor:pointer;color:var(--repair-muted)}
+.villages-repair .repair-arrival>strong{font-size:16px;font-weight:500}
+.villages-repair .repair-arrival>button{border-color:var(--repair-primary);color:var(--repair-primary)}
+.villages-repair .repair-arrival :is(details,section,pre){max-width:100%;white-space:normal}
+.villages-repair .repair-arrival pre{white-space:pre-wrap}
+.villages-repair .repair-arrival section,.villages-repair .repair-arrival form{display:grid;gap:8px}
 .villages-repair .repair-directory>.repair-sections{margin-bottom:0}
 .villages-repair .repair-search{display:flex;align-items:center;gap:12px;border:1px solid var(--repair-control);border-radius:7px;padding:0 15px;min-height:46px;max-width:650px;flex:none}
 .villages-repair .repair-search input{border:0;padding:9px 0;background:none}
