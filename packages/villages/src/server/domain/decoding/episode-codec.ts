@@ -53,7 +53,7 @@ const episode = z
     placeName: z.string().max(200).optional(),
     explicitNpcIntroduction: z.literal(true).optional(),
     opportunity: z
-      .object({ id, kind: z.enum(["encounter", "routine"]), venueId: z.string().max(160), zoneId: id })
+      .object({ id, kind: z.enum(["encounter", "routine", "relationship"]), venueId: z.string().max(160), zoneId: id })
       .strict()
       .optional(),
     submissionId: id,
@@ -309,6 +309,12 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         value.actors.every((actor) => actor.zoneId === source.zoneId) &&
         value.segments.every((line) => line.zoneId === source.zoneId) &&
         (source.kind !== "encounter" || (value.actors.length >= 2 && !!source.venueId)) &&
+        (source.kind !== "relationship" ||
+          (!source.venueId &&
+            source.zoneId === "native" &&
+            !value.segments.length &&
+            !value.offered.length &&
+            /^(?:relationship-\d{4}-\d{2}-\d{2}|perception-[a-f0-9]{32})$/.test(source.id))) &&
         !!value.room === !!source.venueId &&
         (!value.room || (value.room.placeId === source.venueId && value.room.zoneId === source.zoneId)),
       "invalid native resident opportunity",

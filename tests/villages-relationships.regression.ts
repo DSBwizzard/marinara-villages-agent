@@ -2,7 +2,7 @@ import {
   applyRelationshipRepair,
   relationshipRepairRecords,
 } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
-// Test cases: relationships/repair-baseline, relationships/player-snapshot, relationships/scoring, relationships/daily-pacing, relationships/romantic-interest, relationships/answer-cadence, relationships/behavior-context, relationships/shared-terms, relationships/common-protection, relationships/identity-labels, relationships/native-access, relationships/access-calendar, relationships/pure-reads
+// Test cases: relationships/repair-baseline, relationships/player-snapshot, relationships/scoring, relationships/archived-perspective, relationships/daily-pacing, relationships/romantic-interest, relationships/answer-cadence, relationships/behavior-context, relationships/shared-terms, relationships/common-protection, relationships/identity-labels, relationships/native-access, relationships/access-calendar, relationships/pure-reads
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -16,7 +16,9 @@ import {
   applyContinuityWrite,
   continuityHolderKey,
   continuitySelfSource,
+  continuityViews,
 } from "../packages/villages/src/server/domain/rules/continuity.js";
+import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { appendEpisode } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { episodeSpeechEvidence } from "../packages/villages/src/server/domain/rules/episode-sources.js";
 import { prepareContinuityKeep } from "../packages/villages/src/server/domain/rules/narration-keep.js";
@@ -288,6 +290,109 @@ const privately = (f: ReturnType<typeof fixture>, id: string, text: string) => (
 const viewOfLeo = (f: ReturnType<typeof fixture>) =>
   captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt.relationships?.find((x) => x.for === "mara")
     ?.perspective;
+await runCase("relationships/archived-perspective", () => {
+  const f = fixture();
+  const root = f.keep({
+    id: "past",
+    holders: [f.actor("mara"), f.actor("player")],
+    owner: f.actor("mara"),
+    class: "perspective",
+    about: [f.actor("player")],
+    text: "He waited for me.",
+    current: true,
+  });
+  const archived = structuredClone(f.state.continuity);
+  const row = archived.versions.find((v) => v.id === root.heads[continuityHolderKey(f.actor("mara"))].versionId)!;
+  const day = { date: at.slice(0, 10), start: 1, gained: 2, lost: 0, breach: 0 };
+  Object.assign(row, {
+    relationshipScore: 3,
+    relationshipDay: day,
+    relationshipAnswer: "Private older answer",
+    relationshipAnswerScore: 3,
+  });
+  f.state.continuity = archived;
+  f.cold();
+  assert.deepEqual(f.state.continuity.versions, archived.versions);
+  const view = continuityViews(f.state.continuity, f.actor("mara"), at, new Set());
+  assert(view.some((v) => v.version.text === row.text));
+  assert.doesNotMatch(
+    JSON.stringify([view, f.profiles(), captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt]),
+    /relationshipScore|relationshipAnswer|Private older answer/,
+  );
+  assert.equal(captureContinuityContext(f.state, ["mara"], "", at).prompt.relationships?.length ?? 0, 0);
+  for (const changed of [
+    { about: [{ id: "leo", incarnation: "one" }] },
+    { romanticInterest: 10 },
+    { relationshipScore: 4 },
+    { relationship: true },
+    { relationshipDay: undefined },
+    { romanticInterest: 21 },
+    { relationshipAnswer: "bad\nanswer" },
+    { unknownHistory: true },
+  ]) {
+    f.state.continuity = structuredClone(archived);
+    Object.assign(
+      f.state.continuity.versions.find((v) => v.id === row.id)!,
+      changed,
+    );
+    assert.throws(() => f.cold());
+  }
+  f.state.continuity = structuredClone(archived);
+  const inspection = inspectContinuityMemory(f.state, root.id, "mara", true, at);
+  f.state.continuity = changeContinuityMemory(
+    f.state,
+    root.id,
+    {
+      operationId: "edit-archive",
+      seed: f.state.seed,
+      target: inspection.target!,
+      knowers: ["mara"],
+      text: "He waited nearby.",
+    },
+    "repair",
+    at,
+  );
+  f.cold();
+  assert.doesNotMatch(JSON.stringify(f.state.continuity.versions.at(-1)), /relationshipScore|relationshipAnswer/);
+  const id = "relationship-" + at.slice(0, 10);
+  const episodeId = "resident-" + memoryHash([f.state.seed, id]).slice(0, 32);
+  const previous = {
+    format: 1,
+    id: episodeId,
+    operationId: episodeId,
+    submissionId: id,
+    seed: f.state.seed,
+    capturedAt: at,
+    acceptedAt: at,
+    responseDigest: memoryHash(id),
+    admittedContinuityRevision: 0,
+    privateInput: "",
+    actors: [{ id: "mara", incarnation: "one", zoneId: "native" }],
+    segments: [],
+    grounding: [],
+    continuityVersionIds: [],
+    offered: [],
+    commandReceipts: [],
+    dependencies: {},
+    opportunity: { id, kind: "relationship", venueId: "", zoneId: "native" },
+  };
+  assert.deepEqual(readAcceptedEpisode(previous, f.state.seed).opportunity, previous.opportunity);
+  for (const extra of [{ segments: [{}] }, { offered: [{ holder: f.actor("mara"), ids: [] }] }])
+    assert.throws(() => readAcceptedEpisode({ ...previous, ...extra }, f.state.seed), /native resident opportunity/);
+
+  assert.throws(
+    () => readAcceptedEpisode({ ...previous, sceneId: "not-a-scene" }, f.state.seed),
+    /native resident opportunity/,
+  );
+  assert.throws(
+    () =>
+      readAcceptedEpisode(
+        { ...previous, actors: [{ id: "player", incarnation: "one", zoneId: "native" }] },
+        f.state.seed,
+      ),
+    /native resident opportunity/,
+  );
+});
 await runCase("relationships/scoring", () => {
   const f = fixture();
   const first = privately(f, "first", "I miss him and still distrust him.");

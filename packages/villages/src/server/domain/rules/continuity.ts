@@ -1087,6 +1087,25 @@ export function applyContinuityWrite(
   };
 }
 
+// The published numeric relationship fields are historical evidence only.
+export const archivedPerspectiveKeys = [
+  "relationshipScore",
+  "relationshipDay",
+  "relationshipMilestone",
+  "perceptionChanged",
+  "relationshipAnswer",
+  "relationshipAnswerScene",
+  "relationshipAnswerScore",
+  "romanticInterest",
+  "romanticDay",
+] as const;
+function currentVersion(version: ContinuityVersion) {
+  if (version.class !== "perspective") return version;
+  const copy = { ...version };
+  for (const key of archivedPerspectiveKeys) Reflect.deleteProperty(copy, key);
+  return copy;
+}
+
 /** Only this holder's current head and eligible source projection are returned. */
 export function continuityViews(
   collection: ContinuityCollection,
@@ -1134,7 +1153,7 @@ export function continuityViews(
     }
     if (holder.kind === "room" && (!head.current || (original.room?.expiresAt && original.room.expiresAt <= at)))
       return [];
-    const version = structuredClone(original);
+    const version = structuredClone(currentVersion(original));
     if (repaired) {
       version.sources = [];
     } else if (holder.kind === "actor")
@@ -1274,7 +1293,7 @@ export function protectContinuity(
       if (directional) memoryRequire(isPerspective(action.text), "A Perspective must be a short private account.");
       const preserveSubjects = action.preserveSubjects || directional;
       const version: ContinuityVersion = {
-        ...previous,
+        ...currentVersion(previous),
         id: "continuity-version-" + memoryHash([record.id, operationId, key]).slice(0, 32),
         createdRevision: collection.revision + 1,
         text: action.text,

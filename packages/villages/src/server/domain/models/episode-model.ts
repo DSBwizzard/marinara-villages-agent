@@ -16,7 +16,7 @@ export type AcceptedEpisode = {
   /** Historical public Place label captured with this Scene exchange. */
   placeName?: string;
   explicitNpcIntroduction?: true;
-  opportunity?: { id: string; kind: "encounter" | "routine"; venueId: string; zoneId: string };
+  opportunity?: { id: string; kind: "encounter" | "routine" | "relationship"; venueId: string; zoneId: string };
   submissionId: string;
   operationId: string;
   capturedAt: string;
