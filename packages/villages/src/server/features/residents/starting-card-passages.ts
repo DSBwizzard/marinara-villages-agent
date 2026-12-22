@@ -1,11 +1,14 @@
 import type { StartingCardPassages } from "../../domain/models/starting-history-model.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { exactInputSpan } from "../../domain/rules/source-span.js";
+import { hasDescriptionPreview } from "../../domain/rules/authored-relationships.js";
 
 export type AuthoredSource = {
   id: string;
   content: string;
   hash: string;
+  // Part of the admitted request hash. Never re-segment a saved reply on a newer runtime.
+  sentenceStarts?: number[];
   cardId?: string;
   readLore?: true;
   loreTitle?: string;
@@ -13,6 +16,28 @@ export type AuthoredSource = {
   cacheChunk?: { id: string; hash: string; start: number };
 };
 type Citation = { sourceId: string; quote?: string; occurrence?: number };
+
+export function captureCardSentences(sources: AuthoredSource[]) {
+  const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+  for (const row of sources) {
+    if (!row.id.startsWith("card:")) continue;
+    const starts: number[] = [];
+    for (const { segment, index } of sentences.segment(row.content)) if (segment.trim()) starts.push(index);
+    if (starts.length > 1) row.sentenceStarts = starts;
+  }
+}
+
+// Convert a number or a passage-local quote to the existing exact field citation.
+// Preserve repeated occurrences even when this field is itself a cached excerpt.
+export function passageCitation(content: string, start: number, end: number, cite: Citation) {
+  const passage = content.slice(start, end);
+  const span = authoredSpan(passage, cite.quote ?? passage.trim(), cite.occurrence);
+  const offset = start + span.start;
+  let occurrence = 1;
+  for (let at = content.indexOf(span.text); at >= 0 && at < offset; at = content.indexOf(span.text, at + 1))
+    occurrence++;
+  return { ...cite, quote: span.text, occurrence };
+}
 
 // A JSON response may flatten paragraph breaks. Bind only equivalent whitespace and
 // keep the exact original range, including its line endings, for durable provenance.
@@ -63,7 +88,7 @@ export function checkedCitation(sources: AuthoredSource[], value: Citation, list
 }
 
 export function cardSourcesForArrival(
-  actors: { id: string; incarnation: string; card: { name: string } }[],
+  actors: { id: string; incarnation: string; card: { name: string; description: string; summary: string } }[],
   pending: string[],
   authored: AuthoredSource[],
   saved: Record<string, StartingCardPassages> = {},
@@ -74,9 +99,17 @@ export function cardSourcesForArrival(
     const fields = authored.filter((row) => row.cardId === actor.id);
     const fingerprint = memoryHash([actor.incarnation, actor.card.name, fields.map(({ id, hash }) => [id, hash])]);
     const prior = Object.hasOwn(saved, actor.id) ? saved[actor.id] : undefined;
-    if (!prior || prior.fingerprint !== fingerprint || pending.includes(actor.id)) {
+    // Preserve existing fingerprints. Only a cached selection that used a lossy
+    // preview needs a new reading of the original prose.
+    const preview = hasDescriptionPreview(actor.card) ? "card:" + actor.id + ":summary" : undefined;
+    if (
+      !prior ||
+      prior.fingerprint !== fingerprint ||
+      pending.includes(actor.id) ||
+      prior.passages.some((p) => p.sourceId === preview)
+    ) {
       indexCards[actor.id] = fingerprint;
-      sources.push(...fields);
+      sources.push(...fields.filter((field) => field.id !== preview));
       continue;
     }
     sources.push(...savedPassages(fields, prior));
