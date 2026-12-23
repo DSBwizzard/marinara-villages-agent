@@ -1854,6 +1854,42 @@ await runCase("scene-passage/voice", async () => {
     "[plan] Mara: “*She nods.* Yes.”",
   ])
     assert.equal(readScenePassage(bad, entrance, identify).value, null);
+  const exchange = {
+    ...entrance,
+    actors: ["mara", "kit"],
+    contributions: { words: 1, attempt: false, exchange: true as const },
+  };
+  const publicOpening = "Mara: “Yes.”";
+  for (const bad of [
+    "Private line — Mara: I no longer trust them.",
+    "**Private line:** my view",
+    "- Private line — Mara: withheld",
+    "[2] Private line — Kit: withheld",
+    "Mara: Private line — Mara: withheld",
+    "PRIVATE LINE\nKeep this hidden.",
+    "  Private line - Kit: concealed\nMara: “Afterwards.”\n[memories]: []",
+  ]) {
+    assert.equal(readScenePassage(publicOpening + "\n\n" + bad, exchange, identify, true).value, null);
+  }
+  for (const line of ["“The sign reads [plan] today.”", "“a[plan]b”"]) {
+    const literal = readScenePassage("Mara: " + line, exchange, identify, true);
+    assert.deepEqual(literal.value?.segments, [{ kind: "narration", contributorId: "mara", text: line }]);
+  }
+  const spoken = "Private line: the telephone is yours.";
+  assert.equal(readScenePassage("Mara: “" + spoken + "”", exchange, identify)?.value?.segments[0].text, spoken);
+  for (const [line, expected] of [
+    ["Mara: “Fine.” She waits. [plan] “Tomorrow?”", "“Fine.” She waits. “Tomorrow?”"],
+    ["Mara: “I see. [plan] Tomorrow?”", "“I see. Tomorrow?”"],
+    ["Mara: “[plan] Tomorrow?”", "“Tomorrow?”"],
+    ["The room stills. [plan] “Tomorrow?”", "The room stills. “Tomorrow?”"],
+  ]) {
+    const outcome = readScenePassage(line, exchange, identify, true).value;
+    assert.deepEqual(readScenePassage(line, entrance, identify).value, outcome);
+    assert.deepEqual(outcome?.segments, [
+      { kind: "narration", ...(line.startsWith("Mara:") && { contributorId: "mara" }), text: expected },
+    ]);
+  }
+  assert.deepEqual(readScenePassage(ask, exchange, identify), readScenePassage(ask, entrance, identify));
   const lead = "Mara: “Wait.”\n\n";
   for (const bad of ["[unknown] “Hi.”", "[private] “Hi.”", "[murmuring] “Hi.” [plan]", "[murmuring] “Hi.”\n[aside]"]) {
     assert.equal(readScenePassage(lead + bad, entrance, identify).value, null);

@@ -508,6 +508,19 @@ export function readScenePassage(
       );
     }
   }
+  if (scope.kind === "room" && scope.boundedNotes) {
+    // Layout and speaker prefixes can hide a private heading. A bare
+    // heading has no safe end. Never infer an assessment from its prose.
+    for (const part of segments) {
+      if (part.kind !== "narration") continue;
+      if (/^[\t *_#>–—-]*private[ \t]+line[*_ \t]*(?:[:—–-]|$)/imu.test(part.text.normalize("NFKC"))) return invalid;
+      // A stray cue introducing a sentence or quote is layout only. Do
+      // this after attribution so it cannot create speech or an invitation.
+      // Inside an ordinary sentence the same text can be a literal sign.
+      if (publicRoom && scope.planners?.length && !part.actors && !part.narratorOnly)
+        part.text = part.text.replace(/(["“]|[.!?…][ \t]+)\[plan\][ \t]+(?=\S)/gu, "$1");
+    }
+  }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
   // An isolated stage direction isn't evidence. It needn't invalidate an
   // independent assessment grounded in the preceding public exchange.
