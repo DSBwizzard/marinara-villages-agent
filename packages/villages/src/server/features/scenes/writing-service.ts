@@ -607,7 +607,7 @@ export function createSceneWriting({
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
           if (label) {
-            labels.push(label + ": “…”");
+            labels.push(label);
             named.push(characterId);
           }
         }
@@ -615,18 +615,23 @@ export function createSceneWriting({
       const group = passage?.kind === "room" && passage.actors.length > 1 && !passage.privateGuidance && !unaware.size;
       const sharedStart = (people: typeof cast, remote = false) => {
         const solo = !people.length;
-        const speech = group
-          ? "Put speech on its own line as below. The name introduces the speaker, so one reply can follow another directly. Give meaningful action or atmosphere its own paragraph."
-          : people.length > 1
-            ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
-            : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.";
+        // The profiles already name these speakers. Only spell out captions
+        // when an alias, an ambiguous name or another format needs them.
+        const speech =
+          group && people.length === labels.length && people.every((p, i) => p.name === labels[i])
+            ? "Put speech on its own line with the speaker’s full name, a colon and their words in double quotes. Leave narration unlabelled."
+            : (people.length > 1
+                ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
+                : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
+              "\n" +
+              labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Play what happens between these people. Let a remark or gesture change what someone else says, does or leaves unsaid. Follow their wants and relationships as they take the initiative, push back or stay quiet. Give each voice its own rhythm and vocabulary. " +
+                ? "Follow the conversation as it unfolds. Stay with the people answering each other. Let a remark or gesture draw someone in, change their mind or leave a silence. Let their wants and relationships drive who takes the initiative. Give each voice its own rhythm and vocabulary. " +
                   ownership +
                   " " +
                   publicView
@@ -672,7 +677,7 @@ export function createSceneWriting({
               text:
                 "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession." +
                 (group
-                  ? " Preserve who first said or did what, even when a question or echo suggests otherwise. A private belief can be mistaken. Leave unknowns open."
+                  ? " For who said or did what, use the original exchange. A question can be mistaken. Distinguish what someone chose then from what they want now. Leave unknowns open."
                   : ""),
             },
             ...(!remote && !solo
@@ -680,7 +685,7 @@ export function createSceneWriting({
                   {
                     text:
                       "Write the public scene directly in natural paragraphs. " +
-                      (labels.length ? speech + "\n" + labels.join(" or ") : "Keep private reflections internal."),
+                      (labels.length ? speech : "Keep private reflections internal."),
                   },
                 ]
               : []),
@@ -769,13 +774,13 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'Write the scene, then one private line. Use [memories]: [] for passing reactions. If a listener would treat someone differently next time because of that person’s own words or [action ID]: deed witnessed now, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
+                ? 'End with [memories]: [] for passing reactions. Only if someone’s own words or [action ID]: deed witnessed now change how a listener would treat them next time, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
-              "Once per pair and direction. Keep what still matters. Give only the listener’s first-person view, without retelling events.",
+              "Keep what still matters in the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
         const blocks = buildVenueSceneBlocks({
@@ -788,7 +793,7 @@ export function createSceneWriting({
             {
               text:
                 (group
-                  ? "Use presentHereNow even if earlier prose disagrees. Everyone listed stays in earshot for this exchange. The game handles arrivals and departures.\n"
+                  ? "presentHereNow sets who can hear this exchange. Listening can be silent. The game handles arrivals and departures.\n"
                   : "") +
                 JSON.stringify({
                   ...frame,
@@ -815,7 +820,13 @@ export function createSceneWriting({
                     ...Array.from(
                       Map.groupBy(planning, (p) => p.text),
                       ([hours, rows]) =>
-                        (rows.length === 1 ? rows[0].name : JSON.stringify(rows.map((p) => p.name))) + ": " + hours,
+                        (rows.length === 1
+                          ? rows[0].name
+                          : rows.length === people.length
+                            ? "Shared availability"
+                            : JSON.stringify(rows.map((p) => p.name))) +
+                        ": " +
+                        hours,
                     ),
                     cue,
                   ].join("\n")

@@ -486,7 +486,7 @@ export function narrationContinuityContext(
       ...(passage && { passageReference: true as const }),
       block: {
         text:
-          "Private Perspectives [resident, toward, view]. Guide only the owner's behavior. Keep these private. Never assume reciprocity. " +
+          "Private Perspectives [resident, toward, view]. Guide only the owner's behavior. Keep these private. Never use opinions as testimony or assume reciprocity. " +
           JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
         optional: "memory",
