@@ -481,8 +481,8 @@ export function readScenePassage(
       return true;
     }
   }
-  // A named, complete opening sentence can stand on its own even when the
-  // writer missed a paragraph break. Keep everything after it as prose.
+  // A named opening quotation can end in an interruption. Keep the words
+  // exactly as spoken and leave the following prose unattributed.
   // Split after wrapping so a full passage never loses a line to this recovery.
   if (everyoneAware && publicRoom && scope.boundedNotes && scope.contributions?.exchange) {
     for (const i of openings.reverse()) {
@@ -491,12 +491,13 @@ export function readScenePassage(
       const speakerId = part.contributorId;
       if (!speakerId || /[\r\n\u2028\u2029\\:\[\]{}<>\x60]/u.test(part.text.normalize("NFKC"))) continue;
       const quote = firstSceneQuote(part.text);
-      if (!quote || !/[.!?…]["”]$/u.test(quote)) continue;
+      if (!quote || !/[.!?…—]["”]$/u.test(quote)) continue;
+      if (/—["”]$/u.test(quote) && !/[\p{L}\p{N}]/u.test(quote.replace(emphasizedWord, ""))) continue;
       const rest = part.text.slice(quote.length);
       // Only the first complete quotation is evidence. An italicized stage
       // direction can separate it from prose just as a plain sentence can.
-      if (!/^[ \t]+(?:\p{Lu}|\*\p{Lu}[^*"“”]*\*(?:[ \t]|$))/u.test(rest)) continue;
       if (!singleSpeakerWords(quote.replace(emphasizedWord, "$2"))) continue;
+      if (!/^[ \t]+(?:\p{Lu}|\*\p{Lu}[^*"“”]*\*(?:[ \t]|$))/u.test(rest)) continue;
       const words = quote.slice(1, -1).trim();
       const readingBeat = "paragraph-" + i;
       segments.splice(

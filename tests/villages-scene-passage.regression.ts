@@ -730,6 +730,26 @@ await runCase("scene-passage/full-room", async () => {
           return { content: "Kit nods.", finishReason: "stop" };
         };
         await send(reopened, "after-admission", "Kit?");
+        reopened.model.chatComplete = async () => ({
+          content:
+            "Mara: “I said *wait*, I never—” Kit looks away. “Go on.”\nKit: “Sorry.”" +
+            '\n[memories]: [{"owner":"kit","about":"mara","perspective":"I owe her a chance to finish."}]',
+          finishReason: "stop",
+        });
+        const cut = await send(reopened, "interruption", "What were you saying?");
+        const interrupted = episode(reopened, "interruption");
+        assert.deepEqual(
+          interrupted.e.segments.map((s) => [s.speakerId, s.content]),
+          [
+            ["mara", "I said *wait*, I never—"],
+            ["__venue_scene__", "Kit looks away. “Go on.”"],
+            ["kit", "Sorry."],
+          ],
+        );
+        assert(!interrupted.e.segments[1].performedBy && !interrupted.e.segments[1].contributorId);
+        assert(!interrupted.view("guest").length);
+        assert.equal(viewNow(reopened, "kit", "mara"), "I owe her a chance to finish.");
+        assert(!JSON.stringify(cut.lines).includes("owe her"));
       } finally {
         await reopened.stop();
       }
@@ -2128,6 +2148,11 @@ await runCase("scene-passage/trailer", async () => {
   assert.equal(readScenePassage(whisper, { ...current, privateReply: true }, names).value?.segments[0].text, whisper);
   for (const text of [
     'Mara: "Red" is on the label.',
+    'Mara: "Wait—" was Kit’s reply.',
+    'Mara: "Wait—" Kit: "No."',
+    'Mara: "—" Kit waves.',
+    'Mara: "*Sighs.*" Kit waits.',
+    'Mara: "*Sighs*—" Kit waits.',
     'Mara: "This," she mutters.',
     'Mara: "This," *she mutters.*',
     'Mara: "Closed." *is written on the label.*',
@@ -2181,6 +2206,13 @@ await runCase("scene-passage/trailer", async () => {
   assert(!readScenePassage(invite + implicit, subjectRequired, names, true).value?.keep);
   assert.deepEqual(heard, readScenePassage(invite + explicit, subjectRequired, names, true));
   assert(readScenePassage(invite + deed, subjectRequired, names, true).value?.keep?.length);
+  for (const count of [8, 9]) {
+    const lines = Array.from({ length: count }, (_, i) => "Mara: “Line " + i + ".”");
+    const turn = readScenePassage(lines.join("\n") + deed, subjectRequired, names, true).value!;
+    assert.equal(turn.segments.length, count);
+    // The existing eight-source bound applies only to a private assessment.
+    assert.equal(!!turn.keep, count === 8);
+  }
   const player = { name: "Rin", unique: true };
   const addressed = explicit.replace('"about":"player"', '"about":"Rin"');
   assert.deepEqual(heard, readScenePassage(invite + addressed, group, names, true, player));
