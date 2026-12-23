@@ -784,8 +784,8 @@ export function createSceneWriting({
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
-              ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
+              ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
               "Keep what still matters in the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";

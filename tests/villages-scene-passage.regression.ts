@@ -790,7 +790,7 @@ await runCase("scene-passage/full-room", async () => {
           payload: {
             sessionId: heard.id,
             expectedSceneRevision: heard.sceneRevision,
-            submissionId: "cup-after",
+            submissionId: "cup-split",
             mode: "chat",
             ...sceneChatDraft('"Where do things stand?" Keep it casual. "Will you take it?"'),
           },
@@ -798,7 +798,15 @@ await runCase("scene-passage/full-room", async () => {
         assert.equal(split.statusCode, 200, split.body);
         assert.equal(viewNow(reopened, "jay", "kit"), "I can rely on Kit.");
         assert.notEqual(viewNow(reopened, "jay"), "I trust the player.");
-        assert(!JSON.stringify(episode(reopened, "cup-after").e.grounding).includes("Keep it casual"));
+        assert(!JSON.stringify(episode(reopened, "cup-split").e.grounding).includes("Keep it casual"));
+        reopened.model.chatComplete = async (messages) => {
+          const next = messages.map((row) => row.content).join("\n");
+          assert.doesNotMatch(next, /Keep it casual|I trust the player\./u);
+          assert(next.includes("I can rely on Kit."));
+          assert.equal(messages.findLast((m) => m.role === "assistant")!.content, "kit: “I will take it.”");
+          return { content: "Kit takes the parcel.", finishReason: "stop" };
+        };
+        await send(reopened, "cup-after", "Where do things stand?");
       } finally {
         await reopened.stop();
       }
