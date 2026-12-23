@@ -696,7 +696,7 @@ await runCase("scene-passage/full-room", async () => {
           return { content: "Kit takes the parcel.", finishReason: "stop" };
         };
         await send(reopened, "cup-after", "Where do things stand?");
-        const tail = "Kit takes a sip. “Or perhaps not.”";
+        const tail = "*Kit takes a sip.* “Or perhaps not.”";
         reopened.model.chatComplete = async () => ({
           content:
             "Mara: “I was wrong.” " +
@@ -716,7 +716,7 @@ await runCase("scene-passage/full-room", async () => {
         assert(!saved.e.segments[1].respondentId);
         assert(
           sceneReadingSteps(admission.lines, "admission").some(
-            (s) => s.speakerId === "mara" && s.text === "“I was wrong.” " + tail,
+            (s) => s.speakerId === "mara" && s.text === "“I was wrong.” Kit takes a sip. “Or perhaps not.”",
           ),
         );
         assert(!saved.e.segments[1].performedBy && !saved.e.segments[1].contributorId);
@@ -2118,6 +2118,13 @@ await runCase("scene-passage/trailer", async () => {
   for (const text of [
     'Mara: "Red" is on the label.',
     'Mara: "This," she mutters.',
+    'Mara: "This," *she mutters.*',
+    'Mara: "Closed." *is written on the label.*',
+    'Mara: "Yes." *was Kit’s reply.*',
+    'Mara: "Yes." *Kit: "No."*',
+    'Mara: "Yes." *An unfinished direction',
+    'Mara: "Yes. *She runs.*" *Kit nods.*',
+    'Mara: *Kit steps forward.* "Yes."',
     'Mara: "Fine." Kit: "I object."',
     'Mara: "Fine." [plan] "Later?"',
     'Mara: Kit answers. "Fine."',
@@ -2126,6 +2133,16 @@ await runCase("scene-passage/trailer", async () => {
     const reply = readScenePassage(text + deed, group, names, true);
     assert(reply.value && !reply.value.keep, text);
   }
+  const emphasized = "Mara: “I *did* ask!” *Kit shrugs.* “I heard.”";
+  const styledReply = readScenePassage(emphasized + deed, group, names, true).value!;
+  assert(styledReply.keep?.length);
+  assert.deepEqual(
+    styledReply.segments.map((s) => [s.kind, s.text]),
+    [
+      ["dialogue", "I *did* ask!"],
+      ["narration", "*Kit shrugs.* “I heard.”"],
+    ],
+  );
   const leading = 'Mara: "I agree." She smiles. "Of course."';
   const parts = readScenePassage(leading + deed, group, names, true).value!;
   assert(parts.keep?.length);

@@ -94,6 +94,8 @@ function continuedInvitation(text: string) {
   if (!/[:\[\]"“”\\]/u.test(bridge)) return before + " " + after;
 }
 
+// Emphasis on a word can be part of a spoken sentence. Never strip it from playback.
+const emphasizedWord = /(\*{1,2})([\p{L}\p{M}\p{N}’'-]+)\1/gu;
 const reservedControl = /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu;
 
 const reaction = z
@@ -413,7 +415,7 @@ export function readScenePassage(
         !words ||
         caption[0].length > NARRATION_SEGMENT_CHARACTERS ||
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
-        words.replace(/(\*{1,2})[\p{L}\p{M}\p{N}’'-]+\1/gu, "").includes("*")
+        words.replace(emphasizedWord, "").includes("*")
       ) {
         if (prefix) return invalid;
         // A compact Name:word may be a terse reply. Preserve the word as
@@ -483,13 +485,15 @@ export function readScenePassage(
       if (segments.length >= MAX_PASSAGE_SEGMENTS) break;
       const part = segments[i];
       const speakerId = part.contributorId;
-      if (!speakerId || /[\r\n\u2028\u2029\\:\[\]{}<>\x60*]/u.test(part.text.normalize("NFKC"))) continue;
+      if (!speakerId || /[\r\n\u2028\u2029\\:\[\]{}<>\x60]/u.test(part.text.normalize("NFKC"))) continue;
       const quote = firstSceneQuote(part.text);
       if (!quote || !/[.!?…]["”]$/u.test(quote)) continue;
       const rest = part.text.slice(quote.length);
-      if (!/^[ \t]+\p{Lu}/u.test(rest)) continue;
-      const words = singleSpeakerWords(quote)?.trim();
-      if (!words) continue;
+      // Only the first complete quotation is evidence. An italicized stage
+      // direction can separate it from prose just as a plain sentence can.
+      if (!/^[ \t]+(?:\p{Lu}|\*\p{Lu}[^*"“”]*\*(?:[ \t]|$))/u.test(rest)) continue;
+      if (!singleSpeakerWords(quote.replace(emphasizedWord, "$2"))) continue;
+      const words = quote.slice(1, -1).trim();
       const readingBeat = "paragraph-" + i;
       segments.splice(
         i,
