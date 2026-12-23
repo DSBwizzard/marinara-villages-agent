@@ -310,7 +310,7 @@ export function sharedSceneExchange(
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
-  const reply: string[] = [];
+  let reply: string[] = [];
   const heardSpeech = new Set<number>();
   let heardSound = false;
   for (const row of view.segments) {
@@ -423,11 +423,12 @@ export function sharedSceneExchange(
     view.segments.every(
       (row, i) => row.id === episode.segments[i].id && "text" in row && row.text === episode.segments[i].content,
     );
+  if (intact) reply = sharedParagraphs(episode, reply, audience);
   return {
     splitAudience,
     exchange: {
       player: [...inputs.values()].join("\n"),
-      reply: (intact ? sharedParagraphs(episode, reply, audience) : reply).join("\n\n"),
+      reply: reply.join("\n\n"),
     },
     provenance,
   };
