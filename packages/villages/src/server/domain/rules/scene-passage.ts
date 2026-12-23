@@ -337,7 +337,7 @@ export function readScenePassage(
     const impression = paragraph.startsWith("[impression]:");
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
     const actor = action?.[1];
-    const performer =
+    let performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
         : undefined;
@@ -374,9 +374,20 @@ export function readScenePassage(
         return invalid;
     }
     if (!remaining) return invalid;
-    const canSpeak = captions && !impression && remaining === paragraph.trim();
+    let canSpeak = captions && !impression && remaining === paragraph.trim();
+    // A complete, plain deed may be followed immediately by a named reply.
+    // A quotation inside a deed or a wrapped description stays with its author.
+    const deed =
+      performer &&
+      publicRoom &&
+      everyoneAware &&
+      scope.boundedNotes &&
+      scope.contributions?.exchange &&
+      /^(?:[^:\p{Quotation_Mark}\x60\r\n\u2028\u2029]|(?<=\p{L})['’](?=\p{L}))+[.!?…][ \t]*\r?\n/u.test(
+        remaining.normalize("NFKC"),
+      );
     // Identify the speaker only at original boundaries, never after wrapping.
-    const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
+    const lines = (canSpeak && scope.publicLines) || deed ? remaining.split(/\r?\n/u) : [remaining];
     // Keep wrapped narration together. A newline alone must not use another saved line.
     let local: string[] = [];
     let contributorId: string | undefined;
@@ -403,12 +414,13 @@ export function readScenePassage(
         if (!flushLocal()) return limits;
         continue;
       }
-      const invitation = canSpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
+      const maySpeak = canSpeak || (deed && local.length === 1);
+      const invitation = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
       const inviter = invitation && passageSpeakerLabel(invitation[1]) && resolveSpeaker?.(invitation[1]);
       const line = invitation ? invitation[1] + ": " + invitation[2] : rawLine;
       const suggestsPlan = !!inviter && scope.planners?.includes(inviter);
       const caption =
-        canSpeak &&
+        maySpeak &&
         /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
       const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
       const words = caption && (caption[2] ?? caption[3])?.trim();
@@ -422,6 +434,10 @@ export function readScenePassage(
         words.replace(emphasizedWord, "").includes("*")
       ) {
         if (prefix) return invalid;
+        if (!canSpeak && deed) {
+          local.push(rawLine);
+          continue;
+        }
         // A compact Name:word may be a terse reply. Preserve the word as
         // part of a contribution, without inferring speech or an action.
         const heading =
@@ -449,6 +465,8 @@ export function readScenePassage(
         continue;
       }
       if (!flushLocal() || segments.length >= MAX_PASSAGE_SEGMENTS) return limits;
+      performer = undefined;
+      canSpeak = true;
       segments.push({ kind: "dialogue", speakerId, text: words, ...(suggestsPlan && { suggestsPlan: true as const }) });
     }
     if (!flushLocal()) return limits;

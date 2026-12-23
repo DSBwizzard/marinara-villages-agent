@@ -564,7 +564,7 @@ await runCase("scene-passage/full-room", async () => {
           [aside, mixed, "Mara (witnessed action): " + turn, ...unchanged].join("\n\n") +
           "\n\n[action mara]: " +
           gesture +
-          "\n\nMara: “" +
+          "\nKit: “Is that the last one?”\nMara: “" +
           promise +
           '”\n**[memories]**: [{"owner":"kit","about":"mara","perspective":"I trust them."},{"owner":"nell","about":"player","perspective":"I trust them."},{"owner":"guest","about":"player","perspective":"I trust them."}]',
         finishReason: "stop",
@@ -589,6 +589,8 @@ await runCase("scene-passage/full-room", async () => {
         ["speech"],
       );
       assert(e.segments.some((s) => s.speakerId === "mara" && s.content === promise));
+      assert(e.segments.some((s) => s.speakerId === "kit" && s.content === "Is that the last one?"));
+      assert(e.segments.some((s) => s.performedBy === "mara" && s.content === gesture));
       assert(e.segments.some((s) => s.kind === "narration" && !s.contributorId && s.content === aside));
       assert(first.lines.some((line: { content: string }) => line.content === aside));
       assert(first.lines.some((line: { content: string }) => line.content === turn));
@@ -2196,6 +2198,30 @@ await runCase("scene-passage/trailer", async () => {
   const invite = "Mara: “Join me?”";
   const yes = "Kit: She drops her spoon. “Yes! Absolutely yes.”";
   const group = { ...current, contributions: { ...current.contributions, exchange: true as const } };
+  // A separate speaker must not become evidence of the preceding actor's deed.
+  const planning = { ...group, planners: ["kit"] };
+  const gesture = "[action mara]: Mara opens the box.";
+  const next = "Kit: [plan] “Meet at noon?”\nMara: “Good.”" + deed;
+  for (const action of [gesture, gesture.replace("the", "Kit's"), gesture.replace("the", "Kit’s")]) {
+    const separate = readScenePassage(action + "\n\n" + next, planning, names, true);
+    assert(separate.value?.keep);
+    assert.equal(separate.value.segments[1].suggestsPlan, true);
+    for (const gap of ["\n", "\r\n"])
+      assert.deepEqual(readScenePassage(action + gap + next, planning, names, true), separate);
+  }
+  const unlisted = readScenePassage(gesture + "\n" + next, { ...group, planners: ["mara"] }, names, true);
+  assert.deepEqual(unlisted.value?.segments[1], { kind: "dialogue", speakerId: "kit", text: "Meet at noon?" });
+  assert(!JSON.stringify(unlisted.value).includes("[plan]"));
+  for (const literal of [
+    'Mara recites «A note.\nKit: "Meet at noon?"\nEnd.»',
+    "Mara copies the card:\nKit: “Meet at noon?”",
+    'Mara reads “A note.\nKit: "Meet at noon?"\nEnd.”',
+    "Mara happens to have\nKit: “Meet at noon?”",
+    "Mara opens the box.\nA line of text wraps here.",
+  ]) {
+    const line = readScenePassage("[action mara]: " + literal, planning, names, true).value;
+    assert.deepEqual(line?.segments, [{ kind: "narration", text: literal, actors: ["mara"] }]);
+  }
   const bold = deed.replace("[memories]", "**[memories]**");
   assert.deepEqual(
     readScenePassage(invite + bold, group, names, true),
