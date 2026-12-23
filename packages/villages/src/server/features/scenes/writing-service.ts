@@ -619,7 +619,7 @@ export function createSceneWriting({
         // when an alias, an ambiguous name or another format needs them.
         const speech =
           group && people.length === labels.length && people.every((p, i) => p.name === labels[i])
-            ? "Put speech on its own line with the speaker’s full name, a colon and their words in double quotes. Leave narration unlabelled."
+            ? "Put speech on its own line with the speaker’s full name, a colon and their words in double quotes. The name introduces the speaker, so one reply can follow another directly. Give action and atmosphere their own paragraphs."
             : (people.length > 1
                 ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
                 : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
@@ -631,7 +631,7 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Follow the conversation as it unfolds. Stay with the people answering each other. Let a remark or gesture draw someone in, change their mind or leave a silence. Let their wants and relationships drive who takes the initiative. Give each voice its own rhythm and vocabulary. " +
+                ? "Follow the conversation as it unfolds. Let people pick up on each other’s words, push back or leave a silence. Give each voice its own rhythm and vocabulary. Let their wants and relationships drive who joins in. Leave room for the player to respond. " +
                   ownership +
                   " " +
                   publicView
@@ -677,14 +677,16 @@ export function createSceneWriting({
               text:
                 "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession." +
                 (group
-                  ? " For who said or did what, use the original exchange. A question can be mistaken. Distinguish what someone chose then from what they want now. Leave unknowns open."
+                  ? " Trace who said or did what to the original speaker or witnessed deed. A later retelling or question can be mistaken. Distinguish what someone chose then from what they want now. Leave unknowns open."
                   : ""),
             },
             ...(!remote && !solo
               ? [
                   {
                     text:
-                      "Write the public scene directly in natural paragraphs. " +
+                      (group
+                        ? "Write the public scene directly as dialogue and narration. "
+                        : "Write the public scene directly in natural paragraphs. ") +
                       (labels.length ? speech : "Keep private reflections internal."),
                   },
                 ]
@@ -714,12 +716,15 @@ export function createSceneWriting({
         const references = selectedContext.parts.filter(
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
-        const roomBackground = (part: (typeof references)[number]) =>
-          group && part.block.evidenceId?.startsWith("room-context:");
+        // A listener's interpretation can disagree with the witnessed exchange.
+        // Keep the original evidence block and its fitting dependencies outside current facts.
+        const background = ({ block }: (typeof references)[number]) =>
+          group && (block.evidenceId === "relationship-attitudes" || block.evidenceId?.startsWith("room-context:"));
         const solo = !passage.actors.length;
         const residents = people.filter((p) => findCardCharacter(village, p.characterId)).length;
         const peers = residents > 1;
-        const singleSpeech = writerSubmission.filter((part) => part.kind === "speech").length === 1;
+        const speeches = writerSubmission.filter((part) => part.kind === "speech").length;
+        const singleSpeech = speeches === 1;
         const attempt = writerSubmission.some((part) => part.kind === "attempt");
         const reaction =
           passage.kind === "room" &&
@@ -738,7 +743,7 @@ export function createSceneWriting({
             : "");
         const cue = planning.length
           ? "If " +
-            (planning.length === 1 ? planning[0].name : "a listed resident") +
+            (planning.length === 1 ? planning[0].name : "a resident with listed hours") +
             " invites the player to meet later or suggests when, even with details open, " +
             (planning.length === 1
               ? "start their line with " + planning[0].name + ": [plan] “…”"
@@ -774,15 +779,19 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'End with [memories]: [] for passing reactions. Only if someone’s own words or [action ID]: deed witnessed now change how a listener would treat them next time, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
+                ? 'Put a witnessed deed that changes a relationship in its own paragraph with [action ID]: before the action. Finish on a separate line with [memories]: [] for passing reactions. If someone’s own words or marked deed witnessed now change how a listener would treat them next time, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
+              ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
               "Keep what still matters in the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
+        // Give the reply in reading order. The private assessment cannot stand in for the public turn.
+        const closing =
+          peers && changes ? ["Write the public scene now.", cue, changes].filter(Boolean).join("\n") : undefined;
         const blocks = buildVenueSceneBlocks({
           ...sharedStart(people, remote),
           ...((remote || solo) && { format: [{ text: format }] }),
@@ -803,9 +812,7 @@ export function createSceneWriting({
             },
           ],
           metadata: [
-            // Keep the room facts and their fitting dependencies, but leave
-            // the last word to the exchange rather than the list of props.
-            ...references.filter(roomBackground).map(({ block }) => block),
+            ...references.filter(background).map(({ block }) => block),
             {
               text: asides?.length
                 ? "Private subtext for the writer only. These are silent thoughts, neither actions nor dialogue.\n" +
@@ -823,19 +830,19 @@ export function createSceneWriting({
                         (rows.length === 1
                           ? rows[0].name
                           : rows.length === people.length
-                            ? "Shared availability"
+                            ? "All residents here"
                             : JSON.stringify(rows.map((p) => p.name))) +
                         ": " +
                         hours,
                     ),
-                    cue,
+                    ...(closing ? [] : [cue]),
                   ].join("\n")
                 : "",
             },
             { text: peers ? "" : changes },
           ],
           circumstances: [
-            ...references.filter((part) => !roomBackground(part)).map(({ block }) => block),
+            ...references.filter((part) => !background(part)).map(({ block }) => block),
             ...(passage.meetLocal
               ? [
                   {
@@ -864,8 +871,7 @@ export function createSceneWriting({
           blocks,
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
-          // Keep the group's closing assessment separate from the player's words and public evidence.
-          peers ? changes : undefined,
+          closing,
         );
         return {
           fitted,
