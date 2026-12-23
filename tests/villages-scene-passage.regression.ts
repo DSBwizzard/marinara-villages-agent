@@ -179,10 +179,7 @@ await runCase("scene-passage/reaction", async () => {
       assert(m.at(-1)!.content.startsWith("[spoken]"));
       assert(!m.at(-1)!.content.includes("lasting trust"));
       assert.match(reminder, /lasting change.*my complete current view/u);
-      assert.equal(
-        reminder.includes('Use "about":"player" only for a witnessed result'),
-        m.at(-1)!.content.includes("I offer my hand."),
-      );
+      assert.equal(reminder.includes('For Do, use "about":"player"'), m.at(-1)!.content.includes("I offer my hand."));
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
@@ -544,6 +541,7 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
       const format = messages[1].content;
+      assert(messages[0].content.startsWith("## Writing direction\n\nAnswer the player from the witnessed record"));
       assert(messages[0].content.includes("Follow through on what they can do for themselves"));
       assert(messages[0].content.includes("their own cadence"));
       assert(messages[0].content.includes("talk to each other"));
@@ -564,9 +562,7 @@ await runCase("scene-passage/full-room", async () => {
       assert.deepEqual(JSON.parse(sharedHours[0].split(": Thu free ")[0]).sort(), names);
       const changes = messages.find((m) => m.content.includes("[memories]"))!.content;
       assert(changes.includes('"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"'));
-      assert(changes.includes("Omit about for player speech."));
       assert(changes.includes("one private line"));
-      assert(!changes.includes('"about":"player"'));
       assert(changes.includes("without retelling events"));
       assert(changes.includes("[memories]: [] for passing reactions"));
       assert(changes.includes("person’s own words"));
@@ -641,7 +637,8 @@ await runCase("scene-passage/full-room", async () => {
           .join("\n");
         assert(reference.includes("[plan]") && !reference.includes("[memories]"));
         assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
-        assert(reference.includes("private impressions cannot transfer credit"));
+        assert(messages[0].content.includes("Respect who first said or did each thing"));
+        assert(!reference.includes("private impressions cannot transfer credit"));
         return {
           content: kettleReply + '\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',
           finishReason: "stop",
@@ -664,7 +661,15 @@ await runCase("scene-passage/full-room", async () => {
             tea
               .map(([name, words], i) => name + (i === tea.length - 1 ? ": [plan] “" : ": “") + words + "”")
               .join("\n") +
-            '\n[memories]: [{"owner":"mara","perspective":"I feel wanted."},{"owner":"jay","about":"mara","perspective":"I envy her nerve."}]',
+            "\n[memories]: " +
+            JSON.stringify([
+              {
+                owner: "mara",
+                ...(messages.at(-1)!.content.includes("Omit about for player speech.") ? {} : { about: "player" }),
+                perspective: "I feel wanted.",
+              },
+              { owner: "jay", about: "mara", perspective: "I envy her nerve." },
+            ]),
           finishReason: "stop",
         };
       };
@@ -1538,10 +1543,10 @@ await runCase("scene-passage/shared-trip", async () => {
   try {
     const s = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     const destination = s.moveWithDestinations.find((r: { actorId: string }) => r.actorId === "mara").zoneIds[0];
-    h.model.chatComplete = async () => ({
-      content: "[move together] " + words,
-      finishReason: "stop",
-    });
+    h.model.chatComplete = async (messages) => {
+      assert(!messages[0].content.includes("Answer the player from the witnessed record"));
+      return { content: "[move together] " + words, finishReason: "stop" };
+    };
     const changed = await h.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",

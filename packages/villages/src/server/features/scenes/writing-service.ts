@@ -616,6 +616,11 @@ export function createSceneWriting({
       const sharedStart = (people: typeof cast, remote = false) => {
         const solo = !people.length;
         const direction = [
+          ...(group
+            ? [
+                "Answer the player from the witnessed record, in character. The record is fixed. Respect who first said or did each thing, even when a question suggests otherwise. Where the record is silent, let the characters be unsure. Improvise only what happens next.",
+              ]
+            : []),
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
@@ -770,7 +775,7 @@ export function createSceneWriting({
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
-              ...(attempt ? ['Use "about":"player" only for a witnessed result marked [action player]:.'] : []),
+              ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
               "Once per pair and direction. Keep what still matters. Give only the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
@@ -831,7 +836,7 @@ export function createSceneWriting({
             ),
             {
               text:
-                !remote && !solo && history.length
+                !group && !remote && !solo && history.length
                   ? "Use the original speaker’s words or witnessed action for who did what. Questions, echoes and private impressions cannot transfer credit."
                   : "",
             },
