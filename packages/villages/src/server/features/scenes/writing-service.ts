@@ -631,7 +631,7 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Follow the conversation as it unfolds. Let people pick up on each other’s words, push back or leave a silence. Give each voice its own rhythm and vocabulary. Let their wants and relationships drive who joins in. Leave room for the player to respond. " +
+                ? "Follow the conversation as it unfolds. Let a remark catch someone’s attention, interrupt a thought or hang in the air. Follow what people want from each other. Give each voice its own rhythm and vocabulary. Leave new offers open for the player to answer. " +
                   ownership +
                   " " +
                   publicView
@@ -677,7 +677,7 @@ export function createSceneWriting({
               text:
                 "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession." +
                 (group
-                  ? " Trace who said or did what to the original speaker or witnessed deed. A later retelling or question can be mistaken. Distinguish what someone chose then from what they want now. Leave unknowns open."
+                  ? " Credit the original speaker or witnessed deed even when someone retells it differently. Distinguish what someone chose then from what they want now. Leave unknowns open."
                   : ""),
             },
             ...(!remote && !solo
@@ -779,19 +779,18 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'Put a witnessed deed that changes a relationship in its own paragraph with [action ID]: before the action. Finish on a separate line with [memories]: [] for passing reactions. If someone’s own words or marked deed witnessed now change how a listener would treat them next time, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
+                ? 'Mark a deed that changes a relationship with [action ID]: in its own paragraph. End with a separate line [memories]: [] for passing reactions. Only if someone’s own words or marked deed this turn changed a witness’s view, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
               ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
               ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
-              "Keep what still matters in the listener’s first-person view, without retelling events.",
+              peers
+                ? "Keep the listener’s lasting feelings in first person, without retelling events or assuming a reply."
+                : "Keep what still matters in the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
-        // Give the reply in reading order. The private assessment cannot stand in for the public turn.
-        const closing =
-          peers && changes ? ["Write the public scene now.", cue, changes].filter(Boolean).join("\n") : undefined;
         const blocks = buildVenueSceneBlocks({
           ...sharedStart(people, remote),
           ...((remote || solo) && { format: [{ text: format }] }),
@@ -835,7 +834,7 @@ export function createSceneWriting({
                         ": " +
                         hours,
                     ),
-                    ...(closing ? [] : [cue]),
+                    cue,
                   ].join("\n")
                 : "",
             },
@@ -871,7 +870,7 @@ export function createSceneWriting({
           blocks,
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
-          closing,
+          peers ? changes : undefined,
         );
         return {
           fitted,

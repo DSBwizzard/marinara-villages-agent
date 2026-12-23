@@ -567,12 +567,13 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes("[memories]: [] for passing reactions"));
       assert(changes.includes("someone’s own words"));
       assert.equal(messages.at(-1)!.content, changes);
-      const [start, invitation, assessment] = changes.split("\n");
-      assert.equal(start, "Write the public scene now.");
-      assert(invitation.startsWith("If a resident with listed hours invites"));
-      assert(invitation.includes("[plan]") && assessment.includes("Finish on a separate line with [memories]"));
-      assert(assessment.includes("its own paragraph with [action ID]:"));
-      assert(!messages.slice(0, -1).some((m) => m.content.includes("[plan]")));
+      assert(!changes.includes("[plan]") && changes.includes("[action ID]:"));
+      assert(changes.includes("without retelling events or assuming a reply"));
+      assert(messages[0].content.includes("Leave new offers open for the player to answer"));
+      const schedule = messages.findIndex((m) => m.content.includes(sharedHours[0]));
+      assert(schedule > 1 && schedule < messages.length - 3);
+      assert(messages[schedule].content.includes(sharedHours[0] + "\nIf a resident with listed hours invites"));
+      assert.equal(messages.filter((m) => m.content.includes("[plan]")).length, 1);
       assert(messages[1].cacheBreakpoint);
       return {
         content:
@@ -632,15 +633,16 @@ await runCase("scene-passage/full-room", async () => {
         const last = messages.findLastIndex((row) => row.cacheBreakpoint);
         assert.equal(messages.at(-3)!.content, "## Current player submission");
         assert(messages.at(-2)!.content.endsWith('"Is the kettle on?"'));
-        assert(messages.at(-1)!.content.startsWith("Write the public scene now."));
+        assert(!messages.at(-1)!.content.includes("[plan]"));
         assert(!messages.at(-1)!.cacheBreakpoint);
         assert.equal(messages.filter((row) => row.content.includes("Is the kettle on?")).length, 1);
         const reference = messages
           .slice(last + 1, -3)
           .map((row) => row.content)
           .join("\n");
-        assert.doesNotMatch(reference, /\[plan\]|\[memories\]/u);
-        assert.match(messages.at(-1)!.content, /\[plan\][^\n]+\n[^\n]*\[action ID\][^\n]*\[memories\]/u);
+        assert.doesNotMatch(reference, /\[memories\]/u);
+        assert.match(reference, /For scheduling only\.[\s\S]*\[plan\]/u);
+        assert.match(messages.at(-1)!.content, /\[action ID\][^\n]*\[memories\]/u);
         assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
         assert(reference.includes("Never use opinions as testimony or assume reciprocity."));
         assert(!reference.includes("private impressions cannot transfer credit"));
