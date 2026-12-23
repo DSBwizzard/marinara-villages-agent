@@ -1828,6 +1828,32 @@ await runCase("scene-passage/voice", async () => {
   const invited = { ...current, kind: "room" as const, planners: ["mara"] };
   const ask = "Mara: [plan] “Tomorrow?”";
   const entrance = { ...invited, boundedNotes: true as const };
+  for (const shifted of ['Mara: "[plan] Tomorrow?"', "Mara: “[plan] Tomorrow?”"]) {
+    assert.deepEqual(readScenePassage(shifted, entrance, identify), readScenePassage(ask, entrance, identify));
+    for (const scope of [
+      invited,
+      { ...entrance, planners: [] },
+      { ...entrance, privateReply: true },
+      { ...entrance, privateGuidance: true },
+    ])
+      assert(!readScenePassage(shifted, scope, identify).value?.segments.some((s) => s.suggestsPlan));
+    assert(!readScenePassage(shifted, entrance, () => undefined).value?.segments.some((s) => s.suggestsPlan));
+    assert(
+      !readScenePassage(shifted, entrance, identify, false, undefined, false).value?.segments.some(
+        (s) => s.suggestsPlan,
+      ),
+    );
+  }
+  for (const line of [
+    "Mara: “The sign says [plan] here.”",
+    "Mara: “ [plan] Later.”",
+    "Mara: “[plan]    ”",
+    "Mara: “[plan] Kit: Later.”",
+    "Mara: “[plan] Kit： Later.”",
+    "Mara: “[plan] Tomorrow?” Kit: “No.”",
+    "Mara: “[plan] One. [plan] Two.”",
+  ])
+    assert(!readScenePassage(line, entrance, identify).value?.segments.some((s) => s.suggestsPlan));
   for (const transposed of ["[plan] Mara: “Tomorrow?”", "Mara [plan]: “Tomorrow?”"]) {
     assert.deepEqual(readScenePassage(transposed, entrance, identify), readScenePassage(ask, entrance, identify));
     const legacy = readScenePassage(transposed, invited, identify).value;
@@ -1861,6 +1887,14 @@ await runCase("scene-passage/voice", async () => {
     actors: ["mara", "kit"],
     contributions: { words: 1, attempt: false, exchange: true as const },
   };
+  assert.deepEqual(
+    readScenePassage("Mara: “[plan] Tomorrow?”", exchange, identify, true),
+    readScenePassage(ask, exchange, identify, true),
+  );
+  assert.deepEqual(
+    readScenePassage("Mara: “[plan] Meet at 12:30?”", exchange, identify, true),
+    readScenePassage("Mara: [plan] “Meet at 12:30?”", exchange, identify, true),
+  );
   const publicOpening = "Mara: “Yes.”";
   for (const bad of [
     "Private line — Mara: I no longer trust them.",
@@ -1882,7 +1916,6 @@ await runCase("scene-passage/voice", async () => {
   for (const [line, expected] of [
     ["Mara: “Fine.” She waits. [plan] “Tomorrow?”", "“Fine.” She waits. “Tomorrow?”"],
     ["Mara: “I see. [plan] Tomorrow?”", "“I see. Tomorrow?”"],
-    ["Mara: “[plan] Tomorrow?”", "“Tomorrow?”"],
     ["The room stills. [plan] “Tomorrow?”", "The room stills. “Tomorrow?”"],
   ]) {
     const outcome = readScenePassage(line, exchange, identify, true).value;
@@ -2390,6 +2423,13 @@ await runCase("scene-passage/trailer", async () => {
   );
   assert(!isolated.value?.keep);
   assert.equal(isolated.issue, "invalid_private_record");
+  const typo = '\n[m memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]';
+  assert.deepEqual(readScenePassage(invite + typo, group, names, true), isolated);
+  assert.equal(readScenePassage(invite + typo + "\n" + yes, group, names, true).value, null);
+  for (const tail of ["[Kit's shoulders relax.]", "[Mara doesn’t look back.]"])
+    assert.deepEqual(readScenePassage(invite + "\n\n" + tail, group, names, true).value, isolated.value);
+  for (const tail of ["[Kit’s voice: ‘Wait.’]", "[Mara says 'don't'.]", "[Kit’s voice: “Wait.”]"])
+    assert.equal(readScenePassage(invite + "\n\n" + tail, group, names, true).value, null);
   const privateList = '\n\n["I hope nobody else knows."]';
   for (const ending of ["", "\n[memories]: []", named]) {
     const masked = invite + '\n\nKit: [ "Unspoken" ]' + ending;

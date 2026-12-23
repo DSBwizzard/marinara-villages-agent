@@ -175,7 +175,7 @@ export function readScenePassage(
     return !!actor && scope.actors.includes(actor);
   }
   function splitAssessment(value: string) {
-    const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(value);
+    const footer = /\n[ \t]*\[[a-z]+(?:[ \t]+memories)?\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
     const rows = data && Object.keys(data).length === 1 && z.array(reaction).max(8).safeParse(data.rows).data;
     if (
@@ -286,7 +286,9 @@ export function readScenePassage(
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
   const movement = /\n[ \t]*\[move\b[^\r\n\[\]]*\]$/iu.exec(prose);
-  const aside = scope.kind === "room" && /\n[ \t]*\r?\n[ \t]*\[([^\r\n\u2028\u2029\[\]{}<>"“”‘']+)\]$/u.exec(prose);
+  const aside =
+    scope.kind === "room" &&
+    /\n[ \t]*\r?\n[ \t]*\[((?:[^\r\n\u2028\u2029\[\]{}<>\p{Quotation_Mark}]|(?<=\p{L})['’](?=\p{L}))+)\]$/u.exec(prose);
   if (!movement && aside && aside[1].includes(":")) {
     const label = aside[1].split(":", 1)[0].trim();
     // A shared first name can be a caption even when the directory cannot resolve it.
@@ -423,7 +425,27 @@ export function readScenePassage(
         maySpeak &&
         /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
       const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
-      const words = caption && (caption[2] ?? caption[3])?.trim();
+      const quoted = caption ? (caption[2] ?? caption[3]) : undefined;
+      // Only the first token of a complete public quotation can be a misplaced cue.
+      // Keep the normal speaker, eligibility and speech checks below.
+      const inside =
+        !invitation &&
+        !prefix &&
+        publicRoom &&
+        everyoneAware &&
+        scope.boundedNotes &&
+        speakerId &&
+        scope.planners?.includes(speakerId) &&
+        quoted &&
+        quoted.startsWith("[plan]") &&
+        !/[:\[\]\\]/u.test(
+          quoted
+            .slice("[plan]".length)
+            .normalize("NFKC")
+            .replace(/(?<=\d):(?=\d)/gu, ""),
+        ) &&
+        /^\[plan\][ \t]+(.+)$/u.exec(quoted);
+      const words = (inside ? inside[1] : quoted)?.trim();
       if (
         !caption ||
         !speakerId ||
@@ -467,7 +489,12 @@ export function readScenePassage(
       if (!flushLocal() || segments.length >= MAX_PASSAGE_SEGMENTS) return limits;
       performer = undefined;
       canSpeak = true;
-      segments.push({ kind: "dialogue", speakerId, text: words, ...(suggestsPlan && { suggestsPlan: true as const }) });
+      segments.push({
+        kind: "dialogue",
+        speakerId,
+        text: words,
+        ...((suggestsPlan || inside) && { suggestsPlan: true as const }),
+      });
     }
     if (!flushLocal()) return limits;
 
