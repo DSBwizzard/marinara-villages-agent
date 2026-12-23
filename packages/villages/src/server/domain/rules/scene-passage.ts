@@ -20,7 +20,7 @@ export type ScenePassage = {
   boundedNotes?: true;
   meetLocal?: true;
   privateReply?: true;
-  contributions?: { words: number; attempt: boolean; linked?: true; exchange?: true };
+  contributions?: { words: number; attempt: boolean; linked?: true; exchange?: true | "named" };
 };
 
 export function captureScenePassage(
@@ -314,7 +314,11 @@ export function readScenePassage(
     // A transposed planning cue can only introduce one complete, named
     // quotation. Route it through the same invitation and eligibility checks.
     const prefix =
-      publicRoom && scope.boundedNotes && scope.planners && /^\[plan\][ \t]+([^:\r\n]+):[ \t]+(.+)$/u.exec(original);
+      publicRoom &&
+      scope.boundedNotes &&
+      scope.planners &&
+      (/^\[plan\][ \t]+([^:\r\n]+):[ \t]+(.+)$/u.exec(original) ||
+        /^([^:\r\n]+)[ \t]+\[plan\]:[ \t]+(.+)$/u.exec(original));
     let paragraph = original;
     if (prefix) {
       const speaker = passageSpeakerLabel(prefix[1]) && resolveSpeaker?.(prefix[1], true);
@@ -544,7 +548,9 @@ export function readScenePassage(
       const pairs = new Set<string>();
       const keep = batch.flatMap((raw) => {
         const data = reaction.safeParse(raw).data;
-        if (!data) return [];
+        // Older exchanges and mixed speech/Do distinguish a player's words by
+        // omission. A new group speech turn must identify the subject explicitly.
+        if (!data || (scope.contributions?.exchange === "named" && !data.about)) return [];
         const { owner, about: subject = "player", seen, spoken, perspective } = data;
         const about = subject.toLowerCase() === speechName?.toLowerCase() ? "player" : subject;
         const resident = (id: string) => !id.startsWith(NPC_PREFIX) && scope.actors.includes(id);

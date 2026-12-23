@@ -48,7 +48,7 @@ const scenePassage = z
         words: z.number().int().nonnegative(),
         attempt: z.boolean(),
         linked: z.literal(true).optional(),
-        exchange: z.literal(true).optional(),
+        exchange: z.union([z.literal(true), z.literal("named")]).optional(),
       })
       .strict()
       .optional(),

@@ -511,7 +511,7 @@ export function createSceneWriting({
       evidenceIds: string[],
       publicLines = false,
       planners: string[] = [],
-      reaction = false,
+      reaction: boolean | "named" = false,
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -535,7 +535,7 @@ export function createSceneWriting({
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
-              ...(reaction && passage.actors.length > 1 && { exchange: true as const }),
+              ...(reaction && passage.actors.length > 1 && { exchange: reaction }),
               words: writerSubmission!.filter((p) => p.kind === "speech").length,
               attempt: writerSubmission!.some((p) => p.kind === "attempt"),
             },
@@ -705,6 +705,7 @@ export function createSceneWriting({
         const peers = residents > 1;
         const singleSpeech = writerSubmission.filter((part) => part.kind === "speech").length === 1;
         const attempt = writerSubmission.some((part) => part.kind === "attempt");
+        const namedSubjects = peers && singleSpeech && !attempt;
         const reaction =
           passage.kind === "room" &&
           residents > 0 &&
@@ -761,7 +762,11 @@ export function createSceneWriting({
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
-              ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
+              ...(namedSubjects
+                ? ['Name the person who changed the listener’s mind in "about". Use "player" for player speech.']
+                : peers && singleSpeech
+                  ? ["Omit about for player speech."]
+                  : []),
               ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
               "Once per direction. Write in first person in one or two short sentences. Keep what still matters from before, including conflicting feelings or boundaries. Never assume another mind.",
             ].join(" ")
@@ -828,7 +833,7 @@ export function createSceneWriting({
             fitted.evidenceIds,
             labels.length > 0,
             planning.map((p) => p.id),
-            reaction,
+            reaction && namedSubjects ? "named" : reaction,
           ),
         };
       }

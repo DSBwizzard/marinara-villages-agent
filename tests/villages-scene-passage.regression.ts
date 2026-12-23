@@ -1763,17 +1763,25 @@ await runCase("scene-passage/voice", async () => {
   const invited = { ...current, kind: "room" as const, planners: ["mara"] };
   const ask = "Mara: [plan] “Tomorrow?”";
   const entrance = { ...invited, boundedNotes: true as const };
-  const transposed = "[plan] Mara: “Tomorrow?”";
-  assert.deepEqual(readScenePassage(transposed, entrance, identify), readScenePassage(ask, entrance, identify));
-  for (const context of [
-    invited,
-    { ...entrance, planners: [] },
-    { ...entrance, privateReply: true },
-    { ...entrance, privateGuidance: true },
-  ])
-    assert.equal(readScenePassage(transposed, context, identify).value, null);
-  assert.equal(readScenePassage(transposed, entrance, () => undefined).value, null);
+  for (const transposed of ["[plan] Mara: “Tomorrow?”", "Mara [plan]: “Tomorrow?”"]) {
+    assert.deepEqual(readScenePassage(transposed, entrance, identify), readScenePassage(ask, entrance, identify));
+    const legacy = readScenePassage(transposed, invited, identify).value;
+    if (transposed.startsWith("[plan]")) assert.equal(legacy, null);
+    else assert.deepEqual(legacy?.segments, [{ kind: "narration", text: transposed }]);
+    for (const context of [
+      { ...entrance, planners: [] },
+      { ...entrance, privateReply: true },
+      { ...entrance, privateGuidance: true },
+    ])
+      assert.equal(readScenePassage(transposed, context, identify).value, null);
+    assert.equal(readScenePassage(transposed, entrance, () => undefined).value, null);
+  }
   for (const bad of [
+    "Mara [plan]: Just talking.",
+    "Mara [plan]: “Tea?” Kit: “No.”",
+    "Mara [plan]: [plan] “Tea?”",
+    "Mara [plan]: “One.” [plan] “Two.”",
+    "Mara [plan]: “Tea?” *She waits.*",
     "[plan] Mara: Tomorrow?",
     "[plan] Mara: “Tomorrow?” Kit: “No.”",
     "[plan] Mara: “Yes [plan]”",
@@ -1951,13 +1959,14 @@ await runCase("scene-passage/player-name", async () => {
     const thought = "I trust them less after that.";
     let calls = 0;
     try {
-      h.model.chatComplete = async () => {
+      h.model.chatComplete = async (messages) => {
         calls++;
+        assert(messages.some((m) => m.content.includes('Use "player" for player speech.')));
         return {
           content:
             'Mara: “You took credit?”\n\n[Light falls across the desk.]\n[memories]: [{"owner":"mara","about":"rin","perspective":"' +
             thought +
-            '"}]',
+            '"},{"owner":"kit","perspective":"I admire the way she asked."}]',
           finishReason: "stop",
         };
       };
@@ -1965,6 +1974,7 @@ await runCase("scene-passage/player-name", async () => {
       assert.equal(calls, 1);
       assert.equal(viewNow(h), changed ? thought : undefined);
       assert(!viewNow(h, "mara", "kit"));
+      assert(!viewNow(h, "kit") && !viewNow(h, "kit", "mara"));
       const { e, view } = episode(h, "credit");
       assert.equal(e.commandReceipts.length, 0);
       assert(!JSON.stringify(shown.lines).includes(thought));
@@ -1979,6 +1989,7 @@ await runCase("scene-passage/player-name", async () => {
           messages.some((m) => m.content.includes(thought)),
           changed,
         );
+        assert(!messages.some((m) => m.content.includes("I admire the way she asked.")));
         return { content: "Mara looks down.", finishReason: "stop" };
       };
       await send(h, "answer", "What happens now?");
@@ -2166,6 +2177,10 @@ await runCase("scene-passage/trailer", async () => {
   const heard = readScenePassage(invite + explicit, group, names, true);
   assert(heard.value?.keep?.length);
   assert.deepEqual(heard, readScenePassage(invite + implicit, group, names, true));
+  const subjectRequired = { ...group, contributions: { ...group.contributions, exchange: "named" as const } };
+  assert(!readScenePassage(invite + implicit, subjectRequired, names, true).value?.keep);
+  assert.deepEqual(heard, readScenePassage(invite + explicit, subjectRequired, names, true));
+  assert(readScenePassage(invite + deed, subjectRequired, names, true).value?.keep?.length);
   const player = { name: "Rin", unique: true };
   const addressed = explicit.replace('"about":"player"', '"about":"Rin"');
   assert.deepEqual(heard, readScenePassage(invite + addressed, group, names, true, player));

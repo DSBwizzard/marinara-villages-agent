@@ -176,6 +176,11 @@ await runCase("scene-proposals/continued-invitation", async () => {
       assert(view?.segments.some((s) => s.id === tea.id && "text" in s && s.text === tea.content));
     }
     await send("Let me think.", "Mara waits.", [tea.content], ["[plan] Mara:"]);
+    await send("Perhaps later?", "Mara [plan]: “After the rain?”", ["Mara: [plan]"]);
+    const rain = await world();
+    assert.equal(suggestedPlanning(rain, host.scene(), "mara")?.content, "After the rain?");
+    assert.equal(rain.residentPlans.appointments?.length ?? 0, 0);
+    await send("I’ll check.", "Mara nods.", ["After the rain?"], ["Mara [plan]:"]);
   } finally {
     await host.stop();
   }
