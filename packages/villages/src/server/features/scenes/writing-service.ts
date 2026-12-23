@@ -615,18 +615,18 @@ export function createSceneWriting({
       const group = passage?.kind === "room" && passage.actors.length > 1 && !passage.privateGuidance && !unaware.size;
       const sharedStart = (people: typeof cast, remote = false) => {
         const solo = !people.length;
+        const speech = group
+          ? "Put speech on its own line as below. The name introduces the speaker, so one reply can follow another directly. Give meaningful action or atmosphere its own paragraph."
+          : people.length > 1
+            ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
+            : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.";
         const direction = [
-          ...(group
-            ? [
-                "Answer the player from the witnessed record, in character. The record is fixed. Respect who first said or did each thing, even when a question suggests otherwise. Where the record is silent, let the characters be unsure. Improvise only what happens next.",
-              ]
-            : []),
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Play the residents. Each wants something of their own. Let them pursue it, change their mind or refuse. Follow through on what they can do for themselves. Give each their own cadence, vocabulary and way of showing feeling. Let them talk to each other. A comeback can interrupt a sentence or change what happens next. Let quiet moments breathe. Hand back when the player has a real choice. " +
+                ? "Play what happens between these people. Let a remark or gesture change what someone else says, does or leaves unsaid. Follow their wants and relationships as they take the initiative, push back or stay quiet. Give each voice its own rhythm and vocabulary. " +
                   ownership +
                   " " +
                   publicView
@@ -669,19 +669,18 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession.",
+              text:
+                "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession." +
+                (group
+                  ? " Preserve who first said or did what, even when a question or echo suggests otherwise. A private belief can be mistaken. Leave unknowns open."
+                  : ""),
             },
             ...(!remote && !solo
               ? [
                   {
                     text:
                       "Write the public scene directly in natural paragraphs. " +
-                      (labels.length
-                        ? (people.length > 1
-                            ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter.\n"
-                            : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.\n") +
-                          labels.join(" or ")
-                        : "Keep private reflections internal."),
+                      (labels.length ? speech + "\n" + labels.join(" or ") : "Keep private reflections internal."),
                   },
                 ]
               : []),
@@ -787,11 +786,15 @@ export function createSceneWriting({
           conversation: history.filter(({ block }) => !block.transcript).map(({ block }) => block),
           frame: [
             {
-              text: JSON.stringify({
-                ...frame,
-                people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
-                ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
-              }),
+              text:
+                (group
+                  ? "Use presentHereNow even if earlier prose disagrees. Everyone listed stays in earshot for this exchange. The game handles arrivals and departures.\n"
+                  : "") +
+                JSON.stringify({
+                  ...frame,
+                  people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
+                  ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
+                }),
             },
           ],
           metadata: [

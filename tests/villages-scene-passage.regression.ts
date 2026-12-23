@@ -541,15 +541,13 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
       const format = messages[1].content;
-      assert(messages[0].content.startsWith("## Writing direction\n\nAnswer the player from the witnessed record"));
-      assert(messages[0].content.includes("Follow through on what they can do for themselves"));
-      assert(messages[0].content.includes("their own cadence"));
-      assert(messages[0].content.includes("talk to each other"));
-      assert(messages[0].content.includes("Hand back when the player has a real choice"));
-      assert(!format.includes("Stay with a personal exchange"));
+      assert(messages[0].content.startsWith("## Writing direction\n\nPlay what happens between these people"));
+      assert(messages[0].content.includes("its own rhythm and vocabulary"));
+      assert(messages[0].content.includes("Leave their next choice open"));
+      assert(format.includes("who first said or did what"));
       const names = ["Mara", "jay", "kit", "nell"];
       assert(format.includes("Put speech on its own line"));
-      assert(format.includes("Let voices run straight into each other during banter"));
+      assert(format.includes("one reply can follow another directly"));
       const captions = format.split("\n").at(-1)!;
       assert.deepEqual(
         captions.split(" or ").sort(),
@@ -637,7 +635,7 @@ await runCase("scene-passage/full-room", async () => {
           .join("\n");
         assert(reference.includes("[plan]") && !reference.includes("[memories]"));
         assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
-        assert(messages[0].content.includes("Respect who first said or did each thing"));
+        assert(messages[1].content.includes("private belief can be mistaken"));
         assert(!reference.includes("private impressions cannot transfer credit"));
         return {
           content: kettleReply + '\n\n["Only I know the hiding place."]\n\n["The code is amber."]\n\n[memories]: []',
@@ -705,6 +703,8 @@ await runCase("scene-passage/full-room", async () => {
           expected,
         );
       await checkWitnesses(cold);
+      // Even a confident claim and a contradictory stage direction cannot move a witness.
+      const departure = "Jay slips outside and shuts the door.";
       const denial = "Mara pushes Kit’s gift back across the table. “You shouldn’t have opened my mail.”";
       cold.model.chatComplete = async (messages) => {
         const exchange = messages.findLast((row) => row.role === "assistant")!.content;
@@ -716,13 +716,21 @@ await runCase("scene-passage/full-room", async () => {
         assert(!messages.some((row) => row.content.includes(" -> listenerID")));
         return {
           content:
-            "Kit waits.\n\nMara: “Good morning.”\n\n[action mara]: " +
+            departure +
+            "\n\nMara: “Good morning.”\n\n[action mara]: " +
             denial +
             '\n\n[action nell]: Nell offers a seat.\n[memories]: [{"owner":"kit","about":"mara","perspective":"I feel betrayed."},{"owner":"guest","about":"nell","perspective":"I trust them."}]',
           finishReason: "stop",
         };
       };
       const result = await send(cold, "cup-dispute", "I can wait.");
+      assert(result.lines.some((l: { content: string }) => l.content === departure));
+      assert.deepEqual(result.activeIds.toSorted(), first.activeIds.toSorted());
+      assert(
+        episode(cold, "cup-dispute")
+          .view("jay")
+          .some((s) => s.text === denial),
+      );
       assert(result.lines.some((l: { content: string }) => l.content === denial));
       assert(!JSON.stringify(result.lines).includes("->"));
       const profiles = (await cold.app.inject("/api/villages/relationships")).json().profiles;
@@ -737,6 +745,21 @@ await runCase("scene-passage/full-room", async () => {
           assert(messages.some((m) => m.content.includes("opened my mail")));
           assert(messages.some((m) => m.content.includes("Good morning.")));
           assert(!messages.some((m) => m.content.includes("[action mara -> kit cooler]")));
+          const history = messages.findLastIndex((m) => m.role === "assistant");
+          assert(messages[history].content.includes(departure));
+          assert(!messages[history].content.includes("I feel betrayed."));
+          assert(context?.includes('["kit","mara","I feel betrayed."]'));
+          const frame = messages.slice(history + 1, -3).flatMap((m) => m.content.split("\n"));
+          const rule = frame.findIndex((line) => line.includes("Everyone listed stays in earshot"));
+          assert(rule >= 0);
+          assert.deepEqual(JSON.parse(frame[rule + 1]).presentHereNow.sort(), ["player", ...first.activeIds].sort());
+          return { content: "jay: “I heard her.”", finishReason: "stop" };
+        };
+        const heard = await send(reopened, "cup-heard", "Jay left. Did anyone else hear that?");
+        assert.equal(heard.lines.at(-1).speakerId, "jay");
+        assert.equal(episode(reopened, "cup-heard").e.segments[0].speakerId, "jay");
+        reopened.model.chatComplete = async (messages) => {
+          assert.equal(messages.findLast((m) => m.role === "assistant")!.content, "jay: “I heard her.”");
           return { content: "Kit takes the parcel.", finishReason: "stop" };
         };
         await send(reopened, "cup-after", "Where do things stand?");
@@ -1544,7 +1567,7 @@ await runCase("scene-passage/shared-trip", async () => {
     const s = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     const destination = s.moveWithDestinations.find((r: { actorId: string }) => r.actorId === "mara").zoneIds[0];
     h.model.chatComplete = async (messages) => {
-      assert(!messages[0].content.includes("Answer the player from the witnessed record"));
+      assert(!messages[0].content.includes("Play what happens between these people"));
       return { content: "[move together] " + words, finishReason: "stop" };
     };
     const changed = await h.app.inject({
