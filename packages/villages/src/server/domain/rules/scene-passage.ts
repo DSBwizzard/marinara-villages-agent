@@ -4,7 +4,7 @@ import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACT
 import { NPC_PREFIX } from "./places.js";
 import { personalMemories, singleSpeakerWords } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
-import { firstSceneQuote } from "./scene-quoted-passage.js";
+import { firstSceneQuote, splitParagraphBeat } from "./scene-quoted-passage.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
 
@@ -499,7 +499,7 @@ export function readScenePassage(
       if (!singleSpeakerWords(quote.replace(emphasizedWord, "$2"))) continue;
       if (!/^[ \t]+(?:\p{Lu}|\*\p{Lu}[^*"“”]*\*(?:[ \t]|$))/u.test(rest)) continue;
       const words = quote.slice(1, -1).trim();
-      const readingBeat = "paragraph-" + i;
+      const readingBeat = splitParagraphBeat(i);
       segments.splice(
         i,
         1,

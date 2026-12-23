@@ -725,14 +725,14 @@ await runCase("scene-passage/full-room", async () => {
         assert.equal(viewNow(reopened, "kit", "mara"), "Her admission matters to me.");
         reopened.model.chatComplete = async (messages) => {
           assert(messages.some((m) => m.content.includes("Her admission matters to me.")));
-          assert(messages.some((m) => m.content.includes("I was wrong.") && m.content.includes(tail)));
+          assert(messages.some((m) => m.role === "assistant" && m.content === "Mara: “I was wrong.” " + tail));
           assert(!messages.some((m) => m.content.includes("Mara: " + tail)));
           return { content: "Kit nods.", finishReason: "stop" };
         };
         await send(reopened, "after-admission", "Kit?");
         reopened.model.chatComplete = async () => ({
           content:
-            "Mara: “I said *wait*, I never—” Kit looks away. “Go on.”\nKit: “Sorry.”" +
+            "Mara: “I said *wait*, I never—” Kit looks away. “Go on.”\nKit: “Sorry.” He sets the cup down. “I interrupted.”" +
             '\n[memories]: [{"owner":"kit","about":"mara","perspective":"I owe her a chance to finish."}]',
           finishReason: "stop",
         });
@@ -744,12 +744,50 @@ await runCase("scene-passage/full-room", async () => {
             ["mara", "I said *wait*, I never—"],
             ["__venue_scene__", "Kit looks away. “Go on.”"],
             ["kit", "Sorry."],
+            ["__venue_scene__", "He sets the cup down. “I interrupted.”"],
           ],
         );
         assert(!interrupted.e.segments[1].performedBy && !interrupted.e.segments[1].contributorId);
         assert(!interrupted.view("guest").length);
         assert.equal(viewNow(reopened, "kit", "mara"), "I owe her a chance to finish.");
         assert(!JSON.stringify(cut.lines).includes("owe her"));
+        reopened.model.chatComplete = async (messages) => {
+          assert.equal(
+            messages.findLast((m) => m.role === "assistant")!.content,
+            "Mara: “I said *wait*, I never—” Kit looks away. “Go on.”\n\nkit: “Sorry.” He sets the cup down. “I interrupted.”",
+          );
+          return { content: "Kit waits.", finishReason: "stop" };
+        };
+        await send(reopened, "after-interruption", "Please continue.");
+        const correction = "Kit silently put the cup down.";
+        const repository = createVillageRepository(() => reopened.documents as never);
+        await repository.mutateAuthority(
+          (state) =>
+            repairSceneLine(
+              state,
+              interrupted.e.id + ":" + interrupted.e.segments[1].id,
+              correction,
+              "repair-interruption",
+              new Date().toISOString(),
+            ),
+          { memories: true },
+        );
+        const corrected = await packagedSceneServer({
+          rawCompletion: true,
+          records: structuredClone(reopened.records),
+        });
+        try {
+          corrected.model.chatComplete = async (messages) => {
+            assert(messages.some((m) => m.content.includes(correction)));
+            assert(messages.some((m) => m.role === "assistant" && m.content.includes("I said *wait*, I never—")));
+            assert(!messages.some((m) => m.content.includes("Kit looks away.")));
+            return { content: "Kit nods.", finishReason: "stop" };
+          };
+          await send(corrected, "after-correction", "What happened?");
+          assert.equal(episode(corrected, "interruption").e.segments[1].content, "Kit looks away. “Go on.”");
+        } finally {
+          await corrected.stop();
+        }
       } finally {
         await reopened.stop();
       }
@@ -976,6 +1014,11 @@ await runCase("scene-passage/visitor", async () => {
         assert(line.readingBeat && line.readingBeat === rest.readingBeat);
         const active = (await cold.app.inject("/api/villages/rooms/active")).json().session;
         assert(sceneReadingSteps(active.lines, "guest").some((row) => row.speakerId === "guest" && row.text === words));
+        cold.model.chatComplete = async (messages) => {
+          assert.equal(messages.findLast((m) => m.role === "assistant")!.content, "Guest: " + words);
+          return { content: "Guest waves.", finishReason: "stop" };
+        };
+        await send(cold, "vis-recall", "How was the trip?");
       } finally {
         await cold.stop();
       }

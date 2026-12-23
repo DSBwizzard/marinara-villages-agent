@@ -1,3 +1,8 @@
+import { memoryHash } from "./memory-integrity.js";
+
+export const splitParagraphBeat = (index: number) => "paragraph-" + index;
+export const sceneReadingId = (episode: string, beat: string) => memoryHash([episode, "reading", beat]).slice(0, 32);
+
 const quotedWords = /^(?:"(?:\\.|[^"\\])*"|“[^”]*”)/u;
 
 export const firstSceneQuote = (text: string) => quotedWords.exec(text)?.[0];

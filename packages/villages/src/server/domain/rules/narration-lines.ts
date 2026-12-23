@@ -1,6 +1,6 @@
 import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
 import { sceneHearingAudience } from "./scene-record.js";
-import { firstSceneQuote, inlineSceneCaption } from "./scene-quoted-passage.js";
+import { firstSceneQuote, inlineSceneCaption, sceneReadingId } from "./scene-quoted-passage.js";
 import { addressedOccupant, unawareAtStart } from "./scene-trespass.js";
 import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { NpcIdentity } from "../models/places.js";
@@ -310,9 +310,7 @@ export function narrationLines(
           (line.contributorId ?? line.speakerId) === person.characterId && { suggestsPlan: true as const }),
         id: ids[index],
         ...(paragraphStarts?.length && row.text === line.content ? { paragraphStarts } : {}),
-        ...(readingBeat && nameFormat.orderedSceneBeats
-          ? { readingBeat: memoryHash([episodeId, "reading", readingBeat]).slice(0, 32) }
-          : {}),
+        ...(readingBeat && nameFormat.orderedSceneBeats ? { readingBeat: sceneReadingId(episodeId, readingBeat) } : {}),
         role: "assistant",
         name:
           (met && npc ? (met.has(line.speakerId) ? npc.name : unfamiliarNpcLabel(npc)) : undefined) ??

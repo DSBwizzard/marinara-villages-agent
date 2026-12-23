@@ -13,7 +13,7 @@ import {
   type selectEpisodeHistory,
 } from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
-import { inlineSceneCaption, sceneQuotedPassage } from "./scene-quoted-passage.js";
+import { inlineSceneCaption, sceneQuotedPassage, sceneReadingId, splitParagraphBeat } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
 
 /** Scene and correspondence prompts share exact perception and inherited private-context provenance. */
@@ -201,6 +201,41 @@ export function projectEpisodeRecall(
   return { ...part, interaction };
 }
 
+// Only the passage reader splits a single paragraph under this exact beat ID.
+// Keep the evidence separate. Change spacing only in the complete, unchanged view.
+function sharedParagraphs(episode: AcceptedEpisode, reply: string[], audience: readonly string[]) {
+  const paragraphs: string[] = [];
+  for (const [i, text] of reply.entries()) {
+    const opening = episode.segments[i - 1],
+      rest = episode.segments[i];
+    const previous = paragraphs.length - 1;
+    if (
+      rest.readingBeat &&
+      rest.readingBeat === opening?.readingBeat &&
+      opening.kind === "dialogue" &&
+      rest.kind === "narration" &&
+      !rest.contributorId &&
+      !rest.performedBy &&
+      !rest.respondentId &&
+      [opening, rest].every(
+        (line) =>
+          !line.viaDoorway &&
+          !line.contactReport &&
+          !line.targetId &&
+          !line.soundOnly &&
+          !line.suggestsPlan &&
+          line.zoneId === episode.room?.zoneId &&
+          line.heardBy.length === audience.length &&
+          audience.every((id) => line.heardBy.includes(id)),
+      ) &&
+      rest.readingBeat === sceneReadingId(episode.id, splitParagraphBeat(previous))
+    )
+      paragraphs[previous] += " " + text;
+    else paragraphs.push(text);
+  }
+  return paragraphs;
+}
+
 /** Read-only history. Every retained line keeps its own witnesses and Repair ancestry. */
 export function sharedSceneExchange(
   state: VillageState,
@@ -380,11 +415,19 @@ export function sharedSceneExchange(
   }
   // Distinguish a spoken cue from a sound actually heard, using only the shared projection.
   if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
+  const intact =
+    !heardSound &&
+    !splitAudience &&
+    reply.length === episode.segments.length &&
+    view.segments.length === reply.length &&
+    view.segments.every(
+      (row, i) => row.id === episode.segments[i].id && "text" in row && row.text === episode.segments[i].content,
+    );
   return {
     splitAudience,
     exchange: {
       player: [...inputs.values()].join("\n"),
-      reply: reply.join("\n\n"),
+      reply: (intact ? sharedParagraphs(episode, reply, audience) : reply).join("\n\n"),
     },
     provenance,
   };
