@@ -1996,6 +1996,8 @@ async function checkFollowup() {
     await send(h, "shutters", "Nell painted the shutters.");
     h.model.chatComplete = async () => ({ content: "The pageant had blue curtains.", finishReason: "stop" });
     await send(h, "old-question", question);
+    h.model.chatComplete = async () => ({ content: "Mara smiles.", finishReason: "stop" });
+    await send(h, "old-pendant", "Who should I thank for the silver pendant?");
     const end = await h.app.inject({
       method: "POST",
       url: "/api/villages/rooms/end",

@@ -613,35 +613,41 @@ export function recalledContributions(
           entries.add(first).add(next);
         }
     }
-    // A brief amendment can rely on a name absent from the question.
-    // Require a direct player hit and an unambiguous neighbor here.
-    if (
-      !subject.length &&
-      anchor.input &&
-      !echo &&
-      (!close || (second.input && other.score > 1.1 * (third?.score ?? 0)))
-    ) {
-      const index = episodeOrder.get(winner.view.id)!;
-      for (const neighbor of [byPosition.get(index + 1), byPosition.get(index - 1)]) {
-        if (!neighbor || neighbor.view.sceneId !== winner.view.sceneId || (close && neighbor !== other)) continue;
-        if (
-          !inputs(neighbor).some(
-            (row) =>
-              clues(row, anchor).length >= 2 ||
-              [...words.get(row)!.keys()].some((t) => t.length > 1 && !terms.has(t) && words.get(anchor)!.has(t)),
-          )
-        )
-          continue;
-        entries.add(winner).add(neighbor);
-        subject = clues(anchor, anchor);
-        break;
+    if (!entries.size && anchor.input) {
+      // Matching accounts can be separated by intervening turns or visits.
+      const shared = second?.input ? clues(anchor, second) : [];
+      if (shared.length >= 2) {
+        subject = shared;
+        entries.add(winner).add(other);
       }
-    }
-    // Independent accounts of the same subject can be separated by
-    // other turns or visits, even when a long reply inflates one score.
-    if (!entries.size && anchor.input && second?.input) {
-      subject = clues(anchor, second);
-      if (subject.length >= 2) entries.add(winner).add(other);
+      // Either hit may have a brief amendment that repeats a name but
+      // omits the subject. A later question must not detach that amendment.
+      const independent = entries.size > 0;
+      const candidates = independent
+        ? [winner, other]
+        : !close || (second.input && other.score > 1.1 * (third?.score ?? 0))
+          ? [winner]
+          : [];
+      for (const hit of candidates) {
+        const lead = strongest(hit);
+        if (lead.text.trim() === query.trim()) continue;
+        const index = episodeOrder.get(hit.view.id)!;
+        for (const neighbor of [byPosition.get(index + 1), byPosition.get(index - 1)]) {
+          if (!neighbor || neighbor.view.sceneId !== hit.view.sceneId) continue;
+          if (!independent && close && neighbor !== other) continue;
+          if (
+            !inputs(neighbor).some(
+              (row) =>
+                clues(row, lead).length >= 2 ||
+                [...words.get(row)!.keys()].some((t) => t.length > 1 && !terms.has(t) && words.get(lead)!.has(t)),
+            )
+          )
+            continue;
+          entries.add(hit).add(neighbor);
+          if (!independent) subject = clues(lead, lead);
+          break;
+        }
+      }
     }
     if (entries.size) {
       // An unrelated intervening turn breaks adjacency, but cannot erase
