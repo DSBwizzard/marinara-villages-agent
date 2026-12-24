@@ -606,7 +606,9 @@ export function recalledContributions(
         (row, i) => matching.has(row) || (i === 0 ? best.input && inputs.length === 1 : matching.has(replies[i - 1])),
       ),
     ];
-    // Never rescue a resident's claim by dropping the response that might correct it.
+    // A named reply or witnessed deed can correct the player's claim too.
+    // Keep it with the claim even when a shorter projection would fit.
+    if (best.input && selected.some((row) => !row.input && row.id)) return { primary: excerpt(selected) };
     const compact = best.input ? [best] : selected.filter((row) => !row.input);
     return { primary: excerpt(selected), ...(selected.length !== compact.length && { compact: excerpt(compact) }) };
   }

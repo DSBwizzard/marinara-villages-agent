@@ -2070,6 +2070,19 @@ async function checkReturningGroup() {
     assert(prompts[3].includes("The south gate creaks.") && !prompts[3].includes("The north gate sticks."));
     assert(prompts[4].includes('Rin (player): "I painted the vase."\n\nScene reply\n' + rebuttal));
     assert(!prompts[4].includes(noise));
+    const fit = h.model.fitContext;
+    let trimmed = false;
+    h.model.fitContext = (messages, options) => {
+      const result = fit(messages, options);
+      if (!messages.some((m) => m.content.includes(rebuttal))) return result;
+      trimmed = true;
+      return { ...result, messages: [], trimmed: true };
+    };
+    await send(h, "tight-fit", "Who painted the vase?");
+    assert(trimmed);
+    assert.equal(prompts.length, 6);
+    assert(prompts[5].includes("Kit listens."));
+    assert(!prompts[5].includes("I painted the vase.") && !prompts[5].includes(rebuttal));
   } finally {
     await h.stop();
   }
