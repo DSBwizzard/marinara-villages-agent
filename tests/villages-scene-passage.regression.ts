@@ -1670,6 +1670,7 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkFollowup();
   await checkCompetingAccounts();
   await checkSparseReturn();
   await checkReturningGroup();
@@ -1868,6 +1869,77 @@ await runCase("scene-passage/return-evidence", async () => {
   }
 });
 
+async function checkFollowup() {
+  const h = await outsideVisit(false);
+  const first = "Kit made the silver pendant for the raffle.";
+  const second = "I got that backwards. Nell made it. Kit only engraved the initials.";
+  const accounts = ["Jo carved the stone arch.", "Fern carved the stone arch."];
+  const padding = "The mill wheel turns slowly. ".repeat(44);
+  try {
+    h.model.chatComplete = async () => ({ content: padding, finishReason: "stop" });
+    const start = await send(h, "first", first);
+    await send(h, "second", second);
+    h.model.chatComplete = async () => ({ content: "The weathervane is made of copper.", finishReason: "stop" });
+    await send(h, "later", "Will it be windy?");
+    h.model.chatComplete = async () => ({ content: "The wheel turns.", finishReason: "stop" });
+    await send(h, "wind", "It was windy last night.");
+    await send(h, "carver", accounts[0]);
+    await send(h, "revised", accounts[1]);
+    const end = await h.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/end",
+      payload: { sessionId: start.id, expectedSceneRevision: h.scene().sceneRevision },
+    });
+    assert.equal(end.statusCode, 200, end.body);
+    for (const pressure of [false, true]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const entry = await back.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: { venueId: "mill", zoneId: "common" },
+        });
+        assert.equal(entry.statusCode, 200, entry.body);
+        const fit = back.model.fitContext;
+        if (pressure)
+          back.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            return messages.some((m) => m.content.includes(second))
+              ? { ...result, messages: [], trimmed: true }
+              : result;
+          };
+        let calls = 0;
+        back.model.chatComplete = async (messages) => {
+          calls++;
+          const text = messages.map((m) => m.content).join("\n");
+          assert.equal(text.includes(first), !pressure);
+          assert.equal(text.includes(second), !pressure);
+          assert(!text.includes("Will it be windy?"));
+          if (!pressure) assert(text.indexOf(second) > text.indexOf(first));
+          return { content: "Mara nods.", finishReason: "stop" };
+        };
+        await send(back, "credits", "Who should I thank for the silver pendant?");
+        assert.equal(calls, 1);
+        back.model.chatComplete = async (messages) => {
+          assert(messages.some((m) => m.content.includes("The weathervane is made of copper.")));
+          return { content: "Mara nods.", finishReason: "stop" };
+        };
+        await send(back, "prose", "Weathervane?");
+        back.model.chatComplete = async (messages) => {
+          const text = messages.map((m) => m.content).join("\n");
+          assert(text.includes(accounts[0]) && text.indexOf(accounts[1]) > text.indexOf(accounts[0]));
+          return { content: "Mara nods.", finishReason: "stop" };
+        };
+        await send(back, "tie", "Who carved the stone arch?");
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
+}
+
 async function checkCompetingAccounts() {
   const host = await outsideVisit(false);
   const original = "I designed the garden gate. Kit built it.";
@@ -1877,11 +1949,13 @@ async function checkCompetingAccounts() {
     const replies = [
       "Mara: “Are you sure?”\n[memories]: " +
         JSON.stringify([{ owner: "mara", about: "player", perspective: feeling }]),
+      "Mara: “I haven't seen him.”",
       "Mara: “" + retelling + "”",
     ];
     host.model.chatComplete = async () => ({ content: replies.shift()!, finishReason: "stop" });
     const first = await send(host, "design", original);
-    await send(host, "retelling", "How do you remember it?");
+    await send(host, "lunch", "Did Kit bring lunch?");
+    await send(host, "retelling", "What about Kit?");
     assert.equal(viewNow(host), feeling);
     const end = await host.app.inject({
       method: "POST",
@@ -1911,6 +1985,7 @@ async function checkCompetingAccounts() {
           calls++;
           const text = messages.map((m) => m.content).join("\n");
           assert.equal(text.includes(original), !pressure);
+          assert(!text.includes("Did Kit bring lunch?"));
           assert.equal(text.includes(retelling), !pressure);
           assert.equal(text.includes(feeling), !pressure);
           if (!pressure) {
@@ -2628,15 +2703,19 @@ await runCase("scene-passage/private-history", async () => {
     };
     await send(host, "after-whisper", "How is your morning?");
     host.model.chatComplete = async () => ({
-      content: "The sign says “Closed.”\n\n“Just for lunch.” She winks.",
+      content: "The visitor puts up a hand.\n\n“Just for lunch,” they say. “I can wait.”\n\nMara: “Please do.”",
       finishReason: "stop",
     });
     const shown = await send(host, "sign", "Are you open?");
-    const [sign, reply] = episode(host, "sign").e.segments;
+    const [sign, reply, named] = episode(host, "sign").e.segments;
     assert.equal(sign.respondentId, undefined);
     assert.equal(reply.kind, "narration");
-    assert.equal(reply.respondentId, "mara");
-    assert.equal(shown.lines.find((l: { id: string }) => l.id === reply.id).speakerId, "mara");
+    assert.equal(reply.respondentId, undefined);
+    const displayed = shown.lines.find((l: { id: string }) => l.id === reply.id);
+    assert.equal(displayed.kind, "narration");
+    assert.equal(displayed.content, reply.content);
+    assert.equal(named.speakerId, "mara");
+    assert.equal(shown.lines.find((l: { id: string }) => l.id === named.id).speakerId, "mara");
   } finally {
     await host.stop();
   }

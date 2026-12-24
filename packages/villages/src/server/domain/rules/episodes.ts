@@ -687,8 +687,7 @@ export function selectEpisodeHistory(
       sceneSources: new Map(incidental.filter(({ episode }) => episode.sceneId).map(({ view }) => [view.id, view])),
       whisperRecall: candidates
         .filter(({ priorWhisper, view }) => priorWhisper && !sceneIds.has(view.id))
-        .map(({ view }) => view)
-        .reverse(),
+        .map(({ view }) => view),
       incidentalSharedRecall: incidental
         .toReversed()
         .filter(sharedWords)

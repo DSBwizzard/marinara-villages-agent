@@ -509,6 +509,7 @@ export function recalledContributions(
   rows: WitnessedContribution[],
   query: string,
   context: string,
+  episodeOrder: ReadonlyMap<string, number>,
   recall?: RecallPriority,
 ): { primary: SceneView; compact?: SceneView; companion?: SceneView } | undefined {
   if (!rows.length || !query.trim()) return;
@@ -580,10 +581,36 @@ export function recalledContributions(
       }
     }
   }
-  if (winner.score <= 1.1 * (other?.score ?? 0)) return;
-  return excerptFor(winner);
+  const close = winner.score <= 1.1 * (other?.score ?? 0);
+  // A player can amend an account without repeating the subject of the
+  // question. Check adjacency in the log, never across a projection gap.
+  const anchor = strongest(winner);
+  if (anchor.input && (!close || (strongest(other).input && other.score > 1.1 * (third?.score ?? 0)))) {
+    const links = new Set(recallTerms(anchor.text).filter((t) => t.length > 1));
+    const position = episodeOrder.get(winner.view.id)!;
+    const neighbor = (offset: number) =>
+      exchanges.find(
+        (candidate) =>
+          (!close || candidate === other) &&
+          candidate.view.sceneId === winner.view.sceneId &&
+          episodeOrder.get(candidate.view.id) === position + offset &&
+          candidate.ranked.some(({ row }) => {
+            if (!row.input) return false;
+            // A single shared query word can refer to different subjects.
+            const shared = new Set(recallTerms(row.text).filter((t) => links.has(t)));
+            return shared.size > 1 || [...shared].some((t) => !terms.has(t));
+          }),
+      );
+    const adjacent = neighbor(1) ?? neighbor(-1);
+    if (adjacent) {
+      const pair = episodeOrder.get(adjacent.view.id)! > position ? [winner, adjacent] : [adjacent, winner];
+      const [primary, companion] = pair.map((item) => excerptFor(item, true).primary);
+      return { primary, companion };
+    }
+  }
+  if (!close) return excerptFor(winner);
 
-  function excerptFor(candidate: typeof winner) {
+  function excerptFor(candidate: typeof winner, pairedInputs = false) {
     const { view, ranked } = candidate;
     const best = strongest(candidate);
     const same = rows.filter((row) => row.view === view);
@@ -601,9 +628,12 @@ export function recalledContributions(
     // A reply can immediately correct a claim without repeating its words.
     // Keep that response and the sole lead-in, without guessing between spoken spans.
     const selected = [
-      ...inputs.filter((row) => inputs.length === 1 || matching.has(row)),
+      ...inputs.filter((row) => pairedInputs || inputs.length === 1 || matching.has(row)),
       ...replies.filter(
-        (row, i) => matching.has(row) || (i === 0 ? best.input && inputs.length === 1 : matching.has(replies[i - 1])),
+        (row, i) =>
+          (!pairedInputs || row.id) &&
+          (matching.has(row) ||
+            (i === 0 ? (pairedInputs || best.input) && inputs.length === 1 : matching.has(replies[i - 1]))),
       ),
     ];
     // A named reply or witnessed deed can correct the player's claim too.

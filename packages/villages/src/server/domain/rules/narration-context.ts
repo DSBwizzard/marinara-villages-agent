@@ -821,7 +821,13 @@ export function narrationContinuityContext(
   const latest = transcript.at(-1)?.block;
   const cue = Array.isArray(latest?.transcriptAudience) ? latest.sharedExchange?.player : undefined;
   // A named addressee may corroborate a subject but cannot be the only match.
-  const historical = recalledContributions(contributions, topic(recallInput), [recallInput, cue].join("\n"), recall);
+  const historical = recalledContributions(
+    contributions,
+    topic(recallInput),
+    [recallInput, cue].join("\n"),
+    episodeOrder,
+    recall,
+  );
   const sharedRecall = history.sharedRecall ?? [];
   const previousExchange = history.episodes.at(-1);
   const elapsedMinutes =
@@ -1314,7 +1320,6 @@ export function narrationContinuityContext(
     let fullRankedExchange = false;
     const historicalPart = (view: (typeof recallCandidates)[number], compact = false) => {
       const part = historyPart(view, false, compact);
-      if (history.whisperRecall?.includes(view)) part.earlierWhisper = true;
       if (sharedRoom && part.block.text) {
         const then = capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
         const name = episodesById.get(view.id)?.placeName;
@@ -1376,7 +1381,53 @@ export function narrationContinuityContext(
     const corrections = optional.filter((part) => part.block.evidenceId?.startsWith("shared-correction:"));
     for (const part of corrections) takeRecall(part);
     const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 3);
-    if (history.whisperRecall?.length) tryOlder(history.whisperRecall, recallBudget, 2);
+    if (history.whisperRecall?.length) {
+      // Search the recipient's eligible projections on both sides. Reserve
+      // matching disclosures first, then spend spare room on complete replies.
+      const terms = new Set(recallTerms(recallInput));
+      const words = (view: (typeof recallCandidates)[number]) =>
+        view.groundedInput
+          .filter((r) => r.channel === "words")
+          .map((r) => r.text)
+          .join("\n");
+      const ranked = rankRecallText(history.whisperRecall, recallInput, (view) =>
+        [words(view), ...view.segments.map((line) => ("text" in line ? line.text : ""))].join("\n"),
+      );
+      let remaining = recallBudget - recallTokens;
+      const selected = [];
+      for (const { row: view, score } of ranked) {
+        if (!score && selected.length) break;
+        if (earlierIds.has(view.id)) continue;
+        // If the cue belongs only to the recipient's answer, don't lose it.
+        const reply =
+          score && !recallTerms(words(view)).some((t) => terms.has(t))
+            ? view.segments.filter((s) => "text" in s && recallTerms(s.text).some((t) => terms.has(t)))
+            : [];
+        const part = historicalPart({ ...view, segments: reply, letters: [] }, true);
+        const size = estimatedTextTokens(part.block.text);
+        if (size > remaining) continue;
+        remaining -= size;
+        const full = historicalPart(view, true);
+        selected.push({ view, part, full, extra: estimatedTextTokens(full.block.text) - size });
+        if (!remaining) break;
+      }
+      // Prefer a short intact reply over a long one that would crowd out several.
+      for (const item of selected.sort((a, b) => a.extra - b.extra)) {
+        if (item.extra > remaining) break;
+        remaining -= item.extra;
+        item.part = item.full;
+      }
+      for (const { view, part } of selected.sort(
+        (a, b) => episodeOrder.get(a.view.id)! - episodeOrder.get(b.view.id)!,
+      )) {
+        part.earlierWhisper = true;
+        part.block.pruningPriority = 2;
+        if (takeRecall(part)) {
+          earlierIds.add(view.id);
+          sceneParts.push(part);
+        }
+      }
+    }
     const expanded =
       !earlier && !compactOlderRecall && topical?.compact && tryOlder([topical.primary], recallBudget, 2);
     let topicalAdded = !!expanded;
@@ -1575,7 +1626,7 @@ export function narrationContinuityContext(
         const older =
           historical || !similarity || !query
             ? historical
-            : recalledContributions(contributions, topic(recallInput), query, similarity);
+            : recalledContributions(contributions, topic(recallInput), query, episodeOrder, similarity);
         if (current && older) {
           const keep = (rows: Part[]) => selectParts(rows, false, undefined, true, older);
           const selected = keep(kept);
