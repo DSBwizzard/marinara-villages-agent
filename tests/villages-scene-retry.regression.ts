@@ -168,7 +168,7 @@ await runCase("scene-retry/replace", async () => {
     }
     h.model.chatComplete = async (m) => {
       const text = m.map((x) => x.content).join("\n");
-      assert(text.includes("apples") && !text.match(/ginger|cherries/));
+      assert(text.includes("apples") && !text.match(/ginger|cherries|I trust you/));
       return { content: "Mara nods.", finishReason: "stop" };
     };
     assert.equal((await send()).statusCode, 200);

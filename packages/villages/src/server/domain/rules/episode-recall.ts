@@ -510,8 +510,8 @@ export function recalledContributions(
   query: string,
   context: string,
   recall?: RecallPriority,
-) {
-  if (!rows.length || !query.trim()) return [];
+): { primary: SceneView; compact?: SceneView; companion?: SceneView } | undefined {
+  if (!rows.length || !query.trim()) return;
   const terms = new Set(recallTerms(query));
   const prior = recallTerms(context).filter((term) => !terms.has(term));
   const documents = rankRecallText(rows, query, (row) =>
@@ -554,33 +554,62 @@ export function recalledContributions(
       return { view, ranked, score: Math.sqrt(words) + meaning, confident: words > 0 || meaning >= 0.5 };
     },
   ).sort((a, b) => b.score - a.score);
-  const [winner, other] = exchanges;
-  if (!winner.confident || winner.score <= 1.1 * (other?.score ?? 0)) return [];
-  const { view, ranked } = winner;
-  const best = ranked.sort((a, b) => b.score - a.score)[0];
-  const same = rows.filter((row) => row.view === view);
-  const inputs = same.filter((row) => row.input);
-  const replies = same.filter((row) => !row.input);
-  const excerpt = (selected: WitnessedContribution[]): SceneView => ({
-    ...view,
-    groundedInput: view.groundedInput.filter((r) => selected.some((row) => row.input && row.id === r.id)),
-    segments: view.segments.filter((r) =>
-      selected.some((row) => !row.input && (row.id === undefined || row.id === r.id)),
-    ),
-    letters: [],
-  });
-  const matching = new Set(ranked.filter((hit) => hit.score > 0).map((hit) => hit.row));
-  // A reply can immediately correct a claim without repeating its words.
-  // Keep that response and the sole lead-in, without guessing between spoken spans.
-  const selected = [
-    ...inputs.filter((row) => inputs.length === 1 || matching.has(row)),
-    ...replies.filter(
-      (row, i) => matching.has(row) || (i === 0 ? best.row.input && inputs.length === 1 : matching.has(replies[i - 1])),
-    ),
-  ];
-  // Never rescue a resident's claim by dropping the response that might correct it.
-  const compact = best.row.input ? [best.row] : selected.filter((row) => !row.input);
-  return selected.length === compact.length ? [excerpt(selected)] : [excerpt(selected), excerpt(compact)];
+  const [winner, other, third] = exchanges;
+  if (!winner.confident) return;
+  const strongest = (candidate: typeof winner) =>
+    candidate.ranked.reduce((best, hit) => (hit.score > best.score ? hit : best)).row;
+  // Two speakers can give incompatible accounts. When their own statements
+  // share multiple specific clues, preserve both in order without picking
+  // a truth by score. A private view or unattributed narration cannot qualify.
+  if (other?.confident && other.score > 1.1 * (third?.score ?? 0)) {
+    const first = strongest(winner),
+      second = strongest(other);
+    const speech = (row: WitnessedContribution) =>
+      row.input ? "player" : row.view.segments.find((s) => s.id === row.id && s.kind === "dialogue")?.speakerId;
+    const a = speech(first),
+      b = speech(second);
+    if (a && b && a !== b) {
+      const right = new Set(recallTerms(second.text));
+      const common = new Set(
+        recallTerms(first.text).filter((word) => word.length > 1 && terms.has(word) && right.has(word)),
+      );
+      if (common.size >= 2) {
+        const ordered = rows.indexOf(first) < rows.indexOf(second) ? [winner, other] : [other, winner];
+        const [primary, companion] = ordered.map((candidate) => excerptFor(candidate).primary);
+        return { primary, companion };
+      }
+    }
+  }
+  if (winner.score <= 1.1 * (other?.score ?? 0)) return;
+  return excerptFor(winner);
+
+  function excerptFor(candidate: typeof winner) {
+    const { view, ranked } = candidate;
+    const best = strongest(candidate);
+    const same = rows.filter((row) => row.view === view);
+    const inputs = same.filter((row) => row.input);
+    const replies = same.filter((row) => !row.input);
+    const excerpt = (selected: WitnessedContribution[]): SceneView => ({
+      ...view,
+      groundedInput: view.groundedInput.filter((r) => selected.some((row) => row.input && row.id === r.id)),
+      segments: view.segments.filter((r) =>
+        selected.some((row) => !row.input && (row.id === undefined || row.id === r.id)),
+      ),
+      letters: [],
+    });
+    const matching = new Set(ranked.filter((hit) => hit.score > 0).map((hit) => hit.row));
+    // A reply can immediately correct a claim without repeating its words.
+    // Keep that response and the sole lead-in, without guessing between spoken spans.
+    const selected = [
+      ...inputs.filter((row) => inputs.length === 1 || matching.has(row)),
+      ...replies.filter(
+        (row, i) => matching.has(row) || (i === 0 ? best.input && inputs.length === 1 : matching.has(replies[i - 1])),
+      ),
+    ];
+    // Never rescue a resident's claim by dropping the response that might correct it.
+    const compact = best.input ? [best] : selected.filter((row) => !row.input);
+    return { primary: excerpt(selected), ...(selected.length !== compact.length && { compact: excerpt(compact) }) };
+  }
 }
 
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */

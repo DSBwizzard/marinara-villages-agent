@@ -730,10 +730,8 @@ export function createSceneWriting({
         );
         // A listener's interpretation can disagree with the witnessed exchange.
         // Keep the original evidence block and its fitting dependencies outside current facts.
-        const background = ({ block }: (typeof references)[number]) =>
-          block.evidenceId?.startsWith("relationship-attitudes") ||
-          block.evidenceId === "absent-perspective" ||
-          (group && block.evidenceId?.startsWith("room-context:"));
+        const background = ({ block, contextKind }: (typeof references)[number]) =>
+          contextKind === "perspective" || (group && block.evidenceId?.startsWith("room-context:"));
         const solo = !passage.actors.length;
         const residents = people.filter((p) => findCardCharacter(village, p.characterId)).length;
         const peers = residents > 1;
@@ -1328,6 +1326,8 @@ export function createSceneWriting({
           ? SCENE_RELATIONSHIP_KEEP
           : "";
       const roomChange = roomAction?.operation === "change";
+      const perspectives = context.parts.filter((part) => part.contextKind === "perspective").map((part) => part.block);
+      const established = context.parts.filter((part) => part.contextKind === "established").map((part) => part.block);
       const blocks = buildVenueSceneBlocks({
         direction: blocksFor([
           proseOrdinary
@@ -1453,7 +1453,7 @@ export function createSceneWriting({
           npcIntroduction || Object.keys(npcSpeakerNames).length
             ? "In player-facing narration you may name an NPC from a witnessed arrival or locally heard exchange. Use a role for an unfamiliar voice in another Zone. Each character keeps their own knowledge."
             : "",
-        ]),
+        ]).concat(perspectives),
         identity: blocksFor([
           JSON.stringify({
             player: { name: player.name, description: player.description },
@@ -1501,10 +1501,11 @@ export function createSceneWriting({
           sameRoomPair ? "" : zoneEventHearingContext({ ...scene, participants: cast }, venue),
         ]),
         conversation: [
-          ...context.parts.filter((part) => !part.block.transcript).map((part) => part.block),
+          ...context.parts.filter((part) => !part.block.transcript && !part.contextKind).map((part) => part.block),
           ...loreBlocks,
         ],
         circumstances: [
+          ...established,
           ...blocksFor([
             scene.contactGeneration?.trespassReactionId && canManageAccess && showAccess
               ? 'An authorized witness may use choice:"access.decide", terms:{venue,zone,decision:{outcome,visitor:"player"}} to dismiss from the current Zone, ban that Zone, or ban the Venue. Use the current Venue and Zone, or zone:null for a Venue ban.'
@@ -1735,16 +1736,13 @@ export function createSceneWriting({
           ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : accessRequest.venueId === scene.placeId ? "for this visit" : "for one visit"}`
           : undefined;
       const portraitContext = {
-        frame: blocksFor([JSON.stringify(frame)]),
+        frame: [...blocksFor([JSON.stringify(frame)]), ...established],
+        metadata: perspectives,
         transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
         conversation: context.parts.flatMap((part) =>
           selectedAppointment && conversationalAction && part.targets.some(({ id }) => id === selectedAppointment.id)
             ? [{ ...part.block, optional: undefined }]
-            : (whisper && part.earlierWhisper) ||
-                (focused && part.passageReference) ||
-                part.block.evidenceId === "relationship-attitudes" ||
-                part.block.evidenceId === "focused-perspective" ||
-                part.block.evidenceId?.startsWith("shared-correction:")
+            : (whisper && part.earlierWhisper) || (focused && part.passageReference && !part.contextKind)
               ? [part.block]
               : [],
         ),
@@ -1760,10 +1758,13 @@ export function createSceneWriting({
           ),
           ...portraitContext,
           metadata: plan
-            ? []
-            : blocksFor([
-                "Answer the selected request on its exact terms. If the words conflict, ask or decline. Keep thoughts private. Prior discussion makes no agreement.",
-              ]),
+            ? perspectives
+            : [
+                ...perspectives,
+                ...blocksFor([
+                  "Answer the selected request on its exact terms. If the words conflict, ask or decline. Keep thoughts private. Prior discussion makes no agreement.",
+                ]),
+              ],
           circumstances: plan
             ? blocks.filter(({ evidenceId }) => evidenceId === "appointment-proposal")
             : accessRequest && accessDestination
@@ -1824,7 +1825,6 @@ export function createSceneWriting({
             sharedTerms ? "For a simple yes or no, partial, vague or withheld answers omit choice and terms." : "",
           ]),
           ...portraitContext,
-          metadata: [],
           circumstances: [
             ...blocksFor([
               availability ? "Answer the availability inquiry for " + availability.date + "." : "",
@@ -1868,7 +1868,6 @@ export function createSceneWriting({
                     .replace(/\{\{user\}\}/gi, player.name) ?? "",
               ),
           ),
-          metadata: [],
           circumstances: [],
         });
       const fitted = fitSceneWritingMessages(

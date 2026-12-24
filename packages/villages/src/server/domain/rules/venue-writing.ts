@@ -54,8 +54,20 @@ export type VenueWritingBlock = {
   lore?: LoreUse;
 };
 
-export const hasWritingEvidence = (block: VenueWritingBlock, retained: ReadonlySet<string | undefined>) =>
-  block.requiresEvidence?.every((group) => group.some((id) => retained.has(id))) ?? true;
+// Removing a paired account can also invalidate a reaction to that account.
+// Selection, fitting and the final readset must close the same dependencies.
+export function completeEvidence<T extends VenueWritingBlock | { block: VenueWritingBlock }>(available: readonly T[]) {
+  const block = (row: T): VenueWritingBlock => ("block" in row ? row.block : row);
+  let kept = available;
+  for (;;) {
+    const evidence = new Set(kept.map((row) => block(row).evidenceId));
+    const next = kept.filter(
+      (row) => block(row).requiresEvidence?.every((group) => group.some((id) => evidence.has(id))) ?? true,
+    );
+    if (next.length === kept.length) return next;
+    kept = next;
+  }
+}
 
 export type VenueWritingSections = {
   direction: VenueWritingBlock[];
@@ -201,15 +213,6 @@ export function fitSceneWritingMessages(
 ) {
   const same = (left: CapabilityLanguageModelMessage[], right: CapabilityLanguageModelMessage[]) =>
     JSON.stringify(left) === JSON.stringify(right);
-  const completeEvidence = (available: readonly VenueWritingBlock[]) => {
-    let kept = available;
-    for (;;) {
-      const evidence = new Set(kept.map((block) => block.evidenceId));
-      const next = kept.filter((block) => hasWritingEvidence(block, evidence));
-      if (next.length === kept.length) return next;
-      kept = next;
-    }
-  };
   const probe = (kept: readonly VenueWritingBlock[], tokens: number) => {
     const messages = assembleVenueWritingMessages(kept, input, replyReminder);
     const test = messages.slice();
@@ -313,8 +316,7 @@ export function fitVenueWritingMessages(
   // Prune optional recall, memories and lore before rebuilding the Scene transcript.
   // Essential blocks and the latest player input must survive fitting byte-for-byte.
   for (;;) {
-    const evidence = new Set(kept.map((block) => block.evidenceId));
-    kept = kept.filter((block) => hasWritingEvidence(block, evidence));
+    kept = completeEvidence(kept);
     const messages = assembleVenueWritingMessages(kept, input, replyReminder);
     // shortcut: reserve JSON object headroom with a fit-only message until the public fitter accepts responseFormat.
     const probe = messages.slice();

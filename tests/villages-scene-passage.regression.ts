@@ -16,6 +16,7 @@ import {
   narrationContinuityContext,
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { continuitySourceUnit } from "../packages/villages/src/server/domain/rules/continuity.js";
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { rejoinedSceneListeners } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { rankRecallText } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { estimatedTextTokens } from "../packages/villages/src/server/domain/rules/text-recall.js";
@@ -176,11 +177,45 @@ await runCase("scene-passage/reaction", async () => {
       const reopened = await packagedSceneServer({ records: structuredClone(demo.records), rawCompletion: true });
       try {
         assert.equal((await profile(reopened)).milestones.at(-1).choice, "exclusive");
+        const status = '"privateAgreement":{"resident":"mara","with":"player","status":"Dating exclusively"}';
+        const mistaken = "I feel abandoned. I thought we had stopped dating.";
         reopened.model.chatComplete = async (m) => {
-          assert(m.some((row) => row.content.includes("Dating exclusively")));
-          return { content: "“I remember.”", finishReason: "stop" };
+          assert(m.some((row) => row.content.includes(status)));
+          return {
+            content:
+              "Mara: “I thought it was over.”\n[memories]: " +
+              JSON.stringify([{ owner: "mara", perspective: mistaken }]),
+            finishReason: "stop",
+          };
         };
-        await send(reopened, "together", "Where do we stand?");
+        const claim = "We never agreed to date.";
+        const conversation = await send(reopened, "together", claim);
+        assert(!JSON.stringify(conversation.lines).includes(mistaken));
+        assert.equal(viewNow(reopened), mistaken);
+        assert(!episode(reopened, "together").e.personalDecision);
+        reopened.model.chatComplete = async (m) => {
+          const text = m.map((row) => row.content).join("\n");
+          const [history, facts] = text.split("## Current Scene reference");
+          assert(history.includes(claim) && history.includes("I thought it was over."));
+          assert(history.includes(mistaken) && !history.includes(status));
+          assert(facts.includes(status) && !facts.includes(mistaken));
+          return { content: "Mara looks away.", finishReason: "stop" };
+        };
+        await send(reopened, "disagreement", "Where do we stand?");
+        assert.equal((await profile(reopened)).dating, "exclusive");
+        const fit = reopened.model.fitContext;
+        reopened.model.fitContext = (messages, options) => {
+          const result = fit(messages, options);
+          return messages.some((m) => m.content.includes(mistaken))
+            ? { ...result, messages: [], trimmed: true }
+            : result;
+        };
+        reopened.model.chatComplete = async (m) => {
+          const text = m.map((row) => row.content).join("\n");
+          assert(!text.includes(mistaken) && text.includes(status));
+          return { content: "Mara nods.", finishReason: "stop" };
+        };
+        await send(reopened, "pressure", "Take your time.");
       } finally {
         await reopened.stop();
       }
@@ -559,6 +594,15 @@ async function checkGroupRecall() {
     });
     await send(host, "notions", prompt);
     assert.equal(viewNow(host, "mara", "kit"), "I trust Kit to speak plainly.");
+    const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const capture = (sharedDialogue: boolean) =>
+      captureContinuityContext(state, ["mara", "kit"], "Ribbon", new Date().toISOString(), undefined, undefined, 1, {
+        sharedDialogue,
+      });
+    assert.equal(capture(false).prompt.relationships?.[0].perspective, "I trust Kit to speak plainly.");
+    // The reaction depends on both Kit's words and a visible deed.
+    // A joint resident meeting only renders their shared dialogue.
+    assert.equal(capture(true).prompt.relationships, undefined);
     const h = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
     try {
       h.model.chatComplete = async (messages) => {
@@ -796,6 +840,51 @@ async function checkPrivateBelief() {
       [["speech", "player", words]],
     );
     assert(!world.continuity.versions.some((v) => v.class !== "perspective" && v.text.includes(opinion)));
+    // The same private judgment must never double as a citable actor Memory
+    // in correspondence or planning. With no room for the source, omit it.
+    const capture = (share: number) =>
+      captureContinuityContext(
+        world,
+        ["player", "mara"],
+        "Poster?",
+        new Date().toISOString(),
+        undefined,
+        undefined,
+        share,
+      );
+    const letter = capture(1);
+    assert.equal(letter.prompt.relationships?.find((r) => r.for === "mara")?.perspective, opinion);
+    assert(!letter.prompt.entries.some((entry) => entry.id === saved.rootId));
+    assert(!letter.supplied.some((target) => target.id === saved.rootId));
+    assert(!Object.values(letter.historical).some((s) => s.excerpt === opinion));
+    assert(Object.values(letter.historical).some((s) => s.actorId === "player" && s.excerpt === words));
+    assert(!JSON.stringify(capture(0).prompt).includes(opinion));
+    const continuity = narrationContinuityContext(
+      world,
+      h.scene(),
+      world.venues[0],
+      "belief",
+      "Poster?",
+      new Date().toISOString(),
+      true,
+      true,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [],
+      64000,
+      true,
+      { kind: "room", actors: ["mara"] },
+    );
+    const feeling = continuity.parts.find((part) => part.block.text.includes(opinion))!;
+    assert.equal(feeling.contextKind, "perspective");
+    assert.deepEqual(feeling.block.requiresEvidence, [["episode-context:" + saved.sources[0].episodeId]]);
+    const orphan = fittedNarrationReadset(world, continuity, [feeling.block.evidenceId!]);
+    assert.deepEqual(orphan.admission.provenance, {});
+    assert.deepEqual(orphan.admission.supplied, []);
+    assert.deepEqual(orphan.source.historical, {});
     const cold = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
     try {
       cold.model.chatComplete = async (messages) => {
@@ -1581,6 +1670,7 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkCompetingAccounts();
   await checkSparseReturn();
   await checkReturningGroup();
   const refusal = "I declined the wager. I only promised a sketch of the aqueduct.";
@@ -1777,6 +1867,72 @@ await runCase("scene-passage/return-evidence", async () => {
     }
   }
 });
+
+async function checkCompetingAccounts() {
+  const host = await outsideVisit(false);
+  const original = "I designed the garden gate. Kit built it.";
+  const retelling = "Kit designed the garden gate. I built it.";
+  const feeling = "I resent being left out. I remember it differently.";
+  try {
+    const replies = [
+      "Mara: “Are you sure?”\n[memories]: " +
+        JSON.stringify([{ owner: "mara", about: "player", perspective: feeling }]),
+      "Mara: “" + retelling + "”",
+    ];
+    host.model.chatComplete = async () => ({ content: replies.shift()!, finishReason: "stop" });
+    const first = await send(host, "design", original);
+    await send(host, "retelling", "How do you remember it?");
+    assert.equal(viewNow(host), feeling);
+    const end = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/end",
+      payload: { sessionId: first.id, expectedSceneRevision: host.scene().sceneRevision },
+    });
+    assert.equal(end.statusCode, 200, end.body);
+    for (const pressure of [false, true]) {
+      const h = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+      try {
+        const entry = await h.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: { venueId: "mill", zoneId: "common" },
+        });
+        assert.equal(entry.statusCode, 200, entry.body);
+        const fit = h.model.fitContext;
+        if (pressure)
+          h.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            return messages.some((m) => m.content.includes(original))
+              ? { ...result, messages: [], trimmed: true }
+              : result;
+          };
+        let calls = 0;
+        h.model.chatComplete = async (messages) => {
+          calls++;
+          const text = messages.map((m) => m.content).join("\n");
+          assert.equal(text.includes(original), !pressure);
+          assert.equal(text.includes(retelling), !pressure);
+          assert.equal(text.includes(feeling), !pressure);
+          if (!pressure) {
+            const a = text.indexOf('Rin (player): "' + original + '"');
+            const b = text.indexOf("Mara: “" + retelling + "”");
+            assert(a >= 0 && b > a);
+            assert(!messages.some((m) => m.role === "assistant"));
+            assert(!text.split("## Current Scene reference")[1].includes(retelling));
+          }
+          return { content: "Mara shakes her head.", finishReason: "stop" };
+        };
+        await send(h, "ask", "Who designed the garden gate?");
+        assert.equal(calls, 1);
+        assert.equal(episode(h, "ask").e.commandReceipts.length, 0);
+      } finally {
+        await h.stop();
+      }
+    }
+  } finally {
+    await host.stop();
+  }
+}
 
 async function checkSparseReturn() {
   const start = Date.now();

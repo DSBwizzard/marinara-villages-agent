@@ -451,7 +451,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     );
     const { provenance } = capture;
     const player = continuityActor(state, "player")!;
-    const current = relationshipAttitudes(state.continuity, [...contacts, player], eligible, provenance, [owner]);
+    const current = relationshipAttitudes(
+      state.continuity,
+      [...contacts, player],
+      eligible,
+      provenance,
+      state.episodes,
+      capture.historical,
+      [owner],
+    );
     const people = contacts.flatMap(({ id }) => {
       const feelings = current.find((x) => x.about === id);
       return [

@@ -1,6 +1,7 @@
 import { authoredClaims, relevantAuthoredHead } from "./authored-relationships.js";
 import type {
   ContinuityCollection,
+  ContinuityEvidence,
   ContinuityHolder,
   ContinuityTarget,
   ContinuityVersion,
@@ -57,21 +58,99 @@ export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => s
   return documents.sort((a, b) => b.score - a.score || b.index - a.index);
 }
 
+/** A private reflection can accompany a witnessed trigger. It cannot
+ * stand in for the subject's words or deed, or testify to their meaning. */
+export function supportedSceneReaction(view: ContinuityView, witnessed: (unit: string) => boolean) {
+  const { version } = view;
+  const events = version.sources.filter((s) => s.kind !== "self");
+  const subject = version.about[0]?.id;
+  return events.length > 0 && events.every((s) => s.actorId === subject && witnessed(continuitySourceUnit(s)));
+}
+
+// The Episode that saved the reaction owns it. Citation order is supplied by
+// the writer and can begin with a historical exchange or a self reflection.
+export function sceneReactionEpisodes(views: ContinuityView[], episodes: EpisodeCollection) {
+  const reactions = new Set(
+    views.filter((v) => v.version.relationship && !v.repaired && !v.version.administrative).map((v) => v.version.id),
+  );
+  const result = new Map<string, string>();
+  if (reactions.size)
+    for (const episode of episodes.records) {
+      if (!episode.sceneId) continue;
+      for (const id of episode.continuityVersionIds) if (reactions.has(id)) result.set(id, episode.id);
+    }
+  return result;
+}
+
+// Some older saves copied a speaker's words into the listener's view.
+export function copiedSpeech({ version, repaired }: ContinuityView) {
+  return (
+    !!version.relationship &&
+    !repaired &&
+    !version.administrative &&
+    version.sources.every((s) => s.kind === "self" || (s.kind === "speech" && s.actorId === version.about[0]?.id)) &&
+    version.text === witnessedMemoryText(version.sources)
+  );
+}
+
 /** Current attitude is private GM context for its owner, not a source of in-world knowledge. */
 export function relationshipAttitudes(
   collection: ContinuityCollection,
   actors: Extract<ContinuityHolder, { kind: "actor" }>[],
   views: ContinuityView[],
   provenance: Record<string, string[]>,
+  episodes: EpisodeCollection,
+  historical: Record<string, ContinuityEvidence>,
   owners = actors,
+  sharedDialogue = false,
 ) {
-  return relationshipViews(collection, actors, views, owners).map(({ owner, view, ...row }) => {
+  const byId = sharedDialogue ? new Map(episodes.records.map((episode) => [episode.id, episode])) : undefined;
+  const witnesses = new Map<string, Set<string>>();
+  for (const proof of Object.values(historical)) {
+    if (proof.kind !== "speech" && proof.kind !== "observation") continue;
+    // Joint resident meetings render only their own shared dialogue.
+    // No gesture or private line may reach them through a reaction.
+    if (
+      byId &&
+      (proof.kind !== "speech" ||
+        !byId
+          .get(proof.episodeId)
+          ?.segments.some(
+            (line) =>
+              line.id === proof.unitId &&
+              line.kind === "dialogue" &&
+              line.speakerId === proof.actorId &&
+              line.content === proof.excerpt,
+          ))
+    )
+      continue;
+    const unit = continuitySourceUnit(proof);
+    const heard = witnesses.get(unit) ?? new Set<string>();
+    for (const p of proof.perceptions)
+      if ((p.channel === "words" || p.channel === "sight") && p.text === proof.excerpt) heard.add(p.actorId);
+    witnesses.set(unit, heard);
+  }
+  const reactions = sceneReactionEpisodes(views, episodes);
+  return relationshipViews(
+    collection,
+    actors,
+    views.filter((v) => !copiedSpeech(v)),
+    owners,
+  ).flatMap(({ owner, view, ...row }) => {
     if (view) {
+      if (
+        reactions.has(view.version.id) &&
+        !supportedSceneReaction(view, (unit) => {
+          const heard = witnesses.get(unit);
+          return sharedDialogue ? actors.every((actor) => heard?.has(actor.id)) : !!heard?.has(owner.id);
+        })
+      )
+        return [];
       const units = (provenance[continuityHolderKey(owner)] ??= []);
       const unit = continuityVersionUnit(view.version.id);
       if (!units.includes(unit)) units.push(unit);
     }
-    return row;
+    return [row];
   });
 }
 
@@ -465,6 +544,17 @@ export function elapsedIntention(v: ContinuityVersion, actor: string, episodes: 
   );
 }
 
+// Facets cannot outlive their parent's visibility to the same holder.
+function withoutRoots(views: ContinuityView[], hidden: (view: ContinuityView) => boolean) {
+  const key = (v: ContinuityView, id: string) => JSON.stringify([continuityHolderKey(v.holder), id]);
+  const blocked = new Set(views.filter(hidden).map((v) => key(v, v.id)));
+  return blocked.size
+    ? views.filter(
+        (v) => !blocked.has(key(v, v.id)) && !(v.version.parentId && blocked.has(key(v, v.version.parentId))),
+      )
+    : views;
+}
+
 /** Protect generated descendants across evidence holders without changing their historical playback. */
 export function generationActorViews(
   collection: ContinuityCollection,
@@ -494,38 +584,17 @@ export function generationActorViews(
       ? { ...view, current: false }
       : view,
   );
-  if (withheld?.size) {
-    const hiddenParents = new Set(
-      views
-        .filter((view) => !view.repaired && withheld.has(view.version.id))
-        .map((view) => JSON.stringify([continuityHolderKey(view.holder), view.id])),
-    );
-    views = views.filter(
-      (view) =>
-        (view.repaired || !withheld.has(view.version.id)) &&
-        !(
-          view.version.parentId &&
-          hiddenParents.has(JSON.stringify([continuityHolderKey(view.holder), view.version.parentId]))
-        ),
-    );
-  }
+  if (withheld?.size) views = withoutRoots(views, (view) => !view.repaired && withheld.has(view.version.id));
   const directions = new Set(collection.versions.filter(isDirectionalPerspective).map((v) => v.rootId));
   if (directions.size) {
     const current = new Set([...latestPerspectives(collection).values()].filter((v) => v.text).map((v) => v.id));
-    const key = (v: ContinuityView, id: string) => JSON.stringify([continuityHolderKey(v.holder), id]);
-    const superseded = new Set(
-      views
-        .filter(
-          (v) =>
-            directions.has(v.id) &&
-            v.owner &&
-            continuityHolderKey(v.owner) === continuityHolderKey(v.holder) &&
-            !current.has(v.version.id),
-        )
-        .map((v) => key(v, v.id)),
-    );
-    views = views.filter(
-      (v) => !superseded.has(key(v, v.id)) && !(v.version.parentId && superseded.has(key(v, v.version.parentId))),
+    views = withoutRoots(
+      views,
+      (v) =>
+        directions.has(v.id) &&
+        !!v.owner &&
+        continuityHolderKey(v.owner) === continuityHolderKey(v.holder) &&
+        !current.has(v.version.id),
     );
   }
   return npcs ? eligibleActorRecall(views, npcs, collection) : views;
@@ -598,7 +667,11 @@ export function selectActorContinuity(
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid actor context budget");
   const informalOffers = new Set<string>();
   const views = request.views ?? generationActorViews(collection, episodes, holders, at, request.supportingNpcs);
-  const all = views
+  const sourceEpisodes = new Map(episodes.records.map((episode) => [episode.id, episode]));
+  // Never offer a Scene reaction twice, as private guidance and also
+  // as an editable Memory with a knowledge citation for its freeform text.
+  const reactions = sceneReactionEpisodes(views, episodes);
+  const all = withoutRoots(views, (v) => reactions.has(v.version.id))
     .map((v) => npcRecallView(v, request.supportingNpcs))
     .map((view) => {
       if (
@@ -641,7 +714,6 @@ export function selectActorContinuity(
     }
   const selected = [...required];
   const optionalBytes = request.optionalBytes ?? request.bytes;
-  const sourceEpisodes = new Map(episodes.records.map((episode) => [episode.id, episode]));
   const entry = (view: ContinuityView) => ({
     ...actorEntry(view, request.identity, sourceEpisodes),
     ...(roots.has(view.id) &&
