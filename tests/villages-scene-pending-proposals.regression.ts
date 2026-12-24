@@ -1,4 +1,4 @@
-// Test cases: scene-proposals/planning, scene-proposals/continued-invitation, scene-proposals/room-offer, scene-proposals/counter
+// Test cases: scene-proposals/gesture-before-cue, scene-proposals/planning, scene-proposals/continued-invitation, scene-proposals/room-offer, scene-proposals/counter
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -139,6 +139,31 @@ await runCase("scene-proposals/room-offer", async () => {
     const state = await world();
     assert(!state.venues[0].access!.workOffers?.length);
     assert(!state.residences.some((move) => move.agreement));
+  } finally {
+    await host.stop();
+  }
+});
+await runCase("scene-proposals/gesture-before-cue", async () => {
+  const { host, world, send } = await fixture();
+  try {
+    const first = '"I found the map." *She unfolds it.*';
+    const question = '"Want to meet later?"';
+    const visible = first + " " + question;
+    await send("Any news?", "Mara: " + first + " [plan] " + question, ["Mara: [plan]"]);
+    const state = await world();
+    const episode = state.episodes.records.at(-1)!;
+    assert.deepEqual(
+      episode.segments.map((s) => s.content),
+      [visible],
+    );
+    assert(host.scene().lines.some((s) => s.content === visible));
+    assert(!suggestedPlanning(state, host.scene(), "mara"));
+    assert.equal(state.residentPlans.appointments?.length ?? 0, 0);
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(episode, state.continuity, continuityActor(state, id)!, state.episodes);
+      assert(view?.segments.some((s) => "text" in s && s.text === visible));
+    }
+    await send("Maybe.", "Mara waits.", [visible], ["[plan] " + question]);
   } finally {
     await host.stop();
   }

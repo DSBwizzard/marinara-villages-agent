@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
+import { npcNameKey } from "./npc-index.js";
 import { NPC_PREFIX } from "./places.js";
 import { personalMemories, singleSpeakerWords } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
@@ -390,6 +391,28 @@ export function readScenePassage(
       );
     // Identify the speaker only at original boundaries, never after wrapping.
     const lines = (canSpeak && scope.publicLines) || deed ? remaining.split(/\r?\n/u) : [remaining];
+    // In a public exchange a caption can occupy a line of its own. Only
+    // join a whole paragraph consisting of one speaker and one quotation.
+    const wrapped =
+      publicRoom &&
+      everyoneAware &&
+      scope.boundedNotes &&
+      scope.contributions?.exchange &&
+      canSpeak &&
+      /^([^:\r\n\u2028\u2029]+):[ \t]*\r?\n[ \t]*(.+)$/u.exec(remaining);
+    if (wrapped) {
+      const [, name, quote] = wrapped;
+      const id = passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
+      if (
+        id &&
+        scope.actors.includes(id) &&
+        (!player || npcNameKey(name) !== npcNameKey(player.name)) &&
+        firstSceneQuote(quote) === quote &&
+        /[\p{L}\p{N}]/u.test(quote.replace(emphasizedWord, "")) &&
+        singleSpeakerWords(quote.replace(emphasizedWord, "$2"))?.trim()
+      )
+        lines.splice(0, 2, name + ": " + quote);
+    }
     // Keep wrapped narration together. A newline alone must not use another saved line.
     let local: string[] = [];
     let contributorId: string | undefined;
@@ -563,7 +586,13 @@ export function readScenePassage(
       // this after attribution so it cannot create speech or an invitation.
       // Inside an ordinary sentence the same text can be a literal sign.
       if (publicRoom && scope.planners?.length && !part.actors && !part.narratorOnly)
-        part.text = part.text.replace(/(["“]|[.!?…][ \t]+)\[plan\][ \t]+(?=\S)/gu, "$1");
+        part.text = part.text
+          .replace(/(["“]|[.!?…][ \t]+)\[plan\][ \t]+(?=\S)/gu, "$1")
+          // Only remove a cue between complete quotes separated by stage directions.
+          .replace(
+            /^((?:(?:"[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)[ \t]+\*[^*"“”\r\n]+\*[ \t]+)+)\[plan\][ \t]+("[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)$/u,
+            "$1$2",
+          );
     }
   }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
