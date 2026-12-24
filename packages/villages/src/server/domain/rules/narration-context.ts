@@ -1403,17 +1403,18 @@ export function narrationContinuityContext(
     // The pressure search can have a better match than a cold index of recent history.
     if (earlier && !earlierIds.has(earlier.episodeIds[0]) && takeRecall(earlier)) {
       sceneParts.push(earlier);
+      earlierIds.add(earlier.episodeIds[0]);
     }
     // Keep a view only alongside the exact contributions that support it.
     // Live transcript rows fit together. Earlier exchanges can be pruned independently.
     const byExchange = new Map<string, { rows: string[][]; evidence: Set<string>; provenance: Part["provenance"] }>();
     for (const [id, directions] of linked) {
       const evidence = "episode-context:" + id;
-      // On a later visit, carry just the supporting words or deed through
-      // the same audience projection. Don't replay the rest of an old reply.
-      if (!earlierIds.has(id) && sharedRoom && !history.sceneWindow.has(id) && !(opening && scene.visitEvent)) {
+      // After a history cut or on a later visit, try just the supporting words
+      // or deed through the same audience projection, within the recall allowance.
+      if (!earlierIds.has(id) && sharedRoom && !(opening && scene.visitEvent)) {
         const moment = history.reactionSources?.get(id);
-        if (moment && moment.sceneId !== scene.id) {
+        if (moment && (moment.sceneId !== scene.id || history.sceneWindow.has(id))) {
           const sources = directions.flatMap(({ view }) => view.version.sources);
           tryOlder([
             {

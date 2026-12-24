@@ -767,6 +767,40 @@ async function checkPrivateBelief() {
       };
       await send(cold, "poster-again", "Who did I credit?");
       assert.equal(calls, 2);
+      // Drop the full exchange, while leaving room for the exact initiating words.
+      const fit = cold.model.fitContext;
+      cold.model.fitContext = (messages, options) => {
+        const result = fit(messages, options);
+        return messages.some((m) => m.content.includes("You put my name on it?"))
+          ? { ...result, messages: [], trimmed: true }
+          : result;
+      };
+      cold.model.chatComplete = async (messages) => {
+        calls++;
+        const text = messages.map((m) => m.content).join("\n");
+        assert(!text.includes("You put my name on it?"));
+        assert.equal(text.split(words).length, 2);
+        assert.equal(text.split(opinion).length, 2);
+        return { content: "Mara nods.", finishReason: "stop" };
+      };
+      await send(cold, "poster-compact", "Tea?");
+      cold.model.fitContext = (messages, options) => {
+        const result = fit(messages, options);
+        return messages.some((m) => m.role === "assistant" && m.content.includes("You put my name on it?"))
+          ? { ...result, messages: [], trimmed: true }
+          : result;
+      };
+      cold.model.chatComplete = async (messages) => {
+        calls++;
+        const text = messages.map((m) => m.content).join("\n");
+        assert.equal(text.split("You put my name on it?").length, 2);
+        assert.equal(text.split(words).length, 2);
+        assert.equal(text.split(opinion).length, 2);
+        assert(!text.includes("matching excerpts"));
+        return { content: "Mara nods.", finishReason: "stop" };
+      };
+      await send(cold, "poster-lookup", "Poster?");
+      assert.equal(calls, 4);
     } finally {
       await cold.stop();
     }
