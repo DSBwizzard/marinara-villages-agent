@@ -48,6 +48,14 @@ export const sceneCostCases = [
 ] as const;
 export type SceneCostCase = (typeof sceneCostCases)[number];
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export function sceneCachePrefixes(messages: { role: string; content: string; cacheBreakpoint?: boolean }[]) {
+  return messages.flatMap((row, index) => {
+    if (!row.cacheBreakpoint) return [];
+    const prefix = messages.slice(0, index + 1).map(({ role, content }) => [role, content]);
+    return [{ messages: prefix.length, sha256: hash(prefix) }];
+  });
+}
 const dialogue = (speakerId: string, text: string, id = "said") => ({ id, kind: "dialogue", speakerId, text });
 const actorFor = (id: SceneCostCase) => (id === "rich-resident" ? "aqua" : "mara");
 
@@ -365,7 +373,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
         inputCharacters: number;
         inputBytes: number;
         estimatedInputTokens: number;
-        cachedPrefixHash: string;
+        cachePrefixes: ReturnType<typeof sceneCachePrefixes>;
         outputCharacters: number;
       }[] = [];
       const host = await packagedSceneServer({
@@ -403,7 +411,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           inputCharacters: messages.reduce((sum, row) => sum + row.content.length, 0),
           inputBytes: bytes,
           estimatedInputTokens: Math.ceil(bytes / 4),
-          cachedPrefixHash: hash(messages.filter((row) => row.cacheBreakpoint)),
+          cachePrefixes: sceneCachePrefixes(messages),
           outputCharacters: content.length,
         });
         assert(
@@ -605,7 +613,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
       }
     });
   return {
-    format: 1,
+    format: 2,
     package: {
       archiveSha256: build.sha256,
       sourceRevision: build.sourceRevision,
