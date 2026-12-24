@@ -1004,7 +1004,8 @@ await runCase("resident-planning/private-continuity", async () => {
     } finally {
       await host.stop();
     }
-    now = new Date(+now + 3600000);
+    // The date and resident determine the first free-time review, anywhere from 08:00 through noon.
+    now = new Date(+now + 2 * 3600000);
     for (const world of [loaded, untouched]) {
       const g = fixture(now);
       Object.assign(g.state, structuredClone(world));

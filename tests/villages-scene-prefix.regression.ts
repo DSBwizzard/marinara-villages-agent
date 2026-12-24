@@ -226,6 +226,7 @@ await runCase("scene-prefix/current-native-context", async () => {
       assert(groupPrefixes[1].at(-1)?.role === "assistant");
       assert(groupPrefixes[1].at(-1)?.content.includes("Morning."));
       assert(groupPrefixes[1].at(-2)?.role === "user");
+      assert(groupPrefixes[1].at(-2)?.content.endsWith('Player: "Hello."'));
       assert.deepEqual(
         groupPrefixes[2].slice(0, groupPrefixes[1].length),
         groupPrefixes[1],
@@ -538,6 +539,13 @@ await runCase("scene-prefix/returning-resident", async () => {
       "Why did you leave last time, and when did you say you'd be back?",
     );
     assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
+    const gap = "New visit. Intervening events unknown.";
+    assert.equal(captures[3].split(gap).length, 2);
+    assert(captures[3].includes("No fixed hour."));
+    assert(captures[3].indexOf("No fixed hour.") < captures[3].indexOf(gap));
+    assert(captures[3].includes('Player: "How do you take your tea?"'));
+    assert(captures[3].indexOf(gap) < captures[3].indexOf("How do you take your tea?"));
+    assert(!captures[3].includes("Previous visit after"));
     const noRecalledNotes = (prompt: string) => {
       assert.equal(prompt.split("[memories]").length, 2);
       assert(!prompt.includes('"memories":['));
@@ -673,7 +681,7 @@ await runCase("scene-prefix/long-recall", async () => {
     assert(!queries.some((query) => query.includes("dread the fair")));
     assert.equal(distinctExchanges, 24);
     assert(comparedCue);
-    assert(captures[32].includes('Player said\n"How did your day begin?"\n\nScene reply\nI drew the harbour at dawn.'));
+    assert(captures[32].includes('Player: "How did your day begin?"\n\nScene reply\nI drew the harbour at dawn.'));
     assert(!captures[32].includes("We can try then."));
     latest = await send(latest, "cue", "What was the forecast?");
     assert(captures[33].includes("We can try then."));
