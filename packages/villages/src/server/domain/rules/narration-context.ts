@@ -1315,17 +1315,23 @@ export function narrationContinuityContext(
                   words.has(JSON.stringify([source.actorId, source.excerpt])),
                 )),
           );
+    // Reserve linked episodes before any other path can fit one in isolation.
+    const linkedAccounts = topical?.companions
+      ? [topical.primary, ...topical.companions].map((view) => bookedRecall.find((row) => row.id === view.id) ?? view)
+      : undefined;
     const earlierIds = new Set(transcriptIds);
+    for (const view of linkedAccounts ?? []) earlierIds.add(view.id);
     const rankedIds = new Set(history.recallCandidates?.map((view) => view.id));
     let fullRankedExchange = false;
+    const earlierHeading = (view: (typeof recallCandidates)[number]) => {
+      const then = capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
+      const name = episodesById.get(view.id)?.placeName;
+      const place = name ? ", " + JSON.stringify(name) : "";
+      return `Earlier exchange (${then.weekday} ${then.date} ${then.time}${place})`;
+    };
     const historicalPart = (view: (typeof recallCandidates)[number], compact = false) => {
       const part = historyPart(view, false, compact);
-      if (sharedRoom && part.block.text) {
-        const then = capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
-        const name = episodesById.get(view.id)?.placeName;
-        const place = name ? ", " + JSON.stringify(name) : "";
-        part.block.text = `Earlier exchange (${then.weekday} ${then.date} ${then.time}${place})\n${part.block.text}`;
-      }
+      if (sharedRoom && part.block.text) part.block.text = earlierHeading(view) + "\n" + part.block.text;
       return part;
     };
     const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
@@ -1432,18 +1438,40 @@ export function narrationContinuityContext(
       !earlier && !compactOlderRecall && topical?.compact && tryOlder([topical.primary], recallBudget, 2);
     let topicalAdded = !!expanded;
     if (!earlier && topical && !expanded) {
-      if (topical.companion) {
-        // Fit both accounts together or neither, including after host trimming.
-        const pair = [topical.primary, topical.companion].map((v) => historicalPart(v));
+      if (linkedAccounts) {
+        const views = linkedAccounts;
+        const accounts = views.map((view) => historyPart(view, false));
+        const listeners = audience.filter((id) => id !== "player").map(performerLabel);
+        const heard =
+          listeners.length &&
+          listeners.every(Boolean) &&
+          views.every((v) => v.groundedInput.length && !v.segments.length)
+            ? listeners.join(", ")
+            : undefined;
+        const headings = views.map(earlierHeading);
+        for (const [i, { block }] of accounts.entries()) {
+          if (!block.text) continue;
+          const stamp = !heard || !i || headings[i] !== headings[i - 1] || views[i].sceneId !== views[i - 1].sceneId;
+          block.text = [
+            stamp && headings[i],
+            heard && i === 0 && `What the player told ${heard}, in order`,
+            heard ? i + 1 + ". " + block.text : block.text,
+            heard &&
+              i === accounts.length - 1 &&
+              "For questions about this, use what the player said, including corrections. Keep it secondhand without inventing other sources.",
+          ]
+            .filter(Boolean)
+            .join("\n");
+        }
+        // A later account can contradict either earlier one. Fit and prune the set together.
         if (
-          pair.every((p) => p.block.text && !earlierIds.has(p.episodeIds[0])) &&
-          recallTokens + pair.reduce((n, p) => n + estimatedTextTokens(p.block.text), 0) <= recallBudget
+          accounts.every((p) => p.block.text && !transcriptIds.has(p.episodeIds[0])) &&
+          recallTokens + accounts.reduce((n, p) => n + estimatedTextTokens(p.block.text), 0) <= recallBudget
         ) {
-          for (const [i, part] of pair.entries()) {
-            part.block.requiresEvidence = [[pair[1 - i].block.evidenceId!]];
-            part.block.pruningPriority = 2;
+          for (const part of accounts) {
+            part.block.requiresEvidence = accounts.filter((p) => p !== part).map((p) => [p.block.evidenceId!]);
+            part.block.pruningPriority = bookedEpisodes.has(part.episodeIds[0]) ? 3 : 2;
             takeRecall(part);
-            earlierIds.add(part.episodeIds[0]);
             sceneParts.push(part);
           }
           topicalAdded = true;

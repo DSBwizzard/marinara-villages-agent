@@ -1670,6 +1670,7 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkReturnTie();
   await checkFollowup();
   await checkCompetingAccounts();
   await checkSparseReturn();
@@ -1869,6 +1870,84 @@ await runCase("scene-passage/return-evidence", async () => {
   }
 });
 
+async function checkReturnTie() {
+  const claim = "Bea carved the orchard sign.";
+  const update = "I carved the orchard sign. Bea painted the letters.";
+  const revision = "Nell carved the orchard sign. Kit painted the letters.";
+  for (const [initial, later] of [
+    [claim, "Who carved the orchard sign and who painted the letters again?"],
+    [claim, revision],
+    ["", revision],
+  ]) {
+    const accounts = [initial, update, later].filter(Boolean);
+    const h = await outsideVisit(false);
+    try {
+      const conclude = async ({ id, sceneRevision }: { id: string; sceneRevision: number }) => {
+        const end = await h.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/end",
+          payload: { sessionId: id, expectedSceneRevision: sceneRevision },
+        });
+        assert.equal(end.statusCode, 200, end.body);
+      };
+      const enter = async () => {
+        const entry = await h.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: { venueId: "mill", zoneId: "common" },
+        });
+        assert.equal(entry.statusCode, 200, entry.body);
+      };
+      h.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
+      if (initial) await send(h, "claim", initial);
+      await conclude(await send(h, "change", update));
+      await enter();
+      await conclude(await send(h, "other", later));
+      await enter();
+      for (const pressure of [true, false]) {
+        const visit = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+        try {
+          const fit = visit.model.fitContext;
+          if (pressure)
+            visit.model.fitContext = (messages, options) => {
+              const result = fit(messages, options);
+              return messages.some((m) => m.content.includes(later))
+                ? { ...result, messages: [], trimmed: true }
+                : result;
+            };
+          let calls = 0;
+          visit.model.chatComplete = async (messages) => {
+            calls++;
+            const text = messages.map((m) => m.content).join("\n");
+            let last = -1;
+            for (const [i, line] of accounts.entries()) {
+              if (pressure) assert(!text.includes(line));
+              else {
+                const pos = text.indexOf(`${i + 1}. Rin (player): "${line}"`);
+                assert(pos > last, line);
+                last = pos;
+              }
+            }
+            assert.equal(text.includes("What the player told Mara, in order"), !pressure);
+            assert.equal(text.includes("Keep it secondhand"), !pressure);
+            return { content: "Mara thinks.", finishReason: "stop" };
+          };
+          await send(
+            visit,
+            "ask-again",
+            "What did I tell you about the orchard sign? Who carved it and who painted the letters?",
+          );
+          assert.equal(calls, 1);
+        } finally {
+          await visit.stop();
+        }
+      }
+    } finally {
+      await h.stop();
+    }
+  }
+}
+
 async function checkFollowup() {
   const h = await outsideVisit(false);
   const first = "Kit made the silver pendant for the raffle.";
@@ -1929,6 +2008,7 @@ async function checkFollowup() {
           assert.equal(text.includes(second), !pressure);
           assert(!text.includes("Will it be windy?"));
           if (!pressure) assert(text.indexOf(second) > text.indexOf(first));
+          assert.equal(text.includes("What the player told Mara, in order"), !pressure);
           return { content: "Mara nods.", finishReason: "stop" };
         };
         await send(back, "credits", "Who should I thank for the silver pendant?");
@@ -2019,6 +2099,7 @@ async function checkCompetingAccounts() {
             assert(a >= 0 && b > a);
             assert(!messages.some((m) => m.role === "assistant"));
             assert(!text.split("## Current Scene reference")[1].includes(retelling));
+            assert(!text.includes("What the player told Mara, in order"));
           }
           return { content: "Mara shakes her head.", finishReason: "stop" };
         };

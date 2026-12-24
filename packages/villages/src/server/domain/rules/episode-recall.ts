@@ -511,7 +511,7 @@ export function recalledContributions(
   context: string,
   episodeOrder: ReadonlyMap<string, number>,
   recall?: RecallPriority,
-): { primary: SceneView; compact?: SceneView; companion?: SceneView } | undefined {
+): { primary: SceneView; compact?: SceneView; companions?: SceneView[] } | undefined {
   if (!rows.length || !query.trim()) return;
   const terms = new Set(recallTerms(query));
   const prior = recallTerms(context).filter((term) => !terms.has(term));
@@ -559,35 +559,44 @@ export function recalledContributions(
   if (!winner.confident) return;
   const strongest = (candidate: typeof winner) =>
     candidate.ranked.reduce((best, hit) => (hit.score > best.score ? hit : best)).row;
+  const close = winner.score <= 1.1 * (other?.score ?? 0);
+  const anchor = strongest(winner);
+  const echo = anchor.input && anchor.text.trim() === query.trim();
+  let competingVisit = false;
   // Two speakers can give incompatible accounts. When their own statements
   // share multiple specific clues, preserve both in order without picking
   // a truth by score. A private view or unattributed narration cannot qualify.
   if (other?.confident && other.score > 1.1 * (third?.score ?? 0)) {
-    const first = strongest(winner),
+    const first = anchor,
       second = strongest(other);
     const speech = (row: WitnessedContribution) =>
       row.input ? "player" : row.view.segments.find((s) => s.id === row.id && s.kind === "dialogue")?.speakerId;
     const a = speech(first),
       b = speech(second);
-    if (a && b && a !== b) {
+    if (a && b) {
       const right = new Set(recallTerms(second.text));
       const common = new Set(
         recallTerms(first.text).filter((word) => word.length > 1 && terms.has(word) && right.has(word)),
       );
       if (common.size >= 2) {
-        const ordered = rows.indexOf(first) < rows.indexOf(second) ? [winner, other] : [other, winner];
-        const [primary, companion] = ordered.map((candidate) => excerptFor(candidate).primary);
-        return { primary, companion };
+        if (a !== b) {
+          const ordered = [winner, other].sort(byTime);
+          const [primary, ...companions] = ordered.map((candidate) => excerptFor(candidate).primary);
+          return { primary, companions };
+        }
+        // A later question and a genuine revision can have the same clues.
+        // Keep the rival with the original exchange rather than guessing which it is.
+        competingVisit = close && !echo && first.input && second.input && first.view.sceneId !== second.view.sceneId;
       }
     }
   }
-  const close = winner.score <= 1.1 * (other?.score ?? 0);
-  const anchor = strongest(winner);
+  function byTime(a: typeof winner, b: typeof winner) {
+    return episodeOrder.get(a.view.id)! - episodeOrder.get(b.view.id)!;
+  }
   // A repeated question brings no new account. Long narration can also
   // outscore the two player statements it paraphrases. In either case
   // require two separate clues to the subject and new detail on both sides.
-  const echo = anchor.input && anchor.text.trim() === query.trim();
-  const requireSubject = echo || !anchor.id;
+  const requireSubject = echo || !anchor.id || competingVisit;
   const uniqueAnswer = !anchor.id && documents.some((d) => d.row === anchor && d.uniqueMatch);
   if (echo && winner.ranked.some(({ row }) => !row.input && row.id)) return excerptFor(winner);
   if (anchor.input || (!anchor.id && !uniqueAnswer)) {
@@ -605,6 +614,7 @@ export function recalledContributions(
     for (const [index, first] of byPosition) {
       const next = byPosition.get(index + 1);
       if (!next || first.view.sceneId !== next.view.sceneId) continue;
+      if (competingVisit && first !== winner && next !== winner && first !== other && next !== other) continue;
       if (!requireSubject && first !== winner && next !== winner) continue;
       if (
         !requireSubject &&
@@ -629,9 +639,11 @@ export function recalledContributions(
       // A statement between two related turns can be amended in the following one.
       if (!requireSubject && first === winner) break;
     }
-    if (pair) {
-      const [primary, companion] = pair.map((item) => excerptFor(item, true).primary);
-      return { primary, companion };
+    if (pair || competingVisit) {
+      const entries = new Set(pair);
+      if (competingVisit) entries.add(winner).add(other);
+      const [primary, ...companions] = [...entries].sort(byTime).map((item) => excerptFor(item, true).primary);
+      return { primary, companions };
     }
   }
   if (!close) return excerptFor(winner);
