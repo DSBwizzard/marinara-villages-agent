@@ -4,7 +4,13 @@ import { pendingMutualOffers } from "./scene-pending-proposals.js";
 import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { badRequest } from "./errors.js";
-import { compactSceneExchange, projectEpisodeRecall, sharedSceneExchange } from "./episode-recall.js";
+import {
+  compactSceneExchange,
+  projectEpisodeRecall,
+  sharedSceneExchange,
+  recalledContributions,
+  type WitnessedContribution,
+} from "./episode-recall.js";
 import { witnessedMoment } from "./shared-encounter-recall.js";
 import { readOnlyRoomContext } from "./continuity-context.js";
 import type { ContinuityEvidence, ContinuityHolder, ContinuityTarget } from "../models/continuity-model.js";
@@ -264,6 +270,7 @@ export function narrationContinuityContext(
         ? holders.filter(({ id }) => id === action.actorId)
         : holders;
   const sharedRoom = localHistory && writerIds.length > 0 && historyHolders.length === audience.length;
+  const searchShared = sharedRoom && dialogueOnlyHistory && passage?.kind === "room" && !passage.privateGuidance;
   const history = selectEpisodeHistory(
     state.episodes,
     state.continuity,
@@ -271,7 +278,7 @@ export function narrationContinuityContext(
     recallInput,
     256_000,
     scene.id,
-    recall,
+    searchShared ? undefined : recall,
     {
       zoneId: scene.zoneId,
       ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId),
@@ -799,7 +806,7 @@ export function narrationContinuityContext(
       .sort((a, b) => b.version.createdRevision - a.version.createdRevision)[0]?.version;
     const id = perspective?.sources[0]?.episodeId;
     if (!perspective || !id || history.sceneWindow.has(id)) return [];
-    const moment = history.reactionSources?.get(id);
+    const moment = history.sceneSources?.get(id);
     if (!moment || moment.sceneId === scene.id) return [];
     const { provenance, witnessed } = historyPart(moment, false);
     for (const source of perspective.sources) {
@@ -827,6 +834,38 @@ export function narrationContinuityContext(
             ),
           );
   const transcriptAfter = parts.length;
+  const topic = (text: string) => {
+    text = text.replace(/^"|"$/gu, "");
+    const comma = text.indexOf(",");
+    if (comma < 1) return text;
+    const name = text.slice(0, comma).trim();
+    return speakers.resolveAlias(name) || speakers.shortCaption(name) ? text.slice(comma + 1).trim() : text;
+  };
+  const contributions: WitnessedContribution[] = [];
+  if (searchShared && !opening) {
+    const visible = new Set(transcript.map((part) => part.episodeIds[0]));
+    for (const view of history.sceneSources?.values() ?? []) {
+      if (visible.has(view.id)) continue;
+      sharedSceneExchange(
+        state,
+        episodesById.get(view.id)!,
+        view,
+        audience,
+        new Map(contextScopes),
+        playerLabel,
+        performerLabel,
+        undefined,
+        contributions,
+      );
+    }
+  }
+  const latest = transcript.at(-1)?.block;
+  const cue =
+    latest && !latest.beforeBreak && Array.isArray(latest.transcriptAudience)
+      ? latest.sharedExchange?.player
+      : undefined;
+  // A named addressee may corroborate a subject but cannot be the only match.
+  const topical = recalledContributions(contributions, topic(recallInput), [recallInput, cue].join("\n"), recall);
   const sharedRecall = history.sharedRecall ?? [];
   const previousExchange = history.episodes.at(-1);
   const elapsedMinutes =
@@ -1268,7 +1307,11 @@ export function narrationContinuityContext(
             // A second fuzzy match from the same transcript can compete with the recovered exchange.
             ...rankedRecall,
             ...sharedExperience(),
-            ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : (history.incidentalSharedRecall ?? [])),
+            // An inconclusive room search must not quietly select the next
+            // arbitrary exchange after the recent encounter recap.
+            ...(searchShared || sharedRecall.some((view) => transcriptIds.has(view.id))
+              ? []
+              : (history.incidentalSharedRecall ?? [])),
           ];
     const recallCandidates = [...new Set([...bookedRecall, ...conversationalRecall])];
     const retained = new Set([...sceneParts.filter((part) => !part.block.optional), ...transcript]);
@@ -1366,7 +1409,9 @@ export function narrationContinuityContext(
     // A repaired source is withheld. Give its authorized replacement space before incidental recall.
     const corrections = optional.filter((part) => part.block.evidenceId?.startsWith("shared-correction:"));
     for (const part of corrections) takeRecall(part);
-    const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 2);
+    const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 3);
+    const expanded = !earlier && !compactOlderRecall && topical.length > 1 && tryOlder([topical[0]], recallBudget, 2);
+    const topicalAdded = expanded || (!earlier && topical.length > 0 && tryOlder(topical.slice(-1), recallBudget, 2));
     if (!opening || !scene.visitEvent) {
       const encounterLimit = Math.min(recallBudget, recallTokens + Math.floor(recallBudget / 2));
       for (const view of history.encounterRecall ?? []) {
@@ -1374,7 +1419,7 @@ export function narrationContinuityContext(
         if (!rankedIds.has(view.id)) tryOlder([view], encounterLimit, 1);
       }
     }
-    const earlyRecall = bookedAdded || (opening && tryOlder());
+    const earlyRecall = bookedAdded || topicalAdded || (opening && tryOlder());
     for (const part of optional.filter((part) => !actorFact(part) && !corrections.includes(part))) takeRecall(part);
     let factsAdded = 0;
     for (const part of facts) {
@@ -1413,7 +1458,7 @@ export function narrationContinuityContext(
       // After a history cut or on a later visit, try just the supporting words
       // or deed through the same audience projection, within the recall allowance.
       if (!earlierIds.has(id) && sharedRoom && !(opening && scene.visitEvent)) {
-        const moment = history.reactionSources?.get(id);
+        const moment = history.sceneSources?.get(id);
         if (moment && (moment.sceneId !== scene.id || history.sceneWindow.has(id))) {
           const sources = directions.flatMap(({ view }) => view.version.sources);
           tryOlder([
@@ -1482,6 +1527,7 @@ export function narrationContinuityContext(
       !continuityConstraints(state.continuity, roomReferences).length;
     return {
       parts: bounded,
+      compactRecallId: expanded ? "episode-context:" + topical[0].id : undefined,
       protections,
       codeRequestedMemory,
       roomReferences: readOnlyRoomContext(state, roomReferences),
@@ -1500,14 +1546,9 @@ export function narrationContinuityContext(
     // A character's retelling can itself be wrong.
     const previous =
       last && last === transcript.at(-1)?.block && !last.beforeBreak ? last.sharedExchange?.player : undefined;
-    const topic = (text: string) => {
-      text = text.replace(/^"|"$/gu, "");
-      const comma = text.indexOf(",");
-      if (comma < 1) return text;
-      const name = text.slice(0, comma).trim();
-      return speakers.resolveAlias(name) || speakers.shortCaption(name) ? text.slice(comma + 1).trim() : text;
-    };
-    const current = sharedRoom && last ? topic(recallInput) : "";
+    // If just the older pair was pruned, refit the smaller projection once.
+    // There is no missing live history to rank or trade in this case.
+    const current = sharedRoom && last && kept.length < transcript.length ? topic(recallInput) : "";
     // A single distinctive word can change the topic even when local vectors are unavailable.
     const terms = recallTerms(current);
     const exact =

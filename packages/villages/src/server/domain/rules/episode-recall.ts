@@ -13,6 +13,9 @@ import {
   type selectEpisodeHistory,
 } from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
+import { rankRecallText } from "./continuity-retrieval.js";
+import type { RecallPriority } from "./recall-priority.js";
+import { recallTerms } from "./text-recall.js";
 import { inlineSceneCaption, sceneQuotedPassage, sceneReadingId, splitParagraphBeat } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
 
@@ -236,16 +239,20 @@ function sharedParagraphs(episode: AcceptedEpisode, reply: string[], audience: r
   return paragraphs;
 }
 
+type SceneView = ReturnType<typeof selectEpisodeHistory>["episodes"][number];
+export type WitnessedContribution = { view: SceneView; input: boolean; id: string; text: string };
+
 /** Read-only history. Every retained line keeps its own witnesses and Repair ancestry. */
 export function sharedSceneExchange(
   state: VillageState,
   episode: AcceptedEpisode,
-  view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
+  view: SceneView,
   audience: readonly string[],
   scopes: Map<string, string>,
   playerLabel: string,
   performerLabel: (id: string) => string | undefined,
   currentRoomNames?: ReadonlyMap<string, string>,
+  contributions?: WitnessedContribution[],
 ) {
   // A later arrival cannot erase public words. A missing projection alone is never proof of arrival:
   // someone already present may have missed a line or had it corrected in Repair.
@@ -313,6 +320,7 @@ export function sharedSceneExchange(
     if (words.prefix) splitAudience = true;
     // Keep the search cue independent of the captions and the witness list.
     witnessed.add(continuitySourceUnit(proof));
+    contributions?.push({ view, input: true, id: row.id, text: row.text });
     const quoted = JSON.stringify(row.text);
     inputs.set(row.id, { words: quoted, speech: words.prefix + playerLabel + ": " + quoted });
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
@@ -408,8 +416,10 @@ export function sharedSceneExchange(
         )
           ? performerLabel(actor)
           : undefined;
-      if (row.text === line.content && ((channel === "words" && line.speakerId && line.name) || performer))
+      if (row.text === line.content && ((channel === "words" && line.speakerId && line.name) || performer)) {
         witnessed.add(episodeUnit(episode, line.id));
+        contributions?.push({ view, input: false, id: line.id, text: row.text });
+      }
       const contribution =
         line.contributorId &&
         row.text === line.content &&
@@ -466,6 +476,58 @@ export function sharedSceneExchange(
     },
     provenance,
   };
+}
+
+/** Search only complete contributions that passed the historical audience projection.
+ * Return narrower views so fitting and the readset see exactly the same units. */
+export function recalledContributions(
+  rows: WitnessedContribution[],
+  query: string,
+  context: string,
+  recall?: RecallPriority,
+) {
+  if (!rows.length || !query.trim()) return [];
+  const terms = new Set(recallTerms(query));
+  const prior = recallTerms(context).filter((term) => !terms.has(term));
+  const ranked = rankRecallText(rows, query, (row) => row.text)
+    .map(({ row, score, specificity, counts }) => {
+      // Prefer several distinct clues over repetition of a single word. Normalize
+      // against a unique term to compare lexical and local semantic evidence.
+      let matches = 0;
+      for (const term of terms) if (counts.has(term)) matches++;
+      // A previous cue can corroborate a weak match, never start a new one.
+      if (matches === 1 && prior.some((term) => counts.has(term))) matches++;
+      // A lone overlap in a longer question is often incidental.
+      const lexical = matches === 1 && terms.size > 2 ? 0 : (score * matches) / Math.log1p(rows.length);
+      const similarity = recall?.(row.text, score + specificity) ?? 0;
+      return { row, score: lexical + similarity };
+    })
+    .sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  const { view } = best.row;
+  const other = ranked.find(({ row }) => row.view !== view);
+  if (!best.score || best.score <= 1.1 * (other?.score ?? 0)) return [];
+  const same = rows.filter((row) => row.view === view);
+  const inputs = same.filter((row) => row.input);
+  const replies = same.filter((row) => !row.input);
+  const excerpt = (selected: WitnessedContribution[]): SceneView => ({
+    ...view,
+    groundedInput: view.groundedInput.filter((r) => selected.some((row) => row.input && row.id === r.id)),
+    segments: view.segments.filter((r) => selected.some((row) => !row.input && row.id === r.id)),
+    letters: [],
+  });
+  const matching = new Set(ranked.filter((hit) => hit.row.view === view && hit.score > 0).map((hit) => hit.row));
+  // A reply can immediately correct a claim without repeating its words.
+  // Keep that response and the sole lead-in, without guessing between spoken spans.
+  const selected = [
+    ...inputs.filter((row) => inputs.length === 1 || matching.has(row)),
+    ...replies.filter(
+      (row, i) => matching.has(row) || (i === 0 ? best.row.input && inputs.length === 1 : matching.has(replies[i - 1])),
+    ),
+  ];
+  // Never rescue a resident's claim by dropping the response that might correct it.
+  const compact = best.row.input ? [best.row] : selected.filter((row) => !row.input);
+  return selected.length === compact.length ? [excerpt(selected)] : [excerpt(selected), excerpt(compact)];
 }
 
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */

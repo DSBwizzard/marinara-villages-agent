@@ -616,16 +616,20 @@ export function selectEpisodeHistory(
       view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
       if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
     }
-    const prose = [
-      ...view.groundedInput.filter(({ channel }) => channel === "words" || channel === "sight").map(({ text }) => text),
-      ...view.segments.flatMap((segment) => [
-        "text" in segment ? segment.text : "",
-        ...segment.projections.filter(({ channel }) => channel !== "private").map(({ text }) => text),
-      ]),
-      ...(view.letters ?? []).map(({ text }) => text),
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const prose =
+      recall &&
+      [
+        ...view.groundedInput
+          .filter(({ channel }) => channel === "words" || channel === "sight")
+          .map(({ text }) => text),
+        ...view.segments.flatMap((segment) => [
+          "text" in segment ? segment.text : "",
+          ...segment.projections.filter(({ channel }) => channel !== "private").map(({ text }) => text),
+        ]),
+        ...(view.letters ?? []).map(({ text }) => text),
+      ]
+        .filter(Boolean)
+        .join("\n");
     // Co-presence is only the first gate. sharedSceneExchange checks each word and action.
     const sharedVisit =
       priorWhisper ||
@@ -694,13 +698,8 @@ export function selectEpisodeHistory(
       );
 
     return {
-      // Reactions may be grounded in a silent deed. Use the same projected,
-      // appointment-filtered history without widening incidental dialogue recall.
-      reactionSources: new Map(
-        incidental
-          .filter(({ episode }) => episode.sceneId && episode.continuityVersionIds.length)
-          .map(({ view }) => [view.id, view]),
-      ),
+      // A witnessed contribution need not have produced a private reaction.
+      sceneSources: new Map(incidental.filter(({ episode }) => episode.sceneId).map(({ view }) => [view.id, view])),
       incidentalSharedRecall: incidental
         .toReversed()
         .filter(sharedWords)

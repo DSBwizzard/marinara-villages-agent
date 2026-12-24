@@ -476,7 +476,8 @@ export function createSceneWriting({
     let request = await assembleRequest(initialContext);
     const fittedIds = new Set(request.fitted.evidenceIds);
     const excluded = initialContext.parts.some(({ block }) => block.transcript && !fittedIds.has(block.evidenceId!));
-    if (excluded && request.fitted.trimmed) {
+    const compactId = initialContext.compactRecallId;
+    if ((excluded || (compactId && !fittedIds.has(compactId))) && request.fitted.trimmed) {
       const { query, select, fallback } = initialContext.recallAfterFit(fittedIds);
       const { selected, trade, evidenceId } =
         rankRecall && query ? await rankRecall(query, select, signal, recallDeadline) : select();
@@ -493,7 +494,7 @@ export function createSceneWriting({
         const swapped = trade && (await refit(trade()));
         next = swapped?.fitted.evidenceIds.includes(evidenceId) ? swapped : await refit(fallback());
       }
-      request = next ?? request;
+      if (next && (excluded || (compactId && next.fitted.evidenceIds.includes(compactId)))) request = next;
     }
     const retained = await venueCheckpoint("writing-request:" + key, async () => request);
     assertRequestIdentity(retained, original, input);
