@@ -440,8 +440,9 @@ export function readScenePassage(
         continue;
       }
       const maySpeak = canSpeak || (deed && local.length === 1);
-      const invitation = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
-      const inviter = invitation && passageSpeakerLabel(invitation[1]) && resolveSpeaker?.(invitation[1]);
+      const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
+      const invitation = markedLine && passageSpeakerLabel(markedLine[1]) && markedLine;
+      const inviter = invitation && resolveSpeaker?.(invitation[1]);
       const line = invitation ? invitation[1] + ": " + invitation[2] : rawLine;
       const suggestsPlan = !!inviter && scope.planners?.includes(inviter);
       const caption =
@@ -557,7 +558,11 @@ export function readScenePassage(
       if (segments.length >= MAX_PASSAGE_SEGMENTS) break;
       const part = segments[i];
       const speakerId = part.contributorId;
-      if (!speakerId || /[\r\n\u2028\u2029\\:\[\]{}<>\x60]/u.test(part.text.normalize("NFKC"))) continue;
+      if (
+        !speakerId ||
+        /[\r\n\u2028\u2029\\:\[\]{}<>\x60]/u.test(part.text.normalize("NFKC").replace(/(?<=\d):(?=\d)/gu, ""))
+      )
+        continue;
       const quote = firstSceneQuote(part.text);
       if (!quote || !/[.!?…—]["”]$/u.test(quote)) continue;
       if (/—["”]$/u.test(quote) && !/[\p{L}\p{N}]/u.test(quote.replace(emphasizedWord, ""))) continue;
@@ -585,14 +590,28 @@ export function readScenePassage(
       // A stray cue introducing a sentence or quote is layout only. Do
       // this after attribution so it cannot create speech or an invitation.
       // Inside an ordinary sentence the same text can be a literal sign.
-      if (publicRoom && scope.planners?.length && !part.actors && !part.narratorOnly)
-        part.text = part.text
-          .replace(/(["“]|[.!?…][ \t]+)\[plan\][ \t]+(?=\S)/gu, "$1")
-          // Only remove a cue between complete quotes separated by stage directions.
-          .replace(
-            /^((?:(?:"[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)[ \t]+\*[^*"“”\r\n]+\*[ \t]+)+)\[plan\][ \t]+("[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)$/u,
-            "$1$2",
-          );
+      if (!publicRoom || !scope.planners?.length || part.actors || part.narratorOnly || !part.text.includes("[plan]"))
+        continue;
+      // A resident may restart mid-sentence in a later quote. Strip a
+      // misplaced control only inside complete quotes in their contribution.
+      const opening = part.contributorId && scope.planners.includes(part.contributorId) && firstSceneQuote(part.text);
+      if (opening)
+        part.text =
+          opening +
+          part.text
+            .slice(opening.length)
+            .replace(
+              /^([ \t]+\p{Lu}[^"“”\\:\[\]\r\n\u2028\u2029]*[.!?…][ \t]+)("[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)/u,
+              (_, lead: string, quote: string) =>
+                lead + quote.replace(/([,:—–][ \t]*)\[plan\][ \t]+(?=[^"”\s])/gu, "$1"),
+            );
+      part.text = part.text
+        .replace(/(["“]|[.!?…][ \t]+)\[plan\][ \t]+(?=\S)/gu, "$1")
+        // Only remove a cue between complete quotes separated by stage directions.
+        .replace(
+          /^((?:(?:"[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)[ \t]+\*[^*"“”\r\n]+\*[ \t]+)+)\[plan\][ \t]+("[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)$/u,
+          "$1$2",
+        );
     }
   }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);

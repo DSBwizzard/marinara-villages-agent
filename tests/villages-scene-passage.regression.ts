@@ -1920,12 +1920,26 @@ await runCase("scene-passage/voice", async () => {
   }
   for (const line of [
     "“The sign reads [plan] today.”",
+    "“The sign reads: [plan] today.”",
+    "“Well — [plan] today.”",
+    "“Well.” “The sign reads: [plan] today.”",
+    "“Wait.” Kit: “The sign reads: [plan] today.”",
+    "“Wait.” The card says: “Code: [plan] today.”",
+    "“Wait.” Kit: “Yes.” She nods. “It says: [plan] today.”",
     "“a[plan]b”",
     '" *MENU* [plan] "',
     '"Fine." *She nods.* [plan] "Unfinished',
   ]) {
     const literal = readScenePassage("Mara: " + line, exchange, identify, true);
     assert.deepEqual(literal.value?.segments, [{ kind: "narration", contributorId: "mara", text: line }]);
+  }
+  for (const gap of [": ", " — ", "—", ", "]) {
+    const lead = '“Wait.” She pauses. "Well' + gap;
+    const text = lead + '[plan] tomorrow?"';
+    const reply = readScenePassage("Mara: " + text, exchange, identify, true).value;
+    assert.deepEqual(reply?.segments, [{ kind: "narration", contributorId: "mara", text: lead + 'tomorrow?"' }]);
+    for (const line of [text, "Mara: " + text.slice(0, -1), "Mara: The card says: [plan] today."])
+      assert(readScenePassage(line, exchange, identify, true).value?.segments[0].text.includes("[plan]"));
   }
   const spoken = "Private line: the telephone is yours.";
   assert.equal(readScenePassage("Mara: “" + spoken + "”", exchange, identify)?.value?.segments[0].text, spoken);
@@ -2375,6 +2389,21 @@ await runCase("scene-passage/trailer", async () => {
     const reply = readScenePassage(text + deed, group, names, true);
     assert(reply.value && !reply.value.keep, text);
   }
+  const exchangeAtNoon = readScenePassage(
+    "Mara: “But at 12:30 I—” Kit looks up. “I know.”\nKit: “Sorry.”\nMara: “Let me finish.”",
+    group,
+    names,
+    true,
+  ).value!;
+  assert.deepEqual(
+    exchangeAtNoon.segments.map((s) => [s.speakerId, s.text]),
+    [
+      ["mara", "But at 12:30 I—"],
+      [undefined, "Kit looks up. “I know.”"],
+      ["kit", "Sorry."],
+      ["mara", "Let me finish."],
+    ],
+  );
   const emphasized = "Mara: “I *did* ask!” *Kit shrugs.* “I heard.”";
   const styledReply = readScenePassage(emphasized + deed, group, names, true).value!;
   assert(styledReply.keep?.length);
