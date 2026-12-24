@@ -613,25 +613,26 @@ export function createSceneWriting({
         }
       }
       const group = passage?.kind === "room" && passage.actors.length > 1 && !passage.privateGuidance && !unaware.size;
-      const sharedStart = (people: typeof cast, remote = false) => {
+      const useProfileNames = (people: typeof cast) =>
+        group && people.length === labels.length && people.every((p, i) => p.name === labels[i]);
+      const sharedStart = (people: typeof cast, remote = false, assessment = "") => {
         const solo = !people.length;
         // The profiles already name these speakers. Only spell out captions
         // when an alias, an ambiguous name or another format needs them.
-        const speech =
-          group && people.length === labels.length && people.every((p, i) => p.name === labels[i])
-            ? "Put speech on its own line with the speaker’s full name, a colon and their words in double quotes. The name introduces the speaker, so one reply can follow another directly. Give action and atmosphere their own paragraphs."
-            : (people.length > 1
-                ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
-                : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
-              "\n" +
-              labels.map((label) => label + ": “…”").join(" or ");
+        const speech = useProfileNames(people)
+          ? "Use a dialogue script interspersed with prose. Copy the speaker’s name exactly as shown at the start of their profile, without the ID. Each spoken line, even a quick interruption or comeback, gets its own line:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
+          : (people.length > 1
+              ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
+              : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
+            "\n" +
+            labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "Follow the conversation as it unfolds. Let a remark catch someone’s attention, interrupt a thought or hang in the air. Follow what people want from each other. Give each voice its own rhythm and vocabulary. Leave new offers open for the player to answer. " +
+                ? "You are the GM of a character-driven social game. Write an unfolding conversation. Being in earshot gives someone a chance to listen. Let the people with a stake in this moment carry it. Stay with what the people in the exchange want from one another. Each has their own voice, sense of humor and reasons for speaking or holding back. Leave new offers open for the player. " +
                   ownership +
                   " " +
                   publicView
@@ -685,12 +686,13 @@ export function createSceneWriting({
                   {
                     text:
                       (group
-                        ? "Write the public scene directly as dialogue and narration. "
+                        ? "Write the public scene directly. "
                         : "Write the public scene directly in natural paragraphs. ") +
                       (labels.length ? speech : "Keep private reflections internal."),
                   },
                 ]
               : []),
+            ...(assessment ? [{ text: assessment }] : []),
           ],
         };
       };
@@ -747,7 +749,9 @@ export function createSceneWriting({
             " invites the player to meet later or suggests when, even with details open, " +
             (planning.length === 1
               ? "start their line with " + planning[0].name + ": [plan] “…”"
-              : "put [plan] between the speaker’s colon and the opening quote") +
+              : useProfileNames(people)
+                ? "give the invitation its own line as Profile name: [plan] “words”. Keep a suggestion open. Only entries in confirmedAppointments are bookings shared here"
+                : "put [plan] between the speaker’s colon and the opening quote") +
             ". Keep the invitation in that spoken line."
           : "";
         const submissionText = remote
@@ -776,6 +780,13 @@ export function createSceneWriting({
                   "Continue with the residents and the world only." +
                     (attempt ? " " + outcome : " No player action or handoff."),
                 ].join("\n");
+        const exchange = group && peers && reaction;
+        // Submission-specific eligibility follows history, outside both cache boundaries.
+        const subject = [
+          ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
+          ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
+          ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
+        ].join(" ");
         const changes = reaction
           ? [
               peers
@@ -783,16 +794,16 @@ export function createSceneWriting({
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
-              ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
-              ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
-              ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
+              ...(!exchange && subject ? [subject] : []),
               peers
                 ? "Keep the listener’s lasting feelings in first person, without retelling events or assuming a reply."
                 : "Keep what still matters in the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
+        // Keep the private record with the format. After the player's words,
+        // bring the writer back to the exchange, with no assigned speaking turns.
         const blocks = buildVenueSceneBlocks({
-          ...sharedStart(people, remote),
+          ...sharedStart(people, remote, exchange ? changes : ""),
           ...((remote || solo) && { format: [{ text: format }] }),
           transcript: history.filter(({ block }) => block.transcript).map(({ block }) => block),
           frameAfterRecall: true,
@@ -838,7 +849,7 @@ export function createSceneWriting({
                   ].join("\n")
                 : "",
             },
-            { text: peers ? "" : changes },
+            { text: exchange ? subject : peers ? "" : changes },
           ],
           circumstances: [
             ...references.filter((part) => !background(part)).map(({ block }) => block),
@@ -870,7 +881,13 @@ export function createSceneWriting({
           blocks,
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
-          peers ? changes : undefined,
+          exchange
+            ? "Play this exchange out. When residents engage each other, let a remark draw a reply and give the first speaker a chance to come right back. When the player is talking to someone personally, stay with that person. Leave the rest of the room out of the exchange unless someone has a reason to interrupt." +
+                (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
+                " End with the private [memories] line."
+            : peers
+              ? changes
+              : undefined,
         );
         return {
           fitted,

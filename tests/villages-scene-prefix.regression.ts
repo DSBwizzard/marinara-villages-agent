@@ -260,6 +260,10 @@ await runCase("scene-prefix/duplicate-captions", async () => {
   host.model.chatComplete = async (messages) => {
     if (++calls === 2) {
       assert(!messages.some(({ content }) => content.includes(thought)));
+      assert(
+        !messages.some(({ content }) => content.includes("Profile name:")),
+        "ambiguous speakers need their supplied labels",
+      );
       assert(!messages.some(({ role, content }) => role === "assistant" && content.includes("the wren is back.")));
       assert(
         !messages.some(({ content }) => content.includes("the wren is back.")),

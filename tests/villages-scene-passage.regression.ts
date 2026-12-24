@@ -541,22 +541,28 @@ await runCase("scene-passage/full-room", async () => {
       assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
       const format = messages[1].content;
-      assert(messages[0].content.startsWith("## Writing direction\n\nFollow the conversation as it unfolds"));
-      assert(messages[0].content.includes("its own rhythm and vocabulary"));
+      assert(
+        messages[0].content.startsWith("## Writing direction\n\nYou are the GM of a character-driven social game"),
+      );
+      assert(messages[0].content.includes("own voice, sense of humor"));
       assert(messages[0].content.includes("Leave their next choice open"));
       assert(format.includes("original speaker or witnessed deed"));
-      assert(format.includes("as dialogue and narration"));
-      assert(format.includes("one reply can follow another directly"));
+      assert(format.includes("dialogue script"));
+      assert(format.includes("quick interruption or comeback"));
       const names = ["Mara", "jay", "kit", "nell"];
-      assert(format.includes("Put speech on its own line"));
-      assert(format.includes("speaker’s full name, a colon"));
+      assert(format.includes("Profile name: “words”"));
+      assert(format.includes("exactly as shown at the start of their profile, without the ID"));
+      assert(!messages.some((m) => m.content.includes("Full name:")));
+      assert(format.includes("Keep narration and actions outside the dialogue"));
       assert(format.includes("what someone chose then"));
       for (const name of names) {
         assert(!format.includes(name + ":"), "The format must not script a turn for each resident");
         assert(messages[0].content.includes("## Character: " + name));
       }
       assert(!messages.some((m) => m.content.includes("Name: ")), "Do not model a placeholder speaker");
-      assert(messages.some((m) => m.content.includes("put [plan] between the speaker’s colon and the opening quote")));
+      assert(
+        messages.some((m) => m.content.includes("give the invitation its own line as Profile name: [plan] “words”")),
+      );
       const sharedHours = messages.flatMap((m) => m.content.split("\n").filter((s) => s.includes(": Thu free ")));
       assert.equal(sharedHours.length, 1);
       assert(sharedHours[0].startsWith("All residents here:"));
@@ -566,10 +572,14 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes("without retelling events"));
       assert(changes.includes("[memories]: [] for passing reactions"));
       assert(changes.includes("someone’s own words"));
-      assert.equal(messages.at(-1)!.content, changes);
+      assert.equal(changes, format);
+      const continuation = messages.at(-1)!.content;
+      assert(continuation.includes("come right back"));
+      assert(continuation.includes("talking to someone personally"));
+      assert(!continuation.includes("perspective"));
       assert(!changes.includes("[plan]") && changes.includes("[action ID]:"));
       assert(changes.includes("without retelling events or assuming a reply"));
-      assert(messages[0].content.includes("Leave new offers open for the player to answer"));
+      assert(messages[0].content.includes("Leave new offers open for the player"));
       const schedule = messages.findIndex((m) => m.content.includes(sharedHours[0]));
       assert(schedule > 1 && schedule < messages.length - 3);
       assert(messages[schedule].content.includes(sharedHours[0] + "\nIf a resident with listed hours invites"));
@@ -642,7 +652,7 @@ await runCase("scene-passage/full-room", async () => {
           .join("\n");
         assert.doesNotMatch(reference, /\[memories\]/u);
         assert.match(reference, /For scheduling only\.[\s\S]*\[plan\]/u);
-        assert.match(messages.at(-1)!.content, /\[action ID\][^\n]*\[memories\]/u);
+        assert.match(messages[1].content, /\[action ID\][^\n]*\[memories\]/u);
         assert(reference.includes("Private Perspectives") && reference.includes("I trust them."));
         assert(reference.includes("Never use opinions as testimony or assume reciprocity."));
         assert(!reference.includes("private impressions cannot transfer credit"));
@@ -662,7 +672,7 @@ await runCase("scene-passage/full-room", async () => {
         assert.doesNotMatch(JSON.stringify(messages), /hiding place|code is amber/);
         // A gesture before an unlabelled quote does not identify the speaker.
         assert.equal(messages.findLast((m) => m.role === "assistant")!.content, kettleReply);
-        assert(messages[1].content.includes("Put speech on its own line"));
+        assert(messages[1].content.includes("Profile name: “words”"));
         return {
           content:
             tea
@@ -672,7 +682,9 @@ await runCase("scene-passage/full-room", async () => {
             JSON.stringify([
               {
                 owner: "mara",
-                ...(messages.at(-1)!.content.includes("Omit about for player speech.") ? {} : { about: "player" }),
+                ...(messages.some((m) => m.content.includes("Omit about for player speech."))
+                  ? {}
+                  : { about: "player" }),
                 perspective: "I feel wanted.",
               },
               { owner: "jay", about: "mara", perspective: "I envy her nerve. I thought Kit had asked first." },
@@ -778,7 +790,7 @@ await runCase("scene-passage/full-room", async () => {
         assert.equal(episode(reopened, "cup-heard").e.segments[0].speakerId, "jay");
         reopened.model.chatComplete = async (messages) => {
           assert.equal(messages.findLast((m) => m.role === "assistant")!.content, "jay: “I heard her.”");
-          assert(messages.at(-1)!.content.includes("Exclude the player’s speech"));
+          assert(messages.some((m) => m.content.includes("Exclude the player’s speech")));
           assert(!messages.at(-2)!.content.includes("Keep it casual"));
           return {
             content:
@@ -1613,7 +1625,7 @@ await runCase("scene-passage/shared-trip", async () => {
     const s = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     const destination = s.moveWithDestinations.find((r: { actorId: string }) => r.actorId === "mara").zoneIds[0];
     h.model.chatComplete = async (messages) => {
-      assert(!messages[0].content.includes("Follow the conversation as it unfolds"));
+      assert(!messages[0].content.includes("Being in earshot gives someone a chance to listen"));
       return { content: "[move together] " + words, finishReason: "stop" };
     };
     const changed = await h.app.inject({
