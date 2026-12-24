@@ -274,6 +274,9 @@ export function sharedSceneExchange(
     };
   }
   let splitAudience = false;
+  // Provenance also covers sound and indirect dependencies. Only visible,
+  // attributed contributions can support a private reaction in this exchange.
+  const witnessed = new Set<string>();
   const inputs = new Map<string, { words: string; speech: string }>();
   const provenance: Record<string, string[]> = {};
   const add = (key: string, unit: string) => {
@@ -309,6 +312,7 @@ export function sharedSceneExchange(
       continue;
     if (words.prefix) splitAudience = true;
     // Keep the search cue independent of the captions and the witness list.
+    witnessed.add(continuitySourceUnit(proof));
     const quoted = JSON.stringify(row.text);
     inputs.set(row.id, { words: quoted, speech: words.prefix + playerLabel + ": " + quoted });
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
@@ -404,6 +408,8 @@ export function sharedSceneExchange(
         )
           ? performerLabel(actor)
           : undefined;
+      if (row.text === line.content && ((channel === "words" && line.speakerId && line.name) || performer))
+        witnessed.add(episodeUnit(episode, line.id));
       const contribution =
         line.contributorId &&
         row.text === line.content &&
@@ -452,6 +458,7 @@ export function sharedSceneExchange(
   if (intact) reply = sharedParagraphs(episode, reply, audience);
   return {
     splitAudience,
+    witnessed,
     exchange: {
       player: [...inputs.values()].map((input) => input.words).join("\n"),
       speech: [...inputs.values()].map((input) => input.speech).join("\n"),

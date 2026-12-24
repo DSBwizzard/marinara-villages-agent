@@ -64,9 +64,26 @@ export function relationshipAttitudes(
   provenance: Record<string, string[]>,
   owners = actors,
 ) {
+  return relationshipViews(collection, actors, views, owners).map(({ owner, view, ...row }) => {
+    if (view) {
+      const units = (provenance[continuityHolderKey(owner)] ??= []);
+      const unit = continuityVersionUnit(view.version.id);
+      if (!units.includes(unit)) units.push(unit);
+    }
+    return row;
+  });
+}
+
+/** Retain the exact eligible head until each consumer has bound its own evidence. */
+export function relationshipViews(
+  collection: ContinuityCollection,
+  actors: Extract<ContinuityHolder, { kind: "actor" }>[],
+  views: ContinuityView[],
+  owners = actors,
+) {
   const perspectives = latestPerspectives(collection);
-  const eligible = new Set(views.map((v) => v.version.id));
-  const rows = owners
+  const eligible = new Map(views.map((v) => [v.version.id, v]));
+  return owners
     .filter((owner) => owner.id !== "player")
     .flatMap((owner) =>
       actors.flatMap((subject) => {
@@ -74,19 +91,19 @@ export function relationshipAttitudes(
         const key = relationshipKey(owner, subject);
         const current = perspectives.get(key);
         if (!current?.text || (current.id && !eligible.has(current.id))) return [];
-        return [{ for: owner.id, about: subject.id, perspective: current.text, owner, version: current.id }];
+        return [
+          {
+            for: owner.id,
+            about: subject.id,
+            perspective: current.text,
+            owner,
+            view: current.id ? eligible.get(current.id) : undefined,
+          },
+        ];
       }),
     )
     .sort((a, b) => Number(b.about === "player") - Number(a.about === "player"))
     .slice(0, 16);
-  return rows.map(({ owner, version, ...row }) => {
-    if (version) {
-      const units = (provenance[continuityHolderKey(owner)] ??= []);
-      const unit = continuityVersionUnit(version);
-      if (!units.includes(unit)) units.push(unit);
-    }
-    return row;
-  });
 }
 
 function targets(views: ContinuityView[]): ContinuityTarget[] {

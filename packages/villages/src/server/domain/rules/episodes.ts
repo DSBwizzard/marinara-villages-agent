@@ -694,6 +694,13 @@ export function selectEpisodeHistory(
       );
 
     return {
+      // Reactions may be grounded in a silent deed. Use the same projected,
+      // appointment-filtered history without widening incidental dialogue recall.
+      reactionSources: new Map(
+        incidental
+          .filter(({ episode }) => episode.sceneId && episode.continuityVersionIds.length)
+          .map(({ view }) => [view.id, view]),
+      ),
       incidentalSharedRecall: incidental
         .toReversed()
         .filter(sharedWords)
