@@ -805,14 +805,26 @@ export function narrationContinuityContext(
     local,
     passage || focusedActorId ? audience : undefined,
   );
-  if (appointments.confirmedAppointments || (localHistory && appointments.recentAppointments))
+  // An earlier suggestion can still be in the transcript. Show the current
+  // shared record even when it is empty, without exposing private bookings.
+  const showCalendar = sharedRoom && passage?.kind === "room" && !passage.privateGuidance;
+  if (showCalendar || appointments.confirmedAppointments || (localHistory && appointments.recentAppointments))
     parts.push({
       ...emptyPart(),
       ...(localHistory && { passageReference: true as const }),
       block: {
-        text: JSON.stringify(
-          localHistory ? appointments : { confirmedAppointments: appointments.confirmedAppointments },
-        ),
+        text:
+          JSON.stringify(
+            localHistory
+              ? { ...(showCalendar && { confirmedAppointments: [] }), ...appointments }
+              : { confirmedAppointments: appointments.confirmedAppointments },
+          ) +
+          (showCalendar && !appointments.confirmedAppointments
+            ? "\nNo current booking shared here. Agreeing to meet leaves the hour open until both accept it."
+            : "") +
+          (showCalendar && (appointments.confirmedAppointments || appointments.recentAppointments)
+            ? "\nA booking does not prove attendance."
+            : ""),
         evidenceId: "confirmed-appointments",
       },
     });

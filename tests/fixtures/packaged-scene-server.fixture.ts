@@ -189,7 +189,7 @@ export async function packagedSceneServer(
     }),
     chatComplete: async (messages: any[], _options?: unknown) => {
       calls++;
-      if (messages.some((row) => row.content.includes("Write the public scene directly in natural paragraphs."))) {
+      if (messages.some((row) => row.content.includes("Write the public scene directly"))) {
         assert(messages.some((row) => row.content === "## Current player submission"));
         return {
           content: "Mara says, “Hello there.”",

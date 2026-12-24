@@ -459,8 +459,11 @@ export function createSceneWriting({
     const listeners = local.filter((id) => !unaware.has(id));
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
+    const ownership =
+      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
-      "Let the person addressed answer in their own voice. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. Improvise feelings, gestures, atmosphere and what people want next. The game handles access and bookings.";
+      "Let the person addressed respond in their own voice. Let their concerns and relationships shape who joins in and what they notice, say and leave unsaid. Follow the give and take as a remark or gesture changes what someone says next. A quiet gesture can be enough. " +
+      ownership;
     const settingProfile = JSON.stringify({
       player: player.name,
       world: village.worldName,
@@ -604,28 +607,42 @@ export function createSceneWriting({
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
           );
           if (label) {
-            labels.push(label + ": “…”");
+            labels.push(label);
             named.push(characterId);
           }
         }
       }
-      const sharedStart = (people: typeof cast, remote = false) => {
+      const group = passage?.kind === "room" && passage.actors.length > 1 && !passage.privateGuidance && !unaware.size;
+      const useProfileNames = (people: typeof cast) =>
+        group && people.length === labels.length && people.every((p, i) => p.name === labels[i]);
+      const sharedStart = (people: typeof cast, remote = false, assessment = "") => {
         const solo = !people.length;
+        // The profiles already name these speakers. Only spell out captions
+        // when an alias, an ambiguous name or another format needs them.
+        const speech = useProfileNames(people)
+          ? "Use a dialogue script interspersed with prose. Copy the speaker’s name exactly as shown at the start of their profile, without the ID. Each spoken line, even a quick interruption or comeback, gets its own line:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
+          : (people.length > 1
+              ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
+              : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
+            "\n" +
+            labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
-              : residentDirection + " " + publicView,
+              : group
+                ? "You are the GM of a character-driven social game. Write an unfolding conversation. Being in earshot gives someone a chance to listen. Let the people with a stake in this moment carry it. Stay with what the people in the exchange want from one another. Each has their own voice, sense of humor and reasons for speaking or holding back. Leave new offers open for the player. " +
+                  ownership +
+                  " " +
+                  publicView
+                : residentDirection + " " + publicView,
           ...(!remote && unaware.size
             ? [
                 "These occupants have not noticed the intrusion: " +
                   JSON.stringify([...unaware]) +
-                  ". They can remain unaware. For discovery, use a separate Name: “words” line or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
+                  ". They can remain unaware. For discovery, give them a separate spoken line with their name or begin their visible response with [action ID]: using the actor ID. No retroactive knowledge.",
               ]
-            : []),
-          ...(people.length > 1
-            ? ["Let people respond to each other when it matters. Leave room for an intimate answer."]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
@@ -658,22 +675,24 @@ export function createSceneWriting({
             })),
           format: [
             {
-              text: "Stay here through the last line. Improvise the present. Recall only established details from the latest witnessed change or corrected facts. Keep roles and terms exact. Let people be unsure of the rest. Questions supply no facts. Only a completed handoff transfers possession.",
+              text:
+                "Continue from the last exchange. Respect the latest witnessed events and corrections. An offer alone changes no agreement or possession." +
+                (group
+                  ? " Credit the original speaker or witnessed deed even when someone retells it differently. Distinguish what someone chose then from what they want now. Leave unknowns open."
+                  : ""),
             },
             ...(!remote && !solo
               ? [
                   {
                     text:
-                      "Write the public scene directly in natural paragraphs. " +
-                      (labels.length
-                        ? (people.length > 1
-                            ? "Put speech on its own line as below. Keep gestures and scenery in separate paragraphs.\n"
-                            : "In ordinary conversation begin each speaker’s paragraph with Name: and keep dialogue and gestures together. Leave scenery unlabelled.\n") +
-                          labels.join("\n")
-                        : "Keep private reflections internal."),
+                      (group
+                        ? "Write the public scene directly. "
+                        : "Write the public scene directly in natural paragraphs. ") +
+                      (labels.length ? speech : "Keep private reflections internal."),
                   },
                 ]
               : []),
+            ...(assessment ? [{ text: assessment }] : []),
           ],
         };
       };
@@ -699,10 +718,15 @@ export function createSceneWriting({
         const references = selectedContext.parts.filter(
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
+        // A listener's interpretation can disagree with the witnessed exchange.
+        // Keep the original evidence block and its fitting dependencies outside current facts.
+        const background = ({ block }: (typeof references)[number]) =>
+          group && (block.evidenceId === "relationship-attitudes" || block.evidenceId?.startsWith("room-context:"));
         const solo = !passage.actors.length;
         const residents = people.filter((p) => findCardCharacter(village, p.characterId)).length;
         const peers = residents > 1;
-        const singleSpeech = writerSubmission.filter((part) => part.kind === "speech").length === 1;
+        const speeches = writerSubmission.filter((part) => part.kind === "speech").length;
+        const singleSpeech = speeches === 1;
         const attempt = writerSubmission.some((part) => part.kind === "attempt");
         const reaction =
           passage.kind === "room" &&
@@ -715,13 +739,20 @@ export function createSceneWriting({
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
-          "Show its outcome once through reactions or observable changes. It can fail. Keep concealed details private.";
+          "Show its outcome once. It can fail. Keep concealed details private." +
+          (reaction && attempt
+            ? " Start the player’s own visible deed with [action player]: in a separate paragraph. Leave it out if no such deed is witnessed."
+            : "");
         const cue = planning.length
           ? "If " +
-            (planning.length === 1 ? planning[0].name : "a listed resident") +
-            " invites the player to meet later or proposes a time, begin that paragraph with " +
-            (planning.length === 1 ? planning[0].name : "Name") +
-            ": [plan] “…” so the player can arrange it. Only confirmed appointments are booked."
+            (planning.length === 1 ? planning[0].name : "a resident with listed hours") +
+            " invites the player to meet later or suggests when, even with details open, " +
+            (planning.length === 1
+              ? "start their line with " + planning[0].name + ": [plan] “…”"
+              : useProfileNames(people)
+                ? "give the invitation its own line as Profile name: [plan] “words”. Keep a suggestion open. Only entries in confirmedAppointments are bookings shared here"
+                : "put [plan] between the speaker’s colon and the opening quote") +
+            ". Keep the invitation in that spoken line."
           : "";
         const submissionText = remote
           ? player.name +
@@ -732,10 +763,7 @@ export function createSceneWriting({
             "\nOnly these words arrived this turn. Answer each part from what you heard. Say when something was out of sight."
           : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
             ? player.name +
-              (writerSubmission[0].kind === "speech"
-                ? " speaks only (no action or handoff)."
-                : " attempts only this action. " + outcome) +
-              (cue ? " " + cue : "") +
+              (writerSubmission[0].kind === "speech" ? " says:" : " attempts only this action. " + outcome) +
               "\n" +
               writerInput
             : passage.privateGuidance || solo
@@ -750,53 +778,81 @@ export function createSceneWriting({
                   ),
                   "",
                   "Continue with the residents and the world only." +
-                    (attempt ? " " + outcome : " No player action or handoff.") +
-                    (cue ? "\n\n" + cue : ""),
+                    (attempt ? " " + outcome : " No player action or handoff."),
                 ].join("\n");
+        const exchange = group && peers && reaction;
+        // Submission-specific eligibility follows history, outside both cache boundaries.
+        const subject = [
+          ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
+          ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
+          ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
+        ].join(" ");
         const changes = reaction
           ? [
               peers
-                ? 'End with a private line [memories]: [] unless a lasting view changed. For a change use [memories]: [{"owner":"listener ID","about":"speaker ID","perspective":"my complete current view"}] based on their words or [action ID]: deed.'
+                ? 'Mark a deed that changes a relationship with [action ID]: in its own paragraph. End with a separate line [memories]: [] for passing reactions. Only if someone’s own words or marked deed this turn changed a witness’s view, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
-              ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
-              ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
-              "Once per direction. Write in first person in one or two short sentences. Keep what still matters from before, including conflicting feelings or boundaries. Never assume another mind.",
+              ...(!exchange && subject ? [subject] : []),
+              peers
+                ? "Keep the listener’s lasting feelings in first person, without retelling events or assuming a reply."
+                : "Keep what still matters in the listener’s first-person view, without retelling events.",
             ].join(" ")
           : "";
+        // Keep the private record with the format. After the player's words,
+        // bring the writer back to the exchange, with no assigned speaking turns.
         const blocks = buildVenueSceneBlocks({
-          ...sharedStart(people, remote),
+          ...sharedStart(people, remote, exchange ? changes : ""),
           ...((remote || solo) && { format: [{ text: format }] }),
           transcript: history.filter(({ block }) => block.transcript).map(({ block }) => block),
           frameAfterRecall: true,
           conversation: history.filter(({ block }) => !block.transcript).map(({ block }) => block),
           frame: [
             {
-              text: JSON.stringify({
-                ...frame,
-                people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
-                ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
-              }),
+              text:
+                (group
+                  ? "presentHereNow sets who can hear this exchange. Listening can be silent. The game handles arrivals and departures.\n"
+                  : "") +
+                JSON.stringify({
+                  ...frame,
+                  people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
+                  ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
+                }),
             },
           ],
           metadata: [
+            ...references.filter(background).map(({ block }) => block),
             {
               text: asides?.length
                 ? "Private subtext for the writer only. These are silent thoughts, neither actions nor dialogue.\n" +
                   JSON.stringify(asides.map((part) => part.text))
                 : "",
             },
-            { text: changes },
             {
               text: planning.length
-                ? "Current hours replace earlier claims. Each resident knows their own.\n" +
-                  planning.map((p) => p.text).join("\n")
+                ? [
+                    "For scheduling only. Current hours supersede earlier claims. Each resident knows their own.",
+                    ...(planning[0].opening ? [planning[0].opening] : []),
+                    ...Array.from(
+                      Map.groupBy(planning, (p) => p.text),
+                      ([hours, rows]) =>
+                        (rows.length === 1
+                          ? rows[0].name
+                          : rows.length === people.length
+                            ? "All residents here"
+                            : JSON.stringify(rows.map((p) => p.name))) +
+                        ": " +
+                        hours,
+                    ),
+                    cue,
+                  ].join("\n")
                 : "",
             },
+            { text: exchange ? subject : peers ? "" : changes },
           ],
           circumstances: [
-            ...references.map(({ block }) => block),
+            ...references.filter((part) => !background(part)).map(({ block }) => block),
             ...(passage.meetLocal
               ? [
                   {
@@ -809,15 +865,29 @@ export function createSceneWriting({
                 ? [{ text: person.name + " is a visiting guest." }]
                 : [],
             ),
+            {
+              text:
+                !group && !remote && !solo && history.length
+                  ? "Use the original speaker’s words or witnessed action for who did what. Questions, echoes and private impressions cannot transfer credit."
+                  : "",
+            },
           ],
         });
+        const input = reaction
+          ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
+          : submissionText;
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          reaction
-            ? (writerSubmission.some((p) => p.kind === "speech") ? "[spoken] " : "[action] ") + submissionText
-            : submissionText,
+          input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
+          exchange
+            ? "Play this exchange out. When residents engage each other, let a remark draw a reply and give the first speaker a chance to come right back. When the player is talking to someone personally, stay with that person. Leave the rest of the room out of the exchange unless someone has a reason to interrupt." +
+                (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
+                " End with the private [memories] line."
+            : peers
+              ? changes
+              : undefined,
         );
         return {
           fitted,
@@ -1256,7 +1326,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. Stay in the player’s viewpoint. Put each stretch of speech on its own line as Name: “words”, using a listed speaker. Put gestures and other narration in separate paragraphs. Repeat the name when speech resumes. Player Do is an attempt."
+            ? "Write plain paragraphs. Stay in the player’s viewpoint. Start each spoken line with a listed speaker’s name, a colon and their words in quotation marks. Put gestures and other narration in separate paragraphs. Repeat the name when speech resumes. Player Do is an attempt."
             : roomChange
               ? "On success start the first line with [room] followed by the lasting physical fact." +
                 (changedRoom

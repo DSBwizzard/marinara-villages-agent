@@ -162,7 +162,7 @@ export function scenePlanningContext(world: VillageState, scene: VenueScene, act
         const on = days.filter((d) => row.days.includes(d.weekday)).map((d) => d.weekday.slice(0, 3));
         return on.length ? [on.join("/") + " " + row.start + "–" + row.end] : [];
       });
-      opening = "Public hours here: " + (windows.join(", ") || "closed these three days") + ".\n";
+      opening = "Public hours here: " + (windows.join(", ") || "closed these three days") + ".";
     }
     const hours = days
       .map((day) => {
@@ -190,9 +190,9 @@ export function scenePlanningContext(world: VillageState, scene: VenueScene, act
       : suggested && scene.activeIds.every((a) => suggested.heardBy.includes(a))
         ? " Suggested, not booked."
         : "";
-    const text = opening + resident.cardSnapshot.name + ": " + hours + "." + status;
+    const text = hours + "." + status;
     hoursHere = null;
-    return [{ id, name: resident.cardSnapshot.name, text }];
+    return [{ id, name: resident.cardSnapshot.name, opening, text }];
   });
 }
 
