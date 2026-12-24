@@ -116,7 +116,7 @@ export function incidentalHistory<T extends { episode: AcceptedEpisode; view: Pr
       appointmentUnits.set(source.episodeId, units);
     }
   }
-  const incidental = candidates.map((row) => {
+  return candidates.map((row) => {
     const units = appointmentUnits.get(row.episode.id);
     if (!units) return row;
     const inputs = new Set(
@@ -133,12 +133,11 @@ export function incidentalHistory<T extends { episode: AcceptedEpisode; view: Pr
       },
     };
   });
-  return { incidental, appointmentUnits };
 }
 
 export function lastSharedEncounter(
   candidates: { episode: AcceptedEpisode; view: ProjectedHistory; index: number }[],
-  current: { sceneId: string; zoneId: string; ids: readonly string[]; after: number; sharedPlaceId?: string },
+  current: { sceneId: string; zoneId: string; ids: readonly string[]; after: number },
   holderKeys: Set<string>,
   recall?: RecallPriority,
 ) {
@@ -185,7 +184,7 @@ export function lastSharedEncounter(
     for (; i >= 0 && views.length < 3; i--) {
       const { episode, view } = exchanges[i];
       if (episode.sceneId !== meeting.sceneId || sharedZones(episode).encounter !== zone) break;
-      const excerpt = current.sharedPlaceId ? view : witnessedMoment(episode, view, id, zone, recall);
+      const excerpt = witnessedMoment(episode, view, id, zone, recall);
       if (excerpt) views.push(excerpt);
     }
     return views;

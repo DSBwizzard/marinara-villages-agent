@@ -37,7 +37,7 @@ export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => s
       counts = new Map<string, number>();
     for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
     for (const term of counts.keys()) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
-    return { row, index, counts, length: tokens.length, score: 0, specificity: 0 };
+    return { row, index, counts, length: tokens.length, score: 0, specificity: 0, uniqueMatch: false };
   });
   const average = documents.reduce((sum, row) => sum + row.length, 0) / Math.max(1, rows.length);
   for (const row of documents) {
@@ -47,6 +47,7 @@ export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => s
     for (const term of terms) {
       const frequency = row.counts.get(term) ?? 0,
         count = frequencies.get(term) ?? 0;
+      if (frequency && count === 1 && term.length > 1) row.uniqueMatch = true;
       if (frequency)
         row.score +=
           (Math.log(1 + (rows.length - count + 0.5) / (count + 0.5)) * frequency * 2.2) /

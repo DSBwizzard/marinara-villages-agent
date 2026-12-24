@@ -16,6 +16,7 @@ import {
   narrationContinuityContext,
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { continuitySourceUnit } from "../packages/villages/src/server/domain/rules/continuity.js";
+import { rejoinedSceneListeners } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { rankRecallText } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { estimatedTextTokens } from "../packages/villages/src/server/domain/rules/text-recall.js";
 import { repairSceneLine } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
@@ -654,8 +655,8 @@ async function checkGroupRecall() {
   }
 }
 
-async function checkDepartedSpeaker() {
-  const h = await packagedSceneServer({
+function changingGroup() {
+  return packagedSceneServer({
     rawCompletion: true,
     configure(w, now) {
       w.spontaneousEvents = false;
@@ -665,12 +666,13 @@ async function checkDepartedSpeaker() {
         { startMinute: 0, endMinute: 721, venueId: "mill", zoneId: "common", activity: "Here", flexible: true },
         {
           startMinute: 721,
-          endMinute: 1440,
+          endMinute: 723,
           venueId: w.venues[1].id,
           zoneId: "exterior",
           activity: "Away",
           flexible: true,
         },
+        { startMinute: 723, endMinute: 1440, venueId: "mill", zoneId: "common", activity: "Returned", flexible: true },
       ];
       w.villagers.push({
         ...structuredClone(mara),
@@ -685,6 +687,43 @@ async function checkDepartedSpeaker() {
       });
     },
   });
+}
+async function checkReunion() {
+  const start = Date.now();
+  const h = await changingGroup();
+  try {
+    const prompts: string[] = [];
+    h.model.chatComplete = async (messages) => {
+      prompts.push(messages.map((m) => m.content).join("\n"));
+      return { content: "Mara: “Fine.”", finishReason: "stop" };
+    };
+    const first = await send(h, "together", "Let’s choose a table.");
+    assert(first.activeIds.includes("kit"));
+    mock.timers.tick(120000);
+    const apart = await send(h, "without-kit", "The window seat is free.");
+    assert.deepEqual(apart.activeIds, ["mara"]);
+    mock.timers.tick(120000);
+    const back = await send(h, "reunion", "Good afternoon.");
+    assert(back.activeIds.includes("kit"));
+    assert(!prompts[1].includes("rejoinedPlayer"));
+    assert(prompts[2].includes('"rejoinedPlayer":["kit"]'));
+    assert(prompts[2].includes("Let’s choose a table."));
+    assert(prompts[2].includes("[Heard by player and Mara before Kit joined]"));
+    assert(!prompts[2].includes("Away"));
+    assert(!episode(h, "without-kit").view("kit").length);
+    mock.timers.tick(60 * 60000);
+    await send(h, "after-pause", "Another cup?");
+    assert(!prompts[3].includes("rejoinedPlayer"));
+    assert(prompts[3].includes("Last shared exchange") && prompts[3].includes("Good afternoon."));
+    assert(prompts[3].includes("Let’s choose a table."));
+  } finally {
+    await h.stop();
+    mock.timers.setTime(start);
+  }
+}
+
+async function checkDepartedSpeaker() {
+  const h = await changingGroup();
   const words = "I never mailed the letter.";
   const view = "I believe Kit sent it.";
   const start = Date.now();
@@ -818,6 +857,7 @@ async function checkPrivateBelief() {
 await runCase("scene-passage/full-room", async () => {
   await checkPrivateBelief();
   await checkDepartedSpeaker();
+  await checkReunion();
   await checkGroupRecall();
   const host = await packagedSceneServer({
     rawCompletion: true,
@@ -1541,6 +1581,7 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkSparseReturn();
   await checkReturningGroup();
   const refusal = "I declined the wager. I only promised a sketch of the aqueduct.";
   const question = "What should we do with the spare key?";
@@ -1612,8 +1653,13 @@ await runCase("scene-passage/return-evidence", async () => {
           spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
           async embed(texts) {
             batches.push([...texts]);
-            if (!texts[0].includes("concealed")) throw new Error("Local vectors unavailable");
-            return texts.map((text) => (text === answer || text.includes("concealed") ? [1, 0] : [0, 1]));
+            if (!texts[0].includes("concealed") && !texts[0].includes("Tea"))
+              throw new Error("Local vectors unavailable");
+            return texts.map((text) => {
+              if (text.includes("Tea")) return [0.51, 0.49, Math.sqrt(1 - 0.51 ** 2 - 0.49 ** 2)];
+              if (text === answer || text.includes("concealed")) return [1, 0, 0];
+              return text.includes("wager") ? [0, 1, 0] : [0, 0, 0];
+            });
           },
         },
       });
@@ -1632,9 +1678,7 @@ await runCase("scene-passage/return-evidence", async () => {
           const result = fit(messages, options);
           const prompt = messages.map((m) => m.content).join("\n");
           probes.push(prompt);
-          // Under pressure lose the recent recap before the relevant older contribution.
-          return (prompt.includes(refusal) && prompt.includes("Still raining?")) ||
-            (prompt.includes("Sundial?") && prompt.includes(question))
+          return prompt.includes("Sundial?") && prompt.includes(question)
             ? { ...result, messages: [], trimmed: true }
             : result;
         };
@@ -1706,10 +1750,13 @@ await runCase("scene-passage/return-evidence", async () => {
           for (const text of [...probes, ...batches.flat(), ...requests])
             for (const hidden of [refusal, answer, deed]) assert(!text.includes(hidden));
         } else {
-          assert(!requests[0].includes(refusal));
+          assert(
+            !requests[0].includes(refusal) && !requests[0].includes(answer),
+            "A close second still counts below the semantic floor.",
+          );
           assert(batches.flat().includes(answer), "The ranker needs the exact words even late in a long reply.");
           assert(requests[1].includes('Rin (player): "' + question + '"\n\nScene reply\nMara: “' + answer + "”"));
-          assert(probes.some((t) => t.includes(refusal) && t.includes("Still raining?")));
+          assert(probes.every((t) => !t.includes("Still raining?")));
           assert(requests[2].includes('Rin (player): "' + refusal + '"'));
           assert(!requests[2].includes("Still raining?"));
           assert(requests[3].includes("Rin (player) (witnessed action): " + deed));
@@ -1730,6 +1777,94 @@ await runCase("scene-passage/return-evidence", async () => {
     }
   }
 });
+
+async function checkSparseReturn() {
+  const start = Date.now();
+  let destination = "";
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      world.spontaneousEvents = false;
+      world.timeZone = "America/Los_Angeles";
+      destination = world.venues[1].id;
+      const day = [
+        { startMinute: 0, endMinute: 721, venueId: "mill", zoneId: "common", activity: "Here", flexible: true },
+        {
+          startMinute: 721,
+          endMinute: 1440,
+          venueId: destination,
+          zoneId: "exterior",
+          activity: "Visiting",
+          flexible: true,
+        },
+      ];
+      world.villagers[0].agenda = agendaFixture({
+        generatedAt: now,
+        day,
+        activeDay: { dateKey: now.slice(0, 10), weekday: "Thursday", scheduleInformed: false, blocks: day },
+      });
+    },
+  });
+  const topic = "I replaced the broken pane.";
+  try {
+    host.model.chatComplete = async () => ({
+      content: "Mara: “Anyone else?”\n\nMara: “It's clear.”",
+      finishReason: "stop",
+    });
+    const first = await send(host, "glass", topic);
+    const end = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/end",
+      payload: { sessionId: first.id, expectedSceneRevision: first.sceneRevision },
+    });
+    assert.equal(end.statusCode, 200, end.body);
+    mock.timers.tick(120000);
+    const h = await packagedSceneServer({
+      records: structuredClone(host.records),
+      rawCompletion: true,
+      embeddings: {
+        spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+        async embed(texts) {
+          return texts.map((t) =>
+            t === topic || t.includes("window")
+              ? [1, 0]
+              : t.includes("coffee")
+                ? [0.26, Math.sqrt(1 - 0.26 ** 2)]
+                : [0, 0],
+          );
+        },
+      },
+    });
+    try {
+      const entry = await h.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms",
+        payload: { venueId: destination, zoneId: "exterior" },
+      });
+      assert.equal(entry.statusCode, 200, entry.body);
+      assert.deepEqual(entry.json().session.activeIds, ["mara"]);
+      const prompts: string[] = [];
+      h.model.chatComplete = async (messages) => {
+        prompts.push(messages.map((m) => m.content).join("\n"));
+        return { content: "Mara nods.", finishReason: "stop" };
+      };
+      await send(h, "weak", "Coffee or coffee cake?");
+      await send(h, "scattered", "Anyone want clear water?");
+      await send(h, "strong", "Who fixed the window?");
+      assert(!prompts[0].includes("Earlier exchange"));
+      assert.match(prompts[2], /Earlier exchange \(.*"The Mill"\)/);
+      assert.deepEqual(
+        prompts.map((t) => t.includes(topic)),
+        [false, false, true],
+      );
+    } finally {
+      await h.stop();
+    }
+  } finally {
+    await host.stop();
+    mock.timers.setTime(start);
+  }
+}
 
 async function checkReturningGroup() {
   const h = await outsideVisit("witness");
@@ -1843,6 +1978,21 @@ async function checkSharedExperience(trailer: string) {
       assert.equal(entry.statusCode, 200, entry.body);
       assert.deepEqual(entry.json().session.activeIds.toSorted(), guest ? ["kit", "mara"] : ["mara"]);
       host.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        for (const stale of [
+          words,
+          answer,
+          deed,
+          "I trust them and want more.",
+          "Shall we wait?",
+          "Is the paving wet?",
+        ])
+          assert(!prompt.includes(stale));
+        assert(!messages.some((m) => m.role === "assistant"));
+        return { content: "Mara folds her umbrella.", finishReason: "stop" };
+      };
+      await send(host, "greeting", "Good morning.");
+      host.model.chatComplete = async (messages) => {
         calls++;
         const prompt = messages.map((m) => m.content).join("\n");
         assert.equal(prompt.split(words).length, scenario === "pair" ? 2 : 1);
@@ -1853,8 +2003,7 @@ async function checkSharedExperience(trailer: string) {
         if (scenario === "corrected") assert(prompt.includes(correction));
         if (scenario === "pair") {
           assert(prompt.includes("Earlier exchange"));
-          assert.equal(prompt.split("Shall we wait?").length, 2);
-          assert(prompt.includes("(3 matching excerpts.)"));
+          assert(!prompt.includes("Shall we wait?"));
           const recalled = 'Rin (player): "' + words + '"\n\nScene reply\nMara: “' + answer + "”";
           assert(messages.some((m) => m.role === "user" && m.content.includes(recalled)));
           assert(!prompt.includes('Rin (player): "' + answer + '"'));
@@ -1862,15 +2011,15 @@ async function checkSharedExperience(trailer: string) {
         }
         return { content: "Mara folds her umbrella.", finishReason: "stop" };
       };
-      await send(host, "inside", "What was it you asked about before we came in?");
+      await send(host, "inside", "Drawing?");
       assert.equal(calls, 6);
       host.model.chatComplete = async (messages) => {
         const prompt = messages.map((m) => m.content).join("\n");
         if (silent) assert(!prompt.includes("Mara smiles."));
         assert(!prompt.includes(answer), "Do not keep prompting a callback in ordinary follow-ups.");
-        assert.equal(prompt.split(words).length, scenario === "pair" ? 2 : 1);
-        assert.equal(prompt.includes("I trust them and want more."), shared);
-        assert.equal(prompt.includes("Rin (player) (witnessed action): " + deed), silent);
+        assert(!prompt.includes(words));
+        assert(!prompt.includes("I trust them and want more."));
+        assert(!prompt.includes(deed));
         assert(!prompt.includes("I try to hand Mara the page."));
         return { content: "Mara nods.", finishReason: "stop" };
       };
@@ -2038,6 +2187,13 @@ await runCase("scene-passage/meet-from-do", async () => {
       const state = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
       const earlier = episode(cold, "meet").e;
       const guest = earlier.commandReceipts.find((row) => row.admission)!.targetId;
+      // A movement snapshot before the first admission is not a departure.
+      const arrival = cold.scene();
+      const initial = arrival.lines.findIndex((line) => line.id === earlier.segments[0].id);
+      assert(initial >= 0 && initial < arrival.lines.length - 1);
+      arrival.lines[initial].physicalIdsAfter = ["mara"];
+      arrival.lines.at(-1)!.physicalIdsAfter = ["mara", guest];
+      assert.equal(rejoinedSceneListeners(arrival, state, ["mara", guest]), undefined);
       const heard = (who: string) =>
         actorEpisodeView(earlier, state.continuity, continuityActor(state, who)!, state.episodes)!.input.map(
           (row) => row.text,

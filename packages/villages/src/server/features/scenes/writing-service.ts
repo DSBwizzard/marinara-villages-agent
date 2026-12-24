@@ -67,7 +67,12 @@ import {
 } from "../../domain/rules/resident-movement.js";
 import { sceneReplyIssues } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { responseDiagnostics } from "../../domain/rules/response-diagnostics.js";
-import { sceneContinuityView, sceneLocationContext, sharedSceneReturn } from "../../domain/rules/scene-continuity.js";
+import {
+  sceneContinuityView,
+  sceneLocationContext,
+  sharedSceneReturn,
+  rejoinedSceneListeners,
+} from "../../domain/rules/scene-continuity.js";
 import { familiarWithZone } from "../../domain/rules/venue-model.js";
 import { evaluateZoneAccess } from "../../domain/rules/venue-access.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
@@ -590,7 +595,10 @@ export function createSceneWriting({
           : whisper
             ? { privateTo: whisper.actorId }
             : passage?.kind === "room" && !unaware.size
-              ? { presentHereNow: ["player", ...listeners] }
+              ? {
+                  presentHereNow: ["player", ...listeners],
+                  rejoinedPlayer: rejoinedSceneListeners(scene, authority, listeners),
+                }
               : { listening: ["player", ...listeners] }),
       };
       const labels: string[] = [];
@@ -1732,7 +1740,8 @@ export function createSceneWriting({
         conversation: context.parts.flatMap((part) =>
           selectedAppointment && conversationalAction && part.targets.some(({ id }) => id === selectedAppointment.id)
             ? [{ ...part.block, optional: undefined }]
-            : (focused && part.passageReference) ||
+            : (whisper && part.earlierWhisper) ||
+                (focused && part.passageReference) ||
                 part.block.evidenceId === "relationship-attitudes" ||
                 part.block.evidenceId === "focused-perspective" ||
                 part.block.evidenceId?.startsWith("shared-correction:")

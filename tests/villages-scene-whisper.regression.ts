@@ -202,6 +202,7 @@ try {
         seen++;
         const prompt = messages.map(({ content }) => content).join("\n");
         assert.equal(prompt.includes(secret), id === "mara", id + " heard the original question");
+        assert(!messages.some((m) => m.role === "assistant" && m.content.includes(answer)));
         assert.equal(prompt.includes(answer), id === "mara", id + " heard the original answer");
         assert.equal(prompt.includes(silentSecret), id === "leo", id + " heard the question about the tea");
         return {

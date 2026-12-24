@@ -42,10 +42,6 @@ export type VenueWritingBlock = {
   transcript?: true;
   transcriptHeading?: true;
   transcriptAt?: string;
-  beforeBreak?: true;
-  /** Internal grouping only. Never include the session ID in a message. */
-  previousVisit?: string;
-  sinceBreak?: string;
   sharedElapsed?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[] | "everyone here unless marked";
@@ -116,8 +112,6 @@ export function assembleVenueWritingMessages(
 ) {
   const lore = blocks.filter((block) => block.optional === "lore").map((block) => block.text);
   const transcriptEnd = blocks.findLast((block) => block.transcript);
-  const breakAfter = blocks.findLast((block) => block.beforeBreak);
-  let previousVisit: string | undefined;
   const messages: CapabilityLanguageModelMessage[] = [];
   let text: string[] = [];
   let role: "system" | "user" = "system";
@@ -135,13 +129,6 @@ export function assembleVenueWritingMessages(
     }
     role = blockRole;
     if (block.transcript) {
-      // Visit boundaries survive later breaks. Keep shifting elapsed times
-      // and the latest within-visit pause outside the cached conversation.
-      if (previousVisit && previousVisit !== block.previousVisit) {
-        text.push("New visit. Intervening events unknown.");
-        transcriptAt = undefined;
-      }
-      previousVisit = block.previousVisit;
       const at = block.transcriptAt === transcriptAt ? undefined : block.transcriptAt;
       const audience = block.transcriptAudience && JSON.stringify(block.transcriptAudience);
       const audienceChanged = audience !== undefined && audience !== transcriptAudience;
@@ -180,19 +167,8 @@ export function assembleVenueWritingMessages(
       }
     }
     // Only timestamp an exchange that survived audience filtering and fitting.
-    if (block === transcriptEnd && block.sharedElapsed && !block.beforeBreak)
+    if (block === transcriptEnd && block.sharedElapsed)
       messages.push({ role: "user", content: "Last shared exchange: " + block.sharedElapsed + "." });
-    if (block === transcriptEnd && breakAfter?.transcriptAt && (breakAfter === block || !breakAfter.previousVisit))
-      messages.push({
-        role: "user",
-        content:
-          (breakAfter === transcriptEnd ? "Resuming after a break. " : "") +
-          (breakAfter.previousVisit ? "Previous visit" : "Last break") +
-          " after " +
-          breakAfter.transcriptAt +
-          (breakAfter.sinceBreak ? " (" + breakAfter.sinceBreak + ")" : "") +
-          ". Intervening events unknown.",
-      });
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);
   if (text.length) messages.push({ role, content: text.join("\n\n") });

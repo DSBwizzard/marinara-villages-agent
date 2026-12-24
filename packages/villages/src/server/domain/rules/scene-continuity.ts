@@ -48,6 +48,48 @@ export function sharedSceneReturn(scene: VenueScene, world: VillageState, listen
   };
 }
 
+/** Report a reunion once, from recorded attendance only. A pause, a new
+ * participant or a group moving together establishes no individual absence. */
+export function rejoinedSceneListeners(scene: VenueScene, world: VillageState, listeners: readonly string[]) {
+  if (listeners.length < 2 || scene.trespass || scene.trespassReaction || scene.unawareOccupants?.length) return;
+  const last = world.episodes.records.findLast((ep) => ep.sceneId === scene.id);
+  if (!last || last.id === scene.conversationThrough) return;
+  const start = scene.lines.findLastIndex((l) => l.id === last.segments[0]?.id);
+  if (start < 0) return;
+  const changes = scene.lines.slice(start).filter((l) => l.physicalIdsAfter && !l.contactHidden && !l.narratorOnly);
+  const present = changes.at(-1)?.physicalIdsAfter;
+  if (!present || !listeners.every((id) => present.includes(id))) return;
+  const together = (ep: typeof last, id: string) => {
+    const zone = ep.actors.find((a) => a.id === "player")?.zoneId;
+    return (
+      !!zone &&
+      ep.actors.some(
+        (a) => a.id === id && a.zoneId === zone && a.incarnation === continuityActor(world, id)?.incarnation,
+      )
+    );
+  };
+  const apart = listeners.filter(
+    (id) => !together(last, id) || changes.some((line) => !line.physicalIdsAfter!.includes(id)),
+  );
+  if (!apart.length || apart.length === listeners.length) return;
+  const through = scene.conversationThrough
+    ? world.episodes.records.findLastIndex((ep) => ep.id === scene.conversationThrough)
+    : -1;
+  if (scene.conversationThrough && through < 0) return;
+  // Admissions already appear in the accepted cast. Their assigned Zone
+  // cannot prove they were present before an earlier attendance snapshot.
+  const rejoined = apart.filter(
+    (id) =>
+      world.episodes.records.findLastIndex(
+        (ep) =>
+          ep.sceneId === scene.id &&
+          together(ep, id) &&
+          (ep !== last || !ep.commandReceipts.some((r) => r.admission && r.targetId === id)),
+      ) > through,
+  );
+  return rejoined.length ? rejoined : undefined;
+}
+
 /** Current writer context, never evidence or a public attendance/room disclosure. */
 export function sceneLocationContext(
   scene: VenueScene,

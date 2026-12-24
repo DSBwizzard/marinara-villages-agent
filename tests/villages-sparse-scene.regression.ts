@@ -126,7 +126,7 @@ assert.equal(
   audienceHeader + "\n\n" + second.text,
   "a retained exchange redeclares its audience after the preceding exchange drops out",
 );
-const old = { ...first, beforeBreak: true as const };
+const old = { ...first, sharedElapsed: "2 hours" };
 // The same player turn comes last with or without a retained exchange.
 const group: VenueWritingBlock[] = [
   { text: "Format", role: "user", cacheBreakpoint: true },
@@ -155,39 +155,13 @@ for (const keep of [true, false]) {
   assert.equal(messages.filter((m) => m.cacheBreakpoint).length, keep ? 2 : 1);
   const tail = messages.slice(messages.findLastIndex((m) => m.cacheBreakpoint) + 1).map((m) => m.content);
   const turn = ["## Current player submission", input];
-  if (keep) assert.match(tail.shift()!, /^Resuming after a break/);
+  if (keep) assert.equal(tail.shift(), "Last shared exchange: 2 hours.");
   assert.deepEqual(tail, ["Room and private views", ...turn]);
   assert.equal(messages.filter((m) => m.content === input).length, 1);
 }
-const yesterday = { ...second, transcriptAt: "2026-11-12 09:00" };
-const once = assembleVenueWritingMessages([old, yesterday], input);
-const twice = assembleVenueWritingMessages([old, { ...yesterday, beforeBreak: true }], input);
-assert.deepEqual(once.slice(0, 2), twice.slice(0, 2), "A new gap leaves the prior transcript and marker intact.");
-assert(once[2].content.includes(first.transcriptAt) && twice[2].content.includes(yesterday.transcriptAt));
-assert(!assembleVenueWritingMessages([yesterday], input).some((m) => m.content.includes("last break")));
-// Same-minute visits still have distinct boundaries. Only retained visits count.
-const visits = [
-  { ...old, previousVisit: "private-first" },
-  { ...old, previousVisit: "private-second", text: "Rosa: second visit" },
-  { ...second, text: "Rosa: third visit" },
-];
-const visitMessages = assembleVenueWritingMessages(visits, input);
-const boundary = "New visit. Intervening events unknown.";
-assert(!JSON.stringify(visitMessages).includes("private-"));
-assert(!visitMessages[0].content.includes(boundary));
-for (const i of [1, 2]) {
-  assert(visitMessages[i].content.startsWith(boundary));
-  assert(visitMessages[i].content.includes(first.transcriptAt));
-  assert(visitMessages[i].content.endsWith(visits[i].text));
-}
-assert.equal(visitMessages.length, 4);
-assert(visitMessages[2].cacheBreakpoint);
-const trimmed = assembleVenueWritingMessages(visits.slice(1), input);
-assert.equal(trimmed[0].content, audienceHeader + "\n\n" + visits[1].text);
-assert.deepEqual(trimmed.slice(1), visitMessages.slice(2));
-const nextVisit = assembleVenueWritingMessages(
-  [...visits.slice(0, 2), { ...old, previousVisit: "private-third", text: visits[2].text }],
-  input,
-);
-assert.deepEqual(nextVisit.slice(0, 3), visitMessages.slice(0, 3));
+// A long pause alone does not split the conversation. Only the latest
+// retained row reports elapsed time, outside the cached exchange.
+const paused = assembleVenueWritingMessages([old, { ...second, sharedElapsed: "1 hour" }], input);
+assert(!JSON.stringify(paused).includes("2 hours"));
+assert.equal(paused[2].content, "Last shared exchange: 1 hour.");
 console.log("Sparse narration parsing and bounded exact prompt fitting passed.");
