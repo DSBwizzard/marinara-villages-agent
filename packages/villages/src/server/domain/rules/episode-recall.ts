@@ -520,6 +520,7 @@ export function recalledContributions(
   );
   // A question and its answer can each carry a different part of the clue.
   // Rank complete exchanges, then retain the specific matching contributions.
+  const byView = Map.groupBy(rows, (row) => row.view);
   const exchanges = Array.from(
     Map.groupBy(documents, (d) => d.row.view),
     ([view, parts]) => {
@@ -562,86 +563,103 @@ export function recalledContributions(
   const close = winner.score <= 1.1 * (other?.score ?? 0);
   const anchor = strongest(winner);
   const echo = anchor.input && anchor.text.trim() === query.trim();
-  let competingVisit = false;
-  // Two speakers can give incompatible accounts. When their own statements
-  // share multiple specific clues, preserve both in order without picking
-  // a truth by score. A private view or unattributed narration cannot qualify.
-  if (other?.confident && other.score > 1.1 * (third?.score ?? 0)) {
-    const first = anchor,
-      second = strongest(other);
-    const speech = (row: WitnessedContribution) =>
-      row.input ? "player" : row.view.segments.find((s) => s.id === row.id && s.kind === "dialogue")?.speakerId;
-    const a = speech(first),
-      b = speech(second);
-    if (a && b) {
-      const right = new Set(recallTerms(second.text));
-      const common = new Set(
-        recallTerms(first.text).filter((word) => word.length > 1 && terms.has(word) && right.has(word)),
-      );
-      if (common.size >= 2) {
-        if (a !== b) {
-          const ordered = [winner, other].sort(byTime);
-          const [primary, ...companions] = ordered.map((candidate) => excerptFor(candidate).primary);
-          return { primary, companions };
-        }
-        // A later question and a genuine revision can have the same clues.
-        // Keep the rival with the original exchange rather than guessing which it is.
-        competingVisit = close && !echo && first.input && second.input && first.view.sceneId !== second.view.sceneId;
-      }
-    }
-  }
+  const words = new Map(documents.map(({ row, counts }) => [row, counts]));
+  const clues = (a: WitnessedContribution, b: WitnessedContribution) =>
+    [...words.get(a)!.keys()].filter((t) => t.length > 1 && terms.has(t) && words.get(b)!.has(t));
+  const speech = (row: WitnessedContribution) =>
+    row.input ? "player" : row.view.segments.find((s) => s.id === row.id && s.kind === "dialogue")?.speakerId;
   function byTime(a: typeof winner, b: typeof winner) {
     return episodeOrder.get(a.view.id)! - episodeOrder.get(b.view.id)!;
   }
-  // A repeated question brings no new account. Long narration can also
-  // outscore the two player statements it paraphrases. In either case
-  // require two separate clues to the subject and new detail on both sides.
-  const requireSubject = echo || !anchor.id || competingVisit;
+  // Different speakers can give incompatible accounts. Preserve both in
+  // order without picking a truth by score.
+  const second = other && strongest(other);
+  if (
+    other?.confident &&
+    other.score > 1.1 * (third?.score ?? 0) &&
+    speech(anchor) &&
+    speech(second) &&
+    speech(anchor) !== speech(second) &&
+    clues(anchor, second).length >= 2
+  ) {
+    const [primary, ...companions] = [winner, other].sort(byTime).map((candidate) => excerptFor(candidate).primary);
+    return { primary, companions };
+  }
   const uniqueAnswer = !anchor.id && documents.some((d) => d.row === anchor && d.uniqueMatch);
   if (echo && winner.ranked.some(({ row }) => !row.input && row.id)) return excerptFor(winner);
   if (anchor.input || (!anchor.id && !uniqueAnswer)) {
     const byPosition = new Map(exchanges.map((e) => [episodeOrder.get(e.view.id)!, e]));
-    let pair: [typeof winner, typeof winner] | undefined;
-    const accounts = (entry: typeof winner) =>
-      entry.ranked.flatMap(({ row }) => {
-        if (!row.input || (!requireSubject && entry === winner && row !== anchor)) return [];
-        const words = new Set(recallTerms(row.text).filter((t) => t.length > 1));
-        if (requireSubject && ![...words].some((t) => !terms.has(t))) return [];
-        return [words];
-      });
-    // Only actual neighbors in the same Scene qualify. Never bridge gaps
-    // in the projection, including a turn withheld by Repair.
+    const inputs = (entry: typeof winner) => entry.ranked.filter((hit) => hit.row.input).map((hit) => hit.row);
+    const addsDetail = (row: WitnessedContribution) =>
+      [...words.get(row)!.keys()].some((t) => t.length > 1 && !terms.has(t));
+    const overlap = (subject: string[], row: WitnessedContribution) =>
+      subject.filter((t) => words.get(row)!.has(t)).length >= 2;
+    const entries = new Set<typeof winner>();
+    let subject: string[] = [];
+    // Repeated questions can occupy every leading position. Look for the
+    // subject independently in two neighboring accounts with new detail.
+    // Never bridge a missing or repaired turn to infer an amendment.
     for (const [index, first] of byPosition) {
       const next = byPosition.get(index + 1);
       if (!next || first.view.sceneId !== next.view.sceneId) continue;
-      if (competingVisit && first !== winner && next !== winner && first !== other && next !== other) continue;
-      if (!requireSubject && first !== winner && next !== winner) continue;
-      if (
-        !requireSubject &&
-        close &&
-        ((first !== other && next !== other) || !strongest(other).input || other.score <= 1.1 * (third?.score ?? 0))
-      )
-        continue;
-      const right = accounts(next);
-      const linked = accounts(first).some((a) =>
-        right.some((b) => {
-          const shared = [...a].filter((t) => b.has(t));
-          // A direct player hit can link a brief amendment by a detail
-          // absent from the question. A shared query word alone is ambiguous.
-          return requireSubject
-            ? shared.filter((t) => terms.has(t)).length >= 2
-            : shared.length > 1 || shared.some((t) => !terms.has(t));
-        }),
-      );
-      if (!linked) continue;
-      if (pair && requireSubject) return;
-      pair = [first, next];
-      // A statement between two related turns can be amended in the following one.
-      if (!requireSubject && first === winner) break;
+      for (const a of inputs(first).filter(addsDetail))
+        for (const b of inputs(next).filter(addsDetail)) {
+          if (a.text === b.text) continue;
+          const shared = clues(a, b);
+          if (shared.length < 2) continue;
+          if (anchor.input && !overlap(shared, anchor)) continue;
+          if (subject.length && shared.filter((t) => subject.includes(t)).length < 2) return;
+          if (!subject.length) subject = shared;
+          entries.add(first).add(next);
+        }
     }
-    if (pair || competingVisit) {
-      const entries = new Set(pair);
-      if (competingVisit) entries.add(winner).add(other);
+    // A brief amendment can rely on a name absent from the question.
+    // Require a direct player hit and an unambiguous neighbor here.
+    if (
+      !subject.length &&
+      anchor.input &&
+      !echo &&
+      (!close || (second.input && other.score > 1.1 * (third?.score ?? 0)))
+    ) {
+      const index = episodeOrder.get(winner.view.id)!;
+      for (const neighbor of [byPosition.get(index + 1), byPosition.get(index - 1)]) {
+        if (!neighbor || neighbor.view.sceneId !== winner.view.sceneId || (close && neighbor !== other)) continue;
+        if (
+          !inputs(neighbor).some(
+            (row) =>
+              clues(row, anchor).length >= 2 ||
+              [...words.get(row)!.keys()].some((t) => t.length > 1 && !terms.has(t) && words.get(anchor)!.has(t)),
+          )
+        )
+          continue;
+        entries.add(winner).add(neighbor);
+        subject = clues(anchor, anchor);
+        break;
+      }
+    }
+    // Independent accounts of the same subject can be separated by
+    // other turns or visits, even when a long reply inflates one score.
+    if (!entries.size && anchor.input && second?.input) {
+      subject = clues(anchor, second);
+      if (subject.length >= 2) entries.add(winner).add(other);
+    }
+    if (entries.size) {
+      // An unrelated intervening turn breaks adjacency, but cannot erase
+      // an independently matching revision. Keep the latest identical
+      // additional input, always preserving named replies and witnessed deeds.
+      const seen = new Set([query.trim()]);
+      if (subject.length >= 2)
+        for (const entry of exchanges.slice().sort(byTime).reverse()) {
+          if (entries.has(entry)) continue;
+          const player = inputs(entry);
+          if (!player.some((row) => overlap(subject, row))) continue;
+          if (player.length === 1 && !entry.ranked.some(({ row }) => !row.input && row.id)) {
+            const text = player[0].text.trim();
+            if (seen.has(text)) continue;
+            seen.add(text);
+          }
+          entries.add(entry);
+        }
       const [primary, ...companions] = [...entries].sort(byTime).map((item) => excerptFor(item, true).primary);
       return { primary, companions };
     }
@@ -651,7 +669,7 @@ export function recalledContributions(
   function excerptFor(candidate: typeof winner, pairedInputs = false) {
     const { view, ranked } = candidate;
     const best = strongest(candidate);
-    const same = rows.filter((row) => row.view === view);
+    const same = byView.get(view)!;
     const inputs = same.filter((row) => row.input);
     const replies = same.filter((row) => !row.input);
     const excerpt = (selected: WitnessedContribution[]): SceneView => ({

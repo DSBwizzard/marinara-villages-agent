@@ -1874,12 +1874,21 @@ async function checkReturnTie() {
   const claim = "Bea carved the orchard sign.";
   const update = "I carved the orchard sign. Bea painted the letters.";
   const revision = "Nell carved the orchard sign. Kit painted the letters.";
-  for (const [initial, later] of [
+  for (const [initial, later, extra] of [
     [claim, "Who carved the orchard sign and who painted the letters again?"],
     [claim, revision],
+    [claim, revision, "same visit"],
+    ["", revision, "same visit"],
     ["", revision],
+    ["", "Nell carved the orchard sign."],
+    [
+      claim,
+      "Tell me about the orchard sign. Who carved it and who painted the letters?",
+      "Who carved the orchard sign and painted the letters for us?",
+    ],
   ]) {
-    const accounts = [initial, update, later].filter(Boolean);
+    const sameVisit = extra === "same visit";
+    const accounts = [initial, update, later, sameVisit ? "" : extra].filter(Boolean);
     const h = await outsideVisit(false);
     try {
       const conclude = async ({ id, sceneRevision }: { id: string; sceneRevision: number }) => {
@@ -1900,10 +1909,18 @@ async function checkReturnTie() {
       };
       h.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
       if (initial) await send(h, "claim", initial);
-      await conclude(await send(h, "change", update));
-      await enter();
+      const change = await send(h, "change", update);
+      if (sameVisit) await send(h, "break", "Shall we stop for coffee?");
+      else {
+        await conclude(change);
+        await enter();
+      }
       await conclude(await send(h, "other", later));
       await enter();
+      if (extra && !sameVisit) {
+        await conclude(await send(h, "more", extra));
+        await enter();
+      }
       for (const pressure of [true, false]) {
         const visit = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
         try {
@@ -1965,6 +1982,7 @@ async function checkFollowup() {
     await send(h, "later", "Will it be windy?");
     h.model.chatComplete = async () => ({ content: "The wheel turns.", finishReason: "stop" });
     await send(h, "wind", "It was windy last night.");
+    await send(h, "shutters-first", "Nell painted the shutters.");
     await send(h, "carver", accounts[0]);
     await send(h, "revised", accounts[1]);
     h.model.chatComplete = async () => ({
@@ -1975,6 +1993,7 @@ async function checkFollowup() {
     h.model.chatComplete = async () => ({ content: "Mara listens.", finishReason: "stop" });
     await send(h, "credit", pageant[1]);
     await send(h, "interval", "Would you prefer coffee?");
+    await send(h, "shutters", "Nell painted the shutters.");
     h.model.chatComplete = async () => ({ content: "The pageant had blue curtains.", finishReason: "stop" });
     await send(h, "old-question", question);
     const end = await h.app.inject({
@@ -2036,6 +2055,13 @@ async function checkFollowup() {
           return { content: "Mara listens.", finishReason: "stop" };
         };
         await send(back, "detail", "Who was stagehand for the winter pageant?");
+        back.model.chatComplete = async (messages) => {
+          const text = messages.map((m) => m.content).join("\n");
+          assert(text.includes("Nell painted the shutters."));
+          assert(!text.includes(accounts[0]) && !text.includes(accounts[1]));
+          return { content: "Mara listens.", finishReason: "stop" };
+        };
+        await send(back, "separate", "Who painted the shutters above the stone arch?");
       } finally {
         await back.stop();
       }
