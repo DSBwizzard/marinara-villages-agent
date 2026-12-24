@@ -1,9 +1,11 @@
 import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
+import { npcNameKey } from "./npc-index.js";
 import { NPC_PREFIX } from "./places.js";
 import { personalMemories, singleSpeakerWords } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
+import { firstSceneQuote, splitParagraphBeat } from "./scene-quoted-passage.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
 
@@ -19,7 +21,7 @@ export type ScenePassage = {
   boundedNotes?: true;
   meetLocal?: true;
   privateReply?: true;
-  contributions?: { words: number; attempt: boolean; linked?: true; exchange?: true };
+  contributions?: { words: number; attempt: boolean; linked?: true; exchange?: true | "named" };
 };
 
 export function captureScenePassage(
@@ -62,18 +64,40 @@ const legacyDoorway = z
 
 // The address fixes the speaker and audience. Never extract a quotation from mixed prose.
 function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: string) => string | undefined) {
-  if (raw.startsWith("{") || raw.startsWith("\x60\x60\x60")) {
+  const explicit = raw.startsWith("{") || raw.startsWith("\x60\x60\x60");
+  if (explicit) {
     const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
-    const legacy = z.object({ words: text }).strict().safeParse(value);
-    if (!legacy.success) return;
-    raw = legacy.data.words;
+    const answer = z.object({ words: text }).strict().safeParse(value);
+    if (!answer.success) return;
+    raw = answer.data.words;
   }
   const label = /^([^:\r\n\[\]{}"“”]+):[ \t]+/u.exec(raw);
   if (label && resolveSpeaker?.(label[1]) === speaker) raw = raw.slice(label[0].length);
+  // Only the explicit words field distinguishes emphasis from a quote
+  // inside narration. Validate the entire line and keep its punctuation.
+  if (explicit) {
+    const check = raw.replace(/(?<=\p{L} )(?:"([\p{L}\p{M}]+)"|“([\p{L}\p{M}]+)”)(?= \p{L})/u, "$1$2");
+    if (check !== raw && !/["“”‘]/u.test(check) && singleSpeakerWords(check)) return text.safeParse(raw).data;
+  }
   return text.safeParse(singleSpeakerWords(raw)).data;
 }
 
 export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);
+
+// Accept a cue before the last quotation of one named contribution.
+// Leave quoted text, ambiguous punctuation and additional captions alone.
+function continuedInvitation(text: string) {
+  if (!text.includes("[plan]")) return;
+  const [before, after, extra] = text.split(/[ \t]+\[plan\][ \t]+/u);
+  if (extra !== undefined || !after || !/^["“].*["”]$/u.test(before)) return;
+  if (!/^(?:"[^"“”\\]+"|“[^"“”\\]+”)$/u.test(after)) return;
+  const bridge = before.replace(/"[^"“”\\]+"|“[^"“”\\]+”/gu, "");
+  if (!/[:\[\]"“”\\]/u.test(bridge)) return before + " " + after;
+}
+
+// Emphasis on a word can be part of a spoken sentence. Never strip it from playback.
+const emphasizedWord = /(\*{1,2})([\p{L}\p{M}\p{N}’'-]+)\1/gu;
+const reservedControl = /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu;
 
 const reaction = z
   .object({
@@ -90,6 +114,8 @@ export function readScenePassage(
   scope: ScenePassage,
   resolveSpeaker?: (name: string, exact?: boolean) => string | undefined,
   allowReaction = false,
+  player?: { name: string; unique: boolean },
+  everyoneAware = true,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -135,8 +161,7 @@ export function readScenePassage(
     }
     return { value: { segments } };
   }
-  // Markdown can wrap a complete private line. Keep it private, and give
-  // displaced or decorated records no more authority than malformed records.
+  // Detect private material before interpreting any public captions.
   const notes = scope.boundedNotes
     ? /\n[^\S\r\n]*\*{0,2}\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw)
     : /\n[^\S\r\n]*\[[^\S\r\n]*memories\b|[ \t]+\[memories\][ \t]*:/iu.exec(raw);
@@ -144,8 +169,14 @@ export function readScenePassage(
   let trailer = notes ? raw.slice(notes.index) : "";
   // The shape of a final assessment can identify private data even when
   // its label is wrong. Only the exact requested label can authorize a Perspective.
+  const publicRoom = scope.kind === "room" && scope.publicLines && !scope.privateReply && !scope.privateGuidance;
+  function assessmentActor(label: string) {
+    if (scope.actors.includes(label)) return true;
+    const actor = publicRoom && passageSpeakerLabel(label) && resolveSpeaker?.(label, true);
+    return !!actor && scope.actors.includes(actor);
+  }
   function splitAssessment(value: string) {
-    const footer = /\n[ \t]*\[[a-z]+\]:[ \t]*(\[.*\])$/iu.exec(value);
+    const footer = /\n[ \t]*\[[a-z]+(?:[ \t]+memories)?\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
     const rows = data && Object.keys(data).length === 1 && z.array(reaction).max(8).safeParse(data.rows).data;
     if (
@@ -153,8 +184,11 @@ export function readScenePassage(
       rows &&
       rows.every(
         (row) =>
-          scope.actors.includes(row.owner) &&
-          (!row.about || row.about === "player" || scope.actors.includes(row.about)),
+          assessmentActor(row.owner) &&
+          (!row.about ||
+            row.about === "player" ||
+            (publicRoom && row.about === player?.name) ||
+            assessmentActor(row.about)),
       )
     )
       return value.slice(0, footer.index).trimEnd();
@@ -164,6 +198,10 @@ export function readScenePassage(
   // Old requests reserved the entire tail. A new single-line assessment can
   // end before the story does. Resume only at unambiguous public boundaries.
   if (scope.boundedNotes && trailer) {
+    // Bold on just the final label leaves the array intact. A wrapped
+    // record, inline note or displaced line still cannot authorize a change.
+    if (publicRoom && everyoneAware && allowReaction && scope.contributions?.exchange)
+      trailer = trailer.replace(/^\n[ \t]*\*\*\[memories\]\*\*:(?=[ \t]*\[.*\]$)/u, "\n[memories]:");
     const lines = trailer.trim().split(/\r?\n/u);
     const decorated = /^(\*{1,2})(\[memories\]:[ \t]*\[.*\])\1$/u.exec(lines[0]);
     if (decorated) lines[0] = decorated[2];
@@ -188,13 +226,7 @@ export function readScenePassage(
       ) {
         prose = prose.slice(0, extra.index).trimEnd();
         trailer = "";
-      } else if (
-        scope.kind === "room" &&
-        scope.publicLines &&
-        !scope.privateGuidance &&
-        !scope.privateReply &&
-        lines.length === 1
-      ) {
+      } else if (publicRoom && lines.length === 1) {
         // A writer can echo its private input format immediately before the assessment.
         // Drop both together. Never resume public text after an unlabelled note.
         for (let i = 0; i < scope.actors.length; i++) {
@@ -205,8 +237,6 @@ export function readScenePassage(
           prose = prose.slice(0, note.index).trimEnd();
           trailer = "";
         }
-        // A caption can mask another private list in the middle of the story.
-        if (!trailer && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
       }
     }
     if (!onlyRecords && lines.length === 1 && /[}\]"“”]/u.test(lines[0].slice(lines[0].indexOf("]") + 1))) {
@@ -252,10 +282,14 @@ export function readScenePassage(
       trailer = "";
     }
   }
+  // A speaker caption can hide a private list, even without an assessment.
+  if (scope.kind === "room" && scope.boundedNotes && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
   const movement = /\n[ \t]*\[move\b[^\r\n\[\]]*\]$/iu.exec(prose);
-  const aside = scope.kind === "room" && /\n[ \t]*\r?\n[ \t]*\[([^\r\n\u2028\u2029\[\]{}<>"“”‘']+)\]$/u.exec(prose);
+  const aside =
+    scope.kind === "room" &&
+    /\n[ \t]*\r?\n[ \t]*\[((?:[^\r\n\u2028\u2029\[\]{}<>\p{Quotation_Mark}]|(?<=\p{L})['’](?=\p{L}))+)\]$/u.exec(prose);
   if (!movement && aside && aside[1].includes(":")) {
     const label = aside[1].split(":", 1)[0].trim();
     // A shared first name can be a caption even when the directory cannot resolve it.
@@ -272,12 +306,28 @@ export function readScenePassage(
     text: string;
     speakerId?: string;
     contributorId?: string;
+    readingBeat?: string;
     suggestsPlan?: true;
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
   }[] = [];
-  for (const [index, paragraph] of paragraphs.entries()) {
+  const openings: number[] = [];
+  for (const [index, original] of paragraphs.entries()) {
+    // A transposed planning cue can only introduce one complete, named
+    // quotation. Route it through the same invitation and eligibility checks.
+    const prefix =
+      publicRoom &&
+      scope.boundedNotes &&
+      scope.planners &&
+      (/^\[plan\][ \t]+([^:\r\n]+):[ \t]+(.+)$/u.exec(original) ||
+        /^([^:\r\n]+)[ \t]+\[plan\]:[ \t]+(.+)$/u.exec(original));
+    let paragraph = original;
+    if (prefix) {
+      const speaker = passageSpeakerLabel(prefix[1]) && resolveSpeaker?.(prefix[1], true);
+      if (!speaker || !scope.planners?.includes(speaker) || !scope.actors.includes(speaker)) return invalid;
+      paragraph = prefix[1] + ": [plan] " + prefix[2];
+    }
     // Earlier writers appended a separate player report after the character's answer.
     // It has no place in a private response. Never infer a recap from the prose itself.
     if (
@@ -290,7 +340,7 @@ export function readScenePassage(
     const impression = paragraph.startsWith("[impression]:");
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
     const actor = action?.[1];
-    const performer =
+    let performer =
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
         : undefined;
@@ -306,29 +356,120 @@ export function readScenePassage(
       .slice(action?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0))
       .trim();
     if (
-      /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(remaining.normalize("NFKC"))
+      reservedControl.test(remaining.normalize("NFKC")) ||
+      (scope.boundedNotes && /\[[^\[\]\r\n]+\]\s*:/u.test(remaining.normalize("NFKC")))
     )
       return invalid;
-    if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
+    if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) {
+      // Keep an audible delivery caption as unattributed prose. Unknown
+      // bracket labels may introduce private material or control records.
+      if (
+        scope.kind !== "room" ||
+        !scope.publicLines ||
+        !scope.boundedNotes ||
+        scope.privateReply ||
+        scope.privateGuidance ||
+        remaining !== paragraph.trim() ||
+        !segments.length ||
+        !/^\[murmuring\][ \t]+(?:"[^"“”]+?"|“[^"“”]+?”)/u.test(remaining) ||
+        /[\r\n\u2028\u2029\[\]{}<>\x60]/u.test(remaining.slice("[murmuring]".length).normalize("NFKC"))
+      )
+        return invalid;
+    }
     if (!remaining) return invalid;
-    const canSpeak = captions && !impression && remaining === paragraph.trim();
+    let canSpeak = captions && !impression && remaining === paragraph.trim();
+    // A complete, plain deed may be followed immediately by a named reply.
+    // A quotation inside a deed or a wrapped description stays with its author.
+    const deed =
+      performer &&
+      publicRoom &&
+      everyoneAware &&
+      scope.boundedNotes &&
+      scope.contributions?.exchange &&
+      /^(?:[^:\p{Quotation_Mark}\x60\r\n\u2028\u2029]|(?<=\p{L})['’](?=\p{L}))+[.!?…][ \t]*\r?\n/u.test(
+        remaining.normalize("NFKC"),
+      );
     // Identify the speaker only at original boundaries, never after wrapping.
-    const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
+    const lines = (canSpeak && scope.publicLines) || deed ? remaining.split(/\r?\n/u) : [remaining];
+    // In a public exchange a caption can occupy a line of its own. Only
+    // join a whole paragraph consisting of one speaker and one quotation.
+    const wrapped =
+      publicRoom &&
+      everyoneAware &&
+      scope.boundedNotes &&
+      scope.contributions?.exchange &&
+      canSpeak &&
+      /^([^:\r\n\u2028\u2029]+):[ \t]*\r?\n[ \t]*(.+)$/u.exec(remaining);
+    if (wrapped) {
+      const [, name, quote] = wrapped;
+      const id = passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
+      if (
+        id &&
+        scope.actors.includes(id) &&
+        (!player || npcNameKey(name) !== npcNameKey(player.name)) &&
+        firstSceneQuote(quote) === quote &&
+        /[\p{L}\p{N}]/u.test(quote.replace(emphasizedWord, "")) &&
+        singleSpeakerWords(quote.replace(emphasizedWord, "$2"))?.trim()
+      )
+        lines.splice(0, 2, name + ": " + quote);
+    }
     // Keep wrapped narration together. A newline alone must not use another saved line.
     let local: string[] = [];
     let contributorId: string | undefined;
     let localPlan = false;
     for (const rawLine of lines) {
-      // Strip the UI cue only at a real caption. The invitation can accompany a gesture.
-      const invitation = canSpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
-      const inviter = invitation && passageSpeakerLabel(invitation[1]) && resolveSpeaker?.(invitation[1]);
+      // A copied history caption is never a new action or a speaker label.
+      const echo = /^([^:\r\n]+) \(witnessed action\):[ \t]*(.*)$/mu.exec(rawLine.trim());
+      if (echo && (action || passageSpeakerLabel(echo[1]) || echo[1].endsWith(" (player)"))) {
+        const id = resolveSpeaker?.(echo[1], true);
+        if (
+          echo[0] !== rawLine.trim() ||
+          !publicRoom ||
+          !scope.boundedNotes ||
+          !everyoneAware ||
+          !canSpeak ||
+          !id ||
+          !scope.actors.includes(id) ||
+          !echo[2].startsWith(echo[1] + " ") ||
+          /[<>\x60\[\]{}]|\(witnessed action\):/u.test(echo[2].normalize("NFKC"))
+        )
+          return invalid;
+        if (!flushLocal()) return limits;
+        local.push(echo[2]);
+        if (!flushLocal()) return limits;
+        continue;
+      }
+      const maySpeak = canSpeak || (deed && local.length === 1);
+      const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
+      const invitation = markedLine && passageSpeakerLabel(markedLine[1]) && markedLine;
+      const inviter = invitation && resolveSpeaker?.(invitation[1]);
       const line = invitation ? invitation[1] + ": " + invitation[2] : rawLine;
       const suggestsPlan = !!inviter && scope.planners?.includes(inviter);
       const caption =
-        canSpeak &&
+        maySpeak &&
         /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
       const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
-      const words = caption && (caption[2] ?? caption[3])?.trim();
+      const quoted = caption ? (caption[2] ?? caption[3]) : undefined;
+      // Only the first token of a complete public quotation can be a misplaced cue.
+      // Keep the normal speaker, eligibility and speech checks below.
+      const inside =
+        !invitation &&
+        !prefix &&
+        publicRoom &&
+        everyoneAware &&
+        scope.boundedNotes &&
+        speakerId &&
+        scope.planners?.includes(speakerId) &&
+        quoted &&
+        quoted.startsWith("[plan]") &&
+        !/[:\[\]\\]/u.test(
+          quoted
+            .slice("[plan]".length)
+            .normalize("NFKC")
+            .replace(/(?<=\d):(?=\d)/gu, ""),
+        ) &&
+        /^\[plan\][ \t]+(.+)$/u.exec(quoted);
+      const words = (inside ? inside[1] : quoted)?.trim();
       if (
         !caption ||
         !speakerId ||
@@ -336,36 +477,56 @@ export function readScenePassage(
         !words ||
         caption[0].length > NARRATION_SEGMENT_CHARACTERS ||
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
-        words.replace(/(\*{1,2})[\p{L}\p{M}\p{N}’'-]+\1/gu, "").includes("*")
+        words.replace(emphasizedWord, "").includes("*")
       ) {
-        // A heading identifies a contribution, never the speaker of every quotation in it.
+        if (prefix) return invalid;
+        if (!canSpeak && deed) {
+          local.push(rawLine);
+          continue;
+        }
+        // A compact Name:word may be a terse reply. Preserve the word as
+        // part of a contribution, without inferring speech or an action.
         const heading =
-          scope.kind === "room" && canSpeak && scope.publicLines && /^([^:\r\n]+):[ \t]+\S/u.exec(line.trim());
+          scope.kind === "room" &&
+          canSpeak &&
+          scope.publicLines &&
+          (/^([^:\r\n]+):[ \t]+\S/u.exec(line.trim()) ||
+            (scope.boundedNotes && !scope.privateReply && /^([^:\r\n]+):[\p{L}\p{M}]+$/u.exec(line.trim())));
         const author = heading && passageSpeakerLabel(heading[1]) && resolveSpeaker?.(heading[1]);
         if (heading && !flushLocal()) return limits;
-        if (author && scope.actors.includes(author)) {
+        if (heading && author && scope.actors.includes(author)) {
           contributorId = author;
-          localPlan = suggestsPlan;
-        } else if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
-          contributorId = scope.actors[0];
-        local.push(
-          heading && author && scope.actors.includes(author)
-            ? line
-                .trim()
-                .slice(heading[1].length + 1)
-                .trimStart()
-            : line,
-        );
+          const content = line
+            .trim()
+            .slice(heading[1].length + 1)
+            .trimStart();
+          const continued = !suggestsPlan && scope.planners?.includes(author) && continuedInvitation(content);
+          localPlan = suggestsPlan || !!continued;
+          local.push(continued || content);
+        } else {
+          if (!heading && scope.privateReply && !performer && !impression && /^["“]/u.test(line.trim()))
+            contributorId = scope.actors[0];
+          local.push(line);
+        }
         continue;
       }
       if (!flushLocal() || segments.length >= MAX_PASSAGE_SEGMENTS) return limits;
-      segments.push({ kind: "dialogue", speakerId, text: words, ...(suggestsPlan && { suggestsPlan: true as const }) });
+      performer = undefined;
+      canSpeak = true;
+      segments.push({
+        kind: "dialogue",
+        speakerId,
+        text: words,
+        ...((suggestsPlan || inside) && { suggestsPlan: true as const }),
+      });
     }
     if (!flushLocal()) return limits;
 
     function flushLocal() {
       remaining = local.join("\n").trim();
       local = [];
+      if (contributorId && !localPlan && remaining.length <= NARRATION_SEGMENT_CHARACTERS)
+        openings.push(segments.length);
       while (remaining) {
         // Keep long prose readable using the saved line limit. Never cut a word or drop the tail.
         const end =
@@ -389,8 +550,83 @@ export function readScenePassage(
       return true;
     }
   }
+  // A named opening quotation can end in an interruption. Keep the words
+  // exactly as spoken and leave the following prose unattributed.
+  // Split after wrapping so a full passage never loses a line to this recovery.
+  if (everyoneAware && publicRoom && scope.boundedNotes && scope.contributions?.exchange) {
+    for (const i of openings.reverse()) {
+      if (segments.length >= MAX_PASSAGE_SEGMENTS) break;
+      const part = segments[i];
+      const speakerId = part.contributorId;
+      if (
+        !speakerId ||
+        /[\r\n\u2028\u2029\\:\[\]{}<>\x60]/u.test(part.text.normalize("NFKC").replace(/(?<=\d):(?=\d)/gu, ""))
+      )
+        continue;
+      const quote = firstSceneQuote(part.text);
+      if (!quote || !/[.!?…—]["”]$/u.test(quote)) continue;
+      if (/—["”]$/u.test(quote) && !/[\p{L}\p{N}]/u.test(quote.replace(emphasizedWord, ""))) continue;
+      const rest = part.text.slice(quote.length);
+      // Only the first complete quotation is evidence. An italicized stage
+      // direction can separate it from prose just as a plain sentence can.
+      if (!singleSpeakerWords(quote.replace(emphasizedWord, "$2"))) continue;
+      if (!/^[ \t]+(?:\p{Lu}|\*\p{Lu}[^*"“”]*\*(?:[ \t]|$))/u.test(rest)) continue;
+      const words = quote.slice(1, -1).trim();
+      const readingBeat = splitParagraphBeat(i);
+      segments.splice(
+        i,
+        1,
+        { kind: "dialogue", speakerId, text: words, readingBeat },
+        { kind: "narration", text: rest.trimStart(), readingBeat },
+      );
+    }
+  }
+  if (scope.kind === "room" && scope.boundedNotes) {
+    // Layout and speaker prefixes can hide a private heading. A bare
+    // heading has no safe end. Never infer an assessment from its prose.
+    for (const part of segments) {
+      if (part.kind !== "narration") continue;
+      if (/^[\t *_#>–—-]*private[ \t]+line[*_ \t]*(?:[:—–-]|$)/imu.test(part.text.normalize("NFKC"))) return invalid;
+      // A stray cue introducing a sentence or quote is layout only. Do
+      // this after attribution so it cannot create speech or an invitation.
+      // Inside an ordinary sentence the same text can be a literal sign.
+      if (!publicRoom || !scope.planners?.length || part.actors || part.narratorOnly || !part.text.includes("[plan]"))
+        continue;
+      // A resident may restart mid-sentence in a later quote. Strip a
+      // misplaced control only inside complete quotes in their contribution.
+      const opening = part.contributorId && scope.planners.includes(part.contributorId) && firstSceneQuote(part.text);
+      if (opening)
+        part.text =
+          opening +
+          part.text
+            .slice(opening.length)
+            .replace(
+              /^([ \t]+\p{Lu}[^"“”\\:\[\]\r\n\u2028\u2029]*[.!?…][ \t]+)("[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)/u,
+              (_, lead: string, quote: string) =>
+                lead + quote.replace(/([,:—–][ \t]*)\[plan\][ \t]+(?=[^"”\s])/gu, "$1"),
+            );
+      part.text = part.text
+        .replace(/(["“]|[.!?…][ \t]+)\[plan\][ \t]+(?=\S)/gu, "$1")
+        // Only remove a cue between complete quotes separated by stage directions.
+        .replace(
+          /^((?:(?:"[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)[ \t]+\*[^*"“”\r\n]+\*[ \t]+)+)\[plan\][ \t]+("[^"“”\\\r\n]+"|“[^"“”\\\r\n]+”)$/u,
+          "$1$2",
+        );
+    }
+  }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
-  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+  // An isolated stage direction isn't evidence. It needn't invalidate an
+  // independent assessment grounded in the preceding public exchange.
+  const detachedAside =
+    aside &&
+    !movement &&
+    !reservedControl.test(aside[0].normalize("NFKC")) &&
+    !/[:\[\]{}<>]|^(?:plan|meet)\b/iu.test(aside[1].normalize("NFKC").trim()) &&
+    publicRoom &&
+    everyoneAware &&
+    scope.boundedNotes &&
+    scope.contributions?.exchange;
+  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && (body === prose || detachedAside)) {
     const content = header ? trailer.slice(header[0].length).trim() : "";
     const wrapper =
       content.startsWith("[") && content.endsWith("]") ? parseSceneObject('{"rows":' + content + "}") : undefined;
@@ -405,11 +641,25 @@ export function readScenePassage(
     )
       return { value: { segments } };
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
+      // Only a single public utterance can use the player's name in place of the ID.
+      const speechName =
+        publicRoom &&
+        everyoneAware &&
+        player?.unique &&
+        scope.boundedNotes &&
+        scope.contributions?.exchange &&
+        scope.contributions.words === 1 &&
+        !scope.contributions.attempt
+          ? player.name
+          : undefined;
       const pairs = new Set<string>();
       const keep = batch.flatMap((raw) => {
         const data = reaction.safeParse(raw).data;
-        if (!data) return [];
-        const { owner, about = "player", seen, spoken, perspective } = data;
+        // Older exchanges and mixed speech/Do distinguish a player's words by
+        // omission. A new group speech turn must identify the subject explicitly.
+        if (!data || (scope.contributions?.exchange === "named" && !data.about)) return [];
+        const { owner, about: subject = "player", seen, spoken, perspective } = data;
+        const about = subject.toLowerCase() === speechName?.toLowerCase() ? "player" : subject;
         const resident = (id: string) => !id.startsWith(NPC_PREFIX) && scope.actors.includes(id);
         const key = JSON.stringify([owner, about]);
         if (!resident(owner) || owner === about || (about !== "player" && !resident(about)) || pairs.has(key))
@@ -420,7 +670,9 @@ export function readScenePassage(
         let evidence = line ? [line] : [];
         if (scope.boundedNotes) {
           if (seen || spoken || !scope.contributions) return [];
-          if (data.about !== undefined) {
+          // With speech alone, naming the player and omitting the subject
+          // identify the same utterance. On a mixed turn the ID means a deed.
+          if (data.about !== undefined && (about !== "player" || scope.contributions.attempt)) {
             // A mixed caption identifies the storyteller's focus, not the
             // performer of every gesture or the speaker of every quotation.
             evidence = segments.filter(

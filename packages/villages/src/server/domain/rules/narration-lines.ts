@@ -1,6 +1,6 @@
 import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
 import { sceneHearingAudience } from "./scene-record.js";
-import { firstSceneQuote } from "./scene-quoted-passage.js";
+import { firstSceneQuote, inlineSceneCaption, sceneReadingId } from "./scene-quoted-passage.js";
 import { addressedOccupant, unawareAtStart } from "./scene-trespass.js";
 import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { NpcIdentity } from "../models/places.js";
@@ -181,11 +181,35 @@ export function narrationLines(
     const text = line.content;
     const caption = /^([^:\n]{1,100}):[ \t]+\S/u.exec(text);
     const first = /^([\p{L}\p{M}’-]+?)(?:['’]s)?(?=\s)/u.exec(text)?.[1];
-    const named = caption
-      ? (directory.resolveAlias(caption[1])?.id ?? directory.shortCaption(caption[1]))
-      : first && /["“][^"”]+["”]/u.test(text)
-        ? directory.shortCaption(first)
+    const subject = first && /["“][^"”]+["”]/u.test(text) ? directory.shortCaption(first) : undefined;
+    const resident =
+      room && subject && passage.publicLines && passage.boundedNotes && passage.actors.includes(subject)
+        ? cast.find((p) => p.characterId === subject && !npcIdentity?.(p.characterId))
         : undefined;
+    const repeated =
+      resident &&
+      directory.resolveAlias(resident.name)?.id === subject &&
+      inlineSceneCaption(text, resident.name, "display");
+    // A delivery aside can be part of the caption. Keep it in the text.
+    // This can select a portrait only, never a speaker for saved evidence.
+    const quotation = caption && text.slice(caption[1].length + 1).trim();
+    const delivery =
+      room &&
+      passage.publicLines &&
+      passage.boundedNotes &&
+      caption &&
+      quotation &&
+      firstSceneQuote(quotation) === quotation &&
+      /^([^,:]+), ([\p{Ll}\p{Lo}\p{M}, ’'-]+)$/u.exec(caption[1]);
+    const unambiguous =
+      delivery && !cast.some((person) => npcNameInText(delivery[2], person.name.trim().split(/\s+/u)[0].toLowerCase()));
+    const named = repeated
+      ? subject
+      : caption
+        ? (directory.resolveAlias(caption[1])?.id ??
+          directory.shortCaption(caption[1]) ??
+          (unambiguous ? directory.resolveAlias(delivery[1])?.id : undefined))
+        : subject;
     const id =
       named ??
       (caption
@@ -208,10 +232,12 @@ export function narrationLines(
     version: 5,
     participants: cast,
     lines: lines.map((line, index) => {
-      const portrait = portraitOf(line);
+      const row = reply.segments[index];
+      // A split paragraph already has its speaker. A name in the prose
+      // that follows does not introduce another line of dialogue.
+      const portrait = passage && row.readingBeat ? undefined : portraitOf(line);
       const person = cast.find((person) => person.characterId === (line.contributorId ?? portrait ?? line.speakerId));
       memoryRequire(line.kind === "narration" || person, "narration speaker has no captured identity");
-      const row = reply.segments[index];
       const paragraphStarts = row.paragraphStarts?.filter((start) => start > 0 && start < line.content.length);
       const readingBeat = line.readingBeat ?? row.readingBeat;
       let agendaDetail: string | undefined;
@@ -284,9 +310,7 @@ export function narrationLines(
           (line.contributorId ?? line.speakerId) === person.characterId && { suggestsPlan: true as const }),
         id: ids[index],
         ...(paragraphStarts?.length && row.text === line.content ? { paragraphStarts } : {}),
-        ...(readingBeat && nameFormat.orderedSceneBeats
-          ? { readingBeat: memoryHash([episodeId, "reading", readingBeat]).slice(0, 32) }
-          : {}),
+        ...(readingBeat && nameFormat.orderedSceneBeats ? { readingBeat: sceneReadingId(episodeId, readingBeat) } : {}),
         role: "assistant",
         name:
           (met && npc ? (met.has(line.speakerId) ? npc.name : unfamiliarNpcLabel(npc)) : undefined) ??

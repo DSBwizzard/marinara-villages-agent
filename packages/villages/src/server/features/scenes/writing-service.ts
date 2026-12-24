@@ -514,7 +514,7 @@ export function createSceneWriting({
       evidenceIds: string[],
       publicLines = false,
       planners: string[] = [],
-      reaction = false,
+      reaction: boolean | "named" = false,
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -538,13 +538,14 @@ export function createSceneWriting({
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
-              ...(reaction && passage.actors.length > 1 && { exchange: true as const }),
+              ...(reaction && passage.actors.length > 1 && { exchange: reaction }),
               words: writerSubmission!.filter((p) => p.kind === "speech").length,
               attempt: writerSubmission!.some((p) => p.kind === "attempt"),
             },
           }),
         },
         ...(reaction && { privateRelationshipAudience: true, personalSceneNotes: "optional" }),
+        ...(reaction && passage && passage.actors.length > 1 && player.name && { prosePlayerName: player.name }),
         taggedSceneReply: true,
         strictSceneReply: true,
         explicitSceneEvidence: true,
@@ -728,6 +729,7 @@ export function createSceneWriting({
         const speeches = writerSubmission.filter((part) => part.kind === "speech").length;
         const singleSpeech = speeches === 1;
         const attempt = writerSubmission.some((part) => part.kind === "attempt");
+        const namedSubjects = peers && singleSpeech && !attempt;
         const reaction =
           passage.kind === "room" &&
           residents > 0 &&
@@ -735,7 +737,7 @@ export function createSceneWriting({
           (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
         const format = remote
-          ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
+          ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
@@ -783,7 +785,11 @@ export function createSceneWriting({
         const exchange = group && peers && reaction;
         // Submission-specific eligibility follows history, outside both cache boundaries.
         const subject = [
-          ...(peers && singleSpeech ? ["Omit about for player speech."] : []),
+          ...(namedSubjects
+            ? ['Name the person who changed the listener’s mind in "about". Use "player" for player speech.']
+            : peers && singleSpeech
+              ? ["Omit about for player speech."]
+              : []),
           ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
           ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
         ].join(" ");
@@ -897,7 +903,7 @@ export function createSceneWriting({
             fitted.evidenceIds,
             labels.length > 0,
             planning.map((p) => p.id),
-            reaction,
+            reaction && namedSubjects ? "named" : reaction,
           ),
         };
       }

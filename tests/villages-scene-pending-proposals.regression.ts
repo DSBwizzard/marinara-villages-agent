@@ -1,4 +1,4 @@
-// Test cases: scene-proposals/planning, scene-proposals/room-offer, scene-proposals/counter
+// Test cases: scene-proposals/gesture-before-cue, scene-proposals/planning, scene-proposals/continued-invitation, scene-proposals/room-offer, scene-proposals/counter
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -143,6 +143,73 @@ await runCase("scene-proposals/room-offer", async () => {
     const state = await world();
     assert(!state.venues[0].access!.workOffers?.length);
     assert(!state.residences.some((move) => move.agreement));
+  } finally {
+    await host.stop();
+  }
+});
+await runCase("scene-proposals/gesture-before-cue", async () => {
+  const { host, world, send } = await fixture();
+  try {
+    const first = '"I found the map." *She unfolds it.*';
+    const question = '"Want to meet later?"';
+    const visible = first + " " + question;
+    await send("Any news?", "Mara: " + first + " [plan] " + question, ["Mara: [plan]"]);
+    const state = await world();
+    const episode = state.episodes.records.at(-1)!;
+    assert.deepEqual(
+      episode.segments.map((s) => s.content),
+      [visible],
+    );
+    assert(host.scene().lines.some((s) => s.content === visible));
+    assert(!suggestedPlanning(state, host.scene(), "mara"));
+    assert.equal(state.residentPlans.appointments?.length ?? 0, 0);
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(episode, state.continuity, continuityActor(state, id)!, state.episodes);
+      assert(view?.segments.some((s) => "text" in s && s.text === visible));
+    }
+    await send("Maybe.", "Mara waits.", [visible], ["[plan] " + question]);
+  } finally {
+    await host.stop();
+  }
+});
+await runCase("scene-proposals/continued-invitation", async () => {
+  const { host, world, send } = await fixture();
+  try {
+    const words = "“I got the maps.” She grins. “At last.”";
+    const question = "“Want to meet later?”";
+    const action = "Mara unfolds a map.";
+    await send("Any news?", "Mara:smile\n\n" + action + "\n\nMara: " + words + " [plan] " + question, ["Mara: [plan]"]);
+    const state = await world();
+    const episode = state.episodes.records.at(-1)!;
+    const invitation = suggestedPlanning(state, host.scene(), "mara")!;
+    assert.equal(invitation.content, words + " " + question);
+    assert.deepEqual(
+      episode.segments.map((s) => s.content),
+      ["smile", action, invitation.content],
+    );
+    assert(host.scene().lines.every((s) => !s.content.includes("[plan]") && !s.content.includes("Mara:smile")));
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(episode, state.continuity, continuityActor(state, id)!, state.episodes);
+      assert(view?.segments.some((s) => "text" in s && s.text === invitation.content));
+    }
+    assert.equal(state.residentPlans.appointments?.length ?? 0, 0);
+    await send("Maybe.", "Mara nods.", [action, invitation.content], ["Mara:smile", " [plan] " + question]);
+    await send("Another idea?", "[plan] Mara: “Tea next week?”", ["Mara: [plan]"]);
+    const later = await world();
+    const tea = suggestedPlanning(later, host.scene(), "mara")!;
+    assert.equal(tea.content, "Tea next week?");
+    assert.equal(later.residentPlans.appointments?.length ?? 0, 0);
+    const last = later.episodes.records.at(-1)!;
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(last, later.continuity, continuityActor(later, id)!, later.episodes);
+      assert(view?.segments.some((s) => s.id === tea.id && "text" in s && s.text === tea.content));
+    }
+    await send("Let me think.", "Mara waits.", [tea.content], ["[plan] Mara:"]);
+    await send("Perhaps later?", "Mara [plan]: “After the rain?”", ["Mara: [plan]"]);
+    const rain = await world();
+    assert.equal(suggestedPlanning(rain, host.scene(), "mara")?.content, "After the rain?");
+    assert.equal(rain.residentPlans.appointments?.length ?? 0, 0);
+    await send("I’ll check.", "Mara nods.", ["After the rain?"], ["Mara [plan]:"]);
   } finally {
     await host.stop();
   }

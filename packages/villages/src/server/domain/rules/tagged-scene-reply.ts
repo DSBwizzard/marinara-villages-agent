@@ -412,11 +412,21 @@ export function decodeTaggedSceneReply(
     const text = meet
       ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
       : content;
+    const playerName = readset.prosePlayerName;
+    const key = npcNameKey(playerName ?? "");
     const answer = readScenePassage(
       text,
       readset.scenePassage,
       (name, exact) => directory.resolveAlias(name)?.id ?? (exact ? undefined : directory.shortCaption(name)),
       readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+      playerName
+        ? {
+            name: playerName,
+            unique:
+              !!key && ![...directory.capturedIdentities.keys()].some((id) => id === key || id.startsWith(key + " ")),
+          }
+        : undefined,
+      !readset.source.scene.unawareOccupants?.length && !meet,
     );
     if (!meet || !answer.value || !readset.localNpcBeats) return answer;
     const name = meet[1].trim(),

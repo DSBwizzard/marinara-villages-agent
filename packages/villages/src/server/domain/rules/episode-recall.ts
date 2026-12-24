@@ -13,7 +13,7 @@ import {
   type selectEpisodeHistory,
 } from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
-import { sceneQuotedPassage } from "./scene-quoted-passage.js";
+import { inlineSceneCaption, sceneQuotedPassage, sceneReadingId, splitParagraphBeat } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
 
 /** Scene and correspondence prompts share exact perception and inherited private-context provenance. */
@@ -201,6 +201,41 @@ export function projectEpisodeRecall(
   return { ...part, interaction };
 }
 
+// Only the passage reader splits a single paragraph under this exact beat ID.
+// Keep the evidence separate. Change spacing only in the complete, unchanged view.
+function sharedParagraphs(episode: AcceptedEpisode, reply: string[], audience: readonly string[]) {
+  const paragraphs: string[] = [];
+  for (const [i, text] of reply.entries()) {
+    const opening = episode.segments[i - 1],
+      rest = episode.segments[i];
+    const previous = paragraphs.length - 1;
+    if (
+      rest.readingBeat &&
+      rest.readingBeat === opening?.readingBeat &&
+      opening.kind === "dialogue" &&
+      rest.kind === "narration" &&
+      !rest.contributorId &&
+      !rest.performedBy &&
+      !rest.respondentId &&
+      [opening, rest].every(
+        (line) =>
+          !line.viaDoorway &&
+          !line.contactReport &&
+          !line.targetId &&
+          !line.soundOnly &&
+          !line.suggestsPlan &&
+          line.zoneId === episode.room?.zoneId &&
+          line.heardBy.length === audience.length &&
+          audience.every((id) => line.heardBy.includes(id)),
+      ) &&
+      rest.readingBeat === sceneReadingId(episode.id, splitParagraphBeat(previous))
+    )
+      paragraphs[previous] += " " + text;
+    else paragraphs.push(text);
+  }
+  return paragraphs;
+}
+
 /** Read-only history. Every retained line keeps its own witnesses and Repair ancestry. */
 export function sharedSceneExchange(
   state: VillageState,
@@ -279,7 +314,7 @@ export function sharedSceneExchange(
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
-  const reply: string[] = [];
+  let reply: string[] = [];
   const heardSpeech = new Set<number>();
   let heardSound = false;
   for (const row of view.segments) {
@@ -378,7 +413,19 @@ export function sharedSceneExchange(
         );
       // Preserve witnessed wording as speech. A caption on a mixed
       // contribution is not testimony that every sentence is a fact.
-      const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : row.text;
+      const caption =
+        line.respondentId && line.name && row.text === line.content
+          ? inlineSceneCaption(row.text, line.name, "history")
+          : channel === "sight" &&
+              !line.contributorId &&
+              !line.performedBy &&
+              !line.respondentId &&
+              /^Name: ["“]/u.test(row.text)
+            ? // Older replies copied the example caption. Preserve the whole
+              // passage as text without modeling an unidentified speaker.
+              "Unattributed text: " + JSON.stringify(row.text)
+            : undefined;
+      const content = channel === "words" && !/^["“]/u.test(row.text) ? "“" + row.text + "”" : (caption ?? row.text);
       if (words?.prefix) splitAudience = true;
       if (channel === "words") heardSpeech.add(reply.length);
       reply.push(
@@ -394,6 +441,15 @@ export function sharedSceneExchange(
   }
   // Distinguish a spoken cue from a sound actually heard, using only the shared projection.
   if (heardSound) for (const index of heardSpeech) reply[index] = "Speech: " + reply[index];
+  const intact =
+    !heardSound &&
+    !splitAudience &&
+    reply.length === episode.segments.length &&
+    view.segments.length === reply.length &&
+    view.segments.every(
+      (row, i) => row.id === episode.segments[i].id && "text" in row && row.text === episode.segments[i].content,
+    );
+  if (intact) reply = sharedParagraphs(episode, reply, audience);
   return {
     splitAudience,
     exchange: {
