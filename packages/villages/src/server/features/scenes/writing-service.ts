@@ -722,7 +722,9 @@ export function createSceneWriting({
         // A listener's interpretation can disagree with the witnessed exchange.
         // Keep the original evidence block and its fitting dependencies outside current facts.
         const background = ({ block }: (typeof references)[number]) =>
-          group && (block.evidenceId === "relationship-attitudes" || block.evidenceId?.startsWith("room-context:"));
+          block.evidenceId?.startsWith("relationship-attitudes") ||
+          block.evidenceId === "absent-perspective" ||
+          (group && block.evidenceId?.startsWith("room-context:"));
         const solo = !passage.actors.length;
         const residents = people.filter((p) => findCardCharacter(village, p.characterId)).length;
         const peers = residents > 1;
