@@ -1442,22 +1442,23 @@ export function narrationContinuityContext(
         const views = linkedAccounts;
         const accounts = views.map((view) => historyPart(view, false));
         const listeners = audience.filter((id) => id !== "player").map(performerLabel);
-        const heard =
-          listeners.length &&
-          listeners.every(Boolean) &&
-          views.every((v) => v.groundedInput.length && !v.segments.length)
-            ? listeners.join(", ")
-            : undefined;
+        // Label consecutive player-only excerpts together. A later reply
+        // must neither remove their attribution nor acquire it itself.
+        const heard = listeners.length && listeners.every(Boolean) ? listeners.join(", ") : undefined;
+        const playerOnly = views.map((v) => !!heard && v.groundedInput.length > 0 && !v.segments.length);
+        const firstGroupEnd = playerOnly.findIndex((only, i) => only && playerOnly[i - 1] && !playerOnly[i + 1]);
         const headings = views.map(earlierHeading);
+        let ordinal = 0;
         for (const [i, { block }] of accounts.entries()) {
           if (!block.text) continue;
-          const stamp = !heard || !i || headings[i] !== headings[i - 1] || views[i].sceneId !== views[i - 1].sceneId;
+          const grouped = playerOnly[i] && (playerOnly[i - 1] || playerOnly[i + 1]);
+          ordinal = grouped ? ordinal + 1 : 0;
+          const stamp = ordinal <= 1 || headings[i] !== headings[i - 1] || views[i].sceneId !== views[i - 1].sceneId;
           block.text = [
             stamp && headings[i],
-            heard && i === 0 && `What the player told ${heard}, in order`,
-            heard ? i + 1 + ". " + block.text : block.text,
-            heard &&
-              i === accounts.length - 1 &&
+            ordinal === 1 && `What the player told ${heard}, in order`,
+            ordinal ? ordinal + ". " + block.text : block.text,
+            i === firstGroupEnd &&
               "For questions about this, use what the player said, including corrections. Keep it secondhand without inventing other sources.",
           ]
             .filter(Boolean)

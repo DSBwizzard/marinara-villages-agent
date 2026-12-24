@@ -1878,6 +1878,7 @@ async function checkReturnTie() {
     [claim, "Who carved the orchard sign and who painted the letters again?"],
     [claim, revision],
     [claim, revision, "same visit"],
+    [claim, revision, "named reply"],
     ["", revision, "same visit"],
     ["", revision],
     ["", "Nell carved the orchard sign."],
@@ -1888,7 +1889,8 @@ async function checkReturnTie() {
     ],
   ]) {
     const sameVisit = extra === "same visit";
-    const accounts = [initial, update, later, sameVisit ? "" : extra].filter(Boolean);
+    const named = extra === "named reply";
+    const accounts = [initial, update, later, sameVisit || named ? "" : extra].filter(Boolean);
     const h = await outsideVisit(false);
     try {
       const conclude = async ({ id, sceneRevision }: { id: string; sceneRevision: number }) => {
@@ -1915,9 +1917,11 @@ async function checkReturnTie() {
         await conclude(change);
         await enter();
       }
+      if (named)
+        h.model.chatComplete = async () => ({ content: "Mara: “I remember it differently.”", finishReason: "stop" });
       await conclude(await send(h, "other", later));
       await enter();
-      if (extra && !sameVisit) {
+      if (extra && !sameVisit && !named) {
         await conclude(await send(h, "more", extra));
         await enter();
       }
@@ -1940,13 +1944,20 @@ async function checkReturnTie() {
             for (const [i, line] of accounts.entries()) {
               if (pressure) assert(!text.includes(line));
               else {
-                const pos = text.indexOf(`${i + 1}. Rin (player): "${line}"`);
+                const prefix = named && line === later ? "" : `${i + 1}. `;
+                const pos = text.indexOf(`${prefix}Rin (player): "${line}"`);
+                if (named && line === later) {
+                  assert(!text.includes("3. Rin (player)"));
+                  assert(text.indexOf("Keep it secondhand") < pos);
+                  assert(text.indexOf("Mara: “I remember it differently.”") > pos);
+                }
                 assert(pos > last, line);
                 last = pos;
               }
             }
             assert.equal(text.includes("What the player told Mara, in order"), !pressure);
             assert.equal(text.includes("Keep it secondhand"), !pressure);
+            if (named && pressure) assert(!text.includes("I remember it differently."));
             return { content: "Mara thinks.", finishReason: "stop" };
           };
           await send(
