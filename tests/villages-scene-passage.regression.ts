@@ -1874,9 +1874,12 @@ async function checkFollowup() {
   const first = "Kit made the silver pendant for the raffle.";
   const second = "I got that backwards. Nell made it. Kit only engraved the initials.";
   const accounts = ["Jo carved the stone arch.", "Fern carved the stone arch."];
+  const question = "I need a list of credits for the winter pageant. Who did which part?";
+  const pageant = ["Bea directed the winter pageant.", "Actually I directed the winter pageant. Bea made the sets."];
   const padding = "The mill wheel turns slowly. ".repeat(44);
   try {
     h.model.chatComplete = async () => ({ content: padding, finishReason: "stop" });
+    await send(h, "previous", "Kit brought lunch.");
     const start = await send(h, "first", first);
     await send(h, "second", second);
     h.model.chatComplete = async () => ({ content: "The weathervane is made of copper.", finishReason: "stop" });
@@ -1885,6 +1888,16 @@ async function checkFollowup() {
     await send(h, "wind", "It was windy last night.");
     await send(h, "carver", accounts[0]);
     await send(h, "revised", accounts[1]);
+    h.model.chatComplete = async () => ({
+      content: "The winter pageant ledger lists Robin as stagehand.",
+      finishReason: "stop",
+    });
+    await send(h, "play", pageant[0]);
+    h.model.chatComplete = async () => ({ content: "Mara listens.", finishReason: "stop" });
+    await send(h, "credit", pageant[1]);
+    await send(h, "interval", "Would you prefer coffee?");
+    h.model.chatComplete = async () => ({ content: "The pageant had blue curtains.", finishReason: "stop" });
+    await send(h, "old-question", question);
     const end = await h.app.inject({
       method: "POST",
       url: "/api/villages/rooms/end",
@@ -1931,6 +1944,18 @@ async function checkFollowup() {
           return { content: "Mara nods.", finishReason: "stop" };
         };
         await send(back, "tie", "Who carved the stone arch?");
+        back.model.chatComplete = async (messages) => {
+          const text = messages.map((m) => m.content).join("\n");
+          assert(text.includes(pageant[0]) && text.indexOf(pageant[1]) > text.indexOf(pageant[0]));
+          assert(!text.includes("blue curtains"));
+          return { content: "Mara listens.", finishReason: "stop" };
+        };
+        await send(back, "repeated", question);
+        back.model.chatComplete = async (messages) => {
+          assert(messages.some((m) => m.content.includes("Robin as stagehand")));
+          return { content: "Mara listens.", finishReason: "stop" };
+        };
+        await send(back, "detail", "Who was stagehand for the winter pageant?");
       } finally {
         await back.stop();
       }

@@ -582,28 +582,54 @@ export function recalledContributions(
     }
   }
   const close = winner.score <= 1.1 * (other?.score ?? 0);
-  // A player can amend an account without repeating the subject of the
-  // question. Check adjacency in the log, never across a projection gap.
   const anchor = strongest(winner);
-  if (anchor.input && (!close || (strongest(other).input && other.score > 1.1 * (third?.score ?? 0)))) {
-    const links = new Set(recallTerms(anchor.text).filter((t) => t.length > 1));
-    const position = episodeOrder.get(winner.view.id)!;
-    const neighbor = (offset: number) =>
-      exchanges.find(
-        (candidate) =>
-          (!close || candidate === other) &&
-          candidate.view.sceneId === winner.view.sceneId &&
-          episodeOrder.get(candidate.view.id) === position + offset &&
-          candidate.ranked.some(({ row }) => {
-            if (!row.input) return false;
-            // A single shared query word can refer to different subjects.
-            const shared = new Set(recallTerms(row.text).filter((t) => links.has(t)));
-            return shared.size > 1 || [...shared].some((t) => !terms.has(t));
-          }),
+  // A repeated question brings no new account. Long narration can also
+  // outscore the two player statements it paraphrases. In either case
+  // require two separate clues to the subject and new detail on both sides.
+  const echo = anchor.input && anchor.text.trim() === query.trim();
+  const requireSubject = echo || !anchor.id;
+  const uniqueAnswer = !anchor.id && documents.some((d) => d.row === anchor && d.uniqueMatch);
+  if (echo && winner.ranked.some(({ row }) => !row.input && row.id)) return excerptFor(winner);
+  if (anchor.input || (!anchor.id && !uniqueAnswer)) {
+    const byPosition = new Map(exchanges.map((e) => [episodeOrder.get(e.view.id)!, e]));
+    let pair: [typeof winner, typeof winner] | undefined;
+    const accounts = (entry: typeof winner) =>
+      entry.ranked.flatMap(({ row }) => {
+        if (!row.input || (!requireSubject && entry === winner && row !== anchor)) return [];
+        const words = new Set(recallTerms(row.text).filter((t) => t.length > 1));
+        if (requireSubject && ![...words].some((t) => !terms.has(t))) return [];
+        return [words];
+      });
+    // Only actual neighbors in the same Scene qualify. Never bridge gaps
+    // in the projection, including a turn withheld by Repair.
+    for (const [index, first] of byPosition) {
+      const next = byPosition.get(index + 1);
+      if (!next || first.view.sceneId !== next.view.sceneId) continue;
+      if (!requireSubject && first !== winner && next !== winner) continue;
+      if (
+        !requireSubject &&
+        close &&
+        ((first !== other && next !== other) || !strongest(other).input || other.score <= 1.1 * (third?.score ?? 0))
+      )
+        continue;
+      const right = accounts(next);
+      const linked = accounts(first).some((a) =>
+        right.some((b) => {
+          const shared = [...a].filter((t) => b.has(t));
+          // A direct player hit can link a brief amendment by a detail
+          // absent from the question. A shared query word alone is ambiguous.
+          return requireSubject
+            ? shared.filter((t) => terms.has(t)).length >= 2
+            : shared.length > 1 || shared.some((t) => !terms.has(t));
+        }),
       );
-    const adjacent = neighbor(1) ?? neighbor(-1);
-    if (adjacent) {
-      const pair = episodeOrder.get(adjacent.view.id)! > position ? [winner, adjacent] : [adjacent, winner];
+      if (!linked) continue;
+      if (pair && requireSubject) return;
+      pair = [first, next];
+      // A statement between two related turns can be amended in the following one.
+      if (!requireSubject && first === winner) break;
+    }
+    if (pair) {
       const [primary, companion] = pair.map((item) => excerptFor(item, true).primary);
       return { primary, companion };
     }
