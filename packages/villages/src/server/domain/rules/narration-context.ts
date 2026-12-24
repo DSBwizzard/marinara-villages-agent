@@ -15,7 +15,8 @@ import { narrationPlaceContext } from "./narration-place.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { coerceSession } from "../decoding/scene-codec.js";
-import type { ScenePassage } from "./scene-passage.js";
+import { passageSpeakerLabel, type ScenePassage } from "./scene-passage.js";
+import { readPlayerIdentity } from "./player-identity.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import {
@@ -30,6 +31,7 @@ import {
   continuityGuidesHolder,
   continuityConstraints,
   continuityProtectionFingerprint,
+  witnessedMemoryText,
 } from "./continuity.js";
 import {
   generationActorViews,
@@ -401,7 +403,21 @@ export function narrationContinuityContext(
   );
   const provenance: Record<string, string[]> = {};
   const participants = focusedActorId ? holders.filter((h) => h.id === focusedActorId || h.id === "player") : holders;
-  const relationships = relationshipAttitudes(state.continuity, participants, views, provenance);
+  // Some earlier saves put the speaker's exact lines in the listener's
+  // perspective. Leave those words to witnessed recall, with its audience.
+  const opinionViews = passage
+    ? views.filter(
+        ({ version, repaired }) =>
+          !(
+            version.relationship &&
+            !repaired &&
+            !version.administrative &&
+            version.sources.every((s) => s.kind === "speech" && s.actorId === version.about[0]?.id) &&
+            version.text === witnessedMemoryText(version.sources)
+          ),
+      )
+    : views;
+  const relationships = relationshipAttitudes(state.continuity, participants, opinionViews, provenance);
   const attitudes = relationships.map(({ for: owner, about, perspective }) => [owner, about, perspective]);
   const privatePair =
     writerIds.length === 1 &&
@@ -430,7 +446,7 @@ export function narrationContinuityContext(
         .flatMap((subject) => {
           const current = latest.get(relationshipKey(owner, subject));
           if (!current?.id || !current.text) return [];
-          const view = views.find(
+          const view = opinionViews.find(
             (v) =>
               v.version.id === current.id &&
               v.current &&
@@ -486,7 +502,7 @@ export function narrationContinuityContext(
       ...(passage && { passageReference: true as const }),
       block: {
         text:
-          "Private Perspectives [resident, toward, view]. Guide only the owner's behavior. Keep these private. Never assume reciprocity. " +
+          "Private Perspectives [resident, toward, view]. Guide only the owner's behavior. Keep these private. Never use opinions as testimony or assume reciprocity. " +
           JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
         optional: "memory",
@@ -586,6 +602,15 @@ export function narrationContinuityContext(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
   const speakers = sceneSpeakerDirectory(scene, undefined, npcCandidates);
+  const playerName = readPlayerIdentity(captured).name;
+  const playerLabel =
+    playerName && playerName !== "Player" && passageSpeakerLabel(playerName) ? playerName + " (player)" : "Player";
+  const performerLabel = (id: string) => {
+    if (id === "player") return playerLabel;
+    if (!writerIds.includes(id) || !findCardCharacter(captured, id)) return;
+    const name = scene.participants.find((p) => p.characterId === id)?.name;
+    return name && passageSpeakerLabel(name) && speakers.resolveAlias(name)?.id === id ? name : undefined;
+  };
   const names =
     passage?.kind === "room" && !passage.privateGuidance && sharedRoom && audience.length > 2
       ? new Map(
@@ -595,6 +620,10 @@ export function narrationContinuityContext(
         )
       : undefined;
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
+  // Outside the live transcript both sides share one message. Keep the actual
+  // player words separate from any guesses or questions in the response.
+  const earlierExchange = ({ player, speech, reply }: NonNullable<VenueWritingBlock["sharedExchange"]>) =>
+    [speech ?? (player && "Player said\n" + player), reply && "Scene reply\n" + reply].filter(Boolean).join("\n\n");
   const historyPart = (
     view: (typeof history.episodes)[number],
     transcript: boolean,
@@ -615,7 +644,7 @@ export function narrationContinuityContext(
             ? {
                 beforeBreak: true as const,
                 sinceBreak: sceneElapsed(when, calendar),
-                ...(view.sceneId !== scene.id && { previousVisit: true as const }),
+                ...(view.sceneId !== scene.id && { previousVisit: view.sceneId }),
               }
             : {}),
         }
@@ -628,17 +657,22 @@ export function narrationContinuityContext(
         view,
         audience,
         transcript ? contextScopes : new Map(contextScopes),
+        playerLabel,
+        performerLabel,
         stamp && !stamp.beforeBreak && episode.room?.placeId === scene.placeId && episode.room.zoneId === scene.zoneId
           ? names
           : undefined,
       );
+      // Only a paired exchange gets separate chat roles. A lone voice or a
+      // surviving player line needs its audience and caption in the text itself.
+      const paired = transcript && passage?.kind !== "voice" && !!exchange.reply;
       return {
         ...emptyPart(),
         episodeIds: [episode.id],
         uncitedTranscript: true,
         provenance,
         block: {
-          text: [exchange.player, exchange.reply].filter(Boolean).join("\n\n"),
+          text: paired ? [exchange.player, exchange.reply].filter(Boolean).join("\n\n") : earlierExchange(exchange),
           evidenceId: "episode-context:" + view.id,
           optional: "history",
           ...(transcript && {
@@ -646,9 +680,7 @@ export function narrationContinuityContext(
             transcriptOrdinal: history.ordinal?.get(view.id),
             transcriptAudience: splitAudience ? "everyone here unless marked" : audience,
             ...stamp,
-            // A lone voice may have heard somebody else's line. Keep the witnessed
-            // transcript as reference instead of asking that voice to continue it.
-            ...(passage?.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),
+            ...(paired && { sharedExchange: exchange }),
           }),
         },
       };
@@ -713,6 +745,40 @@ export function narrationContinuityContext(
     };
   };
   const exchanges = history.episodes.map((view) => historyPart(view, true)).filter((part) => part.block.text);
+  // A relationship can point us to a shared experience elsewhere. Only the
+  // witnessed exchange may travel with the cast, never the private assessment.
+  const sharedExperience = () => {
+    if (!sharedRoom || passage?.kind !== "room" || history.episodes.some((view) => view.sceneId === scene.id))
+      return [];
+    const perspective = views
+      .filter((row) => {
+        const { owner, version: v } = row;
+        return (
+          owner &&
+          writerIds.includes(owner.id) &&
+          continuityGuidesHolder(row) &&
+          row.current &&
+          !row.repaired &&
+          !v.closed &&
+          !v.administrative &&
+          v.class === "perspective" &&
+          v.about.length === 1 &&
+          historyHolders.some((a) => a.id === v.about[0].id && a.incarnation === v.about[0].incarnation)
+        );
+      })
+      .sort((a, b) => b.version.createdRevision - a.version.createdRevision)[0]?.version;
+    const id = perspective?.sources[0]?.episodeId;
+    if (!perspective || !id || history.sceneWindow.has(id)) return [];
+    const moment = history.incidentalSharedRecall?.find((view) => view.id === id && view.sceneId !== scene.id);
+    if (!moment) return [];
+    const { provenance } = historyPart(moment, false);
+    for (const source of perspective.sources) {
+      if (source.episodeId !== moment.id || (source.kind !== "speech" && source.kind !== "observation")) return [];
+      const unit = continuitySourceUnit(source);
+      if (!historyHolders.every((actor) => provenance[continuityHolderKey(actor)]?.includes(unit))) return [];
+    }
+    return [moment];
+  };
   const weight = (part: Part) => estimatedTextTokens(part.block.text);
   const transcript =
     sceneContextWindow === undefined
@@ -739,14 +805,26 @@ export function narrationContinuityContext(
     local,
     passage || focusedActorId ? audience : undefined,
   );
-  if (appointments.confirmedAppointments || (localHistory && appointments.recentAppointments))
+  // An earlier suggestion can still be in the transcript. Show the current
+  // shared record even when it is empty, without exposing private bookings.
+  const showCalendar = sharedRoom && passage?.kind === "room" && !passage.privateGuidance;
+  if (showCalendar || appointments.confirmedAppointments || (localHistory && appointments.recentAppointments))
     parts.push({
       ...emptyPart(),
       ...(localHistory && { passageReference: true as const }),
       block: {
-        text: JSON.stringify(
-          localHistory ? appointments : { confirmedAppointments: appointments.confirmedAppointments },
-        ),
+        text:
+          JSON.stringify(
+            localHistory
+              ? { ...(showCalendar && { confirmedAppointments: [] }), ...appointments }
+              : { confirmedAppointments: appointments.confirmedAppointments },
+          ) +
+          (showCalendar && !appointments.confirmedAppointments
+            ? "\nNo current booking shared here. Agreeing to meet leaves the hour open until both accept it."
+            : "") +
+          (showCalendar && (appointments.confirmedAppointments || appointments.recentAppointments)
+            ? "\nA booking does not prove attendance."
+            : ""),
         evidenceId: "confirmed-appointments",
       },
     });
@@ -1156,6 +1234,7 @@ export function narrationContinuityContext(
         : [
             // A second fuzzy match from the same transcript can compete with the recovered exchange.
             ...rankedRecall,
+            ...sharedExperience(),
             ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : (history.incidentalSharedRecall ?? [])),
           ];
     const recallCandidates = [...new Set([...bookedRecall, ...conversationalRecall])];
@@ -1383,12 +1462,7 @@ export function narrationContinuityContext(
       const earlier: Part = {
         ...best,
         block: {
-          text:
-            JSON.stringify({ at: transcriptAt }) +
-            "\n" +
-            (sharedExchange?.player
-              ? "Player said\n" + sharedExchange.player + "\n\nScene reply\n" + sharedExchange.reply
-              : text),
+          text: JSON.stringify({ at: transcriptAt }) + "\n" + (sharedExchange ? earlierExchange(sharedExchange) : text),
           evidenceId,
           optional: "history",
         },

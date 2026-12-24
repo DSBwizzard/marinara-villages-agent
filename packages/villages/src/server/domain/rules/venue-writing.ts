@@ -43,12 +43,13 @@ export type VenueWritingBlock = {
   transcriptHeading?: true;
   transcriptAt?: string;
   beforeBreak?: true;
-  previousVisit?: true;
+  /** Internal grouping only. Never include the session ID in a message. */
+  previousVisit?: string;
   sinceBreak?: string;
   sharedElapsed?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[] | "everyone here unless marked";
-  sharedExchange?: { player: string; reply: string };
+  sharedExchange?: { player: string; speech?: string; reply: string };
   evidenceId?: string;
   /** Each group needs at least one retained source. */
   requiresEvidence?: string[][];
@@ -116,12 +117,16 @@ export function assembleVenueWritingMessages(
   const lore = blocks.filter((block) => block.optional === "lore").map((block) => block.text);
   const transcriptEnd = blocks.findLast((block) => block.transcript);
   const breakAfter = blocks.findLast((block) => block.beforeBreak);
+  let previousVisit: string | undefined;
   const messages: CapabilityLanguageModelMessage[] = [];
   let text: string[] = [];
   let role: "system" | "user" = "system";
   let transcriptAt: string | undefined;
   let transcriptAudience: string | undefined;
-  for (const block of blocks) {
+  const recap = (b?: VenueWritingBlock) =>
+    b?.optional === "history" && !b.transcript && b.evidenceId?.startsWith("episode-context:");
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
     if (block.optional === "lore" || (block.transcriptHeading && !transcriptEnd)) continue;
     const blockRole = block.role ?? "system";
     if (blockRole !== role && text.length) {
@@ -130,6 +135,13 @@ export function assembleVenueWritingMessages(
     }
     role = blockRole;
     if (block.transcript) {
+      // Visit boundaries survive later breaks. Keep shifting elapsed times
+      // and the latest within-visit pause outside the cached conversation.
+      if (previousVisit && previousVisit !== block.previousVisit) {
+        text.push("New visit. Intervening events unknown.");
+        transcriptAt = undefined;
+      }
+      previousVisit = block.previousVisit;
       const at = block.transcriptAt === transcriptAt ? undefined : block.transcriptAt;
       const audience = block.transcriptAudience && JSON.stringify(block.transcriptAudience);
       const audienceChanged = audience !== undefined && audience !== transcriptAudience;
@@ -139,10 +151,10 @@ export function assembleVenueWritingMessages(
       if (audience !== undefined) transcriptAudience = audience;
     }
     if (block.sharedExchange) {
-      const { player, reply } = block.sharedExchange;
+      const { player, speech, reply } = block.sharedExchange;
       // An empty input may be a concealed attempt. Keep the witnessed result
       // without describing a hidden action or attributing words to the player.
-      text.push(player || "No shared player words. Witnessed events follow.");
+      text.push(speech || (player ? "Player said\n" + player : "Witnessed events follow."));
       messages.push({ role: "user", content: text.join("\n\n") });
       messages.push({
         role: "assistant",
@@ -151,7 +163,13 @@ export function assembleVenueWritingMessages(
       });
       text = [];
     } else {
-      if (block.text) text.push(block.text);
+      // Count adjacent matching projections at render time. Keep every
+      // evidence ID for fitting, without claiming the hidden events matched.
+      const start = i;
+      if (recap(block))
+        while (recap(blocks[i + 1]) && blocks[i + 1].role === block.role && blocks[i + 1].text === block.text) i++;
+      if (block.text)
+        text.push(i === start ? block.text : block.text + "\n(" + (i - start + 1) + " matching excerpts.)");
       if ((block.cacheBreakpoint || block.transcript) && text.length) {
         messages.push({
           role,
@@ -164,7 +182,7 @@ export function assembleVenueWritingMessages(
     // Only timestamp an exchange that survived audience filtering and fitting.
     if (block === transcriptEnd && block.sharedElapsed && !block.beforeBreak)
       messages.push({ role: "user", content: "Last shared exchange: " + block.sharedElapsed + "." });
-    if (block === transcriptEnd && breakAfter?.transcriptAt)
+    if (block === transcriptEnd && breakAfter?.transcriptAt && (breakAfter === block || !breakAfter.previousVisit))
       messages.push({
         role: "user",
         content:

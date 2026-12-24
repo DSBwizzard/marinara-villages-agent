@@ -1064,7 +1064,8 @@ await runCase("narration-writing/single-request", async () => {
   assert(cut >= 0 && cut < messages.indexOf(frame));
   assert.equal(messages[cut].role, "user");
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
-  assert(messages[cut].content.includes("Name: “words”"));
+  assert(messages[cut].content.includes("a listed speaker’s name, a colon and their words in quotation marks."));
+  assert(!messages[cut].content.includes("Name: “words”"));
   for (const rule of [
     "Use the supplied listeners",
     "History records what people witnessed then",
