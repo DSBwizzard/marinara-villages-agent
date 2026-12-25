@@ -1255,6 +1255,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       const contact = {
         ...c,
         resume: sameContact ? resume : undefined,
+        pursue: sameContact ? preferences?.steps.get(c.id) : undefined,
         perspective: sameContact ? c.perspective : undefined,
         name: preferences?.people.get(c.id) ?? c.name,
         conversations: [...new Set(witnessed.map((e) => e.episodeId))].slice(-3),
@@ -1287,13 +1288,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             : {}),
           invitations: preferences.slots
             .filter((s) => s.plan.kind === "meeting" && s.plan.actors.some((a) => a.id === contact.id))
-            .map(({ code, where, when, plan, resume }) => {
+            .map(({ code, where, when, plan }) => {
               const from = time(plan.startMinute),
                 until = time(plan.endMinute);
               const overlaps = life?.focus.flatMap((f, i) => (focusOverlap(plan, f) > 0 ? ["A" + (i + 1)] : []));
               return {
                 code,
-                resume,
                 where,
                 when,
                 from,
@@ -1354,7 +1354,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         role: "system",
         content: preferences
           ? [
-              ...preferenceInstructions(context.personal, wishes.length > 0),
+              ...preferenceInstructions(context.personal, wishes.length > 0, !!preferences?.steps.size),
               "Check saidBy and daysAgo. A suggestion can inspire you, but it never promises participation. The player is absent. Only booked entries reserve time.",
               ...(introductions?.length
                 ? [
@@ -1828,7 +1828,17 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   const change = "intention" in intent ? intent.intention : undefined;
   const takingStep =
     context.personal.initiative?.linkedContacts === 2 && "invite" in intent && change && "take" in change;
-  if (takingStep) memoryRequire(screened && !roots.length, "The selected invitation cannot use a protected intention");
+  if (takingStep) {
+    const peer = choices.find((c) => c.option === intent.invite)?.person;
+    memoryRequire(
+      screened &&
+        peer &&
+        !intent.pursue &&
+        !intent.wish &&
+        planningMenu(context).steps.get(peer)?.includes(change.take),
+      "Only a listed intention with this companion can be selected",
+    );
+  }
   memoryRequire(!change || (context.personal.intentions && !reply), "This decision has no editable intention");
   const privateNote = (text: string | undefined, peer?: string) => {
     const result = "outcome" in intent && intent.outcome;
@@ -2644,6 +2654,7 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
         context.plans.every(
           (p, i) =>
             p.id === choices[i]?.id &&
+            (initiative?.linkedContacts !== 2 || choices[i]?.person === p.actors.find((a) => a.id !== actor)?.id) &&
             p.followThrough &&
             p.actors.some((a) => a.id === actor && a.incarnation === capture.actors[0]!.incarnation),
         ) &&

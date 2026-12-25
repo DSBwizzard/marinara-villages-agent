@@ -222,7 +222,12 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           const last = JSON.stringify(packet.continuity.history.episodes.at(-1).segments);
           assert(last.includes("let go") && !last.includes(shared));
         }
-        assert(!String(buildResidentPlanningMessages(input.context)[0].content).includes("pursue"));
+        const instructions = String(buildResidentPlanningMessages(input.context)[0].content);
+        assert(!instructions.includes('"pursue":"W code"'));
+        assert.equal(
+          instructions.includes('"pursue":"I code"'),
+          packet.people.some((p: any) => p.pursue?.length),
+        );
         assert.deepEqual(
           readResidentPlanningProposal({ next: "rest", why: "I want an early night." }, input.context).intent,
           {},
@@ -359,9 +364,9 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
             "Will you compare your map with mine?",
             "May I lend you my gardening book?",
           ].entries()) {
-            const code = choice.resume["I" + (i + 1)];
-            assert(code);
-            const response = { next: { invite: code, topic } };
+            const pursue = "I" + (i + 1);
+            assert(packet.people.find((c: any) => c.name === "leo").pursue.includes(pursue));
+            const response = { next: { invite: choice.code, topic, pursue } };
             const copy = structuredClone(f.state);
             const saved = f.service.handler.recoverSavedResult(input, [
               savedStep(input.context.narration.opportunity.id, response),
@@ -385,7 +390,7 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           assert.throws(() =>
             readResidentPlanningProposal({ next: compact, intention: { take: "I1" } }, input.context),
           );
-          f.payload({ next: { ...compact, invite: choice.resume.I1 } });
+          f.payload({ next: { ...compact, pursue: "I1" } });
           const copy = structuredClone(f.state);
           f.service.handler.apply(copy, input, await f.service.handler.generate(input), { retrying: false });
           assert.equal(copy.residentPlans.invitations?.length, 1);
@@ -2657,11 +2662,15 @@ async function verifyInitiative(simulation: boolean) {
         const motive = request.intentions.find((m: any) => m.text === futureIntent.why);
         assert(motive);
         const slot = candidate.invitations[0];
-        const linked = slot.resume?.[motive.code];
-        assert(linked && linked !== slot.code, "Acting on a particular intention is one offered choice");
+        assert.deepEqual(candidate.pursue, [motive.code]);
         const topic = "Would you teach me to steep green tea? I can bring the leaves.";
-        const invite = { invite: linked, topic };
-        assert.throws(() => readResidentPlanningProposal({ next: { ...invite, invite: "I9-" + slot.code } }, follow));
+        const invite = { invite: slot.code, topic, pursue: motive.code };
+        assert.throws(() => readResidentPlanningProposal({ next: { ...invite, pursue: "I9" } }, follow));
+        assert.deepEqual(
+          readResidentPlanningProposal({ next: { ...invite, wish: "I want to start a garden." } }, follow),
+          readResidentPlanningProposal({ next: invite }, follow),
+        );
+        assert.throws(() => readResidentPlanningProposal({ next: invite, intention: { drop: motive.code } }, follow));
         assert.throws(() => readResidentPlanningProposal({ next: { ...invite, follow: motive.code } }, follow));
         assert.throws(() =>
           readResidentPlanningProposal(
@@ -2671,9 +2680,9 @@ async function verifyInitiative(simulation: boolean) {
         );
 
         const admission = readResidentPlanningInput(next.queued.at(-1).input);
-        const act = async (code: string) => {
+        const act = async (pursue?: string) => {
           const state = structuredClone(next.state);
-          next.payload({ next: { ...invite, invite: code } });
+          next.payload({ next: { invite: slot.code, topic, ...(pursue ? { pursue } : {}) } });
           const saved = await next.service.handler.generate(admission);
           next.service.handler.apply(state, admission, saved, opts);
           const after = coerceVillageState(state);
@@ -2684,12 +2693,14 @@ async function verifyInitiative(simulation: boolean) {
           const current = captureContinuityContext(after, [by!], "next", now.toISOString()).prompt.entries;
           assert.equal(
             current.some((e) => e.current && e.text === futureIntent.why),
-            code === slot.code,
+            pursue !== motive.code,
           );
           return after;
         };
-        await act(slot.code);
-        const acted = await act(linked);
+        await act();
+        await act("W1");
+        const acted = await act(motive.code);
+        assert(!acted.residentPlans.invitations?.[0]?.offers[0]?.wishId);
         const beforeCalls = next.calls.length;
         Object.assign(next.state, acted);
         await assert.rejects(next.service.handler.generate(admission), /intention changed/);
@@ -2701,10 +2712,7 @@ async function verifyInitiative(simulation: boolean) {
         const old = JSON.parse(String(buildResidentPlanningMessages(legacy)[1].content));
         const original = old.people.find((p: any) => p.id === to);
         assert.equal(original.resume, contact.resume);
-        assert.deepEqual(
-          original.invitations,
-          candidate.invitations.map(({ resume: _resume, ...slot }: any) => slot),
-        );
+        assert.deepEqual(original.invitations, candidate.invitations);
         assert.throws(() => readResidentPlanningProposal({ next: invite }, legacy));
         assert.deepEqual(old.soloOutings, request.soloOutings);
         assert.deepEqual(old.visits, request.visits);
@@ -2717,14 +2725,20 @@ async function verifyInitiative(simulation: boolean) {
           const inactive = structuredClone(follow);
           inactive.personal!.intentions = [];
           const other = JSON.parse(String(buildResidentPlanningMessages(inactive)[1].content));
-          assert.equal(other.people.find((p: any) => p.id === to).invitations[0].resume, undefined);
+          assert.equal(other.people.find((p: any) => p.id === to).pursue, undefined);
           assert.throws(() => readResidentPlanningProposal({ next: invite }, inactive));
+          const wrong = structuredClone(admission);
+          const chosen = wrong.context.personal!.choices.find((c) => c.option === slot.code)!;
+          wrong.context.plans.find((p) => p.id === chosen.id)!.actors.find((a) => a.id === to)!.id = "other";
+          assert.throws(() => readResidentPlanningInput(wrong));
+          assert.throws(() => readResidentPlanningProposal({ next: invite }, wrong.context));
           const different = structuredClone(follow);
-          for (const p of different.plans) for (const a of p.actors) if (a.id === to) a.incarnation = "replacement";
+          const one = different.plans.find((p) => p.actors.some((a) => a.id === to))!;
+          one.actors.find((a) => a.id === to)!.incarnation = "replacement";
           const replacement = JSON.parse(String(buildResidentPlanningMessages(different)[1].content)).people.find(
             (p: any) => p.id === to,
           );
-          assert.equal(replacement.invitations[0].resume, undefined);
+          assert.equal(replacement.pursue, undefined);
           assert.throws(() => readResidentPlanningProposal({ next: invite }, different));
           assert.deepEqual(replacement.memories, []);
           assert.equal(replacement.perspective, undefined);

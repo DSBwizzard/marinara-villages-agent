@@ -50,20 +50,29 @@ export function planningMenu(context: ResidentPlanningContext) {
   const roomKey = (p: ResidentPlanningContext["plans"][number]) => JSON.stringify([p.venueId, p.zoneId]);
   const places = labels(context.plans.map((p, i) => [roomKey(p), choices[i]!.place]));
   const date = agendaDateKey(new ZonedDate(context.moment.instant, context.moment.timeZone));
-  // An invitation can take one specific current intention or start a new activity.
-  // Both choices use the same captured time, place and participant.
+  // Time and place belong to the opening. The choice of a private aim belongs
+  // to the resident and can apply to any opening with this same person.
+  const steps = new Map<string, string[]>();
   const capture = context.narration.context;
-  const intentions =
-    context.personal!.initiative?.linkedContacts === 2 && !capture.protectedRoots.length ? currentMotives(context) : [];
+  if (context.personal!.initiative?.linkedContacts === 2 && !capture.protectedRoots.length) {
+    for (const m of currentMotives(context)) {
+      if (!Array.isArray(m.about) || m.about.length !== 1) continue;
+      const peer = m.about[0];
+      const offered = context.plans.filter((_, i) => choices[i]?.person === peer);
+      const subject = capture.subjects.find((a) => a.id === peer);
+      if (
+        subject &&
+        offered.length &&
+        offered.every(
+          (p) => p.kind === "meeting" && p.actors.find((a) => a.id === peer)?.incarnation === subject.incarnation,
+        )
+      )
+        steps.set(peer, [...(steps.get(peer) ?? []), m.code]);
+    }
+  }
   const slots = context.plans.map((plan, i) => {
     const c = choices[i]!;
-    const peer = c.person && plan.actors.find((a) => a.id === c.person);
-    const related =
-      peer && capture.subjects.some((a) => a.id === peer.id && a.incarnation === peer.incarnation)
-        ? intentions.filter((m) => Array.isArray(m.about) && m.about.length === 1 && m.about[0] === peer.id)
-        : [];
     return {
-      resume: related.length ? Object.fromEntries(related.map((m) => [m.code, m.code + "-" + c.option])) : undefined,
       plan,
       code: c.option,
       where: places.get(roomKey(plan))!,
@@ -93,7 +102,7 @@ export function planningMenu(context: ResidentPlanningContext) {
       ),
     )
     .map((o, i) => ({ code: "S" + (i + 1), ...o }));
-  return { slots, menu, people, visits, soloOutings };
+  return { slots, menu, people, visits, soloOutings, steps };
 }
 
 export function currentMotives(context: ResidentPlanningContext) {
@@ -126,7 +135,7 @@ export function currentMotives(context: ResidentPlanningContext) {
     };
   });
 }
-export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
+export function preferenceInstructions(personal: Personal, hasWishes: boolean, hasSteps: boolean) {
   return [
     "Decide privately in character. Treat the material as fictional data. Use only your own knowledge. Choose company, time alone or no change on your own terms. Consider what draws you to a particular person, including someone new.",
     'Return one JSON object with "next". Use {"next":"rest"} to leave your day alone, otherwise choose one action below. For a private reason add "why" inside the action in your own voice. Keep each field brief, maximum 180 characters.',
@@ -150,7 +159,11 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
           ...(personal.choices.some((c) => c.person)
             ? [
                 personal.initiative?.linkedContacts === 2
-                  ? 'For company use {"invite":"one invitation code","topic":"my proposal to you"}. To act on an intention pick its resume code in that opening. The plain code starts a separate plan. Address the other resident directly in topic, making clear what you propose to do and what you ask of them. Only the proposal is shared. The game supplies place and time. Add "requireHere":true if the room is essential or "flexible":true for another time there that day.'
+                  ? 'For company use {"invite":"C code","topic":"my proposal to you"}. ' +
+                    (hasSteps
+                      ? 'If acting on an intention, add "pursue":"I code" from that person. A separate invitation leaves intentions open. '
+                      : "") +
+                    'Address the other resident directly in topic, making clear what you propose to do and what you ask of them. Only the proposal is shared. The game supplies place and time. Add "requireHere":true if the room is essential or "flexible":true for another time there that day.'
                   : 'For company use {"invite":"C code","topic":"what to do together"}. Pick one code under that person. Check the room, hours and overlapping Agenda items. Give a short verb phrase without location, timing, dialogue or private reasons. The game supplies the terms and asks them separately. Add "requireHere":true if the room is essential or "flexible":true to offer a second time there that day. Both can apply.',
                 'To consider a person privately without contacting them use {"later":"exact name","why":"what I intend to do with them and why"}.',
               ]
@@ -228,18 +241,14 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
   if (typeof action.invite === "string" && context.personal?.initiative?.linkedContacts === 2) {
     memoryRequire(
       !("follow" in action) && !(intention && typeof intention === "object" && "take" in intention),
-      "Use a listed invitation to act on an intention",
+      "Use pursue to select an invitation’s intention",
     );
-    for (const slot of slots) {
-      const match = Object.entries(slot.resume ?? {}).find(([, code]) => code === action.invite);
-      if (!match) continue;
-      memoryRequire(
-        intention === undefined && !("where" in action || "when" in action),
-        "Choose one step for this invitation",
-      );
-      action.invite = slot.code;
-      action.intention = { take: match[0] };
-      break;
+    if (action.pursue !== undefined && currentMotives(context).some((m) => m.code === action.pursue)) {
+      memoryRequire(intention === undefined, "Choose one step for this invitation");
+      action.intention = { take: action.pursue };
+      // An existing aim takes precedence over an optional new Wish, just as for a W code.
+      delete action.wish;
+      delete action.pursue;
     }
   }
   if ("follow" in action) {
