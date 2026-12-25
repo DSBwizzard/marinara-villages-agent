@@ -187,6 +187,16 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
         ? 'For an outing on your own you can add "follow":"I code".'
         : 'To act on one add "follow":"I code" to your invitation or outing.') +
       ' For a separate future aim add "intention":{"text":"my next step","about":"exact contact name"} beside next. Omit about for yourself. To revise include "replace":"I code" in intention. To abandon use "intention":{"drop":"I code"}. A reason today needs no intention.',
+    ...(personal.meetingReview
+      ? [
+          'If a line marked basis changed a reviewable Wish, you can add "review":{"wish":"W code","basis":"code on their line","kind":"progress","text":"what changed for me"} beside next. Use setback for a difficulty.',
+          ...(personal.meetingReview.linked
+            ? [
+                "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
+              ]
+            : []),
+        ]
+      : []),
     ...(personal.recent?.some((r) => r.review)
       ? [
           'A recent visit with a review code confirms time spent, not success. For a pursuit, weigh the previous approaches and what you learned before choosing the next step. For a personal insight you may add "review":{"visit":"review code","kind":"progress","text":"one private interpretation","basis":"self"} beside next. Kind may also be setback or discovery. For speech use a witnessed code from that exact visit instead of self. When separateConversation is true only those codes qualify. Otherwise omit review.',

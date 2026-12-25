@@ -755,6 +755,10 @@ const personalContext = z
     exact: z.literal(true).optional(),
     // Older jobs keep the choice format and sampling settings they captured.
     intentions: z.array(id).max(3).optional(),
+    meetingReview: z
+      .object({ lines: z.array(id).min(1), wishes: z.array(id).min(1), linked: id.optional() })
+      .strict()
+      .optional(),
     // Only saved replies from the previous preview can carry this evidence.
     reconsider: z
       .object({ peer: id, name: z.string(), lines: z.array(id).min(1).max(6), previous: z.string().optional() })
@@ -1079,7 +1083,12 @@ const proposal = z
   .strict()
   .refine((row) => !row.source || !!row[row.source], "The label must match the resident event.")
   .transform(({ type: _format, source: _label, ...value }) => value);
-export type ResidentPlanningProposal = z.infer<typeof proposal> & { reconsider?: { heard: string; view: string } };
+const wishReview = z
+  .object({ basis: id, wish: id, kind: z.enum(["progress", "setback", "fulfilled"]), text: purpose })
+  .strict();
+export type ResidentPlanningProposal = z.infer<typeof proposal> & {
+  reconsider?: { heard: string; view: string } | z.infer<typeof wishReview>;
+};
 
 // Label existing speech only. A returning resident with the same character ID
 // cannot take credit for an earlier incarnation's words.
@@ -1087,6 +1096,9 @@ function attributedHistory(context: ResidentPlanningContext, companions?: Readon
   const { context: memory, actors } = context.narration;
   const history = asRecord(memory.prompt.history);
   if (!Array.isArray(history.episodes)) return {};
+  const reviewable = new Map(
+    context.personal?.meetingReview?.lines.map((code) => [memory.historical[code]?.unitId, code] as const),
+  );
   return {
     history: {
       ...history,
@@ -1109,7 +1121,8 @@ function attributedHistory(context: ResidentPlanningContext, companions?: Readon
                 participants?.some((p) => p.id === c.id && p.incarnation === companions?.get(c.id)),
             );
             const name = speaker ? context.residents.find((r) => r.characterId === speaker.id)?.name : contact?.name;
-            return name ? { ...line, saidBy: name } : s;
+            const basis = typeof line.id === "string" && reviewable.get(line.id);
+            return name || basis ? { ...line, ...(name ? { saidBy: name } : {}), ...(basis ? { basis } : {}) } : s;
           }),
         };
       }),
@@ -1475,6 +1488,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   code: "W" + (i + 1),
                   id: e.id,
                   text: e.text,
+                  ...(context.personal?.meetingReview?.wishes.includes(String(e.id))
+                    ? {
+                        reviewable: true,
+                        ...(context.personal.meetingReview.linked === e.id ? { bookedForThis: true } : {}),
+                      }
+                    : {}),
                   ...(approaches.has(e.id) ? { previousApproaches: [...approaches.get(e.id)!] } : {}),
                 })),
               }
@@ -2364,7 +2383,56 @@ export function readResidentPlanningProposal(
 ): ResidentPlanningProposal {
   if (context.personal?.intentions && !context.personal.reply) {
     const { reconsider, ...action } = asRecord(payload);
+    const fromMeeting = source === "response" && "wish" in asRecord(action.review);
+    const review = fromMeeting ? action.review : reconsider;
+    if (fromMeeting) delete action.review;
     const base = privateProposal(source === "response" ? resolvePreference(context, action) : action, context);
+    const offeredReview = context.personal.meetingReview;
+    if (
+      offeredReview &&
+      review &&
+      !base.mail &&
+      !context.narration.context.protectedRoots.length &&
+      (fromMeeting || source === "saved-intent")
+    ) {
+      const parsed = wishReview.safeParse(review);
+      if (!parsed.success) return base;
+      const { basis, wish, kind, text } = parsed.data;
+      const owner = context.narration.opportunity.actorIds[0]!;
+      const target = activeWishes(context, owner).find((_, i) => wish === "W" + (i + 1));
+      const heard = context.narration.context.historical[basis];
+      if (
+        !target ||
+        !offeredReview.wishes.includes(String(target.id)) ||
+        !offeredReview.lines.includes(basis) ||
+        heard?.kind !== "speech" ||
+        heard.actorId === owner ||
+        !heard.perceptions.some((p) => p.actorId === owner && p.channel === "words") ||
+        (kind === "fulfilled" &&
+          (offeredReview.linked !== target.id ||
+            base.planWishId === target.id ||
+            base.keep.some((k) => asRecord(k).parent === target.id))) ||
+        base.keep.some((k) => asRecord(k).replace === target.id)
+      )
+        return base;
+      return {
+        ...base,
+        reconsider: parsed.data,
+        reflection: base.reflection ?? { actorId: owner, text },
+        keep: [
+          ...base.keep,
+          {
+            owner,
+            for: [owner],
+            source: [basis, "self"],
+            independent: true,
+            ...(kind === "fulfilled"
+              ? { class: "desire", replace: target.id, retire: "fulfilled" }
+              : { class: "motivation", parent: target.id, facet: kind === "setback" ? "concern" : "approach", text }),
+          },
+        ],
+      };
+    }
     if (
       context.groundedChoices !== 4 ||
       !context.personal.reconsider ||

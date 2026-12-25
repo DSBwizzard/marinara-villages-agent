@@ -31,6 +31,7 @@ import {
   stepPace,
 } from "../../domain/rules/event-attempts.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
+import { asRecord } from "../../domain/rules/coerce.js";
 import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
@@ -289,6 +290,86 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       }
     }
     return visits;
+  }
+  // A completed booking identifies the exchange. Only the owner's fitted,
+  // heard words can support a later private decision about a pre-existing Wish.
+  function meetingReview(state: VillageState, capture: ResidentPlanningContext["narration"]["context"], actor: string) {
+    if (capture.protectedRoots.length) return;
+    const owner = continuityActor(state, actor);
+    if (!owner) return;
+    const key = continuityHolderKey(owner);
+    const goals = capture.prompt.entries.flatMap((e) => {
+      if (
+        e.class !== "desire" ||
+        e.owner !== actor ||
+        e.for !== actor ||
+        !e.current ||
+        e.closed ||
+        e.parent ||
+        e.pastOwner ||
+        e.pastSubjects ||
+        typeof e.id !== "string"
+      )
+        return [];
+      const record = state.continuity.records.find((r) => r.id === e.id);
+      const head = record?.heads[key];
+      const v = head?.current && state.continuity.versions.find((x) => x.id === head.versionId);
+      return v && !v.wishPlace && !v.closed && v.at === e.wishUpdatedAt && Object.keys(record!.heads).length === 1
+        ? [v]
+        : [];
+    });
+    if (!goals.length) return;
+    const plan = state.residentPlans.plans
+      .filter(
+        (p) =>
+          p.kind === "meeting" &&
+          p.status === "completed" &&
+          p.actors.some((a) => a.id === actor) &&
+          p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
+      )
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.startMinute - a.startMinute)[0];
+    if (!plan) return;
+    const event = state.episodes.records.find((e) => e.opportunity?.id === plan.id + "-encounter");
+    if (
+      !event ||
+      event.capturedAt >= capture.at ||
+      event.opportunity?.kind !== "encounter" ||
+      !plan.actors.every((a) => event.actors.some((p) => p.id === a.id && p.incarnation === a.incarnation))
+    )
+      return;
+    const peer = plan.actors.find((a) => a.id !== actor)!;
+    const history = asRecord(capture.prompt.history).episodes;
+    const segments = Array.isArray(history) && asRecord(history.find((e) => asRecord(e).id === event.id)).segments;
+    if (!Array.isArray(segments)) return;
+    const heard = new Map(
+      Object.entries(capture.historical).flatMap(([code, s]) =>
+        s.episodeId === event.id &&
+        s.kind === "speech" &&
+        s.actorId === peer.id &&
+        s.perceptions.some((p) => p.actorId === actor && p.channel === "words")
+          ? [[s.unitId, code] as const]
+          : [],
+      ),
+    );
+    const lines = segments.flatMap((s) => {
+      const row = asRecord(s);
+      const code =
+        row.kind === "dialogue" && row.speakerId === peer.id && typeof row.id === "string" && heard.get(row.id);
+      return code ? [code] : [];
+    });
+    const wishes = goals
+      .filter(
+        (v) =>
+          v.at < event.capturedAt &&
+          !state.continuity.versions.some(
+            (change) =>
+              change.parentId === v.rootId &&
+              change.sources.some((s) => s.kind === "speech" && s.episodeId === event.id),
+          ),
+      )
+      .map((v) => v.rootId);
+    if (wishes.length && lines.length)
+      return { lines, wishes, ...(plan.wishId && wishes.includes(plan.wishId) ? { linked: plan.wishId } : {}) };
   }
   function personalOptions(
     state: VillageState,
@@ -624,6 +705,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
+        ...(!reply ? { meetingReview: meetingReview(state, capture, actor) } : {}),
         ...(!reply
           ? {
               initiative: {
@@ -884,6 +966,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           )
             throw new ObsoleteBackgroundWork("A private intention changed.");
         }
+      }
+      if (context.personal?.meetingReview) {
+        const current = meetingReview(state, context.narration.context, opportunity.actorIds[0]!);
+        if (!current || memoryHash(current) !== memoryHash(context.personal.meetingReview))
+          throw new ObsoleteBackgroundWork("A meeting or a private Wish changed.");
       }
       if (context.personal?.initiative?.visits.length) {
         const possible = possibleVisits(
@@ -1545,7 +1632,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const finished =
         considered?.kind === "unchanged"
           ? considered.visit
-          : !considered && input.context.personal?.life && intent && !("letter" in intent)
+          : !considered && !proposal.reconsider && input.context.personal?.life && intent && !("letter" in intent)
             ? input.context.personal.recent?.find((v) => v.review)?.review
             : undefined;
       if (finished) {

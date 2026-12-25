@@ -1007,7 +1007,7 @@ function prepareResidentNarration(
           return line ? [line] : [];
         });
         memoryRequire(
-          value.encounter &&
+          (value.encounter || reflector) &&
             target &&
             target.class === "desire" &&
             target.current === true &&
@@ -1018,8 +1018,11 @@ function prepareResidentNarration(
             Array.isArray(proposal.for) &&
             proposal.for.length === 1 &&
             proposal.for[0] === proposal.owner &&
-            speech.some((line) => line.speakerId !== proposal.owner) &&
-            (speech.length === 1 || (speech.length === 2 && speech.some((line) => line.speakerId === proposal.owner))),
+            (reflector
+              ? reflector === proposal.owner && !target.pastSubjects && !target.privateOnly
+              : speech.some((line) => line.speakerId !== proposal.owner) &&
+                (speech.length === 1 ||
+                  (speech.length === 2 && speech.some((line) => line.speakerId === proposal.owner)))),
           "A shared Wish needs its owner's current aim and a witnessed contribution",
         );
       }
@@ -1030,7 +1033,7 @@ function prepareResidentNarration(
       // A private planning turn can revisit one exact, fitted utterance. It
       // cannot turn a private interpretation into another person's action.
       let reconsideredSpeechId: string | undefined;
-      if (reflector && proposal.relationship) {
+      if (reflector && (proposal.relationship || proposal.retire === "fulfilled")) {
         const [ref, self] = proposal.source;
         const line = typeof ref === "string" ? historical[ref] : undefined;
         const past = line && state.episodes.records.find((e) => e.id === line.episodeId);
@@ -1057,13 +1060,26 @@ function prepareResidentNarration(
             line?.kind === "speech" &&
             past?.opportunity?.kind === "encounter" &&
             past.capturedAt < capture.context.at &&
+            (proposal.relationship ||
+              (line.actorId !== reflector &&
+                wishes.some((w) => typeof w.wishUpdatedAt === "string" && w.wishUpdatedAt < past.capturedAt) &&
+                state.residentPlans.plans.some(
+                  (p) =>
+                    p.status === "completed" &&
+                    p.kind === "meeting" &&
+                    p.id + "-encounter" === past.opportunity?.id &&
+                    p.wishId === proposal.replace &&
+                    p.actors.some((a) => a.id === reflector) &&
+                    p.actors.some((a) => a.id === line.actorId) &&
+                    p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
+                ))) &&
             recalled?.id === line.id &&
             recalled.fingerprint === line.fingerprint &&
             recalled.actorId === line.actorId &&
             recalled.perceptions.some((p) => p.actorId === reflector && p.channel === "words"),
           "A second look requires the listener's own witnessed conversation",
         );
-        reconsideredSpeechId = line.id;
+        if (proposal.relationship) reconsideredSpeechId = line.id;
       }
       const preparedKeep = prepareContinuityKeep(
         candidate,
