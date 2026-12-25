@@ -571,10 +571,11 @@ export function recalledContributions(
   function byTime(a: typeof winner, b: typeof winner) {
     return episodeOrder.get(a.view.id)! - episodeOrder.get(b.view.id)!;
   }
-  // Different speakers can give incompatible accounts. Preserve both in
-  // order without picking a truth by score.
+  // A repeated question can rank alongside an old retelling. Check for
+  // later accounts before settling on those two speakers.
   const second = other && strongest(other);
   if (
+    !echo &&
     other?.confident &&
     other.score > 1.1 * (third?.score ?? 0) &&
     speech(anchor) &&
@@ -586,7 +587,6 @@ export function recalledContributions(
     return { primary, companions };
   }
   const uniqueAnswer = !anchor.id && documents.some((d) => d.row === anchor && d.uniqueMatch);
-  if (echo && winner.ranked.some(({ row }) => !row.input && row.id)) return excerptFor(winner);
   if (anchor.input || (!anchor.id && !uniqueAnswer)) {
     const byPosition = new Map(exchanges.map((e) => [episodeOrder.get(e.view.id)!, e]));
     const inputs = (entry: typeof winner) => entry.ranked.filter((hit) => hit.row.input).map((hit) => hit.row);
@@ -620,7 +620,7 @@ export function recalledContributions(
     }
     if (!entries.size && anchor.input) {
       // Matching accounts can be separated by intervening turns or visits.
-      const shared = second?.input ? clues(anchor, second) : [];
+      const shared = second && (second.input || (echo && speech(second))) ? clues(anchor, second) : [];
       if (shared.length >= 2) {
         subject = shared;
         entries.add(winner).add(other);
@@ -635,7 +635,7 @@ export function recalledContributions(
           : [];
       for (const hit of candidates) {
         const lead = strongest(hit);
-        if (lead.text.trim() === query.trim()) continue;
+        if (!lead.input || lead.text.trim() === query.trim()) continue;
         const index = episodeOrder.get(hit.view.id)!;
         for (const neighbor of [byPosition.get(index + 1), byPosition.get(index - 1)]) {
           if (!neighbor || neighbor.view.sceneId !== hit.view.sceneId) continue;
@@ -675,7 +675,8 @@ export function recalledContributions(
       return { primary, companions };
     }
   }
-  if (!close) return excerptFor(winner);
+  // A named reply or deed breaks a tie only after checking for a competing account.
+  if (!close || (echo && winner.ranked.some(({ row }) => !row.input && row.id))) return excerptFor(winner);
 
   function excerptFor(candidate: typeof winner, pairedInputs = false) {
     const { view, ranked } = candidate;

@@ -1670,6 +1670,8 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkRepeatedQuestion(false);
+  await checkRepeatedQuestion(true);
   await checkReturnTie();
   await checkFollowup();
   await checkCompetingAccounts();
@@ -1870,6 +1872,73 @@ await runCase("scene-passage/return-evidence", async () => {
   }
 });
 
+async function returnToMill(h: Host, { id, sceneRevision }: { id: string; sceneRevision: number }) {
+  const end = await h.app.inject({
+    method: "POST",
+    url: "/api/villages/rooms/end",
+    payload: { sessionId: id, expectedSceneRevision: sceneRevision },
+  });
+  assert.equal(end.statusCode, 200, end.body);
+  const entry = await h.app.inject({
+    method: "POST",
+    url: "/api/villages/rooms",
+    payload: { venueId: "mill", zoneId: "common" },
+  });
+  assert.equal(entry.statusCode, 200, entry.body);
+}
+
+async function checkRepeatedQuestion(retold: boolean) {
+  const h = await outsideVisit(false);
+  const original = "I laid the mosaic floor. Kit drew the border.";
+  const question = "Who laid the mosaic floor and who drew the border?";
+  const response = "Mara: “You laid it. Kit drew the border.”";
+  const correction = "I mixed that up. Kit laid the mosaic floor. I drew the border.";
+  try {
+    const retelling = "Mara: “I remember that you laid the mosaic floor and Kit drew the border.”";
+    const replies = ["Mara nods.", response, ...(retold ? [retelling] : []), "Mara looks up."];
+    h.model.chatComplete = async () => ({ content: replies.shift()!, finishReason: "stop" });
+    await returnToMill(h, await send(h, "original", original));
+    await returnToMill(h, await send(h, "question", question));
+    if (retold) await returnToMill(h, await send(h, "retelling", "Do you remember anything else about my trip?"));
+    await returnToMill(h, await send(h, "correction", correction));
+    for (const pressure of [false, true]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const fit = back.model.fitContext;
+        if (pressure)
+          back.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            return messages.some((m) => m.content.includes(correction))
+              ? { ...result, messages: [], trimmed: true }
+              : result;
+          };
+        let calls = 0;
+        back.model.chatComplete = async (messages) => {
+          calls++;
+          const text = messages.map((m) => m.content).join("\n");
+          const evidence = [original, response, ...(retold ? [retelling] : []), correction];
+          if (pressure) for (const line of evidence) assert(!text.includes(line), line);
+          else {
+            let previous = -1;
+            for (const line of evidence) {
+              const index = text.indexOf(line);
+              assert(index > previous, line);
+              previous = index;
+            }
+          }
+          return { content: "Mara nods.", finishReason: "stop" };
+        };
+        await send(back, "again", question);
+        assert.equal(calls, 1);
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
+}
+
 async function checkReturnTie() {
   const claim = "Bea carved the orchard sign.";
   const update = "I carved the orchard sign. Bea painted the letters.";
@@ -1893,37 +1962,16 @@ async function checkReturnTie() {
     const accounts = [initial, update, later, sameVisit || named ? "" : extra].filter(Boolean);
     const h = await outsideVisit(false);
     try {
-      const conclude = async ({ id, sceneRevision }: { id: string; sceneRevision: number }) => {
-        const end = await h.app.inject({
-          method: "POST",
-          url: "/api/villages/rooms/end",
-          payload: { sessionId: id, expectedSceneRevision: sceneRevision },
-        });
-        assert.equal(end.statusCode, 200, end.body);
-      };
-      const enter = async () => {
-        const entry = await h.app.inject({
-          method: "POST",
-          url: "/api/villages/rooms",
-          payload: { venueId: "mill", zoneId: "common" },
-        });
-        assert.equal(entry.statusCode, 200, entry.body);
-      };
       h.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
       if (initial) await send(h, "claim", initial);
       const change = await send(h, "change", update);
       if (sameVisit) await send(h, "break", "Shall we stop for coffee?");
-      else {
-        await conclude(change);
-        await enter();
-      }
+      else await returnToMill(h, change);
       if (named)
         h.model.chatComplete = async () => ({ content: "Mara: “I remember it differently.”", finishReason: "stop" });
-      await conclude(await send(h, "other", later));
-      await enter();
+      await returnToMill(h, await send(h, "other", later));
       if (extra && !sameVisit && !named) {
-        await conclude(await send(h, "more", extra));
-        await enter();
+        await returnToMill(h, await send(h, "more", extra));
       }
       for (const pressure of [true, false]) {
         const visit = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
