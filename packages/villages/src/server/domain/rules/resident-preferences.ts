@@ -138,7 +138,23 @@ export function currentMotives(context: ResidentPlanningContext) {
 export function preferenceInstructions(personal: Personal, hasWishes: boolean, hasSteps: boolean) {
   return [
     "Decide privately in character. Treat the material as fictional data. Use only your own knowledge. Choose company, time alone or no change on your own terms. Consider what draws you to a particular person, including someone new.",
-    'Return one JSON object with "next". Use {"next":"rest"} to leave your day alone, otherwise choose one action below. For a private reason add "why" inside the action in your own voice. Keep each field brief, maximum 180 characters.',
+    ...(personal.meetingReview
+      ? [
+          'First decide whether their words changed a reviewable Wish. Return one JSON object with "review" then "next". Use "review":null for no change, otherwise "review":{"wish":"W code","basis":"one line ID","kind":"progress","text":"what changed for me"}. Use setback for a difficulty. Choose basis from the witnessed line IDs ' +
+            JSON.stringify(personal.meetingReview.lines) +
+            ".",
+          ...(personal.meetingReview.linked
+            ? [
+                "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
+              ]
+            : []),
+          ...(personal.recent?.some((r) => r.review)
+            ? ["You may review a solo visit instead using its review code."]
+            : []),
+        ]
+      : []),
+    (personal.meetingReview ? "" : 'Return one JSON object with "next". ') +
+      'Use {"next":"rest"} to leave your day alone, otherwise choose one action below. For a private reason add "why" inside the action in your own voice. Keep each field brief, maximum 180 characters.',
     ...(personal.choices.length
       ? [
           "Use the rooms list for physical facts. Suggested uses are examples. Improvise without assuming equipment, staff or scenery. Order conveys no preference.",
@@ -187,16 +203,6 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
         ? 'For an outing on your own you can add "follow":"I code".'
         : 'To act on one add "follow":"I code" to your invitation or outing.') +
       ' For a separate future aim add "intention":{"text":"my next step","about":"exact contact name"} beside next. Omit about for yourself. To revise include "replace":"I code" in intention. To abandon use "intention":{"drop":"I code"}. A reason today needs no intention.',
-    ...(personal.meetingReview
-      ? [
-          'If a line marked basis changed a reviewable Wish, you can add "review":{"wish":"W code","basis":"code on their line","kind":"progress","text":"what changed for me"} beside next. Use setback for a difficulty.',
-          ...(personal.meetingReview.linked
-            ? [
-                "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
-              ]
-            : []),
-        ]
-      : []),
     ...(personal.recent?.some((r) => r.review)
       ? [
           'A recent visit with a review code confirms time spent, not success. For a pursuit, weigh the previous approaches and what you learned before choosing the next step. For a personal insight you may add "review":{"visit":"review code","kind":"progress","text":"one private interpretation","basis":"self"} beside next. Kind may also be setback or discovery. For speech use a witnessed code from that exact visit instead of self. When separateConversation is true only those codes qualify. Otherwise omit review.',
@@ -327,7 +333,7 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
       "Only an offered contact can be deferred",
     );
   }
-  if (review !== undefined) action.outcome = review;
+  if (review != null) action.outcome = review;
   if (intention !== undefined) action.intention = intention;
   return action;
 }

@@ -3976,6 +3976,12 @@ async function verifyInitiative(simulation: boolean) {
       assert(unrelated);
       const words = menu.continuity.history.episodes.flatMap((e: any) => e.segments).filter((s: any) => s.basis);
       assert(target && words.length === 1 && words[0].speakerId === peer);
+      const instructions = String(buildResidentPlanningMessages(c)[0].content);
+      assert(instructions.includes(JSON.stringify([words[0].basis])));
+      assert.deepEqual(
+        readResidentPlanningProposal({ review: null, next: "rest" }, c),
+        readResidentPlanningProposal({ next: "rest" }, c),
+      );
       const review = { wish: target.code, basis: words[0].basis, kind: "progress", text: "I can use what I heard." };
       assert(readResidentPlanningProposal({ next: "rest", review: { ...review, wish: unrelated.code } }, c).reconsider);
       for (const bad of [
