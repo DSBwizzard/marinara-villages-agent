@@ -89,6 +89,7 @@ import {
   socialContinuationValid,
   socialPlanCandidates,
   socialPlanValid,
+  privateAgendaTime,
 } from "../../domain/rules/social-rules.js";
 import { venueZones } from "../../domain/rules/venue-zones.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
@@ -679,7 +680,16 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 actor,
                 new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
                 reply ? [...plans, ...counters.map((c) => c.plan)] : [],
-              ),
+              ).map((f) => {
+                const alone = privateAgendaTime(
+                  state,
+                  actor,
+                  new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+                  f,
+                  reply ? plans : [],
+                );
+                return alone ? { ...f, alone } : f;
+              }),
           rooms: [
             ...new Map(
               plans.flatMap((plan, i) => {
@@ -934,6 +944,18 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const { actors, provenance } = context.narration.context;
         for (const actor of actors)
           assertContinuityProvenance(provenance[continuityHolderKey({ kind: "actor", ...actor })] ?? [], inherited);
+      }
+      for (const item of context.personal?.life?.focus ?? []) {
+        if (!item.alone) continue;
+        const actual = privateAgendaTime(
+          state,
+          opportunity.actorIds[0]!,
+          new ZonedDate(context.moment.instant, context.moment.timeZone),
+          item,
+          context.personal?.reply ? context.plans : [],
+        );
+        if (!actual || memoryHash(actual) !== memoryHash(item.alone))
+          throw new ObsoleteBackgroundWork("Private time changed.");
       }
       const reply = context.personal?.reply;
       if (reply)
@@ -1339,6 +1361,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         if (
           input.context.personal &&
           (input.context.plans.some((p) => !socialPlanValid(current, p, villageNow())) ||
+            input.context.personal.life?.focus.some(
+              (f) => f.alone && !socialPlanValid(current, f.alone, villageNow()),
+            ) ||
             input.context.personal.counters?.some(({ plan }) => !socialPlanValid(current, plan, villageNow())))
         )
           throw new ObsoleteBackgroundWork("The offered times changed.");
@@ -1729,6 +1754,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ];
       }
       const invite = proposal.invitation;
+      const alone =
+        intent && "timeAlone" in intent && intent.timeAlone
+          ? personal?.life?.focus.find((_, i) => intent.timeAlone === "A" + (i + 1))?.alone
+          : undefined;
+      // The declined offer is the only public decision. The reservation belongs to its recipient.
+      if (alone) acceptSocialPlan(next, [alone], alone.id, now, undefined, job?.simulation);
       const selectedId =
         input.context.inPassing && proposal.planId && !socialPlanValid(next, input.context.plans[0]!, now)
           ? undefined
@@ -1870,27 +1901,29 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ? "counter"
           : sent
             ? "invite"
-            : intent && "visit" in intent
-              ? intent.stopBy
-                ? "stopBy"
-                : "outing"
-              : intent && "thought" in intent && intent.wish
-                ? "wish"
-                : invite
-                  ? invite.answer === "decline"
-                    ? "decline"
-                    : invite.answer === "counter" || (input.context.groundedChoices === 5 && personal?.reply?.counter)
-                      ? "agreeCounter"
-                      : "accept"
-                  : proposal.reflection
-                    ? "intention"
-                    : proposal.encounter
-                      ? "conversation"
-                      : proposal.mail
-                        ? "letter"
-                        : proposal.discovery
-                          ? "discovery"
-                          : "quiet";
+            : alone && !invite
+              ? "outing"
+              : intent && "visit" in intent
+                ? intent.stopBy
+                  ? "stopBy"
+                  : "outing"
+                : intent && "thought" in intent && intent.wish
+                  ? "wish"
+                  : invite
+                    ? invite.answer === "decline"
+                      ? "decline"
+                      : invite.answer === "counter" || (input.context.groundedChoices === 5 && personal?.reply?.counter)
+                        ? "agreeCounter"
+                        : "accept"
+                    : proposal.reflection
+                      ? "intention"
+                      : proposal.encounter
+                        ? "conversation"
+                        : proposal.mail
+                          ? "letter"
+                          : proposal.discovery
+                            ? "discovery"
+                            : "quiet";
         const people =
           sent && to
             ? [by, to]
@@ -1944,7 +1977,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               opportunity.id,
               people,
               proposal.housingRequests.map((row) => row.venueId),
-              selectedId,
+              !invite && alone ? alone.id : selectedId,
             ),
             result: decision,
             updates: Math.max(0, next.continuity.revision - state.continuity.revision),

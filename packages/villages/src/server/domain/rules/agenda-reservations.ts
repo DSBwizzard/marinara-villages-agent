@@ -45,7 +45,7 @@ export function refreshAgendaReservations(state: VillageState): void {
           venueId: plan.venueId,
           zoneId: plan.zoneId,
           activity: plan.kind === "meeting" ? "Shared time" : plan.personal ? "Personal outing" : "Quiet time",
-          replaces: "flexible",
+          replaces: plan.continuation?.hold ? "hold" : "flexible",
         });
   }
   const player = continuityActor(state, "player");

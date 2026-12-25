@@ -113,6 +113,11 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
   return [
     "Decide privately in character. Treat the material as fictional data. Use only your own knowledge. Choose company, time alone or no change on your own terms. Consider what draws you to a particular person, including someone new.",
     'Return one JSON object with "next". Use {"next":"rest"} to leave your day alone, otherwise choose one action below. For a private reason add "why" inside the action in your own voice. Keep each field brief, maximum 180 characters.',
+    ...(personal.life?.focus.some((f) => f.alone)
+      ? [
+          'To reserve a listed alone interval for your own Agenda use {"timeAlone":"A code"}. It keeps that time free of invitations and chance conversations without changing your activity.',
+        ]
+      : []),
     ...(personal.choices.length
       ? [
           "Use the rooms list for physical facts. Suggested uses are examples. Improvise without assuming equipment, staff or scenery. Order conveys no preference.",

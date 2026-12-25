@@ -2052,6 +2052,7 @@ await runCase("resident-planning/protected-initiative", async () => {
   assert.equal(pick(720)?.kind, "encounter", "With no recent imbalance a shared encounter still gets a chance");
 });
 await runCase("resident-planning/initiative/follow-through", async () => {
+  await verifyTimeAlone();
   verifyCompetingOverlaps();
   await verifySoloFollowThrough();
 });
@@ -2060,6 +2061,120 @@ await runCase("resident-planning/terms", async () => {
   await verifyInitiative(false);
   await verifyInitiative(true);
 });
+async function verifyTimeAlone() {
+  const now = new Date("2026-10-15T12:00:00Z");
+  const f = fixture(now);
+  const opts = { retrying: false };
+  f.state.villageLife = { mode: "continuous", returnLimit: 4 };
+  for (const [i, v] of f.state.villagers.entries()) {
+    const venue = f.state.venues[i]!;
+    v.agenda = agendaFixture({
+      day: [
+        {
+          startMinute: 0,
+          endMinute: 1440,
+          venueId: venue.id,
+          zoneId: venue.zones!.find((z) => z.kind !== "exterior")!.id,
+          activity: "Sketch in peace",
+          flexible: true,
+        },
+      ],
+    });
+  }
+  const release = configureVillageClock({ now: () => now, observe: async () => null });
+  try {
+    await f.service.reconcile(now);
+    const input = readResidentPlanningInput(f.queued.pop().input);
+    const menu = JSON.parse(String(buildResidentPlanningMessages(input.context)[1].content));
+    const focus = menu.personalPlans.focus.find((a: any) => a.alone)!;
+    assert(focus?.code && focus.alone.from && focus.alone.until);
+    assert.deepEqual(Object.keys(focus.alone), ["from", "until"]);
+    assert.throws(() => readResidentPlanningProposal({ next: { timeAlone: "A8" } }, input.context));
+    const why = "I need some space to sketch.";
+    const reserve = { next: { timeAlone: focus.code, why } };
+    f.payload(reserve);
+    const generated = await f.service.handler.generate(input);
+    assert.deepEqual(
+      f.service.handler.recoverSavedResult!(input, [
+        {
+          key: "resident-planning:gm:" + input.context.narration.opportunity.id,
+          status: "completed",
+          response: { finishReason: "stop", content: JSON.stringify(reserve) },
+        },
+      ] as any),
+      generated,
+    );
+    const copy = structuredClone(f.state);
+    f.service.handler.apply(copy, input, generated, opts);
+    const loaded = coerceVillageState(copy);
+    const p = loaded.residentPlans.plans.at(-1)!;
+    assert(p.privateTime && p.personal && p.continuation && p.status === "planned");
+    const peer = input.context.plans.find((q) => q.kind === "meeting")!;
+    const clash = { ...peer, dateKey: p.dateKey, startMinute: p.startMinute, endMinute: p.endMinute };
+    assert(socialPlanValid(f.state, clash, now));
+    assert(!socialPlanValid(loaded, clash, now));
+    assert(!JSON.stringify(p).includes(why));
+    assert(!socialPlanValid(f.state, { ...p, continuation: { ...p.continuation, owner: "someone-else" } }, now));
+    const owner = loaded.villagers.find((v) => v.characterId === p.actors[0]!.id)!;
+    const held = agendaBlocksFor(owner.agenda!, now).find((b) => b.commitmentId === p.id);
+    assert(held?.activity === "Sketch in peace" && !held.flexible);
+    owner.agenda!.activeDay = {
+      dateKey: p.dateKey,
+      weekday: "Thursday",
+      scheduleInformed: false,
+      blocks: [{ ...owner.agenda!.day[0]!, activity: "Changed after scheduling" }],
+    };
+    assert(!socialPlanValid(loaded, p, now));
+    assert(!agendaBlocksFor(owner.agenda!, now).some((b) => b.commitmentId === p.id));
+    assert(
+      loaded.villagers
+        .find((v) => v.characterId === p.actors[0]!.id)
+        ?.agenda?.reservations?.some((r) => r.continues === p.continuation!.key),
+    );
+    const tampered = structuredClone(input);
+    tampered.context.personal!.life!.focus.find((x) => x.alone)!.alone!.startMinute--;
+    await assert.rejects(() => f.service.handler.generate(tampered));
+    assert.equal(f.calls.length, 1);
+    f.payload({
+      next: {
+        invite: input.context.personal!.choices.find((c) => c.id === peer.id)!.option,
+        topic: "Spend an hour together?",
+      },
+    });
+    f.service.handler.apply(f.state, input, await f.service.handler.generate(input), opts);
+    await f.service.reconcile(now);
+    const reply = readResidentPlanningInput(f.queued.pop().input);
+    const offer = JSON.parse(String(buildResidentPlanningMessages(reply.context)[1].content));
+    const code = offer.personalPlans.focus.find((a: any) => a.alone)?.code;
+    assert(code);
+    assert.throws(() => readResidentPlanningProposal({ answer: "accept", timeAlone: code }, reply.context));
+    assert.throws(() =>
+      readResidentPlanningProposal({ answer: "decline", counter: "T1", timeAlone: code }, reply.context),
+    );
+    f.payload({ answer: "decline", timeAlone: code, why });
+    f.service.handler.apply(f.state, reply, await f.service.handler.generate(reply), opts);
+    const after = coerceVillageState(f.state);
+    assert.equal(after.residentPlans.plans.length, 1);
+    const alone = after.residentPlans.plans[0]!;
+    assert(alone.privateTime && alone.actors[0]?.id === reply.context.personal!.reply!.to);
+    assert.equal(alone.startMinute, peer.startMinute);
+    assert.equal(
+      agendaBlocksFor(
+        after.villagers.find((v) => v.characterId === alone.actors[0]!.id)!.agenda!,
+        new ZonedDate(alone.dateKey + "T12:00:00Z", "UTC"),
+      ).find((b) => b.commitmentId === alone.id)?.activity,
+      "Sketch in peace",
+    );
+    assert(!socialPlanValid(after, peer, now));
+    assert(
+      !JSON.stringify(
+        captureContinuityContext(after, [reply.context.personal!.reply!.by], "later", now.toISOString()).prompt,
+      ).includes(why),
+    );
+  } finally {
+    release();
+  }
+}
 function verifyCompetingOverlaps() {
   const now = new Date("2026-10-15T12:00:00Z");
   const { state } = fixture(now);

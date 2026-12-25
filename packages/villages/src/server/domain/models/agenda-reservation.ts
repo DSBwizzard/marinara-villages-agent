@@ -9,7 +9,7 @@ export type AgendaReservation = {
   zoneId?: string;
   activity: string;
   continues?: string;
-  replaces: "routine" | "flexible";
+  replaces: "routine" | "flexible" | "hold";
 };
 
 /** Absolute instants preserve work across midnight, clock changes and lead changes. */
