@@ -152,7 +152,9 @@ const meetingWish = z
       .strict()
       .refine((goal) => !goal.retire || !!goal.replace),
     z
-      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label).min(1).max(2) })
+      // Recognize a private update before validating the amount of evidence.
+      // An unusable citation list leaves the Wish open without losing the meeting.
+      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label) })
       .strict(),
   ])
   .refine((w) => w.owner === w.for[0]);
@@ -1020,7 +1022,8 @@ function prepareResidentNarration(
             proposal.for[0] === proposal.owner &&
             (reflector
               ? reflector === proposal.owner && !target.pastSubjects && !target.privateOnly
-              : speech.some((line) => line.speakerId !== proposal.owner) &&
+              : (!personal || speech.length + 1 === proposal.source.length) &&
+                speech.some((line) => line.speakerId !== proposal.owner) &&
                 (speech.length === 1 ||
                   (speech.length === 2 && speech.some((line) => line.speakerId === proposal.owner)))),
           "A shared Wish needs its owner's current aim and a witnessed contribution",

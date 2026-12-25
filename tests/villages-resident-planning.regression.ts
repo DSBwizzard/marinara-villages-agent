@@ -3641,7 +3641,7 @@ async function verifyInitiative(simulation: boolean) {
       assert.equal(goal?.closed?.reason, action === "withdraw" ? "withdrawn" : undefined);
       assert.equal(reloaded.continuity.records.length, f.state.continuity.records.length);
     }
-    for (const ref of ["answer", "hello", "both", "reverse", "self", "inherited"]) {
+    for (const ref of ["answer", "hello", "both", "reverse", "self", "inherited", "extra", "empty"]) {
       const owner = "mara";
       const replace = due.context.narration.context.prompt.entries.find(
         (e: any) => e.class === "desire" && e.owner === owner && e.for === owner,
@@ -3650,6 +3650,7 @@ async function verifyInitiative(simulation: boolean) {
         lines: [
           { ...oldMeeting.lines[0], text: "Did you like my kite?" },
           { ...oldMeeting.lines[1], text: "I loved how it danced in the wind." },
+          ...(ref === "extra" ? [{ id: "thanks", speakerId: "mara", text: "Thank you." }] : []),
         ],
         keep: [
           ref === "inherited"
@@ -3660,7 +3661,16 @@ async function verifyInitiative(simulation: boolean) {
                 for: [owner],
                 replace,
                 retire: "fulfilled",
-                source: ref === "both" ? ["hello", "answer"] : ref === "reverse" ? ["answer", "hello"] : [ref],
+                source:
+                  ref === "extra"
+                    ? ["hello", "answer", "thanks"]
+                    : ref === "empty"
+                      ? []
+                      : ref === "both"
+                        ? ["hello", "answer"]
+                        : ref === "reverse"
+                          ? ["answer", "hello"]
+                          : [ref],
               },
         ],
       });
@@ -3669,7 +3679,9 @@ async function verifyInitiative(simulation: boolean) {
       const after = coerceVillageState(structuredClone(copy));
       const goal = after.continuity.versions.findLast((v) => v.rootId === replace);
       assert.equal(goal?.closed?.reason, ["answer", "both", "reverse"].includes(ref) ? "fulfilled" : undefined, ref);
-      if (ref === "hello")
+      if (ref === "extra")
+        assert.equal(weeklyPlanner(after, plan.dateKey).events.find((e) => e.kind === "meeting")?.lines.length, 3);
+      if (ref === "hello" || ref === "extra" || ref === "empty")
         assert(
           weeklyPlanner(after, plan.dateKey).events.some((e) =>
             e.facts.some((fact) => fact.includes("left a Wish open")),
