@@ -895,6 +895,7 @@ function activeWishes(context: ResidentPlanningContext, owner: string) {
       e.owner === owner &&
       e.current === true &&
       e.class === "desire" &&
+      !e.privateOnly &&
       !e.parent &&
       !e.closed &&
       !e.pastOwner &&
@@ -993,6 +994,15 @@ const intention = z.union([
     .strict()
     .transform(({ type: _type, thought: _extra, ...decision }) => decision),
   z.object({ letter: z.string().trim().min(1).max(2000) }).strict(),
+  z
+    .object({
+      continue: id,
+      activity: purpose.optional(),
+      pursue: id.optional(),
+      outcome: outcome.optional(),
+      ...privateReason,
+    })
+    .strict(),
   z
     .object({
       thought: z.string().trim().min(1).max(NARRATION_SEGMENT_CHARACTERS),
@@ -1227,6 +1237,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     const wishes = activeWishes(context, offered.actorIds[0]!);
     const { life, counters } = context.personal;
     const preferences = reply ? undefined : planningMenu(context);
+    // Keep each dated personal priority with the recipient's options.
+    // Older captures without timestamps retain their original presentation.
+    const priorities = reply ? wishes.filter((w) => typeof w.wishUpdatedAt === "string") : [];
     const participants = new Map(context.plans.flatMap((p) => p.actors.map((a) => [a.id, a.incarnation] as const)));
     const history = asRecord(attributedHistory(context, participants).history || capture.context.prompt.history);
     // Evidence aliases can be placed first because a Perspective cites them.
@@ -1268,7 +1281,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             (!wishes.some((w) => w.id === e.id) || !!e.pastSubjects || !!e.about)
           );
         })
-      : capture.context.prompt.entries;
+      : capture.context.prompt.entries.filter((e) => !priorities.some((w) => w.id === e.id && w.for === e.for));
     const contacts = context.personal.contacts?.map((c) => {
       const witnessed = Object.values(capture.context.historical).filter(
         (e) =>
@@ -1514,6 +1527,16 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(reply ? { contacts: contacts?.map(({ contact }) => contact) } : {}),
           ...(reply
             ? {
+                ...(priorities.length
+                  ? {
+                      myCurrentWishes: priorities
+                        .toSorted((a, b) => String(b.wishUpdatedAt).localeCompare(String(a.wishUpdatedAt)))
+                        .map(({ wishUpdatedAt, ...row }) => ({
+                          ...row,
+                          ...localRecall(context, String(wishUpdatedAt)),
+                        })),
+                    }
+                  : {}),
                 invitation: {
                   from: choices[0]?.contact,
                   ...(original ?? { activity: reply.activity }),
@@ -1781,7 +1804,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   const independent =
     context.personal.windows &&
     "outcome" in raw &&
-    Object.keys(raw).some((key) => ["invite", "visit", "later", "thought", "letter"].includes(key));
+    Object.keys(raw).some((key) => ["invite", "visit", "continue", "later", "thought", "letter"].includes(key));
   if (independent) {
     const parsed = outcome.safeParse(raw.outcome);
     // A letter settles through mail alone. Leave the visit available to review.
@@ -2148,6 +2171,24 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
       ...withAim(privateNote(reason), intent.wish, activity),
     });
   }
+  if ("continue" in intent && intent.continue && !("visit" in intent || "invite" in intent)) {
+    memoryRequire(
+      context.personal.initiative &&
+        context.personal.life?.focus.some(
+          (f, i) => f.key && f.status === "planned" && intent.continue === "A" + (i + 1),
+        ),
+      "Only a listed Agenda activity can stay in place",
+    );
+    // Keeping an Agenda item does not reserve time or prove attendance.
+    if (Object.keys(intent).length === 1) return proposal.parse({ intent: {} });
+    const note = privateNote(parent ? (intent.activity ?? reason) : undefined);
+    const thought = [...new Set([note.reflection?.text, intent.activity, intent.why])].filter(Boolean).join(" ");
+    return proposal.parse({
+      intent,
+      ...note,
+      ...(screened && thought ? { reflection: { actorId: actor, text: thought } } : {}),
+    });
+  }
   if ("thought" in intent && intent.wish) {
     if (!screened) return proposal.parse({ intent: {} });
     const target = intent.replace ? wishFor(intent.replace) : undefined;
@@ -2390,6 +2431,16 @@ export function readResidentPlanningProposal(
   )
     value.keep = value.keep.filter((k) => {
       const row = asRecord(k);
+      if (
+        context.narration.context.prompt.entries.some(
+          (e) =>
+            e.privateOnly &&
+            (e.id === row.replace ||
+              e.id === row.parent ||
+              (Array.isArray(row.source) && row.source.includes(e.source))),
+        )
+      )
+        return false;
       if (row.class !== "desire") return true;
       if (
         row.requireHere !== undefined &&

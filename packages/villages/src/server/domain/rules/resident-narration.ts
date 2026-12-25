@@ -962,6 +962,17 @@ function prepareResidentNarration(
     const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
     const prepare = (candidate: unknown) => {
       const proposal = readContinuityProposal(candidate, false, true);
+      if (value.encounter)
+        memoryRequire(
+          !capture.context.prompt.entries.some(
+            (entry) =>
+              entry.privateOnly &&
+              (entry.id === proposal.replace ||
+                entry.id === proposal.parent ||
+                proposal.source.some((ref) => ref === entry.source)),
+          ),
+          "A private Wish is unavailable in this encounter",
+        );
       // A replacement can inherit its class and owner even when both are
       // omitted. Classify the fitted root before checking the proposed holder.
       const wishes = proposal.replace
