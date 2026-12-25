@@ -99,7 +99,7 @@ export function captureContinuityContext(
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
   share?: number,
-  compactMeetings: boolean | { wishId?: string } = false,
+  compactMeetings: boolean | { wishId?: string; sharedDialogue?: boolean } = false,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -151,7 +151,7 @@ function assembleContinuityCapture(
   at: string,
   recall: RecallPriority | undefined,
   optionalShare: number,
-  prioritizeWishes?: { wishId?: string },
+  prioritizeWishes?: { wishId?: string; sharedDialogue?: boolean },
 ): ContinuityCapture {
   const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,
@@ -210,7 +210,16 @@ function assembleContinuityCapture(
       .filter(([id]) => !holders.some((holder) => holder.id === id))
       .map(([id, incarnation]) => ({ kind: "actor" as const, id, incarnation })),
     renderedHistory = { ...history, episodes: interactions };
-  const relationships = relationshipAttitudes(state.continuity, holders, views, provenance);
+  const relationships = relationshipAttitudes(
+    state.continuity,
+    holders,
+    views,
+    provenance,
+    state.episodes,
+    historical,
+    holders,
+    prioritizeWishes?.sharedDialogue,
+  );
   const subjects = [
       continuityActor(state, "player")!,
       ...knownCardCharacters(state).map((resident) => continuityActor(state, resident.characterId)!),

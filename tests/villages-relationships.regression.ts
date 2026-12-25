@@ -289,11 +289,38 @@ const viewOfLeo = (f: ReturnType<typeof fixture>) =>
   captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt.relationships?.find((x) => x.for === "mara")
     ?.perspective;
 await runCase("relationships/scoring", () => {
+  const legacy = fixture();
+  legacy.keep(privately(legacy, "mirror", "Come by tomorrow."), "leo");
+  legacy.cold();
+  assert(legacy.state.continuity.versions.at(-1)!.sources.some((s) => s.kind === "self"));
+  assert.equal(viewOfLeo(legacy), undefined, "A self citation cannot turn Leo's words into Mara's view.");
+  const history = captureContinuityContext(legacy.state, ["mara", "leo"], "", at);
+  assert(
+    Object.values(history.historical).some(
+      (s) => s.kind === "speech" && s.actorId === "leo" && s.excerpt === "Come by tomorrow.",
+    ),
+  );
   const f = fixture();
   const first = privately(f, "first", "I miss him and still distrust him.");
   const root = f.keep(first, "leo");
+  const child = f.keep({
+    id: "distance",
+    holders: [f.actor("mara")],
+    parentId: root.id,
+    class: "perspective",
+    facet: "boundary",
+    about: [f.actor("leo")],
+    text: "I want space.",
+    current: true,
+  });
   f.cold();
   assert.equal(viewOfLeo(f), first.text);
+  const meeting = captureContinuityContext(f.state, ["mara", "leo"], "", at, undefined, undefined, 1, {
+    sharedDialogue: true,
+  });
+  assert.equal(meeting.prompt.relationships?.[0].perspective, first.text);
+  assert(!meeting.supplied.some((target) => target.id === root.id || target.id === child.id));
+  assert(!meeting.prompt.entries.some((entry) => entry.id === child.id));
   assert(!JSON.stringify(f.profiles()).includes(first.text));
   assert(!JSON.stringify(captureContinuityContext(f.state, ["leo"], "", at)).includes(first.text));
   const inspection = inspectContinuityMemory(f.state, root.id, "mara", true, at);
@@ -308,6 +335,18 @@ await runCase("relationships/scoring", () => {
   f.cold();
   assert.equal(viewOfLeo(f), corrected);
   assert(!JSON.stringify(captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt).includes(first.text));
+  const edited = inspectContinuityMemory(f.state, root.id, "mara", true, at);
+  f.state.continuity = changeContinuityMemory(
+    f.state,
+    root.id,
+    { operationId: "forget-view", seed: f.state.seed, target: edited.target!, knowers: ["mara"] },
+    "forget",
+    at,
+  );
+  f.cold();
+  assert.equal(viewOfLeo(f), undefined);
+  const forgotten = JSON.stringify(captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt);
+  assert(!forgotten.includes(first.text) && !forgotten.includes(corrected));
 });
 await runCase("relationships/daily-pacing", () => {
   const f = fixture(),

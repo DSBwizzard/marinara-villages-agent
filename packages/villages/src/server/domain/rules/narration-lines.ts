@@ -156,14 +156,6 @@ export function narrationLines(
         [],
       )
     : undefined;
-  const single =
-    room &&
-    !passage.meetLocal &&
-    !scene.unawareOccupants?.length &&
-    participants.length === 1 &&
-    passage.actors.includes(participants[0])
-      ? participants[0]
-      : undefined;
 
   // An opening name can frame the subject of a mixed paragraph for the reader.
   // It has no force as a speaker label, including in a group or a quoted story.
@@ -210,15 +202,13 @@ export function narrationLines(
           directory.shortCaption(caption[1]) ??
           (unambiguous ? directory.resolveAlias(delivery[1])?.id : undefined))
         : subject;
+    // One registered resident does not identify an unlabelled quotation.
+    // Only a directed reply has a known recipient to use as a fallback portrait.
     const id =
       named ??
-      (caption
-        ? undefined
-        : firstSceneQuote(text)
-          ? (selected ?? single)
-          : participants.length === 1 || nameFormat.plainWhisper || lines.length === 1
-            ? selected
-            : undefined);
+      (!caption && (firstSceneQuote(text) || participants.length === 1 || nameFormat.plainWhisper || lines.length === 1)
+        ? selected
+        : undefined);
     if (
       !id ||
       !line.heardBy.includes(id) ||

@@ -327,7 +327,10 @@ export function captureResidentNarration(
         opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
         undefined,
         share,
-        { wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId },
+        {
+          wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId,
+          sharedDialogue: participantsOnly,
+        },
       );
   let room: ResidentNarrationCapture["room"];
   if (opportunity.venueId) {

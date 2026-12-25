@@ -515,7 +515,7 @@ export function selectEpisodeHistory(
     ids: readonly string[];
     alone?: boolean;
     conversationThrough?: string;
-    sharedPlaceId?: string;
+    sharedRoom?: boolean;
     whisperPlayer?: string;
   },
   sceneSpeakers?: ReadonlySet<string>,
@@ -616,49 +616,38 @@ export function selectEpisodeHistory(
       view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
       if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
     }
-    const prose = [
-      ...view.groundedInput.filter(({ channel }) => channel === "words" || channel === "sight").map(({ text }) => text),
-      ...view.segments.flatMap((segment) => [
-        "text" in segment ? segment.text : "",
-        ...segment.projections.filter(({ channel }) => channel !== "private").map(({ text }) => text),
-      ]),
-      ...(view.letters ?? []).map(({ text }) => text),
-    ]
-      .filter(Boolean)
-      .join("\n");
-    // Co-presence is only the first gate. sharedSceneExchange checks each word and action.
-    const sharedVisit =
-      priorWhisper ||
-      (present?.sharedPlaceId &&
-        episode.sceneId &&
-        episode.room?.placeId === present.sharedPlaceId &&
-        episode.room.zoneId === present.zoneId &&
-        holders.every((holder) =>
-          episode.actors.some(
-            (actor) =>
-              actor.id === holder.id && actor.incarnation === holder.incarnation && actor.zoneId === present.zoneId,
-          ),
-        ));
+    const prose =
+      recall &&
+      [
+        ...view.groundedInput
+          .filter(({ channel }) => channel === "words" || channel === "sight")
+          .map(({ text }) => text),
+        ...view.segments.flatMap((segment) => [
+          "text" in segment ? segment.text : "",
+          ...segment.projections.filter(({ channel }) => channel !== "private").map(({ text }) => text),
+        ]),
+        ...(view.letters ?? []).map(({ text }) => text),
+      ]
+        .filter(Boolean)
+        .join("\n");
     return [
       {
         index,
         episode,
         view,
-        sharedVisit,
-        bytes: !sceneId || episode.sceneId === sceneId || sharedVisit ? Buffer.byteLength(JSON.stringify(view)) : 0,
+        priorWhisper,
+        bytes: !sceneId || episode.sceneId === sceneId ? Buffer.byteLength(JSON.stringify(view)) : 0,
         score: prose ? (recall?.(prose, episode.sceneId === sceneId && index > after ? 3 : 1) ?? 0) : 0,
       },
     ];
   });
   if (sceneId) {
-    const { incidental, appointmentUnits } = incidentalHistory(candidates, continuity.versions);
-    // Keep earlier bookings on the calendar path, even if the reply includes a gesture.
-    const current = candidates.filter(
-      ({ episode, index, sharedVisit }) =>
-        (episode.sceneId === sceneId && index > after) || (sharedVisit && !appointmentUnits.has(episode.id)),
-    );
+    const incidental = incidentalHistory(candidates, continuity.versions);
+    // The live conversation belongs to this Scene and ends on a recorded
+    // separation. A familiar room or the same audience cannot reopen it.
+    const current = candidates.filter(({ episode, index }) => episode.sceneId === sceneId && index > after);
     const ordinal =
-      present?.sharedPlaceId || present?.whisperPlayer
+      present?.sharedRoom || present?.whisperPlayer
         ? new Map(current.map(({ view }, index) => [view.id, index]))
         : new Map(
             collection.records
@@ -694,20 +683,19 @@ export function selectEpisodeHistory(
       );
 
     return {
-      // Reactions may be grounded in a silent deed. Use the same projected,
-      // appointment-filtered history without widening incidental dialogue recall.
-      reactionSources: new Map(
-        incidental
-          .filter(({ episode }) => episode.sceneId && episode.continuityVersionIds.length)
-          .map(({ view }) => [view.id, view]),
-      ),
+      // A witnessed contribution need not have produced a private reaction.
+      sceneSources: new Map(incidental.filter(({ episode }) => episode.sceneId).map(({ view }) => [view.id, view])),
+      whisperRecall: candidates
+        .filter(({ priorWhisper, view }) => priorWhisper && !sceneIds.has(view.id))
+        .map(({ view }) => view),
       incidentalSharedRecall: incidental
         .toReversed()
         .filter(sharedWords)
         .map((row) => row.view),
-      encounterRecall: present?.ids.length
-        ? lastSharedEncounter(incidental, { sceneId, ...present, after }, holderKeys, recall)
-        : [],
+      encounterRecall:
+        present?.ids.length && !present.sharedRoom
+          ? lastSharedEncounter(incidental, { sceneId, ...present, after }, holderKeys, recall)
+          : [],
       heardPlayerSpeech,
       partial: sceneWindow.length < candidates.length,
       omitted: candidates.length - sceneWindow.length,

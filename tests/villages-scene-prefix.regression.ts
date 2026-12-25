@@ -453,20 +453,24 @@ await runCase("scene-prefix/returning-resident", async () => {
       embed: async (texts) => {
         queries.push(texts[0]);
         if (offline) throw new Error("Local search unavailable");
+        // Only the two modeled topics have a semantic match. A neutral
+        // question and unrelated player lines must not share a unit vector.
         return texts.map((text) =>
           /sunny site|pastry stall/iu.test(text)
             ? [0, 0, 1]
             : /leav|left|tomorrow/iu.test(text)
               ? [1, 0, 0]
-              : [0, 1, 0],
+              : [0, 0, 0],
         );
       },
     },
   });
-  const captures: string[] = [];
+  const captures: string[] = [],
+    liveReplies: string[][] = [];
   host.model.chatComplete = async (messages) => {
     const content = messages.map(({ content }) => content).join("\n");
     captures.push(content);
+    liveReplies.push(messages.filter((m) => m.role === "assistant").map((m) => m.content));
     if (captures.length === 1)
       return {
         content:
@@ -522,15 +526,17 @@ await runCase("scene-prefix/returning-resident", async () => {
     const tea = await send(returned, "present-at-tea", "How do you take your tea?");
     assert(tea.lines.some((line: { speakerId: string; content: string }) => line.content === "I take mine plain."));
     const teaRequest = captures[2];
-    const question = teaRequest.indexOf("Please leave me here.");
-    const answer = teaRequest.indexOf("I'll come back tomorrow after I finish my shift.");
-    assert(question > 0 && question < teaRequest.indexOf("Mara counts on her fingers."));
-    assert(answer > teaRequest.indexOf("Mara counts on her fingers.") && answer < teaRequest.indexOf("No fixed hour."));
-    assert(teaRequest.indexOf("No fixed hour.") < teaRequest.indexOf("## Current Scene reference"));
-    assert(teaRequest.includes("2026-11-09") && teaRequest.includes("2026-11-10"));
-    assert.equal(teaRequest.split("No fixed hour.").length, 2);
-    assert(teaRequest.indexOf("Previous visit after") > teaRequest.indexOf("No fixed hour."));
-    assert.match(teaRequest, /Resuming after a break.*2026-11-09 .*Monday.*yesterday/);
+    assert.deepEqual(liveReplies[2], []);
+    assert(teaRequest.includes("2026-11-10"));
+    for (const stale of [
+      "Please leave me here.",
+      "finish my shift.",
+      "No fixed hour.",
+      "pie stand",
+      "I trust them.",
+      "Earlier exchange",
+    ])
+      assert(!teaRequest.includes(stale), "An unrelated new visit replayed " + stale);
     assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));
     let latest = await send(
@@ -539,13 +545,11 @@ await runCase("scene-prefix/returning-resident", async () => {
       "Why did you leave last time, and when did you say you'd be back?",
     );
     assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
-    const gap = "New visit. Intervening events unknown.";
-    assert.equal(captures[3].split(gap).length, 2);
+    assert.equal(liveReplies[3].length, 1);
+    assert(liveReplies[3][0].includes("I take mine plain."));
+    assert(captures[3].includes("Earlier exchange") && captures[3].includes("2026-11-09"));
     assert(captures[3].includes("No fixed hour."));
-    assert(captures[3].indexOf("No fixed hour.") < captures[3].indexOf(gap));
     assert(captures[3].includes('Player: "How do you take your tea?"'));
-    assert(captures[3].indexOf(gap) < captures[3].indexOf("How do you take your tea?"));
-    assert(!captures[3].includes("Previous visit after"));
     const noRecalledNotes = (prompt: string) => {
       assert.equal(prompt.split("[memories]").length, 2);
       assert(!prompt.includes('"memories":['));
@@ -573,7 +577,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert(recovered.includes("I am weighing sites for my pie stand."));
     assert(recovered.includes("2026-11-09"));
     noRecalledNotes(recovered);
-    assert(recovered.includes("I'll come back tomorrow after I finish my shift."));
+    assert(!recovered.includes("I'll come back tomorrow after I finish my shift."));
     for (const recent of ["Tea sample number 3.", "Tea sample number 4.", "Another cup?"])
       assert(recovered.includes(recent) && recovered.indexOf(recent) < recovered.indexOf("sunny site"));
 

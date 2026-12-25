@@ -1589,6 +1589,25 @@ await runCase("narration-acceptance/romantic-interest", () => {
     "protected-edit",
   );
   protectedEdit.readset.personalSceneNotes = "protected";
+  // A current writer receives guidance without a replacement target. A
+  // dependent edit naming that hidden ID must fail before changing anything.
+  assert(!protectedEdit.readset.admission.supplied.some((target) => target.id === previous.id));
+  const stale = acceptNarrationContinuity(
+    structuredClone(f.state),
+    structuredClone(protectedEdit),
+    "protected-submission",
+    later,
+  );
+  assert(stale.held);
+  assert.match(stale.rejected[0].reason, /target was not fitted/);
+  // Older admitted replies did have this target. Recovery must still reject
+  // just the optional protected edit and preserve the player's reply.
+  const key = continuityHolderKey(continuityActor(f.state, f.id)!);
+  protectedEdit.readset.admission.supplied.push({
+    id: previous.id,
+    recordRevision: previous.revision,
+    heads: { [key]: previous.heads[key].revision },
+  });
   const edited = acceptNarrationContinuity(f.state, protectedEdit, "protected-submission", later);
   assert.equal(edited.held, false);
   assert.match(edited.rejected[0].reason, /Personal notes are unavailable/);

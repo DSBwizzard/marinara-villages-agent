@@ -13,6 +13,9 @@ import {
   type selectEpisodeHistory,
 } from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
+import { rankRecallText } from "./continuity-retrieval.js";
+import type { RecallPriority } from "./recall-priority.js";
+import { recallTerms } from "./text-recall.js";
 import { inlineSceneCaption, sceneQuotedPassage, sceneReadingId, splitParagraphBeat } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
 
@@ -236,16 +239,26 @@ function sharedParagraphs(episode: AcceptedEpisode, reply: string[], audience: r
   return paragraphs;
 }
 
+type SceneView = ReturnType<typeof selectEpisodeHistory>["episodes"][number];
+export type WitnessedContribution = {
+  view: SceneView;
+  input: boolean;
+  id?: string;
+  text: string;
+  formerSpeaker?: string;
+};
+
 /** Read-only history. Every retained line keeps its own witnesses and Repair ancestry. */
 export function sharedSceneExchange(
   state: VillageState,
   episode: AcceptedEpisode,
-  view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
+  view: SceneView,
   audience: readonly string[],
   scopes: Map<string, string>,
   playerLabel: string,
   performerLabel: (id: string) => string | undefined,
   currentRoomNames?: ReadonlyMap<string, string>,
+  contributions?: WitnessedContribution[],
 ) {
   // A later arrival cannot erase public words. A missing projection alone is never proof of arrival:
   // someone already present may have missed a line or had it corrected in Repair.
@@ -313,11 +326,13 @@ export function sharedSceneExchange(
     if (words.prefix) splitAudience = true;
     // Keep the search cue independent of the captions and the witness list.
     witnessed.add(continuitySourceUnit(proof));
+    contributions?.push({ view, input: true, id: row.id, text: row.text });
     const quoted = JSON.stringify(row.text);
     inputs.set(row.id, { words: quoted, speech: words.prefix + playerLabel + ": " + quoted });
     for (const holder of original.filter((holder) => words.present.includes(holder.id)))
       add(continuityHolderKey(holder), continuitySourceUnit(proof));
   }
+  const beforeReply = contributions?.length;
   let reply: string[] = [];
   const heardSpeech = new Set<number>();
   let heardSound = false;
@@ -408,8 +423,16 @@ export function sharedSceneExchange(
         )
           ? performerLabel(actor)
           : undefined;
-      if (row.text === line.content && ((channel === "words" && line.speakerId && line.name) || performer))
+      if (row.text === line.content && ((channel === "words" && line.speakerId && line.name) || performer)) {
         witnessed.add(episodeUnit(episode, line.id));
+        contributions?.push({
+          view,
+          input: false,
+          id: line.id,
+          text: row.text,
+          ...(channel === "words" && !audience.includes(line.speakerId) && { formerSpeaker: line.name }),
+        });
+      }
       const contribution =
         line.contributorId &&
         row.text === line.content &&
@@ -456,6 +479,18 @@ export function sharedSceneExchange(
       (row, i) => row.id === episode.segments[i].id && "text" in row && row.text === episode.segments[i].content,
     );
   if (intact) reply = sharedParagraphs(episode, reply, audience);
+  // Older and single-voice replies may contain only narration. Keep an
+  // intact shared account together, without certifying a speaker or deed.
+  if (
+    contributions &&
+    contributions.length === beforeReply &&
+    inputs.size &&
+    intact &&
+    reply.length &&
+    episode.segments.every((line) => line.kind === "narration" && !line.contactReport && !line.soundOnly)
+  ) {
+    contributions.push({ view, input: false, text: reply.join("\n\n") });
+  }
   return {
     splitAudience,
     witnessed,
@@ -466,6 +501,215 @@ export function sharedSceneExchange(
     },
     provenance,
   };
+}
+
+/** Search only complete contributions that passed the historical audience projection.
+ * Return narrower views so fitting and the readset see exactly the same units. */
+export function recalledContributions(
+  rows: WitnessedContribution[],
+  query: string,
+  context: string,
+  episodeOrder: ReadonlyMap<string, number>,
+  recall?: RecallPriority,
+): { primary: SceneView; compact?: SceneView; companions?: SceneView[] } | undefined {
+  if (!rows.length || !query.trim()) return;
+  const terms = new Set(recallTerms(query));
+  const prior = recallTerms(context).filter((term) => !terms.has(term));
+  const documents = rankRecallText(rows, query, (row) =>
+    row.formerSpeaker ? row.formerSpeaker + " " + row.text : row.text,
+  );
+  // A question and its answer can each carry a different part of the clue.
+  // Rank complete exchanges, then retain the specific matching contributions.
+  const byView = Map.groupBy(rows, (row) => row.view);
+  const exchanges = Array.from(
+    Map.groupBy(documents, (d) => d.row.view),
+    ([view, parts]) => {
+      const shared = new Set<string>();
+      let playerMatch = false;
+      const hits = parts.map(({ row, score, counts, specificity, uniqueMatch }) => {
+        let matches = 0;
+        for (const term of terms)
+          if (counts.has(term) && (terms.size === 1 || term.length > 1)) {
+            shared.add(term);
+            if (row.input) playerMatch = true;
+            matches++;
+          }
+        if (matches && prior.some((t) => t.length > 1 && counts.has(t))) matches++;
+        const lexical = matches ? (score * (matches + Number(uniqueMatch))) / Math.log1p(rows.length) : 0;
+        const similarity = recall?.(row.text, score + specificity) ?? 0;
+        return { row, matches, lexical, similarity };
+      });
+      const seen = new Set<string>();
+      let words = 0,
+        meaning = 0;
+      const ranked = hits.map(({ row, matches, lexical, similarity }) => {
+        // Scattered words in unrelated replies do not corroborate each other.
+        if (terms.size > 2 && matches < 2 && !(playerMatch && shared.size > 1)) lexical = 0;
+        // Give supporting lines diminishing weight. Several echoes should
+        // not easily overwhelm a single distinctive contribution.
+        if (!seen.has(row.text)) words += lexical * lexical;
+        seen.add(row.text);
+        meaning = Math.max(meaning, similarity);
+        return { row, score: lexical + similarity };
+      });
+      // A weak semantic match can win by default in a sparse history.
+      return { view, ranked, score: Math.sqrt(words) + meaning, confident: words > 0 || meaning >= 0.5 };
+    },
+  ).sort((a, b) => b.score - a.score);
+  const [winner, other, third] = exchanges;
+  if (!winner.confident) return;
+  const strongest = (candidate: typeof winner) =>
+    candidate.ranked.reduce((best, hit) => (hit.score > best.score ? hit : best)).row;
+  const close = winner.score <= 1.1 * (other?.score ?? 0);
+  const anchor = strongest(winner);
+  const echo = anchor.input && anchor.text.trim() === query.trim();
+  const words = new Map(documents.map(({ row, counts }) => [row, counts]));
+  const clues = (a: WitnessedContribution, b: WitnessedContribution) =>
+    [...words.get(a)!.keys()].filter((t) => t.length > 1 && terms.has(t) && words.get(b)!.has(t));
+  const speech = (row: WitnessedContribution) =>
+    row.input ? "player" : row.view.segments.find((s) => s.id === row.id && s.kind === "dialogue")?.speakerId;
+  function byTime(a: typeof winner, b: typeof winner) {
+    return episodeOrder.get(a.view.id)! - episodeOrder.get(b.view.id)!;
+  }
+  // A repeated question can rank alongside an old retelling. Check for
+  // later accounts before settling on those two speakers.
+  const second = other && strongest(other);
+  if (
+    !echo &&
+    other?.confident &&
+    other.score > 1.1 * (third?.score ?? 0) &&
+    speech(anchor) &&
+    speech(second) &&
+    speech(anchor) !== speech(second) &&
+    clues(anchor, second).length >= 2
+  ) {
+    const [primary, ...companions] = [winner, other].sort(byTime).map((candidate) => excerptFor(candidate).primary);
+    return { primary, companions };
+  }
+  const uniqueAnswer = !anchor.id && documents.some((d) => d.row === anchor && d.uniqueMatch);
+  if (anchor.input || (!anchor.id && !uniqueAnswer)) {
+    const byPosition = new Map(exchanges.map((e) => [episodeOrder.get(e.view.id)!, e]));
+    const inputs = (entry: typeof winner) => entry.ranked.filter((hit) => hit.row.input).map((hit) => hit.row);
+    const addsDetail = (row: WitnessedContribution) =>
+      [...words.get(row)!.keys()].some((t) => t.length > 1 && !terms.has(t));
+    const overlap = (subject: string[], row: WitnessedContribution) =>
+      subject.filter((t) => words.get(row)!.has(t)).length >= 2;
+    const entries = new Set<typeof winner>();
+    let subject: string[] = [];
+    // Repeated questions can occupy every leading position. Look for the
+    // subject independently in two neighboring accounts with new detail.
+    // Never bridge a missing or repaired turn to infer an amendment.
+    // Hearing the same two inputs again can put unrelated questions
+    // side by side. Repetition alone must not establish a new subject.
+    const earliest = new Map<string, number>();
+    for (const [index, entry] of byPosition)
+      for (const row of inputs(entry)) earliest.set(row.text, Math.min(index, earliest.get(row.text) ?? index));
+    for (const [index, first] of byPosition) {
+      const next = byPosition.get(index + 1);
+      if (!next || first.view.sceneId !== next.view.sceneId) continue;
+      for (const a of inputs(first).filter(addsDetail))
+        for (const b of inputs(next).filter(addsDetail)) {
+          if (a.text === b.text || (earliest.get(a.text)! < index && earliest.get(b.text)! < index + 1)) continue;
+          const shared = clues(a, b);
+          if (shared.length < 2) continue;
+          if (anchor.input && !overlap(shared, anchor)) continue;
+          if (subject.length && shared.filter((t) => subject.includes(t)).length < 2) return;
+          if (!subject.length) subject = shared;
+          entries.add(first).add(next);
+        }
+    }
+    if (!entries.size && anchor.input) {
+      // Matching accounts can be separated by intervening turns or visits.
+      const shared = second && (second.input || (echo && speech(second))) ? clues(anchor, second) : [];
+      if (shared.length >= 2) {
+        subject = shared;
+        entries.add(winner).add(other);
+      }
+      // Either hit may have a brief amendment that repeats a name but
+      // omits the subject. A later question must not detach that amendment.
+      const independent = entries.size > 0;
+      const candidates = independent
+        ? [winner, other]
+        : !close || (second.input && other.score > 1.1 * (third?.score ?? 0))
+          ? [winner]
+          : [];
+      for (const hit of candidates) {
+        const lead = strongest(hit);
+        if (!lead.input || lead.text.trim() === query.trim()) continue;
+        const index = episodeOrder.get(hit.view.id)!;
+        for (const neighbor of [byPosition.get(index + 1), byPosition.get(index - 1)]) {
+          if (!neighbor || neighbor.view.sceneId !== hit.view.sceneId) continue;
+          if (!independent && close && neighbor !== other) continue;
+          if (
+            !inputs(neighbor).some(
+              (row) =>
+                clues(row, lead).length >= 2 ||
+                [...words.get(row)!.keys()].some((t) => t.length > 1 && !terms.has(t) && words.get(lead)!.has(t)),
+            )
+          )
+            continue;
+          entries.add(hit).add(neighbor);
+          if (!independent) subject = clues(lead, lead);
+          break;
+        }
+      }
+    }
+    if (entries.size) {
+      // An unrelated intervening turn breaks adjacency, but cannot erase
+      // an independently matching revision. Keep the latest identical
+      // additional input, always preserving named replies and witnessed deeds.
+      const seen = new Set([query.trim()]);
+      if (subject.length >= 2)
+        for (const entry of exchanges.slice().sort(byTime).reverse()) {
+          if (entries.has(entry)) continue;
+          const player = inputs(entry);
+          if (!player.some((row) => overlap(subject, row))) continue;
+          if (player.length === 1 && !entry.ranked.some(({ row }) => !row.input && row.id)) {
+            const text = player[0].text.trim();
+            if (seen.has(text)) continue;
+            seen.add(text);
+          }
+          entries.add(entry);
+        }
+      const [primary, ...companions] = [...entries].sort(byTime).map((item) => excerptFor(item, true).primary);
+      return { primary, companions };
+    }
+  }
+  // A named reply or deed breaks a tie only after checking for a competing account.
+  if (!close || (echo && winner.ranked.some(({ row }) => !row.input && row.id))) return excerptFor(winner);
+
+  function excerptFor(candidate: typeof winner, pairedInputs = false) {
+    const { view, ranked } = candidate;
+    const best = strongest(candidate);
+    const same = byView.get(view)!;
+    const inputs = same.filter((row) => row.input);
+    const replies = same.filter((row) => !row.input);
+    const excerpt = (selected: WitnessedContribution[]): SceneView => ({
+      ...view,
+      groundedInput: view.groundedInput.filter((r) => selected.some((row) => row.input && row.id === r.id)),
+      segments: view.segments.filter((r) =>
+        selected.some((row) => !row.input && (row.id === undefined || row.id === r.id)),
+      ),
+      letters: [],
+    });
+    const matching = new Set(ranked.filter((hit) => hit.score > 0).map((hit) => hit.row));
+    // A reply can immediately correct a claim without repeating its words.
+    // Keep that response and the sole lead-in, without guessing between spoken spans.
+    const selected = [
+      ...inputs.filter((row) => pairedInputs || inputs.length === 1 || matching.has(row)),
+      ...replies.filter(
+        (row, i) =>
+          (!pairedInputs || row.id) &&
+          (matching.has(row) ||
+            (i === 0 ? (pairedInputs || best.input) && inputs.length === 1 : matching.has(replies[i - 1]))),
+      ),
+    ];
+    // A named reply or witnessed deed can correct the player's claim too.
+    // Keep it with the claim even when a shorter projection would fit.
+    if (best.input && selected.some((row) => !row.input && row.id)) return { primary: excerpt(selected) };
+    const compact = best.input ? [best] : selected.filter((row) => !row.input);
+    return { primary: excerpt(selected), ...(selected.length !== compact.length && { compact: excerpt(compact) }) };
+  }
 }
 
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */

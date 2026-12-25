@@ -36,9 +36,11 @@ async function send(input: string, line: string, spoken = false) {
   const scene = await current();
   let calls = 0;
   let transcript = "",
+    prompt = "",
     frame = "";
   host.model.chatComplete = async (messages) => {
     calls++;
+    prompt = messages.map((m) => m.content).join("\n");
     frame = messages.find((m) => m.content.includes("## Current Scene reference"))?.content ?? "";
     transcript = messages
       .filter(
@@ -70,7 +72,7 @@ async function send(input: string, line: string, spoken = false) {
   });
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(calls, 1);
-  return { transcript, submissionId, frame };
+  return { transcript, submissionId, frame, prompt };
 }
 try {
   const line = "I can hear the mill wheel from the counter.";
@@ -144,17 +146,17 @@ try {
   assert.deepEqual(trip?.returnedWith, ["mara"]);
   assert.equal(trip?.sharedObservation, "Player left this room and came back.");
   assert(!returned.frame.includes("Garden"));
-  assert.match(returned.transcript, /Resuming after a break\. Last break after \d{4}-\d{2}-\d{2}/u);
-  assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");
-  assert(returned.transcript.includes("What is that noise?"));
-  assert.equal(returned.transcript.split(line).length, 2);
-  assert(returned.transcript.indexOf(gap) > returned.transcript.indexOf(line));
-  assert(!returned.transcript.includes("Every turn of it."));
+  assert(!returned.prompt.includes(line));
+  assert(!returned.prompt.includes("What is that noise?"));
+  assert(!returned.prompt.includes("Every turn of it."));
   const next = await send('"Thank you."', "The wheel keeps turning.");
   assert(next.transcript.includes("Welcome back."));
-  assert(next.transcript.includes(line));
-  assert.equal(next.transcript.split(gap).length, 2);
-  assert(next.transcript.indexOf(gap) > next.transcript.indexOf("Welcome back."));
+  assert(!next.prompt.includes(line));
+  const callback = await send('"What noise did we hear at the counter?"', "The same as before.");
+  assert(callback.prompt.includes("Earlier exchange"));
+  assert(callback.prompt.includes(line));
+  assert(callback.prompt.includes("What is that noise?"));
+  assert(!callback.transcript.includes(line));
   await move("hall");
   await move("garden");
   const solo = await send("I look up at the roof.", "Water drips from the eaves.");

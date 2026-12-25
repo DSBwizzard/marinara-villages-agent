@@ -136,6 +136,22 @@ try {
   assert(!captures[1].includes(secret));
   assert(!captures[1].includes(answer));
 
+  const secondSecret = "The spare gloves are behind the red shutter.";
+  const unrelated = "I am leaving on Tuesday.";
+  for (const [i, message] of [secondSecret, unrelated].entries()) {
+    host.model.chatComplete = async () => ({
+      content: "Mara keeps her voice low. ".repeat(52),
+      finishReason: "stop",
+    });
+    const next = await turn({
+      ...payload,
+      submissionId: "whisper-" + i,
+      expectedSceneRevision: host.scene().sceneRevision,
+      message,
+    });
+    assert.equal(next.statusCode, 200, next.body);
+  }
+
   const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
   try {
     // The player's private view is not a source for shared Room narration or
@@ -152,6 +168,8 @@ try {
         const prompt = messages.map(({ content }) => content).join("\n");
         assert(!prompt.includes(secret));
         assert(!prompt.includes(answer));
+        assert(!prompt.includes(secondSecret));
+        assert(!prompt.includes(unrelated));
         assert(!prompt.includes(silentSecret));
         assert(!prompt.includes("I have it in my satchel."));
         return {
@@ -201,7 +219,11 @@ try {
       cold.model.chatComplete = async (messages) => {
         seen++;
         const prompt = messages.map(({ content }) => content).join("\n");
+        assert(!prompt.includes(unrelated));
+        // The meeting place is in the question, but the cue about trust belongs only to the reply.
+        assert.equal(prompt.includes(secondSecret), id === "mara");
         assert.equal(prompt.includes(secret), id === "mara", id + " heard the original question");
+        assert(!messages.some((m) => m.role === "assistant" && m.content.includes(answer)));
         assert.equal(prompt.includes(answer), id === "mara", id + " heard the original answer");
         assert.equal(prompt.includes(silentSecret), id === "leo", id + " heard the question about the tea");
         return {
@@ -219,7 +241,14 @@ try {
           mode: "chat",
           ...(id === "room"
             ? sceneChatDraft('"Good morning."')
-            : { targetId: id, message: "What was that about?", sceneAction: { kind: "whisper", actorId: id } }),
+            : {
+                targetId: id,
+                message:
+                  id === "mara"
+                    ? "Where are the spare gloves and what did you tell me about trust?"
+                    : "What was that about?",
+                sceneAction: { kind: "whisper", actorId: id },
+              }),
         },
       });
       assert.equal(next.statusCode, 200, next.body);

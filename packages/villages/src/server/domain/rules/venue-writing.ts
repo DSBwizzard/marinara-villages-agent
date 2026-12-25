@@ -42,10 +42,6 @@ export type VenueWritingBlock = {
   transcript?: true;
   transcriptHeading?: true;
   transcriptAt?: string;
-  beforeBreak?: true;
-  /** Internal grouping only. Never include the session ID in a message. */
-  previousVisit?: string;
-  sinceBreak?: string;
   sharedElapsed?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[] | "everyone here unless marked";
@@ -58,8 +54,20 @@ export type VenueWritingBlock = {
   lore?: LoreUse;
 };
 
-export const hasWritingEvidence = (block: VenueWritingBlock, retained: ReadonlySet<string | undefined>) =>
-  block.requiresEvidence?.every((group) => group.some((id) => retained.has(id))) ?? true;
+// Removing a paired account can also invalidate a reaction to that account.
+// Selection, fitting and the final readset must close the same dependencies.
+export function completeEvidence<T extends VenueWritingBlock | { block: VenueWritingBlock }>(available: readonly T[]) {
+  const block = (row: T): VenueWritingBlock => ("block" in row ? row.block : row);
+  let kept = available;
+  for (;;) {
+    const evidence = new Set(kept.map((row) => block(row).evidenceId));
+    const next = kept.filter(
+      (row) => block(row).requiresEvidence?.every((group) => group.some((id) => evidence.has(id))) ?? true,
+    );
+    if (next.length === kept.length) return next;
+    kept = next;
+  }
+}
 
 export type VenueWritingSections = {
   direction: VenueWritingBlock[];
@@ -116,8 +124,6 @@ export function assembleVenueWritingMessages(
 ) {
   const lore = blocks.filter((block) => block.optional === "lore").map((block) => block.text);
   const transcriptEnd = blocks.findLast((block) => block.transcript);
-  const breakAfter = blocks.findLast((block) => block.beforeBreak);
-  let previousVisit: string | undefined;
   const messages: CapabilityLanguageModelMessage[] = [];
   let text: string[] = [];
   let role: "system" | "user" = "system";
@@ -135,13 +141,6 @@ export function assembleVenueWritingMessages(
     }
     role = blockRole;
     if (block.transcript) {
-      // Visit boundaries survive later breaks. Keep shifting elapsed times
-      // and the latest within-visit pause outside the cached conversation.
-      if (previousVisit && previousVisit !== block.previousVisit) {
-        text.push("New visit. Intervening events unknown.");
-        transcriptAt = undefined;
-      }
-      previousVisit = block.previousVisit;
       const at = block.transcriptAt === transcriptAt ? undefined : block.transcriptAt;
       const audience = block.transcriptAudience && JSON.stringify(block.transcriptAudience);
       const audienceChanged = audience !== undefined && audience !== transcriptAudience;
@@ -180,19 +179,8 @@ export function assembleVenueWritingMessages(
       }
     }
     // Only timestamp an exchange that survived audience filtering and fitting.
-    if (block === transcriptEnd && block.sharedElapsed && !block.beforeBreak)
+    if (block === transcriptEnd && block.sharedElapsed)
       messages.push({ role: "user", content: "Last shared exchange: " + block.sharedElapsed + "." });
-    if (block === transcriptEnd && breakAfter?.transcriptAt && (breakAfter === block || !breakAfter.previousVisit))
-      messages.push({
-        role: "user",
-        content:
-          (breakAfter === transcriptEnd ? "Resuming after a break. " : "") +
-          (breakAfter.previousVisit ? "Previous visit" : "Last break") +
-          " after " +
-          breakAfter.transcriptAt +
-          (breakAfter.sinceBreak ? " (" + breakAfter.sinceBreak + ")" : "") +
-          ". Intervening events unknown.",
-      });
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);
   if (text.length) messages.push({ role, content: text.join("\n\n") });
@@ -225,15 +213,6 @@ export function fitSceneWritingMessages(
 ) {
   const same = (left: CapabilityLanguageModelMessage[], right: CapabilityLanguageModelMessage[]) =>
     JSON.stringify(left) === JSON.stringify(right);
-  const completeEvidence = (available: readonly VenueWritingBlock[]) => {
-    let kept = available;
-    for (;;) {
-      const evidence = new Set(kept.map((block) => block.evidenceId));
-      const next = kept.filter((block) => hasWritingEvidence(block, evidence));
-      if (next.length === kept.length) return next;
-      kept = next;
-    }
-  };
   const probe = (kept: readonly VenueWritingBlock[], tokens: number) => {
     const messages = assembleVenueWritingMessages(kept, input, replyReminder);
     const test = messages.slice();
@@ -337,8 +316,7 @@ export function fitVenueWritingMessages(
   // Prune optional recall, memories and lore before rebuilding the Scene transcript.
   // Essential blocks and the latest player input must survive fitting byte-for-byte.
   for (;;) {
-    const evidence = new Set(kept.map((block) => block.evidenceId));
-    kept = kept.filter((block) => hasWritingEvidence(block, evidence));
+    kept = completeEvidence(kept);
     const messages = assembleVenueWritingMessages(kept, input, replyReminder);
     // shortcut: reserve JSON object headroom with a fit-only message until the public fitter accepts responseFormat.
     const probe = messages.slice();

@@ -618,24 +618,25 @@ await runCase("episodes/shared-followup", async () => {
     selected.episodes.some((row) => row.id === first.id),
     "intervening player–Leo conversations cannot displace Mara's last shared question and answer",
   );
-  const returning = (listeners: (typeof mara)[], sharedPlaceId = "mill", budget = 1800) =>
+  const returning = (listeners: (typeof mara)[]) =>
     selectEpisodeHistory(
       cold.value.episodes,
       cold.value.continuity,
       [player, ...listeners],
       "",
-      budget,
+      1800,
       "later",
       undefined,
-      { sharedPlaceId, zoneId: "parlor", ids: listeners.map(({ id }) => id) },
+      { sharedRoom: true, zoneId: "parlor", ids: listeners.map(({ id }) => id) },
       undefined,
       null,
-    ).episodes.map(({ id }) => id);
-  assert.deepEqual(returning([mara]), ["fair"]);
-  assert.deepEqual(returning([mara, leo]), [], "A new listener did not share that visit.");
-  assert.deepEqual(returning([{ ...mara, incarnation: "replacement" }]), []);
-  assert.deepEqual(returning([mara], "somewhere-else"), []);
-  assert.deepEqual(returning([mara], "mill", 1), [], "An oversized exchange must drop as a unit.");
+    );
+  const newVisit = returning([mara]);
+  assert.deepEqual(newVisit.episodes, []);
+  assert(newVisit.sceneSources?.has("fair"), "Earlier words remain eligible for a historical callback.");
+  assert.deepEqual(newVisit.encounterRecall, []);
+  assert.deepEqual(returning([mara, leo]).episodes, []);
+  assert.deepEqual(returning([{ ...mara, incarnation: "replacement" }]).episodes, []);
 });
 
 await runCase("episodes/ancestry", () => {
