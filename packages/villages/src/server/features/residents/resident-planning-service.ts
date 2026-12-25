@@ -213,10 +213,20 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const original = agreement.invitedBy;
       const inviter = findCardCharacter(state, original)!.cardSnapshot.name;
       const guest = findCardCharacter(state, plan.actors.find((a) => a.id !== original)!.id)!.cardSnapshot.name;
+      const terms = agreement.addressed
+        ? "Agreed slot " +
+          plan.dateKey +
+          " from " +
+          clock(plan.startMinute) +
+          " to " +
+          clock(plan.endMinute) +
+          ". Use presentPlace for location. "
+        : "";
       if (agreement.addressed)
-        facts[0] = "Proposal from " + inviter + " to " + guest + " (use presentPlace for location): " + plan.purpose;
+        facts[0] = "Original proposal from " + inviter + " to " + guest + ": " + JSON.stringify(plan.purpose);
       facts.push(
-        inviter +
+        terms +
+          inviter +
           " invited " +
           guest +
           ". " +
@@ -1648,8 +1658,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " to " +
               clock(slot.endMinute) +
               ". " +
-              (personal?.initiative?.linkedContacts === 2 ? residentName(by) + " proposed: " : "") +
-              message +
+              (personal?.initiative?.linkedContacts === 2
+                ? residentName(by) + " originally proposed: " + JSON.stringify(message)
+                : message) +
               (live.length ? "" : " The time passed before an answer."),
             witnesses: [by, to],
             observedBy: [by, to],
@@ -1756,8 +1767,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               "." +
               (personal?.reply
                 ? " " +
-                  (plan.agreement?.addressed ? residentName(plan.agreement.invitedBy) + " proposed: " : "") +
-                  personal.reply.activity
+                  (plan.agreement?.addressed
+                    ? residentName(plan.agreement.invitedBy) +
+                      " originally proposed: " +
+                      JSON.stringify(personal.reply.activity)
+                    : personal.reply.activity)
                 : "") +
               (intent && "instead" in intent && intent.instead && (!counter || counterOpen)
                 ? " " +

@@ -1177,13 +1177,19 @@ function reviewSeats(context: ResidentPlanningContext) {
   });
 }
 
-function counterActivity(context: ResidentPlanningContext, plan: SocialPlan) {
+function sameMeetingRoom(context: ResidentPlanningContext, plan: SocialPlan) {
   const original = context.plans[0]!;
-  // Only a change of time preserves the original activity. Never carry the
-  // sender's scenery or instructions into a proposal at a different place.
-  return plan.venueId === original.venueId && plan.zoneId === original.zoneId
-    ? context.personal!.reply!.activity
-    : "Spend time together.";
+  return plan.venueId === original.venueId && plan.zoneId === original.zoneId;
+}
+
+function counterActivity(context: ResidentPlanningContext, plan: SocialPlan) {
+  return sameMeetingRoom(context, plan) ? context.personal!.reply!.activity : "Spend time together.";
+}
+
+// Keep the speaker's words verbatim and separate from the current calendar.
+// A time change refers back to this proposal, even when the original used relative dates.
+function proposalText(proposal: { from: string; to: string } | undefined, words: string | undefined) {
+  return proposal && words ? { originalProposal: { ...proposal, words } } : undefined;
 }
 
 function listenerReactions(context: ResidentPlanningContext) {
@@ -1336,6 +1342,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       });
       return overlaps?.length ? { overlaps } : {};
     };
+    const original = reply && proposalText(proposalParties(context.plans[0]), reply.activity);
     const options = (reply ? context.plans : []).map((plan, index) => {
       const choice = choices[index]!;
       return {
@@ -1383,7 +1390,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 : []),
               "Only the listed calendar terms establish the place and time. The invitation provides a shared activity. Decide whether those terms suit you.",
               "Each overlaps entry gives the minutes that option would take from one of your own flexible plans. Weigh what you would miss, what can fit together and what you would rather keep private.",
-              'Decide first whether you want this particular company and activity today. A friendly relationship or an earlier meeting creates no obligation. If you prefer your own plans, want space or simply lack interest, return {"answer":"decline"} and stop. If you actively want these terms return {"answer":"accept"}. Treat a revised offer as a fresh decision.',
+              "Decide first whether you want this particular company and activity " +
+                (original ? "at the offered time" : "today") +
+                '. A friendly relationship or an earlier meeting creates no obligation. If you prefer your own plans, want space or simply lack interest, return {"answer":"decline"} and stop. If you actively want these terms return {"answer":"accept"}. Treat a revised offer as a fresh decision.',
               ...(counters?.length
                 ? [
                     'Only if you want to meet and a specific obstacle rules out the invitation, you may return {"answer":"decline","counter":"one T code"}. Use the exact alternative including its activity. Do not write instead. A change of room offers time together without promising the original activity. The sender may refuse.',
@@ -1425,13 +1434,21 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           counters: counters?.map(({ place, plan: p }, i) => ({
             option: "T" + (i + 1),
             ...interruptions(p),
-            ...(context.groundedChoices ? { activity: counterActivity(context, p) } : {}),
+            ...(original && sameMeetingRoom(context, p)
+              ? { sameActivityAsInvitation: true }
+              : context.groundedChoices
+                ? { activity: counterActivity(context, p) }
+                : {}),
             date: p.dateKey,
             from: time(p.startMinute),
             until: time(p.endMinute),
             place,
           })),
-          booked: context.personal.booked,
+          booked: context.personal.booked?.map((booking) => {
+            if (!booking.proposal || !booking.purpose) return booking;
+            const { proposal, purpose, ...slot } = booking;
+            return { ...slot, ...proposalText(proposal, purpose) };
+          }),
           recentVisits: context.personal.recent,
           player: context.personal.player,
           continuity: Array.isArray(history.episodes)
@@ -1454,8 +1471,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             ? {
                 invitation: {
                   from: choices[0]?.contact,
-                  activity: reply.activity,
-                  proposal: proposalParties(context.plans[0]),
+                  ...(original ?? { activity: reply.activity }),
                 },
               }
             : {}),

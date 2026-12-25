@@ -2477,7 +2477,7 @@ async function verifyInitiative(simulation: boolean) {
     const simple = {
       invite: input.context.personal!.choices.find((c) => c.id === offered.id)!.option,
       message:
-        "Would you like to fly a kite? I have been thinking about our first attempt, and I would love to show you the new design. The wind looks perfect for a second try. I could bring the old one along, too, so we can compare them side by side.",
+        "Would you like to fly a kite this afternoon? I have been thinking about our first attempt, and I would love to show you the new design. The wind looks perfect for a second try. I could bring the old one along, too, so we can compare them side by side.",
       why: "I am secretly practising for the contest.",
       pursue: "W1",
       flexible: true,
@@ -2904,8 +2904,39 @@ async function verifyInitiative(simulation: boolean) {
       replyInput.context.narration.context.actors.map((a) => a.id),
       [to],
     );
-    assert.equal(packet.invitation.activity, simple.message);
-    assert.deepEqual(packet.invitation.proposal, { from: by, to });
+    const originalProposal = { from: by, to, words: simple.message };
+    assert.deepEqual(packet.invitation.originalProposal, originalProposal);
+    assert.equal(packet.invitation.activity, undefined);
+    assert(!String(buildResidentPlanningMessages(replyInput.context)[0].content).includes("activity today"));
+    assert(!JSON.stringify(packet.counters).includes("this afternoon"));
+    const sameRoom = (index: number) => {
+      const p = replyInput.context.personal!.counters![index]!.plan;
+      return p.venueId === replyInput.context.plans[0]!.venueId && p.zoneId === replyInput.context.plans[0]!.zoneId;
+    };
+    for (const [index, alternative] of packet.counters.entries()) {
+      if (sameRoom(index)) {
+        assert.equal(alternative.sameActivityAsInvitation, true);
+        assert.equal(alternative.activity, undefined);
+      } else {
+        assert.equal(alternative.activity, "Spend time together.");
+        assert.equal(alternative.sameActivityAsInvitation, undefined);
+      }
+    }
+    const legacyOffer = structuredClone(replyInput.context);
+    for (const p of legacyOffer.plans) delete p.agreement!.addressed;
+    const legacyPacket = JSON.parse(String(buildResidentPlanningMessages(legacyOffer)[1].content));
+    assert.equal(legacyPacket.invitation.activity, simple.message);
+    assert.equal(legacyPacket.invitation.originalProposal, undefined);
+    const calendar = structuredClone(input.context);
+    const olderBooking = { date: "2026-10-18", purpose: "Lunch", place: "Square" };
+    calendar.personal!.booked = [olderBooking];
+    assert(String(buildResidentPlanningMessages(calendar)[1].content).includes(JSON.stringify(olderBooking)));
+    calendar.personal!.booked = [
+      { date: "2026-10-18", from: "19:00", until: "20:00", purpose: simple.message, proposal: { from: by!, to } },
+    ];
+    assert.deepEqual(JSON.parse(String(buildResidentPlanningMessages(calendar)[1].content)).booked, [
+      { date: "2026-10-18", from: "19:00", until: "20:00", originalProposal },
+    ]);
     {
       const copy = structuredClone(replyInput.context);
       const block = copy.plans[0]!;
@@ -3017,17 +3048,14 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(proposed.residentPlans.plans.length, 0);
     const counter = proposed.residentPlans.invitations![0]!;
     assert(counter.counter && counter.by === to && counter.to === by);
-    const carried = alternative.place === packet.options[0].place ? { addressed: true } : {};
+    const carried = sameRoom(0) ? { addressed: true } : {};
     assert.deepEqual(counter.offers[0]!.agreement, { invitedBy: by, countered: true, ...carried });
-    assert.equal(counter.offers[0]?.wishId, alternative.place === packet.options[0].place ? aim : undefined);
+    assert.equal(counter.offers[0]?.wishId, sameRoom(0) ? aim : undefined);
     const counterEvent = weeklyPlanner(proposed, "2026-10-15").events.find((e) => e.title === "Counteroffer sent");
     assert(counterEvent && !counterEvent.lines.length && counterEvent.kind === "invitation");
-    assert.equal(counter.activity, alternative.activity);
-    assert.equal(counter.offers[0]!.purpose, alternative.activity);
-    assert.equal(
-      counter.activity,
-      alternative.place === packet.options[0].place ? simple.message : "Spend time together.",
-    );
+    assert.equal(counter.offers[0]!.purpose, counter.activity);
+    assert.equal(counter.offers[0]!.dateKey, alternative.date);
+    assert.equal(counter.activity, sameRoom(0) ? simple.message : "Spend time together.");
     assert.equal(counter.offers[0]!.id, replyInput.context.personal!.counters![0]!.plan.id);
     const sender = fixture(now);
     Object.assign(sender.state, structuredClone(proposed));
@@ -3037,7 +3065,13 @@ async function verifyInitiative(simulation: boolean) {
     const reconsider = readResidentPlanningInput(sender.queued.at(-1)?.input);
     assert.equal(reconsider.context.personal?.reply?.to, by);
     const revised = JSON.parse(String(buildResidentPlanningMessages(reconsider.context)[1].content)).invitation;
-    assert.deepEqual(revised.proposal, carried.addressed ? { from: by, to } : undefined);
+    assert.deepEqual(revised.originalProposal, carried.addressed ? originalProposal : undefined);
+    assert.equal(revised.activity, carried.addressed ? undefined : "Spend time together.");
+    const newSlot = JSON.parse(String(buildResidentPlanningMessages(reconsider.context)[1].content)).options[0];
+    assert.deepEqual(
+      [newSlot.date, newSlot.from, newSlot.until],
+      [alternative.date, alternative.from, alternative.until],
+    );
     assert(!reconsider.context.personal?.counters);
     assert.throws(() =>
       readResidentPlanningProposal({ answer: "decline", instead, counter: "T1" }, reconsider.context),
@@ -3243,9 +3277,22 @@ async function verifyInitiative(simulation: boolean) {
     const due = f.queued.at(-1).input;
     assert.equal(due.context.bookedMeeting, true);
     const nameFor = (id: string) => f.state.villagers.find((v) => v.characterId === id)!.cardSnapshot.name;
+    const clockLabel = (minute: number) => new Date(minute * 60000).toISOString().slice(11, 16);
     assert(
       due.context.narration.opportunity.facts.includes(
-        nameFor(by!) + " invited " + nameFor(to) + ". " + nameFor(to) + " accepted.",
+        "Agreed slot " +
+          plan.dateKey +
+          " from " +
+          clockLabel(plan.startMinute) +
+          " to " +
+          clockLabel(plan.endMinute) +
+          ". Use presentPlace for location. " +
+          nameFor(by!) +
+          " invited " +
+          nameFor(to) +
+          ". " +
+          nameFor(to) +
+          " accepted.",
       ),
     );
     const actualVenue = f.state.venues.find((v) => v.id === plan.venueId)!;
@@ -3292,7 +3339,7 @@ async function verifyInitiative(simulation: boolean) {
     assert.equal(due.context.presentPlace.zone, actualVenue.zones!.find((z) => z.id === plan.zoneId)!.name);
     assert(
       due.context.narration.opportunity.facts.includes(
-        "Proposal from " + nameFor(by!) + " to " + nameFor(to) + " (use presentPlace for location): " + simple.message,
+        "Original proposal from " + nameFor(by!) + " to " + nameFor(to) + ": " + JSON.stringify(simple.message),
       ),
     );
     assert.equal(JSON.parse(String(buildResidentPlanningMessages(due.context)[1].content)).immediateTravel, undefined);
