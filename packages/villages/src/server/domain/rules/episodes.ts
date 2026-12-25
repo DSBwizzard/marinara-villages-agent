@@ -503,7 +503,9 @@ export function historyPressureBoundary<T>(
   return firstFit;
 }
 
-export type InvitationRecall = { id: string; incarnation: string; activity: string; at: string };
+export type InvitationRecall =
+  | { id: string; incarnation: string; activity: string; at: string }
+  | { contacts: ReadonlyMap<string, string>; at: string };
 
 /** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
@@ -729,7 +731,38 @@ export function selectEpisodeHistory(
   // Preserve their intervening words so an old offer cannot skip a later qualification.
   const sender = new Set<(typeof candidates)[number]>();
   const priority: typeof candidates = [];
-  if (typeof query !== "string" && holders.length === 1) {
+  const requiresLatest = new Map<(typeof candidates)[number], typeof candidates>();
+  if (typeof query !== "string" && holders.length === 1 && "contacts" in query) {
+    // A run of private actions can crowd out every conversation with a less
+    // frequent companion. Keep recent context, then cover different speakers.
+    priority.push(...recent.toReversed());
+    const listener = holders[0]!.id;
+    const latest = new Map<string, (typeof candidates)[number]>();
+    for (const row of candidates.toReversed()) {
+      for (const line of row.view.segments) {
+        const id = line.speakerId;
+        if (
+          line.kind !== "dialogue" ||
+          !id ||
+          id === listener ||
+          line.perceivedBy[listener] !== "words" ||
+          !row.episode.actors.some((a) => a.id === id && a.incarnation === query.contacts.get(id))
+        )
+          continue;
+        const last = latest.get(id);
+        latest.set(id, row);
+        if (last) {
+          if (last !== row) {
+            const required = requiresLatest.get(row) ?? [];
+            if (!required.includes(last)) required.push(last);
+            requiresLatest.set(row, required);
+          }
+          continue;
+        }
+        priority.push(row);
+      }
+    }
+  } else if (typeof query !== "string" && holders.length === 1 && "activity" in query) {
     const terms = new Set(recallTerms(query.activity).filter((word) => word.length > 1));
     let matched = false;
     for (const row of candidates.toReversed()) {
@@ -756,6 +789,8 @@ export function selectEpisodeHistory(
     senderFull = false;
   for (const row of [...priority, ...shared, ...recent.toReversed(), ...rest]) {
     if (selected.includes(row) || (senderFull && sender.has(row))) continue;
+    // An oversized correction must not leave the old words looking current.
+    if (requiresLatest.get(row)?.some((latest) => !selected.includes(latest))) continue;
     if (used + row.bytes > bytes) {
       if (sender.has(row)) senderFull = true;
       continue;

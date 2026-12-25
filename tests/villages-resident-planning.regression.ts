@@ -1,4 +1,5 @@
 import { residentPlanningFixture } from "./helpers/resident-planning.fixture.js";
+import { selectEpisodeHistory } from "../packages/villages/src/server/domain/rules/episodes.js";
 // Test cases: resident-planning/public-arrival, resident-planning/meet-again, resident-planning/private-continuity, resident-planning/protected-initiative, resident-planning/initiative/follow-through, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -2326,6 +2327,33 @@ async function checkInvitationHistory(
   add("former", { ...sender, incarnation: "previous" }, "Test the paper kites at midnight.");
   for (let i = 0; i < 12; i++) add("shelf-" + i, owner, "The books are out of order. ".repeat(42));
   add("latest", owner, latest);
+  const choose = (incarnation: string, bytes = 4200) =>
+    selectEpisodeHistory(
+      history,
+      prior.state.continuity,
+      [owner],
+      { contacts: new Map([[by, incarnation]]), at: now.toISOString() },
+      bytes,
+    );
+  const planning = choose(sender.incarnation);
+  assert(planning.partial && planning.bytes <= 4200);
+  assert(planning.episodes.some((e) => e.id === "leaving"));
+  assert.equal(planning.episodes.at(-1)?.id, "latest");
+  assert(!JSON.stringify(planning.episodes).includes("in a storm"));
+  // Allow the two recent exchanges and just one of the two incarnations.
+  const narrow = choose(sender.incarnation, 50000)
+    .episodes.filter((e) => ["shelf-11", "latest", "former"].includes(e.id))
+    .reduce((bytes, e) => bytes + Buffer.byteLength(JSON.stringify(e)), 0);
+  assert(choose(sender.incarnation, narrow).episodes.some((e) => e.id === "leaving"));
+  assert(!choose("previous", narrow).episodes.some((e) => e.id === "leaving"));
+  assert.equal(choose(sender.incarnation, 0).episodes.length, 0);
+  add("cancelled", sender, "I changed my mind. ".repeat(240));
+  add("later", sender, "The bell is ringing.");
+  const crowded = choose(sender.incarnation);
+  assert(crowded.episodes.some((e) => e.id === "later"));
+  assert(!crowded.episodes.some((e) => ["kite", "change", "leaving", "cancelled"].includes(e.id)));
+  history.records.splice(-2);
+  history.revision -= 2;
   const replay = fixture(now);
   Object.assign(replay.state, coerceVillageState(prior.state));
   await replay.service.reconcile(now);

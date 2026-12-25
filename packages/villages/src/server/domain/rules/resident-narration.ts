@@ -49,7 +49,7 @@ import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication
 import { findLocation } from "./places.js";
 import { structuralShape } from "./venue-structure.js";
 import { selectSceneEffects, resolveNarrationEffects, type SceneEffectResult } from "./scene-acceptance.js";
-import { findCardCharacter, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
+import { findCardCharacter, planningPeople, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
@@ -332,7 +332,11 @@ export function captureResidentNarration(
         {
           wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId,
           sharedDialogue: participantsOnly,
-          invitation,
+          invitation:
+            invitation ??
+            (opportunity.id.startsWith("initiative-") && !historical
+              ? { at, contacts: new Map(planningPeople(state, date).map((v) => [v.characterId, v.incarnation])) }
+              : undefined),
         },
       );
   let room: ResidentNarrationCapture["room"];
