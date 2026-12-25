@@ -11,6 +11,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import { RecallCapacityError, fitOptionalRecall } from "./recall-capacity.js";
+import type { InvitationRecall } from "./episodes.js";
 import { captureContinuityContext } from "./continuity-context.js";
 import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 import {
@@ -255,10 +256,11 @@ export function captureResidentNarration(
   historical = false,
   share?: number,
   participantsOnly = false,
+  invitation?: InvitationRecall,
 ): ResidentNarrationCapture {
   if (share === undefined)
     return fitOptionalRecall((share) =>
-      captureResidentNarration(state, opportunity, historical, share, participantsOnly),
+      captureResidentNarration(state, opportunity, historical, share, participantsOnly, invitation),
     );
   memoryRequire(opportunity.kind !== "world", "resident narration cannot admit a world development opportunity");
   memoryRequire(
@@ -330,6 +332,7 @@ export function captureResidentNarration(
         {
           wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId,
           sharedDialogue: participantsOnly,
+          invitation,
         },
       );
   let room: ResidentNarrationCapture["room"];

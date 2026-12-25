@@ -2260,6 +2260,132 @@ async function verifySoloFollowThrough() {
     release();
   }
 }
+async function checkInvitationHistory(
+  state: ReturnType<typeof fixture>["state"],
+  now: Date,
+  baseline: ReturnType<typeof readResidentPlanningInput>,
+) {
+  const { by, to } = baseline.context.personal!.reply!;
+  const owner = continuityActor(state, to)!;
+  const sender = continuityActor(state, by)!;
+  const promise = "I would like to test the paper kites, but please leave the red one at home.";
+  const latest = "I am returning the library books.";
+  const prior = fixture(now);
+  Object.assign(prior.state, structuredClone(state));
+  const history = prior.state.episodes;
+  const add = (id: string, who: typeof sender, text: string, heard = true) => {
+    const at = new Date(now.getTime() - (100 - history.revision) * 60000).toISOString();
+    const actors = [owner, ...(who === owner ? [] : [who])].map(({ id, incarnation }) => ({
+      id,
+      incarnation,
+      zoneId: prior.zone,
+    }));
+    history.records.push({
+      format: 1,
+      id,
+      sceneId: id,
+      submissionId: id,
+      operationId: id,
+      seed: state.seed,
+      actors,
+      capturedAt: at,
+      acceptedAt: at,
+      responseDigest: "a".repeat(64),
+      admittedContinuityRevision: 0,
+      privateInput: "Unspoken guidance",
+      grounding: [],
+      segments: [
+        {
+          id: id + "-line",
+          role: "assistant",
+          kind: "dialogue",
+          speakerId: who.id,
+          name: who.id,
+          content: text,
+          at,
+          heardBy: heard ? actors.map((a) => a.id) : [who.id],
+          zoneId: prior.zone,
+        },
+      ],
+      continuityVersionIds: [],
+      offered: [],
+      commandReceipts: [],
+      dependencies: {},
+    });
+    history.revision++;
+  };
+  add("kite", sender, promise);
+  const aim = state.continuity.versions.find((v) => v.text === "A private ambition of " + by)!;
+  history.records.at(-1)!.holderDependencies = {
+    [continuityHolderKey(sender)]: { "kite-line": [continuityVersionUnit(aim.id)] },
+  };
+  const change = "Actually, I can make an exception for the red one.";
+  add("change", sender, change);
+  add("leaving", sender, "I am going for lunch.");
+  add("unknown", sender, "Test the paper kites in a storm.", false);
+  add("former", { ...sender, incarnation: "previous" }, "Test the paper kites at midnight.");
+  for (let i = 0; i < 12; i++) add("shelf-" + i, owner, "The books are out of order. ".repeat(42));
+  add("latest", owner, latest);
+  const replay = fixture(now);
+  Object.assign(replay.state, coerceVillageState(prior.state));
+  await replay.service.reconcile(now);
+  const input = readResidentPlanningInput(replay.queued[0].input);
+  const packet = JSON.parse(String(buildResidentPlanningMessages(input.context)[1].content));
+  const text = JSON.stringify(packet);
+  assert(text.includes(promise), "An old answer from the sender should survive unrelated activity");
+  assert(text.indexOf(promise) < text.indexOf(latest));
+  assert(!text.includes("in a storm") && !text.includes("Unspoken guidance"));
+  const former = packet.continuity.history.episodes.find((e: any) => e.id === "former");
+  if (former) {
+    assert(former.formerActors.includes(by));
+    assert.equal(former.segments[0].saidBy, undefined);
+  }
+  assert(text.includes(change) && text.indexOf(promise) < text.indexOf(change));
+  assert.deepEqual(input.context.plans, baseline.context.plans);
+  assert.deepEqual(input.context.personal?.counters, baseline.context.personal?.counters);
+  assert.deepEqual(packet.contacts[0].conversations, ["kite", "change", "leaving"]);
+  assert.equal(packet.player, undefined);
+  assert.equal(replay.calls.length, 0);
+  const tight = fixture(now);
+  Object.assign(tight.state, structuredClone(replay.state));
+  const amendment = tight.state.episodes.records.find((e) => e.id === "change")!;
+  amendment.segments = Array.from({ length: 12 }, (_, i) => ({
+    ...amendment.segments[0]!,
+    id: "change-" + i,
+    content: change.repeat(24),
+  }));
+  await tight.service.reconcile(now);
+  const smaller = readResidentPlanningInput(tight.queued[0].input);
+  const request = JSON.stringify(buildResidentPlanningMessages(smaller.context));
+  assert(!request.includes(promise), "An older account cannot bypass an omitted amendment");
+  assert(request.includes(latest));
+  assert.deepEqual(smaller.context.plans, input.context.plans);
+
+  // The sender keeps their own private reasons.
+  const hidden = "A private ambition of " + by;
+  assert(!text.includes(hidden));
+  replay.payload({ answer: "decline" });
+  const result = await replay.service.handler.generate(input);
+  assert.equal(replay.calls.length, 1);
+  const declined = structuredClone(replay.state);
+  replay.service.handler.apply(declined, input, result, { retrying: false });
+  assert.equal(declined.residentPlans.plans.length, 0);
+  assert.equal(declined.residentPlans.invitations?.length, 0);
+
+  const key = continuityHolderKey(sender);
+  const target = replay.state.continuity.records.find((r) => r.id === aim.rootId)!;
+  replay.state.continuity = protectContinuity(
+    replay.state.continuity,
+    { id: target.id, recordRevision: target.revision, heads: { [key]: target.heads[key].revision } },
+    [sender],
+    "withdraw-basis",
+    now.toISOString(),
+    { forget: true },
+  );
+  await assert.rejects(replay.service.handler.generate(input), /protected continuity|protection changed/);
+  assert.equal(replay.calls.length, 1);
+}
+
 async function verifyInitiative(simulation: boolean) {
   const step = simulation ? "step" : undefined;
   const source = new Date("2026-10-15T12:00:00Z");
@@ -2741,6 +2867,7 @@ async function verifyInitiative(simulation: boolean) {
     const limited = readResidentPlanningInput(other.queued.at(-1).input);
     const invitePacket = JSON.stringify(buildResidentPlanningMessages(limited.context));
     assert(!invitePacket.includes(goal) && invitePacket.includes(topic));
+    if (!simulation) await checkInvitationHistory(other.state, now, limited);
     assert(
       (limited.context.personal?.counters ?? []).every(
         ({ plan: p }) => p.venueId === offered.venueId && p.zoneId === offered.zoneId,

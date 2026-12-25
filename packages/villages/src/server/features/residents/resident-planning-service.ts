@@ -15,11 +15,13 @@ import type { GenerationRetry, Handler } from "../../domain/models/background-mo
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import {
+  assertContinuityProvenance,
   continuityHolderKey,
   continuityProtectionFingerprint,
   continuityVersionUnit,
 } from "../../domain/rules/continuity.js";
 import { continuityContextScopeKey } from "../../domain/rules/continuity-context.js";
+import { protectedGenerationSources } from "../../domain/rules/episodes.js";
 import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
@@ -282,10 +284,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     opportunity: ResidentPlanningOpportunity,
     now: Date,
     capture: ResidentPlanningContext["narration"]["context"],
+    reply: NonNullable<ResidentPlanningContext["personal"]>["reply"],
+    offers: ResidentPlanningContext["plans"],
     conflicts?: ReadonlySet<string>,
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
-    const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
     // A later outing or a quiet day need not erase a social intention. Resolve
     // only the owner's still-visible version, within the last week. Stop giving
     // it priority once the pair have actually made or answered an offer.
@@ -368,7 +371,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       .sort((a, b) => b.index - a.index)
       .slice(0, 3);
     const plans = reply
-      ? reply.offers.filter((p) => socialPlanValid(state, p, now))
+      ? offers
       : personalPlans(
           state,
           actor,
@@ -726,7 +729,24 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ))),
       dialogueOnly = inPassing || booked,
       limited = catchup || opportunity.kind === "activity" || dialogueOnly,
-      narration = captureResidentNarration(state, opportunity, catchup, share, dialogueOnly);
+      reply =
+        !limited && opportunity.actorIds.length === 1
+          ? state.residentPlans.invitations?.find(
+              (note) => note.to === opportunity.actorIds[0] && answerIdentity(note.id) === opportunity.id,
+            )
+          : undefined,
+      offers = reply?.offers.filter((p) => socialPlanValid(state, p, now)) ?? [],
+      sender = offers[0]?.actors.find((a) => a.id === reply?.by),
+      narration = captureResidentNarration(
+        state,
+        opportunity,
+        catchup,
+        share,
+        dialogueOnly,
+        reply && sender
+          ? { id: sender.id, incarnation: sender.incarnation, activity: reply.activity, at: opportunity.endsAt }
+          : undefined,
+      );
     // In a chance conversation both people can decide now. Offer one real
     // opening here tomorrow, without either person's private planning context.
     const again =
@@ -810,7 +830,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(limited
         ? { plans: again ? [again] : [] }
         : opportunity.id.startsWith("initiative-")
-          ? personalOptions(state, opportunity, now, narration.context, conflicts)
+          ? personalOptions(state, opportunity, now, narration.context, reply, offers, conflicts)
           : { plans: state.villageLife ? [] : socialPlanCandidates(state, now, opportunity.actorIds) }),
       narration,
     };
@@ -906,6 +926,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         );
         if (memoryHash(possible) !== memoryHash(context.personal.initiative.visits))
           throw new ObsoleteBackgroundWork("A public visit changed.");
+      }
+      if (context.personal) {
+        // The speaker's own sources can be protected after capture without
+        // changing the listener's protection fingerprint.
+        const inherited = protectedGenerationSources(state.continuity, state.episodes);
+        const { actors, provenance } = context.narration.context;
+        for (const actor of actors)
+          assertContinuityProvenance(provenance[continuityHolderKey({ kind: "actor", ...actor })] ?? [], inherited);
       }
       const reply = context.personal?.reply;
       if (reply)
