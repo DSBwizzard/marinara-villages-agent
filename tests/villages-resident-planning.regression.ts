@@ -2431,7 +2431,10 @@ async function checkInvitationHistory(
     history.revision++;
   };
   add("kite", sender, promise);
-  const aim = state.continuity.versions.find((v) => v.text === "A private ambition of " + by)!;
+  const hidden = "A private ambition of " + by;
+  const aims = state.continuity.versions.filter((v) => v.text.startsWith(hidden));
+  assert.equal(aims.length, 1);
+  const aim = aims[0]!;
   history.records.at(-1)!.holderDependencies = {
     [continuityHolderKey(sender)]: { "kite-line": [continuityVersionUnit(aim.id)] },
   };
@@ -2505,7 +2508,6 @@ async function checkInvitationHistory(
   assert.deepEqual(smaller.context.plans, input.context.plans);
 
   // The sender keeps their own private reasons.
-  const hidden = "A private ambition of " + by;
   assert(!text.includes(hidden));
   replay.payload({ answer: "decline" });
   const result = await replay.service.handler.generate(input);
