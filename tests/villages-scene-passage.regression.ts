@@ -1982,6 +1982,7 @@ async function checkFollowup() {
   const second = "I got that backwards. Nell made it. Kit only engraved the initials.";
   const accounts = ["Jo carved the stone arch.", "Fern carved the stone arch."];
   const question = "I need a list of credits for the winter pageant. Who did which part?";
+  const otherQuestion = "I need a list of credits for the summer dance. Who did which part?";
   const pageant = ["Bea directed the winter pageant.", "Actually I directed the winter pageant. Bea made the sets."];
   const padding = "The mill wheel turns slowly. ".repeat(44);
   try {
@@ -1993,6 +1994,7 @@ async function checkFollowup() {
     await send(h, "later", "Will it be windy?");
     h.model.chatComplete = async () => ({ content: "The wheel turns.", finishReason: "stop" });
     await send(h, "wind", "It was windy last night.");
+    await send(h, "summer", otherQuestion);
     await send(h, "shutters-first", "Nell painted the shutters.");
     await send(h, "carver", accounts[0]);
     await send(h, "revised", accounts[1]);
@@ -2009,6 +2011,8 @@ async function checkFollowup() {
     await send(h, "old-question", question);
     h.model.chatComplete = async () => ({ content: "Mara smiles.", finishReason: "stop" });
     await send(h, "old-pendant", "Who should I thank for the silver pendant?");
+    await send(h, "winter-repeat", question);
+    await send(h, "summer-repeat", otherQuestion);
     const end = await h.app.inject({
       method: "POST",
       url: "/api/villages/rooms/end",
@@ -2063,6 +2067,7 @@ async function checkFollowup() {
           return { content: "Mara listens.", finishReason: "stop" };
         };
         await send(back, "repeated", question);
+        await send(back, "similar", "I'm writing credits for the winter pageant. Who did which part?");
         back.model.chatComplete = async (messages) => {
           assert(messages.some((m) => m.content.includes("Robin as stagehand")));
           return { content: "Mara listens.", finishReason: "stop" };

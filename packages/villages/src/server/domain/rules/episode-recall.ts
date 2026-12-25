@@ -599,12 +599,17 @@ export function recalledContributions(
     // Repeated questions can occupy every leading position. Look for the
     // subject independently in two neighboring accounts with new detail.
     // Never bridge a missing or repaired turn to infer an amendment.
+    // Hearing the same two inputs again can put unrelated questions
+    // side by side. Repetition alone must not establish a new subject.
+    const earliest = new Map<string, number>();
+    for (const [index, entry] of byPosition)
+      for (const row of inputs(entry)) earliest.set(row.text, Math.min(index, earliest.get(row.text) ?? index));
     for (const [index, first] of byPosition) {
       const next = byPosition.get(index + 1);
       if (!next || first.view.sceneId !== next.view.sceneId) continue;
       for (const a of inputs(first).filter(addsDetail))
         for (const b of inputs(next).filter(addsDetail)) {
-          if (a.text === b.text) continue;
+          if (a.text === b.text || (earliest.get(a.text)! < index && earliest.get(b.text)! < index + 1)) continue;
           const shared = clues(a, b);
           if (shared.length < 2) continue;
           if (anchor.input && !overlap(shared, anchor)) continue;
