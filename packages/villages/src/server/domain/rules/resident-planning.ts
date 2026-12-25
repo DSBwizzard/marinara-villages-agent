@@ -12,6 +12,7 @@ import {
   focusOverlap,
   planningMenu,
   preferenceInstructions,
+  proposalParties,
   resolvePreference,
   currentMotives,
 } from "./resident-preferences.js";
@@ -762,7 +763,7 @@ const personalContext = z
     initiative: z
       .object({
         soloCodes: z.literal(true).optional(),
-        linkedContacts: z.literal(true).optional(),
+        linkedContacts: z.union([z.literal(true), z.literal(2)]).optional(),
         since: z.array(z.string().datetime()).max(3),
         visits: z
           .array(
@@ -853,6 +854,7 @@ const personalContext = z
             until: z.string().optional(),
             with: z.string().optional(),
             purpose: z.string().max(invitationMessage.maxLength!).optional(),
+            proposal: z.object({ from: id, to: id }).strict().optional(),
             place: z.string().optional(),
             wish: id.optional(),
           })
@@ -1285,12 +1287,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             : {}),
           invitations: preferences.slots
             .filter((s) => s.plan.kind === "meeting" && s.plan.actors.some((a) => a.id === contact.id))
-            .map(({ code, where, when, plan }) => {
+            .map(({ code, where, when, plan, resume }) => {
               const from = time(plan.startMinute),
                 until = time(plan.endMinute);
               const overlaps = life?.focus.flatMap((f, i) => (focusOverlap(plan, f) > 0 ? ["A" + (i + 1)] : []));
               return {
                 code,
+                resume,
                 where,
                 when,
                 from,
@@ -1452,6 +1455,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 invitation: {
                   from: choices[0]?.contact,
                   activity: reply.activity,
+                  proposal: proposalParties(context.plans[0]),
                 },
               }
             : {}),
@@ -1816,12 +1820,15 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   const parent = "pursue" in intent && intent.pursue ? wishFor(intent.pursue).id : undefined;
   const reason =
     ("why" in intent && intent.why) ||
-    (parent && context.groundedChoices === 5 && "invite" in intent
+    (parent && context.groundedChoices === 5 && "invite" in intent && context.personal.initiative?.linkedContacts !== 2
       ? intent.message?.slice(0, 180)
       : parent && "activity" in intent
         ? intent.activity
         : undefined);
   const change = "intention" in intent ? intent.intention : undefined;
+  const takingStep =
+    context.personal.initiative?.linkedContacts === 2 && "invite" in intent && change && "take" in change;
+  if (takingStep) memoryRequire(screened && !roots.length, "The selected invitation cannot use a protected intention");
   memoryRequire(!change || (context.personal.intentions && !reply), "This decision has no editable intention");
   const privateNote = (text: string | undefined, peer?: string) => {
     const result = "outcome" in intent && intent.outcome;
@@ -1901,7 +1908,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
         reflection ??= account;
         keep.push({
           class: "motivation",
-          independent: true,
+          ...(!takingStep ? { independent: true } : {}),
           owner: actor,
           for: [actor],
           source: ["self"],

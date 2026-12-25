@@ -35,6 +35,12 @@ function labels(rows: [string, string][]) {
   }
   return names;
 }
+export function proposalParties(plan: ResidentPlanningContext["plans"][number] | undefined) {
+  if (!plan?.agreement?.addressed) return undefined;
+  const from = plan.agreement.invitedBy;
+  return { from, to: plan.actors.find((a) => a.id !== from)!.id };
+}
+
 export function planningMenu(context: ResidentPlanningContext) {
   const { choices, life, contacts } = context.personal!;
   const stops = context.personal!.initiative?.visits ?? [];
@@ -44,9 +50,20 @@ export function planningMenu(context: ResidentPlanningContext) {
   const roomKey = (p: ResidentPlanningContext["plans"][number]) => JSON.stringify([p.venueId, p.zoneId]);
   const places = labels(context.plans.map((p, i) => [roomKey(p), choices[i]!.place]));
   const date = agendaDateKey(new ZonedDate(context.moment.instant, context.moment.timeZone));
+  // An invitation can take one specific current intention or start a new activity.
+  // Both choices use the same captured time, place and participant.
+  const capture = context.narration.context;
+  const intentions =
+    context.personal!.initiative?.linkedContacts === 2 && !capture.protectedRoots.length ? currentMotives(context) : [];
   const slots = context.plans.map((plan, i) => {
     const c = choices[i]!;
+    const peer = c.person && plan.actors.find((a) => a.id === c.person);
+    const related =
+      peer && capture.subjects.some((a) => a.id === peer.id && a.incarnation === peer.incarnation)
+        ? intentions.filter((m) => Array.isArray(m.about) && m.about.length === 1 && m.about[0] === peer.id)
+        : [];
     return {
+      resume: related.length ? Object.fromEntries(related.map((m) => [m.code, m.code + "-" + c.option])) : undefined,
       plan,
       code: c.option,
       where: places.get(roomKey(plan))!,
@@ -132,7 +149,9 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
             : []),
           ...(personal.choices.some((c) => c.person)
             ? [
-                'For company use {"invite":"C code","topic":"what to do together"}. Pick one code under that person. Check the room, hours and overlapping Agenda items. Give a short verb phrase without location, timing, dialogue or private reasons. The game supplies the terms and asks them separately. Add "requireHere":true if the room is essential or "flexible":true to offer a second time there that day. Both can apply.',
+                personal.initiative?.linkedContacts === 2
+                  ? 'For company use {"invite":"one invitation code","topic":"my proposal to you"}. To act on an intention pick its resume code in that opening. The plain code starts a separate plan. Address the other resident directly in topic, making clear what you propose to do and what you ask of them. Only the proposal is shared. The game supplies place and time. Add "requireHere":true if the room is essential or "flexible":true for another time there that day.'
+                  : 'For company use {"invite":"C code","topic":"what to do together"}. Pick one code under that person. Check the room, hours and overlapping Agenda items. Give a short verb phrase without location, timing, dialogue or private reasons. The game supplies the terms and asks them separately. Add "requireHere":true if the room is essential or "flexible":true to offer a second time there that day. Both can apply.',
                 'To consider a person privately without contacting them use {"later":"exact name","why":"what I intend to do with them and why"}.',
               ]
             : []),
@@ -150,7 +169,11 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean) {
         ]
       : []),
 
-    'Optional intentions last a week. To act on one add "follow":"I code" to your invitation or outing. For a separate future aim add "intention":{"text":"my next step","about":"exact contact name"} beside next. Omit about for yourself. To revise include "replace":"I code" in intention. To abandon use "intention":{"drop":"I code"}. A reason today needs no intention.',
+    "Optional intentions last a week. " +
+      (personal.initiative?.linkedContacts === 2
+        ? 'For an outing on your own you can add "follow":"I code".'
+        : 'To act on one add "follow":"I code" to your invitation or outing.') +
+      ' For a separate future aim add "intention":{"text":"my next step","about":"exact contact name"} beside next. Omit about for yourself. To revise include "replace":"I code" in intention. To abandon use "intention":{"drop":"I code"}. A reason today needs no intention.',
     ...(personal.recent?.some((r) => r.review)
       ? [
           'Only if a prior outing gave you a personal insight, optionally add "review":{"visit":"review code","kind":"progress","text":"one private interpretation","basis":"self"} beside next. Kind may also be setback or discovery. For speech use a witnessed code from that exact visit instead of self. When separateConversation is true only those codes qualify. Attendance proves presence alone. Otherwise omit review.',
@@ -201,6 +224,23 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     );
     action.visit = outing.where;
     action.when = outing.when;
+  }
+  if (typeof action.invite === "string" && context.personal?.initiative?.linkedContacts === 2) {
+    memoryRequire(
+      !("follow" in action) && !(intention && typeof intention === "object" && "take" in intention),
+      "Use a listed invitation to act on an intention",
+    );
+    for (const slot of slots) {
+      const match = Object.entries(slot.resume ?? {}).find(([, code]) => code === action.invite);
+      if (!match) continue;
+      memoryRequire(
+        intention === undefined && !("where" in action || "when" in action),
+        "Choose one step for this invitation",
+      );
+      action.invite = slot.code;
+      action.intention = { take: match[0] };
+      break;
+    }
   }
   if ("follow" in action) {
     memoryRequire(

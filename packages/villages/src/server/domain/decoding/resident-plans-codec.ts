@@ -38,7 +38,12 @@ export const socialPlanSchema = z
     wishId: id.optional(),
     purpose: invitationMessage.optional(),
     agreement: z
-      .object({ invitedBy: id, countered: z.literal(true).optional(), requireHere: z.literal(true).optional() })
+      .object({
+        invitedBy: id,
+        addressed: z.literal(true).optional(),
+        countered: z.literal(true).optional(),
+        requireHere: z.literal(true).optional(),
+      })
       .strict()
       .optional(),
   })
@@ -77,6 +82,10 @@ export const pendingInvitation = z
       x.offers.every(
         (p) =>
           p.followThrough &&
+          (!p.agreement?.addressed ||
+            (p.purpose === x.activity &&
+              p.agreement.invitedBy === (x.counter ? x.to : x.by) &&
+              !!p.agreement.countered === !!x.counter)) &&
           p.kind === "meeting" &&
           p.status === "planned" &&
           p.dateKey === x.offers[0]!.dateKey &&

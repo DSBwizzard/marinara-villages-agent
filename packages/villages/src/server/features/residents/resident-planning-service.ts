@@ -1,5 +1,5 @@
-import { decisionCode, type ResidentDecision } from "../../domain/rules/resident-decisions.js";
-import { planningClock as clock, focusOverlap } from "../../domain/rules/resident-preferences.js";
+import type { ResidentDecision } from "../../domain/rules/resident-decisions.js";
+import { planningClock as clock, focusOverlap, proposalParties } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { cardCharacters, findCardCharacter, tripParticipant } from "../../domain/rules/visitors.js";
@@ -74,6 +74,7 @@ import { retainNativeFact } from "../../domain/rules/native-continuity.js";
 import {
   relationshipAttitudes,
   generationActorViews,
+  elapsedIntention,
   unavailableEvidenceVersions,
 } from "../../domain/rules/continuity-retrieval.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
@@ -212,6 +213,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const original = agreement.invitedBy;
       const inviter = findCardCharacter(state, original)!.cardSnapshot.name;
       const guest = findCardCharacter(state, plan.actors.find((a) => a.id !== original)!.id)!.cardSnapshot.name;
+      if (agreement.addressed)
+        facts[0] = "Proposal from " + inviter + " to " + guest + " (use presentPlace for location): " + plan.purpose;
       facts.push(
         inviter +
           " invited " +
@@ -286,56 +289,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
     const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
-    // A later outing or a quiet day need not erase a social intention. Resolve
-    // only the owner's still-visible version, within the last week. Stop giving
-    // it priority once the pair have actually made or answered an offer.
-    const decisions = state.eventAttempts?.decisions ?? [];
-    const unfinished =
-      !reply &&
-      decisions
-        .slice()
-        .reverse()
-        .flatMap((d) => {
-          if (
-            decisionCode(d.kind) !== "freeTime" ||
-            d.people[0] !== actor ||
-            decisionCode(d.result) !== "intention" ||
-            !d.source ||
-            now.getTime() - Date.parse(d.at) > 7 * 86400000
-          )
-            return [];
-          const e = capture.prompt.entries.find((e) => {
-            if (
-              e.for !== actor ||
-              e.owner !== actor ||
-              e.class !== "motivation" ||
-              !e.current ||
-              e.pastSubjects ||
-              !Array.isArray(e.about) ||
-              e.about.length !== 1 ||
-              typeof e.source !== "string" ||
-              typeof e.id !== "string" ||
-              capture.protectedRoots.includes(e.id)
-            )
-              return false;
-            const proof = capture.historical[e.source];
-            return proof?.kind === "knowledge" && proof.actorId === actor && d.source!.versions.includes(proof.unitId);
-          });
-          const peer = Array.isArray(e?.about) ? e.about[0] : undefined;
-          if (
-            typeof peer !== "string" ||
-            typeof e?.id !== "string" ||
-            decisions.some(
-              (later) =>
-                later.at > d.at &&
-                later.people.includes(actor) &&
-                later.people.includes(peer) &&
-                (decisionCode(later.result) === "invite" || decisionCode(later.kind) === "reply"),
-            )
-          )
-            return [];
-          return [{ peer, source: e.id }];
-        })[0];
     // Reuse the private continuity heads. Neither DEBUG nor an old version
     // can resurrect forgotten, superseded, shared or closed intentions.
     const motives = capture.prompt.entries
@@ -377,7 +330,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           undefined,
           conflicts,
           true,
-          unfinished ? unfinished.peer : motives.find((m) => m.peer && m.peer !== "player")?.peer,
+          motives.find((m) => m.peer && m.peer !== "player")?.peer,
         );
     // Releasing the original offer for this calculation allows its reserved
     // share to fund the reply. A new offer still needs an answer and attendance.
@@ -467,7 +420,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           id,
           name: choices.find((c) => c.person === id)!.contact!,
           perspective: feelings?.perspective,
-          ...(unfinished && unfinished.peer === id ? { resume: unfinished.source } : {}),
         },
       ];
     });
@@ -543,7 +495,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           if (invitation) rememberPlan(capture, invitation);
           return !!invitation;
         })
-        .map((p) => ({ ...details(p), place: planLocation(state, p), purpose: p.purpose })),
+        .map((p) => ({
+          ...details(p),
+          place: planLocation(state, p),
+          purpose: p.purpose,
+          ...(p.agreement?.addressed ? { proposal: proposalParties(p) } : {}),
+        })),
       ...appointments.map((a) => ({
         date: a.time.date,
         from: clock(a.time.startMinute),
@@ -661,7 +618,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ? {
               initiative: {
                 soloCodes: true,
-                linkedContacts: true,
+                linkedContacts: 2,
                 since: motives.map((m) => m.at),
                 visits: possibleVisits(state, actor, now, capture, plans),
               },
@@ -897,6 +854,27 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         context.plans.some((p) => p.actors.some((a) => findCardCharacter(state, a.id)?.incarnation !== a.incarnation))
       )
         throw new ObsoleteBackgroundWork("A potential participant changed.");
+      if (context.personal?.initiative?.linkedContacts === 2 && context.personal.intentions?.length) {
+        const captured = context.narration.context;
+        const actor = opportunity.actorIds[0]!;
+        const key = continuityHolderKey({ kind: "actor", ...captured.actors[0]! });
+        const now = villageNow().toISOString();
+        for (const id of context.personal.intentions) {
+          const target = captured.supplied.find((t) => t.id === id);
+          const record = state.continuity.records.find((r) => r.id === id);
+          const head = record?.heads[key];
+          const version = state.continuity.versions.find((v) => v.id === head?.versionId);
+          if (
+            !target ||
+            !head?.current ||
+            record?.revision !== target.recordRevision ||
+            head.revision !== target.heads[key] ||
+            !version ||
+            elapsedIntention(version, actor, state.episodes, now)
+          )
+            throw new ObsoleteBackgroundWork("A private intention changed.");
+        }
+      }
       if (context.personal?.initiative?.visits.length) {
         const possible = possibleVisits(
           state,
@@ -1611,6 +1589,18 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           .filter((p) => p.id === first.id || p.id === (proposal.resolvedOffer?.alternative ?? sent.alternative))
           .sort((a, b) => Number(b.id === first.id) - Number(a.id === first.id));
         const live = offers.filter((p) => socialPlanValid(next, p, now));
+        if (personal?.initiative?.linkedContacts === 2 && sent.intention && "take" in sent.intention) {
+          if (!live.length) throw new ObsoleteBackgroundWork("The invitation time passed.");
+          const code = sent.intention.take;
+          const original = personal.intentions?.find((_, i) => code === "I" + (i + 1));
+          memoryRequire(
+            original &&
+              next.continuity.versions
+                .slice(state.continuity.versions.length)
+                .some((v) => v.rootId === original && v.closed?.reason === "ended"),
+            "The invitation did not close its selected intention",
+          );
+        }
         const note = {
           id: opportunity.id,
           by,
@@ -1619,7 +1609,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ...mark(p),
             purpose: message,
             ...(input.context.groundedChoices === 5
-              ? { agreement: { invitedBy: by, ...(sent.requireHere ? { requireHere: true as const } : {}) } }
+              ? {
+                  agreement: {
+                    invitedBy: by,
+                    ...(personal?.initiative?.linkedContacts === 2 ? { addressed: true as const } : {}),
+                    ...(sent.requireHere ? { requireHere: true as const } : {}),
+                  },
+                }
               : {}),
             ...(linkedWish ? { wishId: linkedWish } : {}),
           })),
@@ -1652,6 +1648,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " to " +
               clock(slot.endMinute) +
               ". " +
+              (personal?.initiative?.linkedContacts === 2 ? residentName(by) + " proposed: " : "") +
               message +
               (live.length ? "" : " The time passed before an answer."),
             witnesses: [by, to],
@@ -1692,6 +1689,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                       agreement: {
                         invitedBy: personal.reply.by,
                         countered: true as const,
+                        ...(sameRoom && original.agreement?.addressed ? { addressed: true as const } : {}),
                         ...(original.agreement?.requireHere ? { requireHere: true as const } : {}),
                       },
                     }
@@ -1756,12 +1754,20 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " to " +
               clock(plan.endMinute) +
               "." +
-              (input.context.personal?.reply ? " " + input.context.personal.reply.activity : "") +
+              (personal?.reply
+                ? " " +
+                  (plan.agreement?.addressed ? residentName(plan.agreement.invitedBy) + " proposed: " : "") +
+                  personal.reply.activity
+                : "") +
               (intent && "instead" in intent && intent.instead && (!counter || counterOpen)
                 ? " " +
                   names[1] +
-                  " suggested instead: " +
-                  intent.instead +
+                  (plan.agreement?.addressed &&
+                  counter &&
+                  plan.venueId === counter.plan.venueId &&
+                  plan.zoneId === counter.plan.zoneId
+                    ? " suggested another time for the same proposal."
+                    : " suggested instead: " + intent.instead) +
                   (counter
                     ? " " +
                       counter.place +

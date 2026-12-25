@@ -19,7 +19,7 @@ export type SocialPlan = {
   wishId?: string;
   /** Shared invitation terms. The sender's reason stays in their own Memory. */
   purpose?: string;
-  agreement?: { invitedBy: string; countered?: true; requireHere?: true };
+  agreement?: { invitedBy: string; addressed?: true; countered?: true; requireHere?: true };
 };
 export type SceneFollowup = import("../decoding/resident-plans-codec.js").SceneFollowup;
 export type ResidentPlans = {
