@@ -661,6 +661,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ? {
               initiative: {
                 soloCodes: true,
+                linkedContacts: true,
                 since: motives.map((m) => m.at),
                 visits: possibleVisits(state, actor, now, capture, plans),
               },

@@ -762,6 +762,7 @@ const personalContext = z
     initiative: z
       .object({
         soloCodes: z.literal(true).optional(),
+        linkedContacts: z.literal(true).optional(),
         since: z.array(z.string().datetime()).max(3),
         visits: z
           .array(
@@ -1221,6 +1222,15 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         }
       }
     }
+    const intentions = currentMotives(context);
+    const linked = context.personal.initiative?.linkedContacts;
+    const entries = preferences
+      ? capture.context.prompt.entries.filter(
+          (e) =>
+            !context.personal?.intentions?.some((id) => id === e.id) &&
+            (!wishes.some((w) => w.id === e.id) || !!e.pastSubjects || !!e.about),
+        )
+      : capture.context.prompt.entries;
     const contacts = context.personal.contacts?.map((c) => {
       const witnessed = Object.values(capture.context.historical).filter(
         (e) =>
@@ -1231,13 +1241,29 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ) &&
           e.perceptions.some((p) => p.actorId === offered.actorIds[0] && p.channel === "words"),
       );
+      // Only point at a current intention offered in this private decision.
+      // Earlier admitted requests used the stored root ID instead of a menu code.
+      const sameContact =
+        !linked || capture.context.subjects.some((a) => a.id === c.id && a.incarnation === participants.get(c.id));
+      const resume = linked
+        ? intentions.find(
+            (m) => m.id === c.resume && Array.isArray(m.about) && m.about.length === 1 && m.about[0] === c.id,
+          )?.code
+        : c.resume;
       const contact = {
         ...c,
+        resume: sameContact ? resume : undefined,
+        perspective: sameContact ? c.perspective : undefined,
         name: preferences?.people.get(c.id) ?? c.name,
         conversations: [...new Set(witnessed.map((e) => e.episodeId))].slice(-3),
-        memories: capture.context.prompt.entries
+        memories: (linked ? entries : capture.context.prompt.entries)
           .filter(
-            (e) => e.for === offered.actorIds[0] && Array.isArray(e.about) && e.about.includes(c.id) && !e.pastSubjects,
+            (e) =>
+              sameContact &&
+              e.for === offered.actorIds[0] &&
+              Array.isArray(e.about) &&
+              e.about.includes(c.id) &&
+              !e.pastSubjects,
           )
           .slice(-4)
           .map((e) => e.id),
@@ -1251,7 +1277,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         const words = heard?.perceptions.find((p) => p.actorId === offered.actorIds[0] && p.channel === "words")?.text;
         return {
           ...contact,
-          ...(words
+          ...(words && (!linked || words.length <= 240)
             ? {
                 heard: words.slice(0, 240),
                 ...(heard && dates.has(heard.episodeId) ? localRecall(context, dates.get(heard.episodeId)!) : {}),
@@ -1279,7 +1305,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     const introductions =
       context.groundedChoices && preferences && people && people.length > 1
         ? people.flatMap((person) => {
-            if (person.heard || person.perspective) return [];
+            if (person.heard || person.perspective || (linked && person.conversations.length)) return [];
             const knownPlace = preferences.visits.find((v) => v.person === person.name);
             const option =
               person.invitations.find((i) => i.where === knownPlace?.where) ??
@@ -1378,7 +1404,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 ...(preferences.visits.length ? { visits: preferences.visits } : {}),
               }
             : {}),
-          intentions: currentMotives(context).map(({ id: _id, ...m }) => m),
+          intentions: intentions.map(({ id: _id, ...m }) => m),
           ...(!reply && wishes.length
             ? {
                 activeWishes: wishes.map((e, i) => ({
@@ -1408,15 +1434,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           continuity: Array.isArray(history.episodes)
             ? {
                 ...capture.context.prompt,
-                ...(preferences
-                  ? {
-                      entries: capture.context.prompt.entries.filter(
-                        (e) =>
-                          !context.personal?.intentions?.some((id) => id === e.id) &&
-                          (!wishes.some((w) => w.id === e.id) || !!e.pastSubjects || !!e.about),
-                      ),
-                    }
-                  : {}),
+                entries,
                 history: {
                   ...history,
                   episodes: history.episodes.map((row: unknown) => {

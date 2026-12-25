@@ -1559,6 +1559,23 @@ await runCase("resident-planning/visit", async () => {
       JSON.parse(String(buildResidentPlanningMessages(reordered)[1].content)).people[0].heard,
       extra.excerpt,
     );
+    const qualification =
+      "I would like to go with you. " +
+      "The mornings have been a little unpredictable lately. ".repeat(5) +
+      "Only if we leave after lunch.";
+    extra.excerpt = qualification;
+    for (const v of extra.perceptions) v.text = qualification;
+    episode.segments.at(-1).text = qualification;
+    const careful = JSON.parse(String(buildResidentPlanningMessages(reordered)[1].content));
+    assert(JSON.stringify(careful.continuity.history).includes(qualification));
+    assert.equal(careful.people[0].heard, undefined, "An incomplete invitation must not be highlighted");
+    assert.deepEqual(careful.people[0].invitations, recalled.people[0].invitations);
+    assert.deepEqual(careful.soloOutings, recalled.soloOutings);
+    const legacy = structuredClone(reordered);
+    delete legacy.personal!.initiative!.linkedContacts;
+    const old = JSON.parse(String(buildResidentPlanningMessages(legacy)[1].content));
+    assert.equal(old.people[0].heard, qualification.slice(0, 240));
+    assert.deepEqual(old.visits, careful.visits);
     assert(recalled.visits?.some((v: any) => v.basis === "met here" && v.person === recalled.people[0].name));
     const returned = structuredClone(context);
     for (const p of returned.plans)
@@ -2599,6 +2616,44 @@ async function verifyInitiative(simulation: boolean) {
           !sent,
           "Only unresolved private intentions survive a later quiet decision",
         );
+        const request = JSON.parse(String(buildResidentPlanningMessages(follow)[1].content));
+        const candidate = request.people.find((p: any) => p.id === to);
+        const motive = request.intentions.find((m: any) => m.text === futureIntent.why);
+        assert(motive);
+        assert.equal(
+          candidate.resume,
+          sent ? undefined : motive.code,
+          "The companion should point at the intention actually offered",
+        );
+        assert(!request.player);
+        assert(request.soloOutings.length);
+        const legacy = structuredClone(follow);
+        delete legacy.personal!.initiative!.linkedContacts;
+        const old = JSON.parse(String(buildResidentPlanningMessages(legacy)[1].content));
+        const original = old.people.find((p: any) => p.id === to);
+        assert.equal(original.resume, contact.resume);
+        assert.deepEqual(original.invitations, candidate.invitations);
+        assert.deepEqual(old.soloOutings, request.soloOutings);
+        assert.deepEqual(old.visits, request.visits);
+        for (const id of candidate.memories)
+          assert(
+            request.continuity.entries.some((e: any) => e.id === id),
+            "Every contact memory must resolve to an entry in the request",
+          );
+        if (!sent) {
+          const inactive = structuredClone(follow);
+          inactive.personal!.intentions = [];
+          const other = JSON.parse(String(buildResidentPlanningMessages(inactive)[1].content));
+          assert.equal(other.people.find((p: any) => p.id === to).resume, undefined);
+          const different = structuredClone(follow);
+          for (const p of different.plans) for (const a of p.actors) if (a.id === to) a.incarnation = "replacement";
+          const replacement = JSON.parse(String(buildResidentPlanningMessages(different)[1].content)).people.find(
+            (p: any) => p.id === to,
+          );
+          assert.equal(replacement.resume, undefined);
+          assert.deepEqual(replacement.memories, []);
+          assert.equal(replacement.perspective, undefined);
+        }
       }
       now = original;
     }
