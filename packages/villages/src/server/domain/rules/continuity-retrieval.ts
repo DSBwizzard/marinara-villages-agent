@@ -658,7 +658,7 @@ export function selectActorContinuity(
     requiredOfferHolders?: ReadonlyMap<string, ReadonlySet<string>>;
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
-    prioritizeWishes?: { wishId?: string };
+    prioritizeWishes?: { wishId?: string; sharedDialogue?: boolean };
     views?: ContinuityView[];
     supportingNpcs?: Readonly<Record<string, unknown>>;
     recall?: RecallPriority;
@@ -671,7 +671,28 @@ export function selectActorContinuity(
   // Never offer a Scene reaction twice, as private guidance and also
   // as an editable Memory with a knowledge citation for its freeform text.
   const reactions = sceneReactionEpisodes(views, episodes);
-  const all = withoutRoots(views, (v) => reactions.has(v.version.id))
+  const all = withoutRoots(views, (v) => {
+    if (reactions.has(v.version.id)) return true;
+    // A private aim formed with someone else is available to its owner
+    // when planning, but isn't evidence for this pair's conversation.
+    // Keep an aim explicitly pursued through this booking.
+    if (
+      !request.prioritizeWishes?.sharedDialogue ||
+      v.version.class !== "desire" ||
+      !v.current ||
+      v.id === request.prioritizeWishes.wishId ||
+      request.requiredIds.includes(v.id)
+    )
+      return false;
+    return v.version.sources.some((s) => {
+      const prior = s.kind === "self" && sourceEpisodes.get(s.episodeId);
+      return (
+        prior &&
+        prior.opportunity?.kind === "encounter" &&
+        prior.actors.some((a) => !holders.some((h) => h.id === a.id && h.incarnation === a.incarnation))
+      );
+    });
+  })
     .map((v) => npcRecallView(v, request.supportingNpcs))
     .map((view) => {
       if (

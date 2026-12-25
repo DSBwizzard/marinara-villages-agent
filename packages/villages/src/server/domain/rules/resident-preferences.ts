@@ -189,7 +189,7 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
       ' For a separate future aim add "intention":{"text":"my next step","about":"exact contact name"} beside next. Omit about for yourself. To revise include "replace":"I code" in intention. To abandon use "intention":{"drop":"I code"}. A reason today needs no intention.',
     ...(personal.recent?.some((r) => r.review)
       ? [
-          'Only if a prior outing gave you a personal insight, optionally add "review":{"visit":"review code","kind":"progress","text":"one private interpretation","basis":"self"} beside next. Kind may also be setback or discovery. For speech use a witnessed code from that exact visit instead of self. When separateConversation is true only those codes qualify. Attendance proves presence alone. Otherwise omit review.',
+          'A recent visit with a review code confirms time spent, not success. For a pursuit, weigh the previous approaches and what you learned before choosing the next step. For a personal insight you may add "review":{"visit":"review code","kind":"progress","text":"one private interpretation","basis":"self"} beside next. Kind may also be setback or discovery. For speech use a witnessed code from that exact visit instead of self. When separateConversation is true only those codes qualify. Otherwise omit review.',
         ]
       : []),
   ];

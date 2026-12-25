@@ -2237,6 +2237,17 @@ async function verifySoloFollowThrough() {
     outcome.visit = packet.recentVisits[0].review;
     assert(outcome.visit);
     const review = packet.recentVisits[0];
+    const pursuit = packet.activeWishes.find((w: any) => w.id === wish);
+    assert.equal(review.pursuit, pursuit.code);
+    assert.deepEqual(pursuit.previousApproaches, [picked.next.activity]);
+    const repeat = readResidentPlanningProposal(
+      {
+        next: { ...soloVisit(follow.context), activity: picked.next.activity, pursue: pursuit.code },
+      },
+      follow.context,
+    );
+    assert.equal(repeat.planWishId, wish);
+    assert(!repeat.keep.some((k: any) => k.text === picked.next.activity));
     const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
     assert.equal(review.from, clock(plan.startMinute));
     assert.equal(review.until, clock(plan.endMinute));
@@ -2967,7 +2978,9 @@ async function verifyInitiative(simulation: boolean) {
       slot.focus = personalFocus(testWorld, to, day, [block]);
       assert.equal(slot.focus[0]?.activity, "Ink sketches");
       const shown = JSON.parse(String(buildResidentPlanningMessages(copy)[1].content));
-      assert.deepEqual(shown.options[0].overlaps, [{ plan: "A1", minutes: 20 }]);
+      assert.deepEqual(shown.options[0].overlaps, [
+        { plan: "A1", minutes: 20, activity: "Ink sketches", entireBlock: true },
+      ]);
       assert.equal(slot.focus.length, 4);
       const active = person.agenda!.activeDay!;
       active.blocks.at(-1)!.startMinute = block.startMinute - 30;
@@ -2987,7 +3000,7 @@ async function verifyInitiative(simulation: boolean) {
       slot.focus = personalFocus(testWorld, to, day, [block]);
       assert.equal(slot.focus[0]?.activity, "Ink sketches");
       assert.deepEqual(JSON.parse(String(buildResidentPlanningMessages(copy)[1].content)).options[0].overlaps, [
-        { plan: "A1", minutes: 20 },
+        { plan: "A1", minutes: 20, activity: "Ink sketches", entireBlock: true },
       ]);
     }
     assert(!JSON.stringify(packet).includes(simple.why));
@@ -3668,6 +3681,21 @@ async function verifyInitiative(simulation: boolean) {
         (r) => r.id === JSON.stringify(["memory", reaction.rootId]),
       );
       assert.equal(item?.fields.find((f) => f.key === "witnessed" && f.readOnly)?.value, reaction.evidence);
+      const later = (peer: string, wishId?: string) =>
+        captureContinuityContext(
+          after,
+          ["mara", peer],
+          "next week",
+          new Date(now.getTime() + 86400000).toISOString(),
+          undefined,
+          undefined,
+          1,
+          { sharedDialogue: true, wishId },
+        );
+      const goal = after.continuity.versions.find((v) => v.text === wishText)!.rootId;
+      assert(later("leo", goal).supplied.some((e) => e.id === goal));
+      assert(!later("player").supplied.some((e) => e.id === goal));
+      assert(later("player", goal).prompt.entries.some((e) => e.id === goal));
       for (const actor of ["mara", "leo", "player"]) {
         const recall = JSON.stringify(
           captureContinuityContext(after, [actor], "next week", new Date(now.getTime() + 86400000).toISOString())

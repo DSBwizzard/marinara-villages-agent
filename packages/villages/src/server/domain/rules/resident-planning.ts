@@ -872,6 +872,21 @@ const personalContext = z
   })
   .strict();
 
+function ownApproach(e: Record<string, unknown>, owner: string | undefined) {
+  return (
+    e.class === "motivation" &&
+    e.facet === "approach" &&
+    e.current &&
+    !e.closed &&
+    e.owner === owner &&
+    e.for === owner &&
+    !e.pastOwner &&
+    !e.about &&
+    !e.pastSubjects &&
+    typeof e.parent === "string" &&
+    typeof e.text === "string"
+  );
+}
 function activeWishes(context: ResidentPlanningContext, owner: string) {
   const { prompt, protectedRoots } = context.narration.context;
   return prompt.entries.filter(
@@ -1232,12 +1247,27 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     }
     const intentions = currentMotives(context);
     const linked = context.personal.initiative?.linkedContacts;
+    // Keep previous approaches beside their own goal. Repeated private
+    // reasons are not additional evidence that work is still outstanding.
+    const approaches = new Map<unknown, Set<string>>();
     const entries = preferences
-      ? capture.context.prompt.entries.filter(
-          (e) =>
+      ? capture.context.prompt.entries.filter((e) => {
+          if (
+            linked === 2 &&
+            ownApproach(e, offered.actorIds[0]) &&
+            typeof e.text === "string" &&
+            wishes.some((w) => w.id === e.parent)
+          ) {
+            const notes = approaches.get(e.parent) ?? new Set<string>();
+            notes.add(e.text);
+            approaches.set(e.parent, notes);
+            return false;
+          }
+          return (
             !context.personal?.intentions?.some((id) => id === e.id) &&
-            (!wishes.some((w) => w.id === e.id) || !!e.pastSubjects || !!e.about),
-        )
+            (!wishes.some((w) => w.id === e.id) || !!e.pastSubjects || !!e.about)
+          );
+        })
       : capture.context.prompt.entries;
     const contacts = context.personal.contacts?.map((c) => {
       const witnessed = Object.values(capture.context.historical).filter(
@@ -1338,7 +1368,16 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       if (!reply) return {};
       const overlaps = life?.focus.flatMap((f, i) => {
         const duration = focusOverlap(plan, f);
-        return duration > 0 ? [{ plan: "A" + (i + 1), minutes: duration }] : [];
+        return duration > 0
+          ? [
+              {
+                plan: "A" + (i + 1),
+                minutes: duration,
+                activity: f.activity,
+                ...(time(plan.startMinute) <= f.from && time(plan.endMinute) >= f.until ? { entireBlock: true } : {}),
+              },
+            ]
+          : [];
       });
       return overlaps?.length ? { overlaps } : {};
     };
@@ -1423,6 +1462,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                   code: "W" + (i + 1),
                   id: e.id,
                   text: e.text,
+                  ...(approaches.has(e.id) ? { previousApproaches: [...approaches.get(e.id)!] } : {}),
                 })),
               }
             : {}),
@@ -1449,7 +1489,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             const { proposal, purpose, ...slot } = booking;
             return { ...slot, ...proposalText(proposal, purpose) };
           }),
-          recentVisits: context.personal.recent,
+          recentVisits: context.personal.recent?.map((visit) => {
+            const goal = linked === 2 && visit.wish ? wishes.findIndex((w) => w.id === visit.wish) : -1;
+            if (goal < 0) return visit;
+            const { wish: _wish, ...rest } = visit;
+            return { ...rest, pursuit: "W" + (goal + 1) };
+          }),
           player: context.personal.player,
           continuity: Array.isArray(history.episodes)
             ? {
@@ -1953,7 +1998,14 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
         });
       }
     }
-    if (text && screened && !(peer && alreadyHeld(text, peer)))
+    const repeated =
+      parent &&
+      !peer &&
+      context.personal?.initiative?.linkedContacts === 2 &&
+      context.narration.context.prompt.entries.some(
+        (e) => ownApproach(e, actor) && e.parent === parent && e.text === text,
+      );
+    if (text && screened && !repeated && !(peer && alreadyHeld(text, peer)))
       keep.push({
         class: "motivation",
         ...(context.personal?.intentions && !peer && !parent ? { current: false } : {}),
