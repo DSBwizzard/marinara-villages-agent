@@ -1633,7 +1633,7 @@ await runCase("scene-passage/shared-date", async () => {
   }
 });
 
-function outsideVisit(guest: boolean | "witness") {
+function outsideVisit(guest: boolean | "witness", activity?: string) {
   return packagedSceneServer({
     rawCompletion: true,
     configure(world) {
@@ -1649,7 +1649,8 @@ function outsideVisit(guest: boolean | "witness") {
         });
       }
     },
-    configureScene(scene) {
+    configureScene(scene, world) {
+      if (activity) for (const block of world.villagers[0].agenda!.activeDay!.blocks) block.activity = activity;
       scene.zoneId = "exterior";
       scene.area = "outside";
       scene.sceneAttendance!.occupants[0].zoneId = "exterior";
@@ -1670,6 +1671,11 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkActivityPerspective();
+  await checkActivityRecall(false, "Packing the orchard picnic", true);
+  await checkActivityRecall(false, "Walking around the orchard", false);
+  await checkActivityRecall(true, "Packing the orchard picnic", false);
+  await checkActivityRecall(false, "Packing the orchard picnic", false, true);
   await checkRepeatedQuestion(false);
   await checkRepeatedQuestion(true);
   await checkReturnTie();
@@ -1885,6 +1891,92 @@ async function returnToMill(h: Host, { id, sceneRevision }: { id: string; sceneR
     payload: { venueId: "mill", zoneId: "common" },
   });
   assert.equal(entry.statusCode, 200, entry.body);
+}
+
+async function checkActivityPerspective() {
+  const h = await outsideVisit(false, "Sorting the portrait sketches");
+  const source = "I kept your portrait sketches to myself, even when Kit asked.";
+  const opinion = "I can show Rin unfinished work without worrying about an audience.";
+  try {
+    h.model.chatComplete = async () => ({
+      content: "Mara nods.\n[memories]: " + JSON.stringify([{ owner: "mara", about: "player", perspective: opinion }]),
+      finishReason: "stop",
+    });
+    await returnToMill(h, await send(h, "confidence", source));
+    for (const pressure of [false, true]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const fit = back.model.fitContext;
+        if (pressure)
+          back.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            return messages.some((m) => m.content.includes(source))
+              ? { ...result, messages: [], trimmed: true }
+              : result;
+          };
+        let calls = 0;
+        back.model.chatComplete = async (messages) => {
+          calls++;
+          const prompt = messages.map((m) => m.content).join("\n");
+          for (const line of [source, opinion]) assert.equal(prompt.split(line).length, pressure ? 1 : 2);
+          return { content: "Mara: “Take a seat.”", finishReason: "stop" };
+        };
+        const reply = await send(back, "look", "Can I have a look?");
+        assert.equal(calls, 1);
+        assert(!JSON.stringify(reply.lines).includes(opinion));
+        assert(JSON.stringify(reply.lines).includes("Take a seat."));
+        const saved = fixtureVillageState(back.records.get("villages-village").data, back.records);
+        assert.deepEqual(
+          saved.continuity.versions.filter((v) => v.relationship).map((v) => v.text),
+          [opinion],
+        );
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
+}
+
+async function checkActivityRecall(guest: boolean, activity: string, expectRecall: boolean, unrelated = false) {
+  const h = await outsideVisit(guest, activity);
+  const old = unrelated
+    ? "Kit brings ginger cake to the orchard picnic."
+    : "For the orchard picnic I would like ginger cake.";
+  const update = unrelated ? "Kit owes me money." : "For the orchard picnic I would prefer the onion rolls instead.";
+  const detour = "I hid a parcel behind the sundial.";
+  try {
+    h.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
+    await send(h, "first", old);
+    await returnToMill(h, await send(h, "change", update));
+    await returnToMill(h, await send(h, "detour", detour));
+    for (const prompt of ["Anything else for my basket?", "Where is the parcel?"]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const inputs: string[] = [];
+        back.model.chatComplete = async (messages) => {
+          inputs.push(messages.map((m) => m.content).join("\n"));
+          return { content: "Mara smiles.", finishReason: "stop" };
+        };
+        await send(back, "return", prompt);
+        await send(back, "continue", "Thanks.");
+        assert.equal(inputs.length, 2);
+        const [first, followup] = inputs;
+        assert(first.includes(activity));
+        if (prompt.includes("parcel")) assert(first.includes(detour));
+        if (expectRecall && !prompt.includes("parcel")) {
+          assert(first.includes(old) && first.indexOf(old) < first.indexOf(update));
+          assert.equal(first.split(update).length, 2);
+        } else assert(!first.includes(old) && !first.includes(update));
+        assert(!followup.includes(old) && !followup.includes(update));
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
 }
 
 async function checkRepeatedQuestion(retold: boolean) {
