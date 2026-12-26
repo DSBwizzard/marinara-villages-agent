@@ -3675,6 +3675,43 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         assert.deepEqual(event.answers, answerTo === "ask" ? [[0, 1]] : undefined);
         assert.equal(event.segments.length, 3);
       }
+      {
+        const deed = { id: "unfold", kind: "narration", actors: [by], text: "The folded kite opens in her hands." };
+        const lines = [
+          { ...payload.lines[0], deed },
+          { ...payload.lines[1], answerTo: "ask" },
+        ];
+        const saved = f.service.handler.recoverSavedResult!(due, [
+          savedStep(due.context.narration.opportunity.id, { lines }),
+        ]);
+        const trial = structuredClone(f.state);
+        f.service.handler.apply(trial, due, saved, opts);
+        const event = coerceVillageState(trial).episodes.records.find(
+          (e) => e.opportunity?.id === plan.id + "-encounter",
+        )!;
+        assert.deepEqual(
+          event.segments.map((l) => l.content),
+          [lines[0].text, deed.text, lines[1].text],
+        );
+        assert.equal(event.segments[1].performedBy, by);
+        assert.deepEqual(event.answers, [[0, 2]]);
+        for (const invalid of [
+          { actors: [to] },
+          { kind: "private" },
+          { read: "secret" },
+          { actors: undefined },
+          { id: "ask" },
+          { text: "x".repeat(601) },
+        ]) {
+          assert.throws(() => {
+            const raw = { lines: [{ ...lines[0], deed: { ...deed, ...invalid } }, lines[1]] };
+            const reply = f.service.handler.recoverSavedResult!(due, [
+              savedStep(due.context.narration.opportunity.id, raw),
+            ]);
+            f.service.handler.apply(structuredClone(f.state), due, reply, opts);
+          });
+        }
+      }
       // A previously admitted job retains its original outcome permission.
       const legacy = structuredClone(due);
       legacy.context.personalWishes = 2;

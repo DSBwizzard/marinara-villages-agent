@@ -2403,7 +2403,31 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
       memoryRequire(!("encounter" in payload), "Return dialogue as lines");
     return payload;
   }
-  const { lines, ...rest } = payload;
+  const { lines: transcript, ...rest } = payload;
+  // A speaker may supply a complete, labelled action alongside their words.
+  // Flatten before binding any citations. Never shift positional references,
+  // infer a performer, or move a private reaction into the transcript.
+  const lines =
+    context.personalWishes === 3 &&
+    Array.isArray(transcript) &&
+    transcript.every((row) => typeof asRecord(row).id === "string")
+      ? transcript.flatMap((row) => {
+          const { deed, ...spoken } = asRecord(row);
+          if (deed === undefined) return [row];
+          const action = asRecord(deed);
+          memoryRequire(
+            (spoken.kind === undefined || spoken.kind === "dialogue") &&
+              action.kind === "narration" &&
+              typeof action.id === "string" &&
+              Array.isArray(action.actors) &&
+              action.actors.length === 1 &&
+              action.actors[0] === spoken.speakerId &&
+              Object.keys(action).every((key) => ["id", "kind", "actors", "text"].includes(key)),
+            "A spoken line can include only its speaker's visible deed",
+          );
+          return [spoken, action];
+        })
+      : transcript;
   if ("meetAgain" in rest && context.inPassing && context.plans.length === 1) {
     const { offer, accept } = asRecord(rest.meetAgain);
     delete (rest as Record<string, unknown>).meetAgain;
