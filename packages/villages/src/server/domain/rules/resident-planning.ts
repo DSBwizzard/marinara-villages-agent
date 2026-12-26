@@ -1912,7 +1912,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             : {
                 ...capture.context.prompt,
                 ...(offered.kind === "encounter"
-                  ? { entries: capture.context.prompt.entries.filter((e) => !e.privateOnly) }
+                  ? {
+                      entries: capture.context.prompt.entries.filter((e) => !e.privateOnly),
+                      // A private thought can also be the line that created a Wish.
+                      // General encounters need the same audience check as booked ones.
+                      history: sharedRecall(context).history,
+                    }
                   : {}),
                 ...(meeting && context.groundedChoices ? attributedHistory(context) : {}),
               }),

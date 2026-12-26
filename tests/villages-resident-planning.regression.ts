@@ -2920,6 +2920,10 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
     assert.throws(() => readResidentPlanningProposal({ ...simple, thought: "Only me." }, input.context));
     assert.throws(() => readResidentPlanningProposal({ keep: [{ source: ["reflection"] }] }, input.context));
     const wish = readResidentPlanningProposal({ thought: "I want to make a kite.", wish: true }, input.context);
+    const privateWorld = structuredClone(f.state);
+    const thought = "I want to make a kite with a secret silver tail.";
+    f.service.handler.apply(privateWorld, input, recoverDecision({ thought, wish: true }), opts);
+    assert(privateWorld.continuity.versions.some((v) => v.class === "desire" && v.text === thought));
     assert.equal(wish.reflection?.actorId, by);
     assert.deepEqual(wish.keep, [
       { for: [by], owner: by, text: wish.reflection?.text, source: ["reflection"], class: "desire" },
@@ -3627,6 +3631,10 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
       delete general.bookedMeeting;
       general.narration = captureResidentNarration(f.state, general.narration.opportunity, false, 1, false);
       assert(!JSON.stringify(buildResidentPlanningMessages(general)).includes("A private ambition"));
+      general.narration.context = captureContinuityContext(privateWorld, [by!, to], thought, now.toISOString());
+      assert(JSON.stringify(general.narration.context.prompt.history).includes(thought));
+      for (const e of general.narration.context.prompt.entries) if (e.class === "desire") e.privateOnly = true;
+      assert(!JSON.stringify(buildResidentPlanningMessages(general)).includes(thought));
       const older = structuredClone(due.context);
       older.personalWishes = 2;
       const lines = [oldMeeting.lines[0], { ...oldMeeting.lines[1], answerTo: "hello" }];
