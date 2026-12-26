@@ -1,6 +1,8 @@
 import { PNG } from "pngjs";
 import type { DecodedVillageImage } from "./image-files.js";
 
+export const imageProcessingAvailable = true;
+
 type Pixels = { width: number; height: number; data: Uint8Array | Uint8ClampedArray };
 
 export async function decodePixels(

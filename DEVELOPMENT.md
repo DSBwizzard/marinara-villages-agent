@@ -104,7 +104,7 @@ The builder owns generated bundles, manifests, locales and ZIPs. Commit maintain
 
 ### On-device package
 
-A phone browser connected to a computer uses the standard package. For a phone running Engine's core in a worker, use a separate archive with the same desktop server and the additional `phoneServer` entry point. This variant requires Capability API 1.877.
+A phone browser connected to a computer uses the standard package. For a phone running Engine's core in a worker, use a separate archive with the same desktop server and the additional `phoneServer` entry point. This variant requires Capability API 1.877. Creating signature artwork and editing sprite pixels also need a worker with `createImageBitmap` and a 2D `OffscreenCanvas` that can encode PNGs. If the web view lacks these APIs, Villages keeps existing artwork and declines new signature requests before spending.
 
 1. Prepare a clean, isolated Engine checkout at the commit in `packages/villages/engine-boundary.json`. Install Engine's frozen dependencies following its repository instructions. The phone builder uses that checkout's public shared exports and upstream package builder.
 2. From Villages, run `corepack npm run build:phone -- <absolute-engine-checkout>` and `corepack npm run verify:package -- --phone`. The builder writes `artifacts/villages-<version>-phone.zip` and `.build-tmp/phone/package-build.json`. The standard archive and receipt remain available separately.

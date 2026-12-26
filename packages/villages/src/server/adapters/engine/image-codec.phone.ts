@@ -1,8 +1,28 @@
 // Engine runs the phone server in a worker. Release full-size backing stores after each operation.
 import type * as Desktop from "./image-codec.js";
 
+// Some web views can run the core but cannot draw or encode in its worker.
+export const imageProcessingAvailable = canProcessImages();
+
+function canProcessImages() {
+  if (
+    typeof createImageBitmap !== "function" ||
+    typeof ImageData !== "function" ||
+    typeof OffscreenCanvas !== "function" ||
+    typeof OffscreenCanvas.prototype.convertToBlob !== "function"
+  )
+    return false;
+  try {
+    const probe = surface(1, 1);
+    probe.canvas.width = 0;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function surface(width: number, height: number) {
-  const context = new OffscreenCanvas(width, height).getContext("2d");
+  const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Image processing is unavailable on this device.");
   return context;
 }

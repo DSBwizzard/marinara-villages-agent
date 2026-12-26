@@ -14,6 +14,7 @@ const worker = await build({
     js: `
   self.onmessage = async ({data: images}) => {
     try {
+      if (!codec.imageProcessingAvailable) return self.postMessage({available:false});
       const [png,jpeg,webp] = await Promise.all(images.map(image => codec.decodePixels(image)));
       const paper = await codec.signaturePaper(png);
       const full = await codec.encodePng(png);
@@ -38,20 +39,36 @@ const images = await Promise.all(
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
   const page = await browser.newPage();
-  const result = await page.evaluate(
-    ({ script, images }) =>
-      new Promise((resolve, reject) => {
-        const url = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
-        const thread = new Worker(url);
-        URL.revokeObjectURL(url);
-        thread.onerror = (event) => reject(Error(event.message));
-        thread.onmessage = (event) => {
-          thread.terminate();
-          resolve(event.data);
-        };
-        thread.postMessage(images);
-      }),
-    { script: worker.outputFiles[0].text, images },
-  );
-  assert.deepEqual(result, { alpha: [0, 255], paper: [255, 255, 255], sizes: [32, 16, 16, 8, 32, 16], corrupt: true });
+  const run = (script) =>
+    page.evaluate(
+      ({ script, images }) =>
+        new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
+          const thread = new Worker(url);
+          const close = () => {
+            thread.terminate();
+            URL.revokeObjectURL(url);
+          };
+          thread.onerror = (event) => {
+            close();
+            reject(Error(event.message));
+          };
+          thread.onmessage = (event) => {
+            close();
+            resolve(event.data);
+          };
+          thread.postMessage(images);
+        }),
+      { script, images },
+    );
+  const script = worker.outputFiles[0].text;
+  assert.deepEqual(await run("const OffscreenCanvas = undefined;\n" + script), { available: false });
+  const noContext = "class OffscreenCanvas { convertToBlob() {} getContext() { return null; } }\n";
+  assert.deepEqual(await run(noContext + script), { available: false });
+  assert.deepEqual(await run(script), {
+    alpha: [0, 255],
+    paper: [255, 255, 255],
+    sizes: [32, 16, 16, 8, 32, 16],
+    corrupt: true,
+  });
 });

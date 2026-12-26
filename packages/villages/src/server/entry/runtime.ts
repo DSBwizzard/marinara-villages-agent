@@ -170,6 +170,7 @@ import { createResidentRoster } from "../features/residents/resident-roster-serv
 import { configureResidentRoster } from "../features/residents/resident-roster.js";
 import { createResidentSignatures } from "../features/residents/resident-signature-service.js";
 import { configureResidentSignatures } from "../features/residents/resident-signature.js";
+import { imageProcessingAvailable } from "../adapters/engine/image-codec.js";
 import { prepareSignatureImage } from "../features/residents/signature-image.js";
 import { createSocialMail } from "../features/residents/social-mail-service.js";
 import { configureSocialMail } from "../features/residents/social-mail.js";
@@ -782,6 +783,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseSignatures = configureResidentSignatures(
     createResidentSignatures({
       owner: signatureProcessOwner,
+      imageProcessingAvailable,
       tasks: backendWork.signatureTasks,
       villagesDocuments,
       villagesRuntimeEpoch,
