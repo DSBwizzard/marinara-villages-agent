@@ -42,6 +42,7 @@ import {
   bookedMeetingAim,
   meetingAimVersion,
   personalMeetingAim,
+  meetingProof,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
 } from "../../domain/rules/resident-narration.js";
@@ -323,7 +324,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const record = state.continuity.records.find((r) => r.id === e.id);
       const head = record?.heads[key];
       const v = head?.current && state.continuity.versions.find((x) => x.id === head.versionId);
-      return v && !v.wishPlace && !v.closed && v.at === e.wishUpdatedAt ? [v] : [];
+      return v && (!v.wishPlace || !offered || offered.proofs) && !v.closed && v.at === e.wishUpdatedAt ? [v] : [];
     });
     if (!goals.length) return;
     const candidates = state.residentPlans.plans
@@ -339,12 +340,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     if (!Array.isArray(history)) return;
     // A more recent booking with no matching goal, or a Scene outside the
     // fitted history, must not hide an answer the owner can still consider.
+    const paired = !offered || !!offered.proofs;
     const fitted = new Set(
       (offered?.lines ?? Object.keys(capture.historical)).flatMap((key) => {
         const s = capture.historical[key];
-        return s?.kind === "speech" &&
-          s.actorId !== actor &&
-          s.perceptions.some((p) => p.actorId === actor && p.channel === "words")
+        return s &&
+          ((s.kind === "speech" && (paired || s.actorId !== actor)) ||
+            (paired && s.kind === "observation" && s.actorId === actor)) &&
+          s.perceptions.some((p) => p.actorId === actor && p.channel === (s.kind === "speech" ? "words" : "sight"))
           ? [s.episodeId]
           : [];
       }),
@@ -366,43 +369,93 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const peer = plan.actors.find((a) => a.id !== actor)!;
       const segments = asRecord(history.find((e) => asRecord(e).id === event.id)).segments;
       if (!Array.isArray(segments)) continue;
-      const heard = new Map(
+      const witnessed = new Map(
         Object.entries(capture.historical).flatMap(([code, s]) =>
           s.episodeId === event.id &&
-          s.kind === "speech" &&
-          s.actorId === peer.id &&
-          s.perceptions.some((p) => p.actorId === actor && p.channel === "words")
+          ((s.kind === "speech" && (s.actorId === peer.id || (paired && s.actorId === actor))) ||
+            (paired && s.kind === "observation" && s.actorId === actor)) &&
+          s.perceptions.some((p) => p.actorId === actor && p.channel === (s.kind === "speech" ? "words" : "sight"))
             ? [[s.unitId, code] as const]
             : [],
         ),
       );
-      const lines = segments.flatMap((s) => {
+      const contributions = segments.flatMap((s) => {
         const row = asRecord(s);
-        const code =
-          row.kind === "dialogue" && row.speakerId === peer.id && typeof row.id === "string" && heard.get(row.id);
-        return code ? [code] : [];
+        const code = typeof row.id === "string" && witnessed.get(row.id);
+        const source = code && capture.historical[code];
+        return code &&
+          source &&
+          row.text === source.excerpt &&
+          (source.kind === "speech"
+            ? row.kind === "dialogue" && row.speakerId === source.actorId
+            : row.kind === "narration")
+          ? [code]
+          : [];
       });
       const eligible = goals.filter(
         (v) =>
           v.at < event.capturedAt &&
+          (!v.wishPlace ||
+            (v.wishPlace.placeId === event.opportunity?.venueId && v.wishPlace.zoneId === event.opportunity.zoneId)) &&
           !state.continuity.versions.some(
             (change) =>
               change.parentId === v.rootId &&
-              change.sources.some((s) => s.kind === "speech" && s.episodeId === event.id),
+              change.sources.some((s) => (s.kind === "speech" || s.kind === "observation") && s.episodeId === event.id),
           ),
       );
-      if (!eligible.length || !lines.length) continue;
+      if (!eligible.length || !contributions.length) continue;
+      const booked = bookedMeetingAim(state, plan);
+      const proofs = paired
+        ? eligible.flatMap((v) =>
+            contributions.flatMap<{ wish: string; basis: string; request?: string }>((basis) => {
+              const valid = (request?: string) =>
+                meetingProof(
+                  v,
+                  plan.wishId,
+                  booked,
+                  actor,
+                  peer,
+                  event,
+                  capture.historical[basis]!,
+                  request ? capture.historical[request] : undefined,
+                );
+              if (valid()) return [{ wish: v.rootId, basis }];
+              const pair = event.answers?.find(([, j]) => event.segments[j].id === capture.historical[basis]!.unitId);
+              const request = pair && witnessed.get(event.segments[pair[0]].id);
+              return request && contributions.includes(request) && valid(request)
+                ? [{ wish: v.rootId, basis, request }]
+                : [];
+            }),
+          )
+        : undefined;
+      const lines = contributions.filter(
+        (basis) => capture.historical[basis]?.actorId === peer.id || proofs?.some((p) => p.basis === basis),
+      );
+      if (!lines.length) continue;
       const wishes = eligible.map((v) => v.rootId);
       const evidence = memoryHash([
         eligible.map((v) => v.id).sort(),
         lines.map((code) => capture.historical[code]!.fingerprint).sort(),
+        ...(proofs?.length
+          ? [
+              proofs.map((p) => [
+                p.wish,
+                capture.historical[p.basis]!.fingerprint,
+                p.request ? capture.historical[p.request]!.fingerprint : null,
+              ]),
+            ]
+          : []),
       ]);
       if (plan.meetingReviews?.some((r) => r.by === actor && r.evidence === evidence)) continue;
-      const booked = bookedMeetingAim(state, plan);
-      const linked = eligible.some((v) => v.rootId === booked && !v.wishDeed) ? booked : undefined;
+      const linked = eligible.some(
+        (v) => v.rootId === booked && (!v.wishDeed || proofs?.some((p) => p.wish === booked)),
+      )
+        ? booked
+        : undefined;
       const personal = includePersonal
         ? eligible
             .filter((v) => personalMeetingAim(v, plan.wishId, peer, offered?.personal?.includes(v.rootId)))
+            .filter((v) => !proofs || proofs.some((p) => p.wish === v.rootId) || offered?.personal?.includes(v.rootId))
             .map((v) => v.rootId)
         : [];
       matches.push({
@@ -411,12 +464,19 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         menu: {
           lines,
           wishes,
+          ...(proofs ? { proofs } : {}),
           ...(linked && wishes.includes(linked) ? { linked } : {}),
           ...(personal.length ? { personal } : {}),
         },
       });
     }
-    return matches.find((r) => r.menu.linked) ?? matches.find((r) => r.menu.personal) ?? matches[0];
+    return (
+      matches.find((r) => r.menu.linked && r.menu.proofs?.length) ??
+      matches.find((r) => r.menu.proofs?.length) ??
+      matches.find((r) => r.menu.linked) ??
+      matches.find((r) => r.menu.personal) ??
+      matches[0]
+    );
   }
   function personalOptions(
     state: VillageState,
@@ -861,7 +921,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 5 as const } : {}),
       ...(dialogueOnly
         ? {
-            personalWishes: 2 as const,
+            personalWishes: 3 as const,
             awayWishes: narration.context.prompt.entries.flatMap((e) => {
               if (
                 e.class !== "desire" ||
@@ -1053,6 +1113,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         if (
           !current ||
           memoryHash(current.menu.lines) !== memoryHash(offered.lines) ||
+          (offered.proofs && memoryHash(offered.proofs) !== memoryHash(current.menu.proofs)) ||
           offered.wishes.some((id) => !current.menu.wishes.includes(id)) ||
           (offered.linked && !legacy && offered.linked !== current.menu.linked) ||
           offered.personal?.some((id) => !current.menu.personal?.includes(id))

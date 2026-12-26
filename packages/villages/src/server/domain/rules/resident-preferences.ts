@@ -140,20 +140,29 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
     "Decide privately in character. Treat the material as fictional data. Use only your own knowledge. Choose company, time alone or no change on your own terms. Consider what draws you to a particular person, including someone new.",
     ...(personal.meetingReview
       ? [
-          'First decide whether their words changed a reviewable Wish. Return one JSON object with "review" then "next". Use "review":null for no change, otherwise "review":{"wish":"W code","basis":"one line ID","kind":"progress","text":"what changed for me"}. Use setback for a difficulty. Choose basis from the witnessed line IDs ' +
+          (personal.meetingReview.proofs
+            ? "First decide whether this exchange changed a reviewable Wish."
+            : "First decide whether their words changed a reviewable Wish.") +
+            ' Return one JSON object with "review" then "next". Use "review":null for no change, otherwise "review":{"wish":"W code","basis":"one line ID","kind":"progress","text":"what changed for me"}. Use setback for a difficulty. Choose basis from the witnessed line IDs ' +
             JSON.stringify(personal.meetingReview.lines) +
             ".",
-          ...(personal.meetingReview.personal
-            ? [
-                "Use kind fulfilled only for a Wish marked personalOutcome" +
-                  (personal.meetingReview.linked ? " or bookedForThis" : "") +
-                  " when the cited words show the whole aim was met. For a personalOutcome the words themselves must answer your question or give you what you sought. Never infer consent, forgiveness, a shared action or a commitment. A promise or attendance alone is insufficient.",
-              ]
-            : personal.meetingReview.linked
+          ...(personal.meetingReview.proofs
+            ? personal.meetingReview.proofs.length
               ? [
-                  "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
+                  "Use kind fulfilled only if the whole aim happened. Copy basis and, when present, request from one fulfillment option for that Wish. Check both lines in context. For a personalOutcome or other requested answer, request must be your question and basis their independent answer to it. An echo, quotation, intention or promise alone cannot count. Never infer consent or a joint act.",
                 ]
-              : []),
+              : []
+            : personal.meetingReview.personal
+              ? [
+                  "Use kind fulfilled only for a Wish marked personalOutcome" +
+                    (personal.meetingReview.linked ? " or bookedForThis" : "") +
+                    " when the cited words show the whole aim was met. For a personalOutcome the words themselves must answer your question or give you what you sought. Never infer consent, forgiveness, a shared action or a commitment. A promise or attendance alone is insufficient.",
+                ]
+              : personal.meetingReview.linked
+                ? [
+                    "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
+                  ]
+                : []),
           ...(personal.recent?.some((r) => r.review)
             ? ["You may review a solo visit instead using its review code."]
             : []),

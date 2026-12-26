@@ -86,6 +86,7 @@ const encounter = z
             id: label.optional(),
             kind: z.enum(["dialogue", "narration"]).optional(),
             speakerId: id.optional(),
+            answerTo: label.optional().catch(undefined),
             actors: z.array(id).length(1).optional(),
             read: id.optional(),
             text: z.string().min(1).max(600),
@@ -301,6 +302,10 @@ export function meetingAimVersion(
   return { v, owner };
 }
 
+function needsAnswer(v: ContinuityVersion) {
+  return v.wishPartner === "personal" || (typeof v.wishPartner === "object" && v.wishPartner.answer);
+}
+
 // A private review cannot bypass a stale booking or settle another person's part.
 export function personalMeetingAim(
   v: ContinuityVersion | undefined,
@@ -322,7 +327,6 @@ export function personalMeetingAim(
         v.about.every(isPeer)) &&
     !v.wishDeed &&
     v.rootId !== bookedWish &&
-    !v.wishPlace &&
     !v.administrative
   );
 }
@@ -342,6 +346,80 @@ export function bookedMeetingAim(state: VillageState, plan?: VillageState["resid
       (peer.id === v.wishPartner.id && peer.incarnation === v.wishPartner.incarnation))
   )
     return plan.wishId;
+}
+
+// Use the same test when offering a choice and when settling it. The transcript
+// establishes the roles. Only the owner judges whether it met this particular aim.
+export function meetingProof(
+  v: ContinuityVersion,
+  booked: string | undefined,
+  linked: string | undefined,
+  owner: string,
+  peer: { id: string; incarnation: string },
+  event: AcceptedEpisode,
+  basis: ContinuityEvidence,
+  request?: ContinuityEvidence,
+) {
+  if (
+    v.administrative ||
+    (v.wishPlace &&
+      (v.wishPlace.placeId !== event.opportunity?.venueId || v.wishPlace.zoneId !== event.opportunity?.zoneId)) ||
+    v.at >= event.capturedAt ||
+    (booked === v.rootId && linked !== booked)
+  )
+    return false;
+  const index = event.segments.findIndex((l) => l.id === basis.unitId);
+  const line = event.segments[index];
+  if (!line || basis.episodeId !== event.id || line.content !== basis.excerpt || !line.heardBy.includes(owner))
+    return false;
+  if (needsAnswer(v)) {
+    if (
+      !request ||
+      request.episodeId !== event.id ||
+      request.kind !== "speech" ||
+      request.actorId !== owner ||
+      basis.kind !== "speech" ||
+      basis.actorId !== peer.id ||
+      line.speakerId !== peer.id ||
+      line.kind !== "dialogue" ||
+      (linked !== v.rootId && !personalMeetingAim(v, booked, peer))
+    )
+      return false;
+    const i = event.segments.findIndex((l) => l.id === request.unitId);
+    const question = event.segments[i];
+    return (
+      i >= 0 &&
+      i < index &&
+      question.kind === "dialogue" &&
+      question.speakerId === owner &&
+      question.content === request.excerpt &&
+      question.heardBy.includes(peer.id) &&
+      !!event.answers?.some(([a, b]) => a === i && b === index)
+    );
+  }
+  if (request) return false;
+  if (
+    basis.actorId === owner &&
+    !v.wishPartner &&
+    v.about.every((a) => a.id === peer.id && a.incarnation === peer.incarnation)
+  ) {
+    if (basis.kind === "observation") return line.kind === "narration" && line.performedBy === owner;
+    return (
+      !v.wishDeed &&
+      basis.kind === "speech" &&
+      line.kind === "dialogue" &&
+      line.speakerId === owner &&
+      line.heardBy.includes(peer.id)
+    );
+  }
+  return (
+    linked === v.rootId &&
+    !v.wishDeed &&
+    basis.actorId === peer.id &&
+    basis.kind === "speech" &&
+    line.kind === "dialogue" &&
+    line.speakerId === peer.id
+  );
 }
 
 /** One existing GM opportunity captures real attendance, complete local truth and bounded common recall. */
@@ -448,40 +526,28 @@ export function captureResidentNarration(
           sharedDialogue: participantsOnly,
         },
       );
-  // An incidental goal is eligible only for its owner's private outcome.
-  // It supplies neither common history nor a target for unrelated edits.
-  if (participantsOnly) {
-    const plan = state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id);
+  // Booking an activity does not disclose why the owner wants it. Each
+  // holder has their own version. Require the complete same fitted text.
+  if (opportunity.kind === "encounter") {
     for (const entry of context.prompt.entries) {
-      if (
-        !entry.privateOnly ||
-        !entry.current ||
-        entry.parent ||
-        entry.closed ||
-        entry.pastOwner ||
-        entry.pastSubjects ||
-        entry.owner !== entry.for ||
-        typeof entry.id !== "string" ||
-        entry.id === plan?.wishId ||
-        context.protectedRoots.includes(entry.id)
-      )
-        continue;
-      const actor = identities.find((a) => a.id === entry.owner);
-      if (!actor) continue;
-      const head = state.continuity.records.find((r) => r.id === entry.id)?.heads[
-        continuityHolderKey({ kind: "actor", ...actor })
-      ];
+      if (entry.class === "motivation" || entry.parent) entry.privateOnly = true;
+      if (entry.class !== "desire" || entry.privateOnly) continue;
+      const record = state.continuity.records.find((r) => r.id === entry.id);
+      const owner = record?.owner;
+      const head = owner && record?.heads[continuityHolderKey(owner)];
       const version = head?.current && state.continuity.versions.find((v) => v.id === head.versionId);
-      if (!version || version.administrative || version.closed || version.class !== "desire") continue;
-      const peer = version.wishPartner;
-      if (typeof peer === "object" && !identities.some((a) => a.id === peer.id && a.incarnation === peer.incarnation))
-        continue;
       if (
-        version.wishPlace &&
-        (version.wishPlace.placeId !== opportunity.venueId || version.wishPlace.zoneId !== opportunity.zoneId)
+        !participantsOnly ||
+        !version ||
+        needsAnswer(version) ||
+        version.text !== entry.text ||
+        !identities.every((a) =>
+          context.prompt.entries.some(
+            (e) => e.for === a.id && e.id === entry.id && e.current && !e.closed && e.text === version.text,
+          ),
+        )
       )
-        continue;
-      entry.outcomeOnly = true;
+        entry.privateOnly = true;
     }
   }
   let room: ResidentNarrationCapture["room"];
@@ -787,8 +853,10 @@ function prepareResidentNarration(
     RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
-      value.encounter?.lines.map(({ read: _read, ...line }) => ({ ...line, kind: line.kind ?? "dialogue" })) ??
-      (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
+      value.encounter?.lines.map(({ read: _read, answerTo: _request, ...line }) => ({
+        ...line,
+        kind: line.kind ?? "dialogue",
+      })) ?? (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
     parsed = segments.length ? readNarrationReply({ segments, keep: value.keep }, actorIds) : undefined;
   memoryRequire(
     !value.encounter ||
@@ -1232,68 +1300,107 @@ function prepareResidentNarration(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
       );
-      // A private planning turn can revisit one exact, fitted utterance. It
-      // cannot turn a private interpretation into another person's action.
+      // A later judgment must still bind the complete contribution to the
+      // original meeting. A private interpretation is never itself proof.
       let reconsideredSpeechId: string | undefined;
+      let reviewedWishPlace: ContinuityAdmission["reviewedWishPlace"];
       if (reflector && (proposal.relationship || proposal.retire === "fulfilled")) {
-        const [ref, self] = proposal.source;
-        const line = typeof ref === "string" ? historical[ref] : undefined;
+        const refs = proposal.source.slice(0, -1);
+        const proof = refs.map((ref) => (typeof ref === "string" ? historical[ref] : undefined));
+        const line = proof.at(-1);
         const past = line && state.episodes.records.find((e) => e.id === line.episodeId);
-        const original = past?.grounding.find((s) => s.id === line?.id);
-        const recalled = original
-          ? actorContinuityEvidence(original, reflector)
-          : past &&
-            line &&
-            recallEpisodeSpeech(
-              past,
-              line.unitId,
-              state.continuity,
-              continuityActor(state, reflector)!,
-              state.episodes,
-            );
         memoryRequire(
           capture.opportunity.id.startsWith("initiative-") &&
             !capture.historical &&
             capture.actors.length === 1 &&
             proposal.owner === reflector &&
             !admission.protectedRoots.length &&
-            proposal.source.length === 2 &&
-            self === "self" &&
-            line?.kind === "speech" &&
-            (past?.opportunity?.kind === "encounter" || (!!past?.sceneId && !proposal.relationship)) &&
+            proposal.source.at(-1) === "self" &&
+            refs.length >= 1 &&
+            refs.length <= 2 &&
+            line &&
+            past &&
+            (past.opportunity?.kind === "encounter" || (!!past.sceneId && !proposal.relationship)) &&
             past.capturedAt < capture.context.at &&
-            (proposal.relationship ||
-              (line.actorId !== reflector &&
-                wishes.some((w) => typeof w.wishUpdatedAt === "string" && w.wishUpdatedAt < past.capturedAt) &&
-                state.residentPlans.plans.some(
-                  (p) =>
-                    p.status === "completed" &&
-                    p.kind === "meeting" &&
-                    (p.id + "-encounter" === past.opportunity?.id ||
-                      (!!past.sceneId && sceneMeeting(state, p, new Set([past.id]))?.id === past.id)) &&
-                    (bookedMeetingAim(state, p) === proposal.replace ||
-                      p.actors.some(
-                        (a) =>
-                          a.id === line.actorId &&
-                          personalMeetingAim(meetingAimVersion(state, p, proposal.replace)?.v, p.wishId, a),
-                      )) &&
-                    p.actors.some((a) => a.id === reflector) &&
-                    p.actors.some((a) => a.id === line.actorId) &&
-                    p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
-                ))) &&
-            recalled?.id === line.id &&
-            recalled.fingerprint === line.fingerprint &&
-            recalled.actorId === line.actorId &&
-            recalled.perceptions.some((p) => p.actorId === reflector && p.channel === "words"),
+            proof.every((source) => {
+              if (
+                !source ||
+                source.episodeId !== past.id ||
+                (source.kind !== "speech" && source.kind !== "observation")
+              )
+                return false;
+              const original = past.grounding.find((s) => s.id === source.id);
+              const recalled = original
+                ? actorContinuityEvidence(original, reflector)
+                : recallEpisodeSpeech(
+                    past,
+                    source.unitId,
+                    state.continuity,
+                    continuityActor(state, reflector)!,
+                    state.episodes,
+                  );
+              return (
+                recalled?.id === source.id &&
+                recalled.kind === source.kind &&
+                recalled.fingerprint === source.fingerprint &&
+                recalled.actorId === source.actorId &&
+                recalled.excerpt === source.excerpt &&
+                recalled.perceptions.some(
+                  (p) => p.actorId === reflector && p.channel === (source.kind === "speech" ? "words" : "sight"),
+                )
+              );
+            }),
           "A second look requires the listener's own witnessed conversation",
         );
-        if (proposal.relationship) reconsideredSpeechId = line.id;
+        if (proposal.relationship) {
+          memoryRequire(refs.length === 1 && line.kind === "speech", "A relationship requires a heard statement");
+          reconsideredSpeechId = line.id;
+        } else {
+          const plan = state.residentPlans.plans.find(
+            (p) =>
+              p.status === "completed" &&
+              p.kind === "meeting" &&
+              (p.id + "-encounter" === past.opportunity?.id ||
+                (!!past.sceneId && sceneMeeting(state, p, new Set([past.id]))?.id === past.id)) &&
+              p.actors.some((a) => a.id === reflector) &&
+              p.actors.every((a) => past.actors.some((b) => a.id === b.id && a.incarnation === b.incarnation)),
+          );
+          const aim = plan && meetingAimVersion(state, plan, proposal.replace);
+          const peer = plan?.actors.find((a) => a.id !== reflector);
+          memoryRequire(
+            plan &&
+              peer &&
+              aim?.owner.id === reflector &&
+              wishes.some((w) => w.wishUpdatedAt === aim.v.at) &&
+              meetingProof(
+                aim.v,
+                plan.wishId,
+                bookedMeetingAim(state, plan),
+                reflector,
+                peer,
+                past,
+                line,
+                proof.at(-2),
+              ),
+            "This meeting did not establish the required contribution",
+          );
+          if (aim.v.wishPlace && past.opportunity)
+            reviewedWishPlace = {
+              episodeId: past.id,
+              placeId: past.opportunity.venueId,
+              zoneId: past.opportunity.zoneId,
+            };
+        }
       }
       const preparedKeep = prepareContinuityKeep(
         candidate,
         ordinal,
         state.continuity,
-        reconsideredSpeechId ? { ...admission, reconsideredSpeechId } : admission,
+        reconsideredSpeechId
+          ? { ...admission, reconsideredSpeechId }
+          : reviewedWishPlace
+            ? { ...admission, reviewedWishPlace }
+            : admission,
         {
           seed: state.seed,
           episodeId,
@@ -1467,6 +1574,29 @@ function prepareResidentNarration(
   const versions = continuity.versions.slice(state.continuity.versions.length),
     grounding = new Map<string, ContinuityEvidence>(),
     holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
+  // Preserve a visible performance even when nobody keeps a Perspective.
+  if (
+    capture.opportunity.kind === "encounter" &&
+    actorIds.length === 2 &&
+    state.residentPlans.plans.some((p) => p.kind === "meeting" && p.id + "-encounter" === capture.opportunity.id)
+  )
+    for (const [i, line] of lines.entries())
+      if (line.performedBy) {
+        const deed = bindNarrationSegment(
+          { segment: parsed!.segments[i].id, perceive: { kind: "seen", by: [line.performedBy] } },
+          {
+            seed: state.seed,
+            episodeId,
+            actors,
+            privateActorIds: actorIds,
+            lines,
+            labels,
+            positions,
+            room: capture.room?.holder,
+          },
+        );
+        grounding.set(deed.id, deed);
+      }
   if (reflector) {
     const source = bindNarrationSegment(
       { segment: "reflection", perceive: { kind: "private", by: [reflector] } },
@@ -1517,6 +1647,18 @@ function prepareResidentNarration(
       ];
     }
   }
+  // Capture roles without showing the storyteller a private outcome to pursue.
+  // Resolve local labels once. Invalid optional links never discard dialogue.
+  const answers =
+    actorIds.length === 2 && capture.opportunity.kind === "encounter"
+      ? value.encounter?.lines.flatMap(({ answerTo }, j) => {
+          if (!answerTo || lines[j].kind !== "dialogue") return [];
+          const i = parsed!.segments.findIndex((l) => l.id === answerTo);
+          return i >= 0 && i < j && lines[i].kind === "dialogue" && lines[i].speakerId !== lines[j].speakerId
+            ? [[i, j] as [number, number]]
+            : [];
+        })
+      : undefined;
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
@@ -1531,6 +1673,7 @@ function prepareResidentNarration(
     privateInput: "",
     actors: capture.actors,
     segments: lines,
+    ...(answers?.length ? { answers } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((version) => version.id),
     offered: capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),

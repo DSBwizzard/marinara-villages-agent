@@ -942,7 +942,12 @@ export function applyContinuityWrite(
       memoryRequire(kind === "desire" && !parentId && !room, "Only a Wish can require a place");
       if (write.wishPlace || write.retire === "fulfilled")
         memoryRequire(
-          context.room?.placeId === wishPlace.placeId && context.room.zoneId === wishPlace.zoneId,
+          (context.room?.placeId === wishPlace.placeId && context.room.zoneId === wishPlace.zoneId) ||
+            (!write.wishPlace &&
+              write.retire === "fulfilled" &&
+              context.reviewedWishPlace?.placeId === wishPlace.placeId &&
+              context.reviewedWishPlace.zoneId === wishPlace.zoneId &&
+              sources.some((s) => s.kind !== "self" && s.episodeId === context.reviewedWishPlace!.episodeId)),
           "This Wish requires its chosen Zone",
         );
     }

@@ -159,6 +159,8 @@ export type ContinuityAdmission = {
   actors: { id: string; incarnation: string }[];
   /** Bound by the resident service to one witnessed utterance during a private review. */
   reconsideredSpeechId?: string;
+  /** Only the event used as evidence may supply a prior location. No room access is granted. */
+  reviewedWishPlace?: { episodeId: string; placeId: string; zoneId: string };
   relationshipActors?: { id: string; incarnation: string }[];
   subjects?: { id: string; incarnation: string }[];
   continuityRevision?: number;

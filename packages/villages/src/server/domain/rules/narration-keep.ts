@@ -249,7 +249,10 @@ export function prepareContinuityKeep(
     memoryRequire(
       proof.some((s) => s.kind !== "native") &&
         proof.every((s) => {
-          if (s.episodeId !== sourceContext.episodeId && !(sourceContext.reviewedWish && s.kind === "speech"))
+          if (
+            s.episodeId !== sourceContext.episodeId &&
+            !(sourceContext.reviewedWish && (s.kind === "speech" || s.kind === "observation"))
+          )
             return false;
           const seen = s.perceptions.find((p) => p.actorId === owner.id);
           if (s.kind === "native") return !!s.committedReceiptId && !!seen;
