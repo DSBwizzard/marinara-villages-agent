@@ -158,6 +158,59 @@ await runCase("mail-delivery/recovery-time", () => {
 });
 
 await runCase("mail-delivery/frozen-reading", () => {
+  for (const first of ["repeat", "again"]) {
+    const f = fixture();
+    const write = (id: string, shared: boolean) => {
+      const context = captureContinuityContext(f.state, ["player", "mara"], "fair", at);
+      return () =>
+        acceptResidentLetter(
+          f.state,
+          context,
+          { id, at, from: f.mara, to: f.player },
+          "I want to visit the fair.",
+          id,
+          {
+            keep: [
+              {
+                id: "wish",
+                class: "desire",
+                owner: "mara",
+                for: shared ? ["mara", "player"] : ["mara"],
+                text: "Visit the fair.",
+                wishDeed: true,
+                source: ["letter"],
+              },
+            ],
+            requires: ["wish"],
+          },
+          memoryHash(id),
+          at,
+        );
+    };
+    write("first", false)();
+    const original = f.rows(f.mara)[0];
+    const repeat = write("repeat", true);
+    repeat();
+    f.cold();
+    repeat();
+    write("again", true)();
+    assert.deepEqual(f.rows(), []);
+    assert.deepEqual(f.rows(f.mara), [original]);
+    readDeliveredLetter(f.state, first, later);
+    f.cold();
+    const learned = f.rows()[0];
+    readDeliveredLetter(f.state, first === "repeat" ? "again" : "repeat", later);
+    f.cold();
+    assert.equal(f.state.mailbox.messages.repeat.readAt, later);
+    assert.equal(f.state.mailbox.messages.again.readAt, later);
+    assert.deepEqual(f.rows()[0], learned);
+    assert(f.rows(f.mara)[0].version.wishDeed);
+    assert.equal(f.rows().length, 1);
+    assert.equal(f.rows()[0].id, original.id);
+    assert.equal(f.rows(f.mara)[0].version.id, original.version.id);
+    assert.equal(f.rows()[0].version.sources[0].kind, "written");
+    assert.notEqual(f.rows()[0].version.sources[0].episodeId, original.version.sources[0].episodeId);
+  }
   for (const order of ["before", "independent", "dependent"]) {
     const other = fixture();
     const independent = captureContinuityContext(other.state, ["player", "mara"], "notebook", at);

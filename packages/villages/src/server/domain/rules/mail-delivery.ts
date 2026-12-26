@@ -123,7 +123,7 @@ function deliverLetter(
     ),
     candidate = { ...state },
     written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
-    roots = new Map<string, string>();
+    roots = written.repeatedWishes;
   for (const id of written.acceptedIds) {
     const receipt = candidate.continuity.receipts[writing.admission.operationId + ":" + id];
     if (receipt?.roots[0]) roots.set(id, receipt.roots[0]);
@@ -146,6 +146,7 @@ function deliverLetter(
       delete row.accept;
       delete row.closeOffer;
       delete row.relationship;
+      delete row.wishDeed;
     }
     if (Array.isArray(row.requires))
       row.requires = row.requires.filter(
