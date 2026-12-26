@@ -183,6 +183,7 @@ export const EXPLORATION_STYLES = `
   border:0; border-radius:0; color:var(--foreground); font-size:14px; line-height:1.2;
 }
 .${P}-explore-nav[data-compact] button>svg { flex:none; }
+.${P}-explore-nav .${P}-catchup-dot { position:absolute; top:1px; left:calc(50% + 8px); display:grid; place-items:center; width:18px; height:18px; border:1px solid #f7e2b9; border-radius:50%; background:#8a4d61; color:#fff1d7; font:700 11px/1 system-ui,sans-serif; pointer-events:none; }
 .${P}-explore-nav[data-compact] button[aria-pressed="true"] {
   background:transparent;
 }
