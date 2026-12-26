@@ -166,7 +166,13 @@ await withBrowser(browser, async () => {
       ).toBeVisible();
       assert.equal(state.mailbox.messages.letter.readAt, later);
       assert.equal(readCommands, 2);
-      await expect(mail.locator('.villages-letter-pages img[src="http://mailbox.test/signature.svg"]')).toBeVisible();
+      const ink = mail.locator('.villages-letter-pages img[src="http://mailbox.test/signature.svg"]');
+      await expect(ink).toBeVisible();
+      await expect(ink).toHaveCSS("filter", /url\(/);
+      await expect(mail.getByRole("img", { name: "Mara's signature" })).toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
+      );
       const bounds = await mail.boundingBox();
       assert(
         bounds.x >= 0 &&

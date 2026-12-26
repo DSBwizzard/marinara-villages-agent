@@ -337,7 +337,6 @@ export const DESK_STYLES = `
  .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-compose-fields textarea{min-height:clamp(96px,16vh,144px)}
  .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-layout{padding:0;gap:0}
  .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-list{padding:0;border:0}
- .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-paper{padding:0}
 }
 @media(max-height:700px){
  @container village-desk (min-width:701px){

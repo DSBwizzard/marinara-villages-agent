@@ -163,7 +163,7 @@ function LetterPages({
   };
   const signature = sender ? (
     <div className="villages-letter-signature">
-      <SignatureArt name={sender.name} signature={sender.signatureFallback} saved={sender.signature} />
+      <SignatureArt name={sender.name} signature={sender.signatureFallback} saved={sender.signature} ink />
     </div>
   ) : null;
   return (
@@ -718,8 +718,8 @@ export function Mailbox({
         .villages-letter-signature{clear:both;break-inside:avoid;width:min(14rem,60%);margin:.5rem 0 .5rem auto;color:var(--menu-dossier-muted,#d8b7c4);text-align:right}
         .villages-letter-pagination{display:flex;align-items:center;justify-content:center;gap:1rem;min-height:44px}
         .villages-founding-dialog .villages-letter-pagination button{min-width:44px;min-height:44px;border:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);font-size:1.6rem}
-        .villages-letter-signature .marinara-capability-villages-signature-art{width:100%;max-width:100%}
-        .villages-letter-signature .marinara-capability-villages-signature-image{display:block;margin-left:auto;max-width:100%;max-height:7rem;object-fit:contain;mix-blend-mode:multiply}
+        .villages-letter-signature .marinara-capability-villages-signature-art{width:100%;max-width:100%;background:transparent;padding:0}
+        .villages-letter-signature .marinara-capability-villages-signature-image{display:block;margin-left:auto;max-width:100%;max-height:7rem;object-fit:contain}
         .villages-letter-signature .marinara-capability-villages-signature-name{display:block;font:italic 2rem/1.4 var(--notebook-hand, cursive);overflow-wrap:anywhere}
         .villages-letter-signature .marinara-capability-villages-signature-name[data-hand="bold"]{font-weight:700}
         .villages-letter-signature .marinara-capability-villages-signature-flourish{display:block;width:100%;height:1rem;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
