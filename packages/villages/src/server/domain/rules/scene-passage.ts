@@ -63,13 +63,23 @@ const legacyDoorway = z
   .strict();
 
 // The address fixes the speaker and audience. Never extract a quotation from mixed prose.
-function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: string) => string | undefined) {
+function spokenAnswer(
+  raw: string,
+  speaker: string,
+  resolveSpeaker?: (name: string) => string | undefined,
+  allowAnswer = false,
+) {
+  let fulfilled: unknown;
   const explicit = raw.startsWith("{") || raw.startsWith("\x60\x60\x60");
   if (explicit) {
     const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
-    const answer = z.object({ words: text }).strict().safeParse(value);
+    const answer = z
+      .object({ words: text, ...(allowAnswer && { fulfilled: z.unknown().optional() }) })
+      .strict()
+      .safeParse(value);
     if (!answer.success) return;
     raw = answer.data.words;
+    fulfilled = answer.data.fulfilled;
   }
   const label = /^([^:\r\n\[\]{}"“”]+):[ \t]+/u.exec(raw);
   if (label && resolveSpeaker?.(label[1]) === speaker) raw = raw.slice(label[0].length);
@@ -77,9 +87,10 @@ function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: stri
   // inside narration. Validate the entire line and keep its punctuation.
   if (explicit) {
     const check = raw.replace(/(?<=\p{L} )(?:"([\p{L}\p{M}]+)"|“([\p{L}\p{M}]+)”)(?= \p{L})/u, "$1$2");
-    if (check !== raw && !/["“”‘]/u.test(check) && singleSpeakerWords(check)) return text.safeParse(raw).data;
+    if (check !== raw && !/["“”‘]/u.test(check) && singleSpeakerWords(check))
+      return { words: text.safeParse(raw).data, fulfilled };
   }
-  return text.safeParse(singleSpeakerWords(raw)).data;
+  return { words: text.safeParse(singleSpeakerWords(raw)).data, fulfilled };
 }
 
 export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);
@@ -109,6 +120,13 @@ const reaction = z
   })
   .strict();
 
+const contribution = z.object({ by: z.string().min(1), via: z.enum(["deed", "words"]) }).strict();
+const fulfillment = contribution.extend({
+  owner: z.string().min(1),
+  fulfilled: z.string().regex(/^h:\d+$/),
+  also: contribution.optional(),
+});
+
 export function readScenePassage(
   content: string,
   scope: ScenePassage,
@@ -116,6 +134,7 @@ export function readScenePassage(
   allowReaction = false,
   player?: { name: string; unique: boolean },
   everyoneAware = true,
+  wishOutcomes?: Record<string, string>,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -124,8 +143,11 @@ export function readScenePassage(
   if (raw.length > MODEL_JSON_MAX_CHARACTERS) return limits;
   if (scope.kind === "voice") {
     if (scope.actors.length !== 1) return invalid;
-    const words = spokenAnswer(raw, scope.actors[0], resolveSpeaker);
-    return words
+    const owner = scope.actors[0];
+    const parsed = spokenAnswer(raw, owner, resolveSpeaker, !!wishOutcomes);
+    const ref = parsed?.fulfilled;
+    const answered = typeof ref === "string" && wishOutcomes?.[ref] === owner;
+    return parsed?.words
       ? {
           value: {
             segments: [
@@ -133,9 +155,22 @@ export function readScenePassage(
                 kind: "dialogue",
                 speakerId: scope.actors[0],
                 targetId: "player",
-                text: words,
+                text: parsed.words,
               },
             ],
+            ...(answered && {
+              keep: [
+                {
+                  class: "desire",
+                  owner,
+                  for: [owner],
+                  replace: ref,
+                  retire: "fulfilled",
+                  independent: true,
+                  source: [{ spoken: 1 }],
+                },
+              ],
+            }),
           },
         }
       : invalid;
@@ -178,14 +213,21 @@ export function readScenePassage(
   function splitAssessment(value: string) {
     const footer = /\n[ \t]*\[[a-z]+(?:[ \t]+memories)?\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
-    const rows = data && Object.keys(data).length === 1 && z.array(reaction).max(8).safeParse(data.rows).data;
+    const rows =
+      data &&
+      Object.keys(data).length === 1 &&
+      z
+        .array(z.union([reaction, fulfillment]))
+        .max(8)
+        .safeParse(data.rows).data;
     if (
       footer &&
       rows &&
       rows.every(
         (row) =>
           assessmentActor(row.owner) &&
-          (!row.about ||
+          (!("about" in row) ||
+            !row.about ||
             row.about === "player" ||
             (publicRoom && row.about === player?.name) ||
             assessmentActor(row.about)),
@@ -258,7 +300,10 @@ export function readScenePassage(
         !trailer.startsWith("\n") ||
         !data ||
         Object.keys(data).length !== 1 ||
-        !z.array(reaction).max(8).safeParse(data.rows).success
+        !z
+          .array(z.union([reaction, fulfillment]))
+          .max(8)
+          .safeParse(data.rows).success
       )
         return invalid;
       // A bracketed stage direction after private data stays private.
@@ -653,7 +698,50 @@ export function readScenePassage(
           ? player.name
           : undefined;
       const pairs = new Set<string>();
-      const keep = batch.flatMap((raw) => {
+      const keep = batch.flatMap<unknown>((raw) => {
+        const result = wishOutcomes && fulfillment.safeParse(raw).data;
+        if (result && wishOutcomes) {
+          const { owner, fulfilled, also } = result;
+          if (
+            !everyoneAware ||
+            !scope.actors.includes(owner) ||
+            wishOutcomes[fulfilled] !== owner ||
+            !scope.contributions ||
+            pairs.has(fulfilled)
+          )
+            return [];
+          const refs: unknown[] = [];
+          for (const { by, via } of also ? [result, also] : [result]) {
+            if (by === "player" && via === "words") {
+              if (scope.contributions.words !== 1) return [];
+              refs.push({ spoken: 1 });
+            } else {
+              const candidates = segments.filter(
+                (s) =>
+                  !s.narratorOnly &&
+                  (via === "words"
+                    ? s.kind === "dialogue" && s.speakerId === by
+                    : s.kind === "narration" && s.actors?.length === 1 && s.actors[0] === by),
+              );
+              if (candidates.length !== 1) return [];
+              const line = candidates[0];
+              line.id = "reaction-" + (segments.indexOf(line) + 1);
+              refs.push({ segment: line.id, ...(via === "deed" && { perceive: { kind: "seen", by: [owner] } }) });
+            }
+          }
+          pairs.add(fulfilled);
+          return [
+            {
+              class: "desire",
+              for: [owner],
+              owner,
+              replace: fulfilled,
+              retire: "fulfilled",
+              independent: true,
+              source: refs,
+            },
+          ];
+        }
         const data = reaction.safeParse(raw).data;
         // Older exchanges and mixed speech/Do distinguish a player's words by
         // omission. A new group speech turn must identify the subject explicitly.

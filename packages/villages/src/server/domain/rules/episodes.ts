@@ -14,6 +14,8 @@ import {
 } from "./continuity.js";
 import { episodeSpeechEvidence, episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
+import { recallTerms } from "./text-recall.js";
+import { sceneQuotedPassage } from "./scene-quoted-passage.js";
 import type { RecallPriority } from "./recall-priority.js";
 import { incidentalHistory, lastSharedEncounter } from "./shared-encounter-recall.js";
 import { assertMailHistory, episodeMailEvidence } from "./mail-evidence.js";
@@ -501,12 +503,16 @@ export function historyPressureBoundary<T>(
   return firstFit;
 }
 
+export type InvitationRecall =
+  | { id: string; incarnation: string; activity: string; at: string }
+  | { contacts: ReadonlyMap<string, string>; at: string };
+
 /** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
   collection: EpisodeCollection,
   continuity: ContinuityCollection,
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
-  _query: string,
+  query: string | InvitationRecall,
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
@@ -559,6 +565,7 @@ export function selectEpisodeHistory(
   const roomProtections = new Map<string, Set<string>>();
   const heardPlayerSpeech = new Set<string>();
   const candidates = eligible.flatMap(({ episode, index }) => {
+    if (typeof query !== "string" && (episode.capturedAt > query.at || episode.acceptedAt > query.at)) return [];
     const view = projectGmEpisode(
       episode,
       holders,
@@ -577,6 +584,10 @@ export function selectEpisodeHistory(
       generationProtection,
     );
     if (!view) return [];
+    if (typeof query !== "string") {
+      view.segments = view.segments.filter((line) => !("gmOnlyText" in line));
+      if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
+    }
     let priorWhisper = false;
     if (sceneSpeakers) {
       // Only a private follow-up uses the recipient's view of a whisper. The
@@ -716,13 +727,76 @@ export function selectEpisodeHistory(
     .sort((a, b) => b.index - a.index);
   const recent = candidates.slice(-2),
     rest = candidates.slice(0, -2).sort((a, b) => b.score - a.score || b.index - a.index);
-  const selected: typeof candidates = [];
-  let used = 0;
-  for (const row of [...shared, ...recent.toReversed(), ...rest]) {
-    if (!selected.includes(row) && used + row.bytes <= bytes) {
-      selected.push(row);
-      used += row.bytes;
+  // A pending invitation identifies the sender, never an additional witness.
+  // Preserve their intervening words so an old offer cannot skip a later qualification.
+  const sender = new Set<(typeof candidates)[number]>();
+  const priority: typeof candidates = [];
+  const requiresLatest = new Map<(typeof candidates)[number], typeof candidates>();
+  if (typeof query !== "string" && holders.length === 1 && "contacts" in query) {
+    // A run of private actions can crowd out every conversation with a less
+    // frequent companion. Keep recent context, then cover different speakers.
+    priority.push(...recent.toReversed());
+    const listener = holders[0]!.id;
+    const latest = new Map<string, (typeof candidates)[number]>();
+    for (const row of candidates.toReversed()) {
+      for (const line of row.view.segments) {
+        const id = line.speakerId;
+        if (
+          line.kind !== "dialogue" ||
+          !id ||
+          id === listener ||
+          line.perceivedBy[listener] !== "words" ||
+          !row.episode.actors.some((a) => a.id === id && a.incarnation === query.contacts.get(id))
+        )
+          continue;
+        const last = latest.get(id);
+        latest.set(id, row);
+        if (last) {
+          if (last !== row) {
+            const required = requiresLatest.get(row) ?? [];
+            if (!required.includes(last)) required.push(last);
+            requiresLatest.set(row, required);
+          }
+          continue;
+        }
+        priority.push(row);
+      }
     }
+  } else if (typeof query !== "string" && holders.length === 1 && "activity" in query) {
+    const terms = new Set(recallTerms(query.activity).filter((word) => word.length > 1));
+    let matched = false;
+    for (const row of candidates.toReversed()) {
+      if (!row.episode.actors.some((a) => a.id === query.id && a.incarnation === query.incarnation)) continue;
+      const speech = row.view.segments.filter(
+        (s) => s.kind === "dialogue" && s.speakerId === query.id && s.perceivedBy[holders[0]!.id] === "words",
+      );
+      if (!speech.length) continue;
+      sender.add(row);
+      if (matched) continue;
+      priority.push(row);
+      matched = speech.some(
+        (s) =>
+          "text" in s &&
+          !sceneQuotedPassage(s.text) &&
+          new Set(recallTerms(s.text).filter((word) => terms.has(word))).size >= 2,
+      );
+    }
+    if (!matched) priority.splice(1);
+    priority.unshift(...recent.slice(-1));
+  }
+  const selected: typeof candidates = [];
+  let used = 0,
+    senderFull = false;
+  for (const row of [...priority, ...shared, ...recent.toReversed(), ...rest]) {
+    if (selected.includes(row) || (senderFull && sender.has(row))) continue;
+    // An oversized correction must not leave the old words looking current.
+    if (requiresLatest.get(row)?.some((latest) => !selected.includes(latest))) continue;
+    if (used + row.bytes > bytes) {
+      if (sender.has(row)) senderFull = true;
+      continue;
+    }
+    selected.push(row);
+    used += row.bytes;
   }
   return {
     heardPlayerSpeech,

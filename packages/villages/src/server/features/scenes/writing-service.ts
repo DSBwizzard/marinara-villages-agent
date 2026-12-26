@@ -745,6 +745,7 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
+        const canHearAnswer = remote && singleSpeech && !selectedContext.protections.length;
         const format = remote
           ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
@@ -837,7 +838,11 @@ export function createSceneWriting({
             },
           ],
           metadata: [
-            ...references.filter(background).map(({ block }) => block),
+            ...references
+              .filter(
+                (part) => background(part) && (reaction || canHearAnswer || part.block.evidenceId !== "wish-outcomes"),
+              )
+              .map(({ block }) => block),
             {
               text: asides?.length
                 ? "Private subtext for the writer only. These are silent thoughts, neither actions nor dialogue.\n" +
@@ -1326,7 +1331,14 @@ export function createSceneWriting({
           ? SCENE_RELATIONSHIP_KEEP
           : "";
       const roomChange = roomAction?.operation === "change";
-      const perspectives = context.parts.filter((part) => part.contextKind === "perspective").map((part) => part.block);
+      const perspectives = context.parts
+        .filter(
+          (part) =>
+            part.contextKind === "perspective" &&
+            (part.block.evidenceId !== "wish-outcomes" ||
+              (!context.protections.length && inputComposition !== undefined)),
+        )
+        .map((part) => part.block);
       const established = context.parts.filter((part) => part.contextKind === "established").map((part) => part.block);
       const blocks = buildVenueSceneBlocks({
         direction: blocksFor([

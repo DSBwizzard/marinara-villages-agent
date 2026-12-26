@@ -17,7 +17,8 @@ import type { SocialPlan } from "../models/resident-plans.js";
 import type { ReturnCatchupCapture, VillageState } from "../models/world.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { sceneAccessContext } from "./venue-contact.js";
-import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
+import { activityIdentity, agendaBlocksFor, agendaDateKey, ordinaryAgendaBlocksFor } from "./agenda-week.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
@@ -25,6 +26,7 @@ import { routineRevision, routineRevisionMatches } from "./wish-policy.js";
 import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { retainNativeFact } from "./native-continuity.js";
+import { continuityHolderKey, continuityConstraints } from "./continuity.js";
 import { villagePresence } from "./village-projections.js";
 const localDate = (state: VillageState, at: Date) =>
   new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -63,6 +65,8 @@ export function socialPlanValid(
   const future = plan.dateKey > agendaDateKey(now);
   if (
     plan.status !== "planned" ||
+    (plan.continuation?.hold &&
+      (!plan.privateTime || !plan.personal || plan.continuation.owner !== plan.actors[0]?.id)) ||
     (plan.dateKey !== agendaDateKey(now) &&
       !(
         plan.followThrough &&
@@ -159,10 +163,27 @@ export function socialPlanValid(
           ? "original-starter"
           : undefined,
       );
+      if (
+        plan.continuation?.hold &&
+        !ordinaryAgendaBlocksFor(agenda, now).some(
+          (b) =>
+            activityIdentity(plan.dateKey, b) === plan.continuation!.key &&
+            b.venueId === plan.venueId &&
+            b.zoneId === plan.zoneId &&
+            b.startMinute <= plan.startMinute &&
+            b.endMinute >= plan.endMinute,
+        )
+      )
+        return false;
       let covered = plan.startMinute;
       for (const block of blocks.filter(
         (entry) => entry.endMinute > plan.startMinute && entry.startMinute < plan.endMinute,
       )) {
+        if (
+          plan.continuation?.hold &&
+          (block.venueId !== plan.venueId || block.zoneId !== plan.zoneId || block.purpose === "unplanned")
+        )
+          return false;
         if (block.startMinute > covered || !flexibleAgendaBlock(block) || restingAgendaBlock(block)) return false;
         covered = Math.max(covered, block.endMinute);
       }
@@ -170,6 +191,61 @@ export function socialPlanValid(
     })
   );
 }
+// Hold only an exact, still-flexible stretch of the resident's own Agenda.
+export function privateAgendaTime(
+  state: VillageState,
+  actor: string,
+  now: Date,
+  focus: { date: string; key?: string; status: string; from: string; until: string },
+  offers: SocialPlan[],
+): SocialPlan | undefined {
+  const resident = state.villagers.find((v) => v.characterId === actor);
+  if (!resident?.agenda || !focus.key || focus.status !== "planned") return;
+  const today = agendaDateKey(now) === focus.date;
+  const day = today ? now : nextPlanningDay(now);
+  if (agendaDateKey(day) !== focus.date) return;
+  const block = ordinaryAgendaBlocksFor(resident.agenda, day).find(
+    (b) => activityIdentity(focus.date, b) === focus.key,
+  );
+  if (!block?.venueId || !block.zoneId || !flexibleAgendaBlock(block) || restingAgendaBlock(block)) return;
+  const slot = agendaBlocksFor(resident.agenda, day).find(
+    (b) =>
+      b.startMinute >= block.startMinute &&
+      b.endMinute <= block.endMinute &&
+      workTime(b.startMinute) === focus.from &&
+      workTime(b.endMinute) === focus.until &&
+      flexibleAgendaBlock(b),
+  );
+  if (!slot) return;
+  const lead = state.backgroundPace === "quiet" ? 60 : 30;
+  const start = today ? Math.ceil((now.getHours() * 60 + now.getMinutes() + lead) / 15) * 15 : 0;
+  const offer = offers.find(
+    (p) => p.dateKey === focus.date && p.startMinute < slot.endMinute && p.endMinute > slot.startMinute,
+  );
+  if (offers.length && !offer) return;
+  const startMinute = Math.max(slot.startMinute, offer?.startMinute ?? start);
+  const endMinute = Math.min(slot.endMinute, offer?.endMinute ?? startMinute + 60);
+  if (endMinute - startMinute < 30) return;
+  const plan: SocialPlan = {
+    id: "",
+    dateKey: focus.date,
+    actors: [{ id: actor, incarnation: resident.incarnation }],
+    startMinute,
+    endMinute,
+    venueId: block.venueId,
+    zoneId: block.zoneId,
+    revisions: { [actor]: routineRevision(resident.agenda) },
+    kind: "avoidance",
+    status: "planned",
+    followThrough: true,
+    personal: true,
+    privateTime: true,
+    continuation: { owner: actor, key: focus.key, hold: true },
+  };
+  plan.id = "social-plan-" + memoryHash([state.seed, plan]).slice(0, 32);
+  if (!state.residentPlans.plans.some((p) => p.id === plan.id) && socialPlanValid(state, plan, now)) return plan;
+}
+
 /** Feasibility candidates are not character preferences. System chooses a plan or no change. */
 export const meetingPeriod = (minute: number) =>
   minute < 360 ? "overnight" : minute < 720 ? "morning" : minute < 1020 ? "afternoon" : "evening";
@@ -609,11 +685,13 @@ export function witnessedConversation(
   zoneId: string,
   date: string,
   plan?: SocialPlan,
+  fitted?: ReadonlySet<string>,
 ) {
   if (plan) ids = plan.actors.map((a) => a.id);
   if (ids.length < 2) return;
   return state.episodes?.records.findLast((e) => {
-    if (!e.sceneId || e.room?.placeId !== venueId || e.room.zoneId !== zoneId) return false;
+    if (!e.sceneId || (fitted && !fitted.has(e.id)) || e.room?.placeId !== venueId || e.room.zoneId !== zoneId)
+      return false;
     const at = localDate(state, new Date(e.capturedAt)),
       minute = at.getHours() * 60 + at.getMinutes();
     if (agendaDateKey(at) !== date || (plan && (minute < plan.startMinute || minute >= plan.endMinute))) return false;
@@ -632,7 +710,7 @@ export function witnessedConversation(
     );
   });
 }
-export function sceneMeeting(state: VillageState, plan: SocialPlan) {
+export function sceneMeeting(state: VillageState, plan: SocialPlan, fitted?: ReadonlySet<string>) {
   return plan.kind === "meeting" &&
     plan.followThrough &&
     plan.actors.every((a) => findCardCharacter(state, a.id)?.incarnation === a.incarnation)
@@ -643,6 +721,7 @@ export function sceneMeeting(state: VillageState, plan: SocialPlan) {
         plan.zoneId,
         plan.dateKey,
         plan,
+        fitted,
       )
     : undefined;
 }
@@ -756,6 +835,42 @@ function markAttended(village: VillageState, plan: SocialPlan) {
   )
     run.meetings = (run.meetings ?? 0) + 1;
   plan.status = "completed";
+}
+
+/** A solo visit creates an opportunity while it is actually happening.
+ * A reservation or the passage of time never proves the activity succeeded. */
+export function soloWishAt(state: VillageState, plan: SocialPlan, at: Date) {
+  if (!plan.personal || !plan.wishId || !plan.wishVersion || plan.status !== "completed" || plan.actors.length !== 1)
+    return;
+  const now = localDate(state, at),
+    minute = now.getHours() * 60 + now.getMinutes();
+  if (agendaDateKey(now) !== plan.dateKey || minute < plan.startMinute || minute >= plan.endMinute) return;
+  const owner = { kind: "actor" as const, ...plan.actors[0] };
+  const record = state.continuity.records.find((r) => r.id === plan.wishId);
+  if (
+    !record ||
+    record.owner?.id !== owner.id ||
+    record.owner.incarnation !== owner.incarnation ||
+    !state.villagers.some((r) => r.characterId === owner.id && r.incarnation === owner.incarnation)
+  )
+    return;
+  const head = record.heads[continuityHolderKey(owner)];
+  if (!head?.current || head.versionId !== plan.wishVersion) return;
+  const goal = state.continuity.versions.find((v) => v.id === head.versionId);
+  if (
+    !goal ||
+    goal.class !== "desire" ||
+    goal.closed ||
+    goal.administrative ||
+    goal.parentId ||
+    goal.wishPartner ||
+    goal.about.some((a) => a.id !== owner.id || a.incarnation !== owner.incarnation) ||
+    (goal.wishPlace && (goal.wishPlace.placeId !== plan.venueId || goal.wishPlace.zoneId !== plan.zoneId)) ||
+    continuityConstraints(state.continuity, [owner, { kind: "room", placeId: plan.venueId, zoneId: plan.zoneId }])
+      .length
+  )
+    return;
+  return { id: "solo-wish-" + memoryHash([plan.id, goal.id]), wishId: goal.rootId };
 }
 
 function recordAttendance(village: VillageState, source: VillageState, plan: SocialPlan, at: Date): void {

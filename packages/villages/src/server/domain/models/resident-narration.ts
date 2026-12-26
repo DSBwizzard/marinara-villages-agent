@@ -18,6 +18,7 @@ export type ResidentNarrationCapture = {
   room?: {
     holder: Extract<ContinuityHolder, { kind: "room" }>;
     soloEntry?: string;
+    soloWish?: string;
     supplied: ContinuityTarget[];
     provenance: string[];
     packet: ReturnType<typeof import("../rules/continuity-retrieval.js").selectRoomContinuity>["packet"];
@@ -26,7 +27,7 @@ export type ResidentNarrationCapture = {
   };
 };
 export type ResidentNarration = {
-  discovery?: { visible: string; read?: true };
+  discovery?: { visible: string; read?: true; fulfilled?: true };
   encounter?: unknown;
   reflection?: unknown;
   keep: unknown[];

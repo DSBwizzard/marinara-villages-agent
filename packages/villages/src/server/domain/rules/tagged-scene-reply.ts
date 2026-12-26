@@ -319,6 +319,9 @@ export function decodeTaggedSceneReply(
         },
         (name) => directory.resolveAlias(name)?.id ?? directory.shortCaption(name),
         !action.proposal && readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+        undefined,
+        true,
+        readset.wishOutcomes,
       );
       return {
         ...result,
@@ -427,6 +430,7 @@ export function decodeTaggedSceneReply(
           }
         : undefined,
       !readset.source.scene.unawareOccupants?.length && !meet,
+      readset.wishOutcomes,
     );
     if (!meet || !answer.value || !readset.localNpcBeats) return answer;
     const name = meet[1].trim(),

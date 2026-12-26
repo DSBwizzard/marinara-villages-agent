@@ -76,6 +76,7 @@ export function prepareContinuityKeep(
     explicitSceneEvidence?: true;
     exactObservedMemory?: boolean;
     privateReaction?: boolean;
+    reviewedWish?: boolean;
   },
 ) {
   const proposal = readContinuityProposal(
@@ -216,6 +217,69 @@ export function prepareContinuityKeep(
       : npcMemoryClass(sourceOwner.class, true, true);
   let sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
+  // Judge the contribution after binding the source and resolving inherited
+  // classes. A private thought alone cannot stand in for an external event.
+  const ownerHead = owner && record?.heads[continuityHolderKey(owner)];
+  const ownerVersion = ownerHead && collection.versions.find((v) => v.id === ownerHead.versionId);
+  const updatingOwner = owner && holders.some((h) => h.kind === "actor" && h.id === owner.id);
+  if (updatingOwner && record && (sourceOwner.class === "desire" || ownerVersion?.class === "desire")) {
+    memoryRequire(
+      ownerVersion?.class === "desire" && sourceOwner.class === "desire",
+      "A Wish cannot change its record class",
+    );
+  }
+  const fulfillment = updatingOwner && sourceOwner.class === "desire" && proposal.retire === "fulfilled";
+  if (fulfillment && owner) {
+    const aim = ownerVersion;
+    memoryRequire(
+      !record ||
+        (ownerHead?.current && aim && !aim.closed && !aim.parentId && !admission.protectedRoots.includes(record.id)),
+      "A completed Wish must still be active",
+    );
+    const partner = aim?.wishPartner;
+    const participants = sourceContext.reviewedWish ? (admission.subjects ?? []) : sourceContext.actors;
+    const matches = (actor: { id: string; incarnation: string }, id?: string) =>
+      actor.id === id && participants.some((p) => p.id === actor.id && p.incarnation === actor.incarnation);
+    const proof = sources.filter((s) => s.kind !== "self");
+    if (aim?.wishDeed || proposal.wishDeed)
+      memoryRequire(
+        proof.some((s) => s.kind === "observation" && s.actorId === owner.id && s.unitId !== "input"),
+        "A stated intention or a report cannot stand in for the owner's deed",
+      );
+    memoryRequire(
+      proof.some((s) => s.kind !== "native") &&
+        proof.every((s) => {
+          if (
+            s.episodeId !== sourceContext.episodeId &&
+            !(sourceContext.reviewedWish && (s.kind === "speech" || s.kind === "observation"))
+          )
+            return false;
+          const seen = s.perceptions.find((p) => p.actorId === owner.id);
+          if (s.kind === "native") return !!s.committedReceiptId && !!seen;
+          if (!s.actorId || (typeof partner === "object" && s.actorId !== owner.id && !matches(partner, s.actorId)))
+            return false;
+          if (aim?.about.some((subject) => subject.id === s.actorId && !matches(subject, s.actorId))) return false;
+          if (s.kind === "observation")
+            return (
+              s.unitId !== "input" &&
+              seen?.channel === "sight" &&
+              (s.actorId === owner.id || !!partner || aim?.about.some((a) => matches(a, s.actorId)))
+            );
+          return (s.kind === "speech" || s.kind === "written") && seen?.channel === "words";
+        }) &&
+        (!partner ||
+          proof.some(
+            (s) =>
+              s.actorId &&
+              s.actorId !== owner.id &&
+              ((partner !== "personal" && !(typeof partner === "object" && partner.answer)) ||
+                s.kind === "speech" ||
+                s.kind === "written") &&
+              (typeof partner !== "object" || matches(partner, s.actorId)),
+          )),
+      "A Wish needs an actual contribution from the required person",
+    );
+  }
   const otherSubject = (about ?? prior?.about ?? []).some((subject) => subject.id !== owner?.id);
   const shared =
     holders.length > 1 || (owner && !holders.every((holder) => holder.kind === "actor" && holder.id === owner.id));
@@ -350,6 +414,7 @@ export function prepareContinuityKeep(
     holders,
     ...(owner || dialogueOwner ? { owner: owner ?? dialogueOwner } : {}),
     sourceIds: sources.map((source) => source.id),
+    ...(proposal.wishDeed && { wishDeed: true as const }),
     ...(proposal.relationship ? { relationship: true } : {}),
     ...(target ? { target } : {}),
     ...(observedText !== undefined
@@ -397,6 +462,9 @@ export function prepareContinuityKeep(
       ? { screening: { ...proposal.protection, fingerprint: admission.protectionFingerprint ?? memoryHash([]) } }
       : {}),
   };
+  // Preserve all of the original conditions. The closing evidence is
+  // recorded separately and cannot rewrite the owner's goal.
+  if (fulfillment && ownerVersion && holders.length === 1) write.text = ownerVersion.text;
   return {
     header,
     write,

@@ -28,6 +28,7 @@ import { fixtureSceneState, fixtureVillageState } from "./helpers/village-storag
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { actorEpisodeView, obsoleteWhisperReport } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
 import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
@@ -1633,7 +1634,7 @@ await runCase("scene-passage/shared-date", async () => {
   }
 });
 
-function outsideVisit(guest: boolean | "witness") {
+function outsideVisit(guest: boolean | "witness", activity?: string) {
   return packagedSceneServer({
     rawCompletion: true,
     configure(world) {
@@ -1649,7 +1650,8 @@ function outsideVisit(guest: boolean | "witness") {
         });
       }
     },
-    configureScene(scene) {
+    configureScene(scene, world) {
+      if (activity) for (const block of world.villagers[0].agenda!.activeDay!.blocks) block.activity = activity;
       scene.zoneId = "exterior";
       scene.area = "outside";
       scene.sceneAttendance!.occupants[0].zoneId = "exterior";
@@ -1670,6 +1672,11 @@ function outsideVisit(guest: boolean | "witness") {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  await checkActivityPerspective();
+  await checkActivityRecall(false, "Packing the orchard picnic", true);
+  await checkActivityRecall(false, "Walking around the orchard", false);
+  await checkActivityRecall(true, "Packing the orchard picnic", false);
+  await checkActivityRecall(false, "Packing the orchard picnic", false, true);
   await checkRepeatedQuestion(false);
   await checkRepeatedQuestion(true);
   await checkReturnTie();
@@ -1885,6 +1892,92 @@ async function returnToMill(h: Host, { id, sceneRevision }: { id: string; sceneR
     payload: { venueId: "mill", zoneId: "common" },
   });
   assert.equal(entry.statusCode, 200, entry.body);
+}
+
+async function checkActivityPerspective() {
+  const h = await outsideVisit(false, "Sorting the portrait sketches");
+  const source = "I kept your portrait sketches to myself, even when Kit asked.";
+  const opinion = "I can show Rin unfinished work without worrying about an audience.";
+  try {
+    h.model.chatComplete = async () => ({
+      content: "Mara nods.\n[memories]: " + JSON.stringify([{ owner: "mara", about: "player", perspective: opinion }]),
+      finishReason: "stop",
+    });
+    await returnToMill(h, await send(h, "confidence", source));
+    for (const pressure of [false, true]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const fit = back.model.fitContext;
+        if (pressure)
+          back.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            return messages.some((m) => m.content.includes(source))
+              ? { ...result, messages: [], trimmed: true }
+              : result;
+          };
+        let calls = 0;
+        back.model.chatComplete = async (messages) => {
+          calls++;
+          const prompt = messages.map((m) => m.content).join("\n");
+          for (const line of [source, opinion]) assert.equal(prompt.split(line).length, pressure ? 1 : 2);
+          return { content: "Mara: “Take a seat.”", finishReason: "stop" };
+        };
+        const reply = await send(back, "look", "Can I have a look?");
+        assert.equal(calls, 1);
+        assert(!JSON.stringify(reply.lines).includes(opinion));
+        assert(JSON.stringify(reply.lines).includes("Take a seat."));
+        const saved = fixtureVillageState(back.records.get("villages-village").data, back.records);
+        assert.deepEqual(
+          saved.continuity.versions.filter((v) => v.relationship).map((v) => v.text),
+          [opinion],
+        );
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
+}
+
+async function checkActivityRecall(guest: boolean, activity: string, expectRecall: boolean, unrelated = false) {
+  const h = await outsideVisit(guest, activity);
+  const old = unrelated
+    ? "Kit brings ginger cake to the orchard picnic."
+    : "For the orchard picnic I would like ginger cake.";
+  const update = unrelated ? "Kit owes me money." : "For the orchard picnic I would prefer the onion rolls instead.";
+  const detour = "I hid a parcel behind the sundial.";
+  try {
+    h.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
+    await send(h, "first", old);
+    await returnToMill(h, await send(h, "change", update));
+    await returnToMill(h, await send(h, "detour", detour));
+    for (const prompt of ["Anything else for my basket?", "Where is the parcel?"]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const inputs: string[] = [];
+        back.model.chatComplete = async (messages) => {
+          inputs.push(messages.map((m) => m.content).join("\n"));
+          return { content: "Mara smiles.", finishReason: "stop" };
+        };
+        await send(back, "return", prompt);
+        await send(back, "continue", "Thanks.");
+        assert.equal(inputs.length, 2);
+        const [first, followup] = inputs;
+        assert(first.includes(activity));
+        if (prompt.includes("parcel")) assert(first.includes(detour));
+        if (expectRecall && !prompt.includes("parcel")) {
+          assert(first.includes(old) && first.indexOf(old) < first.indexOf(update));
+          assert.equal(first.split(update).length, 2);
+        } else assert(!first.includes(old) && !first.includes(update));
+        assert(!followup.includes(old) && !followup.includes(update));
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
 }
 
 async function checkRepeatedQuestion(retold: boolean) {
@@ -3271,6 +3364,18 @@ await runCase("scene-passage/voice", async () => {
   const voice = { kind: "voice" as const, actors: ["aqua"] };
   const answer = "Wait until 4:30. Then try again.";
   const read = (raw: string) => readScenePassage(raw, voice).value;
+  for (const fulfilled of ["h:1", "h:9", false]) {
+    const message = JSON.stringify({ words: answer, fulfilled });
+    const checked = readScenePassage(message, voice, undefined, false, undefined, true, {
+      "h:0": "aqua",
+      "h:1": "another",
+    }).value;
+    assert.deepEqual(
+      checked,
+      read(answer),
+      "A stale or unrelated optional answer never changes the speaker or their words",
+    );
+  }
   const room = { kind: "room" as const, actors: ["mara"], contributions: { attempt: true, words: 0 } };
   const linked = {
     ...room,
@@ -4273,6 +4378,20 @@ await runCase("scene-passage/doorway", async () => {
         activeDay: { dateKey: now.slice(0, 10), weekday: "Thursday", scheduleInformed: false, blocks: away },
       });
       w.villagers.push(distant);
+      for (const [id, text] of [
+        ["question", "I want someone to tell me whether the group is ready."],
+        ["deed", "I want to polish the gate."],
+      ]) {
+        retainNativeFact(
+          w,
+          { id, kind: "initialization", targetId: "aqua", revision: 1, text, witnesses: ["aqua"] },
+          now,
+          { class: "desire", owner: continuityActor(w, "aqua")!, current: true },
+        );
+        const aim = w.continuity.versions.find((v) => v.text === text)!;
+        if (id === "question") aim.wishPartner = "personal";
+        else aim.wishDeed = true;
+      }
       w.venues[0].zones!.find((z) => z.id === "common")!.description = "A cobalt crate sits beside a lavender key.";
     },
     configureScene(s) {
@@ -4287,6 +4406,7 @@ await runCase("scene-passage/doorway", async () => {
     const quiet = "Under the saucer.";
     h.model.chatComplete = async (m) => {
       const prompt = m.map((r) => r.content).join("\n");
+      assert(!prompt.includes("tell me whether the group"));
       assert(!prompt.includes("Start every public line"));
       assert(!prompt.includes("listeningBeyond"));
       return { content: [seen, "Mara: “" + heard + "”", quiet, sound].join("\n\n"), finishReason: "stop" };
@@ -4306,11 +4426,28 @@ await runCase("scene-passage/doorway", async () => {
       assert(!text.includes(heard));
       assert(!/cobalt|lavender/i.test(text));
       assert(text.includes("Only the addressed character replies"));
-      return { content: answer, finishReason: "stop" };
+      assert(!text.includes("polish the gate"));
+      const fulfilled = /"owner":"aqua","ref":"(h:\d+)"/.exec(text)?.[1];
+      assert(fulfilled && text.includes("tell me whether the group"));
+      return { content: JSON.stringify({ words: answer, fulfilled }), finishReason: "stop" };
     };
-    const contacted = await send(h, "first-call", "Can anyone hear me?", "say", "", "exterior");
+    const contacted = await send(h, "first-call", "We are ready. Can anyone hear me?", "say", "", "exterior");
     assert.equal(contacted.zoneId, "common");
     const { e, view } = episode(h, "first-call");
+    const saved = fixtureVillageState(h.records.get("villages-village").data, h.records);
+    const result = saved.continuity.versions.findLast((v) => v.text.includes("tell me whether the group"));
+    assert.equal(result?.closed?.reason, "fulfilled");
+    assert(
+      result.sources.some((s) => s.kind === "speech" && s.actorId === "player" && s.excerpt.includes("We are ready.")),
+    );
+    assert(!saved.continuity.versions.findLast((v) => v.text.includes("polish the gate"))?.closed);
+    assert(!JSON.stringify(contacted.lines).includes("tell me whether the group"));
+    assert(!JSON.stringify(contacted.lines).includes("fulfilled"));
+    assert(
+      !saved.continuity.versions.some(
+        (v) => v.rootId === result.rootId && v.sources.some((s) => s.kind === "observation"),
+      ),
+    );
     assert.deepEqual(
       view("aqua").map((x) => x.text),
       [answer],

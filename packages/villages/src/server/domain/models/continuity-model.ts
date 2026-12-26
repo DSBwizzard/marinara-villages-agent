@@ -30,6 +30,9 @@ export type ContinuityVersion = {
   class: ContinuityClass;
   agenda?: import("zod").infer<typeof import("../decoding/agenda-codec.js").savedAgendaEvidence>;
   relationship?: true;
+  wishPartner?: "any" | "personal" | { id: string; incarnation: string; answer?: true };
+  /** Only a completed action by the owner can achieve this aim. */
+  wishDeed?: true;
   wishPlace?: { placeId: string; zoneId: string };
   about: { id: string; incarnation: string }[];
   parentId?: string;
@@ -127,6 +130,8 @@ export type ContinuityWrite = {
   agenda?: ContinuityVersion["agenda"];
   current?: boolean;
   relationship?: true;
+  wishPartner?: ContinuityVersion["wishPartner"];
+  wishDeed?: true;
   wishPlace?: ContinuityVersion["wishPlace"];
   about?: { id: string; incarnation: string }[];
   parentId?: string;
@@ -154,6 +159,8 @@ export type ContinuityAdmission = {
   actors: { id: string; incarnation: string }[];
   /** Bound by the resident service to one witnessed utterance during a private review. */
   reconsideredSpeechId?: string;
+  /** Only the event used as evidence may supply a prior location. No room access is granted. */
+  reviewedWishPlace?: { episodeId: string; placeId: string; zoneId: string };
   relationshipActors?: { id: string; incarnation: string }[];
   subjects?: { id: string; incarnation: string }[];
   continuityRevision?: number;

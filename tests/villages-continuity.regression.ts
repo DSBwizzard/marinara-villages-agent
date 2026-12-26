@@ -778,6 +778,57 @@ await runCase("continuity/desire-closure", () => {
     [motive],
     "desire",
   );
+  const independent = source("new-motive", "mara", motive.excerpt, "scene-2", { kind: "self", perceptions: [] });
+  const fresh: ContinuityWrite = {
+    id: "new-aim",
+    holders: [mara],
+    owner: mara,
+    class: "desire",
+    text: motive.excerpt,
+    sourceIds: [independent.id],
+  };
+  const original = state.records[0].id;
+  const question = structuredClone(state);
+  const person = { id: "leo", incarnation: "one" };
+  question.versions[0].wishPartner = { ...person, answer: true };
+  const revise = (text: string) =>
+    apply(
+      question,
+      {
+        id: "revision",
+        holders: [mara],
+        target: target(question, original, [mara]),
+        text,
+        sourceIds: [independent.id],
+      },
+      [independent],
+      "revision",
+      "scene-2",
+    );
+  assert.deepEqual(rows(revise(motive.excerpt))[0].version.wishPartner, { ...person, answer: true });
+  const joint = "I want to sail a boat with Leo.";
+  assert.deepEqual(rows(revise(joint))[0].version.wishPartner, person);
+  assert.deepEqual(
+    rows(
+      protectContinuity(question, target(question, original, [mara]), [mara], "correct-goal", at, { text: joint }),
+    )[0].version.wishPartner,
+    person,
+  );
+  assert.throws(() => apply(state, fresh, [independent], "new-aim", "scene-2"), /already has this Wish/);
+  const forgotten = protectContinuity(state, target(state, original, [mara]), [mara], "forget-aim", at, {
+    forget: true,
+  });
+  const restarted = applyContinuityWrite(
+    forgotten,
+    { ...fresh, screening: { fingerprint: "screen", roots: [original], disposition: "clear" } },
+    {
+      ...context("new-aim", [independent], [], "scene-2"),
+      protectedRoots: [original],
+      protectionFingerprint: "screen",
+    },
+  );
+  assert.equal(rows(restarted).length, 1);
+  assert.notEqual(rows(restarted)[0].id, original);
   const outcome = source("sailing", "mara", "Mara sailed her own boat and chose the destination.", "scene-2", {
     kind: "observation",
   });
@@ -795,6 +846,7 @@ await runCase("continuity/desire-closure", () => {
     "scene-2",
   );
   const view = rows(closed)[0];
+  assert.equal(rows(apply(closed, fresh, [independent], "new-aim", "scene-2")).filter((r) => r.current).length, 1);
   assert.equal(view.version.text, motive.excerpt, "the desire body is the one semantic representation");
   assert.equal(view.current, false);
   assert.equal(view.version.closed?.reason, "fulfilled", "book status derives from the same retirement event");

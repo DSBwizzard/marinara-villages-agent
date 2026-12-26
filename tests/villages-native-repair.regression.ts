@@ -909,10 +909,23 @@ await runCase("native-repair/pending-target", async () => {
 await runCase("native-repair/unread-targets", async () => {
   for (const meaningful of [true, false]) {
     const f = await fixture();
+    const prior = await f.read();
     await f.repository.mutateAuthority((state) => authorLetter(state, "unread", meaningful), { memories: true });
     const checkpoint = await f.api.createCheckpoint("Unread letter", "unread-checkpoint"),
       before = await f.read();
     if (meaningful) {
+      assert.deepEqual(
+        before.continuity.records,
+        prior.continuity.records,
+        "The second letter leaves both current accounts alone until read",
+      );
+      const copy = structuredClone(before);
+      readDeliveredLetter(copy, "unread", later);
+      assert.equal(copy.mailbox.messages.unread.readAt, later);
+      assert.equal(copy.continuity.records.length, prior.continuity.records.length);
+      const owner = continuityHolderKey(continuityActor(copy, "mara")!);
+      assert.deepEqual(copy.continuity.records[0].heads[owner], prior.continuity.records[0].heads[owner]);
+      assert.equal(copy.continuity.versions.length, prior.continuity.versions.length + 1);
       await assert.rejects(f.api.restore(checkpoint.id, "unread-restore"), /unread mail needs recovery/);
       assert.deepEqual(await f.read(), before);
     } else {

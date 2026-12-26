@@ -7,6 +7,7 @@ import { readMailboxState, assertMailboxRetention } from "../decoding/mailbox-co
 import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import {
   applyContinuityWrite,
+  RepeatedWish,
   assertContinuityProvenance,
   assertContinuityKnowledge,
   continuityHolderKey,
@@ -58,6 +59,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     return {
       held: false as const,
       episode: prior,
+      repeatedWishes: new Map<string, string>(),
       acceptedIds: [] as string[],
       rejected: prior.rejectedEffects ?? [],
       replayed: true,
@@ -250,6 +252,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       admission.sourceActors,
     );
   }
+  const knownDisclosures = new Set<string>();
   for (const [ordinal, raw] of publication.keep.entries()) {
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
@@ -267,6 +270,49 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           proposal.for.every((id) => id === (phase === "written" ? mail.from.id : mail.to.id)),
         "mail stage may retain only its actual writer or reader",
       );
+      // Two unread letters can carry the same disclosure. The earlier read
+      // already taught it, so retain this letter without a second head write.
+      if (
+        phase === "read" &&
+        reading &&
+        proposal.class === "desire" &&
+        proposal.owner === mail.from.id &&
+        proposal.replace &&
+        !proposal.retire &&
+        proposal.current !== false &&
+        proposal.source.length === 1 &&
+        proposal.source[0] === "letter"
+      ) {
+        const fitted = admission.supplied.find((t) => t.id === proposal.replace);
+        const record = state.continuity.records.find((r) => r.id === proposal.replace);
+        const author = continuityHolderKey(actors[0]!);
+        const reader = continuityHolderKey(actors[1]!);
+        const head = record?.heads[reader];
+        const known = head?.current && state.continuity.versions.find((v) => v.id === head.versionId);
+        if (
+          fitted &&
+          record?.owner &&
+          continuityHolderKey(record.owner) === author &&
+          fitted.heads[author] === record.heads[author]?.revision &&
+          head &&
+          record.revision - fitted.recordRevision === head.revision - (fitted.heads[reader] ?? 0) &&
+          known &&
+          known.createdRevision > admission.continuityRevision! &&
+          known.class === "desire" &&
+          !known.closed &&
+          !known.administrative &&
+          !known.parentId &&
+          known.text === text &&
+          known.sources.length === 1 &&
+          known.sources[0]!.kind === "written" &&
+          known.sources[0]!.actorId === mail.from.id &&
+          memoryHash(known.about.map((a) => a.id)) === memoryHash(proposal.about ?? [])
+        ) {
+          knownDisclosures.add(header.id);
+          effects.push(effect);
+          continue;
+        }
+      }
       const act =
         proposal.offer?.proposer === mail.from.id
           ? "offer"
@@ -312,14 +358,17 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   }
   let continuity = state.continuity;
   let scheduledWorld = state;
+  const repeatedWishes = new Map<string, string>();
   let selection: ReturnType<typeof selectSceneEffects>;
   for (;;) {
     selection = selectSceneEffects(effects, publication.requires);
     if (selection.held) return { ...selection, episode: undefined, replayed: false };
     continuity = state.continuity;
     scheduledWorld = state;
+    repeatedWishes.clear();
     let failed = false;
     for (const id of selection.acceptedIds) {
+      if (knownDisclosures.has(id)) continue;
       const keep = prepared.get(id)!;
       try {
         assertCurrentOfferDecision(scheduledWorld, keep.write, publication.admission.at);
@@ -331,6 +380,20 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
         }
         continuity = next;
       } catch (error) {
+        // A writer can restate a fitted Wish in a new letter. Attach the
+        // reader's deferred learning to that root without revising the writer.
+        if (
+          phase === "written" &&
+          error instanceof RepeatedWish &&
+          error.existingId &&
+          !keep.write.target &&
+          keep.write.owner?.id === mail.from.id &&
+          keep.write.holders.length === 1 &&
+          keep.sources.some((s) => s.kind === "written" && s.episodeId === receipt.id && s.actorId === mail.from.id)
+        ) {
+          repeatedWishes.set(id, error.existingId);
+          continue;
+        }
         effects.find((effect) => effect.id === id)!.failure = String(error).slice(0, 2000);
         failed = true;
       }
@@ -338,7 +401,14 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     if (!failed) break;
   }
   const versions = continuity.versions.slice(state.continuity.versions.length),
-    sources = [...fittedKnowledge, ...selection.acceptedIds.flatMap((id) => prepared.get(id)!.sources)],
+    sources = [
+      ...fittedKnowledge,
+      ...selection.acceptedIds.flatMap((id) =>
+        knownDisclosures.has(id)
+          ? [mailEvidence(receipt.id, state.seed, receipt, undefined)]
+          : prepared.get(id)!.sources,
+      ),
+    ],
     grounding = new Map<string, ContinuityEvidence>(),
     holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
   for (const source of sources.filter((source) => source.episodeId === receipt.id)) {
@@ -431,5 +501,5 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   state.villagers = scheduledWorld.villagers;
   state.episodes = episodes;
   state.mailbox = mailbox;
-  return { ...selection, episode: episodes.records.at(-1)!, replayed: false };
+  return { ...selection, episode: episodes.records.at(-1)!, replayed: false, repeatedWishes };
 }

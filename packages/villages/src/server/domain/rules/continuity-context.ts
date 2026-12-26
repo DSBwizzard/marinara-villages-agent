@@ -12,7 +12,7 @@ import {
   continuityProtectionFingerprint,
   continuitySourceUnit,
 } from "./continuity.js";
-import { selectEpisodeHistory } from "./episodes.js";
+import { selectEpisodeHistory, type InvitationRecall } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
 import {
   generationActorViews,
@@ -90,6 +90,56 @@ function meetingRecall(state: VillageState, views: ReturnType<typeof generationA
   );
 }
 
+// Attach roles only to the exact, unrepaired account owned by this witness.
+// The order of a receipt's witnesses says nothing about who answered.
+function invitationRoles(state: VillageState, view: ReturnType<typeof generationActorViews>[number]) {
+  const { version: v, holder } = view;
+  const [source] = v.sources;
+  if (
+    holder.kind !== "actor" ||
+    view.repaired ||
+    v.administrative ||
+    v.sources.length !== 1 ||
+    source?.kind !== "native" ||
+    source.excerpt !== v.text ||
+    !source.committedReceiptId?.endsWith(":invitation")
+  )
+    return;
+  const decision = state.eventAttempts?.decisions?.find(
+    (d) =>
+      d.kind === "reply" &&
+      d.source?.opportunityId + ":invitation" === source.committedReceiptId &&
+      d.source?.versions.includes(v.id),
+  );
+  if (
+    !decision?.source ||
+    decision.people.length !== 2 ||
+    !decision.people.includes(holder.id) ||
+    !["accept", "decline", "counter", "agreeCounter"].includes(decision.result)
+  )
+    return;
+  const receipt = state.episodes.records
+    .find((e) => e.id === source.episodeId)
+    ?.commandReceipts.find((c) => c.id === source.committedReceiptId);
+  if (
+    receipt?.kind !== "meeting" ||
+    receipt.text !== v.text ||
+    !decision.people.every(
+      (id) =>
+        receipt.witnesses.includes(id) && continuityActor(state, id)?.incarnation === decision.source!.incarnations[id],
+    )
+  )
+    return;
+  const [offeredBy, answeredBy] = decision.people;
+  return { offeredBy, answeredBy, answer: decision.result };
+}
+type MeetingRecall = {
+  wishId?: string;
+  requiredWishId?: string;
+  sharedDialogue?: boolean;
+  invitation?: InvitationRecall;
+};
+
 /** Capture common recall once for the offered actors; context holders are not an encounter witness roster. */
 export function captureContinuityContext(
   state: VillageState,
@@ -99,7 +149,7 @@ export function captureContinuityContext(
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
   share?: number,
-  compactMeetings: boolean | { wishId?: string; sharedDialogue?: boolean } = false,
+  compactMeetings: boolean | MeetingRecall = false,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -116,6 +166,8 @@ export function captureContinuityContext(
     allViews = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs, unavailable),
     views = compactMeetings ? meetingRecall(state, allViews) : allViews,
     requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
+  if (typeof compactMeetings === "object" && compactMeetings.requiredWishId)
+    requiredIds.push(compactMeetings.requiredWishId);
   const build = (optionalShare: number) => {
     const capture = assembleContinuityCapture(
       state,
@@ -151,7 +203,7 @@ function assembleContinuityCapture(
   at: string,
   recall: RecallPriority | undefined,
   optionalShare: number,
-  prioritizeWishes?: { wishId?: string; sharedDialogue?: boolean },
+  prioritizeWishes?: MeetingRecall,
 ): ContinuityCapture {
   const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,
@@ -169,7 +221,7 @@ function assembleContinuityCapture(
       state.episodes,
       state.continuity,
       holders,
-      query,
+      prioritizeWishes?.invitation ?? query,
       12000 * optionalShare,
       undefined,
       recall,
@@ -193,7 +245,12 @@ function assembleContinuityCapture(
         (view) => view.id === entry.id && continuityHolderKey(view.holder) === continuityHolderKey(holder),
       )!;
     for (const source of view.version.sources) sourceEpisodes.add(source.episodeId);
-    return { ...entry, source: alias(continuityKnowledge(view, state.seed, "context-capture"), holder) };
+    const invitation = prioritizeWishes && invitationRoles(state, view);
+    return {
+      ...entry,
+      ...(invitation ? { invitation } : {}),
+      source: alias(continuityKnowledge(view, state.seed, "context-capture"), holder),
+    };
   });
   const contextScopes = new Map(holders.map((holder) => [holder.id, holder.incarnation])),
     interactions = history.episodes.map((view) => {

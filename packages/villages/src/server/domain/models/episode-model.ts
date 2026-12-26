@@ -29,6 +29,8 @@ export type AcceptedEpisode = {
   inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
+  /** Ordered dialogue indices. An attributed answer is a judgment about the exchange, never a Wish result. */
+  answers?: [number, number][];
   /** Exact bedroom the speaker chose to disclose on a witnessed line. */
   attended?: { actorId: string; booking: string };
   personalDecision?: {

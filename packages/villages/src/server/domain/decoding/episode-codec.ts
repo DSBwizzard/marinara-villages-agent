@@ -66,6 +66,11 @@ const episode = z
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(MAX_PASSAGE_SEGMENTS + 1),
+    answers: z
+      .array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]))
+      .min(1)
+      .max(MAX_PASSAGE_SEGMENTS)
+      .optional(),
     attended: z.object({ actorId: id, booking: id }).strict().optional(),
     personalDecision: z
       .object({ actorId: id, choice: z.enum(personalChoices), lineId: id })
@@ -705,6 +710,25 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
   );
   const lines = readSceneLines(value.segments, new Set(value.actors.map((actor) => actor.id)));
   memoryRequire(memoryHash(lines) === memoryHash(value.segments), "invalid canonical episode segments");
+  if (value.answers)
+    memoryRequire(
+      value.opportunity?.kind === "encounter" &&
+        value.actors.length === 2 &&
+        new Set(value.answers.map(([, reply]) => reply)).size === value.answers.length &&
+        value.answers.every(([i, j]) => {
+          const ask = lines[i],
+            reply = lines[j];
+          return (
+            i < j &&
+            ask?.kind === "dialogue" &&
+            reply?.kind === "dialogue" &&
+            ask.speakerId !== reply.speakerId &&
+            ask.heardBy.includes(reply.speakerId) &&
+            reply.heardBy.includes(ask.speakerId)
+          );
+        }),
+      "Invalid meeting answer roles",
+    );
   const units = new Map(value.segments.map((line) => [line.id, line]));
   memoryRequire(units.size === value.segments.length && !units.has("input"), "duplicate episode segment identity");
   for (const line of value.segments) {
