@@ -13,6 +13,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import { RecallCapacityError, fitOptionalRecall } from "./recall-capacity.js";
+import type { InvitationRecall } from "./episodes.js";
 import { captureContinuityContext } from "./continuity-context.js";
 import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 import {
@@ -51,7 +52,7 @@ import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication
 import { findLocation } from "./places.js";
 import { structuralShape } from "./venue-structure.js";
 import { selectSceneEffects, resolveNarrationEffects, type SceneEffectResult } from "./scene-acceptance.js";
-import { findCardCharacter, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
+import { findCardCharacter, planningPeople, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
@@ -442,10 +443,11 @@ export function captureResidentNarration(
   historical = false,
   share?: number,
   participantsOnly = false,
+  invitation?: InvitationRecall,
 ): ResidentNarrationCapture {
   if (share === undefined)
     return fitOptionalRecall((share) =>
-      captureResidentNarration(state, opportunity, historical, share, participantsOnly),
+      captureResidentNarration(state, opportunity, historical, share, participantsOnly, invitation),
     );
   memoryRequire(opportunity.kind !== "world", "resident narration cannot admit a world development opportunity");
   memoryRequire(
@@ -537,6 +539,11 @@ export function captureResidentNarration(
               state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id),
             ),
           sharedDialogue: participantsOnly,
+          invitation:
+            invitation ??
+            (opportunity.id.startsWith("initiative-") && !historical
+              ? { at, contacts: new Map(planningPeople(state, date).map((v) => [v.characterId, v.incarnation])) }
+              : undefined),
         },
       );
   // Booking an activity does not disclose why the owner wants it. Each

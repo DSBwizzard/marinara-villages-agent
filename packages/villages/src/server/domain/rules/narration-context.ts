@@ -10,6 +10,7 @@ import {
   sharedSceneExchange,
   recalledContributions,
   type WitnessedContribution,
+  activityRecall,
 } from "./episode-recall.js";
 import { witnessedMoment } from "./shared-encounter-recall.js";
 import { readOnlyRoomContext } from "./continuity-context.js";
@@ -509,15 +510,15 @@ export function narrationContinuityContext(
       ));
   // The visitor can ask about someone who is elsewhere. Only the local speaker's
   // own account can guide this turn. Never extend the audience or transcript.
-  if (
+  const privateVisit =
     privatePair &&
     dialogueOnlyHistory &&
     passage?.kind === "room" &&
     !passage.privateGuidance &&
     !focusedActorId &&
     actors.length === 2 &&
-    sceneHearingAudience(scene).every(([id]) => actorIds.includes(id))
-  ) {
+    sceneHearingAudience(scene).every(([id]) => actorIds.includes(id));
+  if (privateVisit) {
     const owner = actors.find((a) => a.id === writerIds[0]);
     if (owner && state.villagers.some((v) => v.characterId === owner.id)) {
       const subjects = state.villagers
@@ -886,7 +887,7 @@ export function narrationContinuityContext(
   const latest = transcript.at(-1)?.block;
   const cue = Array.isArray(latest?.transcriptAudience) ? latest.sharedExchange?.player : undefined;
   // A named addressee may corroborate a subject but cannot be the only match.
-  const historical = recalledContributions(
+  const conversation = recalledContributions(
     contributions,
     topic(recallInput),
     [recallInput, cue].join("\n"),
@@ -960,6 +961,7 @@ export function narrationContinuityContext(
   }
   const instant = local.getTime();
   const bookedEpisodes = new Set<string>();
+  const activities = new Set<string>();
   for (const booking of state.residentPlans.appointments ?? []) {
     const time = booking.time;
     if (
@@ -997,6 +999,7 @@ export function narrationContinuityContext(
       memoryHash(terms.agenda.time) !== memoryHash(time)
     )
       continue;
+    if (booking.resident.id === writerIds[0]) activities.add(booking.activity);
     const parties = ["player", booking.resident.id];
     for (const source of terms.sources) {
       if (
@@ -1018,6 +1021,22 @@ export function narrationContinuityContext(
         bookedEpisodes.add(source.episodeId);
     }
   }
+  const reunion = () => {
+    if (
+      !privateVisit ||
+      !contributions.length ||
+      scene.submissions.length ||
+      passage?.meetLocal ||
+      scene.unawareOccupants?.length ||
+      activities.size > 1
+    )
+      return;
+    const resident = scene.participants.find((p) => p.characterId === writerIds[0]);
+    if (!resident || !findCardCharacter(captured, resident.characterId)) return;
+    const activity = [...activities][0] ?? resident.doing;
+    return activityRecall(contributions, activity, [playerLabel, resident.name], episodeOrder);
+  };
+  const historical: ReturnType<typeof recalledContributions> = conversation ?? reunion();
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
   for (const { npc, met } of npcCandidates)

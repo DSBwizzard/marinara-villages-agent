@@ -132,40 +132,52 @@ export function personalFocus(
     .flatMap((offset) => {
       const day = calendarDate(at, at.getFullYear(), at.getMonth(), at.getDate() + offset, 12);
       const date = agendaDateKey(day);
-      // For a reply, an earlier appointment only displaced its own minutes.
-      // A remaining fragment can still compete with the proposed meeting.
+      // Both decisions use the same remaining minutes. Keep the original
+      // identity for continuations and retain fully displaced project history.
       const ordinary = ordinaryAgendaBlocksFor(agenda, day);
-      const blocks = offers.length ? agendaBlocksFor(agenda, day) : ordinary;
-      return blocks.flatMap((b) => {
-        if (!flexibleAgendaBlock(b) || b.purpose === "unplanned" || b.purpose === "work" || b.restKind) return [];
-        const source = offers.length
-          ? ordinary.find((o) => o.startMinute <= b.startMinute && o.endMinute >= b.endMinute)
-          : b;
-        if (!source) return [];
+      const composed = agendaBlocksFor(agenda, day);
+      return ordinary.flatMap((source) => {
+        const remaining = composed.filter(
+          (b) => flexibleAgendaBlock(b) && b.startMinute >= source.startMinute && b.endMinute <= source.endMinute,
+        );
+        if (
+          !flexibleAgendaBlock(source) ||
+          source.purpose === "unplanned" ||
+          source.purpose === "work" ||
+          source.restKind
+        )
+          return [];
         const key = activityIdentity(date, source);
-        const displaced =
-          b.project?.displaced ||
-          agenda.reservations?.some(
-            (r) =>
-              r.dateKey === date && r.startMinute < b.endMinute && r.endMinute > b.startMinute && r.continues !== key,
-          );
-        const paused = projectInterrupted(agenda, date, b);
-        if ((offset === -1 || (!offset && b.endMinute <= minute)) && !displaced && !b.project) return [];
-        const venue = state.venues.find((v) => v.id === b.venueId);
-        const room = venue?.zones?.find((z) => z.id === b.zoneId);
-        return [
-          {
-            date,
-            key,
-            from: workTime(b.startMinute),
-            until: workTime(b.endMinute),
-            activity: b.activity.slice(0, 80),
-            ...(venue ? { place: [venue.name, room?.name].filter(Boolean).join(" / ") } : {}),
-            ...(b.pursuit ? { pursuit: b.pursuit } : {}),
-            ...(b.project ? { step: b.project.step } : {}),
-            status: paused ? "paused" : displaced ? "displaced" : "planned",
-          },
-        ];
+        const paused = projectInterrupted(agenda, date, source);
+        const blocks =
+          remaining.length && !paused
+            ? remaining.map((b) => ({ ...source, startMinute: b.startMinute, endMinute: b.endMinute }))
+            : [source];
+        return blocks.flatMap((b) => {
+          const displaced =
+            b.project?.displaced ||
+            agenda.reservations?.some(
+              (r) =>
+                r.dateKey === date && r.startMinute < b.endMinute && r.endMinute > b.startMinute && r.continues !== key,
+            );
+          if (!remaining.length && !paused && !displaced) return [];
+          if ((offset === -1 || (!offset && b.endMinute <= minute)) && !displaced && !b.project) return [];
+          const venue = state.venues.find((v) => v.id === b.venueId);
+          const room = venue?.zones?.find((z) => z.id === b.zoneId);
+          return [
+            {
+              date,
+              key,
+              from: workTime(b.startMinute),
+              until: workTime(b.endMinute),
+              activity: b.activity.slice(0, 80),
+              ...(venue ? { place: [venue.name, room?.name].filter(Boolean).join(" / ") } : {}),
+              ...(b.pursuit ? { pursuit: b.pursuit } : {}),
+              ...(b.project ? { step: b.project.step } : {}),
+              status: paused ? "paused" : displaced ? "displaced" : "planned",
+            },
+          ];
+        });
       });
     })
     .sort(

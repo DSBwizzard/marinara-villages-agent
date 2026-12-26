@@ -12,7 +12,7 @@ import {
   continuityProtectionFingerprint,
   continuitySourceUnit,
 } from "./continuity.js";
-import { selectEpisodeHistory } from "./episodes.js";
+import { selectEpisodeHistory, type InvitationRecall } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
 import {
   generationActorViews,
@@ -133,6 +133,12 @@ function invitationRoles(state: VillageState, view: ReturnType<typeof generation
   const [offeredBy, answeredBy] = decision.people;
   return { offeredBy, answeredBy, answer: decision.result };
 }
+type MeetingRecall = {
+  wishId?: string;
+  requiredWishId?: string;
+  sharedDialogue?: boolean;
+  invitation?: InvitationRecall;
+};
 
 /** Capture common recall once for the offered actors; context holders are not an encounter witness roster. */
 export function captureContinuityContext(
@@ -143,7 +149,7 @@ export function captureContinuityContext(
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
   share?: number,
-  compactMeetings: boolean | { wishId?: string; requiredWishId?: string; sharedDialogue?: boolean } = false,
+  compactMeetings: boolean | MeetingRecall = false,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -197,7 +203,7 @@ function assembleContinuityCapture(
   at: string,
   recall: RecallPriority | undefined,
   optionalShare: number,
-  prioritizeWishes?: { wishId?: string; sharedDialogue?: boolean },
+  prioritizeWishes?: MeetingRecall,
 ): ContinuityCapture {
   const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,
@@ -215,7 +221,7 @@ function assembleContinuityCapture(
       state.episodes,
       state.continuity,
       holders,
-      query,
+      prioritizeWishes?.invitation ?? query,
       12000 * optionalShare,
       undefined,
       recall,

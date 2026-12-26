@@ -851,6 +851,7 @@ const personalContext = z
                 from: z.string(),
                 until: z.string(),
                 activity: z.string(),
+                alone: socialPlanSchema.optional(),
                 key: z
                   .string()
                   .regex(/^[a-f0-9]{32}$/)
@@ -1038,6 +1039,7 @@ const intention = z.union([
   z
     .object({
       answer: z.enum(["accept", "decline", "alternative"]),
+      timeAlone: id.optional(),
       instead: invitationMessage.optional(),
       counter: id.optional(),
       ...privateReason,
@@ -1055,6 +1057,7 @@ const intention = z.union([
     })
     .strict()
     .transform(({ type: _type, thought: _extra, ...decision }) => decision),
+  z.object({ timeAlone: id, outcome: outcome.optional(), ...privateReason }).strict(),
   z.object({ letter: z.string().trim().min(1).max(2000) }).strict(),
   z
     .object({
@@ -1605,6 +1608,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               "Decide first whether you want this particular company and activity " +
                 (original ? "at the offered time" : "today") +
                 '. A friendly relationship or an earlier meeting creates no obligation. If you prefer your own plans, want space or simply lack interest, return {"answer":"decline"} and stop. If you actively want these terms return {"answer":"accept"}. Treat a revised offer as a fresh decision.',
+              ...(life?.focus.some((f) => f.alone)
+                ? [
+                    'To decline and reserve your own Agenda time, use {"answer":"decline","timeAlone":"A code"} for a listed alone interval. This keeps that interval private.',
+                  ]
+                : []),
               ...(counters?.length
                 ? [
                     'Only if you want to meet and a specific obstacle rules out the invitation, you may return {"answer":"decline","counter":"one T code"}. Use the exact alternative including its activity. Do not write instead. A change of room offers time together without promising the original activity. The sender may refuse.',
@@ -1671,7 +1679,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           calendar: context.moment,
           personalPlans: life && {
             ...(preferences ? {} : life),
-            focus: life.focus.map(({ key, ...f }, i) => ({ ...f, ...(key ? { code: "A" + (i + 1) } : {}) })),
+            focus: life.focus.map(({ key, alone, ...f }, i) => ({
+              ...f,
+              ...(key ? { code: "A" + (i + 1) } : {}),
+              ...(alone ? { alone: { from: time(alone.startMinute), until: time(alone.endMinute) } } : {}),
+            })),
           },
           counters: counters?.map(({ place, plan: p }, i) => ({
             option: "T" + (i + 1),
@@ -2041,7 +2053,9 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   const independent =
     context.personal.windows &&
     "outcome" in raw &&
-    Object.keys(raw).some((key) => ["invite", "visit", "continue", "later", "thought", "letter"].includes(key));
+    Object.keys(raw).some((key) =>
+      ["invite", "visit", "continue", "timeAlone", "later", "thought", "letter"].includes(key),
+    );
   if (independent) {
     const parsed = outcome.safeParse(raw.outcome);
     // A letter settles through mail alone. Leave the visit available to review.
@@ -2106,6 +2120,17 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     payload = decision;
   }
   const intent = intention.parse(payload);
+  if ("timeAlone" in intent && intent.timeAlone) {
+    const slot = context.personal.life?.focus.find((_, i) => intent.timeAlone === "A" + (i + 1))?.alone;
+    memoryRequire(
+      slot?.privateTime &&
+        slot.actors[0]?.id === actor &&
+        ("answer" in intent
+          ? intent.answer === "decline" && !intent.counter && !intent.instead
+          : !!context.personal.initiative),
+      "Choose one available private Agenda interval",
+    );
+  }
   if ("invite" in intent && context.groundedChoices !== 5)
     memoryRequire(!intent.wish && !intent.requireHere, "Unsupported invitation detail");
   // A malformed optional interpretation must not wipe out a valid next action or
@@ -2349,6 +2374,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
     });
   }
   memoryRequire(!("answer" in intent), "There is no invitation to answer");
+  if ("timeAlone" in intent) return proposal.parse({ intent, ...privateNote(reason) });
   if ("letter" in intent) {
     memoryRequire(context.personal?.player && !roots.length, "No eligible correspondence");
     return proposal.parse({ intent, mail: { senderId: actor, text: intent.letter } });

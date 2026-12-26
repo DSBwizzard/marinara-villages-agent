@@ -712,6 +712,34 @@ export function recalledContributions(
   }
 }
 
+/** Optional background for an ordinary reunion. A name or scattered words
+ * across replies do not connect an activity to a witnessed exchange. */
+export function activityRecall(
+  rows: WitnessedContribution[],
+  activity: string,
+  names: string[],
+  episodeOrder: ReadonlyMap<string, number>,
+) {
+  const excluded = new Set(names.flatMap(recallTerms));
+  const terms = new Set(recallTerms(activity).filter((t) => t.length > 1 && !excluded.has(t)));
+  if (terms.size < 2) return;
+  const matches = new Set<SceneView>();
+  for (const row of rows) {
+    if (!row.id || row.formerSpeaker) continue;
+    const shared = new Set(recallTerms(row.text).filter((t) => terms.has(t)));
+    if (shared.size >= 2) matches.add(row.view);
+  }
+  if (!matches.size || new Set([...matches].map((v) => v.sceneId)).size > 1) return;
+  // Use the same attribution and amendment rules as a direct question.
+  // Skip competing topics and never shorten a claim away from its reply.
+  const query = [...terms].join(" ");
+  const found = recalledContributions(rows, query, query, episodeOrder);
+  if (!found) return;
+  const { primary, companions } = found;
+  const selected = new Set([primary, ...(companions ?? [])].map((v) => v.id));
+  if (selected.size === matches.size && [...matches].every((v) => selected.has(v.id))) return { primary, companions };
+}
+
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
 export function compactSceneExchange(
   { formerActors, groundedInput, letters, segments }: ReturnType<typeof projectEpisodeRecall>["interaction"],
