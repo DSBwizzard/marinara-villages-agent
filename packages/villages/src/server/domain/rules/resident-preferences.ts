@@ -143,11 +143,17 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
           'First decide whether their words changed a reviewable Wish. Return one JSON object with "review" then "next". Use "review":null for no change, otherwise "review":{"wish":"W code","basis":"one line ID","kind":"progress","text":"what changed for me"}. Use setback for a difficulty. Choose basis from the witnessed line IDs ' +
             JSON.stringify(personal.meetingReview.lines) +
             ".",
-          ...(personal.meetingReview.linked
+          ...(personal.meetingReview.personal
             ? [
-                "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
+                "Use kind fulfilled only for a Wish marked personalOutcome" +
+                  (personal.meetingReview.linked ? " or bookedForThis" : "") +
+                  " when the cited words show the whole aim was met. For a personalOutcome decide only what you gained. Never infer consent, forgiveness or a commitment. A promise or attendance alone is insufficient.",
               ]
-            : []),
+            : personal.meetingReview.linked
+              ? [
+                  "Only a Wish marked bookedForThis can be fulfilled. Use kind fulfilled only when their words demonstrate that you achieved the whole aim. A promise or attendance alone is insufficient.",
+                ]
+              : []),
           ...(personal.recent?.some((r) => r.review)
             ? ["You may review a solo visit instead using its review code."]
             : []),

@@ -739,6 +739,7 @@ export type ResidentPlanningContext = {
   personal?: z.infer<typeof personalContext>;
   // Queued reviews retain their original instructions and reply shape.
   groundedChoices?: true | 2 | 3 | 4 | 5;
+  personalWishes?: true;
   awayWishes?: string[];
   bookedMeeting?: true;
   recalledTerms?: string[];
@@ -756,7 +757,12 @@ const personalContext = z
     // Older jobs keep the choice format and sampling settings they captured.
     intentions: z.array(id).max(3).optional(),
     meetingReview: z
-      .object({ lines: z.array(id).min(1), wishes: z.array(id).min(1), linked: id.optional() })
+      .object({
+        lines: z.array(id).min(1),
+        wishes: z.array(id).min(1),
+        linked: id.optional(),
+        personal: z.array(id).min(1).optional(),
+      })
       .strict()
       .optional(),
     // Only saved replies from the previous preview can carry this evidence.
@@ -1504,6 +1510,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                     ? {
                         reviewable: true,
                         ...(context.personal.meetingReview.linked === e.id ? { bookedForThis: true } : {}),
+                        ...(context.personal.meetingReview.personal?.includes(String(e.id))
+                          ? { personalOutcome: true }
+                          : {}),
                       }
                     : {}),
                   ...(approaches.has(e.id) ? { previousApproaches: [...approaches.get(e.id)!] } : {}),
@@ -1643,7 +1652,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       ? 'After the dialogue, consider A and B separately in afterwards. Speak privately AS that person ABOUT their peer. If the exchange changes how you see the other person, give {"view":"my complete first-person impression and why, keeping what still matters"}. Base it on what you actually heard them say here. The game attaches their words. Omit citations and line numbers. An enjoyable conversation can leave a view unchanged.'
       : 'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
     review
-      ? 'What does each person now want beyond this encounter? For a new lasting ambition or change they want in a relationship, add "wish":"my concrete first-person aim" in their afterwards entry, alone or alongside a view. For a new Wish add "needs":"peer" if it requires this particular person or "needs":"any" if any companion can satisfy it. Otherwise omit needs. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes.'
+      ? 'What does each person now want beyond this encounter? For a new lasting ambition or change they want in a relationship, add "wish":"my concrete first-person aim" in their afterwards entry, alone or alongside a view. For a new Wish add "needs":"peer" if it requires this particular person' +
+        (context.personalWishes
+          ? ', "needs":"personal" if words from any companion alone can meet a private aim such as getting advice, or "needs":"any" for a shared outcome with any companion. Never use personal for consent, forgiveness, commitments or joint activity.'
+          : ' or "needs":"any" if any companion can satisfy it.') +
+        " Otherwise omit needs. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes."
       : 'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
   ];
   const text = (
@@ -2313,7 +2326,11 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               for: [owner],
               source: ["self"],
               text: wish.data,
-              ...(response.needs === "peer" || response.needs === "any" ? { needs: response.needs } : {}),
+              ...(response.needs === "peer" ||
+              response.needs === "any" ||
+              (context.personalWishes && response.needs === "personal")
+                ? { needs: response.needs }
+                : {}),
               ...(requireHere ? { requireHere: true } : {}),
             });
           }
@@ -2428,7 +2445,7 @@ export function readResidentPlanningProposal(
         heard.actorId === owner ||
         !heard.perceptions.some((p) => p.actorId === owner && p.channel === "words") ||
         (kind === "fulfilled" &&
-          (offeredReview.linked !== target.id ||
+          ((offeredReview.linked !== target.id && !offeredReview.personal?.includes(String(target.id))) ||
             base.planWishId === target.id ||
             base.keep.some((k) => asRecord(k).parent === target.id))) ||
         base.keep.some((k) => asRecord(k).replace === target.id)
@@ -2508,6 +2525,12 @@ export function readResidentPlanningProposal(
         : meetingProposal(payload, context)
       : payload,
   );
+  // A previously queued encounter never offered a personal outcome.
+  if (!context.personalWishes)
+    value.keep = value.keep.map((item) => {
+      const { needs, ...row } = asRecord(item);
+      return row.class === "desire" && needs === "personal" ? row : item;
+    });
   // A private Wish has one holder, its author. Isolate an invalid optional
   // row even when recovery starts with an already-normalized proposal.
   if (
@@ -2714,6 +2737,7 @@ const contextSchema = z
     personal: personalContext.optional(),
     groundedChoices: z.union([z.literal(true), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
     awayWishes: z.array(id).optional(),
+    personalWishes: z.literal(true).optional(),
     bookedMeeting: z.literal(true).optional(),
     recalledTerms: z.array(z.string().min(1)).max(2).optional(),
     presentPlace: z

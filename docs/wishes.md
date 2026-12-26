@@ -18,6 +18,8 @@ Current desires, complete authored identity, relationships and circumstances inf
 
 An invitation, promise, claim, gratitude or elapsed time alone does not establish a desired shared experience. Apologizing and being forgiven are different outcomes. An actual resident-only interaction can satisfy a desire without the player participating or learning about it. Private reflection can establish the owner's internal perspective; it proves no shared interaction.
 
+After the latest completed meeting, the owner can privately review a line they heard from the other participant. For a Wish that explicitly calls only for something they can learn from any companion, they can recognize fulfillment even if they never linked it to that booking. The same private Wish must have existed before the conversation and still be current. A shared activity, even one that any companion can join, still needs a matching booking. So does a goal tied to a particular person. Older Wishes keep their original requirements. A different companion can help with progress or a setback. A private review cannot settle a place requirement, change another person's knowledge or make a promise binding.
+
 ## Authority and individual knowledge
 
 The same narration response supplies the fictional development and any retained meaning. Code binds proposed changes to actual supplied entries, owner incarnations, captured heads and exact source references. Replacement preserves unrelated meanings and never targets a new entry through an invented ID.

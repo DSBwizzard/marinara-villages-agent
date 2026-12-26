@@ -103,7 +103,7 @@ const version = z
     class: z.enum(["experience", "information", "perspective", "desire", "motivation", "commitment", "open-matter"]),
     agenda: savedAgendaEvidence.optional(),
     relationship: z.literal(true).optional(),
-    wishPartner: z.union([z.literal("any"), actorReference]).optional(),
+    wishPartner: z.union([z.enum(["any", "personal"]), actorReference]).optional(),
     wishPlace: z.object({ placeId: id, zoneId: id }).strict().optional(),
     about: z
       .array(actorReference)

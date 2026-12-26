@@ -3799,6 +3799,30 @@ async function verifyInitiative(simulation: boolean) {
         );
       }
     }
+    {
+      const wish = "I want a second opinion on my sketches.";
+      const key = fitted.privateViews.find((r: any) => r.owner === "mara").key;
+      const answer = { lines: oldMeeting.lines, afterwards: { [key]: { wish, needs: "personal" } } };
+      for (const original of [false, true]) {
+        const input = structuredClone(due);
+        if (original) delete input.context.personalWishes;
+        assert.equal(
+          String(buildResidentPlanningMessages(input.context)[0].content).includes('"needs":"personal"'),
+          !original,
+        );
+        f.payload(answer);
+        const saved = await f.service.handler.generate(input);
+        const world = structuredClone(f.state);
+        f.service.handler.apply(world, input, saved, opts);
+        const after = coerceVillageState(JSON.parse(JSON.stringify(world)));
+        const created = after.continuity.versions.find((v) => v.text === wish)!;
+        assert(created);
+        assert.equal(created.wishPartner, original ? undefined : "personal");
+        assert(
+          !JSON.stringify(captureContinuityContext(after, ["leo"], "later", now.toISOString()).prompt).includes(wish),
+        );
+      }
+    }
     const wishText = "I want to fly a kite of my own design.";
     for (const privateReaction of [
       "I felt drawn to his quiet honesty.",
@@ -3995,7 +4019,7 @@ async function verifyInitiative(simulation: boolean) {
           kind: "initialization",
           targetId: by!,
           revision: 1,
-          text: "I want to learn to whistle.",
+          text: "I want to hear how someone else spent their afternoon.",
           witnesses: [by!],
         },
         f.at,
@@ -4083,6 +4107,85 @@ async function verifyInitiative(simulation: boolean) {
       ]) {
         const invalid = readResidentPlanningProposal({ next: "rest", review: { ...review, ...bad } }, c);
         assert(!invalid.keep.length && !invalid.reconsider);
+      }
+      {
+        const personal = fixture(now);
+        Object.assign(personal.state, structuredClone(later.state));
+        const goal = personal.state.continuity.versions.find((v) => v.rootId === unrelated.id)!;
+        goal.wishPartner = "personal";
+        const booked = personal.state.residentPlans.plans.find((p) => p.id === plan.id)!;
+        const nextReview = async () => {
+          personal.queued.length = 0;
+          await personal.service.reconcile(now);
+          return readResidentPlanningInput(personal.queued.find((q) => q.input.context.personal?.initiative)?.input);
+        };
+        const mixed = await nextReview();
+        assert.equal(mixed.context.personal?.meetingReview?.linked, target.id);
+        assert.deepEqual(mixed.context.personal?.meetingReview?.personal, [goal.rootId]);
+        // The invitation need not have pursued any Wish.
+        delete booked.wishId;
+        delete booked.wishVersion;
+        const input = await nextReview();
+        const messages = buildResidentPlanningMessages(input.context);
+        const choices = JSON.parse(String(messages[1].content)).activeWishes;
+        const portable = choices.find((w: any) => w.personalOutcome);
+        assert.equal(portable.id, goal.rootId);
+        assert(!choices.some((w: any) => w.bookedForThis));
+        assert(String(messages[0].content).includes("personalOutcome"));
+        const payload = { next: "rest", review: { ...review, kind: "fulfilled", wish: portable.code } };
+        const named = choices.find((w: any) => w.id === target.id);
+        assert(named.reviewable && !named.personalOutcome);
+        const forNamed = { next: "rest", review: { ...payload.review, wish: named.code } };
+        assert(!readResidentPlanningProposal(forNamed, input.context).reconsider);
+        assert(
+          readResidentPlanningProposal({ ...forNamed, review: { ...forNamed.review, kind: "progress" } }, input.context)
+            .reconsider,
+        );
+        const old = structuredClone(input);
+        delete old.context.personal!.meetingReview!.personal;
+        assert(personal.service.handler.valid(personal.state, old));
+        assert(!readResidentPlanningProposal(payload, old.context).reconsider);
+        personal.payload(payload);
+        const saved = await personal.service.handler.generate(input);
+        assert.equal(personal.calls.length, 1);
+        const recovered = personal.service.handler.recoverSavedResult!(input, [
+          savedStep(input.context.narration.opportunity.id, payload),
+        ]);
+        assert.deepEqual(recovered, saved);
+        const before = structuredClone(personal.state);
+        personal.service.handler.apply(before, input, saved, opts);
+        const after = coerceVillageState(JSON.parse(JSON.stringify(before)));
+        const result = after.continuity.versions.at(-1)!;
+        assert.equal(result.rootId, goal.rootId);
+        assert.equal(result.closed?.reason, "fulfilled");
+        assert.equal(result.text, goal.text);
+        assert(result.sources.some((s) => s.kind === "speech" && s.actorId === peer && s.unitId === words[0].id));
+        assert.equal(
+          after.continuity.versions.filter((v) => v.closed).length,
+          personal.state.continuity.versions.filter((v) => v.closed).length + 1,
+        );
+        assert.deepEqual(after.residentPlans.plans, personal.state.residentPlans.plans);
+        for (const other of [peer, "player"]) {
+          const prompt = JSON.stringify(captureContinuityContext(after, [other], "later", now.toISOString()).prompt);
+          assert(!prompt.includes(goal.text) && !prompt.includes(review.text));
+        }
+        const revision = after.continuity.revision;
+        personal.service.handler.apply(after, input, saved, opts);
+        assert.equal(after.continuity.revision, revision);
+        // A stale link to this very Wish cannot turn into an unlinked success.
+        booked.wishId = goal.rootId;
+        booked.wishVersion = "earlier";
+        assert.throws(() => personal.service.handler.valid(personal.state, input));
+        assert(!(await nextReview()).context.personal?.meetingReview?.personal);
+        delete booked.wishId;
+        delete booked.wishVersion;
+        goal.wishPartner = "any";
+        assert.throws(() => personal.service.handler.valid(personal.state, input));
+        assert(!(await nextReview()).context.personal?.meetingReview?.personal, "A duet still needs a shared outcome");
+        goal.wishPartner = "personal";
+        goal.wishPlace = { placeId: plan.venueId!, zoneId: plan.zoneId! };
+        assert.throws(() => personal.service.handler.valid(personal.state, input));
+        assert(!(await nextReview()).context.personal?.meetingReview?.personal);
       }
       for (const kind of ["progress", "setback", "fulfilled"]) {
         const payload = { next: "rest", review: { ...review, kind } };

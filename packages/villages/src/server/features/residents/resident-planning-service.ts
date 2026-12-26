@@ -41,6 +41,7 @@ import {
   captureResidentNarration,
   bookedMeetingAim,
   meetingAimVersion,
+  personalMeetingAim,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
 } from "../../domain/rules/resident-narration.js";
@@ -295,7 +296,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   }
   // A completed booking identifies the exchange. Only the owner's fitted,
   // heard words can support a later private decision about a pre-existing Wish.
-  function meetingReview(state: VillageState, capture: ResidentPlanningContext["narration"]["context"], actor: string) {
+  function meetingReview(
+    state: VillageState,
+    capture: ResidentPlanningContext["narration"]["context"],
+    actor: string,
+    includePersonal = true,
+  ) {
     if (capture.protectedRoots.length) return;
     const owner = continuityActor(state, actor);
     if (!owner) return;
@@ -359,32 +365,35 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         row.kind === "dialogue" && row.speakerId === peer.id && typeof row.id === "string" && heard.get(row.id);
       return code ? [code] : [];
     });
-    const wishes = goals
-      .filter(
-        (v) =>
-          v.at < event.capturedAt &&
-          !state.continuity.versions.some(
-            (change) =>
-              change.parentId === v.rootId &&
-              change.sources.some((s) => s.kind === "speech" && s.episodeId === event.id),
-          ),
-      )
-      .map((v) => v.rootId);
+    const eligible = goals.filter(
+      (v) =>
+        v.at < event.capturedAt &&
+        !state.continuity.versions.some(
+          (change) =>
+            change.parentId === v.rootId && change.sources.some((s) => s.kind === "speech" && s.episodeId === event.id),
+        ),
+    );
+    if (!eligible.length || !lines.length) return;
+    const wishes = eligible.map((v) => v.rootId);
     const evidence = memoryHash([
-      goals
-        .filter((v) => wishes.includes(v.rootId))
-        .map((v) => v.id)
-        .sort(),
+      eligible.map((v) => v.id).sort(),
       lines.map((code) => capture.historical[code]!.fingerprint).sort(),
     ]);
     if (plan.meetingReviews?.some((r) => r.by === actor && r.evidence === evidence)) return;
     const linked = bookedMeetingAim(state, plan);
-    if (wishes.length && lines.length)
-      return {
-        planId: plan.id,
-        evidence,
-        menu: { lines, wishes, ...(linked && wishes.includes(linked) ? { linked } : {}) },
-      };
+    const personal = includePersonal
+      ? eligible.filter((v) => personalMeetingAim(v, plan.wishId)).map((v) => v.rootId)
+      : [];
+    return {
+      planId: plan.id,
+      evidence,
+      menu: {
+        lines,
+        wishes,
+        ...(linked && wishes.includes(linked) ? { linked } : {}),
+        ...(personal.length ? { personal } : {}),
+      },
+    };
   }
   function personalOptions(
     state: VillageState,
@@ -827,6 +836,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 5 as const } : {}),
       ...(dialogueOnly
         ? {
+            personalWishes: true as const,
             awayWishes: narration.context.prompt.entries.flatMap((e) => {
               if (
                 e.class !== "desire" ||
@@ -1002,8 +1012,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         }
       }
       if (context.personal?.meetingReview) {
-        const current = meetingReview(state, context.narration.context, opportunity.actorIds[0]!);
         const offered = context.personal.meetingReview;
+        // A saved choice keeps the permissions it received, including older linked-only menus.
+        const current = meetingReview(state, context.narration.context, opportunity.actorIds[0]!, !!offered.personal);
         const plan = state.residentPlans.plans.find((p) => p.id === current?.planId);
         // Older pending menus used a root alone. Preserve the independent
         // action, while settlement still requires an authorized version.

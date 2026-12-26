@@ -4,6 +4,7 @@ import type {
   ContinuityEvidence,
   ContinuityHolder,
   ContinuityTarget,
+  ContinuityVersion,
 } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { ResidentNarration, ResidentNarrationCapture } from "../models/resident-narration.js";
@@ -160,7 +161,7 @@ const meetingWish = z
     z
       .object({
         ...personalWish,
-        needs: z.enum(["peer", "any"]).optional(),
+        needs: z.enum(["peer", "any", "personal"]).optional(),
         requireHere: z.boolean().optional(),
         text: z.string().trim().min(1),
         replace: id.optional(),
@@ -293,6 +294,13 @@ export function meetingAimVersion(
   return { v, owner };
 }
 
+// A private review cannot bypass a stale booking or settle another person's part.
+export function personalMeetingAim(v: ContinuityVersion | undefined, bookedWish?: string) {
+  return (
+    v?.wishPartner === "personal" && v.rootId !== bookedWish && !v.wishPlace && !v.about.length && !v.administrative
+  );
+}
+
 export function bookedMeetingAim(state: VillageState, plan?: VillageState["residentPlans"]["plans"][number]) {
   if (!plan?.wishVersion) return;
   const aim = meetingAimVersion(state, plan, plan.wishId);
@@ -302,7 +310,9 @@ export function bookedMeetingAim(state: VillageState, plan?: VillageState["resid
   if (
     peer &&
     v.wishPartner &&
-    (v.wishPartner === "any" || (peer.id === v.wishPartner.id && peer.incarnation === v.wishPartner.incarnation))
+    (v.wishPartner === "any" ||
+      v.wishPartner === "personal" ||
+      (peer.id === v.wishPartner.id && peer.incarnation === v.wishPartner.incarnation))
   )
     return plan.wishId;
 }
@@ -956,7 +966,7 @@ function prepareResidentNarration(
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
-    let needs: "peer" | "any" | undefined;
+    let needs: "peer" | "any" | "personal" | undefined;
     let personal = false,
       privateReaction = false,
       requireHere = false;
@@ -1140,7 +1150,8 @@ function prepareResidentNarration(
                     p.status === "completed" &&
                     p.kind === "meeting" &&
                     p.id + "-encounter" === past.opportunity?.id &&
-                    bookedMeetingAim(state, p) === proposal.replace &&
+                    (bookedMeetingAim(state, p) === proposal.replace ||
+                      personalMeetingAim(meetingAimVersion(state, p, proposal.replace)?.v, p.wishId)) &&
                     p.actors.some((a) => a.id === reflector) &&
                     p.actors.some((a) => a.id === line.actorId) &&
                     p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
@@ -1224,7 +1235,7 @@ function prepareResidentNarration(
       if (needs) {
         const peer = capture.actors.find((a) => a.id !== proposal.owner);
         if (peer && capture.actors.length === 2)
-          preparedKeep.write.wishPartner = needs === "any" ? "any" : { id: peer.id, incarnation: peer.incarnation };
+          preparedKeep.write.wishPartner = needs === "peer" ? { id: peer.id, incarnation: peer.incarnation } : needs;
       }
       if (requireHere) {
         memoryRequire(
