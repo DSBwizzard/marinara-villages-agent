@@ -1615,7 +1615,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                           ? {
                               fulfillment: context.personal.meetingReview.proofs
                                 .filter((p) => p.wish === e.id)
-                                .map(({ wish: _wish, ...proof }) => proof),
+                                .map(({ wish: _wish, ...proof }) =>
+                                  context.personal?.meetingReview?.meetings
+                                    ? proof.request
+                                      ? [proof.request, proof.basis]
+                                      : proof.basis
+                                    : proof,
+                                ),
                             }
                           : {}),
                         ...(context.personal.meetingReview.linked === e.id ? { bookedForThis: true } : {}),
@@ -2618,7 +2624,15 @@ export function readResidentPlanningProposal(
       !context.narration.context.protectedRoots.length &&
       (fromMeeting || source === "saved-intent")
     ) {
-      const parsed = wishReview.safeParse(review);
+      // The private choice cites one option. Bind both parts before storing
+      // the decision, so replay and settlement still check the original IDs.
+      const row = asRecord(review);
+      const pair = row.basis;
+      const parsed = wishReview.safeParse(
+        offeredReview.meetings && fromMeeting && Array.isArray(pair) && pair.length === 2 && !("request" in row)
+          ? { ...row, request: pair[0], basis: pair[1] }
+          : review,
+      );
       if (!parsed.success) return base;
       const { basis, request, wish, kind, text } = parsed.data;
       const owner = context.narration.opportunity.actorIds[0]!;

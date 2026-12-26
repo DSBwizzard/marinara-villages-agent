@@ -4805,9 +4805,28 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         const named = choices.find((w: any) => w.id === target.id);
         assert(named.reviewable && named.personalOutcome);
         const forNamed = { next: "rest", review: { ...payload.review, wish: named.code } };
+        const combined = {
+          next: "rest",
+          review: { ...review, wish: named.code, kind: "fulfilled", basis: [paired.request, review.basis] },
+        };
+        assert.deepEqual(
+          readResidentPlanningProposal(combined, input.context),
+          readResidentPlanningProposal(forNamed, input.context),
+        );
+        for (const basis of [
+          [review.basis, paired.request],
+          [review.basis],
+          [paired.request, review.basis, "extra"],
+          ["h:missing", review.basis],
+        ]) {
+          assert(
+            !readResidentPlanningProposal({ ...combined, review: { ...combined.review, basis } }, input.context)
+              .reconsider,
+          );
+        }
         assert(readResidentPlanningProposal(forNamed, input.context).reconsider);
         const namedResult = personal.service.handler.recoverSavedResult!(input, [
-          savedStep(input.context.narration.opportunity.id, forNamed),
+          savedStep(input.context.narration.opportunity.id, combined),
         ]);
         const spoken = structuredClone(personal.state);
         personal.service.handler.apply(spoken, input, namedResult, opts);
