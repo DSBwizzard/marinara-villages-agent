@@ -843,6 +843,15 @@ const personalContext = z
             witnessed: z.array(id).max(3).optional(),
             separateConversation: z.literal(true).optional(),
             purpose: z.string().min(1).max(480).optional(),
+            agreement: z
+              .object({
+                invitedBy: id,
+                acceptedBy: id,
+                revisedBy: id.optional(),
+                proposal: invitationMessage.optional(),
+              })
+              .strict()
+              .optional(),
             wish: id.optional(),
           })
           .strict(),
@@ -1087,7 +1096,7 @@ const wishReview = z
   .object({ basis: id, wish: id, kind: z.enum(["progress", "setback", "fulfilled"]), text: purpose })
   .strict();
 export type ResidentPlanningProposal = z.infer<typeof proposal> & {
-  reconsider?: { heard: string; view: string } | z.infer<typeof wishReview>;
+  reconsider?: { heard: string; view: string } | z.infer<typeof wishReview> | null;
 };
 
 // Label existing speech only. A returning resident with the same character ID
@@ -1194,13 +1203,16 @@ function sharedRecall(context: ResidentPlanningContext) {
       e.class === "experience" && !e.pastSubjects && typeof e.text === "string" && actors.some((a) => a.id === e.for),
   );
   return {
-    entries: facts
-      .filter((e) =>
-        actors.every((a) =>
-          facts.some((row) => typeof e.id === "string" && row.id === e.id && row.for === a.id && row.text === e.text),
-        ),
-      )
-      .map((e) => ({ for: e.for, class: e.class, text: e.text })),
+    entries: facts.flatMap((e) => {
+      if (typeof e.id !== "string" || e.for !== actors[0]?.id) return [];
+      const common = actors.map((a) => facts.find((row) => row.id === e.id && row.for === a.id && row.text === e.text));
+      if (!common.every(Boolean)) return [];
+      const invitation =
+        e.invitation && common.every((row) => JSON.stringify(row?.invitation) === JSON.stringify(e.invitation))
+          ? e.invitation
+          : undefined;
+      return [{ class: e.class, text: e.text, ...(invitation ? { invitation } : {}) }];
+    }),
     history: { episodes },
   };
 }
@@ -1631,7 +1643,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       ? 'After the dialogue, consider A and B separately in afterwards. Speak privately AS that person ABOUT their peer. If the exchange changes how you see the other person, give {"view":"my complete first-person impression and why, keeping what still matters"}. Base it on what you actually heard them say here. The game attaches their words. Omit citations and line numbers. An enjoyable conversation can leave a view unchanged.'
       : 'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
     review
-      ? 'What does each person now want beyond this encounter? For a new lasting ambition or change they want in a relationship, add "wish":"my concrete first-person aim" in their afterwards entry, alone or alongside a view. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes.'
+      ? 'What does each person now want beyond this encounter? For a new lasting ambition or change they want in a relationship, add "wish":"my concrete first-person aim" in their afterwards entry, alone or alongside a view. For a new Wish add "needs":"peer" if it requires this particular person or "needs":"any" if any companion can satisfy it. Otherwise omit needs. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes.'
       : 'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
   ];
   const text = (
@@ -2291,7 +2303,8 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
         );
         const { view, requireHere, heard } = response;
         if (context.groundedChoices === 5) {
-          if (!Object.keys(response).every((k) => ["wish", "requireHere", "view", "heard"].includes(k))) return [];
+          if (!Object.keys(response).every((k) => ["wish", "needs", "requireHere", "view", "heard"].includes(k)))
+            return [];
           const wish = purpose.safeParse(response.wish);
           if (wish.success && (requireHere === undefined || typeof requireHere === "boolean")) {
             wishes.push({
@@ -2300,6 +2313,7 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               for: [owner],
               source: ["self"],
               text: wish.data,
+              ...(response.needs === "peer" || response.needs === "any" ? { needs: response.needs } : {}),
               ...(requireHere ? { requireHere: true } : {}),
             });
           }
@@ -2383,11 +2397,16 @@ export function readResidentPlanningProposal(
 ): ResidentPlanningProposal {
   if (context.personal?.intentions && !context.personal.reply) {
     const { reconsider, ...action } = asRecord(payload);
-    const fromMeeting = source === "response" && "wish" in asRecord(action.review);
+    const offeredReview = context.personal.meetingReview;
+    const fromMeeting =
+      source === "response" &&
+      ("wish" in asRecord(action.review) ||
+        (offeredReview && "review" in action && !("visit" in asRecord(action.review))));
     const review = fromMeeting ? action.review : reconsider;
     if (fromMeeting) delete action.review;
     const base = privateProposal(source === "response" ? resolvePreference(context, action) : action, context);
-    const offeredReview = context.personal.meetingReview;
+    if (offeredReview && review === null && (fromMeeting || source === "saved-intent") && !base.mail)
+      return { ...base, reconsider: null };
     if (
       offeredReview &&
       review &&

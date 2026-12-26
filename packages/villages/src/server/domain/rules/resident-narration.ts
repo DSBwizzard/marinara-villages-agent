@@ -143,6 +143,7 @@ const meetingWish = z
     z
       .object({
         ...personalWish,
+        needs: z.enum(["peer", "any"]).optional(),
         requireHere: z.boolean().optional(),
         text: z.string().trim().min(1),
         replace: id.optional(),
@@ -250,6 +251,43 @@ const contextHolders = (capture: ResidentNarrationCapture): ContinuityHolder[] =
   ...(capture.room ? [capture.room.holder] : []),
 ];
 
+/** A booking can be inspired by any private aim. Only an explicitly
+ * compatible partner and the original version authorize joint review. */
+export function meetingAimVersion(
+  state: VillageState,
+  plan: VillageState["residentPlans"]["plans"][number],
+  id?: string,
+) {
+  if (!id || plan.kind !== "meeting") return;
+  const record = state.continuity.records.find((r) => r.id === id);
+  const owner = record?.owner;
+  if (
+    !owner ||
+    Object.keys(record.heads).length !== 1 ||
+    !plan.actors.some((a) => a.id === owner.id && a.incarnation === owner.incarnation) ||
+    !plan.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation)
+  )
+    return;
+  const head = record.heads[continuityHolderKey(owner)];
+  const v = head?.current && state.continuity.versions.find((v) => v.id === head.versionId);
+  if (!v || v.class !== "desire" || v.closed || v.parentId) return;
+  return { v, owner };
+}
+
+export function bookedMeetingAim(state: VillageState, plan?: VillageState["residentPlans"]["plans"][number]) {
+  if (!plan?.wishVersion) return;
+  const aim = meetingAimVersion(state, plan, plan.wishId);
+  if (!aim || plan.wishVersion !== aim.v.id || !aim.v.wishPartner) return;
+  const { v, owner } = aim;
+  const peer = plan.actors.find((a) => a.id !== owner.id);
+  if (
+    peer &&
+    v.wishPartner &&
+    (v.wishPartner === "any" || (peer.id === v.wishPartner.id && peer.incarnation === v.wishPartner.incarnation))
+  )
+    return plan.wishId;
+}
+
 /** One existing GM opportunity captures real attendance, complete local truth and bounded common recall. */
 export function captureResidentNarration(
   state: VillageState,
@@ -330,7 +368,10 @@ export function captureResidentNarration(
         undefined,
         share,
         {
-          wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId,
+          wishId: bookedMeetingAim(
+            state,
+            state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id),
+          ),
           sharedDialogue: participantsOnly,
         },
       );
@@ -896,6 +937,7 @@ function prepareResidentNarration(
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
+    let needs: "peer" | "any" | undefined;
     let personal = false,
       privateReaction = false,
       requireHere = false;
@@ -918,6 +960,10 @@ function prepareResidentNarration(
         const wish = meetingWish.safeParse(raw);
         if (wish.success && actorIds.includes(wish.data.owner)) {
           const goal = wish.data;
+          if ("needs" in goal) {
+            if (!goal.replace) needs = goal.needs;
+            delete goal.needs;
+          }
           if ("requireHere" in goal) {
             requireHere = goal.requireHere === true;
             delete goal.requireHere;
@@ -982,15 +1028,19 @@ function prepareResidentNarration(
         : [];
       if (value.encounter && proposal.replace && (proposal.class === "desire" || wishes.length)) {
         memoryRequire(
-          wishes.some(
-            (target) =>
-              target.for === proposal.owner &&
-              target.owner === proposal.owner &&
-              target.current === true &&
-              !target.closed &&
-              !target.parent &&
-              !target.pastOwner,
-          ) &&
+          bookedMeetingAim(
+            state,
+            state.residentPlans.plans.find((p) => p.id + "-encounter" === capture.opportunity.id),
+          ) === proposal.replace &&
+            wishes.some(
+              (target) =>
+                target.for === proposal.owner &&
+                target.owner === proposal.owner &&
+                target.current === true &&
+                !target.closed &&
+                !target.parent &&
+                !target.pastOwner,
+            ) &&
             Array.isArray(proposal.for) &&
             proposal.for.length === 1 &&
             proposal.for[0] === proposal.owner &&
@@ -1071,7 +1121,7 @@ function prepareResidentNarration(
                     p.status === "completed" &&
                     p.kind === "meeting" &&
                     p.id + "-encounter" === past.opportunity?.id &&
-                    p.wishId === proposal.replace &&
+                    bookedMeetingAim(state, p) === proposal.replace &&
                     p.actors.some((a) => a.id === reflector) &&
                     p.actors.some((a) => a.id === line.actorId) &&
                     p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
@@ -1152,6 +1202,11 @@ function prepareResidentNarration(
           },
         },
       );
+      if (needs) {
+        const peer = capture.actors.find((a) => a.id !== proposal.owner);
+        if (peer && capture.actors.length === 2)
+          preparedKeep.write.wishPartner = needs === "any" ? "any" : { id: peer.id, incarnation: peer.incarnation };
+      }
       if (requireHere) {
         memoryRequire(
           !proposal.replace && capture.room && proposal.class === "desire",

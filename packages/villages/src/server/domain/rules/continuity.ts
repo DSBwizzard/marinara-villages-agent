@@ -888,6 +888,7 @@ export function applyContinuityWrite(
         );
     }
     const version: ContinuityVersion = {
+      ...(write.wishPartner && !prior && !observedNpcDesire ? { wishPartner: write.wishPartner } : {}),
       ...(wishPlace ? { wishPlace: { ...wishPlace } } : {}),
       id: continuityVersionId(context.seed, operationId, holder),
       rootId,

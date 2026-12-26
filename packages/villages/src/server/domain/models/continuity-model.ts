@@ -30,6 +30,7 @@ export type ContinuityVersion = {
   class: ContinuityClass;
   agenda?: import("zod").infer<typeof import("../decoding/agenda-codec.js").savedAgendaEvidence>;
   relationship?: true;
+  wishPartner?: "any" | { id: string; incarnation: string };
   wishPlace?: { placeId: string; zoneId: string };
   about: { id: string; incarnation: string }[];
   parentId?: string;
@@ -127,6 +128,7 @@ export type ContinuityWrite = {
   agenda?: ContinuityVersion["agenda"];
   current?: boolean;
   relationship?: true;
+  wishPartner?: ContinuityVersion["wishPartner"];
   wishPlace?: ContinuityVersion["wishPlace"];
   about?: { id: string; incarnation: string }[];
   parentId?: string;

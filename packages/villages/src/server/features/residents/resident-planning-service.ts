@@ -39,6 +39,8 @@ import { residenceProposal } from "../../domain/rules/residence-agreement.js";
 import { planRoutineDays, restoreCapturedAgendaDay } from "../../domain/rules/resident-agenda.js";
 import {
   captureResidentNarration,
+  bookedMeetingAim,
+  meetingAimVersion,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
 } from "../../domain/rules/resident-narration.js";
@@ -368,8 +370,21 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ),
       )
       .map((v) => v.rootId);
+    const evidence = memoryHash([
+      goals
+        .filter((v) => wishes.includes(v.rootId))
+        .map((v) => v.id)
+        .sort(),
+      lines.map((code) => capture.historical[code]!.fingerprint).sort(),
+    ]);
+    if (plan.meetingReviews?.some((r) => r.by === actor && r.evidence === evidence)) return;
+    const linked = bookedMeetingAim(state, plan);
     if (wishes.length && lines.length)
-      return { lines, wishes, ...(plan.wishId && wishes.includes(plan.wishId) ? { linked: plan.wishId } : {}) };
+      return {
+        planId: plan.id,
+        evidence,
+        menu: { lines, wishes, ...(linked && wishes.includes(linked) ? { linked } : {}) },
+      };
   }
   function personalOptions(
     state: VillageState,
@@ -523,6 +538,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         peer && cardCharacters(state).find((v) => v.characterId === peer.id && v.incarnation === peer.incarnation);
       const wish =
         plan.wishId &&
+        (plan.personal ||
+          (plan.wishVersion && meetingAimVersion(state, plan, plan.wishId)?.v.id === plan.wishVersion)) &&
         capture.prompt.entries.find(
           (e) =>
             e.id === plan.wishId &&
@@ -691,21 +708,38 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const recent = completed
       .filter((v) => v !== pending)
       .slice(pending ? -3 : -4)
-      .map(({ row: { date, from, until, place, with: peer, wish } }) => ({
-        date,
-        from,
-        until,
-        place,
-        ...(peer ? { with: peer } : {}),
-        ...(wish ? { wish } : {}),
-      }));
+      .map(({ plan, row: { date, from, until, place, with: peer, wish } }) => {
+        const inviter = plan.agreement?.invitedBy;
+        const to = plan.actors.find((a) => a.id !== inviter)?.id;
+        const parties = inviter && to && { from: inviter, to };
+        const invitation = peer && parties && plan.purpose && planEvidence(state, plan, eligible, actor, false);
+        if (invitation) rememberPlan(capture, invitation);
+        return {
+          date,
+          from,
+          until,
+          place,
+          ...(peer ? { with: peer } : {}),
+          ...(wish ? { wish } : {}),
+          ...(invitation && parties && plan.purpose
+            ? {
+                agreement: {
+                  invitedBy: parties.from,
+                  acceptedBy: plan.agreement?.countered ? parties.from : parties.to,
+                  ...(plan.agreement?.countered ? { revisedBy: parties.to } : {}),
+                  ...(plan.agreement?.addressed ? { proposal: plan.purpose } : {}),
+                },
+              }
+            : {}),
+        };
+      });
     return {
       plans,
       personal: {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
-        ...(!reply ? { meetingReview: meetingReview(state, capture, actor) } : {}),
+        ...(!reply ? { meetingReview: meetingReview(state, capture, actor)?.menu } : {}),
         ...(!reply
           ? {
               initiative: {
@@ -969,7 +1003,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       }
       if (context.personal?.meetingReview) {
         const current = meetingReview(state, context.narration.context, opportunity.actorIds[0]!);
-        if (!current || memoryHash(current) !== memoryHash(context.personal.meetingReview))
+        const offered = context.personal.meetingReview;
+        const plan = state.residentPlans.plans.find((p) => p.id === current?.planId);
+        // Older pending menus used a root alone. Preserve the independent
+        // action, while settlement still requires an authorized version.
+        const legacy = offered.linked && plan?.wishId === offered.linked && !plan.wishVersion;
+        if (
+          !current ||
+          memoryHash(current.menu) !== memoryHash(legacy ? { lines: offered.lines, wishes: offered.wishes } : offered)
+        )
           throw new ObsoleteBackgroundWork("A meeting or a private Wish changed.");
       }
       if (context.personal?.initiative?.visits.length) {
@@ -1482,7 +1524,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         choice = saved.proposal as { intent?: object; reconsider?: unknown },
         proposal = readResidentPlanningProposal(
           input.context.personal
-            ? choice.reconsider
+            ? choice.reconsider !== undefined
               ? { ...choice.intent, reconsider: choice.reconsider }
               : choice.intent
             : saved.proposal,
@@ -1628,11 +1670,26 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const by = opportunity.actorIds[0]!;
       // A resident can move on without writing an interpretation. Retire the
       // prompt once, without inventing a thought or modifying a Wish.
+      const meeting = input.context.personal?.meetingReview;
+      if (proposal.reconsider === null && meeting) {
+        const review = meetingReview(state, capture.context, by);
+        const attended = next.residentPlans.plans.find((p) => p.id === review?.planId);
+        if (review && attended)
+          attended.meetingReviews = [
+            ...(attended.meetingReviews ?? []).filter((r) => r.by !== by),
+            { by, evidence: review.evidence },
+          ];
+      }
       const considered = intent && "outcome" in intent ? intent.outcome : undefined;
       const finished =
         considered?.kind === "unchanged"
           ? considered.visit
-          : !considered && !proposal.reconsider && input.context.personal?.life && intent && !("letter" in intent)
+          : !meeting &&
+              !considered &&
+              !proposal.reconsider &&
+              input.context.personal?.life &&
+              intent &&
+              !("letter" in intent)
             ? input.context.personal.recent?.find((v) => v.review)?.review
             : undefined;
       if (finished) {
@@ -1714,7 +1771,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   },
                 }
               : {}),
-            ...(linkedWish ? { wishId: linkedWish } : {}),
+            ...(linkedWish ? { wishId: linkedWish, wishVersion: meetingAimVersion(next, p, linkedWish)?.v.id } : {}),
           })),
           activity: message,
         };
@@ -1783,7 +1840,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 purpose: intent.instead,
                 ...(input.context.groundedChoices === 5
                   ? {
-                      ...(sameRoom && original.wishId ? { wishId: original.wishId } : {}),
+                      ...(sameRoom && original.wishId
+                        ? { wishId: original.wishId, wishVersion: original.wishVersion }
+                        : {}),
                       agreement: {
                         invitedBy: personal.reply.by,
                         countered: true as const,
