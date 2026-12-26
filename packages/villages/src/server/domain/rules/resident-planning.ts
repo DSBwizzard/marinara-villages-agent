@@ -1151,8 +1151,6 @@ const proposal = z
   .transform(({ type: _format, source: _label, ...value }) => value);
 const wishReview = z
   .object({
-    with: id.optional(),
-    quote: z.string().trim().min(1).max(600).optional(),
     basis: id,
     request: id.optional(),
     wish: id,
@@ -1160,8 +1158,42 @@ const wishReview = z
     text: purpose,
   })
   .strict();
+const witnessedReview = wishReview.extend({ with: id, text: motivation });
+
+// Match excerpts to one witnessed contribution or exchange. The saved
+// decision and its replay use the original evidence IDs.
+function citedMeeting(context: ResidentPlanningContext, review: Record<string, unknown>, wish: string) {
+  const offered = context.personal!.meetingReview!;
+  const history = context.narration.context.historical;
+  if ("request" in review) return;
+  const lines = offered.meetings!.filter((m) => m.wish === wish && m.with === review.with).flatMap((m) => m.lines);
+  const literal = (s: string) =>
+    s.normalize().replace(/[’‘]/gu, "'").replace(/[“”]/gu, '"').replace(/\s+/gu, " ").trim();
+  const cites = (code: string, quote: unknown) =>
+    typeof quote === "string" &&
+    quote.length <= 600 &&
+    !!literal(quote) &&
+    !!history[code] &&
+    literal(history[code]!.excerpt).includes(literal(quote));
+  const quote = review.basis;
+  if (Array.isArray(quote)) {
+    if (quote.length !== 2 || review.kind !== "fulfilled") return;
+    const choices = offered.proofs?.filter(
+      (p) =>
+        p.wish === wish &&
+        lines.includes(p.basis) &&
+        p.request &&
+        cites(p.request, quote[0]) &&
+        cites(p.basis, quote[1]),
+    );
+    if (choices?.length !== 1) return;
+    return { ...review, request: choices[0].request, basis: choices[0].basis };
+  }
+  const matches = lines.filter((code) => cites(code, quote));
+  if (matches.length === 1) return { ...review, basis: matches[0] };
+}
 export type ResidentPlanningProposal = z.infer<typeof proposal> & {
-  reconsider?: { heard: string; view: string } | z.infer<typeof wishReview> | null;
+  reconsider?: { heard: string; view: string } | z.infer<typeof wishReview> | z.infer<typeof witnessedReview> | null;
 };
 
 // Label existing speech only. A returning resident with the same character ID
@@ -1609,19 +1641,21 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                         ...(context.personal.meetingReview.meetings && {
                           meetings: context.personal.meetingReview.meetings
                             .filter((m) => m.wish === e.id)
-                            .map(({ wish: _wish, ...meeting }) => meeting),
+                            .map(({ wish: _wish, ...meeting }) => {
+                              const proof = context.personal?.meetingReview?.proofs?.find(
+                                (p) => p.wish === e.id && meeting.lines.includes(p.basis),
+                              );
+                              return {
+                                ...meeting,
+                                fulfillment: proof ? (proof.request ? "request and answer" : "one contribution") : null,
+                              };
+                            }),
                         }),
-                        ...(context.personal.meetingReview.proofs
+                        ...(!context.personal.meetingReview.meetings && context.personal.meetingReview.proofs
                           ? {
                               fulfillment: context.personal.meetingReview.proofs
                                 .filter((p) => p.wish === e.id)
-                                .map(({ wish: _wish, ...proof }) =>
-                                  context.personal?.meetingReview?.meetings
-                                    ? proof.request
-                                      ? [proof.request, proof.basis]
-                                      : proof.basis
-                                    : proof,
-                                ),
+                                .map(({ wish: _wish, ...proof }) => proof),
                             }
                           : {}),
                         ...(context.personal.meetingReview.linked === e.id ? { bookedForThis: true } : {}),
@@ -2624,31 +2658,22 @@ export function readResidentPlanningProposal(
       !context.narration.context.protectedRoots.length &&
       (fromMeeting || source === "saved-intent")
     ) {
-      // The private choice cites one option. Bind both parts before storing
-      // the decision, so replay and settlement still check the original IDs.
       const row = asRecord(review);
-      const pair = row.basis;
-      const parsed = wishReview.safeParse(
-        offeredReview.meetings && fromMeeting && Array.isArray(pair) && pair.length === 2 && !("request" in row)
-          ? { ...row, request: pair[0], basis: pair[1] }
-          : review,
-      );
-      if (!parsed.success) return base;
-      const { basis, request, wish, kind, text } = parsed.data;
       const owner = context.narration.opportunity.actorIds[0]!;
-      const target = activeWishes(context, owner).find((_, i) => wish === "W" + (i + 1));
-      if (!target || !offeredReview.lines.includes(basis)) return base;
+      const target = activeWishes(context, owner).find((_, i) => row.wish === "W" + (i + 1));
+      if (!target) return base;
+      const parsed = offeredReview.meetings
+        ? witnessedReview.safeParse(fromMeeting ? citedMeeting(context, row, String(target.id)) : review)
+        : wishReview.safeParse(review);
+      if (!parsed.success) return base;
+      const { basis, request, kind, text } = parsed.data;
+      if (!offeredReview.lines.includes(basis)) return base;
       const heard = context.narration.context.historical[basis];
-      if (offeredReview.meetings) {
-        const { with: peer, quote } = parsed.data;
-        if (
-          !quote ||
-          !heard?.excerpt.includes(quote) ||
-          !offeredReview.meetings.some((m) => m.with === peer && m.wish === target.id && m.lines.includes(basis))
-        )
-          return base;
-      }
       if (
+        (offeredReview.meetings &&
+          !offeredReview.meetings.some(
+            (m) => m.with === row.with && m.wish === target.id && m.lines.includes(basis),
+          )) ||
         !offeredReview.wishes.includes(String(target.id)) ||
         !heard ||
         (heard.kind !== "speech" && heard.kind !== "observation") ||

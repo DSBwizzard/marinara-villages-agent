@@ -4476,12 +4476,12 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         const wish = packet.activeWishes.find((w: any) => w.id === project.rootId);
         const cite = {
           with: wish.meetings[0].with,
-          quote: input.context.narration.context.historical[proof.basis]!.excerpt,
+          basis: input.context.narration.context.historical[proof.basis]!.excerpt,
         };
         const update = check.service.handler.recoverSavedResult!(input, [
           savedStep(input.context.narration.opportunity.id, {
             next: "rest",
-            review: { ...cite, wish: wish.code, basis: proof.basis, kind: "progress", text: "The frame holds." },
+            review: { ...cite, wish: wish.code, kind: "progress", text: "The frame holds." },
           }),
         ]);
         const tomorrow = new Date(now.getTime() + 86400000);
@@ -4508,7 +4508,7 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         const response = check.service.handler.recoverSavedResult!(input, [
           savedStep(input.context.narration.opportunity.id, {
             next: "rest",
-            review: { ...cite, wish: wish.code, basis: proof.basis, kind: "fulfilled", text: "My kite is done." },
+            review: { ...cite, wish: wish.code, kind: "fulfilled", text: "My kite is done." },
           }),
         ]);
         check.service.handler.apply(check.state, input, response, opts);
@@ -4586,7 +4586,9 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
       const utterances = menu.continuity.history.episodes.flatMap((e: any) => e.segments).filter((s: any) => s.basis);
       const words = utterances.filter((s: any) => s.speakerId === peer);
       assert(target && words.length === 1 && words[0].speakerId === peer);
-      assert.deepEqual(target.meetings, [{ with: peer, date: plan.dateKey, lines: [words[0].basis] }]);
+      assert.deepEqual(target.meetings, [
+        { with: peer, date: plan.dateKey, lines: [words[0].basis], fulfillment: "one contribution" },
+      ]);
       const own = utterances.find((s: any) => s.speakerId === owner);
       assert(own && unrelated.meetings[0].lines.includes(own.basis));
       for (const answer of [
@@ -4614,8 +4616,7 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
       const review = {
         wish: target.code,
         with: peer,
-        basis: words[0].basis,
-        quote: words[0].text,
+        basis: words[0].text,
         kind: "progress",
         text: "I can use what I heard.",
       };
@@ -4636,8 +4637,7 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
             ...review,
             kind: "fulfilled",
             wish: offered.code,
-            basis: input.context.personal!.meetingReview!.lines[0],
-            quote: input.context.narration.context.historical[input.context.personal!.meetingReview!.lines[0]]!.excerpt,
+            basis: input.context.narration.context.historical[input.context.personal!.meetingReview!.lines[0]]!.excerpt,
           },
         };
         const saved = repeated.service.handler.recoverSavedResult(input, [
@@ -4652,16 +4652,32 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         assert.equal(continuing?.wishVersion, aim.id);
       }
       assert(readResidentPlanningProposal({ next: "rest", review: { ...review, wish: unrelated.code } }, c).reconsider);
+      // A short quotation present in both speakers' lines must not select
+      // an arbitrary first match. An unambiguous excerpt can still bind.
+      const competing = structuredClone(c);
+      const offered = competing.narration.context.historical;
+      offered[own.basis]!.excerpt = "Quiet, or busier than you thought?";
+      for (const [basis, valid] of [
+        ["Quiet", false],
+        ["thank you.", true],
+        [" ", false],
+      ] as const) {
+        const result = readResidentPlanningProposal(
+          { next: "rest", review: { ...review, wish: unrelated.code, basis } },
+          competing,
+        );
+        assert.equal(!!result.reconsider, valid);
+      }
       for (const bad of [
         { wish: unrelated.code, kind: "fulfilled" },
         { basis: "self" },
         { basis: "h:missing" },
-        { basis: own.basis, quote: own.text },
+        { basis: own.text },
         { basis: "constructor" },
         { with: owner },
         { with: undefined },
-        { quote: "From a different meeting." },
-        { quote: undefined },
+        { basis: "From a different meeting." },
+        { basis: undefined },
         { wish: "W99" },
         { kind: "unknown" },
       ]) {
@@ -4706,7 +4722,10 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         }
         assert(
           readResidentPlanningProposal(
-            { next: "rest", review: { ...review, kind: "fulfilled", wish: unrelated.code, request: paired.request } },
+            {
+              next: "rest",
+              review: { ...review, kind: "fulfilled", wish: unrelated.code, basis: [own.text, review.basis] },
+            },
             mixed.context,
           ).reconsider,
         );
@@ -4740,7 +4759,7 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
             ...review,
             kind: "fulfilled",
             wish: code,
-            basis: proof,
+            basis: played.context.narration.context.historical[proof]!.excerpt,
           },
         };
         assert(!readResidentPlanningProposal(change, played.context).reconsider);
@@ -4771,7 +4790,8 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         const legacy = {
           next: { visit: priorMenu.soloOutings[0].code, activity: "Practise drawing." },
           review: {
-            ...review,
+            text: review.text,
+            basis: words[0].basis,
             kind: "fulfilled",
             wish: priorMenu.activeWishes.find((w: any) => w.id === target.id).code,
           },
@@ -4795,7 +4815,13 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         assert(String(messages[0].content).includes("personalOutcome"));
         const payload = {
           next: "rest",
-          review: { ...review, kind: "fulfilled", wish: portable.code, request: paired.request },
+          review: {
+            ...review,
+            kind: "fulfilled",
+            wish: portable.code,
+            basis: [own.text, review.basis],
+            text: "a".repeat(206),
+          },
         };
         for (const request of [undefined, "h:missing", review.basis])
           assert(
@@ -4805,28 +4831,21 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         const named = choices.find((w: any) => w.id === target.id);
         assert(named.reviewable && named.personalOutcome);
         const forNamed = { next: "rest", review: { ...payload.review, wish: named.code } };
-        const combined = {
-          next: "rest",
-          review: { ...review, wish: named.code, kind: "fulfilled", basis: [paired.request, review.basis] },
-        };
-        assert.deepEqual(
-          readResidentPlanningProposal(combined, input.context),
-          readResidentPlanningProposal(forNamed, input.context),
-        );
+        assert.equal(named.meetings[0].fulfillment, "request and answer");
         for (const basis of [
-          [review.basis, paired.request],
+          [review.basis, own.text],
           [review.basis],
-          [paired.request, review.basis, "extra"],
+          [own.text, review.basis, "extra"],
           ["h:missing", review.basis],
         ]) {
           assert(
-            !readResidentPlanningProposal({ ...combined, review: { ...combined.review, basis } }, input.context)
+            !readResidentPlanningProposal({ ...forNamed, review: { ...forNamed.review, basis } }, input.context)
               .reconsider,
           );
         }
         assert(readResidentPlanningProposal(forNamed, input.context).reconsider);
         const namedResult = personal.service.handler.recoverSavedResult!(input, [
-          savedStep(input.context.narration.opportunity.id, combined),
+          savedStep(input.context.narration.opportunity.id, forNamed),
         ]);
         const spoken = structuredClone(personal.state);
         personal.service.handler.apply(spoken, input, namedResult, opts);
@@ -4837,16 +4856,27 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         );
         assert(
           readResidentPlanningProposal(
-            { ...forNamed, review: { ...forNamed.review, request: undefined, kind: "progress" } },
+            { ...forNamed, review: { ...forNamed.review, basis: review.basis, kind: "progress" } },
             input.context,
           ).reconsider,
         );
         const old = structuredClone(input);
         delete old.context.personal!.meetingReview!.meetings;
+        const admittedReview = {
+          wish: portable.code,
+          kind: "fulfilled",
+          text: review.text,
+          basis: paired.basis,
+          request: paired.request,
+        };
+        assert.deepEqual(
+          readResidentPlanningProposal({ next: "rest", review: admittedReview }, old.context).reconsider,
+          admittedReview,
+        );
         delete old.context.personal!.meetingReview!.personal;
         delete old.context.personal!.meetingReview!.proofs;
         assert(personal.service.handler.valid(personal.state, old));
-        assert(!readResidentPlanningProposal(payload, old.context).reconsider);
+        assert(!readResidentPlanningProposal({ next: "rest", review: admittedReview }, old.context).reconsider);
         personal.payload(payload);
         const saved = await personal.service.handler.generate(input);
         assert.equal(personal.calls.length, 1);
