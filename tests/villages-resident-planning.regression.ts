@@ -3615,6 +3615,50 @@ async function verifyInitiative(simulation: boolean) {
       const result = readResidentPlanningProposal({ lines: oldMeeting.lines, keep: [row] }, due.context);
       assert.deepEqual(result.keep, []);
     }
+    {
+      const lines = Array.from({ length: 9 }, (_, i) => ({
+        speakerId: i % 2 ? "leo" : "mara",
+        text: "A short answer " + i,
+      }));
+      for (const edit of [{ text: "An unsupported revision." }, { retire: "fulfilled" }]) {
+        const payload = {
+          lines,
+          afterwards: { mara: { view: "I trust his answers." } },
+          keep: [{ class: "desire", owner: "mara", for: ["mara"], replace: root, ...edit }],
+        };
+        f.payload(payload);
+        const saved = await f.service.handler.generate(due);
+        assert.deepEqual(
+          f.service.handler.recoverSavedResult!(due, [savedStep(due.context.narration.opportunity.id, payload)]),
+          saved,
+        );
+        const copy = structuredClone(f.state);
+        f.service.handler.apply(copy, due, saved, opts);
+        const after = coerceVillageState(copy);
+        const episode = after.episodes.records.find((e) => e.opportunity?.id === due.context.narration.opportunity.id)!;
+        assert.deepEqual(
+          episode.segments.map((s) => [s.speakerId, s.content]),
+          lines.map((l) => [l.speakerId, l.text]),
+        );
+        assert.deepEqual(
+          after.continuity.versions.filter((v) => v.rootId === root),
+          f.state.continuity.versions.filter((v) => v.rootId === root),
+        );
+        const playback = weeklyPlanner(after, plan.dateKey).events.find((e) => e.kind === "meeting")!;
+        assert.equal(playback.lines.length, lines.length);
+        assert(playback.changes.some((c) => c.after === "I trust his answers."));
+      }
+      for (const invalid of [
+        lines.map((l) => ({ ...l, text: "A".repeat(600) })),
+        lines.map((l, i) => ({ ...l, speakerId: i ? "leo" : "mara" })),
+        [...lines, { speakerId: "player", text: "Not here." }],
+      ]) {
+        f.payload({ lines: invalid });
+        await assert.rejects(async () =>
+          f.service.handler.apply(structuredClone(f.state), due, await f.service.handler.generate(due), opts),
+        );
+      }
+    }
     for (const action of ["continue", "revise", "withdraw", "wrong-owner"]) {
       const owner = action === "wrong-owner" ? "leo" : "mara";
       const text = "I want to fly my kite at dusk.";

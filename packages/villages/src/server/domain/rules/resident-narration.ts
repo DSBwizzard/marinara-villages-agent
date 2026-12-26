@@ -66,6 +66,8 @@ import { ObsoleteBackgroundWork, RESIDENT_SOURCE_REQUIRED } from "./work-failure
 
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
+// A private view can cite seven contributions plus the listener's own reaction.
+const maxPeerLines = 7;
 const encounter = z
   .object({
     opportunityId: id,
@@ -88,7 +90,22 @@ const encounter = z
           .strict(),
       )
       .min(1)
-      .max(8),
+      .max(2 * maxPeerLines)
+      // A short exchange can split into more than eight turns. Preserve every
+      // line only within the original text budget and both listeners' evidence limits.
+      .refine((lines) => {
+        if (lines.length <= 8) return true;
+        const speakers = new Map<string, number>();
+        for (const l of lines) {
+          if (!l.speakerId || l.kind === "narration") return false;
+          speakers.set(l.speakerId, (speakers.get(l.speakerId) ?? 0) + 1);
+        }
+        return (
+          speakers.size === 2 &&
+          [...speakers.values()].every((n) => n <= maxPeerLines) &&
+          lines.reduce((n, l) => n + l.text.length, 0) <= 8 * 600
+        );
+      }),
   })
   .strict()
   .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
@@ -111,7 +128,7 @@ const witnessedReaction = privatePerspective
     for: singleResident,
     owner: id.optional(),
     about: singleResident,
-    source: z.union([z.array(label).min(1).max(7), label.transform((value) => [value])]),
+    source: z.union([z.array(label).min(1).max(maxPeerLines), label.transform((value) => [value])]),
     current: z.literal(true).optional(),
     independent: z.literal(true).optional(),
   })
@@ -148,14 +165,16 @@ const meetingWish = z
         text: z.string().trim().min(1),
         replace: id.optional(),
         retire: z.literal("withdrawn").optional(),
-        source: z.tuple([z.literal("self")]),
+        // Classify an incomplete private update as independent. The normal
+        // continuity validator still requires evidence before any write.
+        source: z.tuple([z.literal("self")]).optional(),
       })
       .strict()
       .refine((goal) => !goal.retire || !!goal.replace),
     z
       // Recognize a private update before validating the amount of evidence.
       // An unusable citation list leaves the Wish open without losing the meeting.
-      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label) })
+      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label).optional() })
       .strict(),
   ])
   .refine((w) => w.owner === w.for[0]);
@@ -167,12 +186,12 @@ const savedPrivatePerspective = z.union([
       source: z
         .array(z.object({ segment: label }).strict())
         .min(1)
-        .max(7),
+        .max(maxPeerLines),
     })
     .strict()
     .transform(({ for: owner, self: _self, ...row }) => ({ ...row, owner })),
   privatePerspective
-    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(7) })
+    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(maxPeerLines) })
     .strict()
     .transform(({ for: [owner], ...row }) => ({ ...row, owner })),
 ]);
@@ -969,7 +988,7 @@ function prepareResidentNarration(
             delete goal.requireHere;
           }
           row =
-            goal.retire === "fulfilled"
+            goal.retire === "fulfilled" && goal.source
               ? {
                   ...goal,
                   source: [
