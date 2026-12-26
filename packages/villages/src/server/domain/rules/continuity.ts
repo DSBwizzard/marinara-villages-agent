@@ -532,6 +532,65 @@ export function witnessedMemoryText(sources: ContinuityEvidence[]) {
     .join("\n");
 }
 
+// A new reaction can restate an active aim. Compare the owner's current
+// terms, never a bystander's account or another incarnation's history.
+export class RepeatedWish extends Error {
+  constructor(readonly existingId?: string) {
+    super("Memory: The owner already has this Wish");
+  }
+}
+
+function checkDistinctWish(
+  collection: ContinuityCollection,
+  holder: ContinuityHolder,
+  proposal: ContinuityVersion,
+  context: ContinuityAdmission,
+) {
+  if (
+    !collection.versions.some(
+      (v) => v.class === "desire" && v.rootId !== proposal.rootId && v.text.trim() === proposal.text.trim(),
+    )
+  )
+    return;
+  const key = continuityHolderKey(holder);
+  const blocked = continuityProtectionUnits(collection, holder, new Map());
+  for (const unit of context.blockedSources?.[key] ?? []) blocked.add(unit);
+  const matches = continuityViews(collection, holder, context.at, blocked).filter(
+    ({ current, owner, version: v }) =>
+      current &&
+      owner &&
+      continuityHolderKey(owner) === key &&
+      v.rootId !== proposal.rootId &&
+      v.class === "desire" &&
+      !v.closed &&
+      !v.parentId &&
+      v.text.trim() === proposal.text.trim() &&
+      v.wishDeed === proposal.wishDeed &&
+      same(v.wishPlace, proposal.wishPlace) &&
+      same(v.wishPartner, proposal.wishPartner) &&
+      v.about.length === proposal.about.length &&
+      v.about.every((a) => proposal.about.some((b) => a.id === b.id && a.incarnation === b.incarnation)),
+  );
+  if (matches.length) {
+    const [only] = matches;
+    const fitted =
+      only &&
+      !only.repaired &&
+      context.supplied.some(
+        (t) => t.id === only.id && t.recordRevision === only.recordRevision && t.heads[key] === only.headRevision,
+      );
+    throw new RepeatedWish(matches.length === 1 && fitted ? only.id : undefined);
+  }
+}
+
+// A new aim can still require the same person without being a question.
+function revisedPartner(previous: ContinuityVersion, text: string) {
+  const p = previous.wishPartner;
+  return typeof p === "object" && p.answer && text.trim() !== previous.text.trim()
+    ? { id: p.id, incarnation: p.incarnation }
+    : p;
+}
+
 /** One common write; the feature commits its result with the episode/native receipts in the Village CAS. */
 export function applyContinuityWrite(
   collection: ContinuityCollection,
@@ -883,11 +942,22 @@ export function applyContinuityWrite(
       memoryRequire(kind === "desire" && !parentId && !room, "Only a Wish can require a place");
       if (write.wishPlace || write.retire === "fulfilled")
         memoryRequire(
-          context.room?.placeId === wishPlace.placeId && context.room.zoneId === wishPlace.zoneId,
+          (context.room?.placeId === wishPlace.placeId && context.room.zoneId === wishPlace.zoneId) ||
+            (!write.wishPlace &&
+              write.retire === "fulfilled" &&
+              context.reviewedWishPlace?.placeId === wishPlace.placeId &&
+              context.reviewedWishPlace.zoneId === wishPlace.zoneId &&
+              sources.some((s) => s.kind !== "self" && s.episodeId === context.reviewedWishPlace!.episodeId)),
           "This Wish requires its chosen Zone",
         );
     }
+    const wishPartner = prior ? revisedPartner(prior, text) : !observedNpcDesire ? write.wishPartner : undefined;
+    const wishDeed = prior?.wishDeed ?? (!prior && !observedNpcDesire ? write.wishDeed : undefined);
+    if (wishPartner || wishDeed)
+      memoryRequire(kind === "desire" && !parentId && !room, "Only a root Wish can require a participant or deed");
     const version: ContinuityVersion = {
+      ...(wishPartner && { wishPartner }),
+      ...(wishDeed && { wishDeed }),
       ...(wishPlace ? { wishPlace: { ...wishPlace } } : {}),
       id: continuityVersionId(context.seed, operationId, holder),
       rootId,
@@ -1004,6 +1074,8 @@ export function applyContinuityWrite(
           "duplicate current room description",
         );
     }
+    if (ownAccount && kind === "desire" && !parentId && !write.retire && (write.current ?? head?.current ?? true))
+      checkDistinctWish(collection, holder, version, context);
     created.push(version);
     record.heads[key] = {
       holder: structuredClone(holder),
@@ -1288,6 +1360,7 @@ export function protectContinuity(
         },
       };
       if (!restored) {
+        if (previous.wishPartner) version.wishPartner = revisedPartner(previous, action.text);
         delete version.offerEvents;
         delete version.agenda;
       }

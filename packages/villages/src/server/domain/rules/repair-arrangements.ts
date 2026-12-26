@@ -216,6 +216,7 @@ export function applyArrangementRepair(state: VillageState, record: RepairRecord
     else {
       const values = Object.fromEntries(record.fields.map((f) => [f.key, request.values[f.key] ?? f.value]));
       delete plan.wishId;
+      delete plan.wishVersion;
       delete plan.purpose;
       delete plan.agreement;
       plan.startMinute = repairClockMinutes(String(values.start))!;

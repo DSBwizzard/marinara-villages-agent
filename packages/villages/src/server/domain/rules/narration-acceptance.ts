@@ -550,7 +550,15 @@ export function acceptNarrationContinuity(
       continue;
     }
     const note = asRecord(raw);
-    if (readset.decisionBeats && isSceneDecisionKeep(note)) decisionKeeps.add(header.id);
+    const privateOutcome =
+      note.class === "desire" &&
+      note.retire === "fulfilled" &&
+      note.independent === true &&
+      typeof note.replace === "string" &&
+      typeof note.owner === "string" &&
+      readset.wishOutcomes?.[note.replace] === note.owner &&
+      (readset.scenePassage || readset.plainWhisper);
+    if (readset.decisionBeats && isSceneDecisionKeep(note) && !privateOutcome) decisionKeeps.add(header.id);
     const offer = asRecord(note.offer);
     // An opening can echo the offered calendar context as a source-free offer. Keep it out of authority.
     const openingOfferEcho =

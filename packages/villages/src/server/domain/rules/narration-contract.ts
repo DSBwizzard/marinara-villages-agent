@@ -236,6 +236,7 @@ const proposal = z
       .enum(["reason", "attention", "approach", "connection", "stance", "expectation", "concern", "boundary"])
       .optional(),
     retire: z.enum(["fulfilled", "withdrawn", "ended"]).nullable().optional(),
+    wishDeed: z.literal(true).optional(),
     offer: z
       .object({ proposer: id, participants: ids.min(2) })
       .strict()
@@ -317,6 +318,11 @@ export function readContinuityProposal(raw: unknown, _ordinaryScene = false, exa
   memoryRequire(
     !value.retire || (value.current !== true && (value.replace || (value.for !== "room" && !value.offer))),
     "initial closure needs complete actor meaning and cannot remain current",
+  );
+  memoryRequire(
+    !value.wishDeed ||
+      (value.class === "desire" && !!value.owner && !value.parent && !value.replace && value.for !== "room"),
+    "Only a new personal Wish can require a deed",
   );
   memoryRequire(!value.offer || !value.replace, "changed offer terms need a new offer");
   return value;

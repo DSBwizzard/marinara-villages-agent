@@ -28,6 +28,7 @@ import { fixtureSceneState, fixtureVillageState } from "./helpers/village-storag
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { actorEpisodeView, obsoleteWhisperReport } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
 import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
@@ -3363,6 +3364,18 @@ await runCase("scene-passage/voice", async () => {
   const voice = { kind: "voice" as const, actors: ["aqua"] };
   const answer = "Wait until 4:30. Then try again.";
   const read = (raw: string) => readScenePassage(raw, voice).value;
+  for (const fulfilled of ["h:1", "h:9", false]) {
+    const message = JSON.stringify({ words: answer, fulfilled });
+    const checked = readScenePassage(message, voice, undefined, false, undefined, true, {
+      "h:0": "aqua",
+      "h:1": "another",
+    }).value;
+    assert.deepEqual(
+      checked,
+      read(answer),
+      "A stale or unrelated optional answer never changes the speaker or their words",
+    );
+  }
   const room = { kind: "room" as const, actors: ["mara"], contributions: { attempt: true, words: 0 } };
   const linked = {
     ...room,
@@ -4365,6 +4378,20 @@ await runCase("scene-passage/doorway", async () => {
         activeDay: { dateKey: now.slice(0, 10), weekday: "Thursday", scheduleInformed: false, blocks: away },
       });
       w.villagers.push(distant);
+      for (const [id, text] of [
+        ["question", "I want someone to tell me whether the group is ready."],
+        ["deed", "I want to polish the gate."],
+      ]) {
+        retainNativeFact(
+          w,
+          { id, kind: "initialization", targetId: "aqua", revision: 1, text, witnesses: ["aqua"] },
+          now,
+          { class: "desire", owner: continuityActor(w, "aqua")!, current: true },
+        );
+        const aim = w.continuity.versions.find((v) => v.text === text)!;
+        if (id === "question") aim.wishPartner = "personal";
+        else aim.wishDeed = true;
+      }
       w.venues[0].zones!.find((z) => z.id === "common")!.description = "A cobalt crate sits beside a lavender key.";
     },
     configureScene(s) {
@@ -4379,6 +4406,7 @@ await runCase("scene-passage/doorway", async () => {
     const quiet = "Under the saucer.";
     h.model.chatComplete = async (m) => {
       const prompt = m.map((r) => r.content).join("\n");
+      assert(!prompt.includes("tell me whether the group"));
       assert(!prompt.includes("Start every public line"));
       assert(!prompt.includes("listeningBeyond"));
       return { content: [seen, "Mara: “" + heard + "”", quiet, sound].join("\n\n"), finishReason: "stop" };
@@ -4398,11 +4426,28 @@ await runCase("scene-passage/doorway", async () => {
       assert(!text.includes(heard));
       assert(!/cobalt|lavender/i.test(text));
       assert(text.includes("Only the addressed character replies"));
-      return { content: answer, finishReason: "stop" };
+      assert(!text.includes("polish the gate"));
+      const fulfilled = /"owner":"aqua","ref":"(h:\d+)"/.exec(text)?.[1];
+      assert(fulfilled && text.includes("tell me whether the group"));
+      return { content: JSON.stringify({ words: answer, fulfilled }), finishReason: "stop" };
     };
-    const contacted = await send(h, "first-call", "Can anyone hear me?", "say", "", "exterior");
+    const contacted = await send(h, "first-call", "We are ready. Can anyone hear me?", "say", "", "exterior");
     assert.equal(contacted.zoneId, "common");
     const { e, view } = episode(h, "first-call");
+    const saved = fixtureVillageState(h.records.get("villages-village").data, h.records);
+    const result = saved.continuity.versions.findLast((v) => v.text.includes("tell me whether the group"));
+    assert.equal(result?.closed?.reason, "fulfilled");
+    assert(
+      result.sources.some((s) => s.kind === "speech" && s.actorId === "player" && s.excerpt.includes("We are ready.")),
+    );
+    assert(!saved.continuity.versions.findLast((v) => v.text.includes("polish the gate"))?.closed);
+    assert(!JSON.stringify(contacted.lines).includes("tell me whether the group"));
+    assert(!JSON.stringify(contacted.lines).includes("fulfilled"));
+    assert(
+      !saved.continuity.versions.some(
+        (v) => v.rootId === result.rootId && v.sources.some((s) => s.kind === "observation"),
+      ),
+    );
     assert.deepEqual(
       view("aqua").map((x) => x.text),
       [answer],

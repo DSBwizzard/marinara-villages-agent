@@ -1,5 +1,5 @@
-import { decisionCode, type ResidentDecision } from "../../domain/rules/resident-decisions.js";
-import { planningClock as clock, focusOverlap } from "../../domain/rules/resident-preferences.js";
+import type { ResidentDecision } from "../../domain/rules/resident-decisions.js";
+import { planningClock as clock, focusOverlap, proposalParties } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { cardCharacters, findCardCharacter, tripParticipant } from "../../domain/rules/visitors.js";
@@ -33,6 +33,7 @@ import {
   stepPace,
 } from "../../domain/rules/event-attempts.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
+import { asRecord } from "../../domain/rules/coerce.js";
 import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
@@ -40,6 +41,10 @@ import { residenceProposal } from "../../domain/rules/residence-agreement.js";
 import { planRoutineDays, restoreCapturedAgendaDay } from "../../domain/rules/resident-agenda.js";
 import {
   captureResidentNarration,
+  bookedMeetingAim,
+  meetingAimVersion,
+  personalMeetingAim,
+  meetingProof,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
 } from "../../domain/rules/resident-narration.js";
@@ -76,6 +81,7 @@ import { retainNativeFact } from "../../domain/rules/native-continuity.js";
 import {
   relationshipAttitudes,
   generationActorViews,
+  elapsedIntention,
   unavailableEvidenceVersions,
 } from "../../domain/rules/continuity-retrieval.js";
 import { settleElapsedMeetups } from "../../domain/rules/social-rules.js";
@@ -215,8 +221,20 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const original = agreement.invitedBy;
       const inviter = findCardCharacter(state, original)!.cardSnapshot.name;
       const guest = findCardCharacter(state, plan.actors.find((a) => a.id !== original)!.id)!.cardSnapshot.name;
+      const terms = agreement.addressed
+        ? "Agreed slot " +
+          plan.dateKey +
+          " from " +
+          clock(plan.startMinute) +
+          " to " +
+          clock(plan.endMinute) +
+          ". Use presentPlace for location. "
+        : "";
+      if (agreement.addressed)
+        facts[0] = "Original proposal from " + inviter + " to " + guest + ": " + JSON.stringify(plan.purpose);
       facts.push(
-        inviter +
+        terms +
+          inviter +
           " invited " +
           guest +
           ". " +
@@ -280,6 +298,228 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     }
     return visits;
   }
+  // A completed booking identifies the exchange. Only the owner's fitted,
+  // heard words can support a later private decision about a pre-existing Wish.
+  function meetingReview(
+    state: VillageState,
+    capture: ResidentPlanningContext["narration"]["context"],
+    actor: string,
+    includePersonal = true,
+    offered?: NonNullable<ResidentPlanningContext["personal"]>["meetingReview"],
+  ) {
+    if (capture.protectedRoots.length) return;
+    const owner = continuityActor(state, actor);
+    if (!owner) return;
+    const key = continuityHolderKey(owner);
+    const goals = capture.prompt.entries.flatMap((e) => {
+      if (
+        e.class !== "desire" ||
+        e.owner !== actor ||
+        e.for !== actor ||
+        !e.current ||
+        e.closed ||
+        e.parent ||
+        e.pastOwner ||
+        e.pastSubjects ||
+        typeof e.id !== "string"
+      )
+        return [];
+      const record = state.continuity.records.find((r) => r.id === e.id);
+      const head = record?.heads[key];
+      const v = head?.current && state.continuity.versions.find((x) => x.id === head.versionId);
+      return v && (!v.wishPlace || !offered || offered.proofs) && !v.closed && v.at === e.wishUpdatedAt ? [v] : [];
+    });
+    if (!goals.length) return;
+    const candidates = state.residentPlans.plans
+      .filter(
+        (p) =>
+          p.kind === "meeting" &&
+          p.status === "completed" &&
+          p.actors.some((a) => a.id === actor) &&
+          p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
+      )
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.startMinute - a.startMinute);
+    const history = asRecord(capture.prompt.history).episodes;
+    if (!Array.isArray(history)) return;
+    // A more recent booking with no matching goal, or a Scene outside the
+    // fitted history, must not hide an answer the owner can still consider.
+    const paired = !offered || !!offered.proofs;
+    const scoped = !offered || !!offered.meetings;
+    const fitted = new Set(
+      (scoped ? Object.keys(capture.historical) : offered!.lines).flatMap((key) => {
+        const s = capture.historical[key];
+        return s &&
+          ((s.kind === "speech" && (paired || s.actorId !== actor)) ||
+            (paired && s.kind === "observation" && s.actorId === actor)) &&
+          s.perceptions.some((p) => p.actorId === actor && p.channel === (s.kind === "speech" ? "words" : "sight"))
+          ? [s.episodeId]
+          : [];
+      }),
+    );
+    if (!fitted.size) return;
+    const matches = [];
+    const encounters = new Map(
+      state.episodes.records.filter((e) => e.opportunity && fitted.has(e.id)).map((e) => [e.opportunity!.id, e]),
+    );
+    for (const plan of candidates) {
+      const event = encounters.get(plan.id + "-encounter") ?? sceneMeeting(state, plan, fitted);
+      if (
+        !event ||
+        event.capturedAt >= capture.at ||
+        (!event.sceneId && event.opportunity?.kind !== "encounter") ||
+        !plan.actors.every((a) => event.actors.some((p) => p.id === a.id && p.incarnation === a.incarnation))
+      )
+        continue;
+      const peer = plan.actors.find((a) => a.id !== actor)!;
+      const segments = asRecord(history.find((e) => asRecord(e).id === event.id)).segments;
+      if (!Array.isArray(segments)) continue;
+      const witnessed = new Map(
+        Object.entries(capture.historical).flatMap(([code, s]) =>
+          s.episodeId === event.id &&
+          ((s.kind === "speech" && (s.actorId === peer.id || (paired && s.actorId === actor))) ||
+            (paired && s.kind === "observation" && s.actorId === actor)) &&
+          s.perceptions.some((p) => p.actorId === actor && p.channel === (s.kind === "speech" ? "words" : "sight"))
+            ? [[s.unitId, code] as const]
+            : [],
+        ),
+      );
+      const contributions = segments.flatMap((s) => {
+        const row = asRecord(s);
+        const code = typeof row.id === "string" && witnessed.get(row.id);
+        const source = code && capture.historical[code];
+        return code &&
+          source &&
+          row.text === source.excerpt &&
+          (source.kind === "speech"
+            ? row.kind === "dialogue" && row.speakerId === source.actorId
+            : row.kind === "narration")
+          ? [code]
+          : [];
+      });
+      const eligible = goals.filter(
+        (v) =>
+          v.at < event.capturedAt &&
+          (!scoped ||
+            typeof v.wishPartner !== "object" ||
+            (v.wishPartner.id === peer.id && v.wishPartner.incarnation === peer.incarnation)) &&
+          (!v.wishPlace ||
+            (v.wishPlace.placeId === event.opportunity?.venueId && v.wishPlace.zoneId === event.opportunity.zoneId)) &&
+          !state.continuity.versions.some(
+            (change) =>
+              change.parentId === v.rootId &&
+              change.sources.some((s) => (s.kind === "speech" || s.kind === "observation") && s.episodeId === event.id),
+          ),
+      );
+      if (!eligible.length || !contributions.length) continue;
+      const booked = bookedMeetingAim(state, plan);
+      const proofs = paired
+        ? eligible.flatMap((v) =>
+            contributions.flatMap<{ wish: string; basis: string; request?: string }>((basis) => {
+              const valid = (request?: string) =>
+                meetingProof(
+                  v,
+                  plan.wishId,
+                  booked,
+                  actor,
+                  peer,
+                  event,
+                  capture.historical[basis]!,
+                  request ? capture.historical[request] : undefined,
+                  !scoped,
+                );
+              if (valid()) return [{ wish: v.rootId, basis }];
+              if (scoped) {
+                if (capture.historical[basis]!.actorId !== peer.id) return [];
+                return contributions
+                  .filter((request) => capture.historical[request]!.actorId === actor && valid(request))
+                  .map((request) => ({ wish: v.rootId, basis, request }));
+              }
+              // Admitted jobs can only use the pairs originally marked for them.
+              const pair = event.answers?.find(([, j]) => event.segments[j].id === capture.historical[basis]!.unitId);
+              const request = pair && witnessed.get(event.segments[pair[0]].id);
+              return request && contributions.includes(request) && valid(request)
+                ? [{ wish: v.rootId, basis, request }]
+                : [];
+            }),
+          )
+        : undefined;
+      const lines = contributions.filter(
+        (basis) => capture.historical[basis]?.actorId === peer.id || proofs?.some((p) => p.basis === basis),
+      );
+      if (!lines.length) continue;
+      const meetings = eligible.flatMap(({ rootId: wish }) => {
+        const allowed = lines.filter(
+          (basis) =>
+            capture.historical[basis]!.actorId === peer.id || proofs?.some((p) => p.wish === wish && p.basis === basis),
+        );
+        return allowed.length ? [{ wish, with: peer.id, date: plan.dateKey, lines: allowed }] : [];
+      });
+      const wishes = scoped ? meetings.map((m) => m.wish) : eligible.map((v) => v.rootId);
+      const evidence = memoryHash([
+        eligible
+          .filter((v) => wishes.includes(v.rootId))
+          .map((v) => v.id)
+          .sort(),
+        lines.map((code) => capture.historical[code]!.fingerprint).sort(),
+        ...(proofs?.length
+          ? [
+              proofs.map((p) => [
+                p.wish,
+                capture.historical[p.basis]!.fingerprint,
+                p.request ? capture.historical[p.request]!.fingerprint : null,
+              ]),
+            ]
+          : []),
+      ]);
+      if (plan.meetingReviews?.some((r) => r.by === actor && r.evidence === evidence)) continue;
+      const linked = eligible.some(
+        (v) => v.rootId === booked && (!v.wishDeed || proofs?.some((p) => p.wish === booked)),
+      )
+        ? booked
+        : undefined;
+      const personal = includePersonal
+        ? eligible
+            .filter((v) => personalMeetingAim(v, plan.wishId, peer, offered?.personal?.includes(v.rootId)))
+            .filter((v) => !proofs || proofs.some((p) => p.wish === v.rootId) || offered?.personal?.includes(v.rootId))
+            .map((v) => v.rootId)
+        : [];
+      matches.push({
+        planId: plan.id,
+        evidence,
+        meetings,
+        menu: {
+          lines,
+          wishes,
+          ...(proofs ? { proofs } : {}),
+          ...(linked && wishes.includes(linked) ? { linked } : {}),
+          ...(personal.length ? { personal } : {}),
+        },
+      });
+    }
+    const first =
+      matches.find((r) => r.menu.linked && r.menu.proofs?.length) ??
+      matches.find((r) => r.menu.proofs?.length) ??
+      matches.find((r) => r.menu.linked) ??
+      matches.find((r) => r.menu.personal) ??
+      matches[0];
+    if (!first) return;
+    const covered = scoped ? matches : [first];
+    const personal = [...new Set(covered.flatMap((m) => m.menu.personal ?? []))];
+    return {
+      ...first,
+      covered,
+      menu: scoped
+        ? {
+            lines: covered.flatMap((m) => m.menu.lines),
+            wishes: [...new Set(covered.flatMap((m) => m.menu.wishes))],
+            proofs: covered.flatMap((m) => m.menu.proofs ?? []),
+            meetings: covered.flatMap((m) => m.meetings),
+            ...(first.menu.linked && { linked: first.menu.linked }),
+            ...(personal.length && { personal }),
+          }
+        : first.menu,
+    };
+  }
   function personalOptions(
     state: VillageState,
     opportunity: ResidentPlanningOpportunity,
@@ -290,56 +530,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     conflicts?: ReadonlySet<string>,
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
-    // A later outing or a quiet day need not erase a social intention. Resolve
-    // only the owner's still-visible version, within the last week. Stop giving
-    // it priority once the pair have actually made or answered an offer.
-    const decisions = state.eventAttempts?.decisions ?? [];
-    const unfinished =
-      !reply &&
-      decisions
-        .slice()
-        .reverse()
-        .flatMap((d) => {
-          if (
-            decisionCode(d.kind) !== "freeTime" ||
-            d.people[0] !== actor ||
-            decisionCode(d.result) !== "intention" ||
-            !d.source ||
-            now.getTime() - Date.parse(d.at) > 7 * 86400000
-          )
-            return [];
-          const e = capture.prompt.entries.find((e) => {
-            if (
-              e.for !== actor ||
-              e.owner !== actor ||
-              e.class !== "motivation" ||
-              !e.current ||
-              e.pastSubjects ||
-              !Array.isArray(e.about) ||
-              e.about.length !== 1 ||
-              typeof e.source !== "string" ||
-              typeof e.id !== "string" ||
-              capture.protectedRoots.includes(e.id)
-            )
-              return false;
-            const proof = capture.historical[e.source];
-            return proof?.kind === "knowledge" && proof.actorId === actor && d.source!.versions.includes(proof.unitId);
-          });
-          const peer = Array.isArray(e?.about) ? e.about[0] : undefined;
-          if (
-            typeof peer !== "string" ||
-            typeof e?.id !== "string" ||
-            decisions.some(
-              (later) =>
-                later.at > d.at &&
-                later.people.includes(actor) &&
-                later.people.includes(peer) &&
-                (decisionCode(later.result) === "invite" || decisionCode(later.kind) === "reply"),
-            )
-          )
-            return [];
-          return [{ peer, source: e.id }];
-        })[0];
     // Reuse the private continuity heads. Neither DEBUG nor an old version
     // can resurrect forgotten, superseded, shared or closed intentions.
     const motives = capture.prompt.entries
@@ -381,7 +571,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           undefined,
           conflicts,
           true,
-          unfinished ? unfinished.peer : motives.find((m) => m.peer && m.peer !== "player")?.peer,
+          motives.find((m) => m.peer && m.peer !== "player")?.peer,
         );
     // Releasing the original offer for this calculation allows its reserved
     // share to fund the reply. A new offer still needs an answer and attendance.
@@ -471,7 +661,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           id,
           name: choices.find((c) => c.person === id)!.contact!,
           perspective: feelings?.perspective,
-          ...(unfinished && unfinished.peer === id ? { resume: unfinished.source } : {}),
         },
       ];
     });
@@ -484,6 +673,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         peer && cardCharacters(state).find((v) => v.characterId === peer.id && v.incarnation === peer.incarnation);
       const wish =
         plan.wishId &&
+        ((plan.personal && !plan.wishVersion) ||
+          (plan.wishVersion && meetingAimVersion(state, plan, plan.wishId)?.v.id === plan.wishVersion)) &&
         capture.prompt.entries.find(
           (e) =>
             e.id === plan.wishId &&
@@ -547,7 +738,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           if (invitation) rememberPlan(capture, invitation);
           return !!invitation;
         })
-        .map((p) => ({ ...details(p), place: planLocation(state, p), purpose: p.purpose })),
+        .map((p) => ({
+          ...details(p),
+          place: planLocation(state, p),
+          purpose: p.purpose,
+          ...(p.agreement?.addressed ? { proposal: proposalParties(p) } : {}),
+        })),
       ...appointments.map((a) => ({
         date: a.time.date,
         from: clock(a.time.startMinute),
@@ -647,24 +843,43 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const recent = completed
       .filter((v) => v !== pending)
       .slice(pending ? -3 : -4)
-      .map(({ row: { date, from, until, place, with: peer, wish } }) => ({
-        date,
-        from,
-        until,
-        place,
-        ...(peer ? { with: peer } : {}),
-        ...(wish ? { wish } : {}),
-      }));
+      .map(({ plan, row: { date, from, until, place, with: peer, wish } }) => {
+        const inviter = plan.agreement?.invitedBy;
+        const to = plan.actors.find((a) => a.id !== inviter)?.id;
+        const parties = inviter && to && { from: inviter, to };
+        const invitation = peer && parties && plan.purpose && planEvidence(state, plan, eligible, actor, false);
+        if (invitation) rememberPlan(capture, invitation);
+        return {
+          date,
+          from,
+          until,
+          place,
+          ...(peer ? { with: peer } : {}),
+          ...(wish ? { wish } : {}),
+          ...(invitation && parties && plan.purpose
+            ? {
+                agreement: {
+                  invitedBy: parties.from,
+                  acceptedBy: plan.agreement?.countered ? parties.from : parties.to,
+                  ...(plan.agreement?.countered ? { revisedBy: parties.to } : {}),
+                  ...(plan.agreement?.addressed ? { proposal: plan.purpose } : {}),
+                },
+              }
+            : {}),
+        };
+      });
     return {
       plans,
       personal: {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
+        ...(!reply ? { meetingReview: meetingReview(state, capture, actor)?.menu } : {}),
         ...(!reply
           ? {
               initiative: {
                 soloCodes: true,
+                linkedContacts: 2,
                 since: motives.map((m) => m.at),
                 visits: possibleVisits(state, actor, now, capture, plans),
               },
@@ -738,7 +953,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               (row) => row.status !== "current" && opportunity.actorIds.includes(row.characterId),
             ))),
       dialogueOnly = inPassing || booked,
-      limited = catchup || opportunity.kind === "activity" || dialogueOnly,
+      limited = catchup || opportunity.kind === "activity" || dialogueOnly || opportunity.id.startsWith("solo-wish-"),
       reply =
         !limited && opportunity.actorIds.length === 1
           ? state.residentPlans.invitations?.find(
@@ -765,7 +980,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       state.villageLife &&
       opportunity.kind === "encounter" &&
       spokenMeeting(state, now, opportunity.actorIds, { venueId: opportunity.venueId, zoneId: opportunity.zoneId });
-    const venue = opportunity.kind === "encounter" && play.venues.find((v) => v.id === opportunity.venueId);
+    const venue =
+      (opportunity.kind === "encounter" || narration.room?.soloWish) &&
+      play.venues.find((v) => v.id === opportunity.venueId);
     const zone = venue && venue.zones?.find((z) => z.id === opportunity.zoneId);
     return {
       format: 1,
@@ -773,6 +990,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 5 as const } : {}),
       ...(dialogueOnly
         ? {
+            personalWishes: 4 as const,
             awayWishes: narration.context.prompt.entries.flatMap((e) => {
               if (
                 e.class !== "desire" ||
@@ -926,6 +1144,52 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         context.plans.some((p) => p.actors.some((a) => findCardCharacter(state, a.id)?.incarnation !== a.incarnation))
       )
         throw new ObsoleteBackgroundWork("A potential participant changed.");
+      if (context.personal?.initiative?.linkedContacts === 2 && context.personal.intentions?.length) {
+        const captured = context.narration.context;
+        const actor = opportunity.actorIds[0]!;
+        const key = continuityHolderKey({ kind: "actor", ...captured.actors[0]! });
+        const now = villageNow().toISOString();
+        for (const id of context.personal.intentions) {
+          const target = captured.supplied.find((t) => t.id === id);
+          const record = state.continuity.records.find((r) => r.id === id);
+          const head = record?.heads[key];
+          const version = state.continuity.versions.find((v) => v.id === head?.versionId);
+          if (
+            !target ||
+            !head?.current ||
+            record?.revision !== target.recordRevision ||
+            head.revision !== target.heads[key] ||
+            !version ||
+            elapsedIntention(version, actor, state.episodes, now)
+          )
+            throw new ObsoleteBackgroundWork("A private intention changed.");
+        }
+      }
+      if (context.personal?.meetingReview) {
+        const offered = context.personal.meetingReview;
+        // A saved choice keeps the permissions it received, including older linked-only menus.
+        const current = meetingReview(
+          state,
+          context.narration.context,
+          opportunity.actorIds[0]!,
+          !!offered.personal,
+          offered,
+        );
+        const plan = state.residentPlans.plans.find((p) => p.id === current?.planId);
+        // Older pending menus used a root alone. Preserve the independent
+        // action, while settlement still requires an authorized version.
+        const legacy = offered.linked && plan?.wishId === offered.linked && !plan.wishVersion;
+        if (
+          !current ||
+          (offered.meetings && memoryHash(current.menu) !== memoryHash(offered)) ||
+          memoryHash(current.menu.lines) !== memoryHash(offered.lines) ||
+          (offered.proofs && memoryHash(offered.proofs) !== memoryHash(current.menu.proofs)) ||
+          offered.wishes.some((id) => !current.menu.wishes.includes(id)) ||
+          (offered.linked && !legacy && offered.linked !== current.menu.linked) ||
+          offered.personal?.some((id) => !current.menu.personal?.includes(id))
+        )
+          throw new ObsoleteBackgroundWork("A meeting or a private Wish changed.");
+      }
       if (context.personal?.initiative?.visits.length) {
         const possible = possibleVisits(
           state,
@@ -1342,7 +1606,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         conflicts = absentPlayerConflicts(state, active, new Date(input.context.narration.context.at));
       const overlapsScene =
         !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
-      if (overlapsScene && input.context.narration.room?.soloEntry)
+      if (overlapsScene && (input.context.narration.room?.soloEntry || input.context.narration.room?.soloWish))
         throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
       if (input.catchup && overlapsScene) throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
       memoryRequire(!overlapsScene, "resident entered a live Scene");
@@ -1385,7 +1649,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             );
             const overlapsScene =
               !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
-            if (overlapsScene && input.context.narration.room?.soloEntry)
+            if (overlapsScene && (input.context.narration.room?.soloEntry || input.context.narration.room?.soloWish))
               throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
             if (input.catchup && overlapsScene)
               throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
@@ -1455,11 +1719,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       );
     },
     apply(state, raw, saved, job) {
+      let reusedWish: string | undefined;
       const input = readResidentPlanningInput(raw),
         choice = saved.proposal as { intent?: object; reconsider?: unknown },
         proposal = readResidentPlanningProposal(
           input.context.personal
-            ? choice.reconsider
+            ? choice.reconsider !== undefined
               ? { ...choice.intent, reconsider: choice.reconsider }
               : choice.intent
             : saved.proposal,
@@ -1587,6 +1852,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             skippedUpdates: accepted.rejected.length,
           };
         }
+        reusedWish = accepted.reusedWish;
         next.continuity = target.continuity;
         next.episodes = target.episodes;
       }
@@ -1605,11 +1871,25 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const by = opportunity.actorIds[0]!;
       // A resident can move on without writing an interpretation. Retire the
       // prompt once, without inventing a thought or modifying a Wish.
+      const meeting = input.context.personal?.meetingReview;
+      if (proposal.reconsider === null && meeting) {
+        const review = meetingReview(state, capture.context, by, !!meeting.personal, meeting);
+        for (const { planId, evidence } of review?.covered ?? []) {
+          const attended = next.residentPlans.plans.find((p) => p.id === planId);
+          if (attended)
+            attended.meetingReviews = [...(attended.meetingReviews ?? []).filter((r) => r.by !== by), { by, evidence }];
+        }
+      }
       const considered = intent && "outcome" in intent ? intent.outcome : undefined;
       const finished =
         considered?.kind === "unchanged"
           ? considered.visit
-          : !considered && input.context.personal?.life && intent && !("letter" in intent)
+          : !meeting &&
+              !considered &&
+              !proposal.reconsider &&
+              input.context.personal?.life &&
+              intent &&
+              !("letter" in intent)
             ? input.context.personal.recent?.find((v) => v.review)?.review
             : undefined;
       if (finished) {
@@ -1657,13 +1937,25 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   ),
               )
           : undefined;
-      const linkedWish = proposal.planWishId ?? newAim?.rootId;
+      const linkedWish = proposal.planWishId ?? newAim?.rootId ?? reusedWish;
       if (sent && to && first) {
         const message = sent.message ?? sent.activity!;
         const offers = input.context.plans
           .filter((p) => p.id === first.id || p.id === (proposal.resolvedOffer?.alternative ?? sent.alternative))
           .sort((a, b) => Number(b.id === first.id) - Number(a.id === first.id));
         const live = offers.filter((p) => socialPlanValid(next, p, now));
+        if (personal?.initiative?.linkedContacts === 2 && sent.intention && "take" in sent.intention) {
+          if (!live.length) throw new ObsoleteBackgroundWork("The invitation time passed.");
+          const code = sent.intention.take;
+          const original = personal.intentions?.find((_, i) => code === "I" + (i + 1));
+          memoryRequire(
+            original &&
+              next.continuity.versions
+                .slice(state.continuity.versions.length)
+                .some((v) => v.rootId === original && v.closed?.reason === "ended"),
+            "The invitation did not close its selected intention",
+          );
+        }
         const note = {
           id: opportunity.id,
           by,
@@ -1672,9 +1964,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ...mark(p),
             purpose: message,
             ...(input.context.groundedChoices === 5
-              ? { agreement: { invitedBy: by, ...(sent.requireHere ? { requireHere: true as const } : {}) } }
+              ? {
+                  agreement: {
+                    invitedBy: by,
+                    ...(personal?.initiative?.linkedContacts === 2 ? { addressed: true as const } : {}),
+                    ...(sent.requireHere ? { requireHere: true as const } : {}),
+                  },
+                }
               : {}),
-            ...(linkedWish ? { wishId: linkedWish } : {}),
+            ...(linkedWish ? { wishId: linkedWish, wishVersion: meetingAimVersion(next, p, linkedWish)?.v.id } : {}),
           })),
           activity: message,
         };
@@ -1705,7 +2003,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " to " +
               clock(slot.endMinute) +
               ". " +
-              message +
+              (personal?.initiative?.linkedContacts === 2
+                ? residentName(by) + " originally proposed: " + JSON.stringify(message)
+                : message) +
               (live.length ? "" : " The time passed before an answer."),
             witnesses: [by, to],
             observedBy: [by, to],
@@ -1741,10 +2041,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 purpose: intent.instead,
                 ...(input.context.groundedChoices === 5
                   ? {
-                      ...(sameRoom && original.wishId ? { wishId: original.wishId } : {}),
+                      ...(sameRoom && original.wishId
+                        ? { wishId: original.wishId, wishVersion: original.wishVersion }
+                        : {}),
                       agreement: {
                         invitedBy: personal.reply.by,
                         countered: true as const,
+                        ...(sameRoom && original.agreement?.addressed ? { addressed: true as const } : {}),
                         ...(original.agreement?.requireHere ? { requireHere: true as const } : {}),
                       },
                     }
@@ -1776,7 +2079,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         intent && "visit" in intent
           ? input.context.plans.map((p) =>
               p.id === selectedId && p.personal
-                ? { ...mark(p), ...(intent.company === "private" ? { privateTime: true as const } : {}) }
+                ? {
+                    ...mark(p),
+                    ...(linkedWish ? { wishVersion: meetingAimVersion(next, p, linkedWish)?.v.id } : {}),
+                    ...(intent.company === "private" ? { privateTime: true as const } : {}),
+                  }
                 : p,
             )
           : input.context.plans,
@@ -1815,12 +2122,23 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               " to " +
               clock(plan.endMinute) +
               "." +
-              (input.context.personal?.reply ? " " + input.context.personal.reply.activity : "") +
+              (personal?.reply
+                ? " " +
+                  (plan.agreement?.addressed
+                    ? residentName(plan.agreement.invitedBy) +
+                      " originally proposed: " +
+                      JSON.stringify(personal.reply.activity)
+                    : personal.reply.activity)
+                : "") +
               (intent && "instead" in intent && intent.instead && (!counter || counterOpen)
                 ? " " +
                   names[1] +
-                  " suggested instead: " +
-                  intent.instead +
+                  (plan.agreement?.addressed &&
+                  counter &&
+                  plan.venueId === counter.plan.venueId &&
+                  plan.zoneId === counter.plan.zoneId
+                    ? " suggested another time for the same proposal."
+                    : " suggested instead: " + intent.instead) +
                   (counter
                     ? " " +
                       counter.place +

@@ -16,10 +16,14 @@ export type SocialPlan = {
   privateTime?: true;
   /** An explicit uneventful review needs no permanent personal Memory. */
   reviewed?: true;
+  /** An unchanged assessment belongs to one listener and the evidence they considered. */
+  meetingReviews?: { by: string; evidence: string }[];
   wishId?: string;
+  /** A booking keeps its original aim even after a later revision. */
+  wishVersion?: string;
   /** Shared invitation terms. The sender's reason stays in their own Memory. */
   purpose?: string;
-  agreement?: { invitedBy: string; countered?: true; requireHere?: true };
+  agreement?: { invitedBy: string; addressed?: true; countered?: true; requireHere?: true };
 };
 export type SceneFollowup = import("../decoding/resident-plans-codec.js").SceneFollowup;
 export type ResidentPlans = {

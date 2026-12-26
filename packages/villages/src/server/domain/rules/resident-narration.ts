@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { sceneMeeting, soloWishAt } from "./social-rules.js";
 import type {
   ContinuityAdmission,
   ContinuityEvidence,
   ContinuityHolder,
   ContinuityTarget,
+  ContinuityVersion,
 } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { ResidentNarration, ResidentNarrationCapture } from "../models/resident-narration.js";
@@ -22,6 +24,7 @@ import {
 } from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
+  RepeatedWish,
   actorContinuityEvidence,
   assertContinuityKnowledge,
   assertContinuityProvenance,
@@ -67,6 +70,8 @@ import { ObsoleteBackgroundWork, RESIDENT_SOURCE_REQUIRED } from "./work-failure
 
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
+// A private view can cite seven contributions plus the listener's own reaction.
+const maxPeerLines = 7;
 const encounter = z
   .object({
     opportunityId: id,
@@ -82,6 +87,7 @@ const encounter = z
             id: label.optional(),
             kind: z.enum(["dialogue", "narration"]).optional(),
             speakerId: id.optional(),
+            answerTo: label.optional().catch(undefined),
             actors: z.array(id).length(1).optional(),
             read: id.optional(),
             text: z.string().min(1).max(600),
@@ -89,7 +95,25 @@ const encounter = z
           .strict(),
       )
       .min(1)
-      .max(8),
+      .max(2 * maxPeerLines)
+      // A short exchange can split into more than eight turns. Preserve every
+      // line only within the original text budget and both listeners' evidence limits.
+      .refine((lines) => {
+        if (lines.length <= 8) return true;
+        const speakers = new Map<string, number>();
+        for (const l of lines) {
+          // A witnessed action counts against the same evidence and text
+          // limits as speech. Never promote a private update to playback.
+          const performer = l.kind === "narration" ? l.actors?.[0] : l.speakerId;
+          if (!performer || (l.kind === "narration" ? l.speakerId : l.actors)) return false;
+          speakers.set(performer, (speakers.get(performer) ?? 0) + 1);
+        }
+        return (
+          speakers.size === 2 &&
+          [...speakers.values()].every((n) => n <= maxPeerLines) &&
+          lines.reduce((n, l) => n + l.text.length, 0) <= 8 * 600
+        );
+      }),
   })
   .strict()
   .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
@@ -112,7 +136,7 @@ const witnessedReaction = privatePerspective
     for: singleResident,
     owner: id.optional(),
     about: singleResident,
-    source: z.union([z.array(label).min(1).max(7), label.transform((value) => [value])]),
+    source: z.union([z.array(label).min(1).max(maxPeerLines), label.transform((value) => [value])]),
     current: z.literal(true).optional(),
     independent: z.literal(true).optional(),
   })
@@ -144,16 +168,22 @@ const meetingWish = z
     z
       .object({
         ...personalWish,
+        needs: z.enum(["peer", "answer", "any", "personal"]).optional(),
+        wishDeed: z.literal(true).optional(),
         requireHere: z.boolean().optional(),
         text: z.string().trim().min(1),
         replace: id.optional(),
         retire: z.literal("withdrawn").optional(),
-        source: z.tuple([z.literal("self")]),
+        // Classify an incomplete private update as independent. The normal
+        // continuity validator still requires evidence before any write.
+        source: z.tuple([z.literal("self")]).optional(),
       })
       .strict()
       .refine((goal) => !goal.retire || !!goal.replace),
     z
-      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label).min(1).max(2) })
+      // Recognize a private update before validating the amount of evidence.
+      // An unusable citation list leaves the Wish open without losing the meeting.
+      .object({ ...personalWish, replace: id, retire: z.literal("fulfilled"), source: z.array(label).optional() })
       .strict(),
   ])
   .refine((w) => w.owner === w.for[0]);
@@ -165,12 +195,12 @@ const savedPrivatePerspective = z.union([
       source: z
         .array(z.object({ segment: label }).strict())
         .min(1)
-        .max(7),
+        .max(maxPeerLines),
     })
     .strict()
     .transform(({ for: owner, self: _self, ...row }) => ({ ...row, owner })),
   privatePerspective
-    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(7) })
+    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(maxPeerLines) })
     .strict()
     .transform(({ for: [owner], ...row }) => ({ ...row, owner })),
 ]);
@@ -193,7 +223,10 @@ function nativeFingerprint(
 ) {
   if (
     opportunity.kind === "activity" ||
-    (opportunity.kind === "routine" && !!opportunity.venueId && opportunity.actorIds.length === 1)
+    (opportunity.kind === "routine" &&
+      !opportunity.id.startsWith("solo-wish-") &&
+      !!opportunity.venueId &&
+      opportunity.actorIds.length === 1)
   )
     return memoryHash([
       state.seed,
@@ -249,6 +282,160 @@ const contextHolders = (capture: ResidentNarrationCapture): ContinuityHolder[] =
   ...(capture.room ? [capture.room.holder] : []),
 ];
 
+/** A booking points to the owner's version even if others also know about it. */
+export function meetingAimVersion(
+  state: VillageState,
+  plan: VillageState["residentPlans"]["plans"][number],
+  id?: string,
+) {
+  if (!id || (plan.kind !== "meeting" && !plan.personal)) return;
+  const record = state.continuity.records.find((r) => r.id === id);
+  const owner = record?.owner;
+  if (
+    !owner ||
+    !plan.actors.some((a) => a.id === owner.id && a.incarnation === owner.incarnation) ||
+    !plan.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation)
+  )
+    return;
+  const head = record.heads[continuityHolderKey(owner)];
+  const v = head?.current && state.continuity.versions.find((v) => v.id === head.versionId);
+  if (!v || v.class !== "desire" || v.closed || v.parentId) return;
+  return { v, owner };
+}
+
+function needsAnswer(v: ContinuityVersion) {
+  return v.wishPartner === "personal" || (typeof v.wishPartner === "object" && v.wishPartner.answer);
+}
+
+// A private review cannot bypass a stale booking or settle another person's part.
+export function personalMeetingAim(
+  v: ContinuityVersion | undefined,
+  bookedWish: string | undefined,
+  peer: { id: string; incarnation: string },
+  // Revalidating a saved menu can preserve its independent choice.
+  // Settlement always requires the explicit answer condition.
+  previouslyOffered = false,
+) {
+  const partner = v?.wishPartner;
+  const isPeer = (a: { id: string; incarnation: string }) => a.id === peer.id && a.incarnation === peer.incarnation;
+  return (
+    !!v &&
+    (partner === "personal"
+      ? !v.about.length
+      : typeof partner === "object" &&
+        (partner.answer === true || previouslyOffered) &&
+        isPeer(partner) &&
+        v.about.every(isPeer)) &&
+    !v.wishDeed &&
+    v.rootId !== bookedWish &&
+    !v.administrative
+  );
+}
+
+export function bookedMeetingAim(state: VillageState, plan?: VillageState["residentPlans"]["plans"][number]) {
+  if (!plan?.wishVersion) return;
+  const aim = meetingAimVersion(state, plan, plan.wishId);
+  if (!aim || aim.v.administrative || plan.wishVersion !== aim.v.id) return;
+  const { v, owner } = aim;
+  const peer = plan.actors.find((a) => a.id !== owner.id);
+  if (v.about.some((person) => continuityActor(state, person.id)?.incarnation !== person.incarnation)) return;
+  if (
+    peer &&
+    (!v.wishPartner ||
+      v.wishPartner === "any" ||
+      v.wishPartner === "personal" ||
+      (peer.id === v.wishPartner.id && peer.incarnation === v.wishPartner.incarnation))
+  )
+    return plan.wishId;
+}
+
+// Use the same test when offering a choice and when settling it. The transcript
+// establishes the roles. Only the owner judges whether it met this particular aim.
+export function meetingProof(
+  v: ContinuityVersion,
+  booked: string | undefined,
+  linked: string | undefined,
+  owner: string,
+  peer: { id: string; incarnation: string },
+  event: AcceptedEpisode,
+  basis: ContinuityEvidence,
+  request?: ContinuityEvidence,
+  admittedLink = false,
+) {
+  if (
+    v.administrative ||
+    (v.wishPlace &&
+      (v.wishPlace.placeId !== event.opportunity?.venueId || v.wishPlace.zoneId !== event.opportunity?.zoneId)) ||
+    v.at >= event.capturedAt ||
+    (booked === v.rootId && linked !== booked)
+  )
+    return false;
+  const index = event.segments.findIndex((l) => l.id === basis.unitId);
+  const line = event.segments[index];
+  if (!line || basis.episodeId !== event.id || line.content !== basis.excerpt || !line.heardBy.includes(owner))
+    return false;
+  if (needsAnswer(v)) {
+    if (
+      !request ||
+      request.episodeId !== event.id ||
+      request.kind !== "speech" ||
+      request.actorId !== owner ||
+      basis.kind !== "speech" ||
+      basis.actorId !== peer.id ||
+      line.speakerId !== peer.id ||
+      line.kind !== "dialogue" ||
+      (linked !== v.rootId && !personalMeetingAim(v, booked, peer))
+    )
+      return false;
+    const i = event.segments.findIndex((l) => l.id === request.unitId);
+    const question = event.segments[i];
+    return (
+      i >= 0 &&
+      i < index &&
+      question.kind === "dialogue" &&
+      question.speakerId === owner &&
+      question.content === request.excerpt &&
+      question.heardBy.includes(peer.id) &&
+      (admittedLink || !copiedReply(question.content, line.content))
+    );
+  }
+  if (request) return false;
+  if (
+    basis.actorId === owner &&
+    !v.wishPartner &&
+    v.about.every((a) => a.id === peer.id && a.incarnation === peer.incarnation)
+  ) {
+    if (basis.kind === "observation") return line.kind === "narration" && line.performedBy === owner;
+    return (
+      !v.wishDeed &&
+      basis.kind === "speech" &&
+      line.kind === "dialogue" &&
+      line.speakerId === owner &&
+      line.heardBy.includes(peer.id)
+    );
+  }
+  return (
+    linked === v.rootId &&
+    !v.wishDeed &&
+    basis.actorId === peer.id &&
+    basis.kind === "speech" &&
+    line.kind === "dialogue" &&
+    line.speakerId === peer.id
+  );
+}
+
+// An exact replay of the asker's words supplies no independent contribution.
+// Whether new words actually answer the request remains a private judgment.
+function copiedReply(question: string, text: string) {
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  const reply = words(text);
+  return !reply || words(question) === reply;
+}
+
 /** One existing GM opportunity captures real attendance, complete local truth and bounded common recall. */
 export function captureResidentNarration(
   state: VillageState,
@@ -299,7 +486,21 @@ export function captureResidentNarration(
     opportunity.kind !== "encounter" || (actors.length >= 2 && !!opportunity.venueId && !!opportunity.zoneId),
     "encounter needs its actual shared Zone",
   );
-  const soloDiscovery = !historical && opportunity.kind === "routine" && !!opportunity.venueId;
+  const soloVisit =
+    !historical && opportunity.kind === "routine" && !!opportunity.venueId && opportunity.id.startsWith("solo-wish-");
+  const soloWish = soloVisit
+    ? state.residentPlans.plans.flatMap((p) => {
+        const aim = soloWishAt(state, p, date);
+        return aim?.id === opportunity.id &&
+          p.venueId === opportunity.venueId &&
+          p.zoneId === opportunity.zoneId &&
+          p.actors[0].id === actors[0].id
+          ? [aim.wishId]
+          : [];
+      })[0]
+    : undefined;
+  memoryRequire(!soloVisit || (soloWish && actors.length === 1), "solo outing no longer available");
+  const soloDiscovery = !historical && opportunity.kind === "routine" && !!opportunity.venueId && !soloVisit;
   const identities = actors.map(({ id, incarnation }) => ({ id, incarnation }));
   const context: ResidentNarrationCapture["context"] = soloDiscovery
     ? {
@@ -321,7 +522,7 @@ export function captureResidentNarration(
       }
     : captureContinuityContext(
         state,
-        historical || participantsOnly || opportunity.id.startsWith("initiative-")
+        historical || soloVisit || participantsOnly || opportunity.id.startsWith("initiative-")
           ? opportunity.actorIds
           : ["player", ...opportunity.actorIds],
         opportunity.facts.join(" "),
@@ -330,7 +531,13 @@ export function captureResidentNarration(
         undefined,
         share,
         {
-          wishId: state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id)?.wishId,
+          requiredWishId: soloWish,
+          wishId:
+            soloWish ??
+            bookedMeetingAim(
+              state,
+              state.residentPlans.plans.find((p) => p.id + "-encounter" === opportunity.id),
+            ),
           sharedDialogue: participantsOnly,
           invitation:
             invitation ??
@@ -339,6 +546,30 @@ export function captureResidentNarration(
               : undefined),
         },
       );
+  // Booking an activity does not disclose why the owner wants it. Each
+  // holder has their own version. Require the complete same fitted text.
+  if (opportunity.kind === "encounter") {
+    for (const entry of context.prompt.entries) {
+      if (entry.class === "motivation" || entry.parent) entry.privateOnly = true;
+      if (entry.class !== "desire" || entry.privateOnly) continue;
+      const record = state.continuity.records.find((r) => r.id === entry.id);
+      const owner = record?.owner;
+      const head = owner && record?.heads[continuityHolderKey(owner)];
+      const version = head?.current && state.continuity.versions.find((v) => v.id === head.versionId);
+      if (
+        !participantsOnly ||
+        !version ||
+        needsAnswer(version) ||
+        version.text !== entry.text ||
+        !identities.every((a) =>
+          context.prompt.entries.some(
+            (e) => e.for === a.id && e.id === entry.id && e.current && !e.closed && e.text === version.text,
+          ),
+        )
+      )
+        entry.privateOnly = true;
+    }
+  }
   let room: ResidentNarrationCapture["room"];
   if (opportunity.venueId) {
     const venue = findLocation(state, opportunity.venueId),
@@ -362,6 +593,7 @@ export function captureResidentNarration(
     room = {
       holder,
       ...(soloEntry ? { soloEntry } : {}),
+      ...(soloWish ? { soloWish } : {}),
       supplied: selection.supplied,
       packet: selection.packet,
       protections: continuityConstraints(state.continuity, [holder]).filter(
@@ -419,7 +651,9 @@ export function assertResidentNarrationCurrent(
   const requireCurrent = (valid: unknown, reason: string) => {
     if (
       !valid &&
-      (capture.room?.soloEntry || capture.actors.some((a) => state.visitors?.some((v) => v.characterId === a.id)))
+      (capture.room?.soloEntry ||
+        capture.room?.soloWish ||
+        capture.actors.some((a) => state.visitors?.some((v) => v.characterId === a.id)))
     )
       throw new ObsoleteBackgroundWork(reason);
     memoryRequire(valid, reason);
@@ -443,9 +677,24 @@ export function assertResidentNarrationCurrent(
       );
   }
   if (capture.opportunity.venueId) {
-    const checkAt = capture.room?.soloEntry ? currentAt : capture.context.at;
+    const checkAt = capture.room?.soloEntry || capture.room?.soloWish ? currentAt : capture.context.at;
     const at = localDate(state, checkAt),
       presence = withVisitorPresence(state, at, villagePresence(state, at.getHours() * 60 + at.getMinutes(), at));
+    if (capture.room?.soloWish)
+      requireCurrent(
+        state.residentPlans.plans.some(
+          (p) =>
+            soloWishAt(state, p, at)?.id === capture.opportunity.id &&
+            p.wishId === capture.room?.soloWish &&
+            p.venueId === capture.opportunity.venueId &&
+            p.zoneId === capture.opportunity.zoneId &&
+            p.actors[0].id === capture.actors[0].id,
+        ) &&
+          [...presence.values()].filter(
+            (p) => p.id === capture.opportunity.venueId && (p.zoneId ?? "exterior") === capture.opportunity.zoneId,
+          ).length === 1,
+        "The private outing ended or changed.",
+      );
     if (capture.room?.soloEntry)
       requireCurrent(
         [...presence.values()].filter(
@@ -499,6 +748,7 @@ export function acceptResidentNarration(
       episode: prior,
       acceptedIds: [] as string[],
       rejected: prior.rejectedEffects ?? [],
+      reusedWish: undefined,
       replayed: true,
     };
   }
@@ -531,14 +781,11 @@ function recoverPrivatePerspective(
     const ref = typeof citation === "string" ? { segment: citation } : citation;
     const line = lines.find((line) => line.id === labels[ref.segment]);
     if (!line || line.zoneId !== zoneId || !line.heardBy.includes(owner)) return raw;
-    if (typeof citation === "string") {
-      if (line.kind !== "dialogue") return raw;
-      sources.push({ ...ref, perceive: { kind: "words", by: [owner] } });
-    } else if (line.kind === "narration") {
+    if (line.kind === "narration") {
       // Performer metadata and captured positions ground sight without treating private prose as observable.
       if (!line.performedBy || !localActors.includes(line.performedBy) || line.narratorOnly) return raw;
       sources.push({ ...ref, perceive: { kind: "seen", by: [owner] } });
-    } else sources.push(ref);
+    } else sources.push({ ...ref, perceive: { kind: "words", by: [owner] } });
   }
   return { ...perspective, for: [owner], owner, source: [...sources, "self"] };
 }
@@ -556,12 +803,18 @@ function prepareResidentNarration(
   const kind = capture.opportunity.kind;
   memoryRequire(kind !== "activity", "Activity follow-up only publishes personal mail");
   const soloEntry = capture.room?.soloEntry;
+  const soloWish = capture.room?.soloWish;
   const { discovery, ...existing } = raw;
   memoryRequire(
-    !discovery || (soloEntry && capture.actors.length === 1 && !capture.historical),
+    !discovery ||
+      ((soloEntry || soloWish) &&
+        (!discovery.read || soloEntry) &&
+        (!discovery.fulfilled || soloWish) &&
+        capture.actors.length === 1 &&
+        !capture.historical),
     "solo discovery is unavailable",
   );
-  if (soloEntry)
+  if (soloEntry || soloWish)
     memoryRequire(
       !raw.encounter && !raw.reflection && !raw.keep.length && !raw.requires.length && !raw.commands?.length,
       "solo discovery requires its own action",
@@ -588,6 +841,18 @@ function prepareResidentNarration(
               class: "experience",
               source: [{ segment: "notice", perceive: { kind: "seen" } }],
             },
+            ...(discovery.fulfilled && soloWish
+              ? [
+                  {
+                    class: "desire",
+                    owner: capture.actors[0].id,
+                    for: [capture.actors[0].id],
+                    replace: soloWish,
+                    retire: "fulfilled",
+                    source: ["notice"],
+                  },
+                ]
+              : []),
           ],
           requires: ["observation"],
         }
@@ -598,7 +863,7 @@ function prepareResidentNarration(
     reflector = value.reflection?.actorId;
   if (value.encounter)
     memoryRequire(
-      (capture.opportunity.kind === "encounter" || !!soloEntry) &&
+      (capture.opportunity.kind === "encounter" || !!soloEntry || !!soloWish) &&
         value.encounter.opportunityId === capture.opportunity.id,
       "encounter changed its captured opportunity",
     );
@@ -608,14 +873,18 @@ function prepareResidentNarration(
     RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
-      value.encounter?.lines.map(({ read: _read, ...line }) => ({ ...line, kind: line.kind ?? "dialogue" })) ??
-      (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
+      value.encounter?.lines.map(({ read: _read, answerTo: _request, ...line }) => ({
+        ...line,
+        kind: line.kind ?? "dialogue",
+      })) ?? (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
     parsed = segments.length ? readNarrationReply({ segments, keep: value.keep }, actorIds) : undefined;
   memoryRequire(
     !value.encounter ||
       !!soloEntry ||
+      !!soloWish ||
+      parsed!.segments.some((line) => line.kind === "narration" && line.actors?.length === 1) ||
       new Set(parsed!.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size >= 2,
-    "encounter needs two actual speakers",
+    "encounter needs a visible deed or two actual speakers",
   );
   for (const line of parsed?.segments ?? [])
     if (line.kind === "narration" && line.actors)
@@ -901,6 +1170,7 @@ function prepareResidentNarration(
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
+    let needs: "peer" | "answer" | "any" | "personal" | undefined;
     let personal = false,
       privateReaction = false,
       requireHere = false;
@@ -923,16 +1193,26 @@ function prepareResidentNarration(
         const wish = meetingWish.safeParse(raw);
         if (wish.success && actorIds.includes(wish.data.owner)) {
           const goal = wish.data;
+          if ("needs" in goal) {
+            if (!goal.replace) needs = goal.needs;
+            delete goal.needs;
+          }
           if ("requireHere" in goal) {
             requireHere = goal.requireHere === true;
             delete goal.requireHere;
           }
           row =
-            goal.retire === "fulfilled"
+            goal.retire === "fulfilled" && goal.source
               ? {
                   ...goal,
                   source: [
-                    ...goal.source.map((segment) => ({ segment, perceive: { kind: "words", by: [goal.owner] } })),
+                    ...goal.source.map((segment) => ({
+                      segment,
+                      perceive: {
+                        kind: lines.some((l) => l.id === labels[segment] && l.kind === "narration") ? "seen" : "words",
+                        by: [goal.owner],
+                      },
+                    })),
                     "self",
                   ],
                 }
@@ -969,6 +1249,19 @@ function prepareResidentNarration(
     const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
     const prepare = (candidate: unknown) => {
       const proposal = readContinuityProposal(candidate, false, true);
+      if (value.encounter)
+        memoryRequire(
+          !capture.context.prompt.entries.some(
+            (entry) =>
+              entry.privateOnly &&
+              ((entry.id === proposal.replace &&
+                entry.for === proposal.owner &&
+                !(entry.outcomeOnly && proposal.retire === "fulfilled")) ||
+                entry.id === proposal.parent ||
+                proposal.source.some((ref) => ref === entry.source)),
+          ),
+          "A private Wish is unavailable in this encounter",
+        );
       // A replacement can inherit its class and owner even when both are
       // omitted. Classify the fitted root before checking the proposed holder.
       const wishes = proposal.replace
@@ -976,15 +1269,21 @@ function prepareResidentNarration(
         : [];
       if (value.encounter && proposal.replace && (proposal.class === "desire" || wishes.length)) {
         memoryRequire(
-          wishes.some(
-            (target) =>
-              target.for === proposal.owner &&
-              target.owner === proposal.owner &&
-              target.current === true &&
-              !target.closed &&
-              !target.parent &&
-              !target.pastOwner,
-          ) &&
+          ((soloWish === proposal.replace && proposal.retire === "fulfilled") ||
+            bookedMeetingAim(
+              state,
+              state.residentPlans.plans.find((p) => p.id + "-encounter" === capture.opportunity.id),
+            ) === proposal.replace ||
+            (proposal.retire === "fulfilled" && wishes.some((w) => w.outcomeOnly && w.for === proposal.owner))) &&
+            wishes.some(
+              (target) =>
+                target.for === proposal.owner &&
+                target.owner === proposal.owner &&
+                target.current === true &&
+                !target.closed &&
+                !target.parent &&
+                !target.pastOwner,
+            ) &&
             Array.isArray(proposal.for) &&
             proposal.for.length === 1 &&
             proposal.for[0] === proposal.owner &&
@@ -995,77 +1294,133 @@ function prepareResidentNarration(
       }
       if (proposal.retire === "fulfilled" && (proposal.class === "desire" || wishes.length)) {
         const target = wishes.find((entry) => entry.for === proposal.owner);
-        const speech = proposal.source.flatMap((ref) => {
-          if (typeof ref !== "object" || !("segment" in ref)) return [];
-          const line = lines.find(
-            (l) => l.id === labels[ref.segment] && l.kind === "dialogue" && l.heardBy.includes(proposal.owner!),
-          );
-          return line ? [line] : [];
-        });
+        const contributions = proposal.source.filter((ref) => typeof ref === "object" && "segment" in ref);
         memoryRequire(
-          value.encounter &&
+          (value.encounter || reflector) &&
             target &&
             target.class === "desire" &&
             target.current === true &&
             !target.parent &&
             !target.closed &&
             !target.pastOwner &&
+            !target.pastSubjects &&
             target.owner === proposal.owner &&
             Array.isArray(proposal.for) &&
             proposal.for.length === 1 &&
             proposal.for[0] === proposal.owner &&
-            speech.some((line) => line.speakerId !== proposal.owner) &&
-            (speech.length === 1 || (speech.length === 2 && speech.some((line) => line.speakerId === proposal.owner))),
-          "A shared Wish needs its owner's current aim and a witnessed contribution",
+            (reflector
+              ? reflector === proposal.owner && !target.privateOnly
+              : contributions.length >= 1 &&
+                contributions.length <= 2 &&
+                contributions.length + (personal ? 1 : 0) === proposal.source.length),
+          "A Wish needs its owner's current aim and a witnessed contribution",
         );
       }
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
       );
-      // A private planning turn can revisit one exact, fitted utterance. It
-      // cannot turn a private interpretation into another person's action.
+      // A later judgment must still bind the complete contribution to the
+      // original meeting. A private interpretation is never itself proof.
       let reconsideredSpeechId: string | undefined;
-      if (reflector && proposal.relationship) {
-        const [ref, self] = proposal.source;
-        const line = typeof ref === "string" ? historical[ref] : undefined;
+      let reviewedWishPlace: ContinuityAdmission["reviewedWishPlace"];
+      if (reflector && (proposal.relationship || proposal.retire === "fulfilled")) {
+        const refs = proposal.source.slice(0, -1);
+        const proof = refs.map((ref) => (typeof ref === "string" ? historical[ref] : undefined));
+        const line = proof.at(-1);
         const past = line && state.episodes.records.find((e) => e.id === line.episodeId);
-        const original = past?.grounding.find((s) => s.id === line?.id);
-        const recalled = original
-          ? actorContinuityEvidence(original, reflector)
-          : past &&
-            line &&
-            recallEpisodeSpeech(
-              past,
-              line.unitId,
-              state.continuity,
-              continuityActor(state, reflector)!,
-              state.episodes,
-            );
         memoryRequire(
           capture.opportunity.id.startsWith("initiative-") &&
             !capture.historical &&
             capture.actors.length === 1 &&
             proposal.owner === reflector &&
             !admission.protectedRoots.length &&
-            proposal.source.length === 2 &&
-            self === "self" &&
-            line?.kind === "speech" &&
-            past?.opportunity?.kind === "encounter" &&
+            proposal.source.at(-1) === "self" &&
+            refs.length >= 1 &&
+            refs.length <= 2 &&
+            line &&
+            past &&
+            (past.opportunity?.kind === "encounter" || (!!past.sceneId && !proposal.relationship)) &&
             past.capturedAt < capture.context.at &&
-            recalled?.id === line.id &&
-            recalled.fingerprint === line.fingerprint &&
-            recalled.actorId === line.actorId &&
-            recalled.perceptions.some((p) => p.actorId === reflector && p.channel === "words"),
+            proof.every((source) => {
+              if (
+                !source ||
+                source.episodeId !== past.id ||
+                (source.kind !== "speech" && source.kind !== "observation")
+              )
+                return false;
+              const original = past.grounding.find((s) => s.id === source.id);
+              const recalled = original
+                ? actorContinuityEvidence(original, reflector)
+                : recallEpisodeSpeech(
+                    past,
+                    source.unitId,
+                    state.continuity,
+                    continuityActor(state, reflector)!,
+                    state.episodes,
+                  );
+              return (
+                recalled?.id === source.id &&
+                recalled.kind === source.kind &&
+                recalled.fingerprint === source.fingerprint &&
+                recalled.actorId === source.actorId &&
+                recalled.excerpt === source.excerpt &&
+                recalled.perceptions.some(
+                  (p) => p.actorId === reflector && p.channel === (source.kind === "speech" ? "words" : "sight"),
+                )
+              );
+            }),
           "A second look requires the listener's own witnessed conversation",
         );
-        reconsideredSpeechId = line.id;
+        if (proposal.relationship) {
+          memoryRequire(refs.length === 1 && line.kind === "speech", "A relationship requires a heard statement");
+          reconsideredSpeechId = line.id;
+        } else {
+          const plan = state.residentPlans.plans.find(
+            (p) =>
+              p.status === "completed" &&
+              p.kind === "meeting" &&
+              (p.id + "-encounter" === past.opportunity?.id ||
+                (!!past.sceneId && sceneMeeting(state, p, new Set([past.id]))?.id === past.id)) &&
+              p.actors.some((a) => a.id === reflector) &&
+              p.actors.every((a) => past.actors.some((b) => a.id === b.id && a.incarnation === b.incarnation)),
+          );
+          const aim = plan && meetingAimVersion(state, plan, proposal.replace);
+          const peer = plan?.actors.find((a) => a.id !== reflector);
+          memoryRequire(
+            plan &&
+              peer &&
+              aim?.owner.id === reflector &&
+              wishes.some((w) => w.wishUpdatedAt === aim.v.at) &&
+              meetingProof(
+                aim.v,
+                plan.wishId,
+                bookedMeetingAim(state, plan),
+                reflector,
+                peer,
+                past,
+                line,
+                proof.at(-2),
+              ),
+            "This meeting did not establish the required contribution",
+          );
+          if (aim.v.wishPlace && past.opportunity)
+            reviewedWishPlace = {
+              episodeId: past.id,
+              placeId: past.opportunity.venueId,
+              zoneId: past.opportunity.zoneId,
+            };
+        }
       }
       const preparedKeep = prepareContinuityKeep(
         candidate,
         ordinal,
         state.continuity,
-        reconsideredSpeechId ? { ...admission, reconsideredSpeechId } : admission,
+        reconsideredSpeechId
+          ? { ...admission, reconsideredSpeechId }
+          : reviewedWishPlace
+            ? { ...admission, reviewedWishPlace }
+            : admission,
         {
           seed: state.seed,
           episodeId,
@@ -1073,6 +1428,7 @@ function prepareResidentNarration(
           actors,
           subjects: admission.subjects,
           exactObservedMemory: true,
+          reviewedWish: !!reflector && proposal.retire === "fulfilled",
           privateReaction,
           bindSource(raw, owner) {
             const ref = narrationSourceSchema.parse(raw);
@@ -1129,6 +1485,14 @@ function prepareResidentNarration(
           },
         },
       );
+      if (needs) {
+        const peer = capture.actors.find((a) => a.id !== proposal.owner);
+        if (peer && capture.actors.length === 2)
+          preparedKeep.write.wishPartner =
+            needs === "peer" || needs === "answer"
+              ? { id: peer.id, incarnation: peer.incarnation, ...(needs === "answer" && { answer: true }) }
+              : needs;
+      }
       if (requireHere) {
         memoryRequire(
           !proposal.replace && capture.room && proposal.class === "desire",
@@ -1158,17 +1522,26 @@ function prepareResidentNarration(
     }
     effects.push(effect);
   }
+  let reusedWish: string | undefined;
   let continuity = state.continuity,
     selection: ReturnType<typeof selectSceneEffects>;
   for (;;) {
     selection = selectSceneEffects(effects, value.requires);
-    if (selection.held) return { result: { ...selection, episode: undefined, replayed: false }, provisional };
+    if (selection.held)
+      return { result: { ...selection, episode: undefined, replayed: false, reusedWish: undefined }, provisional };
     continuity = state.continuity;
+    reusedWish = undefined;
     let failed = false;
     for (const id of selection.acceptedIds) {
       const keep = prepared.get(id);
       try {
         if (keep) {
+          // As with an explicit pursuit, the current choice takes priority
+          // over an optional review that would close its own aim.
+          memoryRequire(
+            !reusedWish || keep.write.target?.id !== reusedWish || !keep.write.retire,
+            "A continuing Wish cannot close in the same review",
+          );
           assertCurrentOfferDecision(state, keep.write, capture.context.at);
           continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
         }
@@ -1199,6 +1572,19 @@ function prepareResidentNarration(
           );
         }
       } catch (error) {
+        // A personal decision may propose the same Wish again. Preserve
+        // the decision without rewriting the original or guessing a link.
+        if (
+          error instanceof RepeatedWish &&
+          reflector &&
+          !value.encounter &&
+          !keep?.write.target &&
+          keep?.write.owner?.id === reflector &&
+          keep.write.holders.length === 1
+        ) {
+          reusedWish = error.existingId;
+          continue;
+        }
         effects.find((row) => row.id === id)!.failure = String(error).slice(0, 2000);
         failed = true;
       }
@@ -1208,6 +1594,29 @@ function prepareResidentNarration(
   const versions = continuity.versions.slice(state.continuity.versions.length),
     grounding = new Map<string, ContinuityEvidence>(),
     holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
+  // Preserve a visible performance even when nobody keeps a Perspective.
+  if (
+    capture.opportunity.kind === "encounter" &&
+    actorIds.length === 2 &&
+    state.residentPlans.plans.some((p) => p.kind === "meeting" && p.id + "-encounter" === capture.opportunity.id)
+  )
+    for (const [i, line] of lines.entries())
+      if (line.performedBy) {
+        const deed = bindNarrationSegment(
+          { segment: parsed!.segments[i].id, perceive: { kind: "seen", by: [line.performedBy] } },
+          {
+            seed: state.seed,
+            episodeId,
+            actors,
+            privateActorIds: actorIds,
+            lines,
+            labels,
+            positions,
+            room: capture.room?.holder,
+          },
+        );
+        grounding.set(deed.id, deed);
+      }
   if (reflector) {
     const source = bindNarrationSegment(
       { segment: "reflection", perceive: { kind: "private", by: [reflector] } },
@@ -1258,6 +1667,18 @@ function prepareResidentNarration(
       ];
     }
   }
+  // Capture roles without showing the storyteller a private outcome to pursue.
+  // Resolve local labels once. Invalid optional links never discard dialogue.
+  const answers =
+    actorIds.length === 2 && capture.opportunity.kind === "encounter"
+      ? value.encounter?.lines.flatMap(({ answerTo }, j) => {
+          if (!answerTo || lines[j].kind !== "dialogue") return [];
+          const i = parsed!.segments.findIndex((l) => l.id === answerTo);
+          return i >= 0 && i < j && lines[i].kind === "dialogue" && lines[i].speakerId !== lines[j].speakerId
+            ? [[i, j] as [number, number]]
+            : [];
+        })
+      : undefined;
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
@@ -1272,6 +1693,7 @@ function prepareResidentNarration(
     privateInput: "",
     actors: capture.actors,
     segments: lines,
+    ...(answers?.length ? { answers } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((version) => version.id),
     offered: capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),
@@ -1302,5 +1724,5 @@ function prepareResidentNarration(
   assertContinuityRetention(continuity, episodes);
   state.continuity = continuity;
   state.episodes = episodes;
-  return { result: { ...selection, episode: episodes.records.at(-1)!, replayed: false }, provisional };
+  return { result: { ...selection, episode: episodes.records.at(-1)!, replayed: false, reusedWish }, provisional };
 }

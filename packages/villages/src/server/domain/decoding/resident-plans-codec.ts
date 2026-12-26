@@ -38,10 +38,21 @@ export const socialPlanSchema = z
     personal: z.literal(true).optional(),
     privateTime: z.literal(true).optional(),
     reviewed: z.literal(true).optional(),
+    meetingReviews: z
+      .array(z.object({ by: id, evidence: z.string().regex(/^[a-f0-9]{64}$/) }).strict())
+      .min(1)
+      .max(2)
+      .optional(),
     wishId: id.optional(),
+    wishVersion: id.optional(),
     purpose: invitationMessage.optional(),
     agreement: z
-      .object({ invitedBy: id, countered: z.literal(true).optional(), requireHere: z.literal(true).optional() })
+      .object({
+        invitedBy: id,
+        addressed: z.literal(true).optional(),
+        countered: z.literal(true).optional(),
+        requireHere: z.literal(true).optional(),
+      })
       .strict()
       .optional(),
   })
@@ -55,8 +66,14 @@ export const socialPlanSchema = z
       (!plan.followThrough || plan.kind === "meeting" || plan.personal === true) &&
       (!plan.personal || (plan.followThrough === true && plan.kind === "avoidance")) &&
       (!plan.privateTime || plan.personal === true) &&
+      (!plan.meetingReviews ||
+        (plan.kind === "meeting" &&
+          plan.status === "completed" &&
+          plan.meetingReviews.every((r) => plan.actors.some((a) => a.id === r.by)) &&
+          new Set(plan.meetingReviews.map((r) => r.by)).size === plan.meetingReviews.length)) &&
       (!plan.continuation?.hold || plan.privateTime === true) &&
       (!plan.reviewed || (plan.personal === true && plan.status === "completed")) &&
+      (!plan.wishVersion || ((plan.kind === "meeting" || plan.personal) && !!plan.wishId)) &&
       (!plan.wishId || plan.followThrough === true) &&
       (!plan.agreement || (!!plan.purpose && plan.actors.some((a) => a.id === plan.agreement?.invitedBy))) &&
       (!plan.purpose || (plan.kind === "meeting" && plan.followThrough === true)) &&
@@ -81,6 +98,10 @@ export const pendingInvitation = z
       x.offers.every(
         (p) =>
           p.followThrough &&
+          (!p.agreement?.addressed ||
+            (p.purpose === x.activity &&
+              p.agreement.invitedBy === (x.counter ? x.to : x.by) &&
+              !!p.agreement.countered === !!x.counter)) &&
           p.kind === "meeting" &&
           p.status === "planned" &&
           p.dateKey === x.offers[0]!.dateKey &&

@@ -103,6 +103,10 @@ const version = z
     class: z.enum(["experience", "information", "perspective", "desire", "motivation", "commitment", "open-matter"]),
     agenda: savedAgendaEvidence.optional(),
     relationship: z.literal(true).optional(),
+    wishPartner: z
+      .union([z.enum(["any", "personal"]), actorReference.extend({ answer: z.literal(true).optional() })])
+      .optional(),
+    wishDeed: z.literal(true).optional(),
     wishPlace: z.object({ placeId: id, zoneId: id }).strict().optional(),
     about: z
       .array(actorReference)
@@ -138,6 +142,9 @@ const version = z
       .optional(),
   })
   .strict()
+  .refine(
+    (value) => !(value.wishPartner || value.wishDeed) || (value.class === "desire" && !value.room && !value.parentId),
+  )
   .refine((value) => !value.wishPlace || (value.class === "desire" && !value.room && !value.parentId))
   .refine(
     (value) =>
