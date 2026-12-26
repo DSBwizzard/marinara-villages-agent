@@ -880,7 +880,7 @@ export function createSceneWriting({
                     evidenceId: "wish-sharing",
                     optional: "memory" as const,
                     text:
-                      'Only if a villager deliberately tells the player a lasting Wish in their sole spoken line, add {"owner":"ID","shared":"new"} to [memories]. For an existing Wish use its supplied ref instead of "new". Skip passing wants and completed aims. Eligible speakers ' +
+                      'Only if a villager deliberately tells the player a lasting Wish in their sole spoken line, add {"owner":"ID","shared":"new"} to the same private array. For an existing Wish use its supplied ref instead of "new". Skip passing wants and completed aims. Eligible speakers ' +
                       JSON.stringify(wishSpeakers),
                   },
                 ]
