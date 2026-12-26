@@ -166,7 +166,7 @@ const meetingWish = z
     z
       .object({
         ...personalWish,
-        needs: z.enum(["peer", "any", "personal"]).optional(),
+        needs: z.enum(["peer", "answer", "any", "personal"]).optional(),
         wishDeed: z.literal(true).optional(),
         requireHere: z.boolean().optional(),
         text: z.string().trim().min(1),
@@ -306,6 +306,9 @@ export function personalMeetingAim(
   v: ContinuityVersion | undefined,
   bookedWish: string | undefined,
   peer: { id: string; incarnation: string },
+  // Revalidating a saved menu can preserve its independent choice.
+  // Settlement always requires the explicit answer condition.
+  previouslyOffered = false,
 ) {
   const partner = v?.wishPartner;
   const isPeer = (a: { id: string; incarnation: string }) => a.id === peer.id && a.incarnation === peer.incarnation;
@@ -313,7 +316,10 @@ export function personalMeetingAim(
     !!v &&
     (partner === "personal"
       ? !v.about.length
-      : typeof partner === "object" && isPeer(partner) && v.about.every(isPeer)) &&
+      : typeof partner === "object" &&
+        (partner.answer === true || previouslyOffered) &&
+        isPeer(partner) &&
+        v.about.every(isPeer)) &&
     !v.wishDeed &&
     v.rootId !== bookedWish &&
     !v.wishPlace &&
@@ -1076,7 +1082,7 @@ function prepareResidentNarration(
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
-    let needs: "peer" | "any" | "personal" | undefined;
+    let needs: "peer" | "answer" | "any" | "personal" | undefined;
     let personal = false,
       privateReaction = false,
       requireHere = false;
@@ -1355,7 +1361,10 @@ function prepareResidentNarration(
       if (needs) {
         const peer = capture.actors.find((a) => a.id !== proposal.owner);
         if (peer && capture.actors.length === 2)
-          preparedKeep.write.wishPartner = needs === "peer" ? { id: peer.id, incarnation: peer.incarnation } : needs;
+          preparedKeep.write.wishPartner =
+            needs === "peer" || needs === "answer"
+              ? { id: peer.id, incarnation: peer.incarnation, ...(needs === "answer" && { answer: true }) }
+              : needs;
       }
       if (requireHere) {
         memoryRequire(

@@ -765,7 +765,7 @@ export type ResidentPlanningContext = {
   personal?: z.infer<typeof personalContext>;
   // Queued reviews retain their original instructions and reply shape.
   groundedChoices?: true | 2 | 3 | 4 | 5;
-  personalWishes?: true;
+  personalWishes?: true | 2;
   awayWishes?: string[];
   bookedMeeting?: true;
   recalledTerms?: string[];
@@ -1741,7 +1741,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     review
       ? 'What does each person now want beyond this encounter? For a new lasting ambition or change they want in a relationship, add "wish":"my concrete first-person aim" in their afterwards entry, alone or alongside a view. For a new Wish add "needs":"peer" if it requires this particular person' +
         (context.personalWishes
-          ? ', "needs":"personal" if words from any companion alone can meet a private aim such as getting advice, or "needs":"any" for a shared outcome with any companion. Never use personal for consent, forgiveness, commitments or joint activity.'
+          ? context.personalWishes === 2
+            ? ', "needs":"any" for a shared outcome with any companion. If the answer itself is the whole aim, use "needs":"answer" for this person’s answer or "needs":"personal" for any companion’s answer. Neither applies to consent, forgiveness, commitments or joint activity.'
+            : ', "needs":"personal" if words from any companion alone can meet a private aim such as getting advice, or "needs":"any" for a shared outcome with any companion. Never use personal for consent, forgiveness, commitments or joint activity.'
           : ' or "needs":"any" if any companion can satisfy it.') +
         " Otherwise omit needs. Include wishDeed:true only when the owner must perform a physical deed. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes."
       : 'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. Include wishDeed:true for a new aim requiring the owner’s physical deed. A plan is never evidence of fulfillment.',
@@ -2427,7 +2429,8 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               text: wish.data,
               ...(response.needs === "peer" ||
               response.needs === "any" ||
-              (context.personalWishes && response.needs === "personal")
+              (context.personalWishes && response.needs === "personal") ||
+              (context.personalWishes === 2 && response.needs === "answer")
                 ? { needs: response.needs }
                 : {}),
               ...(requireHere ? { requireHere: true } : {}),
@@ -2624,10 +2627,12 @@ export function readResidentPlanningProposal(
       : payload,
   );
   // A previously queued encounter never offered a personal outcome.
-  if (!context.personalWishes)
+  if (context.personalWishes !== 2)
     value.keep = value.keep.map((item) => {
       const { needs, ...row } = asRecord(item);
-      return row.class === "desire" && needs === "personal" ? row : item;
+      return row.class === "desire" && (needs === "answer" || (!context.personalWishes && needs === "personal"))
+        ? row
+        : item;
     });
   // A private Wish has one holder, its author. Isolate an invalid optional
   // row even when recovery starts with an already-normalized proposal.
@@ -2842,7 +2847,7 @@ const contextSchema = z
     personal: personalContext.optional(),
     groundedChoices: z.union([z.literal(true), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
     awayWishes: z.array(id).optional(),
-    personalWishes: z.literal(true).optional(),
+    personalWishes: z.union([z.literal(true), z.literal(2)]).optional(),
     bookedMeeting: z.literal(true).optional(),
     recalledTerms: z.array(z.string().min(1)).max(2).optional(),
     presentPlace: z

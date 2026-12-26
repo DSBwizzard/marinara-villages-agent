@@ -583,6 +583,14 @@ function checkDistinctWish(
   }
 }
 
+// A new aim can still require the same person without being a question.
+function revisedPartner(previous: ContinuityVersion, text: string) {
+  const p = previous.wishPartner;
+  return typeof p === "object" && p.answer && text.trim() !== previous.text.trim()
+    ? { id: p.id, incarnation: p.incarnation }
+    : p;
+}
+
 /** One common write; the feature commits its result with the episode/native receipts in the Village CAS. */
 export function applyContinuityWrite(
   collection: ContinuityCollection,
@@ -938,7 +946,7 @@ export function applyContinuityWrite(
           "This Wish requires its chosen Zone",
         );
     }
-    const wishPartner = prior?.wishPartner ?? (!prior && !observedNpcDesire ? write.wishPartner : undefined);
+    const wishPartner = prior ? revisedPartner(prior, text) : !observedNpcDesire ? write.wishPartner : undefined;
     const wishDeed = prior?.wishDeed ?? (!prior && !observedNpcDesire ? write.wishDeed : undefined);
     if (wishPartner || wishDeed)
       memoryRequire(kind === "desire" && !parentId && !room, "Only a root Wish can require a participant or deed");
@@ -1347,6 +1355,7 @@ export function protectContinuity(
         },
       };
       if (!restored) {
+        if (previous.wishPartner) version.wishPartner = revisedPartner(previous, action.text);
         delete version.offerEvents;
         delete version.agenda;
       }

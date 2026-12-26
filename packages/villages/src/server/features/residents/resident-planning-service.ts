@@ -401,7 +401,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const booked = bookedMeetingAim(state, plan);
       const linked = eligible.some((v) => v.rootId === booked && !v.wishDeed) ? booked : undefined;
       const personal = includePersonal
-        ? eligible.filter((v) => personalMeetingAim(v, plan.wishId, peer)).map((v) => v.rootId)
+        ? eligible
+            .filter((v) => personalMeetingAim(v, plan.wishId, peer, offered?.personal?.includes(v.rootId)))
+            .map((v) => v.rootId)
         : [];
       matches.push({
         planId: plan.id,
@@ -859,7 +861,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 5 as const } : {}),
       ...(dialogueOnly
         ? {
-            personalWishes: true as const,
+            personalWishes: 2 as const,
             awayWishes: narration.context.prompt.entries.flatMap((e) => {
               if (
                 e.class !== "desire" ||

@@ -269,7 +269,9 @@ export function prepareContinuityKeep(
             (s) =>
               s.actorId &&
               s.actorId !== owner.id &&
-              (partner !== "personal" || s.kind === "speech" || s.kind === "written") &&
+              ((partner !== "personal" && !(typeof partner === "object" && partner.answer)) ||
+                s.kind === "speech" ||
+                s.kind === "written") &&
               (typeof partner !== "object" || matches(partner, s.actorId)),
           )),
       "A Wish needs an actual contribution from the required person",

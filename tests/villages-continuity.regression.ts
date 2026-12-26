@@ -788,6 +788,32 @@ await runCase("continuity/desire-closure", () => {
     sourceIds: [independent.id],
   };
   const original = state.records[0].id;
+  const question = structuredClone(state);
+  const person = { id: "leo", incarnation: "one" };
+  question.versions[0].wishPartner = { ...person, answer: true };
+  const revise = (text: string) =>
+    apply(
+      question,
+      {
+        id: "revision",
+        holders: [mara],
+        target: target(question, original, [mara]),
+        text,
+        sourceIds: [independent.id],
+      },
+      [independent],
+      "revision",
+      "scene-2",
+    );
+  assert.deepEqual(rows(revise(motive.excerpt))[0].version.wishPartner, { ...person, answer: true });
+  const joint = "I want to sail a boat with Leo.";
+  assert.deepEqual(rows(revise(joint))[0].version.wishPartner, person);
+  assert.deepEqual(
+    rows(
+      protectContinuity(question, target(question, original, [mara]), [mara], "correct-goal", at, { text: joint }),
+    )[0].version.wishPartner,
+    person,
+  );
   assert.throws(() => apply(state, fresh, [independent], "new-aim", "scene-2"), /already has this Wish/);
   const forgotten = protectContinuity(state, target(state, original, [mara]), [mara], "forget-aim", at, {
     forget: true,
