@@ -301,6 +301,16 @@ await runCase("relationships/scoring", () => {
     ),
   );
   const f = fixture();
+  const past = f.keep(privately(f, "past", "I trust him with anything."), "leo");
+  const other = f.keep(
+    {
+      ...privately(f, "other", "I like her honesty."),
+      owner: f.actor("leo"),
+      holders: [f.actor("leo")],
+      about: [f.actor("mara")],
+    },
+    "mara",
+  );
   const first = privately(f, "first", "I miss him and still distrust him.");
   const root = f.keep(first, "leo");
   const child = f.keep({
@@ -314,6 +324,28 @@ await runCase("relationships/scoring", () => {
     current: true,
   });
   f.cold();
+  const inspect = (id: string) =>
+    inspectContinuityRelationships(f.state, id === other.id ? "leo" : "mara", at).find((row) => row.id === id)!;
+  assert.equal(inspect(past.id).current, false);
+  assert(inspect(past.id).support.length);
+  assert(inspect(root.id).current && inspect(other.id).current && inspect(child.id).current);
+  const old = inspectContinuityMemory(f.state, past.id, "mara", true, at);
+  f.state.continuity = changeContinuityMemory(
+    f.state,
+    past.id,
+    {
+      operationId: "correct-old",
+      seed: f.state.seed,
+      target: old.target!,
+      knowers: ["mara"],
+      text: "I trusted him then.",
+    },
+    "repair",
+    at,
+  );
+  f.cold();
+  assert.equal(inspect(past.id).current, false);
+  assert.equal(inspect(root.id).current, true);
   assert.equal(viewOfLeo(f), first.text);
   const meeting = captureContinuityContext(f.state, ["mara", "leo"], "", at, undefined, undefined, 1, {
     sharedDialogue: true,
@@ -334,6 +366,8 @@ await runCase("relationships/scoring", () => {
   );
   f.cold();
   assert.equal(viewOfLeo(f), corrected);
+  assert.equal(inspect(root.id).current, true);
+  assert.equal(inspect(past.id).current, false);
   assert(!JSON.stringify(captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt).includes(first.text));
   const edited = inspectContinuityMemory(f.state, root.id, "mara", true, at);
   f.state.continuity = changeContinuityMemory(
@@ -345,6 +379,7 @@ await runCase("relationships/scoring", () => {
   );
   f.cold();
   assert.equal(viewOfLeo(f), undefined);
+  assert(!inspect(root.id).current && !inspect(past.id).current && inspect(other.id).current);
   const forgotten = JSON.stringify(captureContinuityContext(f.state, ["mara", "leo"], "", at).prompt);
   assert(!forgotten.includes(first.text) && !forgotten.includes(corrected));
 });
@@ -663,5 +698,9 @@ await runCase("relationships/repair-baseline", () => {
   repair("", "baseline-clear");
   f.cold();
   assert.equal(viewOfLeo(f), undefined);
+  assert.equal(
+    inspectContinuityRelationships(f.state, "mara", at).find((row) => row.text === update.text)?.current,
+    false,
+  );
   assert.throws(() => repair("x".repeat(641), "oversized"));
 });

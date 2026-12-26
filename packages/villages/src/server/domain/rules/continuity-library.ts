@@ -17,6 +17,8 @@ import { cardCharacters, findCardCharacter, knownCardCharacters } from "./visito
 import {
   actorContinuityEvidence,
   isNpcMotiveFacet,
+  isDirectionalPerspective,
+  latestPerspectives,
   npcMemoryClass,
   witnessedMemoryText,
   continuityHolderKey,
@@ -378,10 +380,18 @@ function relationshipEntry(state: VillageState, row: ReturnType<typeof projectio
   };
 }
 
+/** Corrections keep the root but lose the original relationship marker and citations. */
+export function inspectPerspectiveHeads(state: VillageState) {
+  const directions = new Set(state.continuity.versions.filter(isDirectionalPerspective).map((v) => v.rootId));
+  const current = new Set([...latestPerspectives(state.continuity).values()].filter((v) => v.text).map((v) => v.id));
+  return (rootId: string, versionId: string) => !directions.has(rootId) || current.has(versionId);
+}
+
 export function inspectContinuityRelationships(
   state: VillageState,
   actorId: string,
   at: string,
+  currentPerspective = inspectPerspectiveHeads(state),
 ): RelationshipInspectView["residents"][number]["entries"] {
   const holder = continuityActor(state, actorId);
   if (!holder) return [];
@@ -389,6 +399,7 @@ export function inspectContinuityRelationships(
     .filter(({ version }) => ["perspective", "motivation", "commitment"].includes(version.class) || version.facet)
     .map((row) => ({
       ...relationshipEntry(state, row),
+      current: row.head.current && currentPerspective(row.record.id, row.version.id),
       support: row.version.sources.map((source) => ({
         id: source.id,
         text: source.excerpt,
