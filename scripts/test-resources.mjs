@@ -28,6 +28,7 @@ export const isolatedTests = new Set([
   // Independent temporary runner copies/artifacts and browser contexts.
   "tests/villages-ci-diagnostics.regression.mjs",
   "tests/villages-browser-diagnostics.e2e.mjs",
+  "tests/villages-phone-images.e2e.mjs",
   // Mounted hooks, intercepted HTTP, in-memory bundles and per-test browser contexts.
   "tests/villages-client-load-lifetimes.e2e.mjs",
   "tests/villages-ui-continuity.e2e.mjs",

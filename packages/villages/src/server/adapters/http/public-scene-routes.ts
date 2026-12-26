@@ -1,18 +1,18 @@
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "./routes.js";
 import { activationScope } from "../engine/activation-scope.js";
 import { withRepairWork } from "../storage/repair-gate.js";
 import { withVillageClockWork } from "../time/clock-gate.js";
 import { fail, type VillageRouteHandler } from "./route-support.js";
 
 export function publicSceneRoutes(
-  engine: FastifyInstance,
+  engine: VillageRoutes,
   projectScene: (scene: Record<string, unknown>) => Promise<unknown>,
   guard?: (method: string, path: string, body: unknown) => Promise<string | null>,
   clockIndependentRoutes: readonly string[] = [],
   repairIndependentRoutes: readonly string[] = [],
-): FastifyInstance {
+): VillageRoutes {
   const owner = activationScope();
-  const surface = Object.create(engine) as FastifyInstance;
+  const surface = Object.create(engine) as VillageRoutes;
   for (const method of ["get", "post", "put", "patch", "delete"] as const) {
     const register = engine[method].bind(engine);
     const wrap = (handler: VillageRouteHandler, path: string): VillageRouteHandler => {

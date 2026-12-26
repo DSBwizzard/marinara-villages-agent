@@ -100,7 +100,17 @@ New previews copy selected setup and Villages data into independent storage. Use
 
 ## Build and release
 
-The builder owns generated bundles, manifests, locales and ZIPs. Commit maintained sources, tests and documentation. Locked dependencies and pinned public Engine declarations permit builds without an Engine checkout. `sources/engine-public/PROVENANCE.md` identifies those declarations. Engine 2.5.2 and Capability API 1.818 are the minimum.
+The builder owns generated bundles, manifests, locales and ZIPs. Commit maintained sources, tests and documentation. Locked dependencies and pinned public Engine declarations permit standard builds without an Engine checkout. `sources/engine-public/PROVENANCE.md` identifies those declarations. The standard server package requires Engine 2.5.2 and Capability API 1.818 or later.
+
+### On-device package
+
+A phone browser connected to a computer uses the standard package. For a phone running Engine's core in a worker, use a separate archive with the same desktop server and the additional `phoneServer` entry point. This variant requires Capability API 1.877. Creating signature artwork and editing sprite pixels also need a worker with `createImageBitmap` and a 2D `OffscreenCanvas` that can encode PNGs. If the web view lacks these APIs, Villages keeps existing artwork and declines new signature requests before spending.
+
+1. Prepare a clean, isolated Engine checkout at the commit in `packages/villages/engine-boundary.json`. Install Engine's frozen dependencies following its repository instructions. The phone builder uses that checkout's public shared exports and upstream package builder.
+2. From Villages, run `corepack npm run build:phone -- <absolute-engine-checkout>` and `corepack npm run verify:package -- --phone`. The builder writes `artifacts/villages-<version>-phone.zip` and `.build-tmp/phone/package-build.json`. The standard archive and receipt remain available separately.
+3. For the optional integration test, build Engine's client and shared package with its normal `pnpm build`, run `node scripts/build-web-core.mjs --out .tmp/web-core-bed` there and install the matching Playwright Chromium and WebKit browsers. Set `MARINARA_ENGINE_ROOT` to that checkout and run `corepack npm run test:engine -- --filter=phone-engine` from Villages. Engine's test harness uses fresh in-memory storage and a local fixture provider. It covers activation, route validation, persistence across core restarts, touch navigation and prompt overrides.
+
+### Reproducibility
 
 `npm run verify:build` remains a focused build-tool check: it builds twice, compares archive hashes and checks that tracked source bytes are unchanged. Run it when changing the builder, archive generation or build inputs whose determinism is in question. Ordinary CI uses the two independent platform builds and package parity instead of building twice on each platform. The latest build receipt is `.build-tmp/package-build.json`; exact retained archives are under `artifacts/<version>/<source-content-hash>/<archive-sha256>.zip`. Version equality alone does not establish package identity.
 

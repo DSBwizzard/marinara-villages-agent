@@ -3,35 +3,13 @@ import { normalizeVillageSnapshot } from "./villages-snapshot-normalization";
 import type { SceneFailureMetadata } from "../../shared/contracts/scene-failure-diagnostic.js";
 import { readSupportDiagnostic, type SupportDiagnostic } from "../../shared/contracts/support-diagnostic.js";
 
-/**
- * Where the Engine keeps the admin secret this browser was given.
- *
- * The key is the Engine's, not the village's, and it holds the plain value the
- * owner typed into Settings → Advanced → Admin Access. Reading it here is what
- * makes that one paste serve this tab too, with nothing of the village's own to
- * fill in and nothing for the player to find twice.
- */
+// Engine's remembered admin grant needs this header on privileged reads as well as writes.
+// Hosts predating the browser grant still use the stored header until Engine migrates it.
 const ADMIN_SECRET_STORAGE_KEY = "marinara_admin_secret";
-
-/**
- * The headers a village call arrives with.
- *
- * Every route the package serves is privileged, and the Engine answers a
- * privileged call from any address but its own loopback one **only** when the
- * request carries the admin secret the owner set on the server. The Engine's own
- * client attaches that header to every call it makes, and Noodle, Slurp and
- * Long-Term Memory attach it to theirs; the village was the one tab asking bare,
- * which is why it worked on the machine the Engine runs on and was refused
- * everywhere else, whatever the owner had pasted.
- *
- * Nothing changes for anybody playing on the machine the Engine runs on: there
- * is nothing stored under that key there, and the request goes out exactly as it
- * always did, because loopback does not want a secret. Neither does a browser
- * that refuses storage — the call still leaves, without the header, and the
- * refusal that comes back is the one it would have got anyway.
- */
-function villagesRequestHeaders(init?: RequestInit): Headers {
+function villagesRequestHeaders(path: string, init?: RequestInit): Headers {
+  if (!/^\/(?![\\/])/.test(path) || /[\r\n\t]/.test(path)) throw new Error("Expected a local Engine path.");
   const headers = new Headers(init?.headers);
+  headers.set("x-marinara-csrf", "1");
   try {
     const secret = window.localStorage.getItem(ADMIN_SECRET_STORAGE_KEY)?.trim();
     if (secret) headers.set("X-Admin-Secret", secret);
@@ -47,22 +25,8 @@ function villagesRequestHeaders(init?: RequestInit): Headers {
   return headers;
 }
 
-/**
- * What the tab says when the Engine turns a call down for want of that secret.
- *
- * The sentence is the Engine's own, kept word for word rather than paraphrased,
- * so a player who has met this refusal anywhere else in the app reads the same
- * words here: the same setting on the server, and the same box in this browser
- * that has to carry the matching value. A refusal that describes the problem in
- * one vocabulary and the remedy in another is how the remedy goes unread, and a
- * second wording of it would have to be kept in step by hand.
- *
- * The vendored copy of the Engine's client is compared against this string by
- * the package's own regression proof, so a re-worded Engine fails the village's
- * tests rather than leaving two sentences to drift apart.
- */
 const PRIVILEGED_ACCESS_HINT =
-  "This action needs loopback access or admin access. Open the app through localhost, or set ADMIN_SECRET=<secret> in the server .env and paste the same value in Settings → Advanced → Admin Access. Marinara sends it as the X-Admin-Secret header.";
+  "This action needs loopback access or admin access. Open the app through localhost, or make the admin secret in Settings → Advanced → Server & Updates → Admin Access on the server's own device (or set ADMIN_SECRET to your secret in the server .env file), then paste it in Admin Access on this device. Marinara sends it as the X-Admin-Secret header.";
 
 /**
  * The error for a call the Engine refused.
@@ -228,7 +192,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       response = await fetch(url, {
         ...init,
-        headers: villagesRequestHeaders(init),
+        headers: villagesRequestHeaders(url, init),
+        redirect: "error",
       });
     } catch (cause) {
       return connectionFailure(cause, url, init);
@@ -270,7 +235,8 @@ export async function requestHost<T>(path: string, init?: RequestInit): Promise<
         cache: "no-store",
         credentials: "same-origin",
         ...init,
-        headers: villagesRequestHeaders(init),
+        headers: villagesRequestHeaders(path, init),
+        redirect: "error",
       });
     } catch (cause) {
       return connectionFailure(cause, path, init);

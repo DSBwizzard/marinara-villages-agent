@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 import { listVillageLorebooks, readVillageLore } from "../../adapters/engine/lorebooks.js";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { fail, readCharacterId, SETTINGS_BODY_LIMIT } from "../../adapters/http/route-support.js";
@@ -35,7 +35,7 @@ import {
   setVillageSpriteVariantsEnabled,
   setVillageWorldName,
 } from "./village-settings.js";
-export function registerPersonaRoutes(engine: FastifyInstance) {
+export function registerPersonaRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get("/personas", async (_request, reply) => {
     try {
@@ -62,7 +62,7 @@ export function registerPersonaRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerUsageRoutes(engine: FastifyInstance) {
+export function registerUsageRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get<{ Querystring: { details?: string } }>("/usage", async (request, reply) => {
     try {
@@ -106,7 +106,7 @@ export function registerUsageRoutes(engine: FastifyInstance) {
     },
   );
 }
-export function registerRuntimeDiagnosticsRoutes(engine: FastifyInstance) {
+export function registerRuntimeDiagnosticsRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get<{ Querystring: { activity?: unknown } }>("/debug/lore", async (request, reply) => {
     try {
@@ -190,7 +190,7 @@ export function registerRuntimeDiagnosticsRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerVillageSettingsRoutes(engine: FastifyInstance) {
+export function registerVillageSettingsRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get("/lorebooks", async (_request, reply) => {
     try {
@@ -301,7 +301,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerConnectionRoutes(engine: FastifyInstance) {
+export function registerConnectionRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get("/connections", async (_request, reply) => {
     try {

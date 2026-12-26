@@ -237,12 +237,9 @@ await withBrowser(browser, async () => {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  for (const [width, prefix] of [
-    [390, "/api/villages/artwork/1024/"],
-    [1600, "/api/global-gallery/file/"],
-  ]) {
+  for (const width of [390, 1600]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
-    const url = (id) => prefix + id + (width === 390 ? "/png" : ".png");
+    const url = (id) => "/api/global-gallery/file/" + id + ".png" + (width === 390 ? "?w=1024" : "");
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320"/></svg>';
     await page.route("http://artwork.test/", (route) => fulfill(route, { contentType: "text/html", body: "<body>" }));

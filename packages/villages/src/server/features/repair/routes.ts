@@ -1,9 +1,9 @@
 import type { SimulationRepeat } from "../../../shared/contracts/clock.js";
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 import type { RepairRequest } from "../../../shared/contracts/repair.js";
 import { fail } from "../../adapters/http/route-support.js";
 import { repairs } from "./repair.js";
-export function registerRepairRoutes(app: FastifyInstance) {
+export function registerRepairRoutes(app: VillageRoutes) {
   app.get<{ Querystring: { historyOffset?: string; checkpointOffset?: string } }>("/repair", async (request, reply) => {
     try {
       return await repairs().index(

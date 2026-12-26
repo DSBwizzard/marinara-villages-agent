@@ -1,24 +1,7 @@
 import { EngineRefusal, VillagesRequestError } from "../../domain/rules/errors.js";
 
-// Villages — the Engine's own API, called over loopback.
-//
-// A package can reach the Engine's services directly only through the handles
-// `package-runtime.ts` exposes, and those deliberately stop short of image
-// generation and image storage. What the Engine also has, and what every
-// package is allowed to use, is its own HTTP API on its own loopback port — the
-// same surface the browser talks to, with no key on it because it never leaves
-// the machine. That is the sanctioned door, and this file is the handle on it.
-//
-// It is written as a thin transport rather than a client of any one endpoint so
-// that a reader can see there is no cleverness here: build a URL, fetch it,
-// hand back JSON, and turn a refusal into a message a player could act on. The
-// endpoints themselves belong to the callers that know what they mean.
-//
-// ponytail: no timeout. The Engine's generation route can legitimately take
-// minutes, and a timeout picked here would cut off a call that was working. The
-// upgrade path, if a hung Engine ever needs one, is a generous ceiling applied
-// at the generate call site rather than a blanket one here.
-
+// Use the public HTTP endpoints for operations that need Engine's saved connection,
+// prompt overrides and fallback chain. The on-device host handles this address in-process.
 /** The port the Engine serves on, and the default it ships with. */
 const DEFAULT_ENGINE_PORT = 7860;
 

@@ -571,10 +571,6 @@ async function main() {
     }
     if (url.pathname === AVATAR_PATH) return json({ image: TINY_PNG, prompt: body?.appearance });
     if (url.pathname === "/api/connections") return json(connectionRows);
-    if (url.pathname === "/api/image-metadata/inspect") {
-      const image = Buffer.from(body.image.split(",")[1], "base64");
-      return json({ width: image.readUInt32BE(16), height: image.readUInt32BE(20) });
-    }
     throw new Error(`the test's Engine does not serve ${url.pathname}`);
   }) as any;
 
@@ -1400,7 +1396,7 @@ async function mediaConnectionOwnership() {
     }) as T;
   }
   type Operation = "image" | "resolve" | "map" | "store" | "location" | "private";
-  type Stage = "agent" | "connections" | "provider" | "lore" | "inspect" | "read" | "upload" | "write";
+  type Stage = "agent" | "connections" | "provider" | "lore" | "read" | "upload" | "write";
   type Variant =
     "ordinary" | "cas" | "context" | "only-empty" | "claim-cas" | "failure" | "provider-failure" | "disposed";
   const scenarios: Array<[Operation, Stage, Variant?]> = [
@@ -1411,7 +1407,6 @@ async function mediaConnectionOwnership() {
     ["image", "provider", "provider-failure"],
     ["map", "lore"],
     ["map", "provider"],
-    ["map", "inspect"],
     ["store", "read"],
     ["store", "upload"],
     ["store", "write"],
@@ -1601,7 +1596,6 @@ async function mediaConnectionOwnership() {
           if (path === "/api/connections") await owner.pause("connections");
           if (path === AVATAR_PATH) await owner.pause("provider");
           if (path === "/api/lorebooks") await owner.pause("lore");
-          if (path === "/api/image-metadata/inspect") await owner.pause("inspect");
           if (path === UPLOAD_PATH) await owner.pause("upload");
           const payload =
             path === "/api/connections"
@@ -1622,11 +1616,9 @@ async function mediaConnectionOwnership() {
                       ]
                     : path.endsWith("/folders")
                       ? []
-                      : path === "/api/image-metadata/inspect"
-                        ? { width: 1, height: 1 }
-                        : path === UPLOAD_PATH
-                          ? { id: `${owner.label}-image`, url: `/api/global-gallery/file/${owner.label}.png` }
-                          : {};
+                      : path === UPLOAD_PATH
+                        ? { id: `${owner.label}-image`, url: `/api/global-gallery/file/${owner.label}.png` }
+                        : {};
           return new Response(JSON.stringify(payload), {
             status: 200,
             headers: { "content-type": "application/json" },

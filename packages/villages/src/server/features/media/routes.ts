@@ -28,10 +28,10 @@ import {
   setSpriteFraming,
 } from "./sprite-manager.js";
 import { readVillageImageStyleCatalog } from "./image-generation.js";
-import type { FastifyInstance } from "fastify";
+import { withDisconnect, type VillageRoutes } from "../../adapters/http/routes.js";
 import { spriteSetup } from "./sprite-setup.js";
 
-export function registerSpriteManagerRoutes(engine: FastifyInstance) {
+export function registerSpriteManagerRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get<{ Params: CharacterParams; Querystring: { resident?: string; automatic?: string } }>(
     "/characters/:characterId/sprites/setup/settled",
@@ -50,19 +50,12 @@ export function registerSpriteManagerRoutes(engine: FastifyInstance) {
   app.post<{ Params: CharacterParams; Body: unknown }>(
     "/characters/:characterId/sprites/setup/save",
     async (request, reply) => {
-      const controller = new AbortController();
-      const abort = () => {
-        if (!reply.raw.writableEnded) controller.abort();
-      };
-      reply.raw.on("close", abort);
       try {
         const service = spriteSetup(),
           id = readCharacterId(request.params.characterId);
-        return await service.save(id, request.body, controller.signal);
+        return await withDisconnect(reply, (signal) => service.save(id, request.body, signal));
       } catch (error) {
         return fail(reply, error, "saving Appearance");
-      } finally {
-        reply.raw.off("close", abort);
       }
     },
   );
@@ -97,7 +90,7 @@ export function registerSpriteManagerRoutes(engine: FastifyInstance) {
     );
   }
 }
-export function registerTownMapRoutes(engine: FastifyInstance) {
+export function registerTownMapRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get("/image-style-profiles", async (_request, reply) => {
     try {
@@ -125,7 +118,7 @@ export function registerTownMapRoutes(engine: FastifyInstance) {
     },
   );
 }
-export function registerVenueImageRoutes(engine: FastifyInstance) {
+export function registerVenueImageRoutes(engine: VillageRoutes) {
   const app = engine;
   app.post<{ Body: { venueId: string; zoneId: string } }>("/locations/venue/image/retry", async (request, reply) => {
     try {

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import { fail } from "../../adapters/http/route-support.js";
 import { observeVillageClock } from "../../adapters/time/clock-gate.js";
@@ -14,7 +14,7 @@ import {
   reconcileVillage,
 } from "./village.js";
 
-export function registerSnapshotCatalogRoutes(engine: FastifyInstance) {
+export function registerSnapshotCatalogRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get("/", async (_request, reply) => {
     try {
@@ -31,7 +31,7 @@ export function registerSnapshotCatalogRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerWorldMaintenanceRoutes(engine: FastifyInstance, advanceReturnCatchup: () => Promise<void>) {
+export function registerWorldMaintenanceRoutes(engine: VillageRoutes, advanceReturnCatchup: () => Promise<void>) {
   const app = engine;
   app.get<{ Querystring: { actionId?: string } }>("/clock", async (request, reply) => {
     try {
@@ -95,7 +95,7 @@ function memoryQuery(query: MemoryQuery) {
     ...(query.afterId ? { cursor: { revision: Number(query.revision), afterId: query.afterId } } : {}),
   };
 }
-export function registerHistoryRoutes(app: FastifyInstance) {
+export function registerHistoryRoutes(app: VillageRoutes) {
   app.get<{ Querystring: MemoryQuery }>("/memories", async (request, reply) => {
     try {
       return await buildVillageMemories(memoryQuery(request.query));

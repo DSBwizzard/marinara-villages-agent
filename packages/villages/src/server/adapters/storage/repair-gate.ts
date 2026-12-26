@@ -3,7 +3,6 @@ import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 type CapabilityDocumentRecord = NonNullable<Awaited<ReturnType<CapabilityDocumentStore["getById"]>>>;
 import { createActivationBinding } from "../engine/activation-scope.js";
 import { conflict, VillagesRequestError } from "../../domain/rules/errors.js";
-import { setTimeout as delay } from "node:timers/promises";
 import { createRepairTransactionCodec, type ReplayWrite } from "./repair-transaction-codec.js";
 import { BACKGROUND_COMPLETION_KIND, retainReplacedBackgroundReceipts } from "./background-completions.js";
 import {
@@ -604,7 +603,20 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
   }
   async function commitSceneRetry(id: string, plan: () => Promise<void>, signal?: AbortSignal) {
     for (const wait of [0, 30, 70, 150, 300]) {
-      if (wait) await delay(wait, undefined, { signal });
+      if (wait) {
+        signal?.throwIfAborted();
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", abort);
+            resolve();
+          }, wait);
+          const abort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("The operation was aborted.", "AbortError"));
+          };
+          signal?.addEventListener("abort", abort, { once: true });
+        });
+      }
       try {
         return await alone(async () => {
           const { transaction } = await stage(plan);

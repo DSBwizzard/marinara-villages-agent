@@ -149,10 +149,6 @@
     },
     {
       "method": "get",
-      "path": "/artwork/:size/:id/:extension"
-    },
-    {
-      "method": "get",
       "path": "/npcs"
     },
     {

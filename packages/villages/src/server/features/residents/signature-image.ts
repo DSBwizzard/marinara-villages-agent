@@ -1,45 +1,23 @@
 import { type DecodedVillageImage, inspectVillageImage } from "../../adapters/engine/image-files.js";
 import { badRequest } from "../../domain/rules/errors.js";
-import { PNG } from "pngjs";
+import { decodePixels, encodePng, signaturePaper } from "../../adapters/engine/image-codec.js";
 
 /** Preserve provider bytes; prepare the reusable color derivative. */
 export async function prepareSignatureImage(decoded: DecodedVillageImage) {
   const size = await inspectVillageImage(decoded.dataUrl);
-  const { default: sharp } = await import("sharp");
-  let pixels: { width: number; height: number; data: Uint8Array };
-  if (decoded.mime === "image/png") {
-    const png = PNG.sync.read(Buffer.from(decoded.bytes));
-    if (png.width !== size.width || png.height !== size.height) throw badRequest("Signature dimensions changed.");
-    pixels = png;
-  } else {
-    const { data, info } = await sharp(Buffer.from(decoded.bytes), { limitInputPixels: 16_000_000 })
-      .rotate()
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    pixels = { ...info, data };
-  }
+  const pixels = await decodePixels(decoded);
+  if (decoded.mime === "image/png" && (pixels.width !== size.width || pixels.height !== size.height))
+    throw badRequest("Signature dimensions changed.");
   const trimmed = await trimSignatureImage(pixels);
   // A provider's canvas request is advisory. Fit the actual mark locally to
   // four times the CSS display size; initials fill height, long hands fill width.
-  const { data, info } = await sharp(trimmed.bytes)
-    .resize(1120, 960, { fit: "inside", withoutEnlargement: true })
-    .png()
-    .toBuffer({ resolveWithObject: true });
-  return { originalSize: size, bytes: data, width: info.width, height: info.height };
+  return { originalSize: size, ...(await encodePng(trimmed, { width: 1120, height: 960 })) };
 }
 
 /** Estimate slowly varying light paper separately from the much thinner ink. */
 export async function trimSignatureImage(pixels: { width: number; height: number; data: Uint8Array }) {
-  const { default: sharp } = await import("sharp");
   const { width, height, data } = pixels;
-  const paperSmall = await sharp(data, { raw: { width, height, channels: 4 } })
-    .flatten({ background: "#fff" })
-    .resize(256, 256, { fit: "inside", withoutEnlargement: true })
-    .median(9)
-    .png()
-    .toBuffer();
-  const paper = await sharp(paperSmall).resize(width, height).removeAlpha().raw().toBuffer();
+  const paper = await signaturePaper(pixels);
   // Follow matching paper inward from the margins, including shadowed corners below the light-paper cutoff.
   const background = new Uint8Array(width * height);
   const queue = new Uint32Array(width * height);
@@ -71,7 +49,9 @@ export async function trimSignatureImage(pixels: { width: number; height: number
     if (index >= width) visit(index - width);
     if (index + width < background.length) visit(index + width);
   }
-  const normalized = new Uint8Array(data);
+  // Flood fill is complete. Its four bytes per pixel can now hold the normalized RGBA copy.
+  const normalized = new Uint8Array(queue.buffer);
+  normalized.set(data);
   for (let index = 0; index < width * height; index++) {
     const offset = index * 3;
     const low = Math.min(paper[offset]!, paper[offset + 1]!, paper[offset + 2]!);
@@ -117,7 +97,11 @@ export function trimSignaturePixels(pixels: { width: number; height: number; dat
   top = Math.max(0, top - padding);
   right = Math.min(width - 1, right + padding);
   bottom = Math.min(height - 1, bottom + padding);
-  const result = new PNG({ width: right - left + 1, height: bottom - top + 1 });
+  const result = {
+    width: right - left + 1,
+    height: bottom - top + 1,
+    data: new Uint8Array((right - left + 1) * (bottom - top + 1) * 4),
+  };
   for (let y = top; y <= bottom; y++)
     for (let x = left; x <= right; x++) {
       const offset = ((y - top) * result.width + x - left) * 4;
@@ -130,5 +114,5 @@ export function trimSignaturePixels(pixels: { width: number; height: number; dat
       }
       result.data[offset + 3] = alpha[y * width + x]!;
     }
-  return { bytes: PNG.sync.write(result), width: result.width, height: result.height };
+  return result;
 }

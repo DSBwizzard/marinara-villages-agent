@@ -4,7 +4,8 @@ import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import AdmZip from "adm-zip";
-import { villagesDefinition } from "../packages/villages/package-definition.mjs";
+import { letterFontSources } from "../packages/villages/letter-font-assets.mjs";
+import { villagesDefinition as desktopDefinition, phoneDefinition } from "../packages/villages/package-definition.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export function portablePackagePath(path) {
@@ -25,9 +26,11 @@ export function portablePackagePath(path) {
       )
   );
 }
-export async function verifyPackage(root, archivePath) {
+export async function verifyPackage(root, archivePath, phone = false) {
+  const villagesDefinition = phone ? phoneDefinition : desktopDefinition;
   const packageRoot = join(root, "packages/villages");
-  const manifestBytes = await readFile(join(packageRoot, "manifest.json"));
+  const output = phone ? join(root, ".build-tmp/phone") : packageRoot;
+  const manifestBytes = await readFile(join(output, "manifest.json"));
   const manifest = JSON.parse(manifestBytes);
   if (
     manifest.id !== "villages" ||
@@ -48,7 +51,9 @@ export async function verifyPackage(root, archivePath) {
     !isDeepStrictEqual(manifest.permissions, villagesDefinition.permissions)
   )
     throw new Error("Permissions/contributions differ from the authoritative definition");
-  const archive = await readFile(archivePath ?? join(root, "artifacts", `villages-${manifest.version}.zip`));
+  const archive = await readFile(
+    archivePath ?? join(root, "artifacts", `villages-${manifest.version}${phone ? "-phone" : ""}.zip`),
+  );
   if (archive.length > 100 * 1024 * 1024) throw new Error("Oversized package archive");
   const entries = new AdmZip(archive).getEntries();
   if (entries.length > 1000 || !Array.isArray(manifest.files) || !manifest.files.length)
@@ -83,7 +88,12 @@ export async function verifyPackage(root, archivePath) {
       throw new Error("Package inventory differs from the authoritative definition");
     foldedPaths.add(file.path.toLowerCase());
     expected.add(file.path);
-    const bytes = await readFile(join(packageRoot, file.path));
+    const bytes = await readFile(
+      join(
+        Object.values(manifest.entrypoints).includes(file.path) || letterFontSources[file.path] ? output : packageRoot,
+        file.path,
+      ),
+    );
     const archived = members.get(file.path.toLowerCase());
     if (
       !Number.isSafeInteger(file.bytes) ||
@@ -118,5 +128,6 @@ export async function verifyPackage(root, archivePath) {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  console.log(JSON.stringify(await verifyPackage(root, process.argv[2]), null, 2));
+  const phone = process.argv[2] === "--phone";
+  console.log(JSON.stringify(await verifyPackage(root, process.argv[phone ? 3 : 2], phone), null, 2));
 }

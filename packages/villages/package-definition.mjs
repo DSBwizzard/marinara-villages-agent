@@ -92,3 +92,10 @@ export const villagesDefinition = {
     },
   },
 };
+
+// Only a package carrying the on-device server needs the phone manifest field.
+export const phoneDefinition = {
+  ...villagesDefinition,
+  capabilityApi: { major: 1, minor: 877 },
+  entrypoints: { ...villagesDefinition.entrypoints, phoneServer: "phone-server.js" },
+};

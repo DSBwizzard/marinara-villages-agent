@@ -1,65 +1,63 @@
 import assert from "node:assert/strict";
-import Fastify from "fastify";
-import sharp from "sharp";
-import { registerArtworkPreviewRoute } from "../packages/villages/src/server/features/media/artwork-preview.js";
+import { readZonePictureReference } from "../packages/villages/src/server/adapters/engine/zone-picture-reference.js";
+import { galleryArtworkVariant } from "../packages/villages/src/shared/helpers/gallery-artwork.js";
 
-const app = Fastify();
-registerArtworkPreviewRoute(app);
-const fetchOriginal = globalThis.fetch;
-let galleryStatus = 200;
-let reads = 0;
-const pixels = Buffer.alloc(1400 * 700 * 3);
-let noise = 1;
-for (let index = 0; index < pixels.length; index++) {
-  noise = Math.imul(noise, 1664525) + 1013904223;
-  pixels[index] = noise >>> 24;
+const original = "/api/global-gallery/file/scenery.png";
+assert.equal(galleryArtworkVariant(original, 320), original + "?w=320");
+assert.equal(galleryArtworkVariant(original, 1024), original + "?w=1024");
+for (const other of [
+  original + "?v=1",
+  original + "/more",
+  original.replace("scenery", "..%2Fsecret"),
+  "https://example.org" + original,
+  "data:image/png;base64,AAAA",
+  "/api/global-gallery/file/scene.gif",
+]) {
+  assert.equal(galleryArtworkVariant(other, 320), undefined, other);
 }
-const original = await sharp(pixels, { raw: { width: 1400, height: 700, channels: 3 } })
-  .png()
-  .toBuffer();
-globalThis.fetch = async (url, init) => {
-  reads++;
-  assert.match(String(url), /^https?:\/\/127\.0\.0\.1:\d+\/api\/global-gallery\/file\/scenery\.png$/);
-  const headers = new Headers(init?.headers);
-  assert.equal(headers.get("authorization"), "test-auth");
-  assert.equal(headers.has("x-admin-secret"), false);
-  assert.equal(init?.redirect, "error");
-  return new Response(new Uint8Array(original), {
-    status: galleryStatus,
-    headers: { "content-length": String(original.length) },
-  });
+
+const image = { ref: "global-gallery:scenery", id: "scenery", url: original };
+const bytes = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+  "base64",
+);
+const info = { size: bytes.length, mimeType: "image/png" };
+const fetchOriginal = globalThis.fetch;
+let reads = 0;
+let downloads = 0;
+let registered = true;
+const media = {
+  async stat(url: string) {
+    assert.equal(url, original);
+    return info;
+  },
+  async read(url: string) {
+    assert.equal(url, original);
+    reads++;
+    return { ...info, bytes };
+  },
+};
+globalThis.fetch = async (input) => {
+  const path = new URL(String(input)).pathname;
+  if (path === "/api/global-gallery") return Response.json(registered ? [image] : []);
+  downloads++;
+  assert.equal(path, original);
+  return new Response(bytes, { headers: { "content-type": info.mimeType } });
 };
 try {
-  const url = "/artwork/320/scenery/png";
-  const headers = { authorization: "test-auth", "x-admin-secret": "do-not-forward" };
-  assert.equal((await app.inject({ url: "/artwork/2048/scenery/png", headers })).statusCode, 404);
-  assert.equal((await app.inject({ url: "/artwork/320/%2Fscenery/png", headers })).statusCode, 404);
-  assert.equal(reads, 0);
-
-  const first = await app.inject({ url, headers });
-  assert.equal(first.statusCode, 200);
-  assert.equal(first.headers["content-type"], "image/webp");
-  assert.equal(first.headers["cache-control"], "private, no-cache");
-  assert.ok(first.rawPayload.length < original.length);
-  const { width, height } = await sharp(first.rawPayload).metadata();
-  assert.deepEqual([width, height], [320, 160]);
-
-  const etag = first.headers.etag;
-  assert.equal(typeof etag, "string");
-  const conditional = { ...headers, "if-none-match": String(etag) };
-  const repeat = await app.inject({ url, headers: conditional });
-  assert.equal(repeat.statusCode, 304);
-  assert.equal(repeat.body, "");
-  const large = await app.inject({ url: "/artwork/1024/scenery/png", headers: conditional });
-  assert.equal(large.statusCode, 200);
-  assert.equal((await sharp(large.rawPayload).metadata()).width, 1024);
-  assert.notEqual(large.headers.etag, etag);
-
-  galleryStatus = 403;
-  assert.equal((await app.inject({ url, headers: conditional })).statusCode, 404);
-  galleryStatus = 404;
-  assert.equal((await app.inject({ url, headers: conditional })).statusCode, 404);
+  const result = await readZonePictureReference(image, media);
+  assert.deepEqual(result, { width: 1, height: 1, dataUrl: "data:image/png;base64," + bytes.toString("base64") });
+  await assert.rejects(
+    readZonePictureReference(image, { ...media, stat: async () => ({ ...info, size: 50_000_000 }) }),
+    /too large/,
+  );
+  await assert.rejects(readZonePictureReference(image, { ...media, read: async () => null }), /unavailable/);
+  assert.equal(downloads, 0, "A host media refusal cannot fall through to a download");
+  assert.deepEqual(await readZonePictureReference(image), result);
+  registered = false;
+  await assert.rejects(readZonePictureReference(image, media), /no longer available/);
+  assert.equal(reads, 1);
+  assert.equal(downloads, 1);
 } finally {
   globalThis.fetch = fetchOriginal;
-  await app.close();
 }

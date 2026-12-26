@@ -1,26 +1,16 @@
-import { asRecord } from "../../domain/rules/coerce.js";
-import { badRequest, EngineRefusal } from "../../domain/rules/errors.js";
-import { villageEngineJson } from "./engine-transport.js";
+import { badRequest } from "../../domain/rules/errors.js";
+import { MAX_LOCATION_IMAGE_BASE64_LENGTH } from "../../domain/rules/image-limits.js";
 
 export type DecodedVillageImage = { dataUrl: string; mime: string; bytes: Uint8Array };
 
 export async function inspectVillageImage(image: string): Promise<{ width: number; height: number }> {
-  let answer: Record<string, unknown>;
-  try {
-    answer = asRecord(await villageEngineJson<unknown>("/api/image-metadata/inspect", { body: { image } }));
-  } catch (error) {
-    // The package also runs on earlier 2.4.6 hosts while this shared endpoint rolls out.
-    if (!(error instanceof EngineRefusal) || error.engineStatus !== 404) throw error;
-    const decoded = decodeVillageImageDataUrl(image, { label: "map image", maxBase64Length: 8_000_000 });
-    const size = fallbackImageDimensions(decoded.bytes);
-    if (!size)
-      throw badRequest(
-        "This Engine cannot inspect the image format. Update the Engine or use PNG, JPEG, WebP, or GIF.",
-      );
-    answer = size;
-  }
-  const width = answer.width;
-  const height = answer.height;
+  const decoded = decodeVillageImageDataUrl(image, {
+    label: "image",
+    maxBase64Length: MAX_LOCATION_IMAGE_BASE64_LENGTH,
+  });
+  const size = imageDimensions(decoded.bytes);
+  if (!size) throw badRequest("Choose a PNG, JPEG, WebP, or GIF image.");
+  const { width, height } = size;
   if (
     typeof width !== "number" ||
     typeof height !== "number" ||
@@ -37,7 +27,7 @@ export async function inspectVillageImage(image: string): Promise<{ width: numbe
   return { width, height };
 }
 
-function fallbackImageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+function imageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length >= 24 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) {
     return { width: view.getUint32(16), height: view.getUint32(20) };

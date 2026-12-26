@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 // Read-only compatibility check against a deliberately selected Engine checkout.
@@ -7,20 +6,7 @@ import { join } from "node:path";
 async function main() {
   const engineRoot = process.env.MARINARA_ENGINE_ROOT;
   assert.ok(engineRoot, "Set MARINARA_ENGINE_ROOT to the Engine checkout being compatibility-tested.");
-  const source = await readFile(join(engineRoot, "packages/server/src/routes/characters.routes.ts"), "utf8");
-  const squeeze = (text: string) => text.replace(/\s+/g, "");
-  const rule = `name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 120) || "character"`;
-  assert.ok(squeeze(source).includes(squeeze(rule)), "Engine's avatar identifier normalization moved");
-  assert.ok(
-    squeeze(source).includes(squeeze('${purpose === "character-sheet" ? "character-sheet" : "avatar"}:${')),
-    "Engine's avatar identifier prefix moved",
-  );
-  assert.ok(
-    squeeze(source).includes(
-      squeeze('promptOverrideById.get(avatarGenerationPromptId(body.name ?? "character", body.purpose))'),
-    ),
-    "Engine's avatar override lookup moved",
-  );
+  // The on-device Engine integration exercises prompt IDs and overrides at the public routes.
   const { loadEngineImageStyleSupport } =
     await import("../packages/villages/src/server/adapters/engine/image-style-profiles.js");
   const support = await loadEngineImageStyleSupport(join(engineRoot, "packages/server/dist/index.js"));
@@ -61,7 +47,7 @@ async function main() {
   assert.match(ink.prompt, /Ink rendering/);
   assert.match(ink.negativePrompt, /shiny/);
   console.log(
-    "Villages image Engine contract: identifier normalization, prefix and override lookup, public style export loading, normalized built-ins/custom profiles and scene-preserving compilation match the selected read-only built Engine; no model requests.",
+    "Villages image Engine contract: public style export loading, normalized built-ins/custom profiles and scene-preserving compilation match the selected read-only built Engine; no model requests.",
   );
 }
 main().catch((error) => {

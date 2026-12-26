@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 
 export interface ResidentSignaturePorts {
   owner: string;
+  imageProcessingAvailable: boolean;
   tasks: ResidentSignatureTasks;
   villagesDocuments(): CapabilityDocumentStore;
   villagesRuntimeEpoch(): number | null;
@@ -42,6 +43,7 @@ export interface ResidentSignaturePorts {
 /** One connection owner; saved-world admission and process recovery identity are explicit. */
 export function createResidentSignatures({
   owner,
+  imageProcessingAvailable,
   tasks,
   villagesDocuments,
   villagesRuntimeEpoch,
@@ -54,6 +56,7 @@ export function createResidentSignatures({
 }: ResidentSignaturePorts) {
   const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
   const LIMIT = 8_000_000;
+  const unsupported = "This device cannot process new signature images. Your existing signature stays available.";
   type Attempt = {
     attempt: number;
     actionId: string;
@@ -112,6 +115,7 @@ export function createResidentSignatures({
     let available = false,
       unavailableReason = "";
     try {
+      if (!imageProcessingAvailable) throw badRequest(unsupported);
       await resolveVillageImageConnectionId();
       available = true;
     } catch (error) {
@@ -127,7 +131,7 @@ export function createResidentSignatures({
       recoverable: Boolean(
         attempt?.status !== "saved" &&
         matchesRevision(attempt, current) &&
-        (attempt?.response || (attempt?.original && attempt?.image)),
+        ((imageProcessingAvailable && attempt?.response) || (attempt?.original && attempt?.image)),
       ),
       unavailableReason,
       attempt: attempt?.attempt ?? 0,
@@ -177,6 +181,9 @@ export function createResidentSignatures({
       previous?.data.status !== "saved" &&
       matchesRevision(previous?.data, initial) &&
       Boolean(previous.data.response || (previous.data.original && previous.data.image));
+    // A completed upload can still be attached. Leave unprocessed paid bytes intact for a capable host.
+    if (!imageProcessingAvailable && !(recover && previous?.data.original && previous.data.image))
+      throw badRequest(unsupported);
     const connectionId = recover ? "" : await resolveVillageImageConnectionId();
     if (!recover && JSON.stringify(initial.resident.cardSnapshot.name).length > 4000)
       throw badRequest(

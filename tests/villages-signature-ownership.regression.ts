@@ -96,7 +96,7 @@ const habit = {
   visibleText: ["same"],
   drawingBrief: "A small, plain name written in black pen on white.",
 };
-function fixture(name: string) {
+function fixture(name: string, imageProcessingAvailable = true) {
   const store = documents(name),
     events: string[] = [],
     gate = deferred(),
@@ -113,6 +113,7 @@ function fixture(name: string) {
     uploads = 0;
   const ports: ResidentSignaturePorts = {
     owner: "same-process-owner",
+    imageProcessingAvailable,
     tasks: createResidentSignatureTasks(),
     villagesDocuments: () => store.api,
     villagesRuntimeEpoch: () => controls.epoch,
@@ -173,6 +174,7 @@ function fixture(name: string) {
   assert.deepEqual(events, [], "construction performs no storage or image effects");
   return {
     service,
+    ports,
     store,
     events,
     gate,
@@ -189,6 +191,14 @@ function fixture(name: string) {
     },
   };
 }
+
+const limited = fixture("limited", false);
+const view = await limited.service.readResidentSignature("same");
+assert.equal(view.available, false);
+assert.match(view.unavailableReason, /cannot process/);
+await assert.rejects(limited.service.generateResidentSignature("same", action), /cannot process/);
+assert.equal(limited.requests, 0);
+assert.equal(limited.store.rows.size, 2, "Unavailable processing cannot claim an image attempt");
 
 // The only paid dispatch is fenced by the original admission and character evidence.
 const admitted = fixture("admitted");
@@ -236,9 +246,19 @@ for (const kind of ["response", "uploaded"] as const) {
   }
   legacy.controls.imagesAvailable = false;
   assert.equal((await legacy.service.readResidentSignature("same")).recoverable, true);
+  const onLimitedHost = createResidentSignatures({ ...legacy.ports, imageProcessingAvailable: false });
+  assert.equal((await onLimitedHost.readResidentSignature("same")).recoverable, kind === "uploaded");
+  if (kind === "response") {
+    const before = structuredClone(legacy.store.rows);
+    await assert.rejects(
+      onLimitedHost.generateResidentSignature("same", { actionId: "unsupported-recovery", expectedAttempt: 1 }),
+      /cannot process/,
+    );
+    assert.deepEqual(legacy.store.rows, before, "A limited worker must preserve the paid response for later recovery");
+  }
+  const recovery = kind === "uploaded" ? onLimitedHost : legacy.service;
   assert.equal(
-    (await legacy.service.generateResidentSignature("same", { actionId: "legacy-free-recovery", expectedAttempt: 1 }))
-      .status,
+    (await recovery.generateResidentSignature("same", { actionId: "legacy-free-recovery", expectedAttempt: 1 })).status,
     "saved",
   );
   assert.equal(legacy.requests, 1, "Legacy paid image recovery makes no provider request");
@@ -389,7 +409,6 @@ try {
         await providerGate.promise;
         return Response.json({ image });
       }
-      if (path === "/api/image-metadata/inspect") return Response.json({ width: 24, height: 16 });
       if (path === "/api/global-gallery/folders") return Response.json([{ id: "villages", name: "Villages" }]);
       if (path === "/api/global-gallery/upload" && init?.method === "POST") {
         uploadOwners.push(activationScope());

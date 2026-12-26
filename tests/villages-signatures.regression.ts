@@ -60,7 +60,7 @@ pixels.data.fill(255);
 for (let y = 180; y < 220; y++) for (let x = 100; x < 500; x++) pixels.data.set([0, 0, 0, 255], (y * 600 + x) * 4);
 const trimmed = trimSignaturePixels(pixels);
 assert.ok(trimmed.width < 600 && trimmed.height < 100);
-const png = PNG.sync.read(trimmed.bytes);
+const png = trimmed;
 assert.equal(png.data[3], 0, "White margins become transparent");
 assert.equal(png.data[(10 * png.width + 10) * 4 + 3], 255, "Dark ink survives");
 assert.throws(() => trimSignaturePixels(new PNG({ width: 10, height: 10 })), /blank/);
@@ -69,7 +69,7 @@ const colored = new PNG({ width: 40, height: 60 });
 colored.data.fill(255);
 for (let y = 10; y < 50; y++) for (let x = 10; x < 30; x++) colored.data.set([245, 120, 20, 255], (y * 40 + x) * 4);
 colored.data.set([255, 255, 255, 255], (30 * 40 + 20) * 4);
-const colorCrop = PNG.sync.read(trimSignaturePixels(colored).bytes);
+const colorCrop = trimSignaturePixels(colored);
 assert.ok(
   !colorCrop.data.some(
     (v, i) =>
@@ -94,7 +94,7 @@ const nativeAlpha = new PNG({ width: 30, height: 30 });
 for (let y = 10; y < 20; y++) for (let x = 10; x < 20; x++) nativeAlpha.data.set([0, 0, 0, 128], (y * 30 + x) * 4);
 // A transparent corner must not prevent extraction of opaque white elsewhere.
 nativeAlpha.data.set([255, 255, 255, 255], (15 * 30 + 15) * 4);
-const alphaCrop = PNG.sync.read(trimSignaturePixels(nativeAlpha).bytes);
+const alphaCrop = trimSignaturePixels(nativeAlpha);
 assert.equal(
   Math.max(...alphaCrop.data.filter((_, i) => i % 4 === 3)),
   128,
@@ -107,7 +107,7 @@ assert.ok(
 const matteEdge = new PNG({ width: 20, height: 20 });
 matteEdge.data.fill(255);
 for (let y = 5; y < 15; y++) for (let x = 5; x < 15; x++) matteEdge.data.set([230, 230, 230, 255], (y * 20 + x) * 4);
-const edgeCrop = PNG.sync.read(trimSignaturePixels(matteEdge).bytes);
+const edgeCrop = trimSignaturePixels(matteEdge);
 const faint = Array.from(edgeCrop.data).findIndex((v, i) => i % 4 === 3 && v > 0) - 3;
 assert.deepEqual(
   Array.from(edgeCrop.data.slice(faint, faint + 4)),
@@ -118,7 +118,7 @@ assert.deepEqual(
 const translucentColor = new PNG({ width: 20, height: 20 });
 for (let y = 5; y < 15; y++)
   for (let x = 5; x < 15; x++) translucentColor.data.set([100, 150, 200, 128], (y * 20 + x) * 4);
-const translucentCrop = PNG.sync.read(trimSignaturePixels(translucentColor).bytes);
+const translucentCrop = trimSignaturePixels(translucentColor);
 const nativeInk = Array.from(translucentCrop.data).findIndex((v, i) => i % 4 === 3 && v > 0) - 3;
 for (const [channel, observed] of [100, 150, 200].entries()) {
   const opacity = translucentCrop.data[nativeInk + 3]! / 255;
@@ -157,7 +157,7 @@ for (let y = 80; y < 180; y++)
   for (let x = 130; x < 134; x++) shadedPaper.data.set([20, 60, 190, 255], (y * 256 + x) * 4);
 const shadedCrop = await trimSignatureImage(shadedPaper);
 assert.ok(shadedCrop.width < 100 && shadedCrop.height < 140, "Light paper shading does not determine artwork bounds");
-const shadedPNG = PNG.sync.read(shadedCrop.bytes);
+const shadedPNG = shadedCrop;
 assert.ok(
   shadedPNG.data.some((v, i) => i % 4 === 2 && v > 100 && shadedPNG.data[i - 2]! < 50 && shadedPNG.data[i + 1]! > 0),
   "Colored strokes survive paper normalization",
@@ -181,7 +181,7 @@ for (const shadow of [70, 110]) {
   const crop = await trimSignatureImage({ ...decoded.info, data: decoded.data });
   assert.ok(crop.width < 180 && crop.height < 120, "Shadowed JPEG corners cannot extend the ink bounds");
   assert.ok(crop.width >= 140, "The broad gray mark remains part of the signature");
-  const ink = PNG.sync.read(crop.bytes);
+  const ink = crop;
   assert.ok(
     ink.data.some(
       (value, index) =>
@@ -208,8 +208,8 @@ const nativeGray = (hidden: number) => {
   return image;
 };
 assert.deepEqual(
-  (await trimSignatureImage(nativeGray(200))).bytes,
-  (await trimSignatureImage(nativeGray(255))).bytes,
+  (await trimSignatureImage(nativeGray(200))).data,
+  (await trimSignatureImage(nativeGray(255))).data,
   "Hidden RGB cannot change or erase native transparent ink",
 );
 const richResident = structuredClone(village.villagers[0]!);
@@ -376,7 +376,6 @@ globalThis.fetch = async (url, init) => {
         : generatedImage,
     });
   }
-  if (path === "/api/image-metadata/inspect") return Response.json({ error: "Not found" }, { status: 404 });
   if (path === "/api/global-gallery/folders") return Response.json([{ id: "villages", name: "Villages" }]);
   if (path === "/api/global-gallery/upload") {
     uploads++;
@@ -421,7 +420,7 @@ async function main() {
       mime: "image/png",
       dataUrl: `data:image/png;base64,${ringBytes.toString("base64")}`,
     });
-    const ringPNG = PNG.sync.read(fittedRing.bytes);
+    const ringPNG = PNG.sync.read(Buffer.from(fittedRing.bytes));
     assert.equal(
       ringPNG.data[(Math.floor(ringPNG.height / 2) * ringPNG.width + Math.floor(ringPNG.width / 2)) * 4 + 3],
       0,
