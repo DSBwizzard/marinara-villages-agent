@@ -1,5 +1,5 @@
 import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
-import { messageFrom, request } from "../../shared/api.js";
+import { messageFrom, request, VillageApiError } from "../../shared/api.js";
 import { readFileAsDataUrl } from "../../shared/presentation.js";
 
 import type { ExplorationSheet, ExplorationTab } from "./villages-exploration.js";
@@ -89,7 +89,7 @@ export function useOpenPlace(ports: {
 export function useDrawPlaceImage(ports: {
   placeBusyId: string;
   setPlaceBusyId: React.Dispatch<SetStateAction<string>>;
-  setPlaceProblem: React.Dispatch<SetStateAction<{ id: string; text: string }>>;
+  setPlaceProblem: React.Dispatch<SetStateAction<{ id: string; zoneId?: string; text: string }>>;
   setSettingsError: React.Dispatch<SetStateAction<string>>;
   setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
 }) {
@@ -108,7 +108,15 @@ export function useDrawPlaceImage(ports: {
           }),
         );
       } catch (cause) {
-        setPlaceProblem({ id: venueId, text: messageFrom(cause, "That place could not be drawn.") });
+        const message = messageFrom(cause, "That place could not be drawn.");
+        const unavailable =
+          cause instanceof VillageApiError &&
+          (cause.status === 503 || /image generation failed \(503\)/i.test(message));
+        setPlaceProblem({
+          id: venueId,
+          zoneId,
+          text: unavailable ? "The image service is unavailable. Try again later." : message,
+        });
       } finally {
         setPlaceBusyId("");
       }
@@ -120,7 +128,7 @@ export function useDrawPlaceImage(ports: {
 export function useKeepPlaceImage(ports: {
   placeBusyId: string;
   setPlaceBusyId: React.Dispatch<SetStateAction<string>>;
-  setPlaceProblem: React.Dispatch<SetStateAction<{ id: string; text: string }>>;
+  setPlaceProblem: React.Dispatch<SetStateAction<{ id: string; zoneId?: string; text: string }>>;
   setSettingsError: React.Dispatch<SetStateAction<string>>;
   setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
   snapshot: VillageSnapshot;
@@ -137,6 +145,7 @@ export function useKeepPlaceImage(ports: {
         if (file.size > snapshot.settings.maxVenueImageBytes) {
           setPlaceProblem({
             id: venueId,
+            zoneId,
             text: `That picture is ${mb(file.size)} MB and a place holds ${mb(
               snapshot.settings.maxVenueImageBytes,
             )} MB. Try a smaller copy.`,
@@ -151,7 +160,7 @@ export function useKeepPlaceImage(ports: {
           }),
         );
       } catch (cause) {
-        setPlaceProblem({ id: venueId, text: messageFrom(cause, "That picture could not be kept.") });
+        setPlaceProblem({ id: venueId, zoneId, text: messageFrom(cause, "That picture could not be kept.") });
       } finally {
         setPlaceBusyId("");
       }
@@ -163,7 +172,7 @@ export function useKeepPlaceImage(ports: {
 export function useDropPlaceImage(ports: {
   placeBusyId: string;
   setPlaceBusyId: React.Dispatch<SetStateAction<string>>;
-  setPlaceProblem: React.Dispatch<SetStateAction<{ id: string; text: string }>>;
+  setPlaceProblem: React.Dispatch<SetStateAction<{ id: string; zoneId?: string; text: string }>>;
   setSettingsError: React.Dispatch<SetStateAction<string>>;
   setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
 }) {
@@ -182,7 +191,7 @@ export function useDropPlaceImage(ports: {
           }),
         );
       } catch (cause) {
-        setPlaceProblem({ id: venueId, text: messageFrom(cause, "That picture could not be taken away.") });
+        setPlaceProblem({ id: venueId, zoneId, text: messageFrom(cause, "That picture could not be taken away.") });
       } finally {
         setPlaceBusyId("");
       }

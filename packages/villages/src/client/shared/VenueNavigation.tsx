@@ -43,6 +43,7 @@ export function VenueZoneRow({
   id,
   name,
   image,
+  icon = "places",
   accessLabel,
   current,
   disabled,
@@ -51,6 +52,7 @@ export function VenueZoneRow({
   id?: string;
   name: string;
   image?: string;
+  icon?: "house" | "work" | "places" | "lock";
   accessLabel?: string;
   current?: boolean;
   disabled?: boolean;
@@ -60,12 +62,13 @@ export function VenueZoneRow({
     <button
       type="button"
       data-layout-zone={id}
+      data-restricted={icon === "lock" || undefined}
       aria-current={current || undefined}
       disabled={disabled}
       onClick={onOpen}
     >
       <span className={`${P}-venue-zone-thumb`} aria-hidden="true">
-        {image ? <ArtworkImage src={image} alt="" tile /> : <VillageIcon name="places" />}
+        {image ? <ArtworkImage src={image} alt="" tile /> : <VillageIcon name={icon} />}
       </span>
       <span className={`${P}-venue-zone-caption`}>
         <span>{name}</span>

@@ -10,10 +10,59 @@ import type { Keepsake } from "../../../shared/contracts/mailbox.js";
 import { KeepsakeCard } from "./KeepsakeCard.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { useLetterFont, letterFontFamily } from "../../shared/letter-font-css.js";
+import { PagingArrow } from "../../shared/PagingArrow.js";
 import { StorybookHeading } from "../../shared/StorybookHeading.js";
 import type { PortraitMap } from "../../shared/types.js";
 import { AvatarFace } from "./ResidentPanels.js";
 import { SignatureArt } from "./villages-signature.js";
+
+// A server cursor can contain fifty letters. Page that batch locally on narrow screens.
+// Keep recovery actions in their own scrollable list and leave server cursors untouched.
+function useLetterList(query: string, letters: MailboxView["letters"], recovery: boolean) {
+  const rows = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState(0);
+  const [anchor, setAnchor] = useState({ query, index: 0 });
+  useLayoutEffect(() => {
+    const list = rows.current;
+    const desk =
+      list?.closest(".marinara-capability-villages-desk-container") ?? list?.closest(".villages-mailbox-dialog");
+    if (!desk || !list || recovery) return;
+    const measure = () => {
+      if (!list.clientHeight) return;
+      const row = list.querySelector(".villages-letter-row");
+      const height = row?.getBoundingClientRect().height ?? 0;
+      if (height) setSize(desk.clientWidth <= 704 ? Math.max(1, Math.floor((list.clientHeight - 56) / height)) : 0);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    observer.observe(desk);
+    measure();
+    return () => observer.disconnect();
+  }, [recovery, letters.length]);
+
+  const perPage = (!recovery && size) || Math.max(1, letters.length);
+  const pages = Math.ceil(letters.length / perPage);
+  const index = anchor.query === query ? Math.min(anchor.index, Math.max(0, letters.length - 1)) : 0;
+  const current = Math.floor(index / perPage);
+  const jump = (delta: number) => setAnchor({ query, index: (current + delta) * perPage });
+  return {
+    rows,
+    shown: letters.slice(current * perPage, (current + 1) * perPage),
+    pager: pages > 1 && (
+      <nav className="villages-mail-pages" aria-label="Letter list pages">
+        <button type="button" aria-label="Previous page" disabled={!current} onClick={() => jump(-1)}>
+          <PagingArrow previous />
+        </button>
+        <span aria-live="polite">
+          {current + 1} / {pages}
+        </span>
+        <button type="button" aria-label="Next page" disabled={current + 1 === pages} onClick={() => jump(1)}>
+          <PagingArrow />
+        </button>
+      </nav>
+    ),
+  };
+}
 
 type Selection = { threadId: string; messageId: string; token: string } | null;
 
@@ -114,7 +163,7 @@ function LetterPages({
   };
   const signature = sender ? (
     <div className="villages-letter-signature">
-      <SignatureArt name={sender.name} signature={sender.signatureFallback} saved={sender.signature} />
+      <SignatureArt name={sender.name} signature={sender.signatureFallback} saved={sender.signature} ink />
     </div>
   ) : null;
   return (
@@ -388,6 +437,7 @@ export function Mailbox({
   }, [open, selection, scope, snapshot, detailAttempt]);
   const view = loadedView?.scope === scope && loadedView.queryKey === queryKey ? loadedView : null;
   const letters = view?.letters ?? [];
+  const { rows, shown, pager } = useLetterList(queryKey, letters, !!view?.recoveryTotal);
   const selected =
     loadedLetter?.scope === scope &&
     loadedLetter.message.id === selection?.messageId &&
@@ -489,7 +539,6 @@ export function Mailbox({
   const fontRevision = useLetterFont(fontId);
   if (!open || !snapshot) return null;
   const people = correspondents.map((person) => ({ id: person.characterId, name: person.name }));
-  const shown = letters;
   const draftKey = scope + ":" + recipient;
   const visitor = snapshot.visitors?.find(
     (person) => person.characterId === recipient && person.met && person.visitsEnabled,
@@ -603,6 +652,11 @@ export function Mailbox({
               </button>
             ) : null}
           </div>
+          {!composing && (
+            <button className="villages-letter-compose" type="button" onClick={() => write()}>
+              Write a letter
+            </button>
+          )}
           <button ref={closeButton} type="button" aria-label="Close Mailbox" onClick={onClose}>
             ×
           </button>
@@ -613,7 +667,7 @@ export function Mailbox({
         .villages-founding-dialog:has(.villages-letter-layout)>header{display:flex;align-items:center;justify-content:space-between;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:0;padding:1.25rem 1.8rem .7rem}
         .villages-letter-folder-back{display:none}
         @container village-desk (max-width:700px){
-          .villages-mailbox-dialog[data-reading=true]>header>button,.villages-mailbox-dialog[data-reading=true] .villages-mailbox-title>.marinara-capability-villages-storybook-heading{display:none}
+          .villages-mailbox-dialog:has(.villages-letter-layout[data-detail=true])>header>.villages-letter-compose,.villages-mailbox-dialog[data-reading=true]>header>button,.villages-mailbox-dialog[data-reading=true] .villages-mailbox-title>.marinara-capability-villages-storybook-heading{display:none}
           .villages-mailbox-dialog[data-reading=true] .villages-mailbox-title{width:100%;justify-content:space-between}
           .villages-mailbox-dialog .villages-mailbox-title .villages-letter-folder-back{display:block;border:0;background:transparent;color:inherit;padding-inline:0}
           .villages-mailbox-dialog[data-reading=true] .villages-letter-paper button.villages-letter-back{display:none}
@@ -631,13 +685,29 @@ export function Mailbox({
         .villages-founding-dialog .villages-letter-layout button{font-family:var(--menu-font,Georgia,serif);cursor:pointer}
         .villages-founding-dialog .villages-letter-folders button{border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);padding:.45rem .55rem;font-size:1rem}
         .villages-founding-dialog .villages-letter-folders button[aria-pressed=true]{color:var(--menu-selected-ink,#fff0d5);border-bottom-color:var(--menu-tab-line,#d29399)}
-        .villages-founding-dialog .villages-letter-compose{border:1px solid #a5ac8b;border-radius:7px;background:var(--menu-panel-primary,#969b7e);color:var(--menu-selected-ink,#292938);padding:.55rem .8rem;white-space:nowrap;box-shadow:none}
-        .villages-letter-rows{min-height:0;overflow:auto}
-        .villages-founding-dialog .villages-letter-row{display:flex;align-items:center;gap:.75rem;width:100%;min-height:5.6rem;padding:.7rem;text-align:left;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:1px solid transparent;border-bottom-color:var(--menu-dossier-line,#a39b8460);border-radius:.25rem}
+        .villages-letter-rows{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
+        .villages-mail-pages{display:flex;align-items:center;justify-content:center;gap:12px;flex:none;min-height:52px;font-variant-numeric:tabular-nums}
+        .villages-mailbox-dialog .villages-mail-pages button{display:grid;place-items:center;width:44px;height:44px;padding:0;background:none;border:0;color:inherit}
+        .villages-mail-pages button span{display:grid;place-items:center;width:36px;height:36px;background:var(--background);border:1px solid var(--border);border-radius:50%}
+        .villages-letter-list>.villages-letter-actions{flex:none;justify-content:space-between;align-items:center;gap:4px}
+        .villages-mailbox-dialog .villages-letter-list>.villages-letter-actions button{background:transparent;color:inherit;border:0;padding:4px;box-shadow:none;text-decoration:underline;font-size:1rem}
+        .villages-mailbox-dialog .villages-letter-row::after{content:"";width:8px;height:8px;flex:none;transform:rotate(45deg);border-top:2px solid;border-right:2px solid;margin:0 6px 0 auto}
+        .villages-mailbox-dialog .villages-letter-row>span:last-child{overflow:hidden}
+        .villages-mailbox-dialog>header>.villages-letter-compose{margin-left:auto;margin-right:8px;border:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:4px;padding:4px;font-size:1rem;white-space:nowrap;box-shadow:none}
+        .villages-mailbox-dialog .villages-letter-folders{width:100%;gap:0;justify-content:stretch}
+        .villages-mailbox-dialog .villages-letter-folders button{flex:1;min-width:0;padding:6px 2px;min-height:46px}
+        .villages-mailbox-dialog .villages-letter-folders button[aria-pressed=true]{font-weight:700}
+        .villages-mailbox-dialog .villages-letter-row .villages-letter-face{width:52px;height:52px}
+        .villages-mailbox-dialog .villages-letter-actions button,.villages-mailbox-dialog .villages-mailbox-title .villages-letter-reading{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary);box-shadow:none}
+        .villages-mailbox-dialog .villages-letter-paper [aria-label="Keepsakes Journal"]>div>button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:10px 4px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:inherit;font:inherit;text-align:left}
+        .villages-mailbox-dialog .villages-letter-paper [aria-label="Keepsakes Journal"]>div>button::after{content:"";width:8px;height:8px;flex:none;transform:rotate(45deg);border-top:2px solid;border-right:2px solid;margin-right:6px}
+        .villages-mailbox-dialog .villages-letter-paper [aria-label="Keepsakes Journal"]>div>button[aria-expanded=true]::after{transform:rotate(135deg)}
+        @container village-desk (max-width:370px){.villages-mailbox-dialog .villages-mailbox-title .marinara-capability-villages-storybook-heading{font-size:27px}.villages-mailbox-dialog>header>.villages-letter-compose{font-size:15px;margin-right:2px}}
+        .villages-founding-dialog .villages-letter-row{display:flex;align-items:center;gap:.75rem;width:100%;min-height:80px;padding:.55rem 4px;text-align:left;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:1px solid transparent;border-bottom-color:var(--menu-dossier-line,#a39b8460);border-radius:.25rem}
         .villages-founding-dialog .villages-letter-row[aria-pressed=true]{background:#b979809e;border-color:#c78d93;box-shadow:inset 0 0 10px #a2b9bd55}
         .villages-letter-face{position:relative;display:grid;place-items:center;flex:none;width:3.7rem;height:3.7rem;overflow:hidden;background:#969b7e;border-radius:7px;font-size:1.6rem}
         .villages-letter-face img{position:absolute;width:100%;height:100%;object-fit:cover}
-        .villages-letter-row>span:last-child{min-width:0;flex:1}.villages-letter-row strong,.villages-letter-row small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.villages-letter-row strong{font-size:1.35rem}.villages-letter-row small{font-size:1rem;margin-top:.2rem}
+        .villages-letter-row>span:last-child{min-width:0;flex:1}.villages-letter-row strong,.villages-letter-row small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.villages-letter-row strong{font-size:1.12rem}.villages-letter-row small{font-size:.9rem;margin-top:.2rem}
         .villages-letter-paper{position:relative;display:flex;flex-direction:column;overflow:auto;padding:clamp(1.2rem,3cqw,2.5rem);box-shadow:4px 5px 0 #d1bb98,0 4px 12px #26140799,inset 0 0 35px #a4763a20}
         .villages-letter-paper[data-reading=true]{overflow:hidden}
         .villages-letter-heading{display:flex;align-items:flex-start;gap:1rem;border-bottom:1px solid var(--menu-dossier-line,#a39b8460);padding-bottom:1rem}.villages-letter-heading h2{margin:0;font-size:clamp(1.8rem,3cqw,2.7rem);color:var(--menu-dossier-ink,#f0dfbc)}.villages-letter-heading small{display:block;margin-top:.25rem;font-size:1rem;color:var(--menu-dossier-muted,#d0c1b3)}
@@ -648,12 +718,12 @@ export function Mailbox({
         .villages-letter-signature{clear:both;break-inside:avoid;width:min(14rem,60%);margin:.5rem 0 .5rem auto;color:var(--menu-dossier-muted,#d8b7c4);text-align:right}
         .villages-letter-pagination{display:flex;align-items:center;justify-content:center;gap:1rem;min-height:44px}
         .villages-founding-dialog .villages-letter-pagination button{min-width:44px;min-height:44px;border:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);font-size:1.6rem}
-        .villages-letter-signature .marinara-capability-villages-signature-art{width:100%;max-width:100%}
-        .villages-letter-signature .marinara-capability-villages-signature-image{display:block;margin-left:auto;max-width:100%;max-height:7rem;object-fit:contain;mix-blend-mode:multiply}
+        .villages-letter-signature .marinara-capability-villages-signature-art{width:100%;max-width:100%;background:transparent;padding:0}
+        .villages-letter-signature .marinara-capability-villages-signature-image{display:block;margin-left:auto;max-width:100%;max-height:7rem;object-fit:contain}
         .villages-letter-signature .marinara-capability-villages-signature-name{display:block;font:italic 2rem/1.4 var(--notebook-hand, cursive);overflow-wrap:anywhere}
         .villages-letter-signature .marinara-capability-villages-signature-name[data-hand="bold"]{font-weight:700}
         .villages-letter-signature .marinara-capability-villages-signature-flourish{display:block;width:100%;height:1rem;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
-        .villages-letter-actions{display:flex;gap:.65rem;flex-wrap:wrap;margin-top:auto}.villages-founding-dialog .villages-letter-actions button{min-height:44px;padding:.65rem 1.25rem;border:1px solid #a39b84;border-radius:.35rem;background:var(--menu-panel-primary,#969b7e);color:var(--menu-selected-ink,#292938);box-shadow:0 2px 4px #7b56352e;font-size:1.05rem}
+        .villages-letter-actions{display:flex;gap:.65rem;flex-wrap:wrap;margin-top:auto}.villages-founding-dialog .villages-letter-actions button{min-height:44px;padding:.65rem 1.25rem;border:1px solid #a39b84;border-radius:.35rem;background:var(--primary,#969b7e);color:var(--primary-foreground,#292938);box-shadow:none;font-size:1.05rem}
         .villages-letter-compose-fields{display:grid;gap:1rem;flex:1;margin-top:1.2rem}.villages-letter-compose-fields label{display:grid;gap:.4rem;font-size:1.1rem}.villages-founding-dialog .villages-letter-compose-fields :is(select,textarea){width:100%;box-sizing:border-box;background:var(--menu-field-day,#514157);color:var(--menu-dossier-ink,#f0dfbc);border:1px solid #a39b84;border-radius:.25rem;padding:.65rem;font:1.05rem var(--menu-font,Georgia,serif)}.villages-letter-compose-fields textarea{min-height:10rem;resize:vertical}
         .villages-letter-empty{font-size:1.1rem;line-height:1.5}.villages-letter-back{display:none}.villages-letter-error{color:var(--menu-warning-ink,#f3c2b8);background:var(--menu-warning-surface,#593947);padding:.6rem 1rem;margin:0 1.8rem}
         .villages-letter-layout :is(button,select,textarea):focus-visible{outline:3px solid #dca5ab;outline-offset:2px}.villages-letter-layout button:disabled{opacity:.55;cursor:default}
@@ -708,11 +778,8 @@ export function Mailbox({
                   Keepsakes
                 </button>
               </div>
-              <button className="villages-letter-compose" type="button" onClick={() => write()}>
-                Write a letter
-              </button>
             </div>
-            <div className="villages-letter-rows" style={journal ? { display: "none" } : undefined}>
+            <div ref={rows} className="villages-letter-rows" style={journal ? { display: "none" } : undefined}>
               {view?.recoveryTotal ? <h4>Recovery</h4> : null}
               {(view?.recovery ?? []).map((row) => (
                 <article key={row.messageId}>
@@ -787,41 +854,42 @@ export function Mailbox({
                       {message.withheld
                         ? "Unavailable"
                         : message.fromId !== "player" && !message.read
-                          ? `New · ${new Date(message.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+                          ? `New, ${new Date(message.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
                           : message.preview}
                     </small>
                   </span>
                 </button>
               ))}
-              {cursors.length || view?.nextCursor ? (
-                <div className="villages-letter-actions" aria-label="Mail pages">
-                  <button
-                    type="button"
-                    disabled={!cursors.length}
-                    onClick={() => {
-                      navigationEpoch.current++;
-                      setCursors((current) => current.slice(0, -1));
-                    }}
-                  >
-                    Newer letters
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!view?.nextCursor}
-                    onClick={() => {
-                      if (view?.nextCursor) {
-                        navigationEpoch.current++;
-                        setCursors((current) =>
-                          current.at(-1) === view.nextCursor ? current : [...current, view.nextCursor!],
-                        );
-                      }
-                    }}
-                  >
-                    Older letters
-                  </button>
-                </div>
-              ) : null}
             </div>
+            {!journal && pager}
+            {!journal && (cursors.length || view?.nextCursor) ? (
+              <div className="villages-letter-actions" aria-label="Mail pages">
+                <button
+                  type="button"
+                  disabled={!cursors.length}
+                  onClick={() => {
+                    navigationEpoch.current++;
+                    setCursors((current) => current.slice(0, -1));
+                  }}
+                >
+                  Newer letters
+                </button>
+                <button
+                  type="button"
+                  disabled={!view?.nextCursor}
+                  onClick={() => {
+                    if (view?.nextCursor) {
+                      navigationEpoch.current++;
+                      setCursors((current) =>
+                        current.at(-1) === view.nextCursor ? current : [...current, view.nextCursor!],
+                      );
+                    }
+                  }}
+                >
+                  Older letters
+                </button>
+              </div>
+            ) : null}
           </nav>
           <section className="villages-letter-paper" aria-label="Personal mail" data-reading={!!selected && !composing}>
             <button
@@ -987,7 +1055,7 @@ export function Mailbox({
                   ) : null}
                 </div>
               </>
-            ) : shown.length ? (
+            ) : letters.length ? (
               <p className="villages-letter-empty">Choose a letter to read.</p>
             ) : null}
           </section>

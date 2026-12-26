@@ -23,7 +23,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
     <section className={`${ELEMENT_TAG}-panel ${ELEMENT_TAG}-menu-content`} role="main">
       {category === "general" ? (
         <>
-          <details>
+          <details className="villages-scene-guide">
             <summary>How Scenes work</summary>
             <p>
               In Say, put speech in double quotes. Words outside the quotes guide the GM privately. Use Do for visible
@@ -40,7 +40,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
             </p>
             <p>
               People shows what you’ve learned. REPAIR gives you administrative access to private records and
-              corrections. Check Progress there if a task needs attention.
+              corrections. Open Recover work there if a task needs attention.
             </p>
             <p>
               Sending a turn, generating images and requesting new background work can cost money through your

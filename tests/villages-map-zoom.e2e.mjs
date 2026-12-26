@@ -42,7 +42,7 @@ await runCase("maps/zoom-stability", () =>
 /* Engine 61ec07274ac0, globals.css: animated accent override installed on 8500. */
 html[data-marinara-accent-animation] *,html[data-marinara-accent-animation] *::before,html[data-marinara-accent-animation] *::after {
 transition-property:opacity,transform,translate,scale,rotate,width,height,max-width,max-height,grid-template-rows!important;
-}</style><marinara-capability-villages><div id="root"></div></marinara-capability-villages>`);
+}</style><marinara-capability-villages><div id="root" class="marinara-capability-villages-home-full" data-theme="day"></div></marinara-capability-villages>`);
         await page.evaluate(
           ({ image, phone, animated }) => {
             window.mapImage = image;
@@ -122,12 +122,13 @@ transition-property:opacity,transform,translate,scale,rotate,width,height,max-wi
             .toBuffer({
               resolveWithObject: true,
             });
+          const [red, green, blue] = [65, 103, 79];
           let handleRows = 0;
           for (let y = Math.floor(info.height / 3); y < (2 * info.height) / 3; y++) {
             let handlePixels = 0;
             for (let x = 0; x < info.width; x++) {
               const i = (y * info.width + x) * info.channels;
-              if (data[i] === 197 && data[i + 1] === 170 && data[i + 2] === 255) handlePixels++;
+              if (data[i] === red && data[i + 1] === green && data[i + 2] === blue) handlePixels++;
             }
             if (handlePixels >= 20) handleRows++;
           }

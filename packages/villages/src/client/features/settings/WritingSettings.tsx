@@ -77,7 +77,7 @@ export function VillageWritingSettings({ writing }: { writing: ReturnType<typeof
       <span className={ELEMENT_TAG + "-label"}>Writing</span>
       {view ? (
         <>
-          <div className={ELEMENT_TAG + "-row"}>
+          <div className="villages-writing-options">
             <label className={ELEMENT_TAG + "-field"}>
               <span className={ELEMENT_TAG + "-label"}>Tense</span>
               <select

@@ -214,7 +214,7 @@ await withBrowser(browser, async () => {
         }
         await page.screenshot({ path: ".build-tmp/location-directory/phone-day.png" });
         await page.evaluate(() => window.setNight(true));
-        await expect(greenhouse).toHaveCSS("background-color", "rgba(150, 155, 126, 0.69)");
+        await expect(greenhouse).toHaveCSS("background-color", "rgb(80, 86, 73)");
         await page.screenshot({ path: ".build-tmp/location-directory/phone-night.png" });
         const nextEntrance = directory.locator('[data-exploration-row="additional:3"] img');
         await expect(nextEntrance).toHaveCSS("opacity", "1");

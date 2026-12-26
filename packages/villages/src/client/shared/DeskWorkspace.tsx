@@ -71,7 +71,9 @@ export function DeskWorkspace({
   onKeyDown: React.KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
 }) {
-  useLetterFont(active ? "lora" : undefined);
+  // The directory stays mounted while its desktop Venue uses the Map's full-width presentation.
+  const fullWidthVenue = venue && !active;
+  useLetterFont(active || fullWidthVenue ? "lora" : undefined);
   const [, setDayReady] = useState(dayDeskArtworkReady);
   const dayTheme = daylight && dayDeskArtworkReady();
   useEffect(() => {
@@ -90,18 +92,20 @@ export function DeskWorkspace({
     if (!stage) return;
     const key = venue ? "venue" : active;
     stage.scrollTop = scrollPositions.current.get(key) ?? 0;
+    if (fullWidthVenue && !documentRef.current?.querySelector(":focus")?.checkVisibility())
+      documentRef.current?.focus({ preventScroll: true });
     const positions = scrollPositions.current;
     return () => {
       positions.set(key, stage.scrollTop);
     };
-  }, [active, venue, documentRef]);
+  }, [active, venue, fullWidthVenue, documentRef]);
   return (
     <div className={`${P}-desk-container`}>
       <div
         className={`${P}-desk-workspace`}
         data-desk={active ?? "none"}
         data-theme={active ? (dayTheme ? "day" : "night") : undefined}
-        data-venue={venue || undefined}
+        data-venue={(venue && !fullWidthVenue) || undefined}
         data-phone-navigation={phoneNavigation ? true : undefined}
         data-phase={phase}
         style={deskArtworkStyle(active, dayTheme)}
@@ -150,14 +154,21 @@ export function DeskWorkspace({
             <span className={`${P}-desk-return-desktop`}>
               <span aria-hidden="true">← </span>Return to {inScene ? "Scene" : "village"}
             </span>
-            <span className={`${P}-desk-return-mobile`}>← {inScene ? "Scene" : "Village"}</span>
+            <span className={`${P}-desk-return-mobile`}>
+              <span>←</span> {inScene ? "Scene" : "Village"}
+            </span>
           </button>
         </header>
         {artworkError ? (
           <ErrorNotice action="artwork" message={artworkError} className={`${P}-desk-art-error`} />
         ) : null}
         <div className={`${P}-desk-stage`}>
-          <div ref={documentRef} className={`${P}-desk-document`} inert={phase === "closing" || phase === "preparing"}>
+          <div
+            ref={documentRef}
+            tabIndex={fullWidthVenue ? -1 : undefined}
+            className={`${P}-desk-document${fullWidthVenue ? " " + P + "-venue-arrival" : ""}`}
+            inert={phase === "closing" || phase === "preparing"}
+          >
             {children}
           </div>
         </div>

@@ -60,13 +60,11 @@ import { sceneLineParser, sceneReadingSteps, transcriptLimit } from "./scene-dia
 import { selectSpriteImage } from "./villages-sprite-stage";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
-import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
+import { SceneMoveDialog, type SceneMoveDestination, type SceneMoveZone } from "./SceneMoveDialog.js";
 import { SceneMoveWithForm } from "./SceneMoveWithForm.js";
 import type { SceneAccessRequest, SceneMoveWith } from "../../../shared/contracts/village.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import type { ZoneLayout } from "../../../shared/helpers/zone-layout.js";
-
-const emptyLore: NonNullable<SceneView["lore"]> = [];
 
 export function sceneZoneLabel(zone?: { name: string }): string {
   return zone?.name || "Zone";
@@ -240,6 +238,8 @@ export function RoomPanel({
   movementZones,
   movementPositions,
   movementLighting = "day",
+  movementDestinations,
+  movementMapName,
   onMovementTarget,
   onAccess,
   onTravel,
@@ -304,6 +304,8 @@ export function RoomPanel({
   movementZones: SceneMoveZone[];
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
+  movementDestinations?: SceneMoveDestination[];
+  movementMapName?: string;
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
   onAccess?: () => Promise<void>;
   onTravel?: (choice: { venueId: string; companions: string[] } | { offerId: string }) => void;
@@ -900,7 +902,7 @@ export function RoomPanel({
               }
             }}
           />
-          <LoreActivitySlot entries={room.lore ?? emptyLore} />
+          {room.status === "active" && !ended ? <LoreActivitySlot entries={room.lore} /> : null}
           {!waitingToCompose && notices.length > 0 ? (
             <div className={`${ELEMENT_TAG}-room-notices`} aria-live="polite">
               <button
@@ -1149,7 +1151,8 @@ export function RoomPanel({
         <SceneMoveDialog
           key={worldScope + ":" + room.id}
           zones={movementZones}
-          destinations={room.outingVenues}
+          destinations={movementDestinations}
+          mapName={movementMapName}
           onTravel={
             onTravel &&
             ((choice) => {
@@ -1159,8 +1162,6 @@ export function RoomPanel({
           }
           positions={movementPositions}
           currentId={room.zoneId}
-          venueName={room.placeName}
-          currentZoneLabel={currentZoneLabel}
           trespassing={room.trespassing}
           lighting={movementLighting}
           busy={busy || !canSend}

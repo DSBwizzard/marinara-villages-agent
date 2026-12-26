@@ -20,9 +20,9 @@ export function WorldNameSettings({
   }, [value, initial, busy, reportLocalDraftStatus]);
   useEffect(() => () => reportLocalDraftStatus("world", null), [reportLocalDraftStatus]);
   return (
-    <div className="villages-field">
+    <div className="villages-world-name">
       <label>
-        Village world
+        <span>Village world</span>
         <input
           aria-label="Village world"
           value={value}
@@ -53,7 +53,7 @@ export function WorldNameSettings({
           }
         }}
       >
-        Save
+        {busy ? "Saving…" : "Save"}
       </button>
       {error ? <ErrorNotice action="settings" message={error} /> : null}
     </div>

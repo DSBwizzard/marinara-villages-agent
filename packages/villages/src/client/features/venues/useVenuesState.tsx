@@ -57,7 +57,7 @@ export function useVenuesState() {
    * under the row it belongs to: two places being given pictures in a row would
    * otherwise leave the first one's refusal sitting under the second one's name.
    */
-  const [placeProblem, setPlaceProblem] = useState<{ id: string; text: string } | null>(null);
+  const [placeProblem, setPlaceProblem] = useState<{ id: string; zoneId?: string; text: string } | null>(null);
   return {
     venueId,
     setVenueId,

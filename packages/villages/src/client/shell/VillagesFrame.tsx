@@ -5,9 +5,8 @@ import { ReturnCatchup } from "../features/background/ReturnCatchup.js";
 import { LoreActivity } from "../shared/LoreActivity.js";
 import { useMenuDaylight } from "../shared/useVillageLighting.js";
 type FrameProps = { controller: ReturnType<typeof useVillageController>; children: ReactNode };
-export function VillagesFrame({ controller, children, mapVisible = false }: FrameProps & { mapVisible?: boolean }) {
+export function VillagesFrame({ controller, children }: FrameProps) {
   const daylight = useMenuDaylight(controller.snapshot);
-  const phoneLocations = controller.mobile && controller.screen === "home" && controller.exploreSheet?.tab === "places";
   return (
     <VillageActivity
       value={{
@@ -30,23 +29,29 @@ export function VillagesFrame({ controller, children, mapVisible = false }: Fram
           returnCheck={controller.returnCheck}
           pendingOnSnapshot={controller.snapshot?.todayAgendasPending === true}
           onSettled={controller.loadSnapshot}
+          mobile={controller.mobile}
+          daylight={daylight}
+          compactMap={
+            controller.mobile &&
+            controller.screen === "home" &&
+            (!!controller.room || controller.sceneRestoration.status === "ready") &&
+            controller.exploreSheet?.tab !== "places" &&
+            !controller.mailboxOpen
+          }
+          venue={controller.screen === "venue" && !controller.mailboxOpen}
           destination={JSON.stringify([
             controller.screen,
             controller.menuPage,
             controller.mailboxOpen,
             controller.sceneRestoration.status,
+            controller.exploreSheet?.tab,
+            controller.venueId,
+            controller.venueSection,
           ])}
         >
           <LoreActivity
             key={controller.snapshot?.worldScope ?? ""}
-            enabled={
-              !mapVisible &&
-              !phoneLocations &&
-              controller.screen !== "setup" &&
-              controller.screen !== "preparing" &&
-              !(controller.screen === "menu" && controller.menuPage === "repair") &&
-              controller.snapshot?.settings.lorebookChipsEnabled !== false
-            }
+            enabled={controller.snapshot?.settings.lorebookChipsEnabled !== false}
             daylight={daylight}
           >
             <VillageContent key={controller.snapshot?.worldScope ?? ""}>{children}</VillageContent>

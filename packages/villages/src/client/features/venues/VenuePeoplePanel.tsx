@@ -3,7 +3,8 @@ import { playerDisplayName } from "../../shared/presentation.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { ArrangementRoster, type ArrangementPage } from "./ArrangementNavigation.js";
 import { ArrangementDetails } from "./ArrangementDetails.js";
-import { VenueRunners } from "./VenueRunners.js";
+import { VillageIcon } from "../../shared/VillageIcon.js";
+import { VenueRunners, VenueRunnersRow } from "./VenueRunners.js";
 import type { VenueScreenController } from "./screen-contracts.js";
 export function VenuePeoplePanel({
   place,
@@ -27,15 +28,17 @@ export function VenuePeoplePanel({
     })),
   ];
   const person = people.find((row) => row.id === page.personId);
+  const managers = place.accessView?.runnerIds ?? place.accessView?.managerIds ?? [];
   if (page.kind === "runners")
     return (
       <VenueRunners
         key={place.id + controller.snapshot.worldScope + place.accessView?.revision}
-        ids={place.accessView?.runnerIds ?? place.accessView?.managerIds ?? []}
+        label="Venue managers"
+        ids={managers}
         people={people}
         disabled={!place.accessView?.canManage}
         onBusyChange={onBusyChange}
-        onBack={() => onPage(null)}
+        onBack={() => onPage({ kind: "work" })}
         onSave={(ids) =>
           controller.changeVenueAccess(place.id, {
             action: "venue-policy",
@@ -47,6 +50,24 @@ export function VenuePeoplePanel({
         }
       />
     );
-  if (!person) return <ArrangementRoster place={place} people={people} page={page} onPage={onPage} />;
+  if (!person)
+    return (
+      <div className="villages-venue-roster">
+        <div className="villages-roster-place">
+          <VillageIcon name="pin" /> {place.name}
+        </div>
+        {page.kind === "work" && (
+          <VenueRunnersRow
+            label="Venue managers"
+            empty="Unassigned"
+            ids={managers}
+            nameOf={controller.nameOfCharacter}
+            disabled={!place.accessView?.canManage}
+            onOpen={() => onPage({ kind: "runners" })}
+          />
+        )}
+        <ArrangementRoster place={place} people={people} page={page} onPage={onPage} />
+      </div>
+    );
   return <ArrangementDetails person={person.id} places={[place]} kind={page.kind} />;
 }
