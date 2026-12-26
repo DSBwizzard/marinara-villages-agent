@@ -63,6 +63,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/repair-arrangements.js";
 import {
   socialPlanCandidates,
+  privateAgendaTime,
   socialPlanValid,
   acceptSocialPlan,
   recordSocialAttendance,
@@ -2108,7 +2109,15 @@ async function verifyTimeAlone() {
     f.service.handler.apply(copy, input, generated, opts);
     const loaded = coerceVillageState(copy);
     const p = loaded.residentPlans.plans.at(-1)!;
-    assert(p.privateTime && p.personal && p.continuation && p.status === "planned");
+    assert(p.privateTime && p.personal && p.continuation?.hold && p.status === "planned");
+    const logged = loaded.eventAttempts!.decisions!.at(-1)!;
+    assert.equal(logged.result, "protectedTime");
+    for (const result of ["protectedTime", "outing"]) {
+      logged.result = result;
+      const week = weeklyPlanner(loaded, p.dateKey);
+      assert.equal(week.activity?.[p.actors[0]!.id]!.outings, 0);
+      assert(!JSON.stringify(week).includes("Personal outing"));
+    }
     const peer = input.context.plans.find((q) => q.kind === "meeting")!;
     const clash = { ...peer, dateKey: p.dateKey, startMinute: p.startMinute, endMinute: p.endMinute };
     assert(socialPlanValid(f.state, clash, now));
@@ -2118,6 +2127,49 @@ async function verifyTimeAlone() {
     const owner = loaded.villagers.find((v) => v.characterId === p.actors[0]!.id)!;
     const held = agendaBlocksFor(owner.agenda!, now).find((b) => b.commitmentId === p.id);
     assert(held?.activity === "Sketch in peace" && !held.flexible);
+    const actor = owner.characterId;
+    const local = new ZonedDate(now, "UTC");
+    const later = new ZonedDate(new Date(now.getTime() + (p.endMinute + 5 - 720) * 60000), "UTC");
+    const remainder = personalFocus(loaded, actor, later).find(
+      (a) => a.key === p.continuation!.key && a.status === "planned",
+    )!;
+    const second = privateAgendaTime(loaded, actor, later, remainder, []);
+    assert(second && second.startMinute >= p.endMinute);
+    const full = structuredClone(loaded);
+    const reservation = full.villagers
+      .find((v) => v.characterId === actor)!
+      .agenda!.reservations!.find((r) => r.id === p.id)!;
+    Object.assign(reservation, { startMinute: 720, endMinute: 960 });
+    assert(!personalFocus(full, actor, local).some((f) => f.key === p.continuation!.key));
+    for (const [startMinute, endMinute] of [
+      [720, 780],
+      [780, 840],
+      [900, 960],
+      [720, 931],
+    ] as const) {
+      const split = structuredClone(loaded);
+      split.residentPlans.plans = [];
+      const agenda = split.villagers.find((v) => v.characterId === actor)!.agenda!;
+      agenda.reservations = [
+        {
+          ...agenda.reservations!.find((r) => r.id === p.id)!,
+          startMinute,
+          endMinute,
+          replaces: "flexible",
+          continues: undefined,
+        },
+      ];
+      const remaining = personalFocus(split, actor, local).filter(
+        (a) => a.key === p.continuation!.key && a.status === "planned",
+      );
+      const offered = personalFocus(split, actor, local, [
+        { dateKey: p.dateKey, startMinute: 840, endMinute: 900 },
+      ]).filter((a) => a.key === p.continuation!.key && a.status === "planned");
+      assert.deepEqual(remaining.map((a) => a.from).sort(), offered.map((a) => a.from).sort());
+      const possible = remaining.flatMap((a) => privateAgendaTime(split, actor, local, a, []) ?? []);
+      assert.equal(possible.length > 0, endMinute !== 931);
+      assert(possible.every((a) => a.startMinute >= endMinute || a.endMinute <= startMinute));
+    }
     owner.agenda!.activeDay = {
       dateKey: p.dateKey,
       weekday: "Thursday",
@@ -2158,6 +2210,8 @@ async function verifyTimeAlone() {
     const alone = after.residentPlans.plans[0]!;
     assert(alone.privateTime && alone.actors[0]?.id === reply.context.personal!.reply!.to);
     assert.equal(alone.startMinute, peer.startMinute);
+    assert.equal(after.eventAttempts!.decisions!.at(-1)!.result, "decline");
+    assert(!JSON.stringify(weeklyPlanner(after, alone.dateKey)).includes("Personal outing"));
     assert.equal(
       agendaBlocksFor(
         after.villagers.find((v) => v.characterId === alone.actors[0]!.id)!.agenda!,

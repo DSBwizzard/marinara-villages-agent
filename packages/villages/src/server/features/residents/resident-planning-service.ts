@@ -607,7 +607,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
     };
     const completed = ownPlans
-      .filter((p) => p.status === "completed" && planEvidence(state, p, eligible, actor, true))
+      .filter((p) => !p.continuation?.hold && p.status === "completed" && planEvidence(state, p, eligible, actor, true))
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.startMinute - b.startMinute)
       .flatMap((p) => {
         const venue = state.venues.find((v) => v.id === p.venueId);
@@ -1618,6 +1618,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const reviewed = next.residentPlans.plans.find(
           (plan) =>
             plan.personal &&
+            !plan.continuation?.hold &&
             plan.status === "completed" &&
             plan.actors[0]?.id === by &&
             plan.actors[0].incarnation === findCardCharacter(next, by)?.incarnation &&
@@ -1902,7 +1903,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : sent
             ? "invite"
             : alone && !invite
-              ? "outing"
+              ? "protectedTime"
               : intent && "visit" in intent
                 ? intent.stopBy
                   ? "stopBy"
