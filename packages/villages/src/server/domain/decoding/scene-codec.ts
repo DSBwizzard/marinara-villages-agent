@@ -40,10 +40,15 @@ const frozenReservations = z.array(
       zoneId: z.string().optional(),
       activity: z.string(),
       continues: agendaActivityKey.optional(),
-      replaces: z.enum(["routine", "flexible"]),
+      replaces: z.enum(["routine", "flexible", "hold"]),
     })
     .strict()
-    .refine((row) => row.startMinute < row.endMinute && (row.continues === undefined || row.source === "social")),
+    .refine(
+      (row) =>
+        row.startMinute < row.endMinute &&
+        (row.continues === undefined || row.source === "social") &&
+        (row.replaces !== "hold" || !!row.continues),
+    ),
 );
 
 function readSceneContinuity(value: unknown): SceneContinuity | undefined {

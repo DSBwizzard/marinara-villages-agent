@@ -57,6 +57,7 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   invite: ["invitation", "Invitation sent"],
   stopBy: ["thought", "Planned a visit"],
   outing: ["thought", "Personal outing"],
+  protectedTime: ["thought", "Protected Agenda time"],
   wish: ["thought", "Personal intention"],
   decline: ["invitation", "Invitation declined"],
   counter: ["invitation", "Counteroffer sent"],
@@ -92,7 +93,11 @@ export function weeklyPlanner(
   const log = (state.eventAttempts?.decisions ?? []).map((row) => ({
     ...row,
     kind: decisionCode(row.kind),
-    result: decisionCode(row.result),
+    result:
+      decisionCode(row.result) === "outing" &&
+      state.residentPlans.plans.some((p) => p.id === row.source?.planId && p.continuation?.hold)
+        ? "protectedTime"
+        : decisionCode(row.result),
   }));
   const records = state.episodes.records.filter((e) => !e.sceneId);
   const episodes = records.filter((e) => e.opportunity);
@@ -232,11 +237,13 @@ export function weeklyPlanner(
     const plan = plans.find((p) => p.id === source?.planId);
     if (plan && !invitation)
       facts.push(
-        (plan.personal
-          ? "Planned personal time"
-          : plan.kind === "avoidance"
-            ? "Chose time apart"
-            : "Planned a meeting") +
+        (plan.continuation?.hold
+          ? "Protected Agenda time"
+          : plan.personal
+            ? "Planned personal time"
+            : plan.kind === "avoidance"
+              ? "Chose time apart"
+              : "Planned a meeting") +
           " at " +
           (venue(plan.venueId) ?? "a former venue") +
           " on " +
@@ -343,7 +350,13 @@ export function weeklyPlanner(
   for (const p of plans) {
     if (!within(p.dateKey) || meetings.has(p.id)) continue;
     const attendance = native.get(p.id + ":attendance");
-    const label = p.personal ? "Personal outing" : p.kind === "avoidance" ? "Time apart" : "Meeting";
+    const label = p.continuation?.hold
+      ? "Protected time"
+      : p.personal
+        ? "Personal outing"
+        : p.kind === "avoidance"
+          ? "Time apart"
+          : "Meeting";
     events.push({
       id: "plan-" + p.id,
       date: p.dateKey,

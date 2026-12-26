@@ -15,11 +15,13 @@ import type { GenerationRetry, Handler } from "../../domain/models/background-mo
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import {
+  assertContinuityProvenance,
   continuityHolderKey,
   continuityProtectionFingerprint,
   continuityVersionUnit,
 } from "../../domain/rules/continuity.js";
 import { continuityContextScopeKey } from "../../domain/rules/continuity-context.js";
+import { protectedGenerationSources } from "../../domain/rules/episodes.js";
 import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
@@ -87,6 +89,7 @@ import {
   socialContinuationValid,
   socialPlanCandidates,
   socialPlanValid,
+  privateAgendaTime,
 } from "../../domain/rules/social-rules.js";
 import { venueZones } from "../../domain/rules/venue-zones.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
@@ -282,10 +285,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     opportunity: ResidentPlanningOpportunity,
     now: Date,
     capture: ResidentPlanningContext["narration"]["context"],
+    reply: NonNullable<ResidentPlanningContext["personal"]>["reply"],
+    offers: ResidentPlanningContext["plans"],
     conflicts?: ReadonlySet<string>,
   ): Pick<ResidentPlanningContext, "plans" | "personal"> {
     const actor = opportunity.actorIds[0]!;
-    const reply = state.residentPlans.invitations?.find((note) => answerIdentity(note.id) === opportunity.id);
     // A later outing or a quiet day need not erase a social intention. Resolve
     // only the owner's still-visible version, within the last week. Stop giving
     // it priority once the pair have actually made or answered an offer.
@@ -368,7 +372,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       .sort((a, b) => b.index - a.index)
       .slice(0, 3);
     const plans = reply
-      ? reply.offers.filter((p) => socialPlanValid(state, p, now))
+      ? offers
       : personalPlans(
           state,
           actor,
@@ -603,7 +607,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
     };
     const completed = ownPlans
-      .filter((p) => p.status === "completed" && planEvidence(state, p, eligible, actor, true))
+      .filter((p) => !p.continuation?.hold && p.status === "completed" && planEvidence(state, p, eligible, actor, true))
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.startMinute - b.startMinute)
       .flatMap((p) => {
         const venue = state.venues.find((v) => v.id === p.venueId);
@@ -676,7 +680,16 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                 actor,
                 new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
                 reply ? [...plans, ...counters.map((c) => c.plan)] : [],
-              ),
+              ).map((f) => {
+                const alone = privateAgendaTime(
+                  state,
+                  actor,
+                  new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+                  f,
+                  reply ? plans : [],
+                );
+                return alone ? { ...f, alone } : f;
+              }),
           rooms: [
             ...new Map(
               plans.flatMap((plan, i) => {
@@ -726,7 +739,24 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ))),
       dialogueOnly = inPassing || booked,
       limited = catchup || opportunity.kind === "activity" || dialogueOnly,
-      narration = captureResidentNarration(state, opportunity, catchup, share, dialogueOnly);
+      reply =
+        !limited && opportunity.actorIds.length === 1
+          ? state.residentPlans.invitations?.find(
+              (note) => note.to === opportunity.actorIds[0] && answerIdentity(note.id) === opportunity.id,
+            )
+          : undefined,
+      offers = reply?.offers.filter((p) => socialPlanValid(state, p, now)) ?? [],
+      sender = offers[0]?.actors.find((a) => a.id === reply?.by),
+      narration = captureResidentNarration(
+        state,
+        opportunity,
+        catchup,
+        share,
+        dialogueOnly,
+        reply && sender
+          ? { id: sender.id, incarnation: sender.incarnation, activity: reply.activity, at: opportunity.endsAt }
+          : undefined,
+      );
     // In a chance conversation both people can decide now. Offer one real
     // opening here tomorrow, without either person's private planning context.
     const again =
@@ -810,7 +840,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(limited
         ? { plans: again ? [again] : [] }
         : opportunity.id.startsWith("initiative-")
-          ? personalOptions(state, opportunity, now, narration.context, conflicts)
+          ? personalOptions(state, opportunity, now, narration.context, reply, offers, conflicts)
           : { plans: state.villageLife ? [] : socialPlanCandidates(state, now, opportunity.actorIds) }),
       narration,
     };
@@ -906,6 +936,26 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         );
         if (memoryHash(possible) !== memoryHash(context.personal.initiative.visits))
           throw new ObsoleteBackgroundWork("A public visit changed.");
+      }
+      if (context.personal) {
+        // The speaker's own sources can be protected after capture without
+        // changing the listener's protection fingerprint.
+        const inherited = protectedGenerationSources(state.continuity, state.episodes);
+        const { actors, provenance } = context.narration.context;
+        for (const actor of actors)
+          assertContinuityProvenance(provenance[continuityHolderKey({ kind: "actor", ...actor })] ?? [], inherited);
+      }
+      for (const item of context.personal?.life?.focus ?? []) {
+        if (!item.alone) continue;
+        const actual = privateAgendaTime(
+          state,
+          opportunity.actorIds[0]!,
+          new ZonedDate(context.moment.instant, context.moment.timeZone),
+          item,
+          context.personal?.reply ? context.plans : [],
+        );
+        if (!actual || memoryHash(actual) !== memoryHash(item.alone))
+          throw new ObsoleteBackgroundWork("Private time changed.");
       }
       const reply = context.personal?.reply;
       if (reply)
@@ -1311,6 +1361,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         if (
           input.context.personal &&
           (input.context.plans.some((p) => !socialPlanValid(current, p, villageNow())) ||
+            input.context.personal.life?.focus.some(
+              (f) => f.alone && !socialPlanValid(current, f.alone, villageNow()),
+            ) ||
             input.context.personal.counters?.some(({ plan }) => !socialPlanValid(current, plan, villageNow())))
         )
           throw new ObsoleteBackgroundWork("The offered times changed.");
@@ -1565,6 +1618,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const reviewed = next.residentPlans.plans.find(
           (plan) =>
             plan.personal &&
+            !plan.continuation?.hold &&
             plan.status === "completed" &&
             plan.actors[0]?.id === by &&
             plan.actors[0].incarnation === findCardCharacter(next, by)?.incarnation &&
@@ -1701,6 +1755,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ];
       }
       const invite = proposal.invitation;
+      const alone =
+        intent && "timeAlone" in intent && intent.timeAlone
+          ? personal?.life?.focus.find((_, i) => intent.timeAlone === "A" + (i + 1))?.alone
+          : undefined;
+      // The declined offer is the only public decision. The reservation belongs to its recipient.
+      if (alone) acceptSocialPlan(next, [alone], alone.id, now, undefined, job?.simulation);
       const selectedId =
         input.context.inPassing && proposal.planId && !socialPlanValid(next, input.context.plans[0]!, now)
           ? undefined
@@ -1842,27 +1902,29 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ? "counter"
           : sent
             ? "invite"
-            : intent && "visit" in intent
-              ? intent.stopBy
-                ? "stopBy"
-                : "outing"
-              : intent && "thought" in intent && intent.wish
-                ? "wish"
-                : invite
-                  ? invite.answer === "decline"
-                    ? "decline"
-                    : invite.answer === "counter" || (input.context.groundedChoices === 5 && personal?.reply?.counter)
-                      ? "agreeCounter"
-                      : "accept"
-                  : proposal.reflection
-                    ? "intention"
-                    : proposal.encounter
-                      ? "conversation"
-                      : proposal.mail
-                        ? "letter"
-                        : proposal.discovery
-                          ? "discovery"
-                          : "quiet";
+            : alone && !invite
+              ? "protectedTime"
+              : intent && "visit" in intent
+                ? intent.stopBy
+                  ? "stopBy"
+                  : "outing"
+                : intent && "thought" in intent && intent.wish
+                  ? "wish"
+                  : invite
+                    ? invite.answer === "decline"
+                      ? "decline"
+                      : invite.answer === "counter" || (input.context.groundedChoices === 5 && personal?.reply?.counter)
+                        ? "agreeCounter"
+                        : "accept"
+                    : proposal.reflection
+                      ? "intention"
+                      : proposal.encounter
+                        ? "conversation"
+                        : proposal.mail
+                          ? "letter"
+                          : proposal.discovery
+                            ? "discovery"
+                            : "quiet";
         const people =
           sent && to
             ? [by, to]
@@ -1916,7 +1978,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               opportunity.id,
               people,
               proposal.housingRequests.map((row) => row.venueId),
-              selectedId,
+              !invite && alone ? alone.id : selectedId,
             ),
             result: decision,
             updates: Math.max(0, next.continuity.revision - state.continuity.revision),

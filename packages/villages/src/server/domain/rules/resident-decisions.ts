@@ -6,6 +6,7 @@ const previous = {
   invite: "Sent an invitation",
   stopBy: "Planned a visit",
   outing: "Planned a personal outing",
+  protectedTime: "Kept time for an Agenda activity",
   wish: "Pursued a Wish",
   decline: "Declined the invitation",
   counter: "Proposed a different arrangement",
