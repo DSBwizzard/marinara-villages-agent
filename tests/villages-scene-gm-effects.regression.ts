@@ -621,6 +621,10 @@ for (const scenario of scenarios)
           if (paired) saved.wishPartner = { id: "player", incarnation: continuityActor(world, "player")!.incarnation };
         }
         if (spoken) retain("recipe", "I want to share my complete leek-soup recipe.", "desire");
+        if (scenario === "wish-speech") {
+          retain("piano", "I want to learn piano.", "desire");
+          retain("harvest", "I want to harvest apples.", "desire");
+        }
         if (scenario === "relationship") {
           retain("connection", "I count Player as a friend.", "perspective");
           retain("stance", "I feel wary around Player.", "perspective");
@@ -659,6 +663,10 @@ for (const scenario of scenarios)
       calls++;
       if (direct) {
         const input = messages.map((m) => m.content).join("\n");
+        if (scenario === "wish-speech") {
+          assert(!input.includes("learn piano") && !input.includes("harvest apples"));
+          if (calls === 1) assert(input.includes("complete leek-soup recipe"));
+        }
         if (calls > 1) {
           assert.equal(input.includes("Private Wishes for each owner alone"), claim);
           assert.equal(input.includes("cheesecake") || input.includes("leeks"), scenario !== "wish-whisper", scenario);
@@ -900,7 +908,13 @@ for (const scenario of scenarios)
           );
         }
         if (direct) {
-          const [goal] = continuityWishes(world, "mara", true, world.foundedAt);
+          const goals = continuityWishes(world, "mara", true, world.foundedAt);
+          const goal = goals.find((g) =>
+            world.continuity.versions.some(
+              (v) => v.rootId === g.wishId && (v.text.includes("leek-soup") || v.text.includes("cheesecake")),
+            ),
+          )!;
+          if (scenario === "wish-speech") assert.equal(goals.filter((g) => g.status === "open").length, 2);
           assert.equal(goal.status, claim ? "open" : "fulfilled", JSON.stringify(episode.rejectedEffects));
           assert.deepEqual(continuityWishes(world, "mara", false, world.foundedAt), []);
           assert(!JSON.stringify(episode.segments).includes("fulfilled"));

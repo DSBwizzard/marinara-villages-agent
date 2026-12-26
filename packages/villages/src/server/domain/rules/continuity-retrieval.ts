@@ -672,6 +672,7 @@ export function selectActorContinuity(
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
     prioritizeWishes?: { wishId?: string; sharedDialogue?: boolean };
+    wishFocus?: ReadonlyMap<string, string>;
     views?: ContinuityView[];
     supportingNpcs?: Readonly<Record<string, unknown>>;
     recall?: RecallPriority;
@@ -880,9 +881,11 @@ export function selectActorContinuity(
     }
   }
   for (const holder of request.includeExtraInitiative === false ? initiativeHolders : []) {
+    const focus = request.wishFocus?.get(holder.id);
     const desire = all.find(
       (row) =>
         continuityHolderKey(row.holder) === continuityHolderKey(holder) &&
+        (!focus || row.id === focus) &&
         row.current &&
         row.version.class === "desire" &&
         continuityGuidesHolder(row),

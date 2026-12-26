@@ -360,10 +360,75 @@ export function narrationContinuityContext(
   const opening = scene.status === "opening";
   const pendingOffers = proposalSigners.length ? pendingMutualOffers(state, views, proposalSigners, at) : [];
   const requiredOfferHolders = new Map(pendingOffers.map((offer) => [offer.id, new Set(offer.holders)]));
+  // A rotating initiative slot is useful for the resident's own decisions.
+  // It doesn't establish which of several private aims belongs in this Scene.
+  const privateWhisper = action?.kind === "whisper" && !action.proposal;
+  const voice = passage?.kind === "voice";
+  const wishFocus = new Map<string, string>();
+  if (
+    ((passage?.kind === "room" && !passage.privateGuidance && !scene.unawareOccupants?.length) ||
+      privateWhisper ||
+      voice) &&
+    !continuityConstraints(state.continuity, [...actors, room]).length
+  ) {
+    for (const holder of holders) {
+      if (
+        !writerIds.includes(holder.id) ||
+        (privateWhisper && holder.id !== action.actorId) ||
+        !state.villagers.some((r) => r.characterId === holder.id)
+      )
+        continue;
+      const choices = views.filter((view) => {
+        const v = view.version;
+        if (
+          !view.current ||
+          view.repaired ||
+          v.class !== "desire" ||
+          v.closed ||
+          v.administrative ||
+          v.parentId ||
+          view.owner?.id !== holder.id ||
+          view.owner.incarnation !== holder.incarnation ||
+          continuityHolderKey(view.holder) !== continuityHolderKey(holder) ||
+          v.about.some((a) => continuityActor(state, a.id)?.incarnation !== a.incarnation)
+        )
+          return false;
+        const { wishPartner: partner, wishPlace: place } = v;
+        if (voice) return partner === "personal" && !place && !v.wishDeed && !v.about.length;
+        if (place && (place.placeId !== room.placeId || place.zoneId !== room.zoneId)) return false;
+        return (
+          typeof partner !== "object" ||
+          holders.some(
+            (h) =>
+              h.id === partner.id &&
+              h.incarnation === partner.incarnation &&
+              (h.id === "player" || writerIds.includes(h.id)),
+          )
+        );
+      });
+      if (!choices.length) continue;
+      if (choices.length === 1) {
+        wishFocus.set(holder.id, choices[0].id);
+        continue;
+      }
+      const ranked = rankRecallText(choices, recallQuery, (v) => v.version.text)
+        .map(({ row, score }) => ({
+          row,
+          score,
+          meaning: recall?.(row.version.text, 1) ?? 0,
+          situated: !!row.version.wishPlace || typeof row.version.wishPartner === "object",
+        }))
+        .sort((a, b) => b.meaning - a.meaning || b.score - a.score || Number(b.situated) - Number(a.situated));
+      const [first, second] = ranked;
+      if (first.meaning !== second.meaning || first.score !== second.score || first.situated !== second.situated)
+        wishFocus.set(holder.id, first.row.id);
+    }
+  }
   const actorSelection = selectActorContinuity(state.continuity, state.episodes, holders, at, {
     views,
     supportingNpcs: state.worldPlaces.npcs,
     requiredOfferHolders,
+    wishFocus,
     query: recallQuery,
     bytes: capacity,
     identity: (id) => continuityActor(state, id),
@@ -1569,14 +1634,7 @@ export function narrationContinuityContext(
     }
     // Project only an owner's fitted current aim, separately from common
     // history. Drop this optional judgment before displacing conversation.
-    const privateWhisper = action?.kind === "whisper" && !action.proposal;
-    const voice = passage?.kind === "voice";
-    if (
-      ((passage?.kind === "room" && !passage.privateGuidance && !scene.unawareOccupants?.length) ||
-        privateWhisper ||
-        voice) &&
-      !continuityConstraints(state.continuity, [...actors, room]).length
-    ) {
+    if (wishFocus.size) {
       const instruction = voice
         ? 'Private question for the addressed resident alone. If the player’s words alone just answered it in full, add "fulfilled":"h:N" to the object containing words. Never repeat the private record.\n'
         : 'Private Wishes for each owner alone. Never reveal them as common knowledge. Only if a whole Wish comes true now, include {"owner":"ID","fulfilled":"h:N","by":"actual contributor ID","via":"deed"} beside any changed views in one private [memories] array. Mark the completed deed [action ID]: in its own paragraph. Use via "words" only when speaking itself achieves the aim. For a second contribution add "also":{"by":"ID","via":"words"} or cite a second deed. Claims, attempts and plans do not complete a deed.\n';
@@ -1588,38 +1646,13 @@ export function narrationContinuityContext(
         block: { text: "", evidenceId: "wish-outcomes", optional: "memory" },
       };
       for (const entry of actorSelection.packet.entries) {
-        if (
-          entry.class !== "desire" ||
-          !entry.current ||
-          entry.closed ||
-          entry.parent ||
-          entry.pastSubjects ||
-          entry.pastOwner ||
-          entry.owner !== entry.for ||
-          !writerIds.includes(entry.for) ||
-          (privateWhisper && entry.for !== action.actorId) ||
-          !state.villagers.some((r) => r.characterId === entry.for)
-        )
-          continue;
+        if (wishFocus.get(entry.for) !== entry.id || entry.pastSubjects || entry.pastOwner) continue;
         const holder = holders.find((h) => h.id === entry.for)!;
         const key = continuityHolderKey(holder);
         const view = views.find((v) => v.id === entry.id && continuityHolderKey(v.holder) === key);
         const ref = actorRefs.get(JSON.stringify([entry.for, entry.id]));
-        if (!ref || !view || view.repaired || view.version.administrative) continue;
-        const { wishPartner: partner, wishPlace: place } = view.version;
-        // The far side of a doorway can receive an answer, never a sighting.
-        if (voice && (partner !== "personal" || place || view.version.wishDeed || view.version.about.length)) continue;
-        if (place && (place.placeId !== room.placeId || place.zoneId !== room.zoneId)) continue;
-        if (
-          typeof partner === "object" &&
-          !holders.some(
-            (h) =>
-              h.id === partner.id &&
-              h.incarnation === partner.incarnation &&
-              (h.id === "player" || writerIds.includes(h.id)),
-          )
-        )
-          continue;
+        if (!ref || !view) continue;
+        const partner = view.version.wishPartner;
         const aim = {
           owner: holder.id,
           ref,
