@@ -1,4 +1,4 @@
-// Test cases: mail-continuity/written-private, mail-continuity/read-terms, mail-continuity/written-consent, mail-continuity/read-no-consent, mail-continuity/stage-identity, mail-continuity/replacement-disclosure, mail-continuity/protection, mail-continuity/source-integrity, mail-continuity/scene-context, mail-continuity/accepted-replay, mail-continuity/authority-race, mail-continuity/optional-effects, mail-continuity/private-reader, mail-continuity/fitted-knowledge
+// Test cases: mail-continuity/written-private, mail-continuity/read-terms, mail-continuity/written-consent, mail-continuity/read-no-consent, mail-continuity/stage-identity, mail-continuity/replacement-disclosure, mail-continuity/protection, mail-continuity/source-integrity, mail-continuity/scene-context, mail-continuity/accepted-replay, mail-continuity/authority-race, mail-continuity/optional-effects, mail-continuity/private-reader, mail-continuity/fitted-knowledge, mail-continuity/wish-proof
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -611,6 +611,73 @@ await runCase("mail-continuity/private-reader", () => {
   assert.equal(invalid.held, true);
   assert.equal(unread.mailbox.messages.incoming.readAt, undefined);
   f.cold();
+});
+
+await runCase("mail-continuity/wish-proof", () => {
+  for (const deed of [true, false]) {
+    const f = fixture();
+    const aim = deed ? "I want to paint a boat." : "I want to write to Player about boats.";
+    f.stage(f.identity, "Hello.", "written", [
+      { class: "desire", owner: "mara", for: ["mara"], source: ["self"], text: aim, ...(deed && { wishDeed: true }) },
+    ]);
+    f.cold();
+    const wish = f.rows(f.mara)[0];
+    const close = { owner: "mara", for: ["mara"], replace: wish.id, retire: "fulfilled", independent: true };
+    const write = (id: string, source: string) =>
+      f.stage(
+        { ...f.identity, id },
+        "I painted a boat.",
+        "written",
+        [{ ...close, source: [source] }],
+        [f.target(wish.id)],
+        undefined,
+        [wish],
+      );
+    write("unsupported", "self");
+    assert(f.rows(f.mara)[0].current);
+    write("boat", "letter");
+    f.cold();
+    assert.equal(f.rows(f.mara)[0].version.closed?.reason, deed ? undefined : "fulfilled");
+    assert.equal(f.rows().length, 0);
+  }
+  const f = fixture();
+  f.stage(
+    f.identity,
+    "Hi.",
+    "written",
+    ["A boat", "A table"].map((text) => ({
+      class: "desire",
+      wishDeed: true,
+      owner: "mara",
+      for: ["mara"],
+      source: ["self"],
+      text,
+    })),
+  );
+  const [a, b] = f.rows(f.mara);
+  f.stage(
+    { ...f.identity, id: "bad-parent" },
+    "Plans.",
+    "written",
+    [
+      {
+        class: "desire",
+        owner: "mara",
+        for: ["mara"],
+        replace: a.id,
+        parent: b.id,
+        facet: "approach",
+        text: "An idea",
+        source: ["self"],
+        independent: true,
+      },
+    ],
+    [f.target(a.id), f.target(b.id)],
+    undefined,
+    [a, b],
+  );
+  f.cold();
+  assert.equal(f.rows(f.mara).find((r) => r.id === a.id)?.version.id, a.version.id);
 });
 
 await runCase("mail-continuity/fitted-knowledge", () => {

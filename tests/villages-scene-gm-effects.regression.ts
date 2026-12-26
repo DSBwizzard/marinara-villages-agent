@@ -1,6 +1,6 @@
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
-// Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+// Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/wish-deed, gm-effects/wish-claim, gm-effects/wish-speech, gm-effects/wish-whisper, gm-effects/wish-report, gm-effects/wish-pair, gm-effects/wish-incomplete, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/wish-fit
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -25,6 +25,13 @@ const scenarios = [
   "npc",
   "wish",
   "wish-new",
+  "wish-deed",
+  "wish-claim",
+  "wish-speech",
+  "wish-whisper",
+  "wish-report",
+  "wish-pair",
+  "wish-incomplete",
   "relationship",
   "capacity",
   "empty-leave",
@@ -443,10 +450,124 @@ await runCase("gm-effects/relationship-answer", async () => {
   }
 });
 
+await runCase("gm-effects/wish-fit", async () => {
+  for (const group of [false, true]) {
+    const before: Buffer[] = [];
+    for (const eligible of [false, true]) {
+      const text = "I want to dance in this room.";
+      const host = await packagedSceneServer({
+        configure(world, now) {
+          if (group)
+            world.villagers.push({
+              ...structuredClone(world.villagers[0]),
+              characterId: "bryn",
+              incarnation: "bryn:packaged",
+              cardSnapshot: { ...world.villagers[0].cardSnapshot, id: "bryn", name: "Bryn" },
+            });
+          retainNativeFact(
+            world,
+            { id: "dance", kind: "initialization", targetId: "mara", revision: 1, text, witnesses: ["mara"] },
+            now,
+            { class: "desire", owner: continuityActor(world, "mara")!, current: true },
+          );
+          const version = world.continuity.versions.find((v) => v.text === text)!;
+          version.wishDeed = true;
+          version.wishPlace = { placeId: "mill", zoneId: eligible ? "common" : "exterior" };
+        },
+        configureScene(scene) {
+          if (!group) return;
+          scene.accompanying!.push({ characterId: "bryn", zoneId: "common" });
+          scene.sceneAttendance!.occupants.push({
+            characterId: "bryn",
+            zoneId: "common",
+            name: "Bryn",
+            doing: "Listening",
+          });
+          scene.activeIds.push("bryn");
+          scene.participants = scene.sceneAttendance!.occupants.slice();
+        },
+      });
+      let calls = 0;
+      try {
+        host.model.chatComplete = async (messages: { role: string; content: string }[]) => {
+          const packet = Buffer.from(JSON.stringify(messages.map(({ role, content }) => ({ role, content }))));
+          assert.equal(packet.toString().includes(text), eligible, "only offer a Wish in the required room");
+          if (!eligible) before.push(packet);
+          else {
+            const old = before[calls]!;
+            let prefix = 0;
+            while (prefix < old.length && old[prefix] === packet[prefix]) prefix++;
+            console.log("Fitted Wish sizes", group, calls, old.length, packet.length, prefix);
+            assert(packet.length > old.length && prefix > 0);
+          }
+          calls++;
+          const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(messages.map((m) => m.content).join("\n"))?.[1];
+          // Reject a wrong owner and a stale alias, then accept a real public deed.
+          const valid = group && calls === 2;
+          const deed = valid ? "Mara dances across the room." : "Mara taps her foot.";
+          return {
+            content:
+              "[action mara]: " +
+              deed +
+              (eligible
+                ? "\n\n[memories]: " +
+                  JSON.stringify([
+                    {
+                      owner: group && !valid ? "bryn" : "mara",
+                      fulfilled: group ? ref : "h:9999",
+                      by: "mara",
+                      via: "deed",
+                    },
+                  ])
+                : ""),
+            finishReason: "stop",
+          };
+        };
+        const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(active.statusCode, 200, active.body.slice(0, 300));
+        for (const i of [0, 1]) {
+          const reply = await host.app.inject({
+            method: "POST",
+            url: "/api/villages/rooms/turn",
+            payload: {
+              sessionId: "browser",
+              mode: "chat",
+              targetId: "",
+              submissionId: "wish-fit-" + i,
+              expectedSceneRevision: host.scene().sceneRevision,
+              ...sceneChatDraft(i ? "“Another step?”" : "“How is the music?”"),
+            },
+          });
+          assert.equal(reply.statusCode, 200, JSON.stringify([group, eligible, i, calls, reply.body.slice(0, 300)]));
+        }
+        assert.equal(calls, 2);
+        const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+        assert.equal(
+          continuityWishes(world, "mara", true, world.foundedAt)[0].status,
+          group && eligible ? "fulfilled" : "open",
+        );
+        assert(!JSON.stringify(host.scene().lines).includes(text));
+        assert.equal(
+          world.continuity.versions.filter((v) => v.closed && v.text === text).length,
+          Number(group && eligible),
+        );
+        assert.deepEqual(continuityWishes(world, "mara", false, world.foundedAt), []);
+        if (group) assert(!continuityWishes(world, "bryn", true, world.foundedAt).length);
+      } finally {
+        await host.stop();
+      }
+    }
+  }
+});
+
 for (const scenario of scenarios)
   await runCase("gm-effects/" + scenario, async () => {
     const leave = scenario === "empty-leave",
       held = scenario === "past-appointment" || scenario === "circumstance";
+    const spoken = scenario === "wish-speech" || scenario === "wish-whisper";
+    const paired = scenario === "wish-pair" || scenario === "wish-incomplete";
+    const claim = scenario === "wish-claim" || scenario === "wish-report" || scenario === "wish-incomplete";
+    const direct = spoken || claim || scenario === "wish-deed" || paired;
     const host = await packagedSceneServer({
       configure(world, now) {
         if (scenario === "npc")
@@ -490,6 +611,16 @@ for (const scenario of scenarios)
             },
           );
         if (scenario === "wish") retain("recipe", "I want to share my complete leek-soup recipe.", "desire");
+        if (direct && !spoken) {
+          const text = paired
+            ? "I want to eat a giant cheesecake when Player gives the signal."
+            : "I want to eat a giant cheesecake.";
+          retain("cake", text, "desire");
+          const saved = world.continuity.versions.find((v) => v.text === text)!;
+          saved.wishDeed = true;
+          if (paired) saved.wishPartner = { id: "player", incarnation: continuityActor(world, "player")!.incarnation };
+        }
+        if (spoken) retain("recipe", "I want to share my complete leek-soup recipe.", "desire");
         if (scenario === "relationship") {
           retain("connection", "I count Player as a friend.", "perspective");
           retain("stance", "I feel wary around Player.", "perspective");
@@ -526,6 +657,37 @@ for (const scenario of scenarios)
       raw: any;
     host.model.chatComplete = async (messages: { content: string }[]) => {
       calls++;
+      if (direct) {
+        const input = messages.map((m) => m.content).join("\n");
+        if (calls > 1) {
+          assert.equal(input.includes("Private Wishes for each owner alone"), claim);
+          assert.equal(input.includes("cheesecake") || input.includes("leeks"), scenario !== "wish-whisper", scenario);
+          return { content: "Mara: “Good evening.”", finishReason: "stop" };
+        }
+        const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(input)?.[1];
+        const prose =
+          paired || scenario === "wish-deed"
+            ? "[action mara]: Mara eats the whole giant cheesecake."
+            : spoken
+              ? "Mara: “Simmer leeks, potatoes and broth together. That’s my whole recipe.”"
+              : "Mara: “I ate a giant cheesecake last year.”";
+        assert(ref, "ordinary Send should fit the current Wish");
+        return {
+          content:
+            prose +
+            "\n\n[memories]: " +
+            JSON.stringify([
+              {
+                owner: "mara",
+                fulfilled: ref,
+                by: "mara",
+                ...(scenario === "wish-pair" && { also: { by: "player", via: "words" } }),
+                via: spoken || scenario === "wish-report" ? "words" : "deed",
+              },
+            ]),
+          finishReason: "stop",
+        };
+      }
       if (scenario === "npc")
         raw = {
           segments: [
@@ -659,17 +821,22 @@ for (const scenario of scenarios)
                   sceneAction: { kind: "room", operation: "change" },
                 }
               : sceneChatDraft(
-                  scenario === "wish"
-                    ? "Would you share your leek-soup recipe?"
-                    : scenario === "relationship"
-                      ? "How do you feel around Player?"
-                      : scenario === "capacity"
-                        ? "Mara and Bryn, come outside now."
-                        : "Hello.",
+                  scenario === "wish-speech"
+                    ? "“Would you share your leek-soup recipe?”"
+                    : paired
+                      ? "“Go! That is the signal.”"
+                      : direct
+                        ? "“How is the dessert?”"
+                        : scenario === "relationship"
+                          ? "How do you feel around Player?"
+                          : scenario === "capacity"
+                            ? "Mara and Bryn, come outside now."
+                            : "Hello.",
                 )),
         mode: leave ? "leave" : "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
+        ...(scenario === "wish-whisper" ? { targetId: "mara", sceneAction: { kind: "whisper", actorId: "mara" } } : {}),
       };
       const url = leave ? "/api/villages/rooms/leave" : "/api/villages/rooms/turn";
       const response = await host.app.inject({ method: "POST", url, payload });
@@ -732,11 +899,23 @@ for (const scenario of scenarios)
             "provisional references never enter canonical knowledge",
           );
         }
+        if (direct) {
+          const [goal] = continuityWishes(world, "mara", true, world.foundedAt);
+          assert.equal(goal.status, claim ? "open" : "fulfilled", JSON.stringify(episode.rejectedEffects));
+          assert.deepEqual(continuityWishes(world, "mara", false, world.foundedAt), []);
+          assert(!JSON.stringify(episode.segments).includes("fulfilled"));
+          assert.equal(episode.segments.filter((l) => l.role === "assistant").length, 1);
+        }
         if (scenario === "wish" || scenario === "wish-new") {
           const wishes = continuityWishes(world, "mara", true, world.foundedAt);
           assert.equal(wishes.length, 1);
           assert.equal(wishes[0].status, "fulfilled");
           const root = world.continuity.records.find((record) => record.id === wishes[0].wishId)!;
+          if (scenario === "wish")
+            assert.equal(
+              world.continuity.versions.findLast((v) => v.rootId === root.id)?.text,
+              "I want to share my complete leek-soup recipe.",
+            );
           assert(
             !views(world, "mara").some((row) => row.id === root.id && row.current && continuityGuidesHolder(row)),
             "fulfilled desires never remain in the standing initiative lane",
@@ -778,6 +957,22 @@ for (const scenario of scenarios)
       const cold = await createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
       assert.deepEqual(cold.continuity, world.continuity, "replay neither duplicates nor changes common versions");
       assert.deepEqual(cold.episodes, world.episodes);
+      if (direct) {
+        const again = await host.app.inject({
+          method: "POST",
+          url,
+          payload: {
+            ...payload,
+            sceneAction: undefined,
+            targetId: "",
+            ...sceneChatDraft("“And then?”"),
+            submissionId: "b2111111-1111-4111-8111-111111111111",
+            expectedSceneRevision: scene.sceneRevision,
+          },
+        });
+        assert.equal(again.statusCode, 200, again.body);
+        assert.equal(calls, 2);
+      }
     } finally {
       await host.stop();
     }

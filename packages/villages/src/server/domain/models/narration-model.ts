@@ -68,6 +68,7 @@ export type NarrationReadset = {
   sceneReplyContract?: true;
   readableOrdinaryReply?: true;
   scenePassage?: import("../rules/scene-passage.js").ScenePassage;
+  wishOutcomes?: Record<string, string>;
   proseSceneReply?: true;
   finalResidentCrossings?: true;
   prosePlayerName?: string;

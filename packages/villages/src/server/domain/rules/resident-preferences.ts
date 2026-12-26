@@ -197,7 +197,7 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
             : []),
         ]
       : []),
-    'For a new lasting Wish use {"thought":"my specific aim","wish":true}. Do not repeat an existing aim.',
+    'For a new lasting Wish use {"thought":"my specific aim","wish":true}. For a new Wish in any action, include "wishDeed":true if it requires your own physical deed. Do not repeat an existing aim.',
     ...(hasWishes
       ? [
           'Only to revise an active Wish add "replace":"W code" inside next, and to abandon it also add "retire":"withdrawn".',
@@ -270,6 +270,7 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
       action.intention = { take: action.pursue };
       // An existing aim takes precedence over an optional new Wish, just as for a W code.
       delete action.wish;
+      delete action.wishDeed;
       delete action.pursue;
     }
   }

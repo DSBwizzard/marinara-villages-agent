@@ -887,8 +887,13 @@ export function applyContinuityWrite(
           "This Wish requires its chosen Zone",
         );
     }
+    const wishPartner = prior?.wishPartner ?? (!prior && !observedNpcDesire ? write.wishPartner : undefined);
+    const wishDeed = prior?.wishDeed ?? (!prior && !observedNpcDesire ? write.wishDeed : undefined);
+    if (wishPartner || wishDeed)
+      memoryRequire(kind === "desire" && !parentId && !room, "Only a root Wish can require a participant or deed");
     const version: ContinuityVersion = {
-      ...(write.wishPartner && !prior && !observedNpcDesire ? { wishPartner: write.wishPartner } : {}),
+      ...(wishPartner && { wishPartner }),
+      ...(wishDeed && { wishDeed }),
       ...(wishPlace ? { wishPlace: { ...wishPlace } } : {}),
       id: continuityVersionId(context.seed, operationId, holder),
       rootId,

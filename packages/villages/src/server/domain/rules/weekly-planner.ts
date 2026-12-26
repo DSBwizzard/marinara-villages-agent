@@ -191,8 +191,12 @@ export function weeklyPlanner(
     // Rejection details can contain raw replies and private evidence. Show safe reasons only.
     for (const skipped of episode?.rejectedEffects ?? []) {
       facts.push(
-        skipped.reason === "Memory: A shared Wish needs its owner's current aim and a witnessed contribution"
-          ? "Villages left a Wish open. The owner must hear the other person's contribution and the reply must cite it."
+        [
+          "Memory: A shared Wish needs its owner's current aim and a witnessed contribution",
+          "Memory: A Wish needs its owner's current aim and a witnessed contribution",
+          "Memory: A Wish needs an actual contribution from the required person",
+        ].includes(skipped.reason)
+          ? "Villages left a Wish open. The reply did not establish the required outcome."
           : "Villages skipped an optional update that failed validation.",
       );
     }

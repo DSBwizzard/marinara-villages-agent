@@ -1136,7 +1136,7 @@ await runCase("narration-sources/absent-owner-disclosure", async () => {
     async (id) => packet.pages.get(id) ?? null,
   );
   assert.deepEqual(continuityViews(cold.value.continuity, leo, at, new Set())[0].owner, mara);
-  const closureContext = { ...original, episodeId: "fulfilled-privately" };
+  const closureContext = { ...original, episodeId: "withdrawn-privately" };
   const closureAdmission = {
     ...initialAdmission,
     episodeId: closureContext.episodeId,
@@ -1149,12 +1149,23 @@ await runCase("narration-sources/absent-owner-disclosure", async () => {
       },
     ],
   };
+  assert.throws(
+    () =>
+      prepareNarrationKeep(
+        { for: ["mara"], replace: root.id, retire: "fulfilled", source: ["self"] },
+        0,
+        first,
+        closureAdmission,
+        closureContext,
+      ),
+    /still be active|actual contribution/,
+  );
   const closure = prepareNarrationKeep(
     {
       for: ["mara"],
       replace: root.id,
-      text: "Mara is satisfied that she has sailed her own boat.",
-      retire: "fulfilled",
+      text: "Mara no longer wants to sail her own boat.",
+      retire: "withdrawn",
       source: ["self"],
     },
     0,
@@ -1193,8 +1204,8 @@ await runCase("narration-sources/absent-owner-disclosure", async () => {
   );
   assert.equal(
     continuityViews(learned, mara, at, new Set())[0].version.closed?.reason,
-    "fulfilled",
-    "private owner fulfillment remains intact",
+    "withdrawn",
+    "private owner withdrawal remains intact",
   );
   assert.throws(
     () =>

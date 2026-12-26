@@ -143,7 +143,7 @@ export function captureContinuityContext(
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
   share?: number,
-  compactMeetings: boolean | { wishId?: string; sharedDialogue?: boolean } = false,
+  compactMeetings: boolean | { wishId?: string; requiredWishId?: string; sharedDialogue?: boolean } = false,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -160,6 +160,8 @@ export function captureContinuityContext(
     allViews = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs, unavailable),
     views = compactMeetings ? meetingRecall(state, allViews) : allViews,
     requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
+  if (typeof compactMeetings === "object" && compactMeetings.requiredWishId)
+    requiredIds.push(compactMeetings.requiredWishId);
   const build = (optionalShare: number) => {
     const capture = assembleContinuityCapture(
       state,

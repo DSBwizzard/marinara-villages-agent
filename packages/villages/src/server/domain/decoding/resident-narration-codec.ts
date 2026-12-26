@@ -51,6 +51,7 @@ const capture = z
       .object({
         holder: z.object({ kind: z.literal("room"), placeId: id, zoneId: id }).strict(),
         soloEntry: id.optional(),
+        soloWish: id.optional(),
         supplied: z.array(continuityTargetSchema).max(256),
         provenance: z.array(z.string().min(1).max(700)).max(256),
         protections: z.array(z.unknown()).max(1024),
@@ -102,6 +103,7 @@ const capture = z
         ((value.historical ||
           source.kind === "encounter" ||
           room?.soloEntry ||
+          room?.soloWish ||
           (source.kind === "routine" &&
             source.id.startsWith("initiative-") &&
             !source.venueId &&
@@ -117,7 +119,21 @@ const capture = z
       (source.kind !== "encounter" || (value.actors.length >= 2 && !!source.venueId && !!source.zoneId)) &&
       (source.kind !== "activity" ||
         (!value.historical && !source.venueId && !source.zoneId && value.actors.length === 1)) &&
-      !!room?.soloEntry === (!value.historical && source.kind === "routine" && !!source.venueId) &&
+      !!(room?.soloEntry || room?.soloWish) === (!value.historical && source.kind === "routine" && !!source.venueId) &&
+      (!room?.soloWish ||
+        (!room.soloEntry &&
+          value.actors.length === 1 &&
+          source.id.startsWith("solo-wish-") &&
+          value.context.prompt.entries.some(
+            (e) =>
+              e.id === room.soloWish &&
+              e.for === source.actorIds[0] &&
+              e.owner === e.for &&
+              e.class === "desire" &&
+              e.current &&
+              !e.closed &&
+              !e.parent,
+          ))) &&
       (!room?.soloEntry ||
         (!value.historical &&
           value.actors.length === 1 &&

@@ -55,6 +55,7 @@ import {
   witnessedConversation,
   publicVisitsAt,
   sceneMeeting,
+  soloWishAt,
   socialPlanValid,
   nextPlanningDay,
   socialPlanCandidates,
@@ -695,6 +696,31 @@ export function residentPlanningOpportunity(
       };
     }
   }
+  // Only a spare update may portray an outing. Never displace a reserved
+  // conversation or the resident's ordinary opportunity to choose.
+  if (turn && !personal && turn.optional() > 0)
+    for (const plan of village.residentPlans.plans) {
+      const solo = soloWishAt(village, plan, at);
+      if (!solo || village.processedActionIds.includes(solo.id)) continue;
+      const ids = currentPlaces.get(JSON.stringify([plan.venueId, plan.zoneId]));
+      if (
+        ids?.length !== 1 ||
+        ids[0] !== plan.actors[0].id ||
+        [...presence.values()].filter((p) => p.id === plan.venueId && (p.zoneId ?? "exterior") === plan.zoneId)
+          .length !== 1
+      )
+        continue;
+      return {
+        id: solo.id,
+        kind: "routine",
+        actorIds: ids,
+        venueId: plan.venueId,
+        zoneId: plan.zoneId,
+        startsAt: moment.instant,
+        endsAt: moment.instant,
+        facts: [],
+      };
+    }
   return personal;
 }
 export const answerIdentity = (id: string) => "initiative-answer-" + id;
@@ -914,7 +940,7 @@ function activeWishes(context: ResidentPlanningContext, owner: string) {
       e.owner === owner &&
       e.current === true &&
       e.class === "desire" &&
-      !e.privateOnly &&
+      (!e.privateOnly || e.outcomeOnly) &&
       !e.parent &&
       !e.closed &&
       !e.pastOwner &&
@@ -966,6 +992,7 @@ const intention = z.union([
       message: invitationMessage.optional(),
       wish: purpose.optional(),
       requireHere: z.literal(true).optional(),
+      wishDeed: z.literal(true).optional(),
       activity: purpose.optional(), // Pending requests captured before direct invitations.
       alternative: id.optional(),
       flexible: z.boolean().optional(),
@@ -983,6 +1010,7 @@ const intention = z.union([
       outcome: outcome.optional(),
       wish: purpose.optional(),
       pursue: id.optional(),
+      wishDeed: z.literal(true).optional(),
       ...privateReason,
       type: z.literal("json_object").optional(),
       thought: purpose.optional(),
@@ -1028,6 +1056,7 @@ const intention = z.union([
       intention: direction.optional(),
       outcome: outcome.optional(),
       wish: z.boolean().optional(),
+      wishDeed: z.literal(true).optional(),
       replace: id.optional(),
       retire: z.literal("withdrawn").optional(),
       protection: screening,
@@ -1045,7 +1074,11 @@ const proposal = z
     // A redundant envelope label must match real content. It never supplies evidence for a Memory.
     source: z.union([fictionLabel, z.tuple([fictionLabel]).transform(([label]) => label)]).optional(),
     discovery: z
-      .object({ visible: z.string().trim().min(1).max(600), read: z.literal(true).optional() })
+      .object({
+        visible: z.string().trim().min(1).max(600),
+        read: z.literal(true).optional(),
+        fulfilled: z.literal(true).optional(),
+      })
       .strict()
       .optional(),
     encounter: z.unknown().optional(),
@@ -1593,6 +1626,28 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       },
     ];
   }
+  if (capture.room?.soloWish) {
+    const goal = capture.context.prompt.entries.find((e) => e.id === capture.room!.soloWish)!;
+    return [
+      {
+        role: "system",
+        content:
+          'This resident has a little time alone here. Return JSON {} for an uneventful visit. For one meaningful local act return {"discovery":{"visible":"what they actually do here, including the result"}}. Allow interruptions, failure or progress. Add "fulfilled":true inside discovery only when this deed itself achieves the entire private Wish. Never invent another person, unearned resources, a journey, a permanent Room change or an official decision. A plan proves no outcome.',
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          resident: context.residents[0],
+          place: context.presentPlace,
+          time: context.moment.localTime,
+          privateWish: goal.text,
+          approach: capture.context.prompt.entries
+            .filter((e) => e.current && e.parent === goal.id && e.facet === "approach")
+            .map((e) => e.text),
+        }),
+      },
+    ];
+  }
   if (capture.room?.soloEntry) {
     const entry = capture.room.packet.entries.find((row) => row.id === capture.room!.soloEntry)!;
     return [
@@ -1649,15 +1704,15 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "Consider what each learned since the last encounter. A familiar person can surprise, disappoint or earn trust. If an old assumption no longer fits, revise that person's Perspective using the other's words as evidence. Do not force a change.",
     "Weigh each participant independently. What does this change about how they see the other or what they would do next? Feelings can conflict. Preserve unresolved doubts and earlier feelings that still matter. Friendship, intimacy and attraction can develop independently. Routine contact may change nothing.",
     review
-      ? 'After the dialogue, consider A and B separately in afterwards. Speak privately AS that person ABOUT their peer. If the exchange changes how you see the other person, give {"view":"my complete first-person impression and why, keeping what still matters"}. Base it on what you actually heard them say here. The game attaches their words. Omit citations and line numbers. An enjoyable conversation can leave a view unchanged.'
+      ? 'After the dialogue, consider A and B separately in afterwards. Speak privately AS that person ABOUT their peer. If the exchange changes how you see the other person, give {"view":"my complete first-person impression and why, keeping what still matters"}. Base it on their actual words or witnessed deeds here. The game attaches their contributions. Omit citations and line numbers. An enjoyable conversation can leave a view unchanged.'
       : 'Only for a lasting change, add one keep per direction {"for":["witness ID"],"about":["other resident ID"],"text":"my complete current view in one to three short first-person sentences","source":["line ID spoken by that other resident"]}. Include the specific reason, in their own voice. Only use actual IDs. Never assert another mind or an unwitnessed fact. Omit unchanged views.',
     review
       ? 'What does each person now want beyond this encounter? For a new lasting ambition or change they want in a relationship, add "wish":"my concrete first-person aim" in their afterwards entry, alone or alongside a view. For a new Wish add "needs":"peer" if it requires this particular person' +
         (context.personalWishes
           ? ', "needs":"personal" if words from any companion alone can meet a private aim such as getting advice, or "needs":"any" for a shared outcome with any companion. Never use personal for consent, forgiveness, commitments or joint activity.'
           : ' or "needs":"any" if any companion can satisfy it.') +
-        " Otherwise omit needs. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes."
-      : 'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. A plan is never evidence of fulfillment.',
+        " Otherwise omit needs. Include wishDeed:true only when the owner must perform a physical deed. Keep a single plan, passing mood or another attempt at an active Wish out of wish. Return null for an unchanged view with no new Wish. Use keep only to update existing Wishes."
+      : 'Compare any lasting aim with that person’s active Wishes first. Another attempt, an obstacle or a new occasion for the same goal continues it without a keep. Only for a distinct NEW aim add a separate keep row {"class":"desire","owner":"resident ID","for":["same resident ID"],"text":"a concrete new first-person aim","source":["self"]}. Include wishDeed:true for a new aim requiring the owner’s physical deed. A plan is never evidence of fulfillment.',
   ];
   const text = (
     meeting
@@ -1686,7 +1741,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(offered.actorIds.some((actor) => activeWishes(context, actor).length)
             ? [
                 'If their aim changes, revise it in place with {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"their exact active Wish ID","text":"full revised first-person aim","source":["self"]}. To give it up include "retire":"withdrawn". Never copy an existing aim into a new Wish.',
-                'When THIS exchange fulfills a specific Wish include {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact active Wish ID","retire":"fulfilled","source":["owner line ID","other speaker line ID"]} in keep. Cite BOTH the action and the other person’s spoken acknowledgment heard by the owner. If the other person’s contribution alone achieves it, cite just that line. Never cite only the owner. Offers, attendance and future promises do not fulfill Wishes. Leave enduring aims open.',
+                'For a completed deed, give it a line {"id":"...","kind":"narration","actors":["performer ID"],"text":"..."}. If THIS exchange achieves an active Wish, add {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact active Wish ID","retire":"fulfilled","source":["line ID"]} in keep. Cite the actual deed or decisive words, both contributions when needed. A personal deed needs no spoken acknowledgment. For outcomeOnly allow fulfillment alone. Leave claims, attempts and unfinished work open.',
               ]
             : []),
           RELATIONSHIP_DIRECTION,
@@ -1704,7 +1759,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           (review
             ? "Return one JSON object with lines, afterwards and optional keep."
             : "Return one flat JSON object with lines and an optional keep array.") +
-            " Use two to eight short lines of dialogue with at least two speakers and actual participant IDs. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
+            " Use up to eight short lines with actual participant IDs. Let both speak in a conversation. A visible deed can stand alone without dialogue. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
             ...(review ? { afterwards: {} } : {}),
@@ -1774,8 +1829,10 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         ...(meeting
           ? {
               activeWishes: offered.actorIds.flatMap((owner) =>
-                activeWishes(context, owner).map(({ id, text, about, pastSubjects }) => ({
+                activeWishes(context, owner).map(({ id, text, about, pastSubjects, outcomeOnly, wishDeed }) => ({
                   owner,
+                  ...(outcomeOnly ? { outcomeOnly: true } : {}),
+                  ...(wishDeed && { wishDeed: true }),
                   id,
                   text,
                   ...(shared ? { about, pastSubjects } : {}),
@@ -2102,6 +2159,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
           for: [actor],
           text: wish,
           source: ["reflection"],
+          ...("wishDeed" in intent && intent.wishDeed && { wishDeed: true }),
           ...(protection ? { protection } : {}),
         },
       ],
@@ -2247,6 +2305,7 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
           owner: actor,
           for: [actor],
           text: intent.thought,
+          ...(intent.wishDeed && !target ? { wishDeed: true } : {}),
           source: ["reflection"],
           ...(target ? { replace: target.id } : {}),
           ...(intent.retire ? { retire: intent.retire } : {}),
@@ -2297,6 +2356,10 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
         return {
           id: line.id ?? (context.groundedChoices === 5 ? "segment-" + index : undefined),
           speakerId: line.speakerId,
+          performer:
+            line.kind === "narration" && Array.isArray(line.actors) && line.actors.length === 1
+              ? line.actors[0]
+              : undefined,
           kind: line.kind,
         };
       });
@@ -2316,7 +2379,11 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
         );
         const { view, requireHere, heard } = response;
         if (context.groundedChoices === 5) {
-          if (!Object.keys(response).every((k) => ["wish", "needs", "requireHere", "view", "heard"].includes(k)))
+          if (
+            !Object.keys(response).every((k) =>
+              ["wish", "needs", "wishDeed", "requireHere", "view", "heard"].includes(k),
+            )
+          )
             return [];
           const wish = purpose.safeParse(response.wish);
           if (wish.success && (requireHere === undefined || typeof requireHere === "boolean")) {
@@ -2332,14 +2399,13 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
                 ? { needs: response.needs }
                 : {}),
               ...(requireHere ? { requireHere: true } : {}),
+              ...(response.wishDeed === true ? { wishDeed: true } : {}),
             });
           }
-          // In a two-person conversation the listener has exactly one peer.
-          // Bind all of that peer's speech in order. Narration admission still
-          // verifies the exact speaker, words, room and witness on every line.
+          // Bind the peer's actual contributions. Never attribute adjacent narration.
           if (!("heard" in response) && typeof view === "string" && view.trim() && view.length <= 640) {
             const source = evidence
-              .filter((l) => l.speakerId === peer && (!l.kind || l.kind === "dialogue"))
+              .filter((l) => l.performer === peer || (l.speakerId === peer && (!l.kind || l.kind === "dialogue")))
               .map((l) => l.id);
             if (
               !source.length ||
@@ -2545,7 +2611,9 @@ export function readResidentPlanningProposal(
         context.narration.context.prompt.entries.some(
           (e) =>
             e.privateOnly &&
-            (e.id === row.replace ||
+            ((e.id === row.replace &&
+              e.for === row.owner &&
+              !(e.outcomeOnly && row.retire === "fulfilled" && e.for === row.owner)) ||
               e.id === row.parent ||
               (Array.isArray(row.source) && row.source.includes(e.source))),
         )
@@ -2578,7 +2646,12 @@ export function readResidentPlanningProposal(
       "Only an encounter and its memories are available for this meeting",
     );
   memoryRequire(!value.invitation, "An invitation requires a captured private decision");
-  if (context.narration.room?.soloEntry) {
+  if (context.narration.room?.soloEntry || context.narration.room?.soloWish) {
+    memoryRequire(
+      (!value.discovery?.fulfilled || !!context.narration.room.soloWish) &&
+        (!value.discovery?.read || !!context.narration.room.soloEntry),
+      "the offered solo activity changed",
+    );
     memoryRequire(
       !value.encounter &&
         !value.reflection &&

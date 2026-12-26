@@ -1,6 +1,6 @@
 # Social Wishes
 
-Villagers can have Wishes about people or personal projects. During free time they can use an existing Wish to guide an outing or invitation. Their motivation stays private. They can revise or withdraw their own Wish. A booked conversation can inspire a new Wish or fulfill an existing one when the owner hears a decisive contribution from the other participant. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
+Villagers can have Wishes about people or personal projects. During free time they can use an existing Wish to guide an outing or invitation. Their motivation stays private. They can revise or withdraw their own Wish. A chance encounter can matter as much as a planned meeting. A resident can fulfill a Wish privately during a public exchange. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
 
 ## One retained meaning
 
@@ -16,9 +16,13 @@ Preparation can establish one grounded initial desire or a quiet result. Later d
 
 Current desires, complete authored identity, relationships and circumstances inform initiative. Residents may ask, invite, refuse, wait or reconsider. A retained desire does not select the cast or require action during an unrelated conversation.
 
-An invitation, promise, claim, gratitude or elapsed time alone does not establish a desired shared experience. Apologizing and being forgiven are different outcomes. An actual resident-only interaction can satisfy a desire without the player participating or learning about it. Private reflection can establish the owner's internal perspective; it proves no shared interaction.
+The game records the action or words separately from their significance to each resident. An invitation, a claim or elapsed time alone cannot establish a shared experience. Apologizing and being forgiven are different outcomes. An owner can revise or give up an aim without obtaining it.
 
-After the latest completed meeting, the owner can privately review a line they heard from the other participant. For a Wish that explicitly calls only for something they can learn from any companion, they can recognize fulfillment even if they never linked it to that booking. The same private Wish must have existed before the conversation and still be current. A shared activity, even one that any companion can join, still needs a matching booking. So does a goal tied to a particular person. Older Wishes keep their original requirements. A different companion can help with progress or a setback. A private review cannot settle a place requirement, change another person's knowledge or make a promise binding.
+When the current Wish fits alongside the conversation, an ordinary Scene or Whisper can credit an attributed deed or decisive words on that turn. A resident encounter can do the same for either participant. A letter can meet a goal through writing or reading it. If the owner must perform a physical deed, a recorded deed requirement prevents speech or mail from replacing it. The GM judges whether the event achieved the whole aim. The game checks evidence and any recorded requirements, including the specific person and Zone. It does not infer missing requirements from old text.
+
+An outing booked for a personal Wish can use a spare Activity update while the resident is alone there. The visit can stay quiet, end in an unsuccessful attempt or produce a completed action. The outcome belongs to the resident. A booking, attendance or the passage of time alone leaves the goal open.
+
+At a later free-time decision, the owner can review a remark they heard in a completed meeting, including a meeting played in the player’s Scene. The conversation and the same current Wish must still be available to that resident. An answer from any companion can meet a goal explicitly defined that way. Other delayed completions require the same Wish version and a suitable companion on the booking. A private review can record progress or a setback. It cannot establish a physical deed, satisfy a place requirement, change another person’s knowledge or make a promise binding.
 
 ## Authority and individual knowledge
 

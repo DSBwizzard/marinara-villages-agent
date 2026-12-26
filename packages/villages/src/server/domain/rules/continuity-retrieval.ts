@@ -446,6 +446,7 @@ function actorEntry(
     ...(view.owner && identity(view.owner.id)?.incarnation !== view.owner.incarnation ? { pastOwner: true } : {}),
     ...(view.current ? { current: true } : {}),
     ...(version.about.length ? { about: version.about.map((row) => row.id) } : {}),
+    ...(version.wishDeed && view.holder.kind === "actor" && view.owner?.id === view.holder.id && { wishDeed: true }),
     ...(pastSubjects.length ? { pastSubjects } : {}),
     ...(version.parentId ? { parent: version.parentId, facet: version.facet } : {}),
     ...(version.closed ? { closed: version.closed.reason } : {}),
@@ -576,11 +577,23 @@ export function generationActorViews(
       ]),
     ),
   );
+  // An approach belongs to the holder's own current pursuit. Keep the
+  // record for playback without directing future choices after closure.
+  const pursuing = new Set(
+    views
+      .filter((v) => v.current && !v.version.closed && v.version.class === "desire")
+      .map((v) => JSON.stringify([continuityHolderKey(v.holder), v.id])),
+  );
+  const wishes = new Set(collection.versions.filter((v) => v.class === "desire").map((v) => v.rootId));
   views = views.map((view) =>
     view.current &&
     !view.repaired &&
     view.holder.kind === "actor" &&
-    elapsedIntention(view.version, view.holder.id, episodes, at)
+    (elapsedIntention(view.version, view.holder.id, episodes, at) ||
+      (view.version.facet === "approach" &&
+        view.version.parentId &&
+        wishes.has(view.version.parentId) &&
+        !pursuing.has(JSON.stringify([continuityHolderKey(view.holder), view.version.parentId]))))
       ? { ...view, current: false }
       : view,
   );
@@ -716,8 +729,8 @@ export function selectActorContinuity(
   const optionalBytes = request.optionalBytes ?? request.bytes;
   const entry = (view: ContinuityView) => ({
     ...actorEntry(view, request.identity, sourceEpisodes),
-    // Preserve required evidence and its parent. Only a goal explicitly
-    // pursued through this booking can be shown or edited in joint dialogue.
+    // Incidental aims stay private to their holders. Joint dialogue can only
+    // use an explicitly admitted aim for broader changes.
     ...(request.prioritizeWishes?.sharedDialogue &&
     view.version.class === "desire" &&
     view.id !== request.prioritizeWishes.wishId
@@ -807,6 +820,10 @@ export function selectActorContinuity(
       );
       const wish = eligible.find((v) => v.id === request.prioritizeWishes?.wishId) ?? eligible[0];
       if (wish) take(wish);
+      if (request.prioritizeWishes.sharedDialogue && wish && wish.id === request.prioritizeWishes.wishId) {
+        const incidental = eligible.find((v) => v !== wish && !selected.includes(v));
+        if (incidental) take(incidental);
+      }
     }
   for (const holder of initiativeHolders) {
     const foreground = all.find(

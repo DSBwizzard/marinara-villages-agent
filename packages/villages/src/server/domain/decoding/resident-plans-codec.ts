@@ -69,7 +69,7 @@ export const socialPlanSchema = z
           plan.meetingReviews.every((r) => plan.actors.some((a) => a.id === r.by)) &&
           new Set(plan.meetingReviews.map((r) => r.by)).size === plan.meetingReviews.length)) &&
       (!plan.reviewed || (plan.personal === true && plan.status === "completed")) &&
-      (!plan.wishVersion || (plan.kind === "meeting" && !!plan.wishId)) &&
+      (!plan.wishVersion || ((plan.kind === "meeting" || plan.personal) && !!plan.wishId)) &&
       (!plan.wishId || plan.followThrough === true) &&
       (!plan.agreement || (!!plan.purpose && plan.actors.some((a) => a.id === plan.agreement?.invitedBy))) &&
       (!plan.purpose || (plan.kind === "meeting" && plan.followThrough === true)) &&

@@ -31,6 +31,8 @@ export type ContinuityVersion = {
   agenda?: import("zod").infer<typeof import("../decoding/agenda-codec.js").savedAgendaEvidence>;
   relationship?: true;
   wishPartner?: "any" | "personal" | { id: string; incarnation: string };
+  /** Only a completed action by the owner can achieve this aim. */
+  wishDeed?: true;
   wishPlace?: { placeId: string; zoneId: string };
   about: { id: string; incarnation: string }[];
   parentId?: string;
@@ -129,6 +131,7 @@ export type ContinuityWrite = {
   current?: boolean;
   relationship?: true;
   wishPartner?: ContinuityVersion["wishPartner"];
+  wishDeed?: true;
   wishPlace?: ContinuityVersion["wishPlace"];
   about?: { id: string; incarnation: string }[];
   parentId?: string;

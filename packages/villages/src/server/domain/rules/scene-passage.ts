@@ -109,6 +109,13 @@ const reaction = z
   })
   .strict();
 
+const contribution = z.object({ by: z.string().min(1), via: z.enum(["deed", "words"]) }).strict();
+const fulfillment = contribution.extend({
+  owner: z.string().min(1),
+  fulfilled: z.string().regex(/^h:\d+$/),
+  also: contribution.optional(),
+});
+
 export function readScenePassage(
   content: string,
   scope: ScenePassage,
@@ -116,6 +123,7 @@ export function readScenePassage(
   allowReaction = false,
   player?: { name: string; unique: boolean },
   everyoneAware = true,
+  wishOutcomes?: Record<string, string>,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -178,14 +186,21 @@ export function readScenePassage(
   function splitAssessment(value: string) {
     const footer = /\n[ \t]*\[[a-z]+(?:[ \t]+memories)?\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
-    const rows = data && Object.keys(data).length === 1 && z.array(reaction).max(8).safeParse(data.rows).data;
+    const rows =
+      data &&
+      Object.keys(data).length === 1 &&
+      z
+        .array(z.union([reaction, fulfillment]))
+        .max(8)
+        .safeParse(data.rows).data;
     if (
       footer &&
       rows &&
       rows.every(
         (row) =>
           assessmentActor(row.owner) &&
-          (!row.about ||
+          (!("about" in row) ||
+            !row.about ||
             row.about === "player" ||
             (publicRoom && row.about === player?.name) ||
             assessmentActor(row.about)),
@@ -258,7 +273,10 @@ export function readScenePassage(
         !trailer.startsWith("\n") ||
         !data ||
         Object.keys(data).length !== 1 ||
-        !z.array(reaction).max(8).safeParse(data.rows).success
+        !z
+          .array(z.union([reaction, fulfillment]))
+          .max(8)
+          .safeParse(data.rows).success
       )
         return invalid;
       // A bracketed stage direction after private data stays private.
@@ -653,7 +671,50 @@ export function readScenePassage(
           ? player.name
           : undefined;
       const pairs = new Set<string>();
-      const keep = batch.flatMap((raw) => {
+      const keep = batch.flatMap<unknown>((raw) => {
+        const result = wishOutcomes && fulfillment.safeParse(raw).data;
+        if (result && wishOutcomes) {
+          const { owner, fulfilled, also } = result;
+          if (
+            !everyoneAware ||
+            !scope.actors.includes(owner) ||
+            wishOutcomes[fulfilled] !== owner ||
+            !scope.contributions ||
+            pairs.has(fulfilled)
+          )
+            return [];
+          const refs: unknown[] = [];
+          for (const { by, via } of also ? [result, also] : [result]) {
+            if (by === "player" && via === "words") {
+              if (scope.contributions.words !== 1) return [];
+              refs.push({ spoken: 1 });
+            } else {
+              const candidates = segments.filter(
+                (s) =>
+                  !s.narratorOnly &&
+                  (via === "words"
+                    ? s.kind === "dialogue" && s.speakerId === by
+                    : s.kind === "narration" && s.actors?.length === 1 && s.actors[0] === by),
+              );
+              if (candidates.length !== 1) return [];
+              const line = candidates[0];
+              line.id = "reaction-" + (segments.indexOf(line) + 1);
+              refs.push({ segment: line.id, ...(via === "deed" && { perceive: { kind: "seen", by: [owner] } }) });
+            }
+          }
+          pairs.add(fulfilled);
+          return [
+            {
+              class: "desire",
+              for: [owner],
+              owner,
+              replace: fulfilled,
+              retire: "fulfilled",
+              independent: true,
+              source: refs,
+            },
+          ];
+        }
         const data = reaction.safeParse(raw).data;
         // Older exchanges and mixed speech/Do distinguish a player's words by
         // omission. A new group speech turn must identify the subject explicitly.

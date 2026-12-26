@@ -19,7 +19,7 @@ export type SocialPlan = {
   /** An unchanged assessment belongs to one listener and the evidence they considered. */
   meetingReviews?: { by: string; evidence: string }[];
   wishId?: string;
-  /** Only this version can qualify a meeting for joint review. */
+  /** A booking keeps its original aim even after a later revision. */
   wishVersion?: string;
   /** Shared invitation terms. The sender's reason stays in their own Memory. */
   purpose?: string;

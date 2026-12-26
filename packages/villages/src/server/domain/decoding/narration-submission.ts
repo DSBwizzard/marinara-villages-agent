@@ -234,6 +234,10 @@ const saved = z
             row.source.episodeId === sceneEpisodeId(row.source.seed, row.source.scene.id, row.source.operationId) &&
             Array.isArray(row.source.actors) &&
             row.source.actors.length <= 32 &&
+            z
+              .record(z.string().regex(/^h:\d+$/), z.string().min(1))
+              .optional()
+              .safeParse(row.wishOutcomes).success &&
             (row.scenePassage === undefined ||
               (scenePassage.safeParse(row.scenePassage).success &&
                 row.scenePassage.actors.every(
