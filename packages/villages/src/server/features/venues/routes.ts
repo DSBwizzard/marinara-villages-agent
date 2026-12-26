@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 import { fail, readPlaceId, readVenueId } from "../../adapters/http/route-support.js";
 import { retryPrivateSpaces } from "../../jobs/private-space-preparation.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
@@ -11,7 +11,7 @@ import {
   updateVenueZoneLayout,
 } from "./services.js";
 
-export function registerVenueAccessRoutes(engine: FastifyInstance) {
+export function registerVenueAccessRoutes(engine: VillageRoutes) {
   const app = engine;
   app.put<{ Params: { venueId: string }; Body: unknown }>("/venues/:venueId/layout", async (request, reply) => {
     try {
@@ -51,7 +51,7 @@ export function registerVenueAccessRoutes(engine: FastifyInstance) {
     },
   );
 }
-export function registerVenueManagementRoutes(engine: FastifyInstance) {
+export function registerVenueManagementRoutes(engine: VillageRoutes) {
   const app = engine;
 
   app.put<{ Params: { venueId: string }; Body: unknown }>("/locations/venue/:venueId", async (request, reply) => {

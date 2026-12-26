@@ -41,6 +41,7 @@
     "check:architecture": "node scripts/check-architecture.mjs",
     "typecheck": "tsc --project tsconfig.package.json --pretty false",
     "build": "node scripts/build-villages.mjs",
+    "build:phone": "node scripts/build-villages.mjs --phone",
     "verify:package": "node scripts/verify-package.mjs",
     "test": "node scripts/run-tests.mjs regression",
     "bench:scene": "node --import tsx scripts/scene-cost.mjs",

@@ -1,8 +1,11 @@
 {
   "repository": "https://github.com/Pasta-Devs/Marinara-Engine",
-  "revision": "974faebb683842f5a31be34cee65394d9a47c336",
+  "revision": "2136be54ce56f9ebd5c3bc861fd137835313e228",
   "path": "packages/client/src/lib/api-client.ts",
-  "sourceSha256": "458294036fdb3cf63c642c961555d2b42783d075cdc3b07504d2e1d448ddb595",
+  "sourceSha256": "de83aeddbf58f0a6cbd80eada00c5b33aaa8e7be09de25e40b214493a37bb267",
   "adminSecretStorageKey": "marinara_admin_secret",
-  "privilegedAccessHint": "This action needs loopback access or admin access. Open the app through localhost, or set ADMIN_SECRET=<secret> in the server .env and paste the same value in Settings → Advanced → Admin Access. Marinara sends it as the X-Admin-Secret header."
+  "privilegedAccessHint": "This action needs loopback access or admin access. Open the app through localhost, or make the admin secret in Settings → Advanced → Server & Updates → Admin Access on the server's own device (or set ADMIN_SECRET to your secret in the server .env file), then paste it in Admin Access on this device. Marinara sends it as the X-Admin-Secret header.",
+  "hintPath": "packages/client/src/localization/locales/en.json",
+  "hintKey": "settings.access.privilegedActionHint",
+  "hintSourceSha256": "85dfb030d792079008976e586ec10096aee055db603a18ffc4be5ace2d43f2ba"
 }

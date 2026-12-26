@@ -32,20 +32,40 @@ export interface ComfyUiDefaults {
     loras: ComfyUiLoraSetting[];
 }
 
+export type NovelAiReferenceType = "character&style" | "character";
+
 export interface NovelAiDefaults {
     promptPrefix: string;
     negativePromptPrefix: string;
     sampler: string;
     noiseSchedule: string;
-    steps: number;
-    promptGuidance: number;
+    /** Null: NovelAI's own default for the request's model (novelAiRecommendedSettings). */
+    steps: number | null;
+    /** Null: NovelAI's own default for the request's model (novelAiRecommendedSettings). */
+    promptGuidance: number | null;
     promptGuidanceRescale: number;
     undesiredContentPreset: number;
     dynamicResolutionBySubjectCount: boolean;
+    /** Start background pictures with NovelAI's "background dataset" tag (V4.5 and V5). Off by default: the dataset
+     *  leans photographic, which can clash with an anime-style chat. */
+    backgroundDataset: boolean;
     /** Persistent V4.5 style-only director reference stored with this connection. */
     styleReferenceImage: string | null;
     styleReferenceStrength: number;
     styleReferenceFidelity: number;
+    /** V5 Precise Reference type for character pictures: Character & Style (default) or Character (keeps the art style
+     *  out, so the prompt's style tags lead). */
+    referenceType: NovelAiReferenceType;
+    /**
+     * Most Precise Reference pictures one image sends, the style reference included (each costs NovelAI 5 Anlas per
+     * image). Null: no limit. 0 sends none, not even the style reference.
+     */
+    referenceBudget: number | null;
+    /**
+     * 2: steps and prompt guidance are read as saved. A profile saved before it has the old built-in 28 steps and
+     * guidance 6 the editor wrote by itself, which read as automatic once (normalizeNovelAiDefaults).
+     */
+    settingsVersion: 2;
 }
 
 export interface ImageGenerationDefaultsProfile {

@@ -1,9 +1,9 @@
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 import { fail, readPlaceId } from "../../adapters/http/route-support.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import { listPlaces, readPlace, generatePlace, admitPlace } from "./services.js";
 
-export function registerPlaceRoutes(app: FastifyInstance) {
+export function registerPlaceRoutes(app: VillageRoutes) {
   app.post<{ Params: { id: string }; Body: unknown }>("/places/:id/admit", async (request, reply) => {
     try {
       await admitPlace(readPlaceId(request.params.id), request.body);

@@ -6,7 +6,7 @@ import { MAX_SUBMISSION_ID_LENGTH, MAX_TOWN_MAP_IMAGE_LENGTH } from "../../domai
 import { villagesLogger } from "../engine/runtime-host.js";
 import { runtimeDebug } from "../observability/runtime-debug.js";
 import { venueRefusal } from "../operations/operation-context.js";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { VillageReply } from "./routes.js";
 
 export function readCharacterId(value: unknown): string {
   const characterId = typeof value === "string" ? value.trim() : "";
@@ -49,7 +49,7 @@ export function readPlaceId(value: unknown): string {
   if (placeId.length === 0) throw badRequest("A place is required.");
   return placeId;
 }
-export function fail(reply: FastifyReply, error: unknown, context: string) {
+export function fail(reply: VillageReply, error: unknown, context: string) {
   runtimeDebug("route exception", {
     context,
     message: String(error),
@@ -92,4 +92,4 @@ export type VenueTurnBody = {
 };
 export const SETTINGS_BODY_LIMIT = MAX_TOWN_MAP_IMAGE_LENGTH + 64 * 1024;
 export const VENUE_IMAGE_BODY_LIMIT = MAX_LOCATION_IMAGE_BASE64_LENGTH + 64 * 1024;
-export type VillageRouteHandler = (request: FastifyRequest, reply: FastifyReply) => unknown;
+export type { VillageRouteHandler } from "./routes.js";

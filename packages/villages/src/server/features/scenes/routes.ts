@@ -51,7 +51,7 @@ import {
 } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 
 function readPlayerOperationId(value: unknown) {
   const id = readSubmissionId(value);
@@ -59,7 +59,7 @@ function readPlayerOperationId(value: unknown) {
   return id;
 }
 
-export function registerSceneEntryRoutes(engine: FastifyInstance) {
+export function registerSceneEntryRoutes(engine: VillageRoutes) {
   const app = engine;
   app.get<{ Params: { id: string }; Querystring: { actorId?: string } }>(
     "/rooms/:id/planning",
@@ -272,7 +272,7 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerSceneOperationRoutes(engine: FastifyInstance) {
+export function registerSceneOperationRoutes(engine: VillageRoutes) {
   const app = engine;
   app.post<{
     Body: { sessionId?: unknown; reactionId?: unknown; expectedSceneRevision?: unknown; retryOfAttemptId?: string };

@@ -389,7 +389,6 @@ try {
         await providerGate.promise;
         return Response.json({ image });
       }
-      if (path === "/api/image-metadata/inspect") return Response.json({ width: 24, height: 16 });
       if (path === "/api/global-gallery/folders") return Response.json([{ id: "villages", name: "Villages" }]);
       if (path === "/api/global-gallery/upload" && init?.method === "POST") {
         uploadOwners.push(activationScope());

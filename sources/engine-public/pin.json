@@ -1,10 +1,10 @@
 {
   "repository": "https://github.com/Pasta-Devs/Marinara-Engine",
-  "revision": "73441f9a620dfdd94a28b94b68aa8f8b8ef1321c",
-  "engineVersion": "2.5.2",
+  "revision": "2136be54ce56f9ebd5c3bc861fd137835313e228",
+  "engineVersion": "2.5.4",
   "capabilityApi": {
     "major": 1,
-    "minor": 818
+    "minor": 878
   },
   "license": "AGPL-3.0",
   "files": [
@@ -19,13 +19,18 @@
     },
     {
       "path": "types/capability-runtime.d.ts",
-      "sourceSha256": "a7232244915bea2b24f77ed2872c91f8fdf2455336114dcd4ce6c893aed63a46",
+      "sourceSha256": "78fed18c2978ac12de29d67f16ee94b9ea8adfeba7c92773f69f77a35e65ed80",
       "symbols": [
         "CapabilityAdvancedMemorySummary",
         "CapabilityAppendMessageInput",
+        "CapabilityCharacterGroupRecord",
+        "CapabilityCharacterPage",
+        "CapabilityCharacterPageOptions",
         "CapabilityCharacterRecord",
+        "CapabilityCharacterRow",
         "CapabilityCharacterStatusResult",
         "CapabilityCharacterStatusUpdate",
+        "CapabilityCharacterSummary",
         "CapabilityChatActivityUpdate",
         "CapabilityChatMetadataUpdate",
         "CapabilityChatRecord",
@@ -52,9 +57,13 @@
         "CapabilityLorebookCategory",
         "CapabilityLorebookCreateInput",
         "CapabilityLorebookEntryInput",
+        "CapabilityLorebookEntryPatch",
         "CapabilityLorebookEntryRecord",
+        "CapabilityLorebookEntryRow",
         "CapabilityLorebookEntrySelection",
+        "CapabilityLorebookEntrySummary",
         "CapabilityLorebookRecord",
+        "CapabilityLorebookSummary",
         "CapabilityLorebookUpdateInput",
         "CapabilityMessageRecord",
         "CapabilityPersistenceHost",
@@ -72,29 +81,40 @@
         "CapabilityRuntimeLogger",
         "CapabilityServiceLookupHost",
         "CapabilitySpatialSnapshotStore",
-        "CapabilitySpatialSnapshotWrite"
+        "CapabilitySpatialSnapshotWrite",
+        "CapabilitySpriteHost",
+        "CapabilitySpriteKind",
+        "CapabilitySpriteMatch",
+        "CapabilitySpriteRecord",
+        "CapabilitySpriteRequest",
+        "CapabilitySpriteResolution",
+        "CapabilityWardrobeHost",
+        "CapabilityWardrobeItem",
+        "CapabilityWardrobeItemChanges",
+        "CapabilityWardrobeItemInput"
       ],
-      "sha256": "e32bc13c06bae41732f48a730856a4f6e7f1090334fa7e6ce49f46fa962486bc"
+      "sha256": "7492f622b4ed16c202e0d89be65cab3b2c97222caddeeb43cc647a688da57b34"
     },
     {
       "path": "types/chat.d.ts",
-      "sourceSha256": "ed1dd65a02179fc9a66adfe0b8897e418f5684e317eaff8434c89c9ea7b0428e",
+      "sourceSha256": "9c330c437186df8fcc28e72c931f5859d48f7be45f9aed45d2c8b472edaaa3e0",
       "symbols": [
         "ChatMode",
         "ChatSummaryEntry",
         "ChatSummaryEntryKind",
         "ChatSummaryEntryOrigin",
         "ChatSummaryEntrySource",
+        "ChatSummaryPrivateNote",
         "ConversationPresenceStatus",
         "DaySummaryEntry",
         "MessageRole",
         "WeekSummaryEntry"
       ],
-      "sha256": "44369a1b17fd96bda46a71adf58fa332ce1c3db606e6a8f15c64d01967f44f7e"
+      "sha256": "7ee7efb1391f1b5558a81cb79164c46ad8a88b1d69f327aace4bb4dae7af3283"
     },
     {
       "path": "types/connection.d.ts",
-      "sourceSha256": "38f00cef59be8518b22ff5dd6e89ebde8d0add358d1cfe0df40c25087d8ce9ce",
+      "sourceSha256": "c55fa8fd625a1f7f1467c15109732f89e748602a7b7eb351fa180746fec9ede0",
       "symbols": [
         "IMAGE_GENERATION_QUALITIES",
         "ImageGenerationQuality"
@@ -103,7 +123,7 @@
     },
     {
       "path": "types/game.d.ts",
-      "sourceSha256": "06e5ab5ac01d07a976d5e9ddcd89b35ecf8418cf88cb521185253d45f97afcc5",
+      "sourceSha256": "ae1d4b2cb039b2281ffbdd59d971add472d2191c6e17b4dc728691f0705a1a1b",
       "symbols": [
         "SessionSummary"
       ],
@@ -111,7 +131,7 @@
     },
     {
       "path": "types/generation-integration.d.ts",
-      "sourceSha256": "1004a7d22e5f0290a4ae5c05c20cc586d80b92b9ecfa8bc0d6f945ba1fafba95",
+      "sourceSha256": "7578a549d555dbccfe07992da384f9a45f4c4ee9049ea8787bb6b3c78c03bb57",
       "symbols": [
         "CapabilityChatGalleryImageInput",
         "CapabilityConnectionFallbackOptions",
@@ -128,6 +148,7 @@
         "ConnectionAttemptFinalizer",
         "ConnectionAttemptOutcome",
         "FallbackConnection",
+        "GenerationFallbackAgent",
         "GenerationFallbackCategory",
         "GenerationFallbackNotice",
         "GenerationFallbackNotifier",
@@ -135,12 +156,14 @@
         "GenerationFallbackUnavailableReason",
         "GenerationProviderOrigin",
         "ImageAnimation",
+        "ImageEditMode",
         "ImageGenRequest",
         "ImageGenResult",
         "LLMToolCall",
         "LLMToolDefinition",
         "LLMUsage",
         "LtxDirectorPromptInput",
+        "NovelAiReferenceRole",
         "SaveImageToDiskOptions",
         "StagedGalleryImage",
         "VideoGenerationRequest",
@@ -149,7 +172,7 @@
         "VideoReferencePublicUploadExpiry",
         "VideoReferencePublicUploadOptions"
       ],
-      "sha256": "0165fc256efac7c95996b7c9e348c66a7d21e23ed2083d2b5e641b1f4092d158"
+      "sha256": "4bbd2ec330728287bdb3aeb420af3600b76466aee1b2d0cbc70f6d57242aa77a"
     },
     {
       "path": "types/haptic.d.ts",
@@ -166,20 +189,21 @@
     },
     {
       "path": "types/image-generation-defaults.d.ts",
-      "sourceSha256": "1352874e93c72cc953d977f65422067ebdbfb2106671cf6254cb5cbb309a9021",
+      "sourceSha256": "0c2a0881cf6f674cde04b620a13c91ef2cdedad14430969792f128da480d4fdc",
       "symbols": [
         "Automatic1111Defaults",
         "ComfyUiDefaults",
         "ComfyUiLoraSetting",
         "ImageDefaultsService",
         "ImageGenerationDefaultsProfile",
-        "NovelAiDefaults"
+        "NovelAiDefaults",
+        "NovelAiReferenceType"
       ],
-      "sha256": "a454ed6ff50726fa7283c2833e8954321734e89d0b2ce15ca931aed0b9df94a5"
+      "sha256": "1f993e7c1813044d10b4f67b6829a3c400af06d5c3fefd78cb524114698418d5"
     },
     {
       "path": "types/prompt.d.ts",
-      "sourceSha256": "e55c922458d292da9d628da19904896bce2b8b066950d88da93e872b8c469d97",
+      "sourceSha256": "1275fdb196a9881ac4cf8c5c6d0a8dc313b4438a76d1dcdf4d0c033c79c320b4",
       "symbols": [
         "GENERATION_PARAMETER_SEND_KEYS",
         "GenerationParameterSendKey",
@@ -189,7 +213,7 @@
     },
     {
       "path": "types/scene.d.ts",
-      "sourceSha256": "bf03c63ccaeb71b8cadf8accf3a37974e746792a2f965aa65bb55ab8a48d89c6",
+      "sourceSha256": "d8c979ad3560dbea408763eab0adc4d63dc62fdc8ce666b41d1af878dc859dae",
       "symbols": [
         "SceneOriginContext",
         "SceneOriginEnd",
@@ -200,7 +224,7 @@
     },
     {
       "path": "types/sidecar.d.ts",
-      "sourceSha256": "6fe07262012b54f9c06c5d5578c361040eaedd57b2baa2391b0d7100ba27c1b8",
+      "sourceSha256": "d0e4b3fb6f7f7db0c5daae21f9e1afeaf046ee658d5b99eed48fdc62c897472a",
       "symbols": [
         "SceneIllustrationCharacterPrompt"
       ],

@@ -124,15 +124,6 @@ globalThis.fetch = async (input: any, init: any = {}) => {
     forbidden++;
     throw Error("Forbidden sprite request: " + path);
   }
-  if (path === "/api/image-metadata/inspect") {
-    const bytes = Buffer.from(JSON.parse(init.body).image.split(",")[1], "base64");
-    try {
-      const { width, height } = await sharp(bytes, { limitInputPixels: false }).metadata();
-      return Response.json({ width, height });
-    } catch {
-      return new Response(null, { status: 400 });
-    }
-  }
   const file = path.match(/^\/api\/sprites\/([^/]+)\/file\/(.+)$/);
   if (file) {
     spriteFileReads++;

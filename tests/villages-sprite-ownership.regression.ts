@@ -259,7 +259,6 @@ try {
       }
       if (path === "/api/sprites/same/file/neutral.png")
         return new Response(Buffer.from(image.split(",")[1]!, "base64"));
-      if (path === "/api/image-metadata/inspect") return Response.json({ width: 16, height: 24 });
       if (path.startsWith("/api/sprites/villages-") && init.method === "POST") {
         saves++;
         fileOwners.push(activationScope());

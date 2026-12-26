@@ -3,6 +3,11 @@ import type { FastifyInstance } from "fastify";
 import Fastify from "fastify";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import {
+  registerVillageRoutes,
+  withDisconnect,
+  type RouteHost,
+} from "../packages/villages/src/server/adapters/http/routes.js";
 import { villagesRoutes } from "../packages/villages/src/server/entry/routes.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import type { ResidentAgendas } from "../packages/villages/src/server/features/residents/resident-agenda-service.js";
@@ -105,6 +110,78 @@ async function main() {
     baseline.routes,
     "host collector methods, paths, body limits and order match the maintained route contract",
   );
+  let registered: Parameters<NonNullable<RouteHost["registerRoutes"]>>[0] = [];
+  let dispatches = 0;
+  const api: RouteHost = {
+    runtime: { capabilityApi: { major: 1, minor: 868 } },
+    async registerRoutes(web, options) {
+      assert.equal(options.prefix, "/api/villages");
+      registered = web;
+      return () => {
+        registered = [];
+      };
+    },
+  };
+  const stop = await registerVillageRoutes(api, villagesRoutes);
+  assert.deepEqual(
+    registered.map(({ method, path, bodyLimit }) => ({
+      method: method.toLowerCase(),
+      path,
+      ...(bodyLimit ? { bodyLimit } : {}),
+    })),
+    baseline.routes,
+  );
+  await stop();
+  assert.equal(registered.length, 0);
+
+  const controller = new AbortController();
+  await registerVillageRoutes(api, async (app) => {
+    app.post("/command/:id", async (request, reply) => {
+      dispatches++;
+      assert.equal(request.method, "POST");
+      assert.deepEqual(request.params, { id: "test" });
+      assert.deepEqual(request.query, { keys: ["a", "b"] });
+      reply.header("Cache-Control", "no-store");
+      return withDisconnect(reply, async (signal) => {
+        controller.abort();
+        assert.ok(signal.aborted);
+        return reply.code(202).send({ accepted: true });
+      });
+    });
+  });
+  const command = registered[0]!;
+  const context = { params: { id: "test" }, query: { keys: ["a", "b"] }, body: undefined };
+  const unsupported = await command.handler(
+    new Request("http://localhost/command/test", { method: "POST", body: new Uint8Array([1]) }),
+    context,
+  );
+  assert.equal((unsupported as Response).status, 415);
+  assert.equal(dispatches, 0);
+  const response = (await command.handler(
+    new Request("http://localhost/command/test", { method: "POST", signal: controller.signal }),
+    context,
+  )) as Response;
+  assert.equal(dispatches, 1);
+  assert.equal(response.status, 202);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { accepted: true });
+
+  let legacy = 0;
+  for (const minor of [818, 866, 867]) {
+    await registerVillageRoutes(
+      {
+        ...api,
+        runtime: { capabilityApi: { major: 1, minor } },
+        async registerPrivilegedRoutes(plugin) {
+          assert.equal(plugin, villagesRoutes);
+          legacy++;
+          return () => {};
+        },
+      },
+      villagesRoutes,
+    );
+  }
+  assert.equal(legacy, 3);
   await agendaHttpAdmission();
   await currentSceneAndWritingHttp();
   console.log(

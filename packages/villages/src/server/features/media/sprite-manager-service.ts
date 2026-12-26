@@ -97,7 +97,11 @@ export function createSpriteManager({
     // Preserve the upload; Scene derivatives are independent PNGs.
     const original = image;
     const savedSource = await saveImage(assetId, "original", original);
-    const rendered = await saveImage(assetId, "r-" + randomUUID().replaceAll("-", ""), spritePng(processed.image));
+    const rendered = await saveImage(
+      assetId,
+      "r-" + randomUUID().replaceAll("-", ""),
+      await spritePng(processed.image),
+    );
     return {
       id: "a-" + randomUUID(),
       name: name.slice(0, 100) || "Artwork",
@@ -227,7 +231,7 @@ export function createSpriteManager({
       const rendered = await saveImage(
         art.assetId,
         "r-" + randomUUID().replaceAll("-", ""),
-        spritePng(processed.image),
+        await spritePng(processed.image),
       );
       await commit(id, resident.addedAt, (next) => {
         const current = findArtwork(next, art.id);

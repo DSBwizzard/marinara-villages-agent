@@ -5,8 +5,8 @@
     "minor": 818
   },
   "builtAgainst": {
-    "engineVersion": "2.5.2",
-    "engineCommit": "73441f9a620dfdd94a28b94b68aa8f8b8ef1321c"
+    "engineVersion": "2.5.4",
+    "engineCommit": "2136be54ce56f9ebd5c3bc861fd137835313e228"
   },
   "privateEngineImports": [],
   "privateEngineRuntimeImports": [],

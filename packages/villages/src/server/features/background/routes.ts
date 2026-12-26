@@ -1,5 +1,5 @@
 import { decisionCode, decisionLabel } from "../../domain/rules/resident-decisions.js";
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 import type { Job } from "../../domain/models/background-model.js";
 import { isResidentSourceFailure, supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
 import {
@@ -75,7 +75,7 @@ function automaticRetryReason(job: Job | null, agenda = false): string | undefin
 }
 
 export function registerBackgroundRoutes(
-  engine: FastifyInstance,
+  engine: VillageRoutes,
   hasStartingPoint: (id: string, world: { seed: string; setupAt: string }) => Promise<boolean> = async () => false,
 ) {
   const app = engine;

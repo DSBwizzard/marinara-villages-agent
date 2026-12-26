@@ -39,7 +39,10 @@ import {
   villagesRuntimeEpoch,
 } from "../adapters/engine/runtime-host.js";
 import { createSpriteFileRemoval } from "../adapters/engine/sprite-file-removal.js";
-import { readZonePictureReference } from "../adapters/engine/zone-picture-reference.js";
+import {
+  readZonePictureReference as readReference,
+  type EngineMedia,
+} from "../adapters/engine/zone-picture-reference.js";
 import { tracksProviderDispatch, villagesLanguageModels } from "../adapters/models/language-models.js";
 import { linkApiQuote, readExchangeRate } from "../adapters/models/linkapi-pricing.js";
 import { createUsageLedger } from "../adapters/models/usage-ledger-service.js";
@@ -282,7 +285,8 @@ import { backendWorkFor } from "./backend-work.js";
 const signatureProcessOwner = randomUUID();
 
 /** Connect an application without starting jobs; activation owns the returned release. */
-function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: object) {
+function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: object, media?: EngineMedia) {
+  const readZonePictureReference = (image: Parameters<typeof readReference>[0]) => readReference(image, media);
   const backendWork = backendWorkFor(backendIdentity ?? next.persistence?.documents);
   const releaseMetrics = configureMetricsContext(createMetricsContext());
   const release = configureRuntimeHost(next, backendWork.repairAdmission);
@@ -1164,7 +1168,11 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
 }
 
 /** Configure only the activation selected by the current call. */
-export function configureVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: object): () => void {
+export function configureVillagesRuntime(
+  next: CapabilityRuntimeHost,
+  backendIdentity?: object,
+  media?: EngineMedia,
+): () => void {
   if (!activationScope()?.active) throw new Error("An explicit Villages activation is required.");
-  return connectVillagesRuntime(next, backendIdentity);
+  return connectVillagesRuntime(next, backendIdentity, media);
 }

@@ -3,15 +3,18 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "./esbuild.mjs";
-import { villagesDefinition as feature } from "../packages/villages/package-definition.mjs";
+import { villagesDefinition, phoneDefinition } from "../packages/villages/package-definition.mjs";
 import { letterFontSources } from "../packages/villages/letter-font-assets.mjs";
 import { assertPackagePrivateImportBoundary } from "./package-engine-boundary.mjs";
 import { createDeterministicZip } from "./deterministic-zip.mjs";
 import { writeEnglishPackageLocale } from "./package-locales.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const phone = process.argv[2] === "--phone";
+if (process.argv.length !== (phone ? 4 : 2)) throw Error("Usage: build-villages.mjs [--phone <Engine checkout>]");
+const feature = phone ? phoneDefinition : villagesDefinition;
 const operation = await acquireCheckoutOperation(root);
 try {
   const packageRoot = join(root, "packages/villages");
@@ -20,7 +23,7 @@ try {
     sourceRoot: join(packageRoot, "src"),
     boundaryPath: join(packageRoot, "engine-boundary.json"),
     displayName: "Villages",
-    capabilityApi: feature.capabilityApi,
+    capabilityApi: villagesDefinition.capabilityApi,
   });
   const common = {
     absWorkingDir: root,
@@ -31,6 +34,7 @@ try {
     metafile: true,
     alias: { "@marinara-engine/shared": join(root, "sources/package-shared.ts") },
   };
+  const output = phone ? join(root, ".build-tmp/phone") : packageRoot;
   const server = await build({
     ...common,
     stdin: {
@@ -40,17 +44,52 @@ try {
     },
     platform: "node",
     target: "node22",
-    outfile: join(packageRoot, feature.entrypoints.server),
+    outfile: join(output, feature.entrypoints.server),
     banner: {
       js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
     },
     external: ["@huggingface/transformers", "onnxruntime-node", "onnxruntime-web", "sharp", "pino", "pino-pretty"],
   });
+  const phoneInputs = [];
+  if (phone) {
+    const engine = resolve(process.argv[3]);
+    const git = (...args) => execFileSync("git", args, { cwd: engine, encoding: "utf8" }).trim();
+    if (
+      git("rev-parse", "HEAD") !== boundary.builtAgainst.engineCommit ||
+      git("status", "--porcelain", "--untracked-files=no")
+    )
+      throw Error("Use a clean Engine checkout at the revision in engine-boundary.json.");
+    const { buildPackagePhoneServer } = await import(
+      pathToFileURL(join(engine, "scripts/build-package-phone-server.mjs")).href
+    );
+    const codec = "packages/villages/src/server/adapters/engine/image-codec.phone.ts";
+    phoneInputs.push(codec);
+    const { text } = await buildPackagePhoneServer({
+      absWorkingDir: root,
+      entry: join(packageRoot, feature.serverImport),
+      alias: { "@marinara-engine/shared": join(engine, "packages/shared/src/index.ts") },
+      plugins: [
+        {
+          name: "villages-phone",
+          setup(builder) {
+            builder.onResolve({ filter: /\/image-codec\.js$/ }, () => ({ path: join(root, codec) }));
+            // The worker has no installed JS modules. Bundle only the two public exports it needs.
+            builder.onLoad({ filter: /[\\/]adapters[\\/]engine[\\/]image-style-profiles\.ts$/ }, ({ path }) => ({
+              resolveDir: dirname(path),
+              contents: `import { normalizeImageStyleProfileSettings, compileImagePrompt } from "@marinara-engine/shared";
+              export async function loadEngineImageStyleSupport() { return {normalizeImageStyleProfileSettings,compileImagePrompt}; }`,
+            }));
+          },
+        },
+      ],
+    });
+    await writeFile(join(output, feature.entrypoints.phoneServer), text);
+  }
   const client = await build({
     ...common,
     entryPoints: [join(packageRoot, feature.clientImport)],
     platform: "browser",
-    outfile: join(packageRoot, feature.entrypoints.client),
+    outfile: join(output, feature.entrypoints.client),
     jsx: "automatic",
     define: {
       "process.env.NODE_ENV": '"production"',
@@ -59,7 +98,7 @@ try {
       "import.meta.env.MODE": '"production"',
       VILLAGES_REPORT_VERSION: JSON.stringify(feature.version),
       VILLAGES_REPORT_SERVER_BUILD: JSON.stringify(
-        sha256(await readFile(join(packageRoot, feature.entrypoints.server))).slice(0, 16),
+        sha256(await readFile(join(output, feature.entrypoints.server))).slice(0, 16),
       ),
     },
   });
@@ -83,7 +122,7 @@ try {
       ...feature.agent,
     },
   ];
-  await writeFile(join(packageRoot, feature.entrypoints.agents), `${JSON.stringify(agents, null, 2)}\n`);
+  await writeFile(join(output, feature.entrypoints.agents), `${JSON.stringify(agents, null, 2)}\n`);
   const payloads = await Promise.all(
     [...Object.values(feature.entrypoints), ...(feature.assetPaths ?? [])].map(async (path) => {
       if (
@@ -93,7 +132,11 @@ try {
       )
         throw new Error(`Unsafe package path: ${path}`);
       const sources = letterFontSources[path];
-      if (!sources) return { name: path, data: await readFile(join(packageRoot, path)) };
+      if (!sources)
+        return {
+          name: path,
+          data: await readFile(join(Object.values(feature.entrypoints).includes(path) ? output : packageRoot, path)),
+        };
       const faces = await Promise.all(
         sources.map(async (source) => [
           source.split("/").at(-1),
@@ -101,13 +144,14 @@ try {
         ]),
       );
       const data = Buffer.from(JSON.stringify(Object.fromEntries(faces)));
-      await writeFile(join(packageRoot, path), data);
+      await mkdir(dirname(join(output, path)), { recursive: true });
+      await writeFile(join(output, path), data);
       return { name: path, data };
     }),
   );
   const manifest = {
     schemaVersion: 2,
-    capabilityApi: boundary.capabilityApi,
+    capabilityApi: feature.capabilityApi,
     builtAgainst: boundary.builtAgainst,
     id: feature.id,
     name: feature.name,
@@ -122,16 +166,17 @@ try {
     restartRequired: true,
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
-  await writeFile(join(packageRoot, "manifest.json"), manifestBytes);
-  await writeEnglishPackageLocale(packageRoot, manifest, agents);
+  await writeFile(join(output, "manifest.json"), manifestBytes);
+  if (!phone) await writeEnglishPackageLocale(packageRoot, manifest, agents);
   await mkdir(join(root, "artifacts"), { recursive: true });
   const archive = createDeterministicZip([{ name: "manifest.json", data: manifestBytes }, ...payloads]);
-  const archivePath = join(root, "artifacts", `villages-${feature.version}.zip`);
+  const archivePath = join(root, "artifacts", `villages-${feature.version}${phone ? "-phone" : ""}.zip`);
   await writeFile(archivePath, archive);
   await mkdir(join(root, ".build-tmp"), { recursive: true });
   const inputPaths = [
     ...new Set([
       ...Object.keys(server.metafile.inputs),
+      ...phoneInputs,
       ...Object.keys(client.metafile.inputs),
       "package.json",
       "package-lock.json",
@@ -176,7 +221,10 @@ try {
     clientInputs: Object.keys(client.metafile.inputs).sort(),
   };
   await writeFile(join(retainedDirectory, `${archiveSha256}.json`), `${JSON.stringify(receipt, null, 2)}\n`);
-  await writeFile(join(root, ".build-tmp/package-build.json"), `${JSON.stringify(receipt, null, 2)}\n`);
+  await writeFile(
+    join(root, phone ? ".build-tmp/phone/package-build.json" : ".build-tmp/package-build.json"),
+    `${JSON.stringify(receipt, null, 2)}\n`,
+  );
   console.log(`Built Villages ${feature.version}; archive SHA-256 ${sha256(archive)}`);
 } finally {
   await operation.release();

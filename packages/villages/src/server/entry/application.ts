@@ -25,17 +25,13 @@ import { startVillageRefreshScheduler } from "../jobs/village-refresh-scheduler.
 import { villagesRoutes } from "./routes.js";
 import { configureVillagesRuntime } from "./runtime.js";
 import type { CapabilityRuntimeHost } from "@marinara-engine/shared";
-import type { FastifyPluginAsync } from "fastify";
+import { registerVillageRoutes, type RouteHost, type VillagePlugin } from "../adapters/http/routes.js";
+
+import type { EngineMedia } from "../adapters/engine/zone-picture-reference.js";
 
 export type ActivationContext = {
   app?: { db?: unknown };
-  api: {
-    runtime: CapabilityRuntimeHost;
-    registerPrivilegedRoutes(
-      routes: FastifyPluginAsync,
-      options: { prefix: string },
-    ): Promise<() => void | Promise<void>>;
-  };
+  api: RouteHost & { runtime: CapabilityRuntimeHost; media?: EngineMedia };
 };
 
 type Cleanup = () => void | Promise<void>;
@@ -48,7 +44,7 @@ export interface ApplicationServices {
   recoverVenueSceneWork(): Promise<unknown>;
   recoverFoundingPreparation?(): Promise<void>;
   stopVenueCoordinator: Cleanup;
-  routes: FastifyPluginAsync;
+  routes: VillagePlugin;
   startBackgroundWork(): Cleanup;
   startRefreshScheduler(): Cleanup;
   startProgressRecovery(): Cleanup;
@@ -111,6 +107,7 @@ export async function startVillagesApplication(
           configureVillagesRuntime(
             runtime,
             navigationIdentity && typeof navigationIdentity === "object" ? navigationIdentity : undefined,
+            context.api.media,
           ),
         routes: scope.bind(services.routes),
       },
@@ -150,7 +147,7 @@ async function assembleApplication({ api }: ActivationContext, services: Applica
     cleanups.push(services.stopVenueCoordinator);
     await services.recoverFoundingPreparation?.();
     await services.recoverVenueSceneWork();
-    cleanups.push(await api.registerPrivilegedRoutes(services.routes, { prefix: "/api/villages" }));
+    cleanups.push(await registerVillageRoutes(api, services.routes));
     // Started only once the routes are up, so a package that failed to activate
     // never leaves a timer behind pointing at a village nobody can reach.
     if (services.startStorageCleanup) cleanups.push(services.startStorageCleanup());

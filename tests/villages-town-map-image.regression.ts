@@ -180,7 +180,9 @@ async function main() {
   const nativeMap = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
   const originalFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async () => new Response(JSON.stringify({ error: "missing" }), { status: 404 });
+    globalThis.fetch = async () => {
+      throw Error("Image dimensions must not require a network request");
+    };
     assert.deepEqual(await inspectVillageImage(nativeMap), { width: 1264, height: 848 });
     new DataView(png.buffer).setUint32(16, 9000);
     await assert.rejects(
@@ -241,8 +243,7 @@ async function main() {
         if (failImage) return Response.json({ error: "Provider unavailable" }, { status: 503 });
         return Response.json({ image: resultImage });
       }
-      assert.equal(path, "/api/image-metadata/inspect");
-      return Response.json({ error: "Not Found" }, { status: 404 });
+      throw Error("Unexpected Engine request: " + path);
     };
     const input = {
       structure: "A corridor and shared hall. ".repeat(50),

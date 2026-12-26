@@ -45,7 +45,6 @@ globalThis.fetch = async (url, init) => {
     return Response.json([{ id: "world", name: "World", enabled: true, imagePath: "/private-cover.png" }]);
   if (route.endsWith("/entries")) return Response.json(entries);
   if (route.endsWith("/folders")) return Response.json([]);
-  if (route === "/api/image-metadata/inspect") return Response.json({ width: 1, height: 1 });
   assert.equal(route, path, "Only a validated Engine entry image is fetched");
   assert.equal(init?.redirect, "error");
   downloads++;

@@ -8,19 +8,31 @@ export async function testInventory(root = new URL("../", import.meta.url)) {
     .filter((name) => /\.(?:regression\.ts|regression\.mjs|e2e\.mjs)$/.test(name))
     .map((name) => ({
       path: `tests/${name}`,
-      group: ["villages-engine-shell.e2e.mjs", "villages-image-engine-contract.regression.ts"].includes(name)
+      group: [
+        "villages-phone-engine.regression.mjs",
+        "villages-engine-shell.e2e.mjs",
+        "villages-image-engine-contract.regression.ts",
+      ].includes(name)
         ? "engine"
         : name.endsWith(".e2e.mjs")
           ? "browser"
           : "regression",
       execution:
-        name === "villages-image-engine-contract.regression.ts"
-          ? "read-only-host-source"
-          : name === "villages-engine-shell.e2e.mjs"
-            ? "live-shell-mocked-package"
-            : name.endsWith(".e2e.mjs")
-              ? "mocked-browser"
-              : "provider-free",
+        name === "villages-phone-engine.regression.mjs"
+          ? "on-device-core"
+          : name === "villages-image-engine-contract.regression.ts"
+            ? "read-only-host-source"
+            : name === "villages-engine-shell.e2e.mjs"
+              ? "live-shell-mocked-package"
+              : name.endsWith(".e2e.mjs")
+                ? "mocked-browser"
+                : "provider-free",
+      ...(name === "villages-phone-engine.regression.mjs"
+        ? {
+            requirements:
+              "MARINARA_ENGINE_ROOT with built web core, client and Playwright, and a verified phone package",
+          }
+        : {}),
       ...(name === "villages-image-engine-contract.regression.ts"
         ? { requirements: "MARINARA_ENGINE_ROOT: read-only selected Engine source; no runtime or providers" }
         : {}),

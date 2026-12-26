@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { VillageRoutes, VillageReply, VillageRequest } from "../../adapters/http/routes.js";
 import { z } from "zod";
 import { type CharacterParams, fail, readCharacterId } from "../../adapters/http/route-support.js";
 import { badRequest } from "../../domain/rules/errors.js";
@@ -24,7 +24,7 @@ import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { keepsakeArt } from "./keepsake-art.js";
 import { readNpcPeople } from "../../domain/rules/npc-encounters.js";
 
-export function registerRelationshipRoutes(engine: FastifyInstance) {
+export function registerRelationshipRoutes(engine: VillageRoutes) {
   const scopeQuery = z.object({ scope: z.string().regex(/^[a-f0-9]{64}$/) });
   engine.get("/keepsakes", async (request, reply) => {
     try {
@@ -36,7 +36,7 @@ export function registerRelationshipRoutes(engine: FastifyInstance) {
       return fail(reply, error, "read Keepsakes");
     }
   });
-  async function illustration(request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
+  async function illustration(request: VillageRequest<{ Params: { id: string } }>, reply: VillageReply) {
     try {
       const { scope } = scopeQuery.parse(request.query);
       return await keepsakeArt(scope, z.string().min(1).max(160).parse(request.params.id), request.method === "POST");
@@ -161,7 +161,7 @@ export function registerRelationshipRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerResidentRoutes(engine: FastifyInstance) {
+export function registerResidentRoutes(engine: VillageRoutes) {
   const app = engine;
   const scopeId = z.string().regex(/^[a-f0-9]{64}$/);
   const npcQuery = z
@@ -278,7 +278,7 @@ export function registerResidentRoutes(engine: FastifyInstance) {
     }
   });
 }
-export function registerAgendaRoutes(engine: FastifyInstance) {
+export function registerAgendaRoutes(engine: VillageRoutes) {
   const app = engine;
 
   app.get<{ Querystring: { characterId?: string; inspect?: string } }>("/agendas", async (request, reply) => {

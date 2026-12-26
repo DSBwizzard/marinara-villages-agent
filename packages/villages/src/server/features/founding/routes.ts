@@ -10,10 +10,10 @@ import { generateFoundingVenueImage, uploadFoundingVenueImage } from "./founding
 import { conflict } from "../../domain/rules/errors.js";
 import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
 import { peekVillageAuthority } from "../world/village-store.js";
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes } from "../../adapters/http/routes.js";
 
 export function registerFoundingRoutes(
-  engine: FastifyInstance,
+  engine: VillageRoutes,
   startOver?: (
     scope: string,
     replace: (seed: string) => ReturnType<typeof resetVillage>,

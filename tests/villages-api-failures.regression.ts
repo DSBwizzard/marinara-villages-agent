@@ -91,7 +91,7 @@ try {
   );
   await assert.rejects(requestHost("/api/connections"), (error: unknown) => {
     assert.ok(error instanceof VillageApiError);
-    assert.match(error.message, /Settings → Advanced → Admin Access/);
+    assert.match(error.message, /Settings → Advanced → Server & Updates → Admin Access/);
     assert.equal(error.status, 403);
     assert.equal(error.code, "ADMIN_REQUIRED");
     return true;

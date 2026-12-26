@@ -32,6 +32,11 @@ function storage(value: string | null) {
 }
 
 try {
+  storage("s3cret");
+  for (const url of ["//other.invalid/api", "/\\other.invalid/api", "https://other.invalid/api"]) {
+    await assert.rejects(requestHost(url));
+    assert.equal(sent, undefined);
+  }
   for (const [send, path] of [
     [request, "/api/villages/probe"],
     [requestHost, "/probe"],
@@ -45,7 +50,10 @@ try {
         assert.equal(sent.init.cache, "no-store");
         assert.equal(sent.init.credentials, "same-origin");
       }
-      return new Headers(sent.init.headers);
+      const headers = new Headers(sent.init.headers);
+      assert.equal(headers.get("x-marinara-csrf"), "1", "Remembered admin grants also require CSRF on reads");
+      assert.equal(sent.init.redirect, "error");
+      return headers;
     };
 
     storage("  s3cret  ");

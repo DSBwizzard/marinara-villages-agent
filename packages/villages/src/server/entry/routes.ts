@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { VillageRoutes, VillageRequest, VillageReply } from "../adapters/http/routes.js";
 import { randomUUID } from "node:crypto";
 import { activationScope } from "../adapters/engine/activation-scope.js";
 import { publicSceneRoutes } from "../adapters/http/public-scene-routes.js";
@@ -16,7 +16,6 @@ import {
 import { backgroundWorkSummaries, hasVillagePresence } from "../jobs/background-work.js";
 import { peekVillageAuthority } from "../features/world/village-store.js";
 import { registerFoundingRoutes } from "../features/founding/routes.js";
-import { registerArtworkPreviewRoute } from "../features/media/artwork-preview.js";
 import {
   registerSpriteManagerRoutes,
   registerTownMapRoutes,
@@ -48,7 +47,7 @@ import {
 } from "../features/world/routes.js";
 
 /** Register feature routes in their established host-collector order. */
-export async function villagesRoutes(engine: FastifyInstance) {
+export async function villagesRoutes(engine: VillageRoutes) {
   // Read-only Village browsing remains available; player writes cannot create a second history.
   const guard = async (method: string, path: string, body: unknown) => {
     const settingsFields =
@@ -148,7 +147,6 @@ export async function villagesRoutes(engine: FastifyInstance) {
       "get /memories/inspect",
       "get /memories/:id/evidence",
       "get /memories/inspect/:id",
-      "get /artwork/:size/:id/:extension",
       "post /memories/:id/forget",
       "post /memories/:id/correct",
     ],
@@ -159,7 +157,6 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerSnapshotCatalogRoutes(surface);
   registerPersonaRoutes(surface);
   registerTownMapRoutes(surface);
-  registerArtworkPreviewRoute(surface);
   registerResidentRoutes(surface);
   registerSceneEntryRoutes(surface);
   registerVenueAccessRoutes(surface);
@@ -181,11 +178,11 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerHistoryRoutes(surface);
   registerAgendaRoutes(surface);
   // These routes inspect raw saved authority. Do not observe clocks or process outboxes.
-  const repairSurface = Object.create(engine) as FastifyInstance;
+  const repairSurface = Object.create(engine) as VillageRoutes;
   const owner = activationScope();
   for (const method of ["get", "post", "delete"] as const) {
     repairSurface[method] = ((path: string, handler: (request: never, reply: never) => unknown) => {
-      const run = async (request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
+      const run = async (request: VillageRequest, reply: VillageReply) => {
         const blocked = await guard(method, path, request.body);
         if (blocked) return reply.code(409).send({ error: blocked });
         return withRepairWork(() => Promise.resolve(handler(request as never, reply as never)));
