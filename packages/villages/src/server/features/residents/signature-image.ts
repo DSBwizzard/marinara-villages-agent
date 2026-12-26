@@ -49,7 +49,9 @@ export async function trimSignatureImage(pixels: { width: number; height: number
     if (index >= width) visit(index - width);
     if (index + width < background.length) visit(index + width);
   }
-  const normalized = new Uint8Array(data);
+  // Flood fill is complete. Its four bytes per pixel can now hold the normalized RGBA copy.
+  const normalized = new Uint8Array(queue.buffer);
+  normalized.set(data);
   for (let index = 0; index < width * height; index++) {
     const offset = index * 3;
     const low = Math.min(paper[offset]!, paper[offset + 1]!, paper[offset + 2]!);

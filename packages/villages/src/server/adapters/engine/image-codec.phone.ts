@@ -23,31 +23,33 @@ export const decodePixels: typeof Desktop.decodePixels = async ({ bytes, mime })
   const { width, height } = bitmap;
   let ctx;
   try {
-    if (width > 8192 || height > 8192 || width * height > 16_000_000)
-      throw new Error("Image dimensions exceed the limit.");
-    ctx = surface(width, height);
-    ctx.drawImage(bitmap, 0, 0);
-  } finally {
-    bitmap.close();
-  }
-  try {
+    try {
+      if (width > 8192 || height > 8192 || width * height > 16_000_000)
+        throw new Error("Image dimensions exceed the limit.");
+      ctx = surface(width, height);
+      ctx.drawImage(bitmap, 0, 0);
+    } finally {
+      bitmap.close();
+    }
     return { width, height, data: new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer) };
   } finally {
-    ctx.canvas.width = 0;
+    if (ctx) ctx.canvas.width = 0;
   }
 };
 
 export const encodePng: typeof Desktop.encodePng = async ({ width, height, data }, fit) => {
   const source = surface(width, height);
-  const output = fit ? fitInside(width, height, fit.width, fit.height) : source;
+  let output = source;
   try {
+    if (fit) output = fitInside(width, height, fit.width, fit.height);
     source.putImageData(new ImageData(rgba(data), width, height), 0, 0);
     const canvas = output.canvas;
     if (fit) output.drawImage(source.canvas, 0, 0, canvas.width, canvas.height);
     const png = await canvas.convertToBlob({ type: "image/png" });
     return { width: canvas.width, height: canvas.height, bytes: new Uint8Array(await png.arrayBuffer()) };
   } finally {
-    source.canvas.width = output.canvas.width = 0;
+    source.canvas.width = 0;
+    if (fit && output !== source) output.canvas.width = 0;
   }
 };
 
@@ -80,8 +82,9 @@ function median(image: ImageData) {
 
 export const signaturePaper: typeof Desktop.signaturePaper = async ({ width, height, data }) => {
   const full = surface(width, height);
-  const small = fitInside(width, height, 256, 256);
+  let small;
   try {
+    small = fitInside(width, height, 256, 256);
     full.putImageData(new ImageData(rgba(data), width, height), 0, 0);
     const { width: w, height: h } = small.canvas;
     small.fillStyle = "white";
@@ -99,6 +102,7 @@ export const signaturePaper: typeof Desktop.signaturePaper = async ({ width, hei
     }
     return rgb;
   } finally {
-    full.canvas.width = small.canvas.width = 0;
+    full.canvas.width = 0;
+    if (small) small.canvas.width = 0;
   }
 };
