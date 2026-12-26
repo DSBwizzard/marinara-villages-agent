@@ -26,7 +26,9 @@ Repeating the same active Wish with the same terms leaves one goal. A new outing
 
 During a later free-time decision, a resident can recognize what a completed meeting meant to them. The original words or visible deed and the same current Wish must still be available to the owner. For an individual goal, the resident can cite their own statement or action. A physical requirement needs the recorded performer. A location requirement needs the original meeting’s exact Zone. An off-screen meeting can supply this evidence even if neither resident formed a new Perspective. The decision records when the resident recognized the outcome and links back to the dated event.
 
-When a Wish calls for an answer, the off-screen meeting can link the owner’s request to the other person’s independent reply. The owner must cite both lines and judge whether the reply answered that particular question. The game checks who spoke, who heard, the order and the required person. An unlinked remark can still change a resident’s outlook or show progress. A meeting played in your Scene can grant credit on that turn. It supplies no separate answer link for later credit.
+Each Wish can draw on the meetings that fit its terms. The owner can cite one witnessed contribution from an earlier meeting even after meeting someone else. A requirement to hear from a specific person applies to progress as well as completion. The resident can also leave the Wish unchanged.
+
+When a Wish calls for an answer, the owner must identify their request and the other person’s independent reply from the same meeting. This works for off-screen meetings and meetings played in your Scene. A candid refusal can answer a question. Repeating the question alone cannot. The game checks the cited words, speakers, listeners and order. The GM judges whether those words actually answered this question.
 
 Chance encounters have no later meeting review. A private review cannot establish a joint physical accomplishment, teach another person about a private goal or make a promise binding. A Wish can stay open if the owner has no later decision or the needed evidence falls out of recall.
 

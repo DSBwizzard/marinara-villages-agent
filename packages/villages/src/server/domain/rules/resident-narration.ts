@@ -359,6 +359,7 @@ export function meetingProof(
   event: AcceptedEpisode,
   basis: ContinuityEvidence,
   request?: ContinuityEvidence,
+  admittedLink = false,
 ) {
   if (
     v.administrative ||
@@ -394,7 +395,7 @@ export function meetingProof(
       question.speakerId === owner &&
       question.content === request.excerpt &&
       question.heardBy.includes(peer.id) &&
-      !!event.answers?.some(([a, b]) => a === i && b === index)
+      (admittedLink || !copiedReply(question.content, line.content))
     );
   }
   if (request) return false;
@@ -420,6 +421,18 @@ export function meetingProof(
     line.kind === "dialogue" &&
     line.speakerId === peer.id
   );
+}
+
+// An exact replay of the asker's words supplies no independent contribution.
+// Whether new words actually answer the request remains a private judgment.
+function copiedReply(question: string, text: string) {
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  const reply = words(text);
+  return !reply || words(question) === reply;
 }
 
 /** One existing GM opportunity captures real attendance, complete local truth and bounded common recall. */

@@ -341,8 +341,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     // A more recent booking with no matching goal, or a Scene outside the
     // fitted history, must not hide an answer the owner can still consider.
     const paired = !offered || !!offered.proofs;
+    const scoped = !offered || !!offered.meetings;
     const fitted = new Set(
-      (offered?.lines ?? Object.keys(capture.historical)).flatMap((key) => {
+      (scoped ? Object.keys(capture.historical) : offered!.lines).flatMap((key) => {
         const s = capture.historical[key];
         return s &&
           ((s.kind === "speech" && (paired || s.actorId !== actor)) ||
@@ -395,6 +396,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const eligible = goals.filter(
         (v) =>
           v.at < event.capturedAt &&
+          (!scoped ||
+            typeof v.wishPartner !== "object" ||
+            (v.wishPartner.id === peer.id && v.wishPartner.incarnation === peer.incarnation)) &&
           (!v.wishPlace ||
             (v.wishPlace.placeId === event.opportunity?.venueId && v.wishPlace.zoneId === event.opportunity.zoneId)) &&
           !state.continuity.versions.some(
@@ -418,8 +422,16 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   event,
                   capture.historical[basis]!,
                   request ? capture.historical[request] : undefined,
+                  !scoped,
                 );
               if (valid()) return [{ wish: v.rootId, basis }];
+              if (scoped) {
+                if (capture.historical[basis]!.actorId !== peer.id) return [];
+                return contributions
+                  .filter((request) => capture.historical[request]!.actorId === actor && valid(request))
+                  .map((request) => ({ wish: v.rootId, basis, request }));
+              }
+              // Admitted jobs can only use the pairs originally marked for them.
               const pair = event.answers?.find(([, j]) => event.segments[j].id === capture.historical[basis]!.unitId);
               const request = pair && witnessed.get(event.segments[pair[0]].id);
               return request && contributions.includes(request) && valid(request)
@@ -432,9 +444,19 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         (basis) => capture.historical[basis]?.actorId === peer.id || proofs?.some((p) => p.basis === basis),
       );
       if (!lines.length) continue;
-      const wishes = eligible.map((v) => v.rootId);
+      const meetings = eligible.flatMap(({ rootId: wish }) => {
+        const allowed = lines.filter(
+          (basis) =>
+            capture.historical[basis]!.actorId === peer.id || proofs?.some((p) => p.wish === wish && p.basis === basis),
+        );
+        return allowed.length ? [{ wish, with: peer.id, date: plan.dateKey, lines: allowed }] : [];
+      });
+      const wishes = scoped ? meetings.map((m) => m.wish) : eligible.map((v) => v.rootId);
       const evidence = memoryHash([
-        eligible.map((v) => v.id).sort(),
+        eligible
+          .filter((v) => wishes.includes(v.rootId))
+          .map((v) => v.id)
+          .sort(),
         lines.map((code) => capture.historical[code]!.fingerprint).sort(),
         ...(proofs?.length
           ? [
@@ -461,6 +483,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       matches.push({
         planId: plan.id,
         evidence,
+        meetings,
         menu: {
           lines,
           wishes,
@@ -470,13 +493,29 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         },
       });
     }
-    return (
+    const first =
       matches.find((r) => r.menu.linked && r.menu.proofs?.length) ??
       matches.find((r) => r.menu.proofs?.length) ??
       matches.find((r) => r.menu.linked) ??
       matches.find((r) => r.menu.personal) ??
-      matches[0]
-    );
+      matches[0];
+    if (!first) return;
+    const covered = scoped ? matches : [first];
+    const personal = [...new Set(covered.flatMap((m) => m.menu.personal ?? []))];
+    return {
+      ...first,
+      covered,
+      menu: scoped
+        ? {
+            lines: covered.flatMap((m) => m.menu.lines),
+            wishes: [...new Set(covered.flatMap((m) => m.menu.wishes))],
+            proofs: covered.flatMap((m) => m.menu.proofs ?? []),
+            meetings: covered.flatMap((m) => m.meetings),
+            ...(first.menu.linked && { linked: first.menu.linked }),
+            ...(personal.length && { personal }),
+          }
+        : first.menu,
+    };
   }
   function personalOptions(
     state: VillageState,
@@ -921,7 +960,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 5 as const } : {}),
       ...(dialogueOnly
         ? {
-            personalWishes: 3 as const,
+            personalWishes: 4 as const,
             awayWishes: narration.context.prompt.entries.flatMap((e) => {
               if (
                 e.class !== "desire" ||
@@ -1112,6 +1151,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const legacy = offered.linked && plan?.wishId === offered.linked && !plan.wishVersion;
         if (
           !current ||
+          (offered.meetings && memoryHash(current.menu) !== memoryHash(offered)) ||
           memoryHash(current.menu.lines) !== memoryHash(offered.lines) ||
           (offered.proofs && memoryHash(offered.proofs) !== memoryHash(current.menu.proofs)) ||
           offered.wishes.some((id) => !current.menu.wishes.includes(id)) ||
@@ -1781,12 +1821,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const meeting = input.context.personal?.meetingReview;
       if (proposal.reconsider === null && meeting) {
         const review = meetingReview(state, capture.context, by, !!meeting.personal, meeting);
-        const attended = next.residentPlans.plans.find((p) => p.id === review?.planId);
-        if (review && attended)
-          attended.meetingReviews = [
-            ...(attended.meetingReviews ?? []).filter((r) => r.by !== by),
-            { by, evidence: review.evidence },
-          ];
+        for (const { planId, evidence } of review?.covered ?? []) {
+          const attended = next.residentPlans.plans.find((p) => p.id === planId);
+          if (attended)
+            attended.meetingReviews = [...(attended.meetingReviews ?? []).filter((r) => r.by !== by), { by, evidence }];
+        }
       }
       const considered = intent && "outcome" in intent ? intent.outcome : undefined;
       const finished =
