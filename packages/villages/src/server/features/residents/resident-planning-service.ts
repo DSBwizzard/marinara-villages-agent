@@ -401,7 +401,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const booked = bookedMeetingAim(state, plan);
       const linked = eligible.some((v) => v.rootId === booked && !v.wishDeed) ? booked : undefined;
       const personal = includePersonal
-        ? eligible.filter((v) => personalMeetingAim(v, plan.wishId)).map((v) => v.rootId)
+        ? eligible.filter((v) => personalMeetingAim(v, plan.wishId, peer)).map((v) => v.rootId)
         : [];
       matches.push({
         planId: plan.id,
@@ -1563,6 +1563,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       );
     },
     apply(state, raw, saved, job) {
+      let reusedWish: string | undefined;
       const input = readResidentPlanningInput(raw),
         choice = saved.proposal as { intent?: object; reconsider?: unknown },
         proposal = readResidentPlanningProposal(
@@ -1695,6 +1696,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             skippedUpdates: accepted.rejected.length,
           };
         }
+        reusedWish = accepted.reusedWish;
         next.continuity = target.continuity;
         next.episodes = target.episodes;
       }
@@ -1779,7 +1781,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   ),
               )
           : undefined;
-      const linkedWish = proposal.planWishId ?? newAim?.rootId;
+      const linkedWish = proposal.planWishId ?? newAim?.rootId ?? reusedWish;
       if (sent && to && first) {
         const message = sent.message ?? sent.activity!;
         const offers = input.context.plans

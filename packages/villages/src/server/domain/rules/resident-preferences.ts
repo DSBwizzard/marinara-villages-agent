@@ -147,7 +147,7 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
             ? [
                 "Use kind fulfilled only for a Wish marked personalOutcome" +
                   (personal.meetingReview.linked ? " or bookedForThis" : "") +
-                  " when the cited words show the whole aim was met. For a personalOutcome decide only what you gained. Never infer consent, forgiveness or a commitment. A promise or attendance alone is insufficient.",
+                  " when the cited words show the whole aim was met. For a personalOutcome the words themselves must answer your question or give you what you sought. Never infer consent, forgiveness, a shared action or a commitment. A promise or attendance alone is insufficient.",
               ]
             : personal.meetingReview.linked
               ? [

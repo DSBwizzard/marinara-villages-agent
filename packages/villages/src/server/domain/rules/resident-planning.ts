@@ -1256,13 +1256,37 @@ function sharedRecall(context: ResidentPlanningContext) {
   };
 }
 
-function reviewSeats(context: ResidentPlanningContext) {
+// Only the fitted receipt can assign roles. In a joint exchange the
+// caller supplies the intersection of both listeners' evidence.
+function invitationHistory(entries: readonly Record<string, unknown>[], owner: string, peer: string) {
+  const history = [];
+  for (const [index, entry] of entries.entries()) {
+    if (entry.class !== "experience" || entry.pastSubjects || (entry.for !== undefined && entry.for !== owner))
+      continue;
+    const { offeredBy, answeredBy, answer } = asRecord(entry.invitation);
+    if (typeof answer !== "string") continue;
+    const continuityEntry = index + 1;
+    if (offeredBy === peer && answeredBy === owner) history.push({ continuityEntry, myAnswer: answer });
+    if (offeredBy === owner && answeredBy === peer) history.push({ continuityEntry, theirAnswer: answer });
+  }
+  return history.length ? history : undefined;
+}
+
+function reviewSeats(context: ResidentPlanningContext, entries?: readonly Record<string, unknown>[]) {
   const { opportunity, context: memory } = context.narration;
   const name = (id: string) => context.residents.find((r) => r.characterId === id)?.name;
   return opportunity.actorIds.map((owner, i) => {
     const peer = opportunity.actorIds[1 - i]!;
     const previous = memory.prompt.relationships?.find((r) => r.for === owner && r.about === peer)?.perspective;
-    return { key: i === 0 ? "A" : "B", owner, as: name(owner), peer, about: name(peer), previous };
+    return {
+      key: i === 0 ? "A" : "B",
+      owner,
+      as: name(owner),
+      peer,
+      about: name(peer),
+      invitationHistory: entries && invitationHistory(entries, owner, peer),
+      previous,
+    };
   });
 }
 
@@ -1369,6 +1393,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         ...c,
         resume: sameContact ? resume : undefined,
         pursue: sameContact ? preferences?.steps.get(c.id) : undefined,
+        invitationHistory: sameContact
+          ? invitationHistory(
+              Array.isArray(history.episodes) ? entries : capture.context.prompt.entries,
+              offered.actorIds[0]!,
+              c.id,
+            )
+          : undefined,
         perspective: sameContact ? c.perspective : undefined,
         name: preferences?.people.get(c.id) ?? c.name,
         conversations: [...new Set(witnessed.map((e) => e.episodeId))].slice(-3),
@@ -1693,6 +1724,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
   // Ask only for the encounter and witnessed reactions. Keep the same evidence pipeline.
   const meeting = context.bookedMeeting || context.inPassing;
   const review = meeting && shared && listenerReactions(context);
+  const common = meeting && shared ? sharedRecall(context) : undefined;
   const again = context.inPassing && context.plans[0];
   const exchange = [
     ...(context.presentPlace
@@ -1741,7 +1773,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(offered.actorIds.some((actor) => activeWishes(context, actor).length)
             ? [
                 'If their aim changes, revise it in place with {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"their exact active Wish ID","text":"full revised first-person aim","source":["self"]}. To give it up include "retire":"withdrawn". Never copy an existing aim into a new Wish.',
-                'For a completed deed, give it a line {"id":"...","kind":"narration","actors":["performer ID"],"text":"..."}. If THIS exchange achieves an active Wish, add {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact active Wish ID","retire":"fulfilled","source":["line ID"]} in keep. Cite the actual deed or decisive words, both contributions when needed. A personal deed needs no spoken acknowledgment. For outcomeOnly allow fulfillment alone. Leave claims, attempts and unfinished work open.',
+                'Put each visible deed in lines as {"id":"...","kind":"narration","actors":["performer ID"],"text":"..."}. For each owner whose whole aim is achieved here, add {"class":"desire","owner":"resident ID","for":["same resident ID"],"replace":"exact active Wish ID","retire":"fulfilled","source":["line ID"]} in keep. Cite the actual deed or decisive words, both contributions when needed. A personal deed needs no spoken acknowledgment. For outcomeOnly allow fulfillment alone. Leave claims, attempts and unfinished work open.',
               ]
             : []),
           RELATIONSHIP_DIRECTION,
@@ -1759,7 +1791,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           (review
             ? "Return one JSON object with lines, afterwards and optional keep."
             : "Return one flat JSON object with lines and an optional keep array.") +
-            " Use up to eight short lines with actual participant IDs. Let both speak in a conversation. A visible deed can stand alone without dialogue. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
+            " Use up to eight short spoken lines with actual participant IDs. Let both speak in a conversation. A visible deed goes in lines alongside speech or on its own. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
             ...(review ? { afterwards: {} } : {}),
@@ -1842,8 +1874,8 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             }
           : {}),
         continuity: {
-          ...(meeting && shared
-            ? sharedRecall(context)
+          ...(common
+            ? common
             : {
                 ...capture.context.prompt,
                 ...(meeting && context.groundedChoices ? attributedHistory(context) : {}),
@@ -1886,7 +1918,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           housing: context.housing,
         }),
         ...(meeting && shared
-          ? { privateViews: review ? reviewSeats(context) : capture.context.prompt.relationships }
+          ? { privateViews: review ? reviewSeats(context, common?.entries) : capture.context.prompt.relationships }
           : {}),
         ...(meeting && context.groundedChoices
           ? { speakersHere: context.residents.map(({ characterId, name }) => ({ speakerId: characterId, name })) }

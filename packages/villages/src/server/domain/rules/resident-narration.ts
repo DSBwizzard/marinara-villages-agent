@@ -23,6 +23,7 @@ import {
 } from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
+  RepeatedWish,
   actorContinuityEvidence,
   assertContinuityKnowledge,
   assertContinuityProvenance,
@@ -99,8 +100,11 @@ const encounter = z
         if (lines.length <= 8) return true;
         const speakers = new Map<string, number>();
         for (const l of lines) {
-          if (!l.speakerId || l.kind === "narration") return false;
-          speakers.set(l.speakerId, (speakers.get(l.speakerId) ?? 0) + 1);
+          // A witnessed action counts against the same evidence and text
+          // limits as speech. Never promote a private update to playback.
+          const performer = l.kind === "narration" ? l.actors?.[0] : l.speakerId;
+          if (!performer || (l.kind === "narration" ? l.speakerId : l.actors)) return false;
+          speakers.set(performer, (speakers.get(performer) ?? 0) + 1);
         }
         return (
           speakers.size === 2 &&
@@ -298,13 +302,21 @@ export function meetingAimVersion(
 }
 
 // A private review cannot bypass a stale booking or settle another person's part.
-export function personalMeetingAim(v: ContinuityVersion | undefined, bookedWish?: string) {
+export function personalMeetingAim(
+  v: ContinuityVersion | undefined,
+  bookedWish: string | undefined,
+  peer: { id: string; incarnation: string },
+) {
+  const partner = v?.wishPartner;
+  const isPeer = (a: { id: string; incarnation: string }) => a.id === peer.id && a.incarnation === peer.incarnation;
   return (
-    v?.wishPartner === "personal" &&
+    !!v &&
+    (partner === "personal"
+      ? !v.about.length
+      : typeof partner === "object" && isPeer(partner) && v.about.every(isPeer)) &&
     !v.wishDeed &&
     v.rootId !== bookedWish &&
     !v.wishPlace &&
-    !v.about.length &&
     !v.administrative
   );
 }
@@ -644,6 +656,7 @@ export function acceptResidentNarration(
       episode: prior,
       acceptedIds: [] as string[],
       rejected: prior.rejectedEffects ?? [],
+      reusedWish: undefined,
       replayed: true,
     };
   }
@@ -1253,7 +1266,11 @@ function prepareResidentNarration(
                     (p.id + "-encounter" === past.opportunity?.id ||
                       (!!past.sceneId && sceneMeeting(state, p, new Set([past.id]))?.id === past.id)) &&
                     (bookedMeetingAim(state, p) === proposal.replace ||
-                      personalMeetingAim(meetingAimVersion(state, p, proposal.replace)?.v, p.wishId)) &&
+                      p.actors.some(
+                        (a) =>
+                          a.id === line.actorId &&
+                          personalMeetingAim(meetingAimVersion(state, p, proposal.replace)?.v, p.wishId, a),
+                      )) &&
                     p.actors.some((a) => a.id === reflector) &&
                     p.actors.some((a) => a.id === line.actorId) &&
                     p.actors.every((a) => continuityActor(state, a.id)?.incarnation === a.incarnation),
@@ -1369,17 +1386,26 @@ function prepareResidentNarration(
     }
     effects.push(effect);
   }
+  let reusedWish: string | undefined;
   let continuity = state.continuity,
     selection: ReturnType<typeof selectSceneEffects>;
   for (;;) {
     selection = selectSceneEffects(effects, value.requires);
-    if (selection.held) return { result: { ...selection, episode: undefined, replayed: false }, provisional };
+    if (selection.held)
+      return { result: { ...selection, episode: undefined, replayed: false, reusedWish: undefined }, provisional };
     continuity = state.continuity;
+    reusedWish = undefined;
     let failed = false;
     for (const id of selection.acceptedIds) {
       const keep = prepared.get(id);
       try {
         if (keep) {
+          // As with an explicit pursuit, the current choice takes priority
+          // over an optional review that would close its own aim.
+          memoryRequire(
+            !reusedWish || keep.write.target?.id !== reusedWish || !keep.write.retire,
+            "A continuing Wish cannot close in the same review",
+          );
           assertCurrentOfferDecision(state, keep.write, capture.context.at);
           continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
         }
@@ -1410,6 +1436,19 @@ function prepareResidentNarration(
           );
         }
       } catch (error) {
+        // A personal decision may propose the same Wish again. Preserve
+        // the decision without rewriting the original or guessing a link.
+        if (
+          error instanceof RepeatedWish &&
+          reflector &&
+          !value.encounter &&
+          !keep?.write.target &&
+          keep?.write.owner?.id === reflector &&
+          keep.write.holders.length === 1
+        ) {
+          reusedWish = error.existingId;
+          continue;
+        }
         effects.find((row) => row.id === id)!.failure = String(error).slice(0, 2000);
         failed = true;
       }
@@ -1513,5 +1552,5 @@ function prepareResidentNarration(
   assertContinuityRetention(continuity, episodes);
   state.continuity = continuity;
   state.episodes = episodes;
-  return { result: { ...selection, episode: episodes.records.at(-1)!, replayed: false }, provisional };
+  return { result: { ...selection, episode: episodes.records.at(-1)!, replayed: false, reusedWish }, provisional };
 }

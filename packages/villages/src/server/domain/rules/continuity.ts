@@ -532,6 +532,57 @@ export function witnessedMemoryText(sources: ContinuityEvidence[]) {
     .join("\n");
 }
 
+// A new reaction can restate an active aim. Compare the owner's current
+// terms, never a bystander's account or another incarnation's history.
+export class RepeatedWish extends Error {
+  constructor(readonly existingId?: string) {
+    super("Memory: The owner already has this Wish");
+  }
+}
+
+function checkDistinctWish(
+  collection: ContinuityCollection,
+  holder: ContinuityHolder,
+  proposal: ContinuityVersion,
+  context: ContinuityAdmission,
+) {
+  if (
+    !collection.versions.some(
+      (v) => v.class === "desire" && v.rootId !== proposal.rootId && v.text.trim() === proposal.text.trim(),
+    )
+  )
+    return;
+  const key = continuityHolderKey(holder);
+  const blocked = continuityProtectionUnits(collection, holder, new Map());
+  for (const unit of context.blockedSources?.[key] ?? []) blocked.add(unit);
+  const matches = continuityViews(collection, holder, context.at, blocked).filter(
+    ({ current, owner, version: v }) =>
+      current &&
+      owner &&
+      continuityHolderKey(owner) === key &&
+      v.rootId !== proposal.rootId &&
+      v.class === "desire" &&
+      !v.closed &&
+      !v.parentId &&
+      v.text.trim() === proposal.text.trim() &&
+      v.wishDeed === proposal.wishDeed &&
+      same(v.wishPlace, proposal.wishPlace) &&
+      same(v.wishPartner, proposal.wishPartner) &&
+      v.about.length === proposal.about.length &&
+      v.about.every((a) => proposal.about.some((b) => a.id === b.id && a.incarnation === b.incarnation)),
+  );
+  if (matches.length) {
+    const [only] = matches;
+    const fitted =
+      only &&
+      !only.repaired &&
+      context.supplied.some(
+        (t) => t.id === only.id && t.recordRevision === only.recordRevision && t.heads[key] === only.headRevision,
+      );
+    throw new RepeatedWish(matches.length === 1 && fitted ? only.id : undefined);
+  }
+}
+
 /** One common write; the feature commits its result with the episode/native receipts in the Village CAS. */
 export function applyContinuityWrite(
   collection: ContinuityCollection,
@@ -1010,6 +1061,8 @@ export function applyContinuityWrite(
           "duplicate current room description",
         );
     }
+    if (ownAccount && kind === "desire" && !parentId && !write.retire && (write.current ?? head?.current ?? true))
+      checkDistinctWish(collection, holder, version, context);
     created.push(version);
     record.heads[key] = {
       holder: structuredClone(holder),

@@ -22,7 +22,9 @@ When the current Wish fits alongside the conversation, an ordinary Scene or Whis
 
 An outing booked for a personal Wish can use a spare Activity update while the resident is alone there. The visit can stay quiet, end in an unsuccessful attempt or produce a completed action. The outcome belongs to the resident. A booking, attendance or the passage of time alone leaves the goal open.
 
-At a later free-time decision, the owner can review a remark they heard in a completed meeting, including a meeting played in the player’s Scene. The conversation and the same current Wish must still be available to that resident. An answer from any companion can meet a goal explicitly defined that way. Other delayed completions require the same Wish version and a suitable companion on the booking. A private review can record progress or a setback. It cannot establish a physical deed, satisfy a place requirement, change another person’s knowledge or make a promise binding.
+Repeating the same active Wish with the same terms leaves one goal. A new outing or invitation can continue that Wish when the resident had exactly one matching version available. A different person, place or deed can make it a separate goal. A forgotten or closed Wish does not prevent a fresh one.
+
+At a later free-time decision, the owner can review a remark they heard in a completed meeting, including a meeting played in the player’s Scene. The conversation and the same current Wish must still be available to that resident. If the answer itself meets their goal, it can count when it comes from the person they wanted to hear from, even if someone else arranged the meeting. An answer from any companion can count for a goal explicitly defined that way. Other delayed completions require the same Wish version and a suitable companion on the booking. A private review can record progress or a setback. It cannot establish a physical deed, satisfy a place requirement, change another person’s knowledge or make a promise binding.
 
 ## Authority and individual knowledge
 
