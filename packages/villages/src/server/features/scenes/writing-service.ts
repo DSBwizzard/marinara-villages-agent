@@ -745,6 +745,7 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
+        const canHearAnswer = remote && singleSpeech && !selectedContext.protections.length;
         const format = remote
           ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
@@ -838,7 +839,9 @@ export function createSceneWriting({
           ],
           metadata: [
             ...references
-              .filter((part) => background(part) && (reaction || part.block.evidenceId !== "wish-outcomes"))
+              .filter(
+                (part) => background(part) && (reaction || canHearAnswer || part.block.evidenceId !== "wish-outcomes"),
+              )
               .map(({ block }) => block),
             {
               text: asides?.length

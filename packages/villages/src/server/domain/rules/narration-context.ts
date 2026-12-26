@@ -1570,12 +1570,16 @@ export function narrationContinuityContext(
     // Project only an owner's fitted current aim, separately from common
     // history. Drop this optional judgment before displacing conversation.
     const privateWhisper = action?.kind === "whisper" && !action.proposal;
+    const voice = passage?.kind === "voice";
     if (
-      ((passage?.kind === "room" && !passage.privateGuidance && !scene.unawareOccupants?.length) || privateWhisper) &&
+      ((passage?.kind === "room" && !passage.privateGuidance && !scene.unawareOccupants?.length) ||
+        privateWhisper ||
+        voice) &&
       !continuityConstraints(state.continuity, [...actors, room]).length
     ) {
-      const instruction =
-        'Private Wishes for each owner alone. Never reveal them as common knowledge. Only if a whole Wish comes true now, include {"owner":"ID","fulfilled":"h:N","by":"actual contributor ID","via":"deed"} beside any changed views in one private [memories] array. Mark the completed deed [action ID]: in its own paragraph. Use via "words" only when speaking itself achieves the aim. For a second contribution add "also":{"by":"ID","via":"words"} or cite a second deed. Claims, attempts and plans do not complete a deed.\n';
+      const instruction = voice
+        ? 'Private question for the addressed resident alone. If the player’s words alone just answered it in full, add "fulfilled":"h:N" to the object containing words. Never repeat the private record.\n'
+        : 'Private Wishes for each owner alone. Never reveal them as common knowledge. Only if a whole Wish comes true now, include {"owner":"ID","fulfilled":"h:N","by":"actual contributor ID","via":"deed"} beside any changed views in one private [memories] array. Mark the completed deed [action ID]: in its own paragraph. Use via "words" only when speaking itself achieves the aim. For a second contribution add "also":{"by":"ID","via":"words"} or cite a second deed. Claims, attempts and plans do not complete a deed.\n';
       const aims = [];
       const wishPart: Part = {
         ...emptyPart(),
@@ -1603,6 +1607,8 @@ export function narrationContinuityContext(
         const ref = actorRefs.get(JSON.stringify([entry.for, entry.id]));
         if (!ref || !view || view.repaired || view.version.administrative) continue;
         const { wishPartner: partner, wishPlace: place } = view.version;
+        // The far side of a doorway can receive an answer, never a sighting.
+        if (voice && (partner !== "personal" || place || view.version.wishDeed || view.version.about.length)) continue;
         if (place && (place.placeId !== room.placeId || place.zoneId !== room.zoneId)) continue;
         if (
           typeof partner === "object" &&

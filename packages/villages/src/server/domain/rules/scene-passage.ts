@@ -63,13 +63,23 @@ const legacyDoorway = z
   .strict();
 
 // The address fixes the speaker and audience. Never extract a quotation from mixed prose.
-function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: string) => string | undefined) {
+function spokenAnswer(
+  raw: string,
+  speaker: string,
+  resolveSpeaker?: (name: string) => string | undefined,
+  allowAnswer = false,
+) {
+  let fulfilled: unknown;
   const explicit = raw.startsWith("{") || raw.startsWith("\x60\x60\x60");
   if (explicit) {
     const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
-    const answer = z.object({ words: text }).strict().safeParse(value);
+    const answer = z
+      .object({ words: text, ...(allowAnswer && { fulfilled: z.unknown().optional() }) })
+      .strict()
+      .safeParse(value);
     if (!answer.success) return;
     raw = answer.data.words;
+    fulfilled = answer.data.fulfilled;
   }
   const label = /^([^:\r\n\[\]{}"“”]+):[ \t]+/u.exec(raw);
   if (label && resolveSpeaker?.(label[1]) === speaker) raw = raw.slice(label[0].length);
@@ -77,9 +87,10 @@ function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: stri
   // inside narration. Validate the entire line and keep its punctuation.
   if (explicit) {
     const check = raw.replace(/(?<=\p{L} )(?:"([\p{L}\p{M}]+)"|“([\p{L}\p{M}]+)”)(?= \p{L})/u, "$1$2");
-    if (check !== raw && !/["“”‘]/u.test(check) && singleSpeakerWords(check)) return text.safeParse(raw).data;
+    if (check !== raw && !/["“”‘]/u.test(check) && singleSpeakerWords(check))
+      return { words: text.safeParse(raw).data, fulfilled };
   }
-  return text.safeParse(singleSpeakerWords(raw)).data;
+  return { words: text.safeParse(singleSpeakerWords(raw)).data, fulfilled };
 }
 
 export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);
@@ -132,8 +143,11 @@ export function readScenePassage(
   if (raw.length > MODEL_JSON_MAX_CHARACTERS) return limits;
   if (scope.kind === "voice") {
     if (scope.actors.length !== 1) return invalid;
-    const words = spokenAnswer(raw, scope.actors[0], resolveSpeaker);
-    return words
+    const owner = scope.actors[0];
+    const parsed = spokenAnswer(raw, owner, resolveSpeaker, !!wishOutcomes);
+    const ref = parsed?.fulfilled;
+    const answered = typeof ref === "string" && wishOutcomes?.[ref] === owner;
+    return parsed?.words
       ? {
           value: {
             segments: [
@@ -141,9 +155,22 @@ export function readScenePassage(
                 kind: "dialogue",
                 speakerId: scope.actors[0],
                 targetId: "player",
-                text: words,
+                text: parsed.words,
               },
             ],
+            ...(answered && {
+              keep: [
+                {
+                  class: "desire",
+                  owner,
+                  for: [owner],
+                  replace: ref,
+                  retire: "fulfilled",
+                  independent: true,
+                  source: [{ spoken: 1 }],
+                },
+              ],
+            }),
           },
         }
       : invalid;
