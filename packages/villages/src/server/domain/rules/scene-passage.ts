@@ -17,6 +17,8 @@ export type ScenePassage = {
   publicLines?: true;
   /** A named resident may invite planning. This never establishes terms or consent. */
   planners?: string[];
+  /** Named villagers offered a witnessed Wish disclosure in this request. */
+  wishSpeakers?: string[];
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
@@ -120,6 +122,9 @@ const reaction = z
   })
   .strict();
 
+const disclosure = z
+  .object({ owner: z.string().min(1), shared: z.union([z.literal("new"), z.string().regex(/^h:\d+$/)]) })
+  .strict();
 const contribution = z.object({ by: z.string().min(1), via: z.enum(["deed", "words"]) }).strict();
 const fulfillment = contribution.extend({
   owner: z.string().min(1),
@@ -210,16 +215,13 @@ export function readScenePassage(
     const actor = publicRoom && passageSpeakerLabel(label) && resolveSpeaker?.(label, true);
     return !!actor && scope.actors.includes(actor);
   }
+  const assessments = z
+    .array(scope.wishSpeakers ? z.union([reaction, fulfillment, disclosure]) : z.union([reaction, fulfillment]))
+    .max(8);
   function splitAssessment(value: string) {
     const footer = /\n[ \t]*\[[a-z]+(?:[ \t]+memories)?\]:[ \t]*(\[.*\])$/iu.exec(value);
     const data = footer && parseSceneObject('{"rows":' + footer[1] + "}");
-    const rows =
-      data &&
-      Object.keys(data).length === 1 &&
-      z
-        .array(z.union([reaction, fulfillment]))
-        .max(8)
-        .safeParse(data.rows).data;
+    const rows = data && Object.keys(data).length === 1 && assessments.safeParse(data.rows).data;
     if (
       footer &&
       rows &&
@@ -300,10 +302,7 @@ export function readScenePassage(
         !trailer.startsWith("\n") ||
         !data ||
         Object.keys(data).length !== 1 ||
-        !z
-          .array(z.union([reaction, fulfillment]))
-          .max(8)
-          .safeParse(data.rows).success
+        !assessments.safeParse(data.rows).success
       )
         return invalid;
       // A bracketed stage direction after private data stays private.
@@ -699,6 +698,37 @@ export function readScenePassage(
           : undefined;
       const pairs = new Set<string>();
       const keep = batch.flatMap<unknown>((raw) => {
+        const share = scope.wishSpeakers && disclosure.safeParse(raw).data;
+        if (share && publicRoom && everyoneAware && scope.wishSpeakers?.includes(share.owner)) {
+          const { owner, shared } = share;
+          const existing = shared !== "new";
+          if (existing && wishOutcomes?.[shared] !== owner) return [];
+          const lines = segments.filter((s) => s.kind === "dialogue" && s.speakerId === owner && !s.narratorOnly);
+          // Never guess which words to save, or treat the same line as two separate goals.
+          if (
+            lines.length !== 1 ||
+            segments.some((s) => s.contributorId === owner) ||
+            batch.some((item) => item !== raw && disclosure.safeParse(item).data?.owner === owner)
+          )
+            return [];
+          if (existing && batch.some((item) => fulfillment.safeParse(item).data?.fulfilled === shared)) return [];
+          const line = lines[0];
+          line.id = "reaction-" + (segments.indexOf(line) + 1);
+          // Never inherit private subjects or edit the owner's aim.
+          return [
+            {
+              class: "desire",
+              owner,
+              for: existing ? ["player"] : [owner, "player"],
+              ...(existing && { replace: shared }),
+              about: [],
+              current: true,
+              text: line.text,
+              source: [{ segment: line.id }],
+              independent: true,
+            },
+          ];
+        }
         const result = wishOutcomes && fulfillment.safeParse(raw).data;
         if (result && wishOutcomes) {
           const { owner, fulfilled, also } = result;

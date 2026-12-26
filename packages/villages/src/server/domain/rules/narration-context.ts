@@ -366,6 +366,20 @@ export function narrationContinuityContext(
   const privateWhisper = action?.kind === "whisper" && !action.proposal;
   const voice = passage?.kind === "voice";
   const wishFocus = new Map<string, string>();
+  const learnedWishes = new Map(
+    views
+      .filter(
+        (v) =>
+          passage?.kind === "room" &&
+          v.holder.kind === "actor" &&
+          v.holder.id === "player" &&
+          v.version.class === "desire" &&
+          v.current &&
+          !v.repaired &&
+          !v.version.closed,
+      )
+      .map((v) => [v.id, v]),
+  );
   if (
     ((passage?.kind === "room" && !passage.privateGuidance && !scene.unawareOccupants?.length) ||
       privateWhisper ||
@@ -412,16 +426,40 @@ export function narrationContinuityContext(
         wishFocus.set(holder.id, choices[0].id);
         continue;
       }
+      // A follow-up can refer to the aim the owner just voiced without repeating its words.
+      const last = passage?.kind === "room" && sharedRoom ? history.episodes.at(-1) : undefined;
       const ranked = rankRecallText(choices, recallQuery, (v) => v.version.text)
         .map(({ row, score }) => ({
           row,
           score,
           meaning: recall?.(row.version.text, 1) ?? 0,
           situated: !!row.version.wishPlace || typeof row.version.wishPartner === "object",
+          voiced:
+            !!last &&
+            [row, learnedWishes.get(row.id)].some((account) =>
+              account?.version.sources.some(
+                (s) =>
+                  s.episodeId === last.id &&
+                  s.kind === "speech" &&
+                  s.actorId === holder.id &&
+                  last.segments.some((line) => line.id === s.unitId && line.perceivedBy.player === "words"),
+              ),
+            ),
         }))
-        .sort((a, b) => b.meaning - a.meaning || b.score - a.score || Number(b.situated) - Number(a.situated));
+        .sort(
+          (a, b) =>
+            b.meaning - a.meaning ||
+            b.score - a.score ||
+            Number(b.situated) - Number(a.situated) ||
+            Number(b.voiced) - Number(a.voiced),
+        );
       const [first, second] = ranked;
-      if (first.meaning !== second.meaning || first.score !== second.score || first.situated !== second.situated)
+      if (
+        first.meaning !== second.meaning ||
+        first.score !== second.score ||
+        first.situated !== second.situated ||
+        first.voiced !== second.voiced
+      )
         wishFocus.set(holder.id, first.row.id);
     }
   }
@@ -1683,10 +1721,16 @@ export function narrationContinuityContext(
         const source = continuityKnowledge(view, state.seed, episodeId);
         wishPart.sources[ref] = source;
         (wishPart.provenance[key] ??= []).push(continuitySourceUnit(source));
+        // Re-disclosure can refresh the player's snapshot. Capture its revision without
+        // supplying its wording or granting a private reply authority over that snapshot.
+        const learned = learnedWishes.get(view.id);
         wishPart.targets.push({
           id: view.id,
           recordRevision: view.recordRevision,
-          heads: { [key]: view.headRevision },
+          heads: {
+            [key]: view.headRevision,
+            ...(learned && { [continuityHolderKey(learned.holder)]: learned.headRevision }),
+          },
         });
         wishPart.offered.push({ holder, ids: [view.id] });
         wishPart.episodeIds.push(...view.version.sources.map((s) => s.episodeId));

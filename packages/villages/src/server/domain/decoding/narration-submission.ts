@@ -41,6 +41,7 @@ const scenePassage = z
     privateGuidance: z.literal(true).optional(),
     publicLines: z.literal(true).optional(),
     planners: z.array(id).max(32).optional(),
+    wishSpeakers: z.array(id).max(32).optional(),
     boundedNotes: z.literal(true).optional(),
     meetLocal: z.literal(true).optional(),
     contributions: z
@@ -60,6 +61,8 @@ const scenePassage = z
       (p.kind !== "voice" || p.actors.length === 1) &&
       (p.kind !== "doorway" || p.actors.length > 0) &&
       (!p.publicLines || (p.kind !== "voice" && !p.privateGuidance && p.actors.length > 0)) &&
+      (!p.wishSpeakers ||
+        (p.kind === "room" && p.publicLines && p.wishSpeakers.every((id) => p.actors.includes(id)))) &&
       (!p.privateGuidance || p.kind === "room"),
   );
 const subjects = z

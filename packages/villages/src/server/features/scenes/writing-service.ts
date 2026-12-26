@@ -521,6 +521,7 @@ export function createSceneWriting({
       publicLines = false,
       planners: string[] = [],
       reaction: boolean | "named" = false,
+      wishSpeakers: string[] = [],
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -541,6 +542,7 @@ export function createSceneWriting({
           ...passage,
           boundedNotes: true,
           ...(planners.length && { planners }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -745,6 +747,8 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
+        const wishSpeakers =
+          reaction && !unaware.size ? named.filter((id) => village.villagers.some((v) => v.characterId === id)) : [];
         const canHearAnswer = remote && singleSpeech && !selectedContext.protections.length;
         const format = remote
           ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
@@ -870,6 +874,17 @@ export function createSceneWriting({
                 : "",
             },
             { text: exchange ? subject : peers ? "" : changes },
+            ...(wishSpeakers.length
+              ? [
+                  {
+                    evidenceId: "wish-sharing",
+                    optional: "memory" as const,
+                    text:
+                      'Only if a villager deliberately tells the player a lasting Wish in their sole spoken line, add {"owner":"ID","shared":"new"} to [memories]. For an existing Wish use its supplied ref instead of "new". Skip passing wants and completed aims. Eligible speakers ' +
+                      JSON.stringify(wishSpeakers),
+                  },
+                ]
+              : []),
           ],
           circumstances: [
             ...references.filter((part) => !background(part)).map(({ block }) => block),
@@ -918,6 +933,7 @@ export function createSceneWriting({
             labels.length > 0,
             planning.map((p) => p.id),
             reaction && namedSubjects ? "named" : reaction,
+            wishSpeakers,
           ),
         };
       }
