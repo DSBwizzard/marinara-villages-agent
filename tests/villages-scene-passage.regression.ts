@@ -2512,21 +2512,61 @@ async function checkSharedExperience(trailer: string) {
       });
       assert.equal(entry.statusCode, 200, entry.body);
       assert.deepEqual(entry.json().session.activeIds.toSorted(), guest ? ["kit", "mara"] : ["mara"]);
+      if (scenario === "pair") {
+        const tight = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+        try {
+          const fit = tight.model.fitContext;
+          let triedBoth = false;
+          tight.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            const prompt = messages.map((m) => m.content).join("\n");
+            if (!prompt.includes(words)) return result;
+            if (prompt.includes("Is the paving wet?")) triedBoth = true;
+            return { ...result, messages: [], trimmed: true };
+          };
+          tight.model.chatComplete = async (messages) => {
+            const prompt = messages.map((m) => m.content).join("\n");
+            assert(triedBoth && prompt.includes("Is the paving wet?"), "The direct answer keeps its place.");
+            assert(!prompt.includes(words) && !prompt.includes("I trust them and want more."));
+            return { content: "Mara nods.", finishReason: "stop" };
+          };
+          await send(tight, "paving-return", "What about the paving?");
+        } finally {
+          await tight.stop();
+        }
+      }
       host.model.chatComplete = async (messages) => {
         const prompt = messages.map((m) => m.content).join("\n");
-        for (const stale of [
-          words,
-          answer,
-          deed,
-          "I trust them and want more.",
-          "Shall we wait?",
-          "Is the paving wet?",
-        ])
+        // Only the first return can recall the present opinion alongside the exact
+        // words or deed behind it. A guest or corrected evidence blocks both.
+        assert.equal(prompt.includes("I trust them and want more."), shared);
+        assert.equal(prompt.includes(words), scenario === "pair");
+        assert.equal(prompt.includes(deed), silent);
+        if (shared) {
+          const note = messages.find((m) => m.content.includes("I trust them and want more."))!;
+          assert(note.content.includes("Earlier exchange") && note.content.includes(silent ? deed : words));
+          assert(note.content.includes("Private Perspectives"));
+        }
+        for (const stale of [answer, "Shall we wait?", "Is the paving wet?", "I try to hand Mara the page."])
           assert(!prompt.includes(stale));
         assert(!messages.some((m) => m.role === "assistant"));
         return { content: "Mara folds her umbrella.", finishReason: "stop" };
       };
       await send(host, "greeting", "Good morning.");
+      if (scenario === "pair") {
+        // A player can use the same request ID as the automatic opening.
+        const next = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+        try {
+          next.model.chatComplete = async (messages) => {
+            const prompt = messages.map((m) => m.content).join("\n");
+            assert(!prompt.includes(words) && !prompt.includes("I trust them and want more."));
+            return { content: "Mara nods.", finishReason: "stop" };
+          };
+          await send(next, "small-talk", "Milk?");
+        } finally {
+          await next.stop();
+        }
+      }
       host.model.chatComplete = async (messages) => {
         calls++;
         const prompt = messages.map((m) => m.content).join("\n");
