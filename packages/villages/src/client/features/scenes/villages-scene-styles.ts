@@ -1,4 +1,5 @@
 import { STORYBOOK_DAY_PALETTE, STORYBOOK_NIGHT_PALETTE } from "../../shared/desk-styles.js";
+import { STORYBOOK_VILLAGER_CARD } from "../../shared/storybook-colors.js";
 const tag = "marinara-capability-villages";
 
 /** Package-owned presentation; Engine source and ordinary Home tabs stay intact. */
@@ -108,7 +109,7 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .villages-scene-move-venues h4 { margin:0; font-size:1.55rem; overflow-wrap:anywhere; }
 .villages-scene-move-venues .villages-scene-move-map-name { font-size:1.25rem; font-weight:500; }
 .villages-scene-move-cards { --art-height:clamp(3rem,min(23vw,15dvh),8rem); display:grid; grid-template:repeat(2,calc(var(--art-height) + 3.3rem))/repeat(2,minmax(0,1fr)); gap:.55rem; padding:0; margin:0; list-style:none; }
-.villages-founding-dialog.villages-scene-move .villages-scene-move-cards button { display:flex; flex-direction:column; width:100%; height:100%; overflow:hidden; padding:0; background:var(--menu-card,var(--primary)); border-color:var(--menu-card-line,var(--border)); }
+.villages-founding-dialog.villages-scene-move .villages-scene-move-cards button { display:flex; flex-direction:column; width:100%; height:100%; overflow:hidden; padding:0; background:${STORYBOOK_VILLAGER_CARD}; border-color:var(--menu-card-line,var(--border)); }
 .villages-scene-move-cards button > span { display:grid; position:relative; place-items:center; width:100%; height:var(--art-height); flex:none; }
 .villages-scene-move-cards svg { width:1.8rem; height:1.8rem; }
 .villages-scene-move-cards img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }

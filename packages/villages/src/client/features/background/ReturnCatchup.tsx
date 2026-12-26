@@ -52,10 +52,10 @@ const styles = `
   .villages-catchup-overlay[data-zone-list] .villages-catchup-chip {
     position:absolute; inset-block-start:var(--zone-chip); inset-inline-end:0;
   }
-  .villages-catchup-overlay[data-zone-pager] .villages-catchup-chip {
+  .villages-catchup-overlay:is([data-zone-pager],[data-phone-settings]) .villages-catchup-chip {
     width:44px; height:44px; justify-content:center; padding:0; font-size:0;
   }
-  .villages-catchup-overlay[data-zone-pager] .villages-catchup-chip::before {
+  .villages-catchup-overlay:is([data-zone-pager],[data-phone-settings]) .villages-catchup-chip::before {
     content:""; width:18px; height:18px; border-radius:50%; border:2px solid;
     background:linear-gradient(currentColor,currentColor) center 3px / 2px 7px no-repeat,
       linear-gradient(currentColor,currentColor) 9px 8px / 5px 2px no-repeat;

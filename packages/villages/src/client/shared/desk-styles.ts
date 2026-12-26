@@ -77,7 +77,7 @@ export const DESK_STYLES = `
 .${P}-workspace-content .${P}-menu-content :is(input:not([type="checkbox"],[type="radio"]),select,textarea){background:var(--menu-field);color:var(--foreground);border:1px solid var(--menu-field-border);border-radius:8px;font:400 17px/1.4 var(--menu-font)}
 .${P}-workspace-content .${P}-menu-content>.${P}-field:first-child>.${P}-label{font-size:24px}
 .${P}-workspace-content .villages-scene-guide{margin:0 0 12px;max-width:42rem}
-.${P}-workspace-content .villages-scene-guide summary{min-height:44px;line-height:1.4;padding:9px 0;cursor:pointer}
+.${P}-workspace-content .villages-scene-guide summary{width:fit-content;min-height:44px;line-height:1.4;padding:9px 0;cursor:pointer}
 .${P}-workspace-content .villages-scene-guide p{line-height:1.55;margin:0 0 14px}
 .${P}-workspace-content .${P}-model-rows{background:none;border:0;border-radius:0;border-block:1px solid var(--border)}
 .${P}-workspace-content .${P}-model-rows>.${P}-model-row{padding:12px 6px;gap:4px 12px;grid-template-columns:28px minmax(0,1fr) minmax(0,1fr) 14px;font:16px/1.35 var(--menu-font)}

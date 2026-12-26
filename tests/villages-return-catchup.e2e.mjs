@@ -312,8 +312,18 @@ await withBrowser(browser, async () => {
         .getByRole("navigation", { name: mobile ? "Village exploration" : "Village navigation", exact: true })
         .getByRole("button", { name: mobile ? "More" : "Settings", exact: true })
         .click();
-      if (mobile) await page.getByRole("combobox", { name: "Section", exact: true }).selectOption("repair");
-      else await page.getByRole("button", { name: "REPAIR", exact: true }).click();
+      if (mobile) {
+        const picker = page.getByRole("combobox", { name: "Section", exact: true });
+        const guide = page.getByText("How Scenes work", { exact: true });
+        await expect(guide).toBeVisible();
+        await expect(chip).toBeVisible();
+        const trigger = await chip.boundingBox();
+        const menu = await picker.boundingBox();
+        const summary = await guide.boundingBox();
+        assert(trigger.y >= menu.y + menu.height, "Catch-up clears the Settings picker");
+        assert(trigger.x >= summary.x + summary.width, "The Scene guide remains a separate touch target");
+        await picker.selectOption("repair");
+      } else await page.getByRole("button", { name: "REPAIR", exact: true }).click();
       const repair = page.locator(".villages-repair");
       await expect(repair).toBeVisible();
       await checkGeometry(repair, repair.locator(".repair-chrome"), "repair");

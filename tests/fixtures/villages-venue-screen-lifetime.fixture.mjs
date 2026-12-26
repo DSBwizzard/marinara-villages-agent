@@ -393,13 +393,19 @@ export async function verifyVenueScreenLifetimes(browser) {
         }
         await f.run(kind);
         await expect.poll(() => f.requests.length).toBe(1);
-        await f.page.getByRole("textbox", { name: "Venue name", exact: true }).fill(" Newer name ");
+        const title = f.page.getByRole("textbox", { name: "Venue name", exact: true });
+        await expect(title).not.toBeEditable();
+        // A newer controller draft must survive even when the input is locked for the in-flight save.
+        await f.page.evaluate(() => window.h.edit({ name: " Newer name " }));
+        await expect(title).toHaveValue(" Newer name ");
         const before = await f.read();
         await f.reply(0);
         await settled(f, 0);
         const s = await f.read();
         assert.equal(s.setting, "Reply 0");
         assert.deepEqual(s.venueEditDraft, before.venueEditDraft);
+        await expect(title).toBeEditable();
+        await expect(title).toHaveValue(" Newer name ");
         await f.finish();
       }
       for (const hydrate of [false, true]) {
