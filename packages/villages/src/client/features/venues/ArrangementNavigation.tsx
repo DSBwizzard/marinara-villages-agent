@@ -4,9 +4,15 @@ import { ELEMENT_TAG as P } from "../../shared/constants.js";
 import { VenuePeoplePicker, type VenuePerson } from "./VenueManage.js";
 
 export type ArrangementKind = "home" | "work" | "runners";
-export type ArrangementPage = { kind: ArrangementKind; personId?: string; adding?: boolean; zoneId?: string };
+export type ArrangementPage = {
+  kind: ArrangementKind;
+  personId?: string;
+  returnToId?: string;
+  adding?: boolean;
+  zoneId?: string;
+};
 export function arrangementBack(page: ArrangementPage): ArrangementPage | null {
-  if (page.personId || page.adding) return { kind: page.kind, zoneId: page.zoneId };
+  if (page.personId || page.adding) return { kind: page.kind, zoneId: page.zoneId, returnToId: page.personId };
   return null;
 }
 export const arrangementAddLabel = (kind: ArrangementKind) =>
@@ -54,8 +60,9 @@ export function ArrangementSummary({
       {(zoneId === "exterior" ? [] : (["home", "work"] as const)).map((kind) => (
         <VenueZoneRow
           key={kind}
+          icon={kind === "home" ? "house" : "work"}
           name={arrangementLabel(kind, !!zoneId)}
-          accessLabel={String(arrangementIds(place, kind, zoneId).length)}
+          accessLabel={String(arrangementIds(place, kind, zoneId).length || "None")}
           disabled={disabled}
           onOpen={() => onOpen(kind)}
         />
@@ -83,6 +90,7 @@ export function ArrangementRoster({
     <section className="villages-manage">
       <VenuePeoplePicker
         key={String(page.adding)}
+        initialPersonId={page.returnToId}
         title={arrangementLabel(page.kind, !!zoneId)}
         people={people
           .filter((row) => page.kind !== "work" || row.id !== "player")

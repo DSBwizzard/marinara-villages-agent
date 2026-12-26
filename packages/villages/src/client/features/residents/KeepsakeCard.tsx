@@ -32,12 +32,15 @@ export function KeepsakeCard({ scope, gift }: { scope: string; gift: Keepsake })
     }
   }
   return (
-    <figure style={{ margin: "1rem 0", maxWidth: "28rem" }}>
+    <figure className="villages-keepsake">
       {image ? (
         <img src={image} alt={gift.caption} style={{ display: "block", width: "100%", borderRadius: "6px" }} />
       ) : null}
       <figcaption>
-        {gift.caption} · {gift.sender} · {new Date(gift.at).toLocaleDateString()}
+        <strong>{gift.caption}</strong>
+        <small>
+          {gift.sender}, {new Date(gift.at).toLocaleDateString()}
+        </small>
       </figcaption>
       {!image ? (
         <button type="button" disabled={busy} onClick={() => void illustrate()}>

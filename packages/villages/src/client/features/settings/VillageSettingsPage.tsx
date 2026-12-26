@@ -88,7 +88,7 @@ export function renderVillageSettingsPage(ports: VillageSettingsPagePorts) {
       ) : (
         <>
           <p>
-            Village timezone · <strong>{snapshot.clock?.timeZone || snapshot.village.timeZone}</strong>
+            Time zone <strong>{snapshot.clock?.timeZone || snapshot.village.timeZone}</strong>
           </p>
           {snapshot ? (
             <section className={`${ELEMENT_TAG}-panel`}>

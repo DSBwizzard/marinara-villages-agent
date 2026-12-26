@@ -1,6 +1,8 @@
+import { PagingArrow } from "../../shared/PagingArrow.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
+import { venueEntranceArtwork } from "../../shared/presentation.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import type {
   PlaceDetail,
@@ -540,27 +542,6 @@ export function PlacesDirectory({
   );
 }
 
-function PagingArrow({ previous = false }: { previous?: boolean }) {
-  return (
-    <span aria-hidden="true">
-      <svg
-        className="mari-rgb-static-icon"
-        viewBox="0 0 24 24"
-        width="22"
-        height="22"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        focusable="false"
-      >
-        <path d="M3.5 12h17M14 6l6.5 6-6.5 6" transform={previous ? "rotate(180 12 12)" : undefined} />
-      </svg>
-    </span>
-  );
-}
-
 function VenueTile({
   venue,
   night,
@@ -575,10 +556,7 @@ function VenueTile({
   onOpen(): void;
 }) {
   const { id, name } = venue;
-  const entrance = venue.zones?.find((zone) => zone.kind === "exterior");
-  const image =
-    (night && entrance?.dayNight ? entrance.nightImage : undefined) ??
-    (entrance?.image === undefined ? venue.presentation.image : entrance.image);
+  const image = venueEntranceArtwork(venue, night);
   return (
     <button type="button" data-exploration-row={id} aria-label={name + ", Venue"} disabled={disabled} onClick={onOpen}>
       <span className={P + "-locations-tile-art"} aria-hidden="true">

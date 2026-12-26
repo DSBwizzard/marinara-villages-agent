@@ -371,9 +371,13 @@ await withBrowser(browser, async () => {
     await expect.poll(() => storybook.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
     await screenshot("venue-fallback");
     assert.equal(sceneRequests.length, 0, "selecting and reading a Venue never starts a Scene");
-    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
-    await showPlaces();
-    if (!mobile) await expect(placesSearch).toHaveValue("Unplaced Venue");
+    if (mobile) {
+      await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+      await showPlaces();
+    } else {
+      await page.getByRole("button", { name: "← Locations", exact: true }).click();
+      await expect(placesSearch).toHaveValue("Unplaced Venue");
+    }
     await page.setViewportSize({ width: mobile ? 1100 : 390, height: 844 });
     await expect(home).toHaveAttribute("data-mobile", String(!mobile));
     await showPlaces();
@@ -459,6 +463,14 @@ await withBrowser(browser, async () => {
       (await Promise.all([heading.boundingBox(), tabs.boundingBox()])).map(({ x, y }) => [x, y]);
     await page.evaluate(() => document.fonts.ready);
     const aboutPosition = await headerPosition();
+    await expect(venue.getByText("Venue managers", { exact: true })).toHaveCount(0);
+    const photo = venue.locator("." + P + "-venue-photo");
+    if (mobile) {
+      assert.deepEqual(await photo.boundingBox(), await venue.boundingBox(), "Artwork fills the mobile Venue");
+      await expect(photo).toHaveCSS("mask-image", "none");
+      assert((await venue.evaluate((node) => getComputedStyle(node, "::before").backgroundImage)).includes("109deg"));
+      await expect(home.locator("." + P + "-explore-nav")).toBeHidden();
+    }
     for (const section of ["Zones", "Assignments", "About"]) {
       await tabs.getByRole("button", { name: section, exact: true }).click();
       if (mobile) {
@@ -468,8 +480,7 @@ await withBrowser(browser, async () => {
       }
       if (section === "Zones") {
         const thumb = venue.locator("." + P + "-venue-zone-thumb").first();
-        if (mobile) await expect(thumb.locator("img")).toBeVisible();
-        else await expect(thumb).toBeHidden();
+        await expect(thumb.locator("img")).toBeVisible();
       }
     }
     if (mobile && height === 580) {
@@ -479,13 +490,36 @@ await withBrowser(browser, async () => {
       const backToZones = venue.locator("." + P + "-venue-navigation button").first();
       const arrival = home.locator("[data-arrival]");
       const scroller = arrival.locator("." + P + "-workspace-content");
-      await expect(list.locator("." + P + "-venue-zone-caption")).toHaveCount(6);
+      const connections = venue.getByRole("button", { name: "Zone connections", exact: true });
+      const link = await connections.boundingBox();
+      const back = await backToZones.boundingBox();
+      assert(link.x > back.x + back.width && link.y === back.y, "Zone connections sits opposite Back");
+      const pages = venue.getByRole("navigation", { name: "Zone pages" });
+      const next = pages.getByRole("button", { name: "Next page" });
+      const previous = pages.getByRole("button", { name: "Previous page" });
+      await expect(previous).toBeDisabled();
       const cards = list.getByRole("button").filter({ has: page.locator("." + P + "-venue-zone-caption") });
-      const [first, second, third] = await Promise.all([0, 1, 2].map((index) => cards.nth(index).boundingBox()));
-      assert(first.y === second.y && first.x < second.x && third.x === first.x && third.y > first.y);
-      await expect
-        .poll(() => scroller.evaluate((node) => node.scrollHeight - node.clientHeight))
-        .toBeLessThanOrEqual(1);
+      const checkPage = async (count, label) => {
+        await expect(cards).toHaveCount(count);
+        await expect(pages).toHaveText(label);
+        await expect(next).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => scroller.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
+      };
+      await checkPage(2, "1 / 3");
+      const [first, second] = await Promise.all([cards.first().boundingBox(), cards.nth(1).boundingBox()]);
+      assert(first.x === second.x && first.y < second.y && first.width > width * 0.8);
+      await page.setViewportSize({ width, height: shell + 568 });
+      await checkPage(3, "1 / 2");
+      await page.setViewportSize({ width, height: shell + 663 });
+      await checkPage(4, "1 / 2");
+      const nextBox = await next.boundingBox();
+      await next.click();
+      await checkPage(2, "2 / 2");
+      assert.deepEqual(await next.boundingBox(), nextBox, "Page arrows stay put on a short final page");
+      await expect(next).toBeDisabled();
+      await previous.click();
+      await page.setViewportSize({ width, height });
+      await checkPage(2, "1 / 3");
       const roomWithArtwork = list.getByRole("button", { name: /^Room 1\b/ });
       await expect(roomWithArtwork.locator("img")).toHaveAttribute("src", roomImage.url);
       await expect(venue.locator("." + P + "-venue-zone-editor")).toHaveCSS("translate", "100%");
@@ -495,7 +529,7 @@ await withBrowser(browser, async () => {
       await expect(venue.getByRole("textbox", { name: "Zone name" })).toHaveValue("Room 1");
       await expect(editor.getByText("Zone name", { exact: true })).toHaveCount(0);
       await expect(editor.getByRole("heading", { name: "Room 1", exact: true })).toHaveCount(0);
-      await expect(editor.getByRole("status").filter({ hasText: "Artwork pending" })).toBeVisible();
+      await expect(editor.getByRole("status").filter({ hasText: "Updating artwork…" })).toBeVisible();
       await editor.getByRole("switch", { name: "Automatic artwork updates" }).scrollIntoViewIfNeeded();
       await expect(editor.getByRole("switch", { name: "Automatic artwork updates" })).toBeInViewport({ ratio: 1 });
       assert(
@@ -527,7 +561,13 @@ await withBrowser(browser, async () => {
       await expect(roomWithArtwork).toBeFocused();
       await expect(backdrop).toHaveAttribute("src", market.presentation.image.url);
       const lastZone = list.getByRole("button", { name: /^Room 5/ });
+      await next.click();
+      await checkPage(2, "2 / 3");
+      await next.click();
+      await checkPage(2, "3 / 3");
       await expect(lastZone).toBeInViewport({ ratio: 1 });
+      const beforeLastZone = await scroller.evaluate((node) => node.scrollTop);
+      assert.equal(beforeLastZone, 0);
       await expect(lastZone.locator("." + P + "-venue-zone-thumb svg")).toBeVisible();
       await lastZone.click();
       await expect(backToZones).toBeFocused();
@@ -539,7 +579,12 @@ await withBrowser(browser, async () => {
       await backToZones.press("Escape");
       await expect(lastZone).toBeFocused();
       await expect(lastZone).toHaveAttribute("aria-current", "true");
-      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(0);
+      await checkPage(2, "3 / 3");
+      await connections.click();
+      await venue.getByRole("button", { name: "← Zones", exact: true }).click();
+      await expect(connections).toBeFocused();
+      await checkPage(2, "3 / 3");
+      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(beforeLastZone);
     }
     await screenshot("arrival");
     await page.keyboard.press("Escape");

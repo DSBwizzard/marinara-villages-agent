@@ -126,9 +126,9 @@ export function useVenueScreenCommands(ports: {
     }
   };
   const saveVenueName = async (place: VillageVenue, name: string) => {
-    if (!isCurrentVenue(place.id) || !name.trim()) return;
+    if (!isCurrentVenue(place.id) || !name.trim()) return false;
     const claim = editor.begin();
-    if (!claim) return;
+    if (!claim) return false;
     claim.onRetire = () => setVenueEditBusy(false);
     setVenueEditBusy(true);
     setVenueEditError("");
@@ -138,11 +138,13 @@ export function useVenueScreenCommands(ports: {
         method: "PUT",
         body: JSON.stringify({ name: name.trim() }),
       });
-      if (!editor.owns(claim)) return;
+      if (!editor.owns(claim)) return false;
       setSnapshot(next);
       setVenueEditDraft((current) => (current?.id === place.id && current.name === name ? null : current));
+      return true;
     } catch (cause) {
       if (editor.owns(claim)) setVenueEditError(messageFrom(cause, "The Venue name could not be saved."));
+      return false;
     } finally {
       if (editor.finish(claim)) setVenueEditBusy(false);
     }

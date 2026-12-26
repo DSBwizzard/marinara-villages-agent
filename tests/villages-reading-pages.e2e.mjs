@@ -46,6 +46,7 @@ await withBrowser(browser, async () => {
     const session = {
       version: 2,
       id: "reading-pages",
+      lore: [{ id: "mill", bookId: "village", bookName: "Village lore", name: "The Mill", targets: ["GM"] }],
       placeId: "mill",
       placeName: "The Mill",
       area: "public",

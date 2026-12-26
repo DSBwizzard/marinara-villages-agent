@@ -191,7 +191,8 @@ await withBrowser(browser, async () => {
       await expect(mail.getByRole("button", { name: "Write back" })).toHaveCount(0);
       assert.equal(readCommands, 2, "an already read former author's letter needs no further publication");
       await page.screenshot({ path: resolve(output, name + "-former.png") });
-      await expect(mail.getByText(/The café garden · Former resident/)).toBeVisible();
+      const caption = mail.locator("figcaption").filter({ hasText: "The café garden" });
+      await expect(caption).toContainText("Former resident");
       if (name === "phone") await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
       await mail.getByRole("button", { name: "Keepsakes", exact: true }).click();
       await expect(mail.getByRole("heading", { name: "Keepsakes Journal" })).toBeVisible();
@@ -200,6 +201,37 @@ await withBrowser(browser, async () => {
       if (name === "phone") {
         await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
         await expect(mail.getByRole("button", { name: "Inbox", exact: true })).toBeVisible();
+        // The index can contain many letters even when the reader only has room for a few rows.
+        const index = createMailboxPresentation(state, state.mailbox, []).mailbox({});
+        const letters = Array.from({ length: 13 }, (_, i) => ({
+          ...index.letters[0],
+          message: { ...index.letters[0].message, id: i ? "note-" + i : "letter", preview: "Letter " + (i + 1) },
+        }));
+        await page.route("**/api/villages/mailbox?*", (route) =>
+          fulfill(route, { json: { ...index, letters, total: letters.length } }),
+        );
+        await page.setViewportSize({ width: 375, height: 620 });
+        await show();
+        const nav = mail.getByRole("navigation", { name: "Letter list pages" });
+        const next = nav.getByRole("button", { name: "Next page" });
+        await expect(next).toBeVisible();
+        const position = await next.boundingBox();
+        const list = mail.locator(".villages-letter-rows");
+        const rows = await list.locator(".villages-letter-row").count();
+        assert(rows >= 2 && rows < letters.length);
+        await list.locator(".villages-letter-row").first().click();
+        await mail.getByRole("button", { name: "← Inbox" }).click();
+        await expect(nav).toContainText("1 /");
+        for (let i = 1; i < Math.ceil(letters.length / rows); i++) {
+          await next.click();
+          await expect(nav).toContainText(i + 1 + " /");
+          assert.deepEqual(await next.boundingBox(), position);
+          assert.equal(await list.evaluate((n) => n.scrollHeight - n.clientHeight), 0);
+        }
+        await expect(next).toBeDisabled();
+        await expect(list).toContainText("Letter 13");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(list).toContainText("Letter 13");
       }
       await page.close();
     });

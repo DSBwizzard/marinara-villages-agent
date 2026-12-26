@@ -8,7 +8,7 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { HomeDateWeather, placeSpot } from "../../shared/presentation.js";
 import { RetainedView } from "../../shared/RetainedView.js";
-import { loadLetterFont } from "../../shared/letter-font-css.js";
+import { useLetterFont } from "../../shared/letter-font-css.js";
 import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -70,9 +70,7 @@ export function ExplorationScreen({
     snapshot,
     townMapImage,
   } = controller;
-  useEffect(() => {
-    if (mobile) void loadLetterFont("lora").catch(() => {});
-  }, [mobile]);
+  useLetterFont("lora");
   const inScene = !!room && room.status !== "closed";
   const showAllMaps = overviewRequested && !inScene && !mobile;
   const directoryVenue = useRef<string | null>(null);
@@ -228,7 +226,7 @@ export function ExplorationScreen({
     <div
       className={`${ELEMENT_TAG}-root ${ELEMENT_TAG}-home ${ELEMENT_TAG}-home-full`}
       data-mobile={mobile ? "true" : "false"}
-      data-theme={mobile ? (daylight ? "day" : "night") : undefined}
+      data-theme={daylight ? "day" : "night"}
     >
       <div
         className={`${ELEMENT_TAG}-home-bar`}

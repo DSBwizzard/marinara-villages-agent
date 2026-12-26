@@ -378,7 +378,7 @@ await withBrowser(browser, async () => {
     assert.equal(turns.length, callsBeforeReport);
     await page.getByRole("button", { name: "Close Transcript" }).click();
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    const zoneSelect = page.getByRole("dialog", { name: "Move to Zone" });
+    const zoneSelect = page.getByRole("dialog", { name: "Move", exact: true });
     session.operation = {
       id: "held-before-move",
       kind: "turn",

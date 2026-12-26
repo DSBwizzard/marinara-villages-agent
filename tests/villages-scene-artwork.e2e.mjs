@@ -218,7 +218,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(
       page
-        .getByRole("dialog", { name: "Move to Zone" })
+        .getByRole("dialog", { name: "Move", exact: true })
         .getByRole("button", { name: area === "outside" ? "Workroom" : "Entrance", exact: true }),
     ).toBeVisible();
     scene.status = "closed";

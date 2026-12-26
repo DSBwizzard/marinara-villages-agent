@@ -12,9 +12,49 @@ export type VillageIconName =
   | "calendar"
   | "compass"
   | "artwork"
+  | "pencil"
+  | "house"
+  | "work"
+  | "pin"
+  | "lock"
   | "trash";
 // Curved silhouettes follow the reference without tracing its raster pixel edges.
 const glyphs: Record<VillageIconName, ReactNode> = {
+  pencil: (
+    <path
+      d="M4 28l6-1 18-18-5-5L5 22zM19 8l5 5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+  ),
+  house: (
+    <path
+      d="M3 15 16 4l13 11M7 12v16h6v-9h6v9h6V12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+  ),
+  work: (
+    <path
+      d="M6 9h20q3 0 3 3v13q0 3-3 3H6q-3 0-3-3V12q0-3 3-3Zm5 0V6q0-2 2-2h6q2 0 2 2v3M3 15q13 6 26 0M16 16v6"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    />
+  ),
+  pin: (
+    <path
+      d="M26 13c0 7-10 16-10 16S6 20 6 13a10 10 0 1 1 20 0Zm-6 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    />
+  ),
+  lock: <path d="M6 13h20v15H6zM10 13V9a6 6 0 0 1 12 0v4M16 18v5" fill="none" stroke="currentColor" strokeWidth="2" />,
   people: (
     <>
       <circle cx="16" cy="8" r="4.2" />

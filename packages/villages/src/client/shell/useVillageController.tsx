@@ -1502,6 +1502,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     venueEditError,
     venueEditNotice,
     venueId,
+    venueReturnTo,
     venueSection,
     setVenueSection,
     venuePage,

@@ -5,7 +5,7 @@ import type { RoomOperation, SceneView } from "../../../shared/contracts/village
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import { playerDisplayName, venuePictureOf } from "../../shared/presentation.js";
+import { playerDisplayName, venueEntranceArtwork, venuePictureOf } from "../../shared/presentation.js";
 import { recordTurnTiming } from "../../shared/turn-timing.js";
 import type { SceneErrorItem } from "./scene-errors.js";
 import { rememberSceneRecipient } from "./turn-recovery.js";
@@ -16,7 +16,6 @@ import type { SceneScreenController } from "./screen-contracts.js";
 import { hasPublishedRoomSubmission } from "./villages-room-reading.js";
 import { zoneAccessLabel } from "../../shared/zone-access.js";
 import type { PlaceDetail } from "../../../shared/contracts/places.js";
-import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { SceneComposition } from "../../../shared/helpers/scene-composer.js";
 
 const requestErrorIds = new Set(["room", "operation", "greeting"]);
@@ -24,7 +23,6 @@ const requestErrorIds = new Set(["room", "operation", "greeting"]);
 export function SceneScreen({ controller }: { controller: SceneScreenController }) {
   const agendaWaiting = useAgendaWaiting();
   const daylight = useMenuDaylight(controller.snapshot);
-  const lighting = useVillageLighting(controller.snapshot?.village, "storybook");
   const displayedSubmissionId = controller.room?.latestTurn?.published ? controller.room.latestTurn.id : undefined;
   useEffect(() => {
     if (displayedSubmissionId && controller.room?.id)
@@ -152,6 +150,9 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
       }
     }
   }
+  const mapId = (liveVenue ?? sceneVenues.find((venue) => venue.id === room?.placeId))?.presentation.mapId;
+  const mapName = snapshot?.settings.maps.find((map) => map.id === mapId)?.name;
+  const mapVenues = new Map(snapshot?.settings.venues.map((venue) => [venue.id, venue]));
   const cardCharacters = [...(snapshot?.villagers ?? []), ...(snapshot?.visitors ?? [])];
 
   return (
@@ -380,7 +381,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
               label: sceneZoneLabel(zone),
               callable: !zone.closed && (zone.seen || zone.kind === "public" || zone.kind === "exterior"),
               connectedTo: zone.connectedTo ?? [],
-              image: ((lighting === "night" && zone.dayNight ? zone.nightImage : null) ?? zone.image)?.url,
+              image: ((!daylight && zone.dayNight ? zone.nightImage : null) ?? zone.image)?.url,
               allowed:
                 !zone.closed && zone.accessView?.decision.allowed === true && zone.accessView.reachable !== false,
               status: zoneAccessLabel(zone, venue, true),
@@ -392,7 +393,13 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             }));
           })()}
           movementPositions={liveVenue?.zoneLayout}
-          movementLighting={lighting === "night" ? "night" : "day"}
+          movementLighting={daylight ? "day" : "night"}
+          movementMapName={mapName}
+          movementDestinations={room.outingVenues?.flatMap((destination) => {
+            const venue = mapVenues.get(destination.id);
+            if (mapId && venue && venue.presentation.mapId !== mapId) return [];
+            return [{ ...destination, image: venue && venueEntranceArtwork(venue, !daylight)?.url }];
+          })}
           onMovementTarget={(zoneId, trespass, companions) => void moveRoom(zoneId, trespass, companions)}
           onAccess={async () => {
             const { session } = await request<{ session: SceneView | null }>("/rooms/active");
