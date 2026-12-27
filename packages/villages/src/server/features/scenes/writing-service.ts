@@ -860,8 +860,8 @@ export function createSceneWriting({
         const exchange = group && peers && reaction;
         const pace =
           attempt && !speeches
-            ? "For routine actions, give just the result in one sentence without dialogue. For a quiet pause, stop at one brief sensory detail. Let unanswered questions wait."
-            : "Match the player's pace. Give just the next reply. A casual exchange takes a line or two. Save longer turns for a story or a decision that needs one.";
+            ? "For routine actions, give the result without dialogue. For a quiet pause, stop after one brief sensory detail. Let the silence stand."
+            : "Match the player's pace. A casual exchange takes a line or two. Stop when the answer feels complete. No need to ask something back. Give a story or decision room.";
         // Submission-specific eligibility follows history, outside both cache boundaries.
         const subject = [
           ...(namedSubjects
@@ -978,7 +978,6 @@ export function createSceneWriting({
                   ? "Use the original speaker’s words or witnessed action for who did what. Questions, echoes and private impressions cannot transfer credit."
                   : "",
             },
-            { text: !peers && reaction ? pace : "" },
           ],
         });
         const input = reaction
@@ -997,7 +996,9 @@ export function createSceneWriting({
                 " End with the private [memories] line."
             : peers
               ? changes
-              : undefined,
+              : reaction
+                ? pace
+                : undefined,
         );
         return {
           fitted,

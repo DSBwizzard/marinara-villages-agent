@@ -68,7 +68,8 @@ async function fixture() {
       calls++;
       if (input === "Would you like to compare maps?") {
         publicPrefix = messages.slice(0, 2);
-        assert(messages.at(-1)!.content.endsWith(JSON.stringify(input)));
+        assert(messages.at(-2)!.content.endsWith(JSON.stringify(input)));
+        assert(messages.at(-1)!.content.includes("Match the player"));
         assert(!messages.at(-1)!.content.includes("[plan]"));
       }
       if (input === "Tomorrow at noon?") {
