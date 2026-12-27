@@ -85,6 +85,22 @@ export type NarrationPublication = {
 type SavedNarration = Pick<NarrationPublication, "readset" | "raw" | "responseDigest">;
 export const ACTOR_MEMORY_TARGETS_ROOM = "actor memory targeted Room";
 export const SCENE_REPLY_NOT_PERCEIVED = "The reply contained no lines the player could see or hear.";
+// A writer may point to whole sentences, never supply replacement prose.
+// Keep the original line when an excerpt could cut a sentence or lose its source.
+function witnessedWish(line: string, excerpt?: string) {
+  const quote = excerpt?.trim();
+  if (!quote || quote === line) return line;
+  const start = line.indexOf(quote);
+  if (start < 0 || start !== line.lastIndexOf(quote)) return line;
+  const end = start + quote.length;
+  let begins = false;
+  for (const { index, segment } of new Intl.Segmenter("en", { granularity: "sentence" }).segment(line)) {
+    if (index === start) begins = true;
+    if (begins && index + segment.trimEnd().length === end) return line.slice(start, end);
+  }
+  return line;
+}
+
 const roomNoteFields = new Set(["id", "for", "text", "source", "requires", "independent"]);
 const roomFactFields = new Set([
   ...roomNoteFields,
@@ -753,6 +769,23 @@ export function acceptNarrationContinuity(
         readset.writerBeats,
       );
       const write = keep.write;
+      // Bind the notebook excerpt only after all holders have the same witnessed words.
+      // The Episode and each holder's source retain the full utterance.
+      if (
+        write.class === "desire" &&
+        write.current &&
+        !write.retire &&
+        write.owner &&
+        readset.scenePassage?.wishSpeakers?.includes(write.owner.id) &&
+        write.holders.some((h) => h.kind === "actor" && h.id === "player") &&
+        keep.sources.length === 1 &&
+        keep.sources[0].kind === "speech" &&
+        keep.sources[0].actorId === write.owner.id &&
+        keep.sources[0].episodeId === source.episodeId &&
+        typeof write.text === "string" &&
+        typeof note.text === "string"
+      )
+        write.text = witnessedWish(write.text, note.text);
       const personal =
         write.holders.every((holder) => holder.kind === "actor") &&
         !!write.owner &&

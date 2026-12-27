@@ -478,6 +478,7 @@ await runCase("gm-effects/wish-share", async () => {
       calls++;
       const prompt = messages.map((r) => r.content).join("\n");
       assert.match(prompt, /"shared":"new"/);
+      assert.match(prompt, /"quote":/);
       const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(prompt)?.[1];
       assert(ref && prompt.includes(expected));
       if (expected === newAim) assert(prompt.includes('"aim":"' + newAim + '"'));
@@ -522,8 +523,38 @@ await runCase("gm-effects/wish-share", async () => {
     ] as const) {
       assert.deepEqual(known(await send(host, line, () => [...notes])), []);
     }
-    const world = await send(host, speech, (ref) => [
-      { owner: "mara", shared: ref },
+    const condition = "I want to learn the fiddle. Only if you can teach me in private.";
+    const qualified = "Thank you. " + condition + " Is that possible?";
+    const guarded = "I want to learn the fiddle only if it won't keep us from work.";
+    for (const [words, quote, expected] of [
+      [qualified, condition, condition],
+      [qualified, undefined, qualified],
+      [qualified, "   ", qualified],
+      [qualified, "  " + condition + " ", condition],
+      [guarded, "I want to learn the fiddle", guarded],
+      [guarded, "learn the fiddle only if it won't keep us from work.", guarded],
+      [guarded, aim, guarded],
+      [spoken + " " + spoken, spoken, spoken + " " + spoken],
+    ] as const) {
+      const isolated = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+      try {
+        await isolated.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        const shared = await send(isolated, 'Mara: "' + words + '"', (ref) => [{ owner: "mara", shared: ref, quote }]);
+        assert.deepEqual(
+          known(shared).map((w) => w.text),
+          [expected],
+        );
+        assert.deepEqual(
+          continuityWishes(shared, "mara", true, shared.foundedAt).map((w) => w.text),
+          [aim],
+        );
+      } finally {
+        await isolated.stop();
+      }
+    }
+    const fullLine = "I will carry two. Save me the crust. " + spoken + " We should get inside.";
+    const world = await send(host, 'Mara: "' + fullLine + '"', (ref) => [
+      { owner: "mara", shared: ref, quote: spoken },
       { owner: "mara", about: "player", perspective: "I trust their patience." },
     ]);
     const owner = continuityWishes(world, "mara", true, world.foundedAt);
@@ -540,13 +571,13 @@ await runCase("gm-effects/wish-share", async () => {
     const episode = world.episodes.records.find((e) => e.id === host.scene().submissions.at(-1)!.episodeId)!;
     assert.deepEqual(
       episode.segments.map((s) => s.content),
-      [spoken],
+      [fullLine],
     );
     for (const id of ["player", "mara"]) {
       const view = actorEpisodeView(episode, world.continuity, continuityActor(world, id)!, world.episodes);
       assert.deepEqual(
         view?.segments.map((s) => s.text),
-        [spoken],
+        [fullLine],
       );
     }
     const cold = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
@@ -556,7 +587,10 @@ await runCase("gm-effects/wish-share", async () => {
         const notebook = await cold.app.inject({ method: "GET", url: "/api/villages/" + path });
         assert.equal(notebook.statusCode, 200);
         assert(
-          notebook.body.includes(spoken) && !notebook.body.includes("brother") && !notebook.body.includes("patience"),
+          notebook.body.includes(spoken) &&
+            !notebook.body.includes("crust") &&
+            !notebook.body.includes("brother") &&
+            !notebook.body.includes("patience"),
         );
       }
       const clarified = "I want to learn the fiddle with you in December.";
@@ -566,7 +600,12 @@ await runCase("gm-effects/wish-share", async () => {
         [[owner[0].wishId, clarified, 2]],
       );
       assert.deepEqual(continuityWishes(again, "mara", true, again.foundedAt), owner);
-      const next = await send(cold, 'Mara: "' + newAim + '"', () => [{ owner: "mara", shared: "new" }], true);
+      const next = await send(
+        cold,
+        'Mara: "Thank you. ' + newAim + '"',
+        () => [{ owner: "mara", shared: "new", quote: newAim }],
+        true,
+      );
       assert.deepEqual(
         known(next)
           .map((w) => w.text)

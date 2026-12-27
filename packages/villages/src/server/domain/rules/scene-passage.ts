@@ -123,8 +123,13 @@ const reaction = z
   .strict();
 
 const disclosure = z
-  .object({ owner: z.string().min(1), shared: z.union([z.literal("new"), z.string().regex(/^h:\d+$/)]) })
+  .object({
+    owner: z.string().min(1),
+    shared: z.union([z.literal("new"), z.string().regex(/^h:\d+$/)]),
+    quote: z.string().trim().optional(),
+  })
   .strict();
+
 const contribution = z.object({ by: z.string().min(1), via: z.enum(["deed", "words"]) }).strict();
 const fulfillment = contribution.extend({
   owner: z.string().min(1),
@@ -723,7 +728,7 @@ export function readScenePassage(
               ...(existing && { replace: shared }),
               about: [],
               current: true,
-              text: line.text,
+              text: share.quote && line.text.includes(share.quote) ? share.quote : line.text,
               source: [{ segment: line.id }],
               independent: true,
             },
