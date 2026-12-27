@@ -740,6 +740,111 @@ export function activityRecall(
   if (selected.size === matches.size && [...matches].every((v) => selected.has(v.id))) return { primary, companions };
 }
 
+/** Only an exchange with this resident can ground a new greeting. Keep both
+ * sides of each turn in order so an invitation cannot outlive its refusal. */
+export function lastConversation(rows: WitnessedContribution[], resident: string, order: ReadonlyMap<string, number>) {
+  const answered = new Map<SceneView, Set<string>>();
+  for (const row of rows) {
+    if (
+      row.input ||
+      !row.id ||
+      !row.view.segments.some((s) => s.id === row.id && s.speakerId === resident && s.perceivedBy.player === "words")
+    )
+      continue;
+    if (!answered.has(row.view)) answered.set(row.view, new Set());
+    answered.get(row.view)!.add(row.id);
+  }
+  const heard = new Map<SceneView, Set<string>>();
+  for (const row of rows) {
+    if (!row.input || !row.id) continue;
+    if (!heard.has(row.view)) heard.set(row.view, new Set());
+    heard.get(row.view)!.add(row.id);
+  }
+  const turns = [...heard.keys()].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  const last = turns.at(-1);
+  if (!last) return;
+  const recent = turns.filter((v) => v.sceneId === last.sceneId).slice(-3);
+  // A lone unrelated remark is still available through topical recall.
+  if (recent.length < 2 || !recent.some((v) => answered.has(v))) return;
+  const [primary, ...companions] = recent.map((view) => ({
+    ...view,
+    groundedInput: view.groundedInput.filter((r) => heard.get(view)!.has(r.id)),
+    segments: view.segments.filter((s) => answered.get(view)?.has(s.id)),
+  }));
+  return { primary, companions };
+}
+
+/** A mailbox link identifies the thread. Only the separately protected
+ * writing and reading Episodes can supply the words or establish a reader. */
+export function directCorrespondence(
+  state: VillageState,
+  actors: Actor[],
+  rows: NonNullable<ReturnType<typeof selectEpisodeHistory>["correspondence"]>,
+  query: string,
+  recent: boolean,
+) {
+  const writing = new Map<string, (typeof rows)[number]>(),
+    reading = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const mail = row.episode.commandReceipts[0]?.mail;
+    if (
+      !mail ||
+      ![mail.from, mail.to].every((p) => actors.some((a) => a.id === p.id && a.incarnation === p.incarnation))
+    )
+      continue;
+    const entry = state.mailbox.messages[mail.id];
+    const letter = row.view.letters?.[0];
+    if (
+      !entry ||
+      entry.status !== "delivered" ||
+      entry.withheld ||
+      letter?.id !== "mail:" + mail.sourceHash ||
+      !letter.knownBy.includes(mail.phase === "written" ? mail.from.id : mail.to.id)
+    )
+      continue;
+    (mail.phase === "written" ? writing : reading).set(mail.id, row);
+  }
+  const pairs = [...writing].flatMap(([id, reply]) => {
+    const message = state.mailbox.messages[id],
+      original = message.replyTo;
+    if (!original || message.to.id !== "player" || message.from.id === "player") return [];
+    const sent = writing.get(original),
+      read = reading.get(original),
+      opened = reading.get(id);
+    if (
+      !sent ||
+      !read ||
+      sent.view.letters![0].fromId !== "player" ||
+      sent.view.letters![0].toId !== message.from.id ||
+      read.view.letters![0].id !== sent.view.letters![0].id ||
+      (message.readAt && !opened) ||
+      (opened && opened.view.letters![0].id !== reply.view.letters![0].id)
+    )
+      return [];
+    return [
+      {
+        parts: [sent, read, reply, ...(opened ? [opened] : [])],
+        exchange: {
+          at: sent.view.at,
+          playerWrote: read.view.letters![0].text,
+          residentReplied: reply.view.letters![0].text,
+          playerReadReply: !!opened,
+        },
+      },
+    ];
+  });
+  const match = rankRecallText(pairs, query, ({ exchange }) =>
+    [exchange.playerWrote, exchange.residentReplied].join("\n"),
+  )[0];
+  if (!match || (!match.score && !recent)) return;
+  const provenance: Record<string, string[]> = {};
+  for (const { episode, view } of match.row.parts) {
+    const projection = projectEpisodeRecall(state, episode, view, actors, actors, new Map(), () => "");
+    for (const [key, units] of Object.entries(projection.provenance)) (provenance[key] ??= []).push(...units);
+  }
+  return { provenance, episodeIds: match.row.parts.map((r) => r.episode.id), exchange: match.row.exchange };
+}
+
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
 export function compactSceneExchange(
   { formerActors, groundedInput, letters, segments }: ReturnType<typeof projectEpisodeRecall>["interaction"],

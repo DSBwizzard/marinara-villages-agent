@@ -7,6 +7,8 @@ import { badRequest } from "./errors.js";
 import {
   compactSceneExchange,
   projectEpisodeRecall,
+  lastConversation,
+  directCorrespondence,
   sharedSceneExchange,
   recalledContributions,
   type WitnessedContribution,
@@ -1072,8 +1074,17 @@ export function narrationContinuityContext(
     const resident = scene.participants.find((p) => p.characterId === writerIds[0]);
     if (!resident || !findCardCharacter(captured, resident.characterId)) return;
     const activity = [...activities][0] ?? resident.doing;
-    return activityRecall(contributions, activity, [playerLabel, resident.name], episodeOrder);
+    return (
+      activityRecall(contributions, activity, [playerLabel, resident.name], episodeOrder) ??
+      lastConversation(contributions, resident.characterId, episodeOrder)
+    );
   };
+  const letters =
+    privateVisit &&
+    !opening &&
+    !passage?.meetLocal &&
+    !scene.unawareOccupants?.length &&
+    directCorrespondence(state, actors, history.correspondence ?? [], recallInput, !scene.submissions.length);
   const historical: ReturnType<typeof recalledContributions> = conversation ?? reunion();
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
@@ -1509,6 +1520,23 @@ export function narrationContinuityContext(
     const corrections = optional.filter((part) => part.block.evidenceId?.startsWith("shared-correction:"));
     for (const part of corrections) takeRecall(part);
     const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 3);
+    if (letters) {
+      const part: Part = {
+        ...emptyPart(),
+        passageReference: true,
+        contextKind: "perspective",
+        uncitedTranscript: true,
+        provenance: letters.provenance,
+        episodeIds: letters.episodeIds,
+        block: {
+          text: "Private correspondence between you two. " + JSON.stringify(letters.exchange),
+          evidenceId: "direct-correspondence",
+          optional: "memory",
+          pruningPriority: 2,
+        },
+      };
+      if (takeRecall(part)) sceneParts.push(part);
+    }
     if (history.whisperRecall?.length) {
       // Search the recipient's eligible projections on both sides. Reserve
       // matching disclosures first, then spend spare room on complete replies.
