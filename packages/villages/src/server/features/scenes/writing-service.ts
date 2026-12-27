@@ -542,7 +542,7 @@ export function createSceneWriting({
           ...passage,
           boundedNotes: true,
           ...(planners.length && { planners }),
-          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: true }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -635,7 +635,7 @@ export function createSceneWriting({
           ? "Use a dialogue script interspersed with prose. Copy the speaker’s name exactly as shown at the start of their profile, without the ID. Each spoken line, even a quick interruption or comeback, gets its own line:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
           : (people.length > 1
               ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
-              : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
+              : "Let speech and gestures flow together. Give marked dialogue its own line. Leave scenery unlabelled.") +
             "\n" +
             labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
@@ -880,8 +880,15 @@ export function createSceneWriting({
                     evidenceId: "wish-sharing",
                     optional: "memory" as const,
                     text:
-                      'Only when a villager deliberately shares a lasting Wish in their sole spoken line, add {"owner":"ID","shared":"new","quote":"exact Wish sentence"} to the same private array. For an existing Wish use its ref instead of "new". Quote only the complete sentence(s) expressing the goal, including conditions. Skip passing wants and completed aims. Eligible speakers ' +
-                      JSON.stringify(wishSpeakers),
+                      "Whenever " +
+                      wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
+                      " opens up about a lasting personal goal, give the wish its own line, even mid-conversation.\n" +
+                      labels[named.indexOf(wishSpeakers[0])] +
+                      ": [wish] “…”\n" +
+                      "Say just the goal and its conditions in their own words. Leave passing wants and completed aims unmarked." +
+                      (references.some(({ block }) => block.evidenceId === "wish-outcomes")
+                        ? " Only for a listed Wish, use its exact ref in [wish h:N]."
+                        : ""),
                   },
                 ]
               : []),

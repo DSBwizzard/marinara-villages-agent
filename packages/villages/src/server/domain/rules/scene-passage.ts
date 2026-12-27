@@ -19,6 +19,8 @@ export type ScenePassage = {
   planners?: string[];
   /** Named villagers offered a witnessed Wish disclosure in this request. */
   wishSpeakers?: string[];
+  /** Older admitted requests put disclosures in the private assessment array. */
+  inlineWishes?: true;
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
@@ -361,6 +363,7 @@ export function readScenePassage(
     actors?: string[];
     id?: string;
   }[] = [];
+  const markedWishes = new Map<string, { line: (typeof segments)[number]; ref: string } | null>();
   const openings: number[] = [];
   for (const [index, original] of paragraphs.entries()) {
     // A transposed planning cue can only introduce one complete, named
@@ -466,7 +469,8 @@ export function readScenePassage(
     let local: string[] = [];
     let contributorId: string | undefined;
     let localPlan = false;
-    for (const rawLine of lines) {
+    for (const originalLine of lines) {
+      let rawLine = originalLine;
       // A copied history caption is never a new action or a speaker label.
       const echo = /^([^:\r\n]+) \(witnessed action\):[ \t]*(.*)$/mu.exec(rawLine.trim());
       if (echo && (action || passageSpeakerLabel(echo[1]) || echo[1].endsWith(" (player)"))) {
@@ -489,6 +493,18 @@ export function readScenePassage(
         continue;
       }
       const maySpeak = canSpeak || (deed && local.length === 1);
+      // The named quotation is the evidence. Never infer a speaker from surrounding prose.
+      const wish =
+        maySpeak &&
+        publicRoom &&
+        scope.inlineWishes &&
+        /^([^:\r\n]+):[ \t]*\[wish(?:[ \t]+(h:\d+))?\][ \t]+(.+)$/u.exec(rawLine.trim());
+      if (wish) {
+        // Never turn private records or a second control into a public caption.
+        if (!firstSceneQuote(wish[3]) || /[\[\]{}<>\x60]/u.test(wish[3].normalize("NFKC"))) return invalid;
+        rawLine = wish[1] + ": " + wish[3];
+      }
+      if (scope.inlineWishes && /\[\s*wish\b/iu.test(rawLine.normalize("NFKC"))) return invalid;
       const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
       const invitation = markedLine && passageSpeakerLabel(markedLine[1]) && markedLine;
       const inviter = invitation && resolveSpeaker?.(invitation[1]);
@@ -568,6 +584,19 @@ export function readScenePassage(
         text: words,
         ...((suggestsPlan || inside) && { suggestsPlan: true as const }),
       });
+      if (
+        wish &&
+        /[\p{L}\p{N}]/u.test(words) &&
+        everyoneAware &&
+        allowReaction &&
+        scope.wishSpeakers?.includes(speakerId) &&
+        resolveSpeaker?.(wish[1], true) === speakerId
+      )
+        // Conflicting lines from one resident leave that resident’s notebook unchanged.
+        markedWishes.set(
+          speakerId,
+          markedWishes.has(speakerId) ? null : { line: segments[segments.length - 1], ref: wish[2] ?? "new" },
+        );
     }
     if (!flushLocal()) return limits;
 
@@ -663,6 +692,35 @@ export function readScenePassage(
         );
     }
   }
+  // Build notes after caption recovery so citations address the final Episode order.
+  function disclosures(batch: unknown[]) {
+    const notes: unknown[] = [];
+    for (const [owner, marked] of markedWishes) {
+      if (!marked) continue;
+      const { line, ref } = marked;
+      if (
+        ref !== "new" &&
+        (wishOutcomes?.[ref] !== owner || batch.some((item) => fulfillment.safeParse(item).data?.fulfilled === ref))
+      )
+        continue;
+      notes.push(sharedWish(line, owner, ref));
+    }
+    return notes;
+  }
+  function sharedWish(line: (typeof segments)[number], owner: string, ref: string, text = line.text) {
+    line.id = "reaction-" + (segments.indexOf(line) + 1);
+    return {
+      class: "desire",
+      owner,
+      for: ref === "new" ? [owner, "player"] : ["player"],
+      ...(ref !== "new" && { replace: ref }),
+      about: [],
+      current: true,
+      text,
+      source: [{ segment: line.id }],
+      independent: true,
+    };
+  }
   const header = /^\s+\[memories\][ \t]*:/iu.exec(trailer);
   // An isolated stage direction isn't evidence. It needn't invalidate an
   // independent assessment grounded in the preceding public exchange.
@@ -688,7 +746,7 @@ export function readScenePassage(
       wrapper.rows.length === 0 &&
       Object.keys(wrapper).length === 1
     )
-      return { value: { segments } };
+      return { value: { segments, ...(markedWishes.size && { keep: disclosures([]) }) } };
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
       // Only a single public utterance can use the player's name in place of the ID.
       const speechName =
@@ -703,7 +761,7 @@ export function readScenePassage(
           : undefined;
       const pairs = new Set<string>();
       const keep = batch.flatMap<unknown>((raw) => {
-        const share = scope.wishSpeakers && disclosure.safeParse(raw).data;
+        const share = !scope.inlineWishes && scope.wishSpeakers && disclosure.safeParse(raw).data;
         if (share && publicRoom && everyoneAware && scope.wishSpeakers?.includes(share.owner)) {
           const { owner, shared } = share;
           const existing = shared !== "new";
@@ -720,21 +778,7 @@ export function readScenePassage(
           const line = lines[0];
           // Another paragraph can contain the goal while this speaker only has a labelled invitation.
           if (share.quote !== undefined && (!share.quote || !line.text.includes(share.quote))) return [];
-          line.id = "reaction-" + (segments.indexOf(line) + 1);
-          // Never inherit private subjects or edit the owner's aim.
-          return [
-            {
-              class: "desire",
-              owner,
-              for: existing ? ["player"] : [owner, "player"],
-              ...(existing && { replace: shared }),
-              about: [],
-              current: true,
-              text: share.quote ?? line.text,
-              source: [{ segment: line.id }],
-              independent: true,
-            },
-          ];
+          return [sharedWish(line, owner, shared, share.quote)];
         }
         const result = wishOutcomes && fulfillment.safeParse(raw).data;
         if (result && wishOutcomes) {
@@ -824,11 +868,13 @@ export function readScenePassage(
           : [{ spoken: spoken ?? 1 }];
         return personalMemories({ owner, about, perspective, source }, undefined, []) ?? [];
       });
+      keep.push(...disclosures(batch));
       if (keep.length) return { value: { segments, keep } };
     }
   }
+  const shared = !trailer && !suffix ? disclosures([]) : [];
   return {
-    value: { segments },
+    value: { segments, ...(shared.length && { keep: shared }) },
     ...(body !== raw && {
       repaired: true as const,
       issue: movement && !notes ? ("invalid_action_option" as const) : ("invalid_private_record" as const),
