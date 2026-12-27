@@ -83,7 +83,7 @@ await runCase("continuity-retrieval/large-room", async () => {
     },
   }));
   const selected = await rankRecall(question, (recall) =>
-    selectRoomContinuity(decorated, emptyEpisodes(), room, at, {
+    selectRoomContinuity({ continuity: decorated, episodes: emptyEpisodes() }, room, at, {
       query: question,
       bytes: 1600,
       requiredIds: [],
@@ -102,7 +102,7 @@ await runCase("continuity-retrieval/large-room", async () => {
   );
   let changed = decorated;
   for (let i = 0; i < 80; i++) {
-    const packet = selectRoomContinuity(changed, emptyEpisodes(), room, at, {
+    const packet = selectRoomContinuity({ continuity: changed, episodes: emptyEpisodes() }, room, at, {
       query: "table",
       bytes: 1600,
       requiredIds: [table.id],
@@ -238,7 +238,7 @@ await runCase("continuity-retrieval/source-terms", () => {
 await runCase("continuity-retrieval/required-overflow", () => {
   let requests = 0;
   assert.throws(() => {
-    selectRoomContinuity(decorated, emptyEpisodes(), room, at, {
+    selectRoomContinuity({ continuity: decorated, episodes: emptyEpisodes() }, room, at, {
       query: "whole room",
       bytes: 1600,
       requiredIds: [],

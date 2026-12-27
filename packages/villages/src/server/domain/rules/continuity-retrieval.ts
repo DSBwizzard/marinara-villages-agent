@@ -203,9 +203,55 @@ const roomEntry = (view: ContinuityView) => ({
   ...(view.version.room?.expiresAt ? { expiresAt: view.version.room.expiresAt } : {}),
 });
 
-export function currentRoomViews(
-  collection: ContinuityCollection,
+type RoomState = Pick<import("../models/world.js").VillageState, "continuity" | "episodes" | "narrative">;
+
+// Follow consecutive receipts back from the live condition. A later edit to a
+// Room entry is its own observation, even if it uses the same words.
+export function partialRepairRoots(
   episodes: EpisodeCollection,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  offer: { id: string; revision: number; entries: string[] },
+  views: ContinuityView[],
+  finished = false,
+) {
+  const versions = new Map(
+    views
+      .filter((v) => !v.repaired && v.version.room?.visibility === "observable" && !v.version.room.expiresAt)
+      .map((v) => [v.id, v.version.id]),
+  );
+  const done = new Set<string>();
+  let revision = offer.revision,
+    finalEpisode: string | undefined;
+  for (let i = episodes.records.length - 1; i >= 0 && revision > 1; i--) {
+    const episode = episodes.records[i];
+    if (episode.room?.placeId !== room.placeId || episode.room.zoneId !== room.zoneId) continue;
+    for (const receipt of episode.commandReceipts.toReversed()) {
+      if (receipt.kind !== "condition-repair" || receipt.targetId !== offer.id) continue;
+      if (finished && !finalEpisode) {
+        // Editing the remedy after completion advances the condition without
+        // changing what the final visit replaced. Active work still needs an exact match.
+        if (receipt.partialRepair || receipt.revision > revision) return done;
+        revision = receipt.revision;
+        finalEpisode = episode.id;
+      } else {
+        if (!receipt.partialRepair || receipt.revision !== revision) return done;
+        const part = receipt.repairEntries?.[0];
+        if (
+          episode.id !== finalEpisode &&
+          part &&
+          offer.entries.includes(part) &&
+          episode.continuityVersionIds.includes(versions.get(part) ?? "")
+        )
+          done.add(part);
+      }
+      revision--;
+    }
+  }
+  return done;
+}
+
+export function currentRoomViews(
+  { continuity: collection, episodes, narrative }: RoomState,
   holder: Extract<ContinuityHolder, { kind: "room" }>,
   at: string,
 ) {
@@ -214,21 +260,32 @@ export function currentRoomViews(
   const blocked = collection.records.some((record) => record.protection[key]?.sourceUnits.length)
     ? continuityProtectionUnits(collection, holder, episodeSourceGraph(episodes.records, holder))
     : new Set<string>();
-  return continuityViews(collection, holder, at, blocked).sort((a, b) => a.version.room!.order - b.version.room!.order);
+  const current = continuityViews(collection, holder, at, blocked);
+  // Earlier stages still belong to their Episodes. The final visit owns
+  // today's description of this job. Reopening it restores all its targets.
+  const earlier = new Set<string>();
+  for (const condition of narrative?.conditions ?? []) {
+    const entries = condition.repairEntries;
+    if (
+      !condition.clearedAt ||
+      !entries ||
+      entries.length < 2 ||
+      condition.venueId !== holder.placeId ||
+      condition.zoneId !== holder.zoneId
+    )
+      continue;
+    for (const id of partialRepairRoots(episodes, holder, { ...condition, entries }, current, true)) earlier.add(id);
+  }
+  return current.filter((v) => !earlier.has(v.id)).sort((a, b) => a.version.room!.order - b.version.room!.order);
 }
 
 export function roomParagraphs(text: string): string[] {
   return text.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/u).filter((paragraph) => paragraph.trim());
 }
 
-export function generationRoomViews(
-  collection: ContinuityCollection,
-  episodes: EpisodeCollection,
-  holder: Extract<ContinuityHolder, { kind: "room" }>,
-  at: string,
-) {
-  const protectedSources = protectedGenerationSources(collection, episodes, "room");
-  return currentRoomViews(collection, episodes, holder, at).filter(
+export function generationRoomViews(state: RoomState, holder: Extract<ContinuityHolder, { kind: "room" }>, at: string) {
+  const protectedSources = protectedGenerationSources(state.continuity, state.episodes, "room");
+  return currentRoomViews(state, holder, at).filter(
     ({ version }) => !protectedSources.has(continuityVersionUnit(version.id)),
   );
 }
@@ -240,7 +297,7 @@ export function unreadRoomWriting(
   reader: { id: string; incarnation: string },
   at: string,
 ) {
-  const all = generationRoomViews(state.continuity, state.episodes, room, at);
+  const all = generationRoomViews(state, room, at);
   const current = all.filter((view) => view.version.room?.inscription);
   if (!current.length) return;
   const readVersions = new Set(
@@ -273,7 +330,7 @@ export function unreadRoomWriting(
 
 /** Resolve the current physical writing only when its exact fitted Room entry is still available. */
 export function roomReadingReceipt(
-  { continuity: collection, episodes }: Pick<import("../models/world.js").VillageState, "continuity" | "episodes">,
+  state: RoomState,
   holder: Extract<ContinuityHolder, { kind: "room" }>,
   supplied: ContinuityTarget[],
   read: {
@@ -298,7 +355,7 @@ export function roomReadingReceipt(
       seen.perceptions.some((person) => person.actorId === reader && person.channel === "sight"),
     "reading needs its local performer and observed action",
   );
-  const view = generationRoomViews(collection, episodes, holder, at).find((row) => row.id === entry);
+  const view = generationRoomViews(state, holder, at).find((row) => row.id === entry);
   const target = supplied.find((row) => row.id === entry);
   const writing = view?.version.room?.inscription;
   memoryRequire(
@@ -309,7 +366,7 @@ export function roomReadingReceipt(
       target.heads[continuityHolderKey(holder)] === view.headRevision,
     "the fitted writing has changed",
   );
-  const original = episodes.records.find((row) => row.id === writing.episodeId);
+  const original = state.episodes.records.find((row) => row.id === writing.episodeId);
   const words = original?.privateInput.slice(writing.start, writing.end);
   memoryRequire(
     original?.room &&
@@ -351,8 +408,7 @@ export function checkReadingOrder(
 
 /** Every current entry stays stored; only complete selected entries become legal mutation targets. */
 export function selectRoomContinuity(
-  collection: ContinuityCollection,
-  episodes: EpisodeCollection,
+  state: RoomState,
   holder: Extract<ContinuityHolder, { kind: "room" }>,
   at: string,
   request: {
@@ -366,7 +422,7 @@ export function selectRoomContinuity(
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid room context budget");
-  const current = generationRoomViews(collection, episodes, holder, at);
+  const current = generationRoomViews(state, holder, at);
   const all = current.filter((view) => view.repaired || !request.withheldVersions?.has(view.version.id));
   const required = new Set(
     request.wholeRoom ? all.map((row) => row.id) : [...request.requiredIds, ...(all[0] ? [all[0].id] : [])],

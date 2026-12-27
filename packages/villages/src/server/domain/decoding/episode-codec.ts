@@ -230,6 +230,7 @@ const episode = z
               })
               .optional(),
             repairEntries: repairRoots.optional(),
+            partialRepair: z.literal(true).optional(),
             mail: z
               .object({
                 id: z.string().min(1).max(512),
@@ -553,6 +554,11 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         "Scene damage lost its local Player-seen condition proof",
       );
     }
+    if (receipt.partialRepair)
+      memoryRequire(
+        receipt.kind === "condition-repair" && receipt.repairEntries?.length === 1,
+        "incomplete repair must identify one changed part",
+      );
     if (receipt.kind === "condition-repair") {
       const proof = value.dependencies["native:" + receipt.id];
       const observed = value.grounding.find(

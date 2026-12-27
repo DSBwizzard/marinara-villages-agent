@@ -93,7 +93,7 @@ function fixture(seed = "pictures") {
   let edit = 0;
   const change = (text: string, id = "living", replace = false) => {
     const room = { kind: "room" as const, placeId: "home", zoneId: id };
-    const current = replace ? currentRoomViews(state.continuity, state.episodes, room, at())[0] : undefined;
+    const current = replace ? currentRoomViews(state, room, at())[0] : undefined;
     retainNativeFact(
       state,
       {

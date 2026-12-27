@@ -8,7 +8,6 @@ import {
   type SceneComposition,
   type SceneMode,
 } from "../../../shared/helpers/scene-composer.js";
-import { SceneActionDialog } from "./SceneActionDialog.js";
 import { ScenePlanning } from "./ScenePlanning.js";
 import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
@@ -339,7 +338,6 @@ export function RoomPanel({
     portraitTriggerRef.current?.focus({ preventScroll: true });
   }
   const [planActor, setPlanActor] = useState<{ id: string; name: string }>();
-  const [sceneActionDialog, setSceneActionDialog] = useState<"room">();
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [noticeChips, setNoticeChips] = useState<HTMLDivElement | null>(null);
@@ -1054,19 +1052,6 @@ export function RoomPanel({
               >
                 <SceneActionIcon name="venue" />
               </button>
-              {onSceneAction && !ended && !room.visitorIntroduction && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!canSend}
-                  onClick={() => {
-                    setActionsView(null);
-                    setSceneActionDialog("room");
-                  }}
-                >
-                  Change this place
-                </button>
-              )}
               <button
                 type="button"
                 role="menuitem"
@@ -1111,19 +1096,6 @@ export function RoomPanel({
           ) : null}
         </span>
       </div>
-      {sceneActionDialog && onSceneAction && (
-        <SceneActionDialog
-          key={room.id + ":" + sceneActionDialog}
-          sceneId={room.id}
-          kind={sceneActionDialog}
-          disabled={!canSend}
-          onClose={() => {
-            setSceneActionDialog(undefined);
-            window.requestAnimationFrame(() => actionsTriggerRef.current?.focus({ preventScroll: true }));
-          }}
-          onSend={onSceneAction}
-        />
-      )}
       {planActor && onPlan && (
         <ScenePlanning
           key={room.id + ":" + planActor.id}

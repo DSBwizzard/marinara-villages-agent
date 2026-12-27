@@ -130,7 +130,7 @@ Select a nearby portrait for **Move with**, **Ask for access**, **Plan a time**,
 
 Check the result after reading the response. Only **Confirm appointment** books an agreed time. You can talk about jobs and housing freely. Talking about them in a Scene cannot create an arrangement.
 
-Open **Venue actions → Change this place** to try a lasting change to the current Room. For known damage, choose **Repair damage** and describe what you try. A repair updates the Room when the work resolves all of its linked damage. Ordinary Do can show physical actions and their witnessed results. To approach a new local, describe the encounter in **Do**. You can speak to them in the same Send.
+Use **Do** to describe what you try, including repairs. The Room remembers lasting changes you can see when you succeed. The Room shows your progress while work remains. When you fix the last part, the result replaces earlier progress descriptions and normal use resumes. The original events stay in Scene history. To approach a new local, describe the encounter in **Do**. You can speak to them in the same Send.
 
 With **Spontaneous events** on, arriving in an ordinary Scene can show a brief moment with one or more Villagers already visible in that Zone. The first eligible arrival before a Send can make one GM request. Empty Zones and NPC-only arrivals use zero opening requests. A quiet opening or an unreadable reply opens the Scene without narration. An interrupted request with an uncertain charge keeps its existing recovery controls. A Send after arrival uses its own GM request.
 
@@ -390,7 +390,7 @@ An eligible new Scene turn can introduce a local environmental development throu
 
 World reviews can update the observable Room entries of one prepared Zone. A saved review holds for recovery if the captured Room changes before the result applies. Players and Villagers can still visit, meet and follow their routines in a damaged Zone. Normal permissions, opening hours and construction closures still apply. A completed repair in a Scene or World review updates the affected Room entries and their linked condition together. Accepted weather overrides use the Village’s weather descriptions and take precedence during their specified interval. Each admitted exchange retains its captured circumstances. Live Scenes refresh between exchanges. A material change can make existing artwork stale without generating a new image.
 
-Ordinary **Do** can give witnesses a story to remember. Use **Change this place** to attempt a lasting Room edit. Ordinary Scene replies can describe paper or signs without creating a saved inscription.
+**Do** can give witnesses a story to remember. If you take a scarf off a bench and carry it away, the Room can forget the scarf. If you only reach for it, it stays put. Ordinary Scene replies can describe paper or signs without creating a saved inscription.
 
 A Scene can publish an observed event even if the evidence for a lasting Room detail falls short. For example, people present can remember a bucket striking the door. A proposed puddle needs evidence of a spill to become a Room fact. If a selected gameplay action fails, Villages holds the whole reply and keeps your draft. Repairing a Room requires the observed work to correct every linked source of damage.
 

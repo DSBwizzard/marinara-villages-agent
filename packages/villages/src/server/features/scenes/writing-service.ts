@@ -91,7 +91,7 @@ import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
 import { addressedOccupant, unawareAtStart } from "../../domain/rules/scene-trespass.js";
 import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
-import { captureScenePassage, passageSpeakerLabel } from "../../domain/rules/scene-passage.js";
+import { captureScenePassage, type SceneRoomTargets, passageSpeakerLabel } from "../../domain/rules/scene-passage.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar, sceneWritingCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, sceneSpeakerDirectory } from "../../domain/rules/tagged-scene-reply.js";
@@ -405,7 +405,8 @@ export function createSceneWriting({
         (availability && !authority.villagers.some((row) => row.characterId === availability.actorId && row.agenda)))
     )
       throw conflict("That resident is unavailable. Review the Scene.");
-    const roomOptions = roomAction?.target && sceneRoomActionOptions(authority, scene, capturedAt);
+    const roomOptions =
+      roomAction?.target || passage?.meetLocal ? sceneRoomActionOptions(authority, scene, capturedAt) : undefined;
     const selectedRepair =
       roomOptions && roomAction?.operation === "repair"
         ? roomOptions.repairs.find(({ token }) => token === roomAction.target)
@@ -522,6 +523,7 @@ export function createSceneWriting({
       planners: string[] = [],
       reaction: boolean | "named" = false,
       wishSpeakers: string[] = [],
+      room?: SceneRoomTargets,
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -531,7 +533,7 @@ export function createSceneWriting({
           access: [],
           places: [],
           residence: { homes: [], requests: [] },
-          repairs: [],
+          repairs: room ? selectedContext.repairs : [],
         },
         evidenceIds,
       );
@@ -541,6 +543,7 @@ export function createSceneWriting({
         scenePassage: passage && {
           ...passage,
           boundedNotes: true,
+          ...(room && { room }),
           ...(planners.length && { planners }),
           ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 3 }),
           ...(publicLines && { publicLines: true }),
@@ -727,9 +730,56 @@ export function createSceneWriting({
         const history = selectedContext.parts.filter(
           ({ block }) => block.evidenceId?.startsWith("episode-context:") && block.text,
         );
-        const references = selectedContext.parts.filter(
-          (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
-        );
+        // Only number visible local results. A repair needs every linked observation in the fitted request.
+        const room: SceneRoomTargets = {};
+        const references = selectedContext.parts.flatMap((part) => {
+          const { evidenceId } = part.block;
+          const detail = evidenceId?.startsWith("room-context:");
+          if (roomOptions && passage.meetLocal) {
+            const index = String(Object.keys(room).length + 1);
+            const item =
+              detail &&
+              part.passageReference &&
+              roomOptions.details.find(({ id }) => "room-context:" + id === evidenceId);
+            if (item) {
+              room[index] = { entries: [item.id], prior: [memoryHash(item.text.trim())] };
+              return [{ ...part, block: { ...part.block, text: "[room " + index + "] " + JSON.stringify(item.text) } }];
+            }
+            if (detail && part.passageReference) {
+              const damage = roomOptions.repairs.find((row) =>
+                row.entries.some((id) => "room-context:" + id === evidenceId),
+              );
+              if (damage) {
+                const id = damage.entries.find((id) => "room-context:" + id === evidenceId)!;
+                const fact = damage.damage[damage.entries.indexOf(id)];
+                const completed = damage.completed.has(id);
+                if (!completed) room[index] = { entries: [id], repair: damage.id, prior: [memoryHash(fact.trim())] };
+                const text = (completed ? "Already fixed" : "Damage " + index) + " " + JSON.stringify(fact);
+                return [{ ...part, block: { ...part.block, text } }];
+              }
+            }
+            const repair =
+              evidenceId?.startsWith("repair-context:") &&
+              roomOptions.repairs.find(({ id }) => "repair-context:" + id === evidenceId);
+            if (repair)
+              return [
+                {
+                  ...part,
+                  block: {
+                    ...part.block,
+                    text:
+                      "Damage tags only, one per part fixed now. Use " +
+                      Object.keys(room)
+                        .filter((n) => room[n].repair === repair.id)
+                        .map((n) => "[repair " + n + "]")
+                        .join(", ") +
+                      (repair.completed.size ? ". Include earlier work still visible when you finish." : "."),
+                  },
+                },
+              ];
+          }
+          return part.passageReference && (!remote || !detail) ? [part] : [];
+        });
         // A listener's interpretation can disagree with the witnessed exchange.
         // Keep the original evidence block and its fitting dependencies outside current facts.
         const background = ({ block, contextKind }: (typeof references)[number]) =>
@@ -756,8 +806,19 @@ export function createSceneWriting({
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
           "Show its outcome once. It can fail. Keep concealed details private." +
-          (reaction && attempt
-            ? " Start the player’s own visible deed with [action player]: in a separate paragraph. Leave it out if no such deed is witnessed."
+          (passage.meetLocal
+            ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
+              "\n[room new] What is now here and where it is." +
+              (Object.values(room).some((target) => !target.repair)
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left when an entire [room N] line is gone."
+                : "") +
+              (Object.values(room).some((target) => target.repair)
+                ? "\n[repair N] Show the result of fixing or clearing damage. Use [room new] for separate objects left behind."
+                : "") +
+              "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. Never restore old details from memory." +
+              (reaction
+                ? " A Room line is the deed. Use [action player]: only for a different witnessed deed. Never add an action summary."
+                : "")
             : "");
         const cue = planning.length
           ? "If " +
@@ -808,7 +869,7 @@ export function createSceneWriting({
             : peers && singleSpeech
               ? ["Omit about for player speech."]
               : []),
-          ...(attempt ? ['For Do, use "about":"player" and mark the deed [action player]:.'] : []),
+          ...(attempt ? ['For Do, use "about":"player" for a witnessed deed.'] : []),
           ...(peers && speeches > 1 ? ["Exclude the player’s speech from assessments this turn."] : []),
         ].join(" ");
         const changes = reaction
@@ -948,6 +1009,15 @@ export function createSceneWriting({
             planning.map((p) => p.id),
             reaction && namedSubjects ? "named" : reaction,
             wishSpeakers,
+            passage.meetLocal
+              ? Object.fromEntries(
+                  Object.entries(room).filter(
+                    ([, target]) =>
+                      target.entries.every((id) => fitted.evidenceIds.includes("room-context:" + id)) &&
+                      (!target.repair || fitted.evidenceIds.includes("repair-context:" + target.repair)),
+                  ),
+                )
+              : undefined,
           ),
         };
       }
@@ -955,9 +1025,9 @@ export function createSceneWriting({
         ? selectedContext.repairs.filter(({ id }) => id === selectedRepair?.id)
         : selectedContext.repairs;
       if (roomAction?.operation === "repair" && !repairs.length)
-        throw conflict("That damage changed. Open Change this place again.");
+        throw conflict("That damage changed. Try again with Do.");
       if (roomAction?.operation === "change" && roomAction.target && !changedRoom)
-        throw conflict("That Room detail changed. Open Change this place again.");
+        throw conflict("That Room detail changed. Try again with Do.");
       const requiredRoomEvidence = new Set([
         ...(changedRoom ? ["room-context:" + changedRoom.id] : []),
         ...(roomAction?.operation === "repair"
@@ -2479,7 +2549,7 @@ export function createSceneWriting({
                       ({ token }) => token === action.target,
                     )
                   )
-                    throw conflict("That Room detail changed. Open Change this place again.");
+                    throw conflict("That Room detail changed. Try again with Do.");
                 }
                 if (freshScene && plan && !scenePlanDestination(current, freshScene, plan, now))
                   throw conflict("That appointment is unavailable. Choose another time or place.");

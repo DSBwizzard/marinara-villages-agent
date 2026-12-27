@@ -428,7 +428,8 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
       await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
-      await expect(page.getByRole("menuitem")).toHaveCount(6);
+      await expect(page.getByRole("menuitem")).toHaveCount(5);
+      await expect(page.getByRole("menuitem", { name: "Change this place" })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: "Settings", exact: true }).click();

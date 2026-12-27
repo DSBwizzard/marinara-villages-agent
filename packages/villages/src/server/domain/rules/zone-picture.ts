@@ -17,7 +17,7 @@ export function observableRoomDescription(
   zoneId: string,
   at: string,
 ): string {
-  return generationRoomViews(state.continuity, state.episodes, { kind: "room", placeId, zoneId }, at)
+  return generationRoomViews(state, { kind: "room", placeId, zoneId }, at)
     .filter(({ version }) => version.room?.visibility === "observable")
     .map(({ version }) => version.text)
     .join("\n\n");

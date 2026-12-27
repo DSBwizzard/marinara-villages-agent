@@ -36,9 +36,7 @@ function narrativeStructure(venue: VillageState["venues"][number], zone: ReturnT
 }
 function narrativeRoom(state: VillageState, venueId: string, zoneId: string, at: string) {
   const holder = { kind: "room" as const, placeId: venueId, zoneId };
-  const views = generationRoomViews(state.continuity, state.episodes, holder, at).filter(
-    (row) => row.version.room?.visibility === "observable",
-  );
+  const views = generationRoomViews(state, holder, at).filter((row) => row.version.room?.visibility === "observable");
   const protections = continuityConstraints(state.continuity, [holder]);
   const protectedIds = new Set(protections.map((row) => row.id));
   const concealedProtection = state.continuity.versions.some(

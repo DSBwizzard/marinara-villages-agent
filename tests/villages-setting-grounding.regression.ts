@@ -275,7 +275,7 @@ async function main() {
     const zone = venueZones(farmhouse).find((row) => row.kind === "public")!;
     const room = { kind: "room" as const, placeId: farmhouse.id, zoneId: zone.id };
     initializeRoomContinuity(farm, farmhouse.id, zone.id, zone.description, "farm-room", moment.instant);
-    const target = currentRoomViews(farm.continuity, farm.episodes, room, moment.instant)[0];
+    const target = currentRoomViews(farm, room, moment.instant)[0];
     retainNativeFact(
       farm,
       {
