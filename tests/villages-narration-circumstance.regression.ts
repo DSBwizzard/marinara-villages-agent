@@ -477,6 +477,13 @@ await runCase("narration-circumstance/room-damage", () => {
         orderedSceneBeats: 2 as const,
         scenePassage: { kind: "room" as const, actors: [], meetLocal: true as const, room },
       };
+      // A standalone control between two paragraphs cannot say which words describe the repair.
+      assert(
+        !decodeTaggedSceneReply(
+          "The new pane slides into the rabbits, sits true, and holds.\n\n[repair 1]\n\nBehind you there is no noise at all for a moment.",
+          ordinary,
+        ).value,
+      );
       if (id === "finish") {
         const stale = decodeTaggedSceneReply("[repair 1] " + clean, ordinary);
         assert(stale.value);
