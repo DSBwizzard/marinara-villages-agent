@@ -1672,6 +1672,51 @@ function outsideVisit(guest: boolean | "witness", activity?: string) {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  const h = await outsideVisit(false);
+  try {
+    const turns = [
+      [
+        "Actually, no. I need some time on my own. Please don't wait for me.",
+        "Fair enough. No waiting. I'll not stand about on the quay like a lost dog on the off chance.",
+      ],
+      ["Do you ever let anyone else get a word in?", "That's a low blow, that is. At half past one in the morning."],
+      [
+        "That came out mean. I'm sorry. I do like hearing about the birds.",
+        "Mean's a strong word. I've been called worse by better.",
+      ],
+    ];
+    for (const [i, [message, answer]] of turns.entries()) {
+      h.model.chatComplete = async () => ({ content: "Mara: “" + answer + "”", finishReason: "stop" });
+      const result = await send(h, "talk-" + i, message);
+      if (i === turns.length - 1) await returnToMill(h, result);
+    }
+    let prompt = "";
+    h.model.chatComplete = async (messages) => {
+      prompt = messages.map((m) => m.content).join("\n");
+      return { content: "Mara: “Of course.”", finishReason: "stop" };
+    };
+    await send(h, "reunion", "Morning. Still speaking to me?");
+    for (const [message, answer] of turns) assert(prompt.includes(message) && prompt.includes(answer), message);
+  } finally {
+    await h.stop();
+  }
+  const quiet = await outsideVisit(false);
+  try {
+    quiet.model.chatComplete = async () => ({ content: "Mara: “Meet you at the quay?”", finishReason: "stop" });
+    await send(quiet, "invite", "Fancy a walk?");
+    quiet.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
+    const refusal = "Actually, no. I need some time on my own. Please don't wait for me.";
+    await returnToMill(quiet, await send(quiet, "change", refusal));
+    let prompt = "";
+    quiet.model.chatComplete = async (messages) => {
+      prompt = messages.map((m) => m.content).join("\n");
+      return { content: "Mara nods.", finishReason: "stop" };
+    };
+    await send(quiet, "return", "Morning.");
+    assert(prompt.includes(refusal));
+  } finally {
+    await quiet.stop();
+  }
   await checkActivityPerspective();
   await checkActivityRecall(false, "Packing the orchard picnic", true);
   await checkActivityRecall(false, "Walking around the orchard", false);
