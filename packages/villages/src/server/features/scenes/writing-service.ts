@@ -768,7 +768,7 @@ export function createSceneWriting({
                   block: {
                     ...part.block,
                     text:
-                      "Use the matching repair tag for each part you fix, even if the rest stays broken. " +
+                      "Use one line per fixed part, even when others remain. " +
                       Object.keys(room)
                         .filter((n) => room[n].repair === repair.id)
                         .map((n) => "[repair " + n + "]")
@@ -812,7 +812,7 @@ export function createSceneWriting({
                 ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left if that entire line is gone."
                 : "") +
               (Object.values(room).some((target) => target.repair)
-                ? "\n[repair N] Show the new state of Damage N on the same line. One line per fixed part. Skip unfinished parts."
+                ? "\n[repair N] Describe only the fixed part on this line. Keep other damage out of it. Skip unfinished parts."
                 : "") +
               "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. Never restore old details from memory." +
               (reaction
