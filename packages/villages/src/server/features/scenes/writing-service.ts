@@ -750,31 +750,32 @@ export function createSceneWriting({
                 row.entries.some((id) => "room-context:" + id === evidenceId),
               );
               if (damage) {
-                const group = roomOptions.repairs.indexOf(damage) + 1;
-                const position = damage.entries.findIndex((id) => "room-context:" + id === evidenceId);
-                const text = "Damage " + group + "." + (position + 1) + " " + JSON.stringify(damage.damage[position]);
+                const id = damage.entries.find((id) => "room-context:" + id === evidenceId)!;
+                const fact = damage.damage[damage.entries.indexOf(id)];
+                const completed = damage.completed.has(id);
+                if (!completed) room[index] = { entries: [id], repair: damage.id, prior: [memoryHash(fact.trim())] };
+                const text = (completed ? "Already fixed" : "Damage " + index) + " " + JSON.stringify(fact);
                 return [{ ...part, block: { ...part.block, text } }];
               }
             }
             const repair =
               evidenceId?.startsWith("repair-context:") &&
               roomOptions.repairs.find(({ id }) => "repair-context:" + id === evidenceId);
-            if (repair) {
-              room[index] = {
-                entries: repair.entries,
-                repair: repair.id,
-                prior: repair.damage.map((value) => memoryHash(value.trim())),
-              };
-              const text =
-                "Damage " +
-                (roomOptions.repairs.indexOf(repair) + 1) +
-                " is one repair. Only when fully fixed, write [repair " +
-                index +
-                "] then " +
-                (repair.entries.length > 1 ? "one result for each part in order, separated by |" : "the result") +
-                ". For partial work use ordinary narration. Never use room or remove tags for damage.";
-              return [{ ...part, block: { ...part.block, text } }];
-            }
+            if (repair)
+              return [
+                {
+                  ...part,
+                  block: {
+                    ...part.block,
+                    text:
+                      "For each damage number you actually fix, start a separate line with its matching tag and describe the new visible result. Skip unfinished parts. Available tags " +
+                      Object.keys(room)
+                        .filter((n) => room[n].repair === repair.id)
+                        .map((n) => "[repair " + n + "]")
+                        .join(", "),
+                  },
+                },
+              ];
           }
           return part.passageReference && (!remote || !detail) ? [part] : [];
         });
@@ -813,8 +814,10 @@ export function createSceneWriting({
               (Object.values(room).some((target) => target.repair)
                 ? "\nFor damage follow the repair instruction instead."
                 : "") +
-              "\nNo Room tag for failure, uncertainty, partial repairs or gestures. Never restore old details from memory." +
-              (reaction ? " Use [action player]: only for a witnessed deed with no Room change." : "")
+              "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. Never restore old details from memory." +
+              (reaction
+                ? " A Room line is the deed. Use [action player]: only for a different witnessed deed. Never add an action summary."
+                : "")
             : "");
         const cue = planning.length
           ? "If " +
@@ -980,9 +983,7 @@ export function createSceneWriting({
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
           exchange
-            ? (attempt && !speeches
-                ? "Start with the outcome. Use the Room line for any object placed, moved or removed. A quiet moment can stay quiet."
-                : "Play this exchange out. When residents engage each other, let a remark draw a reply and give the first speaker a chance to come right back. When the player is talking to someone personally, stay with that person. Leave the rest of the room out of the exchange unless someone has a reason to interrupt.") +
+            ? "Play this exchange out. When residents engage each other, let a remark draw a reply and give the first speaker a chance to come right back. When the player is talking to someone personally, stay with that person. Leave the rest of the room out of the exchange unless someone has a reason to interrupt." +
                 (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
                 " End with the private [memories] line."
             : peers

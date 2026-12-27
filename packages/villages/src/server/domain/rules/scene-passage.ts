@@ -426,6 +426,8 @@ export function readScenePassage(
       )
         return invalid;
       const state = parts.join(" ");
+      if (target?.repair && results.some((other) => other.repair === target.repair && other.line.text === state))
+        return invalid;
       const changed = !target?.prior.includes(memoryHash(state));
       const line = { kind: "narration" as const, text: state, ...(changed && { actors: ["player"] }) };
       segments.push(line);
@@ -503,6 +505,8 @@ export function readScenePassage(
         return invalid;
     }
     if (!remaining) return invalid;
+    // A repeated label must not turn the same witnessed outcome into two actions.
+    if (performer === "player" && results.some((r) => r.line.text === remaining)) continue;
     let canSpeak = captions && !impression && remaining === paragraph.trim();
     // A complete, plain deed may be followed immediately by a named reply.
     // A quotation inside a deed or a wrapped description stays with its author.
@@ -780,8 +784,7 @@ export function readScenePassage(
         );
     }
   }
-  // A successful repair is one witnessed result. Replace its first entry with the
-  // complete new state and retire the other linked damage in the same transaction.
+  // New requests offer a line per part. Older grouped results stay atomic.
   function passage(keep: unknown[]) {
     const commands: unknown[] = [];
     for (const { line, entries, remove, repair } of results) {
@@ -801,7 +804,14 @@ export function readScenePassage(
       });
       if (repair) {
         const id = "repair-" + at;
-        commands.push({ id, type: "circumstance", at, source, requires, conditions: [{ id: repair, clear: true }] });
+        commands.push({
+          id,
+          type: "circumstance",
+          at,
+          source,
+          requires,
+          conditions: [{ id: repair, clear: entries.length > 1 }],
+        });
         line.requires = [id];
       } else line.requires = requires;
     }

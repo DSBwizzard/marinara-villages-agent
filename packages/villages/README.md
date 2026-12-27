@@ -130,7 +130,7 @@ Select a nearby portrait for **Move with**, **Ask for access**, **Plan a time**,
 
 Check the result after reading the response. Only **Confirm appointment** books an agreed time. You can talk about jobs and housing freely. Talking about them in a Scene cannot create an arrangement.
 
-Use **Do** to describe what you try, including repairs. The Room remembers lasting changes you can see when you succeed. A repair clears the damage once you fix all the linked problems. To approach a new local, describe the encounter in **Do**. You can speak to them in the same Send.
+Use **Do** to describe what you try, including repairs. The Room remembers lasting changes you can see when you succeed. Each part you fix stays fixed. Normal use resumes once you fix every linked problem. To approach a new local, describe the encounter in **Do**. You can speak to them in the same Send.
 
 With **Spontaneous events** on, arriving in an ordinary Scene can show a brief moment with one or more Villagers already visible in that Zone. The first eligible arrival before a Send can make one GM request. Empty Zones and NPC-only arrivals use zero opening requests. A quiet opening or an unreadable reply opens the Scene without narration. An interrupted request with an uncertain charge keeps its existing recovery controls. A Send after arrival uses its own GM request.
 

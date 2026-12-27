@@ -74,6 +74,37 @@ export function sceneRepairOffers(
   );
 }
 
+type Receipt = AcceptedEpisode["commandReceipts"][number];
+
+/** Credit a previous part only while its witnessed version is still current.
+ * An intervening condition edit breaks the chain of repair receipts. */
+function repairedParts(
+  state: VillageState,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  at: string,
+  offer: NarrationReadset["repairs"][number],
+) {
+  const versions = new Map(
+    currentRoomViews(state.continuity, state.episodes, room, at)
+      .filter((v) => !v.repaired && v.version.room?.visibility === "observable" && !v.version.room.expiresAt)
+      .map((v) => [v.id, v.version.id]),
+  );
+  const done = new Set<string>();
+  let revision = offer.revision;
+  for (let index = state.episodes.records.length - 1; index >= 0 && revision > 1; index--) {
+    const episode = state.episodes.records[index];
+    if (episode.room?.placeId !== room.placeId || episode.room.zoneId !== room.zoneId) continue;
+    for (const receipt of episode.commandReceipts.toReversed()) {
+      if (!receipt.partialRepair || receipt.targetId !== offer.id || receipt.revision !== revision) continue;
+      const part = receipt.repairEntries?.[0];
+      if (part && offer.entries.includes(part) && episode.continuityVersionIds.includes(versions.get(part) ?? ""))
+        done.add(part);
+      revision--;
+    }
+  }
+  return done;
+}
+
 export function sceneRoomActionOptions(state: VillageState, scene: VenueScene, at: string) {
   const room = { kind: "room" as const, placeId: scene.placeId, zoneId: scene.zoneId };
   const observable = currentRoomViews(state.continuity, state.episodes, room, at).filter(
@@ -98,6 +129,7 @@ export function sceneRoomActionOptions(state: VillageState, scene: VenueScene, a
       return {
         ...repair,
         token: token(["repair", repair.id, repair.revision, entries.map(({ version }) => version.id)]),
+        completed: repairedParts(state, room, at, repair),
         damage: repair.entries.map((id) => entries.find((row) => row.id === id)!.version.text),
         text: entries.map(({ version }) => version.text).join(" "),
       };
@@ -114,7 +146,10 @@ export function applyNarrationRepair(
   sources: ContinuityEvidence[],
   receiptId: string,
   segment: number,
-): AcceptedEpisode["commandReceipts"][number] {
+  keeps: unknown[],
+  required: string[],
+  earlier: Receipt[],
+): Receipt {
   const proposed = command.conditions?.[0],
     room = readset.admission.room,
     line = context.lines[segment];
@@ -123,7 +158,7 @@ export function applyNarrationRepair(
     command.severity === undefined &&
       command.occurrence === undefined &&
       command.conditions?.length === 1 &&
-      proposed?.clear === true &&
+      (proposed?.clear === true || (proposed?.clear === false && !!readset.scenePassage?.room)) &&
       Object.keys(proposed).length === 2 &&
       offer &&
       room &&
@@ -140,8 +175,9 @@ export function applyNarrationRepair(
     "repair needs one supplied local condition and actual Player-seen completed work",
   );
   const condition = activeNarrativeConditions(state.narrative, readset.capturedAt).find((row) => row.id === offer.id);
+  const preceding = earlier.filter((r) => r.partialRepair && r.targetId === offer.id);
   memoryRequire(
-    condition?.revision === offer.revision &&
+    condition?.revision === offer.revision + preceding.length &&
       !condition.clearedAt &&
       condition.restriction === "ordinary-use" &&
       condition.venueId === room.placeId &&
@@ -166,7 +202,38 @@ export function applyNarrationRepair(
       }).allowed,
     "the repair needs live local corrective access",
   );
-  condition.clearedAt = readset.capturedAt;
+  let entries = offer.entries;
+  let partial = false;
+  if (proposed.clear === false) {
+    const kept = keeps.map(asRecord).filter((k) => required.includes(String(k.id)));
+    const root = kept[0]?.replace;
+    const observed = line.content.trim();
+    memoryRequire(
+      !preceding.some((r) => r.text.trim() === observed) &&
+        !currentRoomViews(state.continuity, state.episodes, room, readset.capturedAt).some(
+          (v) => offer.entries.includes(v.id) && v.version.text.trim() === observed,
+        ),
+      "a repair cannot repeat the evidence of another part",
+    );
+    const done = repairedParts(state, room, readset.capturedAt, offer);
+    for (const receipt of preceding) done.add(receipt.repairEntries![0]);
+    memoryRequire(
+      kept.length === 1 &&
+        kept[0].roomResult === true &&
+        !kept[0].retire &&
+        typeof root === "string" &&
+        offer.entries.includes(root) &&
+        !done.has(root) &&
+        Object.values(readset.scenePassage!.room!).some(
+          (t) => t.repair === offer.id && t.entries.length === 1 && t.entries[0] === root,
+        ),
+      "repair needs one unfinished fitted part",
+    );
+    entries = [root];
+    done.add(root);
+    partial = !offer.entries.every((id) => done.has(id));
+  }
+  if (!partial) condition.clearedAt = readset.capturedAt;
   condition.revision++;
   state.narrative!.revision++;
   return {
@@ -177,7 +244,8 @@ export function applyNarrationRepair(
     text: line.content,
     witnesses: narrationWitnesses(sources),
     observedBy: narrationWitnesses(sources, ["sight"]),
-    repairEntries: [...offer.entries],
+    repairEntries: [...entries],
+    ...(partial && { partialRepair: true as const }),
   };
 }
 

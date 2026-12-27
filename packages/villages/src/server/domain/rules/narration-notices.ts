@@ -77,10 +77,19 @@ export function narrationSceneNotices(
   const notices = new Map<string, VenueRecordEvent>();
   for (const receipt of episode.commandReceipts) {
     if (turn?.plan && receipt.kind === "appointment") continue;
+    if (
+      receipt.partialRepair &&
+      episode.commandReceipts.some(
+        (r) => r.kind === "condition-repair" && r.targetId === receipt.targetId && r.revision > receipt.revision,
+      )
+    )
+      continue;
     const label =
       receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
         ? { kind: "venue" as const, text: "Contact established. They heard your words after you approached." }
-        : nativeNotices[receipt.kind];
+        : receipt.partialRepair
+          ? { kind: "venue" as const, text: "Repair in progress" }
+          : nativeNotices[receipt.kind];
     if (!label || !receipt.witnesses.includes(player.id)) continue;
     const proof = episode.grounding.find(
       (source) => source.kind === "native" && source.committedReceiptId === receipt.id,

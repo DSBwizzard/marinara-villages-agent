@@ -18,6 +18,7 @@ import {
 import {
   narrationCircumstancePrompt,
   sceneRepairOffers,
+  sceneRoomActionOptions,
 } from "../packages/villages/src/server/domain/rules/narration-circumstance.js";
 import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { assertContinuityRetention } from "../packages/villages/src/server/domain/rules/continuity-retention.js";
@@ -437,6 +438,95 @@ await runCase("narration-circumstance/room-damage", () => {
       outcome.episode!.segments.map((row) => row.content),
       [variant === "success" ? result : wire],
     );
+  }
+  // A witnessed sweep changes the floor even if the pane is left for later.
+  const clean = "The floor is swept clean, every last shard bagged and gone.";
+  const fixed =
+    "The window holds a new pane, puttied snug into the frame and sitting quiet — no rattle, no breath of cold through the crack.";
+  for (const together of [false, true]) {
+    const state = structuredClone(f.state);
+    const work = (id: string, input: string, wire: string) => {
+      const visit = { ...repairScene, id };
+      visit.continuity = captureSceneContinuity(state, visit, Date.parse(repairAt));
+      const ctx = narrationContinuityContext(state, visit, venue, id, input, repairAt);
+      const next = fittedNarrationReadset(
+        state,
+        ctx,
+        ctx.parts.map((part) => part.block.evidenceId!),
+      );
+      const damage = sceneRoomActionOptions(state, visit, repairAt).repairs[0];
+      const room = Object.fromEntries(
+        damage.entries.flatMap((root, i) =>
+          damage.completed.has(root)
+            ? []
+            : [[String(i + 1), { entries: [root], repair: damage.id, prior: [memoryHash(damage.damage[i])] }]],
+        ),
+      );
+      if (id === "finish") {
+        assert(damage.completed.has(glass.id));
+        assert(!room["2"]);
+      }
+      const ordinary = {
+        ...next,
+        source: { ...next.source, ...sceneCompositionFields([{ kind: "do", end: input.length }]) },
+        circumstance: null,
+        taggedSceneReply: true as const,
+        explicitSceneEvidence: true as const,
+        retainVisibleActions: true as const,
+        witnessedSceneNarration: true as const,
+        orderedSceneBeats: 2 as const,
+        scenePassage: { kind: "room" as const, actors: [], meetLocal: true as const, room },
+      };
+      if (id === "finish") {
+        const stale = decodeTaggedSceneReply("[repair 1] " + clean, ordinary);
+        assert(stale.value);
+        const before = memoryHash(state);
+        assert(
+          acceptNarration(
+            state,
+            { raw: stale.value, readset: ordinary, responseDigest: memoryHash(stale.value) },
+            "repeat",
+            repairAt,
+          ).held,
+        );
+        assert.equal(memoryHash(state), before);
+      } else assert(!decodeTaggedSceneReply("[repair 1] " + fixed + "\n[repair 2] " + fixed, ordinary).value);
+      const decoded = decodeTaggedSceneReply(wire, ordinary);
+      assert(decoded.value, decoded.issue);
+      const publication = { raw: decoded.value, readset: ordinary, responseDigest: memoryHash(wire) };
+      const outcome = acceptNarration(state, publication, id, repairAt);
+      assert(!outcome.held, JSON.stringify(outcome.rejected));
+      const saved = readAcceptedEpisode(outcome.episode, state.seed);
+      assertContinuityRetention(state.continuity, state.episodes);
+      assert(acceptNarration(state, publication, id, repairAt).replayed);
+      return narrationSceneNotices(state, saved, venue.id)
+        .filter((n) => n.kind === "venue")
+        .map((n) => n.text);
+    };
+    const floor = "[repair 2] " + clean,
+      pane = "[repair 1] " + fixed;
+    if (together)
+      assert.deepEqual(
+        work(
+          "both",
+          "I fit a new pane into the cracked window, putty it in, then sweep the floor and bag every last shard.",
+          pane + "\n\n" + floor,
+        ),
+        ["Repair completed"],
+      );
+    else {
+      assert.deepEqual(work("sweep", "I sweep the glass into a dustpan, but leave the broken pane alone.", floor), [
+        "Repair in progress",
+      ]);
+      assert.equal(state.narrative!.conditions[0].clearedAt, null);
+      const current = currentRoomViews(state.continuity, state.episodes, f.room, repairAt);
+      assert(current.some((row) => row.id === glass.id && row.version.text === clean));
+      assert(current.some((row) => row.id === f.window.id && row.version.text === "A cracked window."));
+      assert.deepEqual(work("finish", "I put in a new pane.", pane), ["Repair completed"]);
+    }
+    assert.equal(state.narrative!.conditions[0].clearedAt, repairAt);
+    const final = currentRoomViews(state.continuity, state.episodes, f.room, repairAt).map((row) => row.version.text);
+    assert(final.includes(fixed) && final.includes(clean) && final.includes(f.rug.version.text));
   }
   for (const variant of ["reopened", "other restriction", "incomplete"] as const) {
     const taggedState = structuredClone(f.state);

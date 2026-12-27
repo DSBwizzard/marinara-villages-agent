@@ -3255,6 +3255,15 @@ await runCase("scene-passage/cup", async () => {
       publicLines: true as const,
       room: { "1": { entries: ["stool"], prior: [] } },
     };
+    const mug = "A split oak table stands by the door, one corner of it ringed with water where a tin mug used to sit.";
+    const deed = { ...local, contributions: { attempt: true, words: 0 } };
+    const once = readScenePassage("[room 1] " + mug, deed);
+    assert(once.value);
+    assert.deepEqual(readScenePassage("[room 1] " + mug + "\n\n[action player]: " + mug, deed), once);
+    assert.match(
+      JSON.stringify(readScenePassage("[room 1] " + mug + "\n\n[action player]: You wave.", deed)),
+      /You wave/,
+    );
     const marker = "\n\n[remove 1]";
     const standard = readScenePassage("[remove 1] " + gone, local);
     assert.match(JSON.stringify(standard), /"retire":"ended"/);

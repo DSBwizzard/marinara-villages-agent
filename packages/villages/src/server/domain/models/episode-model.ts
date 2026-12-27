@@ -101,6 +101,7 @@ export type AcceptedEpisode = {
     circumstance?: { summary: string; status: "active" | "resolved" };
     conditionDamage?: { conditionId: string; entries: string[] }[];
     repairEntries?: string[];
+    partialRepair?: true;
     mail?: {
       id: string;
       at: string;

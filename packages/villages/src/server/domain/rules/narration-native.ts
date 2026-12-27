@@ -433,7 +433,18 @@ export function prepareNarrationNative(
     if (command.type === "circumstance") {
       if (!command.situation) {
         return {
-          receipt: applyNarrationRepair(candidate, command, readset, context, sources, receiptId, row.segment),
+          receipt: applyNarrationRepair(
+            candidate,
+            command,
+            readset,
+            context,
+            sources,
+            receiptId,
+            row.segment,
+            reply.keep,
+            row.effect.requires,
+            Object.values(native.receipts),
+          ),
           sources,
         };
       }
