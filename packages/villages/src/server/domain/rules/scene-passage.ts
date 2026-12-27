@@ -352,6 +352,17 @@ export function readScenePassage(
   }
   // A speaker caption can hide a private list, even without an assessment.
   if (scope.kind === "room" && scope.boundedNotes && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
+  const removedNotes = prose !== raw;
+  // The writer can put the removal marker immediately after the opening observation.
+  // Never attach it to a caption, speech, another result or a later paragraph.
+  if (scope.room && everyoneAware) {
+    const removal = /^([^\r\n]+)\r?\n(?:[ \t]*\r?\n)?(\[remove [1-9]\d*\])(?=\r?\n|$)/u.exec(prose);
+    if (removal && !/[:\[\]{}<>\p{Quotation_Mark}\x60\\\u2028\u2029]/u.test(removal[1].normalize("NFKC"))) {
+      const rest = prose.slice(removal[0].length);
+      if (/\[(?:room|remove|repair)\b/iu.test(rest)) return invalid;
+      prose = removal[2] + " " + removal[1] + rest;
+    }
+  }
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
   const movement = /\n[ \t]*\[move\b[^\r\n\[\]]*\]$/iu.exec(prose);
@@ -979,7 +990,7 @@ export function readScenePassage(
   const shared = !trailer && !suffix ? disclosures([]) : [];
   return {
     value: passage(shared),
-    ...(body !== raw && {
+    ...((removedNotes || suffix) && {
       repaired: true as const,
       issue: movement && !notes ? ("invalid_action_option" as const) : ("invalid_private_record" as const),
     }),

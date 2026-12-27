@@ -3215,6 +3215,7 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.at(-1)!.content.includes("Show its outcome once"));
       assert(messages.at(-1)!.content.includes("[action player]: only"));
       assert(messages.at(-1)!.content.includes("What will someone see"));
+      assert(messages.at(-1)!.content.includes("\n[room new] What is now here"));
       assert(messages.at(-1)!.content.includes("It can fail"));
       assert(messages.at(-1)!.content.includes("hidden coin"));
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
@@ -3248,6 +3249,26 @@ await runCase("scene-passage/cup", async () => {
     const stool = "A low stool stands beneath the window.";
     const moved = "The stool stands by the door.";
     const gone = "The floor by the door is bare again.";
+    const local = {
+      kind: "room" as const,
+      actors: ["mara"],
+      publicLines: true as const,
+      room: { "1": { entries: ["stool"], prior: [] } },
+    };
+    const marker = "\n\n[remove 1]";
+    const standard = readScenePassage("[remove 1] " + gone, local);
+    assert.match(JSON.stringify(standard), /"retire":"ended"/);
+    assert.deepEqual(readScenePassage(gone + marker, local), standard);
+    assert.deepEqual(readScenePassage(gone + marker, { kind: "room", actors: [], room: local.room }), standard);
+    assert.doesNotMatch(
+      JSON.stringify(readScenePassage(gone + marker, local, undefined, false, undefined, false)),
+      /roomResult/,
+    );
+    for (const line of ["Mara: Gone.", "“Gone.”", "[private] Gone.", "It is dark.\n\n" + gone])
+      assert.doesNotMatch(JSON.stringify(readScenePassage(line + marker, local)), /roomResult/);
+    assert.equal(readScenePassage(gone + "\n[remove 2]", local).value, null);
+    assert.equal(readScenePassage(gone + marker + marker, local).value, null);
+    assert.doesNotMatch(JSON.stringify(readScenePassage(gone + marker, { ...local, room: undefined })), /roomResult/);
     const details = async () =>
       (await h.app.inject({ method: "GET", url: "/api/villages/rooms/browser/room-actions" }))
         .json()
@@ -3270,7 +3291,10 @@ await runCase("scene-passage/cup", async () => {
             ?.match(/\d+/u)?.[0];
         assert(!prior || number, text);
         return {
-          content: "[" + kind + " " + (number || "new") + "] " + result + "\n\nMara: “Careful.”",
+          content:
+            (kind === "remove"
+              ? result + "\n\n[remove " + number + "]"
+              : "[room " + (number || "new") + "] " + result) + "\n\nMara: “Careful.”",
           finishReason: "stop",
         };
       };

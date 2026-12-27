@@ -805,16 +805,16 @@ export function createSceneWriting({
         const outcome =
           "Show its outcome once. It can fail. Keep concealed details private." +
           (passage.meetLocal
-            ? "\nWhat will someone see here afterward? Give each lasting change on its own line without quotes." +
+            ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
+              "\n[room new] What is now here and where it is." +
               (Object.values(room).some((target) => !target.repair)
-                ? " If anything in a [room N] line moves or changes, copy its exact tag and rewrite that line, keeping everything still true. Use [remove N] only if the whole line is gone."
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left if that entire line is gone."
                 : "") +
-              " Use [room new] for a new physical detail only. Never restore earlier details from memory." +
               (Object.values(room).some((target) => target.repair)
-                ? " For damage follow the repair instruction instead."
+                ? "\nFor damage follow the repair instruction instead."
                 : "") +
-              (reaction ? " Use [action player]: only for a witnessed deed with no Room change." : "") +
-              " No Room tag for failure, uncertainty, partial repairs or fleeting gestures."
+              "\nNo Room tag for failure, uncertainty, partial repairs or gestures. Never restore old details from memory." +
+              (reaction ? " Use [action player]: only for a witnessed deed with no Room change." : "")
             : "");
         const cue = planning.length
           ? "If " +
@@ -981,7 +981,7 @@ export function createSceneWriting({
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
           exchange
             ? (attempt && !speeches
-                ? "Resolve the action. A quiet moment can stay quiet. Let people react only if they have a reason."
+                ? "Start with the outcome. Use the Room line for any object placed, moved or removed. A quiet moment can stay quiet."
                 : "Play this exchange out. When residents engage each other, let a remark draw a reply and give the first speaker a chance to come right back. When the player is talking to someone personally, stay with that person. Leave the rest of the room out of the exchange unless someone has a reason to interrupt.") +
                 (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
                 " End with the private [memories] line."
