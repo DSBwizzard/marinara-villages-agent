@@ -3,7 +3,13 @@ import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.f
 import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
-import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
+import { returnCatchupOpportunities } from "../packages/villages/src/server/domain/rules/return-catchup-opportunities.js";
+import { planningView, reserveEventAttempt } from "../packages/villages/src/server/domain/rules/event-attempts.js";
+import {
+  admitDueWorldDevelopment,
+  latestWorldReview,
+  ensureNarrative,
+} from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import { initialOpening } from "./helpers/venues.fixture.js";
 import { createNarrative } from "../packages/villages/src/server/features/narrative/narrative-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
@@ -13,6 +19,8 @@ import { worldRepairRecords } from "../packages/villages/src/server/domain/rules
 import { createRepairGate } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createRepairService } from "../packages/villages/src/server/features/repair/repair-service.js";
+import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { continuityHolderKey } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 
 let now = new Date("2026-10-29T10:00:00.000Z"),
@@ -54,7 +62,8 @@ let requests = 0,
   proposal: any,
   prompt: any,
   chosen: { venueId: string; zoneId: string },
-  failApply = false;
+  failApply = false,
+  quiet = false;
 const mutate = async (update: (world: typeof state) => void) => {
   const next = structuredClone(state);
   update(next);
@@ -68,6 +77,7 @@ const model: any = {
   chatComplete: async (messages: any[]) => {
     requests++;
     prompt = JSON.parse(messages.at(-1).content);
+    if (quiet) return { content: JSON.stringify({ quiet: true }), finishReason: "stop" };
     if (failApply) state.narrativeConsequence = "gentle";
     return { content: JSON.stringify({ quiet: false, development: proposal }), finishReason: "stop" };
   },
@@ -96,7 +106,7 @@ const narrative = createNarrative({
         summary: "Wet paving beneath a window.",
         status: "active",
       },
-      room: [{ text: "Drizzle beads on the sill.", expiresInMinutes: 15 }],
+      room: [{ text: "Drizzle beads on the sill.", ...(requests < 2 && { expiresInMinutes: 15 }) }],
       conditions: [
         {
           id: null,
@@ -106,7 +116,7 @@ const narrative = createNarrative({
           observation: "Rain dots the paving.",
           restriction: "none",
           remedy: "",
-          endsAt: new Date(now.getTime() + 60_000).toISOString(),
+          endsAt: requests < 2 ? new Date(now.getTime() + 60_000).toISOString() : null,
           clear: false,
         },
       ],
@@ -261,6 +271,134 @@ try {
     "Replacement after explicit rejection reserves a new normal opportunity.",
   );
   assert.equal(requests, 3);
+  const week = 7 * 24 * 60 * 60_000;
+  const due = new Date(now.getTime() + week);
+  const replay = structuredClone(state);
+  const firstStep = Date.parse("2026-10-30T10:00:00.000Z");
+  replay.eventAttempts!.simulation = {
+    id: "repeat",
+    repeatOf: "original",
+    pace: "balanced",
+    steps: 336,
+    step: 2,
+    used: 0,
+    limit: 14,
+    advancedAt: firstStep,
+    actionId: "step",
+  };
+  replay.clock = {
+    revision: 1,
+    trustedAt: now.toISOString(),
+    replayUntilDate: "",
+    simulationAt: firstStep,
+    lastAdvance: { actionId: "step", milliseconds: 1800000 },
+  };
+  replay.villagers = [{ characterId: "mara" } as (typeof replay.villagers)[number]];
+  reserveEventAttempt(replay, "repeat-world", "2026-10-30", firstStep, undefined, "world", "step");
+  reserveEventAttempt(
+    replay,
+    "repeat-resident",
+    "2026-11-01",
+    Date.parse("2026-11-01T10:00:00.000Z"),
+    undefined,
+    "resident",
+    "step",
+  );
+  assert.equal(latestWorldReview(planningView(replay, "balanced")), new Date(firstStep).toISOString());
+  assert.equal(admitDueWorldDevelopment(planningView(replay, "balanced"), due.toISOString(), "repeat-again"), null);
+  delete replay.eventAttempts!.simulation;
+  reserveEventAttempt(replay, "ordinary-resident", "2026-11-01", Date.parse("2026-11-01T12:00:00.000Z"));
+  assert.equal(
+    latestWorldReview(replay),
+    new Date(firstStep).toISOString(),
+    "Ending the repeat preserves the last review",
+  );
+  // A different activity in the next month must not reset the world review clock.
+  reserveEventAttempt(state, "new-month", "2026-11-01", Date.parse("2026-11-01T10:00:00.000Z"));
+  assert.equal(latestWorldReview(state), now.toISOString());
+  assert.equal(admitDueWorldDevelopment(state, new Date(due.getTime() - 1).toISOString(), "too-soon"), null);
+  const later = () => admitDueWorldDevelopment(state, due.toISOString(), "later");
+  assert(later()?.targets[0].room.some((v) => v.text === "Drizzle beads on the sill."));
+  const replaced = structuredClone(state);
+  const room = { kind: "room" as const, placeId: chosen.venueId, zoneId: chosen.zoneId };
+  const views = () => currentRoomViews(replaced.continuity, replaced.episodes, room, due.toISOString());
+  const original = views().find((v) => v.version.text === "Drizzle beads on the sill.")!;
+  for (const [index, text] of ["A brass lamp hangs beside the door.", "The sill is dry."].entries()) {
+    retainNativeFact(
+      replaced,
+      {
+        id: "local-" + index,
+        kind: "room",
+        targetId: JSON.stringify([room.placeId, room.zoneId]),
+        revision: index + 1,
+        text,
+        witnesses: [],
+      },
+      due.toISOString(),
+      {
+        room,
+        roomChange: index
+          ? {
+              target: {
+                id: original.id,
+                recordRevision: original.recordRevision,
+                heads: { [continuityHolderKey(room)]: original.headRevision },
+              },
+            }
+          : {},
+      },
+    );
+    assert.equal(
+      !!admitDueWorldDevelopment(replaced, due.toISOString(), "same-room"),
+      !index,
+      "Only the unchanged Room evidence qualifies",
+    );
+  }
+  assert(views().some((v) => v.id === original.id && v.version.text === "The sill is dry."));
+  assert(views().some((v) => v.version.text.includes("lamp")));
+  const condition = state.narrative!.conditions.at(-1)!;
+  const situation = state.narrative!.situations.find((row) => row.id === condition.situationId)!;
+  condition.endsAt = due.toISOString();
+  assert.equal(later(), null, "Expired conditions cannot drive a new review");
+  condition.endsAt = null;
+  condition.clearedAt = due.toISOString();
+  assert.equal(later(), null, "Cleared conditions cannot drive a new review");
+  condition.clearedAt = null;
+  situation.status = "resolved";
+  assert.equal(later(), null, "A resolved circumstance stays quiet");
+  situation.status = "active";
+  const departure = structuredClone(state);
+  now = due;
+  quiet = true;
+  const pace = state.backgroundPace;
+  state.backgroundPace = "off";
+  await narrative.reconcile(now);
+  await background.settleBackgroundWork();
+  assert.equal(requests, 3);
+  state.backgroundPace = pace;
+  await narrative.reconcile(now);
+  await background.settleBackgroundWork();
+  assert.equal(requests, 4);
+  const catchup = (through: string) =>
+    returnCatchupOpportunities(
+      departure,
+      new Date(due.getTime() - 3600000),
+      new Date(due.getTime() + 3 * 3600000),
+      1,
+      false,
+      undefined,
+      through,
+    ).opportunities;
+  assert.equal(catchup("")[0]?.kind, "world");
+  assert.deepEqual(catchup(latestWorldReview(state)), [], "The live quiet review supersedes the deferred capture");
+  assert.equal(prompt.target.zoneId, condition.zoneId);
+  assert(prompt.conditions.some((row: { id: string }) => row.id === condition.id));
+  assert.equal(state.eventAttempts!.attempts.at(-1)?.origin, "world");
+  assert.equal(
+    admitDueWorldDevelopment(structuredClone(state), new Date(now.getTime() + week - 1).toISOString(), "again"),
+    null,
+    "Quiet still spends the weekly opportunity",
+  );
   assert.ok(
     [...rows.values()].some((row) => row.kind === "background-history" && row.data.hasResult),
     "The rejected paid result and source survive in existing background history.",

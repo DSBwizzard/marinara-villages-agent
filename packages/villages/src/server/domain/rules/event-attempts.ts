@@ -425,6 +425,11 @@ export function reserveEventAttempt(
     ...(meeting ? { meeting } : {}),
     ...(batchId ? { batchId } : {}),
   });
-  // Retain the current day and a small audit window; highWaterDate prevents replay of retired days.
-  ledger.attempts = ledger.attempts.filter((row) => row.date >= date.slice(0, 7) + "-01");
+  // The latest world reservation also gates unresolved circumstances across
+  // month boundaries, even when its answer was quiet or failed.
+  const ordinaryWorld = ledger.attempts.findLast((row) => row.origin === "world" && !row.repeatId);
+  const lastWorld = ledger.attempts.findLast((row) => row.origin === "world");
+  ledger.attempts = ledger.attempts.filter(
+    (row) => row === lastWorld || row === ordinaryWorld || row.date >= date.slice(0, 7) + "-01",
+  );
 }

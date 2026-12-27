@@ -1,5 +1,5 @@
 import { dueSleepingZoneReviews } from "./sleeping-zone-touches.js";
-import { admitNarrative } from "./narrative-development.js";
+import { admitNarrative, latestWorldReview } from "./narrative-development.js";
 import { planningView, simulationAbsence } from "./event-attempts.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { defaultVillageState } from "../decoding/village-codec.js";
@@ -112,6 +112,8 @@ export function discoverReturnBatch(
       opportunityLimit,
       residentEligible || !!capture.evidence,
       (opportunity) => departureContinuityAvailable(capture, state, opportunity),
+      // A deferred departure can predate a quiet reservation from the preceding batch.
+      latestWorldReview(planning),
     );
     opportunities = selected.opportunities;
     if (opportunities.length < opportunityLimit) {
