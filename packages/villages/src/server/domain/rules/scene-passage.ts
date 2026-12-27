@@ -19,8 +19,8 @@ export type ScenePassage = {
   planners?: string[];
   /** Named villagers offered a witnessed Wish disclosure in this request. */
   wishSpeakers?: string[];
-  /** Older admitted requests put disclosures in the private assessment array. */
-  inlineWishes?: true;
+  /** Version 2 separates a public journal heading from speech. Earlier requests keep their exact quotation. */
+  inlineWishes?: true | 2;
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
@@ -123,6 +123,16 @@ const reaction = z
     spoken: z.number().int().positive().optional(),
   })
   .strict();
+
+// A lone delivery cue or a copied template cannot describe an outcome.
+// Count words without relying on spaces or English sentence structure.
+function journalHeading(goal?: string) {
+  if (!goal || goal.length > 300 || goal.toLowerCase() === "public goal") return false;
+  let words = 0;
+  for (const part of new Intl.Segmenter("en", { granularity: "word" }).segment(goal))
+    if (part.isWordLike && ++words === 2) return true;
+  return false;
+}
 
 const disclosure = z
   .object({
@@ -363,7 +373,7 @@ export function readScenePassage(
     actors?: string[];
     id?: string;
   }[] = [];
-  const markedWishes = new Map<string, { line: (typeof segments)[number]; ref: string } | null>();
+  const markedWishes = new Map<string, { line: (typeof segments)[number]; ref: string; goal?: string } | null>();
   const openings: number[] = [];
   for (const [index, original] of paragraphs.entries()) {
     // A transposed planning cue can only introduce one complete, named
@@ -498,11 +508,23 @@ export function readScenePassage(
         maySpeak &&
         publicRoom &&
         scope.inlineWishes &&
-        /^([^:\r\n]+):[ \t]*\[wish(?:[ \t]+(h:\d+))?\][ \t]+(.+)$/u.exec(rawLine.trim());
+        /^([^:\r\n]+):[ \t]*\[wish(?:[ \t]+(h:\d+))?(?:[ \t]*\|[ \t]*([^\]\r\n]*))?\][ \t]+(.+)$/u.exec(rawLine.trim());
+      const goal =
+        wish &&
+        wish[3]
+          ?.trim()
+          .replace(/^(?:"([^"“”]+)"|“([^"“”]+)”)$/u, "$1$2")
+          .trim();
       if (wish) {
-        // Never turn private records or a second control into a public caption.
-        if (!firstSceneQuote(wish[3]) || /[\[\]{}<>\x60]/u.test(wish[3].normalize("NFKC"))) return invalid;
-        rawLine = wish[1] + ": " + wish[3];
+        // The label is a public disclosure, never a lookup of the owner's private description.
+        if (
+          (scope.inlineWishes !== 2 && wish[3] !== undefined) ||
+          !firstSceneQuote(wish[4]) ||
+          /[\[\]{}<>\x60]/u.test(wish[4].normalize("NFKC")) ||
+          (goal && /[\p{Cc}\u2028\u2029\[\]{}<>\x60|]/u.test(goal.normalize("NFKC")))
+        )
+          return invalid;
+        rawLine = wish[1] + ": " + wish[4];
       }
       if (scope.inlineWishes && /\[\s*wish\b/iu.test(rawLine.normalize("NFKC"))) return invalid;
       const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
@@ -595,7 +617,9 @@ export function readScenePassage(
         // Conflicting lines from one resident leave that resident’s notebook unchanged.
         markedWishes.set(
           speakerId,
-          markedWishes.has(speakerId) ? null : { line: segments[segments.length - 1], ref: wish[2] ?? "new" },
+          markedWishes.has(speakerId) || (scope.inlineWishes === 2 && !journalHeading(goal))
+            ? null
+            : { line: segments[segments.length - 1], ref: wish[2] ?? "new", goal: goal || undefined },
         );
     }
     if (!flushLocal()) return limits;
@@ -703,7 +727,7 @@ export function readScenePassage(
         (wishOutcomes?.[ref] !== owner || batch.some((item) => fulfillment.safeParse(item).data?.fulfilled === ref))
       )
         continue;
-      notes.push(sharedWish(line, owner, ref));
+      notes.push(sharedWish(line, owner, ref, marked.goal));
     }
     return notes;
   }

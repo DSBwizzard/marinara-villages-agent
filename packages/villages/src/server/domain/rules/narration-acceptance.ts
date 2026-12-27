@@ -85,6 +85,25 @@ export type NarrationPublication = {
 type SavedNarration = Pick<NarrationPublication, "readset" | "raw" | "responseDigest">;
 export const ACTOR_MEMORY_TARGETS_ROOM = "actor memory targeted Room";
 export const SCENE_REPLY_NOT_PERCEIVED = "The reply contained no lines the player could see or hear.";
+// A reference establishes identity, never permission to paste the private account.
+// Compare complete passages, without guessing whether different prose means the same thing.
+function copiesPrivateWish(heading: string, speech: string, aim: string) {
+  // Spacing and punctuation are not reliable boundaries in multilingual dialogue.
+  const words = (text: string) =>
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}]/gu, "");
+  const goal = words(heading),
+    privateGoal = words(aim),
+    heard = words(speech);
+  if (!privateGoal || !goal) return false;
+  return (
+    (privateGoal.includes(goal) && !heard.includes(goal)) ||
+    (goal.includes(privateGoal) && !heard.includes(privateGoal))
+  );
+}
+
 // A writer may point to whole sentences, never supply replacement prose.
 // Keep the original line when an excerpt could cut a sentence or lose its source.
 function witnessedWish(line: string, excerpt?: string) {
@@ -769,7 +788,7 @@ export function acceptNarrationContinuity(
         readset.writerBeats,
       );
       const write = keep.write;
-      // Bind the notebook excerpt only after all holders have the same witnessed words.
+      // Bind the public heading only after the owner and player share witnessed speech.
       // The Episode and each holder's source retain the full utterance.
       if (
         write.class === "desire" &&
@@ -784,8 +803,20 @@ export function acceptNarrationContinuity(
         keep.sources[0].episodeId === source.episodeId &&
         typeof write.text === "string" &&
         typeof note.text === "string"
-      )
-        write.text = witnessedWish(write.text, note.text);
+      ) {
+        if (readset.scenePassage.inlineWishes === 2) {
+          const goal = note.text,
+            words = write.text;
+          memoryRequire(
+            !Object.keys(readset.wishOutcomes ?? {}).some((ref) => {
+              const aim = source.historical[ref]?.excerpt;
+              return aim && copiesPrivateWish(goal, words, aim);
+            }),
+            "A private Wish cannot become a public entry by quotation alone.",
+          );
+          write.text = goal;
+        } else write.text = witnessedWish(write.text, note.text);
+      }
       const personal =
         write.holders.every((holder) => holder.kind === "actor") &&
         !!write.owner &&

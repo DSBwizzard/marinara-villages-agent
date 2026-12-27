@@ -16,7 +16,7 @@ Preparation can establish one grounded initial desire or a quiet result. Later d
 
 Current desires, complete authored identity, relationships and circumstances inform initiative. Residents may ask, invite, refuse, wait or reconsider. A retained desire does not select the cast or require action during an unrelated conversation.
 
-During ordinary conversation a villager can deliberately tell you a lasting Wish. Known Wishes keeps just the words the villager marks as their goal, including any conditions. They can speak before or after it in the same reply. The full exchange stays in the conversation. If the speaker or the goal is unclear, Villages skips the entry. The villager can introduce a new goal or share a current one available in the conversation. You learn only what they say. A passing want, another person's report or your suggestion alone adds nothing to the notebook.
+In ordinary conversation, a villager can reveal a lasting goal indirectly. The writer marks the revealing speech once with a short public description of the outcome and its conditions. The player learns that description. The conversation keeps the original words. A reference links an existing goal without exposing the owner’s private account or changing it. A newly shared goal starts with the same meaning for the owner and player. A hint, a passing want or another person’s suggestion alone gives the player no entry.
 
 The game records the action or words separately from their significance to each resident. An invitation, a claim or elapsed time alone cannot establish a shared experience. Apologizing and being forgiven are different outcomes. An owner can revise or give up an aim without obtaining it.
 
