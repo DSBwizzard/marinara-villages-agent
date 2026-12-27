@@ -1694,7 +1694,7 @@ export function narrationContinuityContext(
     if (wishFocus.size) {
       const instruction = voice
         ? 'Private question for the addressed resident alone. If the player’s words alone just answered it in full, add "fulfilled":"h:N" to the object containing words. Never repeat the private record.\n'
-        : 'Private Wishes for each owner alone. Never reveal them as common knowledge. Only if a whole Wish comes true now, include {"owner":"ID","fulfilled":"h:N","by":"actual contributor ID","via":"deed"} beside any changed views in one private [memories] array. Mark the completed deed [action ID]: in its own paragraph. Use via "words" only when speaking itself achieves the aim. For a second contribution add "also":{"by":"ID","via":"words"} or cite a second deed. Claims, attempts and plans do not complete a deed.\n';
+        : 'Private Wishes for each owner alone. Never assume others know these details or bring them up to fill silence. Only if a whole Wish comes true now, include {"owner":"ID","fulfilled":"h:N","by":"actual contributor ID","via":"deed"} beside any changed views in one private [memories] array. Mark the completed deed [action ID]: in its own paragraph. Use via "words" only when speaking itself achieves the aim. For a second contribution add "also":{"by":"ID","via":"words"} or cite a second deed. Claims, attempts and plans do not complete a deed.\n';
       const aims = [];
       const wishPart: Part = {
         ...emptyPart(),
@@ -1714,6 +1714,7 @@ export function narrationContinuityContext(
           owner: holder.id,
           ref,
           aim: entry.text,
+          ...(learnedWishes.has(view.id) && { mentionedToPlayer: true }),
           ...(partner && { needs: typeof partner === "object" ? partner.id : partner }),
           ...(view.version.wishDeed && { wishDeed: true }),
         };

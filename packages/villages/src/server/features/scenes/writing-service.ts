@@ -542,7 +542,7 @@ export function createSceneWriting({
           ...passage,
           boundedNotes: true,
           ...(planners.length && { planners }),
-          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 2 }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 3 }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -882,12 +882,13 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " lets a lasting goal show, even indirectly, put the tag on the very words that reveal it. One line, in their own voice:\n" +
+                      " reveals a lasting personal goal, mark only the short spoken line that reveals it, including any conditions. " +
+                      "Skip routine favors, passing wants and goals already shared unless they change.\n" +
                       labels[named.indexOf(wishSpeakers[0])] +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
-                        ? ": [wish h:N | …] “…”\nFor an existing Wish keep its exact h:N ref. Omit the ref only for a new goal. "
-                        : ": [wish | …] “…”\nFill the tag with the goal itself, not a speaking style. ") +
-                      "After | sum up only what that quote tells the player. Use a short verb phrase (usually 6–18 words) including conditions. Leave out private reasons. Let the conversation flow without a recap. Skip guesses, passing wants and completed aims.",
+                        ? ": [wish h:N] “…” Use the existing ref, or [wish] for a new goal."
+                        : ": [wish] “…”") +
+                      " No summary or extra speech.",
                   },
                 ]
               : []),
