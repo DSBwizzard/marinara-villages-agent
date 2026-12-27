@@ -1,3 +1,4 @@
+import { WISH_DIRECTION } from "./wish-writing.js";
 import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
 import { decisionCode } from "./resident-decisions.js";
@@ -766,6 +767,7 @@ export type ResidentPlanningContext = {
   // Queued reviews retain their original instructions and reply shape.
   groundedChoices?: true | 2 | 3 | 4 | 5;
   personalWishes?: true | 2 | 3 | 4;
+  conciseWishes?: true;
   awayWishes?: string[];
   bookedMeeting?: true;
   recalledTerms?: string[];
@@ -1577,6 +1579,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         content: preferences
           ? [
               ...preferenceInstructions(context.personal, wishes.length > 0, !!preferences?.steps.size),
+              ...(context.conciseWishes ? [WISH_DIRECTION] : []),
               "Check saidBy and daysAgo. A suggestion can inspire you, but it never promises participation. The player is absent. Only booked entries reserve time.",
               ...(introductions?.length
                 ? [
@@ -1824,6 +1827,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
   const common = meeting && shared ? sharedRecall(context) : undefined;
   const again = context.inPassing && context.plans[0];
   const exchange = [
+    ...(context.conciseWishes ? [WISH_DIRECTION] : []),
     ...(context.presentPlace
       ? [
           "The participants are physically together at presentPlace now. Ground speech and actions there. Recollections, suggested activities and other bookings cannot move them. They may discuss another place without being there.",
@@ -3027,6 +3031,7 @@ const contextSchema = z
     groundedChoices: z.union([z.literal(true), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
     awayWishes: z.array(id).optional(),
     personalWishes: z.union([z.literal(true), z.literal(2), z.literal(3), z.literal(4)]).optional(),
+    conciseWishes: z.literal(true).optional(),
     bookedMeeting: z.literal(true).optional(),
     recalledTerms: z.array(z.string().min(1)).max(2).optional(),
     presentPlace: z

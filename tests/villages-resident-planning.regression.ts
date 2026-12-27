@@ -225,6 +225,11 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           assert(last.includes("let go") && !last.includes(shared));
         }
         const instructions = String(buildResidentPlanningMessages(input.context)[0].content);
+        assert.match(instructions, /one specific outcome/);
+        assert.doesNotMatch(
+          String(buildResidentPlanningMessages({ ...input.context, conciseWishes: undefined })[0].content),
+          /one specific outcome/,
+        );
         assert(!instructions.includes('"pursue":"W code"'));
         assert.equal(
           instructions.includes('"pursue":"I code"'),
