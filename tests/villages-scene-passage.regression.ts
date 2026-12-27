@@ -1500,6 +1500,49 @@ await runCase("scene-passage/full-room", async () => {
 });
 
 await runCase("scene-passage/promises", async () => {
+  // Ordinary dialogue can describe a loan or misremember one. Neither answer makes a transfer.
+  const offer =
+    "Could you do me a favor and keep an eye out for my gloves? I'll bring you the pair I borrowed tomorrow.";
+  const correction = "Hang on, I borrowed yours. Who's bringing them back? Mine are green with a hole in the thumb.";
+  const mistaken =
+    "And tomorrow, then. I'll have the borrowed pair in my pocket, and you can tell me whether the missing ones are a tragedy or a blessing.";
+  for (const turns of [
+    [
+      [offer, mistaken],
+      [correction, "You're bringing mine back. I'll keep looking for the green ones."],
+    ],
+    [["Can you bring me the gloves you borrowed?", "I'll bring your pair back tomorrow."]],
+  ]) {
+    const loan = await outsideVisit(false);
+    try {
+      let calls = 0;
+      loan.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        assert(prompt.includes("who owes what to whom"));
+        if (calls) assert(prompt.includes(offer) && prompt.includes(mistaken));
+        const [message, reply] = turns[calls++];
+        assert(prompt.includes("Rin says:\n" + JSON.stringify(message)));
+        return { content: "Mara: “" + reply + "”", finishReason: "stop" };
+      };
+      for (const [i, [message, reply]] of turns.entries()) {
+        const id = "gloves-" + i;
+        const scene = await send(loan, id, message);
+        assert.equal(scene.lines.at(-1).content, reply);
+        const { e, view } = episode(loan, id);
+        assert(
+          e.grounding.some(
+            (source) => source.kind === "speech" && source.actorId === "player" && source.excerpt === message,
+          ),
+        );
+        assert(!e.commandReceipts.length && !e.continuityVersionIds.length);
+        for (const actor of ["mara", "player"])
+          assert(view(actor).some((s) => s.speakerId === "mara" && s.text === reply));
+      }
+      assert.equal(calls, turns.length);
+    } finally {
+      await loan.stop();
+    }
+  }
   const h = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
