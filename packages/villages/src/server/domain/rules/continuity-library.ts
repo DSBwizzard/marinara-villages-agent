@@ -44,7 +44,7 @@ import type {
 } from "../../../shared/contracts/relationships.js";
 import { evaluateZoneAccess, mayInvite } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
-import { protectedGenerationSources } from "./episodes.js";
+import { protectedGenerationSources, recallEpisodeSpeech } from "./episodes.js";
 import { elapsedIntention, generationActorViews } from "./continuity-retrieval.js";
 
 export function continuityContextRevision(state: VillageState, actorId: string) {
@@ -119,7 +119,13 @@ export function continuityCircumstances(state: VillageState, actorId: string, at
 }
 
 /** A notebook reads only its holder's learned versions, never the owner's later private state. */
-export function continuityWishes(state: VillageState, actorId: string, inspection: boolean, at: string): KnownWish[] {
+export function continuityWishes(
+  state: VillageState,
+  actorId: string,
+  inspection: boolean,
+  at: string,
+  presentation?: "journal",
+): KnownWish[] {
   if (Object.hasOwn(state.worldPlaces.npcs, actorId)) return [];
   const owner = continuityActor(state, actorId),
     holder = continuityActor(state, inspection ? actorId : "player");
@@ -153,6 +159,13 @@ export function continuityWishes(state: VillageState, actorId: string, inspectio
           );
       return {
         wishId: record.id,
+        ...(!inspection &&
+        presentation === "journal" &&
+        !record.protection[key] &&
+        !version.administrative &&
+        version.sources.length === 1
+          ? wishRecollection(state, owner, holder, version.sources[0])
+          : {}),
         text: version.text,
         at: version.at,
         status: version.closed?.reason ?? "open",
@@ -164,6 +177,36 @@ export function continuityWishes(state: VillageState, actorId: string, inspectio
           .map((row) => ({ id: row.id, text: row.text, at: row.at })),
       };
     });
+}
+
+// Only the player's own protected Episode view can supply a recollection.
+// Never consult another holder's account, the current Place or the original player input.
+function wishRecollection(
+  state: VillageState,
+  owner: Extract<ContinuityHolder, { kind: "actor" }>,
+  player: Extract<ContinuityHolder, { kind: "actor" }>,
+  source: ContinuityEvidence,
+): Pick<KnownWish, "recollection"> {
+  if (
+    source.kind !== "speech" ||
+    source.actorId !== owner.id ||
+    !source.perceptions.some((p) => p.actorId === player.id && p.channel === "words" && p.text === source.excerpt)
+  )
+    return {};
+  const episode = state.episodes.records.find((e) => e.id === source.episodeId);
+  if (!episode?.sceneId || !episode.actors.some((a) => a.id === owner.id && a.incarnation === owner.incarnation))
+    return {};
+  const line = episode.segments.find((s) => s.id === source.unitId);
+  if (line?.kind !== "dialogue" || line.speakerId !== owner.id || !line.heardBy.includes(player.id)) return {};
+  const heard = recallEpisodeSpeech(episode, source.unitId, state.continuity, player, state.episodes);
+  if (
+    !heard ||
+    heard.actorId !== owner.id ||
+    heard.excerpt !== source.excerpt ||
+    heard.perceptions[0]?.channel !== "words"
+  )
+    return {};
+  return { recollection: { words: heard.excerpt, ...(episode.placeName && { place: episode.placeName }) } };
 }
 
 export type MemoryQuery = {

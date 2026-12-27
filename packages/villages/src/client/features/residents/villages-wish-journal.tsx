@@ -32,7 +32,16 @@ function WishDetails({ wish, section }: { wish: KnownWish; section: string }) {
   return (
     <section className="villages-wish-section" aria-label={sectionLabels[section] ?? section}>
       {section === "wish" ? (
-        <p>{wish.text}</p>
+        <>
+          <p>{wish.text}</p>
+          {wish.recollection && (
+            <details className="villages-wish-recollection" key={wish.wishId + wish.at}>
+              <summary>How I learned this</summary>
+              {wish.recollection.place && <p>In conversation at {wish.recollection.place}</p>}
+              <blockquote>{wish.recollection.words}</blockquote>
+            </details>
+          )}
+        </>
       ) : section === "history" ? (
         <ol className="villages-wish-timeline">
           {wish.facts.map((fact) => (

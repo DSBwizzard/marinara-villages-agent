@@ -22,7 +22,12 @@ export const WISH_JOURNAL_STYLES = `
 .villages-wish-section h4{font-size:19px;margin:0 0 8px;line-height:1.3}
 .villages-wish-section p+h4{margin-top:16px}
 .villages-wish-section strong+p{margin-top:8px}
-.villages-wish-section blockquote{padding:8px 12px;border-left:3px solid var(--border);background:#b9925409}
+.villages-wish-recollection{margin-top:14px;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.villages-wish-recollection summary{cursor:pointer;padding:12px 8px;min-height:44px;font-weight:600}
+.villages-wish-recollection[open] summary{margin-bottom:14px}
+.villages-wish-recollection summary:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.villages-wish-section .villages-wish-recollection p{font-size:0.94em;margin:0 0 8px}
+.villages-wish-section blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--border);background:#b9925409;white-space:pre-wrap}
 .villages-wish-section ul{list-style:none;margin:0;padding:0}
 .villages-wish-section li{margin:0 0 16px}
 .villages-wish-timeline{list-style:none;padding:0;margin:0}
