@@ -634,13 +634,11 @@ export function createSceneWriting({
         const solo = !people.length;
         // The profiles already name these speakers. Only spell out captions
         // when an alias, an ambiguous name or another format needs them.
-        const speech = useProfileNames(people)
-          ? "For speech, copy the speaker’s name exactly as shown at the start of their profile, without the ID. Give each spoken line its own paragraph:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
-          : (people.length > 1
-              ? "Put speech on its own line as below. Give actions their own paragraphs when they matter."
-              : "Their words alone can be enough. Give marked dialogue its own line. Leave scenery unlabelled.") +
-            "\n" +
-            labels.map((label) => label + ": “…”").join(" or ");
+        const speech =
+          (useProfileNames(people)
+            ? "For speech, copy the speaker’s name exactly as shown at the start of their profile, without the ID.\nProfile name: “words”"
+            : labels.map((label) => label + ": “…”").join(" or ")) +
+          "\nStart every spoken line with the speaker’s name and colon, even when only one person answers. Keep narration and actions outside the dialogue in separate paragraphs.";
         const direction = [
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
@@ -825,7 +823,7 @@ export function createSceneWriting({
             (planning.length === 1 ? planning[0].name : "a resident with listed hours") +
             " invites the player to meet later or suggests when, even with details open, " +
             (planning.length === 1
-              ? "start their line with " + planning[0].name + ": [plan] “…”"
+              ? "start their line with " + labels[named.indexOf(planning[0].id)] + ": [plan] “…”"
               : useProfileNames(people)
                 ? "give the invitation its own line as Profile name: [plan] “words”. Keep a suggestion open. Only entries in confirmedAppointments are bookings shared here"
                 : "put [plan] between the speaker’s colon and the opening quote") +
@@ -949,7 +947,7 @@ export function createSceneWriting({
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
                       " reveals a lasting goal, mark one short sentence in their own voice, including any conditions. " +
                       "Skip routine favors, passing wants and unchanged goals already shared. " +
-                      "Place the mark between the speaker’s name and their words. " +
+                      "Put the mark after the speaker’s colon, before the opening quote. " +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
                         ? "Only the owner can use [wish h:N] for their own goal. Use [wish] for a new goal."
                         : "Use [wish] for a new goal.") +
