@@ -31,6 +31,10 @@ import { venueDesignHash } from "./venue-structure.js";
 
 export const CONSEQUENCES = ["gentle", "moderate", "dramatic"] as const;
 const WORLD_ROOM_BYTES = 32000;
+const MAX_ROOM_CHANGES = 4;
+const WORLD_FOLLOWUP_MS = 7 * 24 * 60 * 60_000;
+const worldRoomReceipt = (seed: string, grantId: string, index: number) =>
+  "world-room:" + memoryHash([seed, grantId, index]).slice(0, 40);
 function narrativeStructure(venue: VillageState["venues"][number], zone: ReturnType<typeof venueZones>[number]) {
   return memoryHash([venueDesignHash(venue, [zone.id]), venue.form, zone.preparation?.status]);
 }
@@ -118,9 +122,14 @@ export function ensureNarrative(state: VillageState, at: string): NarrativeState
     receipts: [],
   });
 }
-/** A new unresolved circumstance can warrant review once. A world answer cannot queue its own follow-up. */
-export function admitDueWorldDevelopment(state: VillageState, at: string, sourceId: string) {
-  const previous = state.eventAttempts?.attempts.findLast((attempt) => attempt.origin === "world")?.at ?? "";
+export function latestWorldReview(state: VillageState) {
+  return state.eventAttempts?.attempts.findLast((attempt) => attempt.origin === "world")?.at ?? "";
+}
+
+/** Fresh external circumstances take precedence. World answers never trigger immediate reviews. */
+export function admitDueWorldDevelopment(state: VillageState, at: string, sourceId: string, reservedThrough = "") {
+  const prior = latestWorldReview(state);
+  const previous = prior > reservedThrough ? prior : reservedThrough;
   const narrative = state.narrative;
   if (!narrative) return null;
   for (const row of narrative.situations) {
@@ -137,6 +146,47 @@ export function admitDueWorldDevelopment(state: VillageState, at: string, source
     for (const local of row.scope === "zone" ? row.targets : [undefined]) {
       const grant = admitNarrative(state, at, sourceId, "world", local);
       if (grant) return grant;
+    }
+  }
+  // One village-wide weekly opportunity for a physical change that is still
+  // present. Inspect only admitted, observable Room entries. An unrelated
+  // furnishing cannot stand in for a removed or corrected consequence.
+  const cutoff = Date.parse(at) - WORLD_FOLLOWUP_MS;
+  if (previous && Date.parse(previous) > cutoff) return null;
+  for (const condition of activeNarrativeConditions(narrative, at)) {
+    const situation = narrative.situations.find((s) => s.id === condition.situationId);
+    if (!situation || situation.status !== "active" || Date.parse(situation.updatedAt) > cutoff) continue;
+    const receipt = narrative.receipts.findLast(
+      (r) =>
+        r.source === "world" &&
+        !r.rejected &&
+        r.after.conditions.some((c) => c.id === condition.id && c.revision === condition.revision) &&
+        r.after.situations.some((s) => s.id === situation.id && s.revision === situation.revision),
+    );
+    if (!receipt || Date.parse(receipt.at) > cutoff) continue;
+    const grant = admitNarrative(state, at, sourceId, "world", condition);
+    const target = grant?.targets[0];
+    if (
+      !grant ||
+      !target?.roomWritable ||
+      target.protections.length ||
+      !grant.conditions.some((c) => c.id === condition.id) ||
+      !grant.situations.some((s) => s.id === situation.id)
+    )
+      continue;
+    const key = continuityHolderKey({ kind: "room", placeId: target.venueId, zoneId: target.zoneId });
+    for (let i = 0; i < MAX_ROOM_CHANGES; i++) {
+      const id = worldRoomReceipt(state.seed, receipt.id, i);
+      const saved = state.continuity.receipts[nativeEpisodeId(state.seed, id) + ":fact"];
+      if (!saved) break;
+      if (
+        target.room.some(
+          (entry) =>
+            saved.roots.includes(entry.id) &&
+            saved.versions.includes(state.continuity.records.find((r) => r.id === entry.id)!.heads[key].versionId),
+        )
+      )
+        return grant;
     }
   }
   return null;
@@ -286,7 +336,7 @@ export function readNarrativeDevelopment(value: unknown, grant: NarrativeAdmissi
   };
   if (
     !Array.isArray(row.room) ||
-    row.room.length > 4 ||
+    row.room.length > MAX_ROOM_CHANGES ||
     (!grant.targets[0]?.roomWritable && row.room.length > 0) ||
     !Array.isArray(row.conditions) ||
     row.conditions.length > 4
@@ -484,7 +534,7 @@ export function applyNarrativeDevelopment(
   let enduring = false;
   for (const [index, change] of development.room.entries()) {
     const before = views.find((row) => row.id === change.replace);
-    const receiptId = "world-room:" + memoryHash([state.seed, grant.id, index]).slice(0, 40);
+    const receiptId = worldRoomReceipt(state.seed, grant.id, index);
     retainNativeFact(
       candidate,
       {

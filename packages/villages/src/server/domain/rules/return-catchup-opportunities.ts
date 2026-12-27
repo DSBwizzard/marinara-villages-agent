@@ -24,6 +24,7 @@ export function returnCatchupOpportunities(
   limit: number,
   residentsEligible = true,
   eligible: (opportunity: ResidentPlanningOpportunity) => boolean = () => true,
+  worldReservedThrough = "",
 ): { opportunities: ResidentPlanningOpportunity[]; reason: string } {
   const start = from.getTime(),
     end = until.getTime();
@@ -209,7 +210,7 @@ export function returnCatchupOpportunities(
       const instant = new Date(left + width / 2).toISOString();
       const grant = chosen.some((row) => row.kind === "world")
         ? null
-        : admitDueWorldDevelopment(captured, instant, "return-world:" + instant);
+        : admitDueWorldDevelopment(captured, instant, "return-world:" + instant, worldReservedThrough);
       const world: ResidentPlanningOpportunity | null = grant
         ? {
             id: "return-world-" + Date.parse(instant),
