@@ -468,7 +468,7 @@ export function createSceneWriting({
     const ownership =
       "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
-      "Give each person their own voice, sense of humor and reasons for what they notice, say and leave unsaid. Stay with the person addressed. A quiet gesture can be enough. Let a pause stand. Give the player room to answer before moving on. " +
+      "Stay with the person addressed. Give each their own voice. Leave bystanders in the background. Never invent what the player did or why. Let a pause stand. " +
       ownership;
     const settingProfile = JSON.stringify({
       player: player.name,
@@ -635,10 +635,10 @@ export function createSceneWriting({
         // The profiles already name these speakers. Only spell out captions
         // when an alias, an ambiguous name or another format needs them.
         const speech = useProfileNames(people)
-          ? "Use a dialogue script interspersed with prose. Copy the speaker’s name exactly as shown at the start of their profile, without the ID. Each spoken line, even a quick interruption or comeback, gets its own line:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
+          ? "For speech, copy the speaker’s name exactly as shown at the start of their profile, without the ID. Give each spoken line its own paragraph:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
           : (people.length > 1
               ? "Put speech on its own line as below. Give actions their own paragraphs when they matter."
-              : "Let speech and gestures flow together. Give marked dialogue its own line. Leave scenery unlabelled.") +
+              : "Their words alone can be enough. Give marked dialogue its own line. Leave scenery unlabelled.") +
             "\n" +
             labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
@@ -858,6 +858,10 @@ export function createSceneWriting({
                     (attempt ? " " + outcome : " No player action or handoff."),
                 ].join("\n");
         const exchange = group && peers && reaction;
+        const pace =
+          attempt && !speeches
+            ? "For routine actions, give just the result in one sentence without dialogue. For a quiet pause, stop at one brief sensory detail. Let unanswered questions wait."
+            : "Match the player's pace. Give just the next reply. A casual exchange takes a line or two. Save longer turns for a story or a decision that needs one.";
         // Submission-specific eligibility follows history, outside both cache boundaries.
         const subject = [
           ...(namedSubjects
@@ -974,6 +978,7 @@ export function createSceneWriting({
                   ? "Use the original speaker’s words or witnessed action for who did what. Questions, echoes and private impressions cannot transfer credit."
                   : "",
             },
+            { text: !peers && reaction ? pace : "" },
           ],
         });
         const input = reaction
@@ -985,9 +990,7 @@ export function createSceneWriting({
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
           exchange
-            ? (attempt && !speeches
-                ? "Let ordinary actions pass without comment. For a quiet moment, describe what the player notices and stop. Give someone a line only if the action calls for a response."
-                : "Match the player's pace. Let others join only for a reason. Stop at a natural reply and leave room for the player.") +
+            ? pace +
                 ((!attempt || speeches) && useProfileNames(people)
                   ? " Write speech as Profile name: “words” on its own line."
                   : "") +
@@ -1949,7 +1952,7 @@ export function createSceneWriting({
           identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
             "The player whispers only to this person. The whole exchange, including Do, is private. Continue from the player's words and actions. Show the outcome once through the response. Never replay the player’s contribution or change how loudly they spoke.",
-            "Write their reply in natural paragraphs. Keep dialogue and gestures together.",
+            "Keep a whispered reply brief. Their words alone can be enough.",
             proposal
               ? "Private request: " +
                 personalTerms[proposal] +

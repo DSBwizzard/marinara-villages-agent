@@ -1053,11 +1053,10 @@ await runCase("scene-passage/full-room", async () => {
       assert(
         messages[0].content.startsWith("## Writing direction\n\nYou are the GM of a character-driven social game"),
       );
-      assert(messages[0].content.includes("own voice, sense of humor"));
+      assert(messages[0].content.includes("their own voice"));
       assert(messages[0].content.includes("Leave their next choice open"));
       assert(format.includes("original speaker or witnessed deed"));
-      assert(format.includes("dialogue script"));
-      assert(format.includes("quick interruption or comeback"));
+      assert(!format.includes("quick interruption or comeback"));
       const names = ["Mara", "jay", "kit", "nell"];
       assert(format.includes("Profile name: “words”"));
       assert(format.includes("exactly as shown at the start of their profile, without the ID"));
@@ -1085,6 +1084,7 @@ await runCase("scene-passage/full-room", async () => {
       const continuation = messages.at(-1)!.content;
       assert(!continuation.includes("come right back"));
       assert(continuation.includes("Match the player's pace"));
+      assert(continuation.includes("a line or two"));
       assert(messages[0].content.includes("Stay with the person addressed"));
       assert(!continuation.includes("perspective"));
       assert(!changes.includes("[plan]") && changes.includes("[action ID]:"));
@@ -2876,6 +2876,8 @@ await runCase("scene-passage/composed-whisper", async () => {
       h.model.chatComplete = async (messages) => {
         calls++;
         assert(messages.at(-1)!.content.includes("moonstone"));
+        assert(messages.some((m) => m.content.includes("Keep a whispered reply brief")));
+        assert(!messages.some((m) => m.content.includes("For routine actions")));
         assert.equal(
           JSON.parse(messages.at(-1)!.content).find((part: { kind: string }) => part.kind === "whisper").to,
           "mara",
@@ -3257,12 +3259,13 @@ await runCase("scene-passage/cup", async () => {
   try {
     let calls = 0;
     const detail =
-      "The rain has settled into a steady drum on the roof, the sort that sounds like it means to keep going.";
+      "The rain finds the mill roof and settles into it, a soft, steady sound that gets into the corners of the room.";
     rain.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map((m) => m.content).join("\n");
       assert(prompt.includes("Let a pause stand"));
-      assert(prompt.includes("Let ordinary actions pass without comment"));
+      assert(messages.at(-1)!.content.includes("one brief sensory detail"));
+      assert(messages.at(-1)!.content.includes("without dialogue"));
       assert(!messages.at(-1)!.content.includes("Write speech as Profile name"));
       assert(!prompt.includes("Play this exchange out"));
       return { content: detail + "\n\n[memories]: []", finishReason: "stop" };
@@ -3278,6 +3281,32 @@ await runCase("scene-passage/cup", async () => {
     assert(!e.continuityVersionIds.length);
   } finally {
     await rain.stop();
+  }
+  const quiet = await packagedSceneServer({ rawCompletion: true });
+  try {
+    let calls = 0;
+    const line =
+      "Mara goes on sanding. She doesn't answer, but the strokes have slowed, easy and even, matching the rain.";
+    quiet.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map((row) => row.content).join("\n");
+      assert(prompt.includes("one brief sensory detail"));
+      assert(!prompt.includes("a line or two"));
+      assert(messages.at(-1)!.content.includes("I sit on the wall without saying anything."));
+      return { content: line, finishReason: "stop" };
+    };
+    await send(quiet, "wall", "I sit on the wall without saying anything.", "do");
+    const saved = episode(quiet, "wall");
+    assert.equal(calls, 1);
+    assert.deepEqual(
+      saved.e.segments.filter((s) => s.role === "assistant").map((s) => s.content),
+      [line],
+    );
+    assert(!saved.e.commandReceipts.length);
+    assert(!saved.e.continuityVersionIds.length);
+    assert(saved.view("mara").some((v) => v.text === line));
+  } finally {
+    await quiet.stop();
   }
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
@@ -3311,6 +3340,8 @@ await runCase("scene-passage/cup", async () => {
       assert(!messages.some((m) => m.content.includes("hidden coin")));
       assert(!messages.some((row) => row.content.includes("What will someone see")));
       assert(messages.at(-1)!.content.includes("Was it my push"));
+      assert(messages.some((m) => m.content.includes("a line or two")));
+      assert(!messages.some((m) => m.content.includes("one brief sensory detail")));
       assert(messages.at(-1)!.content.startsWith("[spoken]"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
       return { content: "Mara taps the board. “Right there. Feel the ridge?”", finishReason: "stop" };

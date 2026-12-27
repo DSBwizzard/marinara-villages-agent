@@ -395,8 +395,8 @@ await runCase("scene-prefix/ordinary-budget", async () => {
         const chars = messages.reduce((total, row) => total + row.content.length, 0);
         assert(chars <= (solo ? 5000 : 6500), "ordinary prompt size was " + chars);
         const content = messages.map((row) => row.content).join("\n");
-        assert.equal(messages[0].content.includes("what they notice, say and leave unsaid"), !solo);
-        assert.equal(messages[0].content.includes("A quiet gesture can be enough"), !solo);
+        assert.equal(messages[0].content.includes("their own voice"), !solo);
+        assert.equal(messages[0].content.includes("Never invent what the player did"), !solo);
         assert(!content.includes("Stay with a personal exchange"));
         assert(!content.includes('attach choice:"agenda"'));
         assert(!content.includes('For a lasting change use kind:"room"'));
