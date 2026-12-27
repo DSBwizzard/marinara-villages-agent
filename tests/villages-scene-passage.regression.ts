@@ -1053,8 +1053,9 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes("someone’s own words"));
       assert.equal(changes, format);
       const continuation = messages.at(-1)!.content;
-      assert(continuation.includes("come right back"));
-      assert(continuation.includes("talking to someone personally"));
+      assert(!continuation.includes("come right back"));
+      assert(continuation.includes("Match the player's pace"));
+      assert(messages[0].content.includes("Stay with the person addressed"));
       assert(!continuation.includes("perspective"));
       assert(!changes.includes("[plan]") && changes.includes("[action ID]:"));
       assert(changes.includes("without retelling events or assuming a reply"));
@@ -3222,6 +3223,32 @@ await runCase("scene-passage/offer", async () => {
 });
 
 await runCase("scene-passage/cup", async () => {
+  const rain = await outsideVisit("witness");
+  try {
+    let calls = 0;
+    const detail =
+      "The rain has settled into a steady drum on the roof, the sort that sounds like it means to keep going.";
+    rain.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(prompt.includes("Let a pause stand"));
+      assert(prompt.includes("Let ordinary actions pass without comment"));
+      assert(!messages.at(-1)!.content.includes("Write speech as Profile name"));
+      assert(!prompt.includes("Play this exchange out"));
+      return { content: detail + "\n\n[memories]: []", finishReason: "stop" };
+    };
+    await send(rain, "quiet", "I sit down for a bit and listen to the rain.", "do");
+    const { e, view } = episode(rain, "quiet");
+    assert.equal(calls, 1);
+    assert.deepEqual(
+      e.segments.filter((s) => s.role === "assistant").map((s) => s.content),
+      [detail],
+    );
+    for (const id of ["player", "kit", "mara"]) assert(view(id).some((s) => s.text === detail));
+    assert(!e.continuityVersionIds.length);
+  } finally {
+    await rain.stop();
+  }
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
     let prefix = "";
