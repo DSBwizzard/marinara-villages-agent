@@ -882,13 +882,13 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " reveals a lasting personal goal, mark only the short spoken line that reveals it, including any conditions. " +
+                      " shares a lasting goal, mark one short sentence in their own voice. Keep any conditions in that sentence. " +
                       "Skip routine favors, passing wants and goals already shared unless they change.\n" +
                       labels[named.indexOf(wishSpeakers[0])] +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
                         ? ": [wish h:N] “…” Use the existing ref, or [wish] for a new goal."
                         : ": [wish] “…”") +
-                      " No summary or extra speech.",
+                      " Leave the backstory out of the marked line.",
                   },
                 ]
               : []),
