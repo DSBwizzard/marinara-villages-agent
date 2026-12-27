@@ -88,6 +88,7 @@ async function fixture(value: string | null = wish, screening?: "clear" | "uncer
     chatComplete: async (messages: any[]) => {
       calls++;
       await beforeModel?.();
+      assert.match(String(messages[0].content), /one specific outcome/);
       if (screening) assert(JSON.parse(messages[1].content).protections.length > 0);
       return {
         content: JSON.stringify({

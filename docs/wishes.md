@@ -12,9 +12,11 @@ There is no separate Wish processor, active-Wish slot cap, intensity score, expi
 
 ## Sources and initiative
 
-Preparation can establish one grounded initial desire or a quiet result. Later desires and changes arise through accepted narration in Scenes, correspondence, resident encounters or private reflection within the existing resident activity allowance.
+Preparation can establish one grounded initial desire or a quiet result. Preparation and resident Activity aim for one recognizable outcome in about 6–18 words, with room for essential conditions. A resident might want to find a regular companion for evening walks. Their habits and private reasons can shape that choice without turning it into a biography. Older Wishes retain their wording. Later desires and changes arise through accepted narration in Scenes, correspondence, resident encounters or private reflection within the existing resident activity allowance.
 
 Current desires, complete authored identity, relationships and circumstances inform initiative. Residents may ask, invite, refuse, wait or reconsider. A retained desire does not select the cast or require action during an unrelated conversation.
+
+In ordinary conversation, a villager can reveal a lasting goal indirectly. The writer marks the revealing speech once with a short public description of the outcome and its conditions. The player learns that description. The conversation keeps the original words. A reference links an existing goal without exposing the owner’s private account or changing it. A newly shared goal starts with the same meaning for the owner and player. A hint, a passing want or another person’s suggestion alone gives the player no entry.
 
 The game records the action or words separately from their significance to each resident. An invitation, a claim or elapsed time alone cannot establish a shared experience. Apologizing and being forgiven are different outcomes. An owner can revise or give up an aim without obtaining it.
 

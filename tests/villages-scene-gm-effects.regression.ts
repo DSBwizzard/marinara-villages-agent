@@ -1,6 +1,7 @@
+import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
-// Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/wish-deed, gm-effects/wish-claim, gm-effects/wish-speech, gm-effects/wish-whisper, gm-effects/wish-report, gm-effects/wish-pair, gm-effects/wish-incomplete, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/wish-fit
+// Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/wish-deed, gm-effects/wish-claim, gm-effects/wish-speech, gm-effects/wish-whisper, gm-effects/wish-report, gm-effects/wish-pair, gm-effects/wish-incomplete, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/wish-fit, gm-effects/wish-share
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -447,6 +448,283 @@ await runCase("gm-effects/relationship-answer", async () => {
     } finally {
       await host.stop();
     }
+  }
+});
+
+await runCase("gm-effects/wish-share", async () => {
+  const room = {
+    kind: "room" as const,
+    actors: ["mara", "bryn"],
+    publicLines: true as const,
+    boundedNotes: true as const,
+    planners: ["bryn"],
+    wishSpeakers: ["mara", "bryn"],
+    contributions: { words: 1, attempt: false, exchange: true as const },
+  };
+  const decode = (text: string, aware = true, inline: boolean | 2 = true) =>
+    readScenePassage(
+      text,
+      inline ? { ...room, inlineWishes: inline } : room,
+      (label) => (["Mara", "Bryn"].includes(label) ? label.toLowerCase() : undefined),
+      true,
+      undefined,
+      aware,
+      { "h:7": "mara" },
+    ).value;
+  for (const line of [
+    'Mara: [wish] {"aim":"private"}',
+    'Mara: [wish] [plan] "A dream."',
+    'Mara: [plan] [wish] "A dream."',
+    'Mara: [wish: h:7] "A dream."',
+    'Mara: [ wish h:7] "A dream."',
+    'Mara: [wish] "A dream." {"aim":"private"}',
+  ])
+    assert.equal(decode(line), null, line);
+  const marked = 'Mara: [wish h:7] "A dream."';
+  const legacy = 'Mara: "A dream."\n\n[memories]: [{"owner":"mara","shared":"h:7","quote":"A dream."}]';
+  assert.deepEqual(decode(marked), decode(legacy, true, false));
+  const journal = (text: string, aware = true) =>
+    (decode(text, aware, 2) as { keep?: { text: string }[] } | null)?.keep ?? [];
+  const natural =
+    'Mara: [wish h:7 | Find someone to walk with regularly] "Funny how I keep saving up stories for the walk home."';
+  assert.equal(journal(natural)[0]?.text, "Find someone to walk with regularly");
+  assert.equal(decode(natural), null);
+  assert.deepEqual(journal(marked), []);
+  assert.deepEqual(journal(natural, false), []);
+  assert.deepEqual(journal(natural.replace("Mara", "Bryn")), []);
+  assert.deepEqual(journal(natural.replace("h:7", "h:8")), []);
+  assert.deepEqual(journal(natural.replace("Find someone to walk with regularly", "…")), []);
+  assert.deepEqual(journal(natural.replace("Find someone to walk with regularly", "public goal")), []);
+  assert.deepEqual(journal(natural.replace("Find someone to walk with regularly", "talking")), []);
+  assert.equal(
+    journal(natural.replace("Find someone to walk with regularly", '"Walk together"'))[0]?.text,
+    "Walk together",
+  );
+  assert.equal(
+    journal(natural.replace("Find someone to walk with regularly", "一緒に散歩したい"))[0]?.text,
+    "一緒に散歩したい",
+  );
+  assert.deepEqual(journal(natural.replace("Find", "x".repeat(301))), []);
+  assert.deepEqual(journal(natural + "\n\n" + natural), []);
+  assert.deepEqual(
+    journal(natural + '\n\n[memories]: [{"owner":"mara","fulfilled":"h:7","by":"player","via":"words"}]').filter((x) =>
+      Object.hasOwn(x, "current"),
+    ),
+    [],
+  );
+  for (const nested of ["[plan]", "{private}", "＜note＞", "extra | field"])
+    assert.equal(decode(natural.replace("Find", nested), true, 2), null);
+  const results = (text: string, aware = true) => (decode(text, aware) as { keep?: unknown[] } | null)?.keep ?? [];
+  assert.equal(results(legacy).length, 0);
+  assert.equal(results(marked, false).length, 0);
+  assert.equal(results("Mara: [wish] “…”").length, 0);
+  assert.equal(results('Bryn: [wish h:7] "A dream."').length, 0);
+  assert.equal(results(marked + '\n\nBryn: [wish] "Another dream."\n\n[memories]: []').length, 2);
+  assert.equal(
+    results(marked + '\n\n[memories]: [{"owner":"mara","fulfilled":"h:7","by":"player","via":"words"}]').length,
+    1,
+  );
+  assert.equal(
+    results(marked + '\n\n[memories]: [{"owner":"mara","fulfilled":"h:7","by":"player","via":"words"}]').some((note) =>
+      Object.hasOwn(note as object, "current"),
+    ),
+    false,
+  );
+  const aim = "I want to learn the fiddle because my brother could never afford lessons. 我想一起散步因为我害怕回家";
+  const spoken = "Two fiddles collecting dust. What if we sounded awful together all winter?";
+  const goal = "Learn the fiddle together this winter.";
+  const newAim = "I want to plant a pear tree this spring.";
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      retainNativeFact(
+        world,
+        { id: "fiddle", kind: "initialization", targetId: "mara", revision: 1, text: aim, witnesses: ["mara"] },
+        now,
+        { class: "desire", owner: continuityActor(world, "mara")!, current: true },
+      );
+    },
+  });
+  let calls = 0;
+  const send = async (
+    server: typeof host,
+    line: string,
+    notes: (ref: string) => unknown[],
+    follow = false,
+    expected = aim,
+  ) => {
+    const before = calls;
+    server.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map((r) => r.content).join("\n");
+      assert(prompt.includes("Mara: [wish h:N | …]") && prompt.includes("even indirectly"));
+      assert(!prompt.includes('"shared":"new"'));
+      const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(prompt)?.[1];
+      assert(ref && prompt.includes(expected));
+      if (expected === newAim) assert(prompt.includes('"aim":"' + newAim + '"'));
+      if (follow) assert(prompt.includes(spoken), "the witnessed exchange survives reopening");
+      const footer = notes(ref);
+      return {
+        content:
+          line.replace("[wish ref |", "[wish " + ref + " |") +
+          (footer.length ? "\n\n[memories]: " + JSON.stringify(footer) : ""),
+        finishReason: "stop",
+      };
+    };
+    const response = await server.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        mode: "chat",
+        targetId: "",
+        submissionId: "disclose-" + before,
+        expectedSceneRevision: server.scene().sceneRevision,
+        ...sceneChatDraft(
+          expected === newAim ? "“Can you repeat that?”" : "“What do you want to do together this winter?”",
+        ),
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body.slice(0, 300));
+    assert.equal(calls, before + 1);
+    assert(
+      !response.body.includes("brother") && !response.body.includes("[memories]") && !response.body.includes("[wish"),
+    );
+    return fixtureVillageState(server.records.get("villages-village").data, server.records);
+  };
+  const known = (w: VillageState) => continuityWishes(w, "mara", false, w.foundedAt);
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const speech = 'Mara: "' + spoken + '"';
+    for (const [line, notes] of [
+      [speech, []],
+      ['Mara: [wish ref | 我害怕回家] "我们走吧。"', []],
+      ['Mara: [wish ref | Learn the fiddle because my brother could never afford lessons] "Maybe someday."', []],
+      ['Mara: [wish | I want to learn the fiddle because my brother could never afford lessons.] "Maybe someday."', []],
+      [speech, [{ owner: "mara", shared: "new", quote: spoken }]],
+      ['Mara: [wish h:9999 | Learn the fiddle] "' + spoken + '"', []],
+      ['Mara: [wish | Learn fiddle] "' + spoken + '"\n\nMara: [wish | Another goal] "Another goal."', []],
+      ['Mara: [plan] "Come by the mill after supper."\n\nName: [wish | Learn fiddle] "' + spoken + '"', []],
+      ['Mara says, "' + spoken + '"', []],
+    ] as const) {
+      assert.deepEqual(known(await send(host, line, () => [...notes])), []);
+    }
+    const condition = "I want to learn the fiddle. Only if you can teach me in private.";
+    const isolated = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+    try {
+      await isolated.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      const shared = await send(
+        isolated,
+        "Mara: [wish ref | Learn the fiddle only with private lessons.] “" +
+          condition +
+          '”\n\nMara: [plan] "Come by the mill tomorrow."',
+        () => [],
+      );
+      assert.deepEqual(
+        known(shared).map((w) => w.text),
+        ["Learn the fiddle only with private lessons."],
+      );
+      assert.deepEqual(
+        continuityWishes(shared, "mara", true, shared.foundedAt).map((w) => w.text),
+        [aim],
+      );
+    } finally {
+      await isolated.stop();
+    }
+    const lines = ["I will carry two. Save me the crust.", "She steadies the loaves.", spoken, "We should get inside."];
+    const world = await send(
+      host,
+      'Mara: "' +
+        lines[0] +
+        '"\n\n' +
+        lines[1] +
+        "\n\nMara: [wish ref | " +
+        goal +
+        '] "' +
+        spoken +
+        '"\n\nMara: "' +
+        lines[3] +
+        '"',
+      () => [{ owner: "mara", about: "player", perspective: "I trust their patience." }],
+    );
+    const owner = continuityWishes(world, "mara", true, world.foundedAt);
+    assert.equal(owner.length, 1);
+    assert.equal(owner[0].text, aim);
+    assert.equal(owner[0].facts.length, 1);
+    assert.equal(owner[0].status, "open");
+    assert.deepEqual(
+      known(world).map((row) => [row.wishId, row.text, row.status]),
+      [[owner[0].wishId, goal, "open"]],
+      JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
+    );
+    assert(world.continuity.versions.some((v) => v.text === "I trust their patience."));
+    const episode = world.episodes.records.find((e) => e.id === host.scene().submissions.at(-1)!.episodeId)!;
+    assert.deepEqual(
+      episode.segments.map((s) => s.content),
+      lines,
+    );
+    for (const id of ["player", "mara"]) {
+      const view = actorEpisodeView(episode, world.continuity, continuityActor(world, id)!, world.episodes);
+      assert.deepEqual(
+        view?.segments.map((s) => s.text),
+        lines,
+      );
+    }
+    const cold = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+    try {
+      await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      for (const path of ["villagers/mara/wishes", "relationships"]) {
+        const notebook = await cold.app.inject({ method: "GET", url: "/api/villages/" + path });
+        assert.equal(notebook.statusCode, 200);
+        assert(
+          notebook.body.includes(goal) &&
+            !notebook.body.includes("crust") &&
+            !notebook.body.includes("brother") &&
+            !notebook.body.includes("patience"),
+        );
+      }
+      const clarified = "I want to learn the fiddle with you in December.";
+      const again = await send(cold, "Mara: [wish ref | " + clarified + '] "' + clarified + '"', () => [], true);
+      assert.deepEqual(
+        known(again).map((w) => [w.wishId, w.text, w.facts.length]),
+        [[owner[0].wishId, clarified, 2]],
+      );
+      assert.deepEqual(continuityWishes(again, "mara", true, again.foundedAt), owner);
+      const next = await send(
+        cold,
+        'Mara: "Thank you."\n\nMara: [wish | ' +
+          newAim +
+          '] "By spring, imagine pears growing right here. I could plant one."',
+        () => [],
+        true,
+      );
+      assert.deepEqual(
+        known(next)
+          .map((w) => w.text)
+          .sort(),
+        [clarified, newAim].sort(),
+      );
+      assert.deepEqual(
+        continuityWishes(next, "mara", true, next.foundedAt)
+          .map((w) => w.text)
+          .sort(),
+        [aim, newAim].sort(),
+      );
+      const updated = await send(
+        cold,
+        'Mara: [wish ref | A pear tree in the garden.] "Right by that garden wall."',
+        () => [],
+        false,
+        newAim,
+      );
+      assert(known(updated).some((w) => w.text === "A pear tree in the garden."));
+      const follow = await send(cold, 'Mara: "The pear tree."', () => [], false, newAim);
+      assert.deepEqual(known(follow), known(updated));
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await host.stop();
   }
 });
 

@@ -74,6 +74,14 @@ const compactWish = foundingRequestMessages(
   "wish",
 );
 const wishPacket = JSON.parse(String(compactWish[1].content));
+const concise = foundingRequestMessages(
+  { ...scoped, playerBackground: privateBackground, compactWishContext: 2 },
+  "wish",
+);
+assert.equal(compactWish[1].content, concise[1].content);
+assert.match(String(compactWish[0].content), /grounded significance/);
+assert.match(String(concise[0].content), /one specific outcome.*6–18 words.*essential conditions/);
+assert.doesNotMatch(String(concise[0].content), /grounded significance/);
 assert.equal(wishPacket.player.startingBackground, privateBackground);
 assert(!String(compactWish[0].content).includes(privateBackground));
 assert.equal(wishPacket.places[0].name, "Station");
