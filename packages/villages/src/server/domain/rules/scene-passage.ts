@@ -718,6 +718,8 @@ export function readScenePassage(
             return [];
           if (existing && batch.some((item) => fulfillment.safeParse(item).data?.fulfilled === shared)) return [];
           const line = lines[0];
+          // Another paragraph can contain the goal while this speaker only has a labelled invitation.
+          if (share.quote !== undefined && (!share.quote || !line.text.includes(share.quote))) return [];
           line.id = "reaction-" + (segments.indexOf(line) + 1);
           // Never inherit private subjects or edit the owner's aim.
           return [
@@ -728,7 +730,7 @@ export function readScenePassage(
               ...(existing && { replace: shared }),
               about: [],
               current: true,
-              text: share.quote && line.text.includes(share.quote) ? share.quote : line.text,
+              text: share.quote ?? line.text,
               source: [{ segment: line.id }],
               independent: true,
             },

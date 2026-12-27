@@ -513,6 +513,13 @@ await runCase("gm-effects/wish-share", async () => {
       [
         speech,
         [
+          { owner: "mara", shared: "new", quote: "  " },
+          { owner: "mara", shared: "new", quote: spoken },
+        ],
+      ],
+      [
+        speech,
+        [
           { owner: "mara", shared: "h:9999" },
           { owner: "player", shared: "new" },
         ],
@@ -523,17 +530,25 @@ await runCase("gm-effects/wish-share", async () => {
     ] as const) {
       assert.deepEqual(known(await send(host, line, () => [...notes])), []);
     }
+    const invitation = "Come by the mill after supper.";
+    for (const target of ["new", "existing"]) {
+      const mixed = await send(host, 'Mara: [plan] "' + invitation + '"\n\nName: "' + spoken + '"', (ref) => [
+        { owner: "mara", shared: target === "new" ? "new" : ref, quote: spoken },
+      ]);
+      assert.deepEqual(known(mixed), []);
+      assert(host.scene().lines.some((line) => line.content.includes(invitation)));
+    }
     const condition = "I want to learn the fiddle. Only if you can teach me in private.";
     const qualified = "Thank you. " + condition + " Is that possible?";
     const guarded = "I want to learn the fiddle only if it won't keep us from work.";
     for (const [words, quote, expected] of [
       [qualified, condition, condition],
       [qualified, undefined, qualified],
-      [qualified, "   ", qualified],
+      [qualified, "   ", undefined],
       [qualified, "  " + condition + " ", condition],
       [guarded, "I want to learn the fiddle", guarded],
       [guarded, "learn the fiddle only if it won't keep us from work.", guarded],
-      [guarded, aim, guarded],
+      [guarded, aim, undefined],
       [spoken + " " + spoken, spoken, spoken + " " + spoken],
     ] as const) {
       const isolated = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
@@ -542,7 +557,7 @@ await runCase("gm-effects/wish-share", async () => {
         const shared = await send(isolated, 'Mara: "' + words + '"', (ref) => [{ owner: "mara", shared: ref, quote }]);
         assert.deepEqual(
           known(shared).map((w) => w.text),
-          [expected],
+          expected === undefined ? [] : [expected],
         );
         assert.deepEqual(
           continuityWishes(shared, "mara", true, shared.foundedAt).map((w) => w.text),
