@@ -38,7 +38,10 @@ import {
   generationRoomViews,
   selectRoomContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
-import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import {
+  continuityPreparationContext,
+  continuityWishes,
+} from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { emptyPlaceRegistry } from "../packages/villages/src/server/domain/rules/places.js";
@@ -854,6 +857,7 @@ await runCase("episodes/generated-memory-ancestry", () => {
     coerceSession({
       version: 5,
       id: "copy-scene",
+      placeName: "Old Parlor",
       villageSeed: state.seed,
       placeId: venue.id,
       zoneId: "parlor",
@@ -872,6 +876,46 @@ await runCase("episodes/generated-memory-ancestry", () => {
     context,
     context.parts.map(({ block }) => block.evidenceId!),
   );
+  {
+    const branch = structuredClone(state);
+    const words = "I've put two cups out for supper every night. Would you join me sometime?";
+    const raw = {
+      segments: [{ id: "offer", kind: "dialogue", speakerId: leo.id, text: words }],
+      keep: [
+        {
+          for: [leo.id, "player"],
+          owner: leo.id,
+          class: "desire",
+          current: true,
+          text: "Share supper with a friend.",
+          source: [{ segment: "offer" }],
+          independent: true,
+        },
+      ],
+    };
+    const result = acceptNarration(
+      branch,
+      { raw, readset: structuredClone(readset), responseDigest: memoryHash(raw) },
+      "copy-wish",
+      at,
+    );
+    assert(result.episode && !result.rejected.length, JSON.stringify(result.rejected));
+    const learn = () => continuityWishes(branch, leo.id, false, at, "journal")[0]?.recollection;
+    assert.equal(learn()?.words, words);
+    assert.equal(learn()?.place, "Old Parlor");
+    assert.equal(continuityWishes(branch, leo.id, true, at, "journal")[0].recollection, undefined);
+    assert.equal(continuityWishes(branch, leo.id, false, at)[0].recollection, undefined);
+    const learner = continuityActor(branch, "player")!,
+      key = continuityHolderKey(learner);
+    const memory = branch.continuity,
+      root = memory.records.find((r) => r.id === continuityWishes(branch, leo.id, false, at)[0].wishId)!;
+    const target = { id: root.id, recordRevision: root.revision, heads: { [key]: root.heads[key].revision } };
+    branch.continuity = protectContinuity(memory, target, [learner], "repair-known", at, { text: "Have supper." });
+    assert.equal(learn(), undefined);
+    assert.equal(continuityWishes(branch, leo.id, false, at, "journal")[0].text, "Have supper.");
+    branch.continuity = protectContinuity(memory, target, [learner], "forget-known", at, { forget: true });
+    assert.deepEqual(continuityWishes(branch, leo.id, false, at, "journal"), []);
+  }
   const raw = {
     segments: [
       { id: "answer", kind: "dialogue", speakerId: "leo", text: "I might stay here a while.", requires: [] },

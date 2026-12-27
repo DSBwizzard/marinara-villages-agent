@@ -36,6 +36,8 @@ Chance encounters have no later meeting review. A private review cannot establis
 
 ## Authority and individual knowledge
 
+In People, open a Known Wish and expand **How I learned this** to revisit the resident’s words and the recorded Place when available. The section appears only for a single verified line of dialogue the player heard. Private inspection, protected entries and Wishes without that evidence keep their existing detail view.
+
 The same narration response supplies the fictional development and any retained meaning. Code binds proposed changes to actual supplied entries, owner incarnations, captured heads and exact source references. Replacement preserves unrelated meanings and never targets a new entry through an invented ID.
 
 Each holder retains only what their own evidence supports. Learning another person's desire does not make it the learner's desire. An owner can privately reconsider a desire without updating someone who learned an earlier version. Later disclosure can teach another knower without silently changing the absent owner. Player thoughts remain private input unless an exact communicated excerpt is grounded for its actual audience.

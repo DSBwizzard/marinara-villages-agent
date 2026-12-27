@@ -5,6 +5,7 @@ export type KnownWish = {
   text: string;
   at: string;
   status?: WishStatus;
+  recollection?: { words: string; place?: string };
   facts: { id: string; text: string; at: string }[];
   details?: { id: string; kind: string; text: string }[];
 };

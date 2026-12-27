@@ -51,7 +51,9 @@ export function registerRelationshipRoutes(engine: VillageRoutes) {
       const state = await readVillageState({ memories: true });
       if (!state.villagers.some((resident) => resident.characterId === request.params.characterId))
         throw badRequest("Choose a resident.");
-      return { wishes: continuityWishes(state, request.params.characterId, false, villageNow().toISOString()) };
+      return {
+        wishes: continuityWishes(state, request.params.characterId, false, villageNow().toISOString(), "journal"),
+      };
     } catch (error) {
       return fail(reply, error, "read known Wishes");
     }

@@ -39,6 +39,7 @@ await withBrowser(browser, async () => {
     const wish = {
       wishId: "swim",
       text: "Go swimming with Roxie.",
+      recollection: { place: "Old Pier", words: "The shallows are warm now. Think Roxie might come in with me?" },
       at: now,
       status: "open",
       facts: [
@@ -238,6 +239,17 @@ await withBrowser(browser, async () => {
     await openWish.press("Enter");
     const details = profile.getByRole("region", { name: "Wish details", exact: true });
     await expect(details).toBeFocused();
+    const disclosure = details.getByText("How I learned this", { exact: true });
+    const words = details.locator("blockquote");
+    await expect(words).toBeHidden();
+    await disclosure.press("Enter");
+    await expect(words).toHaveText(wish.recollection.words);
+    await expect(details.getByText("In conversation at Old Pier")).toBeVisible();
+    await readTo(words);
+    assert(await words.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await page.screenshot({ path: resolve(`.build-tmp/wish-journal/learned-${width}.png`), fullPage: true });
+    await disclosure.click();
+    await expect(words).toBeHidden();
     const section = details.getByRole("tablist", { name: "Wish sections" });
     await expect(details.getByRole("combobox")).toHaveCount(0);
     await expect(section.getByRole("tab")).toHaveCount(2);
@@ -272,6 +284,7 @@ await withBrowser(browser, async () => {
     assert.equal(privateReads, 1);
     await expect(profile.getByText(/PRIVATE REASON/)).toHaveCount(0);
     await profile.getByRole("button", { name: "Open Wish: PRIVATE SOCIAL DESIRE", exact: true }).click();
+    await expect(profile.getByText("How I learned this")).toHaveCount(0);
     await expect(section.getByRole("tab")).toHaveCount(5);
     const reasonTab = section.getByRole("tab", { name: "Why it matters", exact: true });
     await reasonTab.click();
