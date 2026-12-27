@@ -86,6 +86,7 @@ function fixture() {
     supplied: ContinuityTarget[] = [],
     act?: ContinuityEvidence["act"],
     fitted: ContinuityView[] = [],
+    replyTo?: string,
   ) {
     const receipt = mailReceipt(state.seed, mail, text, phase),
       before = state.continuity;
@@ -122,6 +123,7 @@ function fixture() {
       text,
       phase,
       requestId: mail.id,
+      ...(replyTo && { replyTo }),
       admission,
       historical,
       keep: raws,
@@ -921,7 +923,67 @@ await runCase("mail-continuity/scene-context", () => {
   const prompt = context.parts.map((part) => part.block.text).join("\n");
   assert(prompt.includes(terms));
   assert(prompt.includes('"letters"'));
+  const note = "Mara, the spare wheel is under a blue tarpaulin behind the shed. Can we use it at noon? — Robin";
+  const answer =
+    "Robin — Noon works. I'll meet you at the shed and we'll see whether that wheel's worth the trouble. If it's buckled, I'll say so plainly; better to find out now than on the quay road.";
+  const original = { id: "wheel", at, from: f.identity.to, to: f.identity.from };
+  const reply = { ...f.identity, id: "noon" };
+  const recall = (actors = ["mara"]) =>
+    narrationContinuityContext(
+      f.state,
+      scene,
+      venue,
+      "visit",
+      "Did you get my note? Where did I say the wheel was?",
+      at,
+      false,
+      false,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [],
+      undefined,
+      true,
+      { kind: "room", actors },
+    ).parts.find((p) => p.block.evidenceId === "direct-correspondence");
+  f.stage(original, note, "written");
+  f.stage(original, note, "read");
+  assert(!recall(), "a mailbox row cannot replace an Episode");
+  f.stage(reply, answer, "written", [], [], undefined, [], original.id);
+  f.state.mailbox = structuredClone(f.state.mailbox);
+  const messages = f.state.mailbox.messages;
+  const privateCue = recall()!;
+  assert(privateCue.block.text.includes(note) && privateCue.block.text.includes(answer));
+  assert(privateCue.block.text.includes('"playerReadReply":false'));
+  assert.equal(privateCue.episodeIds.length, 3);
+  assert(!recall(["mara", "kit"]));
+  messages.noon.withheld = "protection-changed";
+  assert(!recall());
+  delete messages.noon.withheld;
+  messages.noon.readAt = at;
+  assert(!recall(), "missing or protected reading evidence");
+  delete messages.noon.readAt;
+  f.stage(
+    reply,
+    answer,
+    "read",
+    [{ id: "reply", for: ["player"], class: "information", text: "Mara wrote that noon works.", source: ["letter"] }],
+    [],
+    undefined,
+    [],
+    original.id,
+  );
+  assert(recall()!.block.text.includes('"playerReadReply":true'));
+  const saved = f.state.continuity;
+  f.state.continuity = protectContinuity(saved, f.target(saved.records.at(-1)!.id), [f.player], "forget-reply", at, {
+    forget: true,
+  });
+  assert(!recall(), "protecting the reading also removes the paired writing from private context");
+  f.state.continuity = saved;
   f.state.villagers[0].incarnation = "replacement";
+  assert(!recall(), "a new resident cannot inherit a predecessor's mail");
   const replaced = narrationContinuityContext(
     f.state,
     { ...scene, id: "new-scene" },

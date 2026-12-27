@@ -468,7 +468,7 @@ export function createSceneWriting({
     const ownership =
       "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
-      "Let the person addressed respond in their own voice. Let their concerns and relationships shape who joins in and what they notice, say and leave unsaid. Follow the give and take as a remark or gesture changes what someone says next. A quiet gesture can be enough. " +
+      "Give each person their own voice, sense of humor and reasons for what they notice, say and leave unsaid. Stay with the person addressed. A quiet gesture can be enough. Let a pause stand. Give the player room to answer before moving on. " +
       ownership;
     const settingProfile = JSON.stringify({
       player: player.name,
@@ -545,7 +545,7 @@ export function createSceneWriting({
           boundedNotes: true,
           ...(room && { room }),
           ...(planners.length && { planners }),
-          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 2 }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 3 }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -637,7 +637,7 @@ export function createSceneWriting({
         const speech = useProfileNames(people)
           ? "Use a dialogue script interspersed with prose. Copy the speaker’s name exactly as shown at the start of their profile, without the ID. Each spoken line, even a quick interruption or comeback, gets its own line:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
           : (people.length > 1
-              ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
+              ? "Put speech on its own line as below. Give actions their own paragraphs when they matter."
               : "Let speech and gestures flow together. Give marked dialogue its own line. Leave scenery unlabelled.") +
             "\n" +
             labels.map((label) => label + ": “…”").join(" or ");
@@ -647,8 +647,8 @@ export function createSceneWriting({
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Keep the player in place. Only an actual encounter through Do can introduce someone."
               : group
-                ? "You are the GM of a character-driven social game. Write an unfolding conversation. Being in earshot gives someone a chance to listen. Let the people with a stake in this moment carry it. Stay with what the people in the exchange want from one another. Each has their own voice, sense of humor and reasons for speaking or holding back. Leave new offers open for the player. " +
-                  ownership +
+                ? "You are the GM of a character-driven social game. Leave new offers open for the player. " +
+                  residentDirection +
                   " " +
                   publicView
                 : residentDirection + " " + publicView,
@@ -943,12 +943,13 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " lets a lasting goal show, even indirectly, put the tag on the very words that reveal it. One line, in their own voice:\n" +
-                      labels[named.indexOf(wishSpeakers[0])] +
+                      " reveals a lasting goal, mark one short sentence in their own voice, including any conditions. " +
+                      "Skip routine favors, passing wants and unchanged goals already shared. " +
+                      "Place the mark between the speaker’s name and their words. " +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
-                        ? ": [wish h:N | …] “…”\nFor an existing Wish keep its exact h:N ref. Omit the ref only for a new goal. "
-                        : ": [wish | …] “…”\nFill the tag with the goal itself, not a speaking style. ") +
-                      "After | sum up only what that quote tells the player. Use a short verb phrase (usually 6–18 words) including conditions. Leave out private reasons. Let the conversation flow without a recap. Skip guesses, passing wants and completed aims.",
+                        ? "Only the owner can use [wish h:N] for their own goal. Use [wish] for a new goal."
+                        : "Use [wish] for a new goal.") +
+                      " Never add a summary line.",
                   },
                 ]
               : []),
@@ -984,8 +985,12 @@ export function createSceneWriting({
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
           exchange
-            ? "Play this exchange out. When residents engage each other, let a remark draw a reply and give the first speaker a chance to come right back. When the player is talking to someone personally, stay with that person. Leave the rest of the room out of the exchange unless someone has a reason to interrupt." +
-                (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
+            ? (attempt && !speeches
+                ? "Let ordinary actions pass without comment. For a quiet moment, describe what the player notices and stop. Give someone a line only if the action calls for a response."
+                : "Match the player's pace. Let others join only for a reason. Stop at a natural reply and leave room for the player.") +
+                ((!attempt || speeches) && useProfileNames(people)
+                  ? " Write speech as Profile name: “words” on its own line."
+                  : "") +
                 " End with the private [memories] line."
             : peers
               ? changes

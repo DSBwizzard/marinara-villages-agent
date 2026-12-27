@@ -42,7 +42,7 @@ const scenePassage = z
     publicLines: z.literal(true).optional(),
     planners: z.array(id).max(32).optional(),
     wishSpeakers: z.array(id).max(32).optional(),
-    inlineWishes: z.union([z.literal(true), z.literal(2)]).optional(),
+    inlineWishes: z.union([z.literal(true), z.literal(2), z.literal(3)]).optional(),
     boundedNotes: z.literal(true).optional(),
     meetLocal: z.literal(true).optional(),
     room: z

@@ -695,6 +695,10 @@ export function selectEpisodeHistory(
 
     return {
       // A witnessed contribution need not have produced a private reaction.
+      correspondence:
+        present?.sharedRoom && holders.length === 2
+          ? candidates.filter(({ view }) => view.letters?.length).map(({ episode, view }) => ({ episode, view }))
+          : [],
       sceneSources: new Map(incidental.filter(({ episode }) => episode.sceneId).map(({ view }) => [view.id, view])),
       whisperRecall: candidates
         .filter(({ priorWhisper, view }) => priorWhisper && !sceneIds.has(view.id))

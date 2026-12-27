@@ -22,8 +22,8 @@ export type ScenePassage = {
   planners?: string[];
   /** Named villagers offered a witnessed Wish disclosure in this request. */
   wishSpeakers?: string[];
-  /** Version 2 separates a public journal heading from speech. Earlier requests keep their exact quotation. */
-  inlineWishes?: true | 2;
+  /** Only version 2 accepted a separate journal heading. New disclosures use the witnessed line. */
+  inlineWishes?: true | 2 | 3;
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
@@ -586,7 +586,7 @@ export function readScenePassage(
       if (wish) {
         // The label is a public disclosure, never a lookup of the owner's private description.
         if (
-          (scope.inlineWishes !== 2 && wish[3] !== undefined) ||
+          (scope.inlineWishes === true && wish[3] !== undefined) ||
           !firstSceneQuote(wish[4]) ||
           /[\[\]{}<>\x60]/u.test(wish[4].normalize("NFKC")) ||
           (goal && /[\p{Cc}\u2028\u2029\[\]{}<>\x60|]/u.test(goal.normalize("NFKC")))
@@ -685,9 +685,15 @@ export function readScenePassage(
         // Conflicting lines from one resident leave that resident’s notebook unchanged.
         markedWishes.set(
           speakerId,
-          markedWishes.has(speakerId) || (scope.inlineWishes === 2 && !journalHeading(goal))
+          markedWishes.has(speakerId) ||
+            (scope.inlineWishes === 2 && !journalHeading(goal)) ||
+            (scope.inlineWishes === 3 && (!journalHeading(words) || (wish[3] !== undefined && goal !== words)))
             ? null
-            : { line: segments[segments.length - 1], ref: wish[2] ?? "new", goal: goal || undefined },
+            : {
+                line: segments[segments.length - 1],
+                ref: wish[2] ?? "new",
+                goal: scope.inlineWishes === 2 ? goal : undefined,
+              },
         );
     }
     if (!flushLocal()) return limits;

@@ -1083,8 +1083,9 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes("someone’s own words"));
       assert.equal(changes, format);
       const continuation = messages.at(-1)!.content;
-      assert(continuation.includes("come right back"));
-      assert(continuation.includes("talking to someone personally"));
+      assert(!continuation.includes("come right back"));
+      assert(continuation.includes("Match the player's pace"));
+      assert(messages[0].content.includes("Stay with the person addressed"));
       assert(!continuation.includes("perspective"));
       assert(!changes.includes("[plan]") && changes.includes("[action ID]:"));
       assert(changes.includes("without retelling events or assuming a reply"));
@@ -1702,6 +1703,51 @@ function outsideVisit(guest: boolean | "witness", activity?: string) {
 }
 
 await runCase("scene-passage/return-evidence", async () => {
+  const h = await outsideVisit(false);
+  try {
+    const turns = [
+      [
+        "Actually, no. I need some time on my own. Please don't wait for me.",
+        "Fair enough. No waiting. I'll not stand about on the quay like a lost dog on the off chance.",
+      ],
+      ["Do you ever let anyone else get a word in?", "That's a low blow, that is. At half past one in the morning."],
+      [
+        "That came out mean. I'm sorry. I do like hearing about the birds.",
+        "Mean's a strong word. I've been called worse by better.",
+      ],
+    ];
+    for (const [i, [message, answer]] of turns.entries()) {
+      h.model.chatComplete = async () => ({ content: "Mara: “" + answer + "”", finishReason: "stop" });
+      const result = await send(h, "talk-" + i, message);
+      if (i === turns.length - 1) await returnToMill(h, result);
+    }
+    let prompt = "";
+    h.model.chatComplete = async (messages) => {
+      prompt = messages.map((m) => m.content).join("\n");
+      return { content: "Mara: “Of course.”", finishReason: "stop" };
+    };
+    await send(h, "reunion", "Morning. Still speaking to me?");
+    for (const [message, answer] of turns) assert(prompt.includes(message) && prompt.includes(answer), message);
+  } finally {
+    await h.stop();
+  }
+  const quiet = await outsideVisit(false);
+  try {
+    quiet.model.chatComplete = async () => ({ content: "Mara: “Meet you at the quay?”", finishReason: "stop" });
+    await send(quiet, "invite", "Fancy a walk?");
+    quiet.model.chatComplete = async () => ({ content: "Mara nods.", finishReason: "stop" });
+    const refusal = "Actually, no. I need some time on my own. Please don't wait for me.";
+    await returnToMill(quiet, await send(quiet, "change", refusal));
+    let prompt = "";
+    quiet.model.chatComplete = async (messages) => {
+      prompt = messages.map((m) => m.content).join("\n");
+      return { content: "Mara nods.", finishReason: "stop" };
+    };
+    await send(quiet, "return", "Morning.");
+    assert(prompt.includes(refusal));
+  } finally {
+    await quiet.stop();
+  }
   await checkActivityPerspective();
   await checkActivityRecall(false, "Packing the orchard picnic", true);
   await checkActivityRecall(false, "Walking around the orchard", false);
@@ -3207,6 +3253,32 @@ await runCase("scene-passage/offer", async () => {
 });
 
 await runCase("scene-passage/cup", async () => {
+  const rain = await outsideVisit("witness");
+  try {
+    let calls = 0;
+    const detail =
+      "The rain has settled into a steady drum on the roof, the sort that sounds like it means to keep going.";
+    rain.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(prompt.includes("Let a pause stand"));
+      assert(prompt.includes("Let ordinary actions pass without comment"));
+      assert(!messages.at(-1)!.content.includes("Write speech as Profile name"));
+      assert(!prompt.includes("Play this exchange out"));
+      return { content: detail + "\n\n[memories]: []", finishReason: "stop" };
+    };
+    await send(rain, "quiet", "I sit down for a bit and listen to the rain.", "do");
+    const { e, view } = episode(rain, "quiet");
+    assert.equal(calls, 1);
+    assert.deepEqual(
+      e.segments.filter((s) => s.role === "assistant").map((s) => s.content),
+      [detail],
+    );
+    for (const id of ["player", "kit", "mara"]) assert(view(id).some((s) => s.text === detail));
+    assert(!e.continuityVersionIds.length);
+  } finally {
+    await rain.stop();
+  }
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
     let prefix = "";
