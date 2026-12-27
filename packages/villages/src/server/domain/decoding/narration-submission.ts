@@ -45,6 +45,18 @@ const scenePassage = z
     inlineWishes: z.union([z.literal(true), z.literal(2), z.literal(3)]).optional(),
     boundedNotes: z.literal(true).optional(),
     meetLocal: z.literal(true).optional(),
+    room: z
+      .record(
+        z.string().regex(/^[1-9]\d*$/u),
+        z
+          .object({ entries: z.array(id).min(1), repair: id.optional(), prior: z.array(id).min(1) })
+          .strict()
+          .refine(
+            (target) =>
+              target.entries.length === target.prior.length && (!!target.repair || target.entries.length === 1),
+          ),
+      )
+      .optional(),
     contributions: z
       .object({
         words: z.number().int().nonnegative(),
@@ -62,6 +74,7 @@ const scenePassage = z
       (p.kind !== "voice" || p.actors.length === 1) &&
       (p.kind !== "doorway" || p.actors.length > 0) &&
       (!p.publicLines || (p.kind !== "voice" && !p.privateGuidance && p.actors.length > 0)) &&
+      (!p.room || (p.kind === "room" && p.meetLocal && !p.privateGuidance)) &&
       (!p.inlineWishes || !!p.wishSpeakers?.length) &&
       (!p.wishSpeakers ||
         (p.kind === "room" && p.publicLines && p.wishSpeakers.every((id) => p.actors.includes(id)))) &&

@@ -302,9 +302,7 @@ try {
     (state) => {
       const room = { kind: "room" as const, placeId: "cafe", zoneId: "common" };
       const key = continuityHolderKey(room);
-      const entry = currentRoomViews(state.continuity, state.episodes, room, at).find(
-        ({ version }) => version.text === twine,
-      )!;
+      const entry = currentRoomViews(state, room, at).find(({ version }) => version.text === twine)!;
       retainNativeFact(
         state,
         {

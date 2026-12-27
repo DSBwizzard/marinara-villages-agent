@@ -79,8 +79,7 @@ try {
   assert.equal(old.visited, true);
   const exterior = location.zones!.find(({ id }) => id === "exterior")!;
   const expectedRoomVersions = generationRoomViews(
-    before.continuity,
-    before.episodes,
+    before,
     { kind: "room", placeId: location.id, zoneId: exterior.id },
     before.setupAt,
   ).map(({ version }) => version.id);

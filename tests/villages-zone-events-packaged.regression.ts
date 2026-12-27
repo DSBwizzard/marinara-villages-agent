@@ -183,7 +183,7 @@ for (const zone of location.zones!)
   initializeRoomContinuity(village, location.id, zone.id, zone.description, "authored", at);
 // The native layout still describes the old counter. Both opening and Send should see the replacement.
 const kitchen = { kind: "room" as const, placeId, zoneId: "kitchen" };
-const counter = selectRoomContinuity(village.continuity, village.episodes, kitchen, at, {
+const counter = selectRoomContinuity(village, kitchen, at, {
   query: "",
   requiredIds: [],
   wholeRoom: true,

@@ -96,9 +96,7 @@ await withBrowser(browser, async () => {
             },
           ],
         };
-      } else if (path.endsWith("/room-actions"))
-        value = { details: [{ id: "sample", text: "A wooden bench." }], repairs: [] };
-      else if (path.endsWith("/rooms/zone")) {
+      } else if (path.endsWith("/rooms/zone")) {
         const body = route.request().postDataJSON();
         if (staleMove || body.expectedSceneRevision !== scene.sceneRevision) {
           staleMove = false;
@@ -190,14 +188,8 @@ await withBrowser(browser, async () => {
     assert.ok(composerBefore && composerBefore.y + composerBefore.height <= 844, "text entry fits the host panel");
     const venueActions = page.getByRole("button", { name: "Venue actions", exact: true });
     await venueActions.click();
-    await page.getByRole("menuitem", { name: "Change this place" }).click();
-    const roomAction = page.getByRole("dialog", { name: "Change this place" });
-    await expect(roomAction.getByRole("combobox", { name: "Target" })).toBeVisible();
-    await expect(roomAction.getByRole("option", { name: "A wooden bench." })).toHaveCount(1);
-    await roomAction.getByRole("button", { name: "Cancel" }).click();
-    await expect(venueActions).toBeFocused();
+    await expect(page.getByRole("menuitem", { name: "Change this place" })).toHaveCount(0);
     assert.equal(lastContact, undefined);
-    await venueActions.click();
     await expect(page.getByRole("menuitem", { name: "Approach someone" })).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Start a spinoff", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");

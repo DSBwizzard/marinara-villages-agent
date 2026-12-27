@@ -220,8 +220,6 @@ export function SceneOffers({
         )}
       {discussion && onSceneAction && (
         <SceneActionDialog
-          sceneId={sceneId}
-          kind="offer"
           token={discussion.token}
           residents={residents.filter(({ id }) => !discussion.actorIds || discussion.actorIds.includes(id))}
           disabled={disabled || busy}

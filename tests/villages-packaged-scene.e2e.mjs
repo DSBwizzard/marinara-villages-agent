@@ -74,7 +74,10 @@ await withBrowser({ close: server.stop }, async () => {
           }),
         };
       }
-      if (!rejectFirstReply) return complete(...args);
+      if (!rejectFirstReply) {
+        const reply = await complete(...args);
+        return completionRequests === 1 ? { ...reply, content: "[room new] A cushion lies on the couch." } : reply;
+      }
       const rejected = rejectFirstReply;
       rejectFirstReply = undefined;
       if (rejected === "json")
@@ -242,7 +245,7 @@ await withBrowser({ close: server.stop }, async () => {
     const say = '"Hello from browser!" I hope she did not see the key.';
     const attempt = 'I look at the "side door".';
     const question = '"How are you doing?"';
-    const last = "I flop onto the couch.";
+    const last = "I leave my cushion on the couch.";
     await composer.fill(say);
     await expect(page.getByText("Spoken “Hello from browser!”", { exact: true })).toBeVisible();
     await doMode.click();
@@ -263,7 +266,7 @@ await withBrowser({ close: server.stop }, async () => {
       { kind: "do", end: turns[0].input.message.length },
     ]);
     assert.equal(server.calls(), 1, "one combined GM response");
-    const ordinary = "Mara says, “Hello there.”";
+    const ordinary = "A cushion lies on the couch.";
     assert.equal(turns[0].response.statusCode, 200, turns[0].response.body);
     assert(server.scene().lines.some((line) => line.content === ordinary));
     await expect(page.getByText(ordinary, { exact: true })).toBeVisible();
@@ -282,20 +285,26 @@ await withBrowser({ close: server.stop }, async () => {
         "replay preserves saved content and its revision",
       );
     }
-    async function changePlace(message) {
-      await page.getByRole("button", { name: "Venue actions" }).click();
-      await page.getByRole("menuitem", { name: "Change this place" }).click();
-      const dialog = page.getByRole("dialog", { name: "Change this place" });
-      await dialog.getByRole("textbox").fill(message);
-      const before = turns.length;
-      await dialog.getByRole("button", { name: "Send" }).click();
-      await expect.poll(() => turns.length).toBe(before + 1);
-      const { input, response } = turns.at(-1);
-      assert.equal(input.sceneAction.kind, "room");
+    // Existing structured turns can still carry asides, expression issues and optional effects.
+    // Restore one through the old wire contract without offering the retired dialog to new players.
+    async function restoreStructuredTurn(message) {
+      const input = {
+        mode: "chat",
+        targetId: "",
+        sessionId: "browser",
+        submissionId: crypto.randomUUID(),
+        expectedSceneRevision: server.scene().sceneRevision,
+        message,
+        sceneAction: { kind: "room", operation: "change" },
+      };
+      const response = await server.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload: input });
       assert.equal(response.statusCode, 200, response.body);
+      turns.push({ input, response });
+      await page.reload();
+      await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     }
     inlineAside = true;
-    await changePlace("I try to shift the bench out of the way.");
+    await restoreStructuredTurn("I try to shift the bench out of the way.");
     const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
     const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
     assert(main && aside);
@@ -461,7 +470,7 @@ await withBrowser({ close: server.stop }, async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
     rejectFirstReply = "expression";
-    await changePlace("I try to straighten the bench.");
+    await restoreStructuredTurn("I try to straighten the bench.");
     await expect.poll(() => server.scene().submissions.at(-1)?.acceptance.status).toBe("applied");
     await expect(page.getByText("I see.", { exact: true })).toBeVisible();
     await expect(chip).toHaveAccessibleName("1 Scene error");
@@ -494,7 +503,7 @@ await withBrowser({ close: server.stop }, async () => {
 
     const beforeWarning = completionRequests;
     rejectFirstReply = "optional-continuity";
-    await changePlace("I try to set out a cup.");
+    await restoreStructuredTurn("I try to set out a cup.");
     const paragraph = page.getByRole("region", { name: "Current paragraph" });
     await expect(paragraph.getByText("Mara puts down her cup and listens.", { exact: true })).toBeVisible();
     const dialogue = paragraph.locator("p.marinara-capability-villages-chat-vn-text");
