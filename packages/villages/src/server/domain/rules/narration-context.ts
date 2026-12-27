@@ -1061,11 +1061,12 @@ export function narrationContinuityContext(
         bookedEpisodes.add(source.episodeId);
     }
   }
-  const reunion = () => {
+  const reunion = (hit: ReturnType<typeof recalledContributions>) => {
     if (
       !privateVisit ||
       !contributions.length ||
-      scene.submissions.length ||
+      hit?.companions ||
+      hit?.primary.sceneId === scene.id ||
       passage?.meetLocal ||
       scene.unawareOccupants?.length ||
       activities.size > 1
@@ -1074,9 +1075,17 @@ export function narrationContinuityContext(
     const resident = scene.participants.find((p) => p.characterId === writerIds[0]);
     if (!resident || !findCardCharacter(captured, resident.characterId)) return;
     const activity = [...activities][0] ?? resident.doing;
-    return (
-      activityRecall(contributions, activity, [playerLabel, resident.name], episodeOrder) ??
-      lastConversation(contributions, resident.characterId, episodeOrder)
+    if (!hit && !scene.submissions.length) {
+      const related = activityRecall(contributions, activity, [playerLabel, resident.name], episodeOrder);
+      if (related) return related;
+    }
+    return lastConversation(
+      contributions,
+      resident.characterId,
+      episodeOrder,
+      topic(recallInput),
+      !scene.submissions.length,
+      hit?.primary,
     );
   };
   const letters =
@@ -1085,7 +1094,7 @@ export function narrationContinuityContext(
     !passage?.meetLocal &&
     !scene.unawareOccupants?.length &&
     directCorrespondence(state, actors, history.correspondence ?? [], recallInput, !scene.submissions.length);
-  const historical: ReturnType<typeof recalledContributions> = conversation ?? reunion();
+  const historical: ReturnType<typeof recalledContributions> = reunion(conversation) ?? conversation;
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
   for (const { npc, met } of npcCandidates)
@@ -1855,10 +1864,11 @@ export function narrationContinuityContext(
       if (!best || ids.has(best.block.evidenceId!)) {
         // A previous visit can answer a follow-up even when every retained
         // transcript row is newer. Offer the same protected trade as below.
-        const older =
-          historical || !similarity || !query
-            ? historical
-            : recalledContributions(contributions, topic(recallInput), query, episodeOrder, similarity);
+        const retry =
+          !historical && similarity && query
+            ? recalledContributions(contributions, topic(recallInput), query, episodeOrder, similarity)
+            : undefined;
+        const older = historical ?? (retry && (reunion(retry) ?? retry));
         if (current && older) {
           const keep = (rows: Part[]) => selectParts(rows, false, undefined, true, older);
           const selected = keep(kept);
