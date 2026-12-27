@@ -467,7 +467,7 @@ export function createSceneWriting({
     const ownership =
       "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
-      "Give each person their own voice, sense of humor and reasons for what they notice, say and leave unsaid. Stay with the person addressed. A quiet gesture can be enough. Let a pause stand without filling it. " +
+      "Give each person their own voice, sense of humor and reasons for what they notice, say and leave unsaid. Stay with the person addressed. A quiet gesture can be enough. Let a pause stand. Give the player room to answer before moving on. " +
       ownership;
     const settingProfile = JSON.stringify({
       player: player.name,
@@ -923,7 +923,9 @@ export function createSceneWriting({
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
           exchange
-            ? "Match the player's pace. Let others join only when they have a reason. Stop where the moment settles, without a recap or a parting question to keep things going." +
+            ? (attempt && !speeches
+                ? "Show the immediate result once. Let ordinary actions pass without comment. If the player settles into silence, stay there with them."
+                : "Match the player's pace. Let others join only for a reason. Stop at a natural reply and leave room for the player.") +
                 (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
                 " End with the private [memories] line."
             : peers
