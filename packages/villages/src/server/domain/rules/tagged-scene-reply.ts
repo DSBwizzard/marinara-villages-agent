@@ -466,7 +466,10 @@ export function decodeTaggedSceneReply(
       ...(existing ? { existingId: existing.npc.id, ...(existing.met && { returning: true }) } : { name, label }),
       source: [{ segment: at, perceive: { kind: "seen", by: ["player"] } }],
     };
-    return { ...answer, value: { ...answer.value, commands: [arrival] } };
+    return {
+      ...answer,
+      value: { ...answer.value, commands: [...(("commands" in answer.value && answer.value.commands) || []), arrival] },
+    };
   }
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;

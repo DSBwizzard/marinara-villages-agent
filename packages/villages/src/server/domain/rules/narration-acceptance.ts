@@ -785,9 +785,24 @@ export function acceptNarrationContinuity(
         readset.recognizeDirectOfferSpeech,
         readset.explicitSceneEvidence,
         readset.decisionBeats,
-        readset.writerBeats,
+        !!readset.writerBeats || (!!readset.scenePassage?.room && note.roomResult === true),
       );
       const write = keep.write;
+      // A Do result can cite only this new local observation. Limit screening to
+      // the affected fitted root. Continuity still rejects blocked sources and
+      // restoration of prior text, and checks the captured fingerprint on replay.
+      if (readset.scenePassage?.room && note.roomResult === true && admission.protectedRoots.length) {
+        memoryRequire(
+          keep.sources.length === 1 && keep.sources[0] === keep.roomOutcome && admission.protectionFingerprint,
+          "Do requires a fresh local observation",
+        );
+        const id = write.target?.id;
+        write.screening = {
+          disposition: "clear",
+          fingerprint: admission.protectionFingerprint,
+          roots: id && admission.protectedRoots.includes(id) ? [id] : [],
+        };
+      }
       // Bind the public heading only after the owner and player share witnessed speech.
       // The Episode and each holder's source retain the full utterance.
       if (

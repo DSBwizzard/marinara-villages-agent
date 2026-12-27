@@ -8,6 +8,9 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 import { firstSceneQuote, splitParagraphBeat } from "./scene-quoted-passage.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
+import { memoryHash } from "./memory-integrity.js";
+
+export type SceneRoomTargets = Record<string, { entries: string[]; repair?: string; prior: string[] }>;
 
 export type ScenePassage = {
   kind: "room" | "doorway" | "voice";
@@ -24,6 +27,8 @@ export type ScenePassage = {
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
+  /** Only locally witnessed Do can change the fitted, numbered details. */
+  room?: SceneRoomTargets;
   privateReply?: true;
   contributions?: { words: number; attempt: boolean; linked?: true; exchange?: true | "named" };
 };
@@ -39,14 +44,16 @@ export function captureScenePassage(
     return { kind: "voice", actors: [voice] };
   const actors = cast.filter((id) => contactPosition(scene, id) === scene.zoneId);
   // This flag restricts the whole reply to playback. A private aside in a public turn does not.
-  const privateGuidance = actors.length
-    ? submission.length > 0 && submission.every((part) => part.kind === "private")
-    : submission.some((part) => part.kind === "private");
+  const attempted = submission.some((part) => part.kind === "attempt");
+  const privateGuidance =
+    actors.length || attempted
+      ? submission.length > 0 && submission.every((part) => part.kind === "private")
+      : submission.some((part) => part.kind === "private");
   return {
     kind: "room",
     actors,
     ...(privateGuidance && { privateGuidance: true }),
-    ...(!privateGuidance && submission.some((row) => row.kind === "attempt") && { meetLocal: true as const }),
+    ...(!privateGuidance && attempted && { meetLocal: true as const }),
   };
 }
 
@@ -361,7 +368,9 @@ export function readScenePassage(
   const captions =
     !scope.privateGuidance &&
     (scope.publicLines || scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
-  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression\]:|[ \t]*action\b[^\]\r\n]*\](?::|(?=\s))))/u);
+  const paragraphs = body.split(
+    /\r?\n\s*\r?\n|\r?\n(?=\[(?:impression\]:|(?:room|remove|repair)\b|[ \t]*action\b[^\]\r\n]*\](?::|(?=\s))))/u,
+  );
   const segments: {
     kind: "dialogue" | "narration";
     text: string;
@@ -372,10 +381,54 @@ export function readScenePassage(
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
+    requires?: string[];
   }[] = [];
+  const results: { line: (typeof segments)[number]; entries: string[]; remove: boolean; repair?: string }[] = [];
   const markedWishes = new Map<string, { line: (typeof segments)[number]; ref: string; goal?: string } | null>();
   const openings: number[] = [];
   for (const [index, original] of paragraphs.entries()) {
+    const result = /^\[(room|remove|repair) (new|[1-9]\d*)\]:?[ \t]+([^\r\n]+)(?:\r?\n([\s\S]*))?$/u.exec(original);
+    if (result) {
+      const [, kind, number, fact, rest] = result;
+      // The writer may copy the enclosing quotes from a supplied Room line.
+      const words = /^(?:"[^"\\]+"|“[^“”]+”)$/u.test(fact.trim()) ? fact.trim().slice(1, -1) : fact;
+      const target = scope.room?.[number];
+      if (
+        !scope.room ||
+        scope.kind !== "room" ||
+        scope.privateGuidance ||
+        scope.privateReply ||
+        (number === "new" ? kind !== "room" : !target || !!target.repair !== (kind === "repair")) ||
+        !words.trim() ||
+        /[\[\]{}<>"“”\x60\u2028\u2029]/u.test(words.normalize("NFKC")) ||
+        words.length > NARRATION_SEGMENT_CHARACTERS ||
+        segments.length >= MAX_PASSAGE_SEGMENTS
+      )
+        return invalid;
+      const entries = target ? target.entries : [];
+      if (results.some((other) => other.entries.some((id) => entries.includes(id)))) return invalid;
+      const parts = words.split("|").map((part) => part.trim());
+      if (
+        parts.length !== (kind === "repair" ? entries.length : 1) ||
+        parts.some((part) => !part || (kind === "repair" && target?.prior.includes(memoryHash(part)))) ||
+        new Set(parts).size !== parts.length
+      )
+        return invalid;
+      const state = parts.join(" ");
+      const changed = !target?.prior.includes(memoryHash(state));
+      const line = { kind: "narration" as const, text: state, ...(changed && { actors: ["player"] }) };
+      segments.push(line);
+      // An exact restatement is scenery. It cannot evidence a deed or create a version.
+      if (changed)
+        results.push({
+          line,
+          entries,
+          remove: kind === "remove",
+          ...(target && target.repair && { repair: target.repair }),
+        });
+      if (rest) paragraphs.splice(index + 1, 0, rest);
+      continue;
+    }
     // A transposed planning cue can only introduce one complete, named
     // quotation. Route it through the same invitation and eligibility checks.
     const prefix =
@@ -716,6 +769,33 @@ export function readScenePassage(
         );
     }
   }
+  // A successful repair is one witnessed result. Replace its first entry with the
+  // complete new state and retire the other linked damage in the same transaction.
+  function passage(keep: unknown[]) {
+    const commands: unknown[] = [];
+    for (const { line, entries, remove, repair } of results) {
+      const at = (line.id ??= "result-" + segments.indexOf(line));
+      const source = [{ segment: at, perceive: { kind: "seen", by: ["player"] } }];
+      const requires = (entries.length ? entries : [undefined]).map((replace, index) => {
+        const id = "room-" + at + "-" + index;
+        keep.push({
+          id,
+          for: "room",
+          roomResult: true,
+          source,
+          ...(replace && { replace }),
+          ...((remove || index > 0) && { retire: "ended" }),
+        });
+        return id;
+      });
+      if (repair) {
+        const id = "repair-" + at;
+        commands.push({ id, type: "circumstance", at, source, requires, conditions: [{ id: repair, clear: true }] });
+        line.requires = [id];
+      } else line.requires = requires;
+    }
+    return { segments, ...(keep.length && { keep }), ...(commands.length && { commands }) };
+  }
   // Build notes after caption recovery so citations address the final Episode order.
   function disclosures(batch: unknown[]) {
     const notes: unknown[] = [];
@@ -770,7 +850,7 @@ export function readScenePassage(
       wrapper.rows.length === 0 &&
       Object.keys(wrapper).length === 1
     )
-      return { value: { segments, ...(markedWishes.size && { keep: disclosures([]) }) } };
+      return { value: passage(disclosures([])) };
     if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
       // Only a single public utterance can use the player's name in place of the ID.
       const speechName =
@@ -893,12 +973,12 @@ export function readScenePassage(
         return personalMemories({ owner, about, perspective, source }, undefined, []) ?? [];
       });
       keep.push(...disclosures(batch));
-      if (keep.length) return { value: { segments, keep } };
+      if (keep.length) return { value: passage(keep) };
     }
   }
   const shared = !trailer && !suffix ? disclosures([]) : [];
   return {
-    value: { segments, ...(shared.length && { keep: shared }) },
+    value: passage(shared),
     ...(body !== raw && {
       repaired: true as const,
       issue: movement && !notes ? ("invalid_action_option" as const) : ("invalid_private_record" as const),

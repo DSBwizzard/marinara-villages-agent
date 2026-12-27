@@ -491,9 +491,9 @@ export function prepareNarrationKeep(
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
   decisionBeats?: true,
-  writerBeats?: NarrationReadset["writerBeats"],
+  allowRoomResult?: boolean,
 ) {
-  if (writerBeats) {
+  if (allowRoomResult) {
     const note = asRecord(raw);
     if (
       note.class === "information" &&
@@ -624,7 +624,7 @@ export function prepareNarrationKeep(
   if (note.roomResult || note.inscription !== undefined) {
     const outcome = result.roomOutcome;
     memoryRequire(
-      writerBeats &&
+      allowRoomResult &&
         note.roomResult === true &&
         note.for === "room" &&
         outcome?.kind === "observation" &&

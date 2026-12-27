@@ -98,6 +98,7 @@ export function sceneRoomActionOptions(state: VillageState, scene: VenueScene, a
       return {
         ...repair,
         token: token(["repair", repair.id, repair.revision, entries.map(({ version }) => version.id)]),
+        damage: repair.entries.map((id) => entries.find((row) => row.id === id)!.version.text),
         text: entries.map(({ version }) => version.text).join(" "),
       };
     }),
