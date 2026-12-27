@@ -461,7 +461,7 @@ await runCase("gm-effects/wish-share", async () => {
     wishSpeakers: ["mara", "bryn"],
     contributions: { words: 1, attempt: false, exchange: true as const },
   };
-  const decode = (text: string, aware = true, inline: boolean | 2 = true) =>
+  const decode = (text: string, aware = true, inline: boolean | 2 | 3 = true) =>
     readScenePassage(
       text,
       inline ? { ...room, inlineWishes: inline } : room,
@@ -532,7 +532,29 @@ await runCase("gm-effects/wish-share", async () => {
   );
   const aim = "I want to learn the fiddle because my brother could never afford lessons. 我想一起散步因为我害怕回家";
   const spoken = "Two fiddles collecting dust. What if we sounded awful together all winter?";
-  const goal = "Learn the fiddle together this winter.";
+  const goal = spoken;
+  const drawer = "The drawer first. One thing at a time.";
+  const mismatch =
+    "Mara: [wish ref | “I'll be back at that handcart by morning, before my sister starts asking when she's getting her apples to market.”] “" +
+    drawer +
+    "”";
+  const gloves =
+    "Kit: [wish | wants to be asked plainly for things and to be counted on for them] “And I mean it about the looking. If I'm going to be the one you come to about gloves, then ask me plain and I'll do it right, and don't go thinking it's too small a thing to bother me with.”";
+  const stray = decode(
+    "Bryn: [wish h:7] “A working cart before market day means my sister stops borrowing our uncle's wagon and stops owing him favors.”",
+    true,
+    3,
+  );
+  assert(stray && !("keep" in stray) && stray.segments[0].speakerId === "bryn");
+  const longReply =
+    "Mara: [wish h:7] “Then the handcart. My sister's apples go to the quay on market day, and she's been borrowing our uncle's big wagon and owing him for it. I'd like the cart rolling before the next market so she doesn't have to ask him again. Wheel's true, it's the bed that's split. New boards, proper joints, and no more favors.”";
+  // Never cut a possible condition off a long speech to invent a shorter goal.
+  for (const reply of [mismatch.replace("ref", "h:7"), gloves.replace("Kit:", "Mara:"), longReply]) {
+    const result = decode(reply, true, 3);
+    assert(result && !("keep" in result));
+    assert.equal(result.segments.length, 1);
+    assert.equal(result.segments[0].text, reply.split("] “").at(-1)!.slice(0, -1));
+  }
   const newAim = "I want to plant a pear tree this spring.";
   const host = await packagedSceneServer({
     rawCompletion: true,
@@ -557,7 +579,11 @@ await runCase("gm-effects/wish-share", async () => {
     server.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map((r) => r.content).join("\n");
-      assert(prompt.includes("Mara: [wish h:N | …]") && prompt.includes("even indirectly"));
+      assert(prompt.includes("Only the owner can use [wish h:N]") && prompt.includes("Skip routine favors"));
+      assert(!prompt.includes("Mara: [wish h:N]"), "An example speaker cannot own another resident's goal");
+      assert(prompt.includes("one short sentence in their own voice"));
+      assert(!prompt.includes("sum up only"));
+      if (follow) assert(prompt.includes('"mentionedToPlayer":true'));
       assert(!prompt.includes('"shared":"new"'));
       const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(prompt)?.[1];
       assert(ref && prompt.includes(expected));
@@ -566,7 +592,7 @@ await runCase("gm-effects/wish-share", async () => {
       const footer = notes(ref);
       return {
         content:
-          line.replace("[wish ref |", "[wish " + ref + " |") +
+          line.replace("[wish ref", "[wish " + ref) +
           (footer.length ? "\n\n[memories]: " + JSON.stringify(footer) : ""),
         finishReason: "stop",
       };
@@ -609,20 +635,31 @@ await runCase("gm-effects/wish-share", async () => {
     ] as const) {
       assert.deepEqual(known(await send(host, line, () => [...notes])), []);
     }
+    const withheld = await send(host, mismatch, () => []);
+    assert.deepEqual(known(withheld), []);
+    const episodeWithDrawer = withheld.episodes.records.at(-1)!;
+    for (const id of ["player", "mara"])
+      assert.deepEqual(
+        actorEpisodeView(
+          episodeWithDrawer,
+          withheld.continuity,
+          continuityActor(withheld, id)!,
+          withheld.episodes,
+        )?.segments.map((s) => s.text),
+        [drawer],
+      );
     const condition = "I want to learn the fiddle. Only if you can teach me in private.";
     const isolated = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
     try {
       await isolated.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
       const shared = await send(
         isolated,
-        "Mara: [wish ref | Learn the fiddle only with private lessons.] “" +
-          condition +
-          '”\n\nMara: [plan] "Come by the mill tomorrow."',
+        "Mara: [wish ref] “" + condition + '”\n\nMara: [plan] "Come by the mill tomorrow."',
         () => [],
       );
       assert.deepEqual(
         known(shared).map((w) => w.text),
-        ["Learn the fiddle only with private lessons."],
+        [condition],
       );
       assert.deepEqual(
         continuityWishes(shared, "mara", true, shared.foundedAt).map((w) => w.text),
@@ -634,17 +671,7 @@ await runCase("gm-effects/wish-share", async () => {
     const lines = ["I will carry two. Save me the crust.", "She steadies the loaves.", spoken, "We should get inside."];
     const world = await send(
       host,
-      'Mara: "' +
-        lines[0] +
-        '"\n\n' +
-        lines[1] +
-        "\n\nMara: [wish ref | " +
-        goal +
-        '] "' +
-        spoken +
-        '"\n\nMara: "' +
-        lines[3] +
-        '"',
+      'Mara: "' + lines[0] + '"\n\n' + lines[1] + '\n\nMara: [wish ref] "' + spoken + '"\n\nMara: "' + lines[3] + '"',
       () => [{ owner: "mara", about: "player", perspective: "I trust their patience." }],
     );
     const owner = continuityWishes(world, "mara", true, world.foundedAt);
@@ -690,14 +717,7 @@ await runCase("gm-effects/wish-share", async () => {
         [[owner[0].wishId, clarified, 2]],
       );
       assert.deepEqual(continuityWishes(again, "mara", true, again.foundedAt), owner);
-      const next = await send(
-        cold,
-        'Mara: "Thank you."\n\nMara: [wish | ' +
-          newAim +
-          '] "By spring, imagine pears growing right here. I could plant one."',
-        () => [],
-        true,
-      );
+      const next = await send(cold, 'Mara: "Thank you."\n\nMara: [wish] "' + newAim + '"', () => [], true);
       assert.deepEqual(
         known(next)
           .map((w) => w.text)
@@ -710,13 +730,7 @@ await runCase("gm-effects/wish-share", async () => {
           .sort(),
         [aim, newAim].sort(),
       );
-      const updated = await send(
-        cold,
-        'Mara: [wish ref | A pear tree in the garden.] "Right by that garden wall."',
-        () => [],
-        false,
-        newAim,
-      );
+      const updated = await send(cold, 'Mara: [wish ref] "A pear tree in the garden."', () => [], false, newAim);
       assert(known(updated).some((w) => w.text === "A pear tree in the garden."));
       const follow = await send(cold, 'Mara: "The pear tree."', () => [], false, newAim);
       assert.deepEqual(known(follow), known(updated));
