@@ -924,9 +924,11 @@ export function createSceneWriting({
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
           exchange
             ? (attempt && !speeches
-                ? "Show the immediate result once. Let ordinary actions pass without comment. If the player settles into silence, stay there with them."
+                ? "Let ordinary actions pass without comment. For a quiet moment, describe what the player notices and stop. Give someone a line only if the action calls for a response."
                 : "Match the player's pace. Let others join only for a reason. Stop at a natural reply and leave room for the player.") +
-                (useProfileNames(people) ? " Write speech as Profile name: “words” on its own line." : "") +
+                ((!attempt || speeches) && useProfileNames(people)
+                  ? " Write speech as Profile name: “words” on its own line."
+                  : "") +
                 " End with the private [memories] line."
             : peers
               ? changes

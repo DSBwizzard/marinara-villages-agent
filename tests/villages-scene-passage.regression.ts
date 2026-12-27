@@ -3188,6 +3188,7 @@ await runCase("scene-passage/cup", async () => {
       const prompt = messages.map((m) => m.content).join("\n");
       assert(prompt.includes("Let a pause stand"));
       assert(prompt.includes("Let ordinary actions pass without comment"));
+      assert(!messages.at(-1)!.content.includes("Write speech as Profile name"));
       assert(!prompt.includes("Play this exchange out"));
       return { content: detail + "\n\n[memories]: []", finishReason: "stop" };
     };
