@@ -521,6 +521,7 @@ export function createSceneWriting({
       publicLines = false,
       planners: string[] = [],
       reaction: boolean | "named" = false,
+      wishSpeakers: string[] = [],
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -541,6 +542,7 @@ export function createSceneWriting({
           ...passage,
           boundedNotes: true,
           ...(planners.length && { planners }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 2 }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -633,7 +635,7 @@ export function createSceneWriting({
           ? "Use a dialogue script interspersed with prose. Copy the speaker’s name exactly as shown at the start of their profile, without the ID. Each spoken line, even a quick interruption or comeback, gets its own line:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
           : (people.length > 1
               ? "Put speech on its own line as below. Let voices run straight into each other during banter. Give actions their own paragraphs when they matter."
-              : "In ordinary conversation keep dialogue and gestures together. Leave scenery unlabelled.") +
+              : "Let speech and gestures flow together. Give marked dialogue its own line. Leave scenery unlabelled.") +
             "\n" +
             labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
@@ -745,6 +747,8 @@ export function createSceneWriting({
           !selectedContext.protections.length &&
           (peers || singleSpeech || attempt) &&
           !passage.privateGuidance;
+        const wishSpeakers =
+          reaction && !unaware.size ? named.filter((id) => village.villagers.some((v) => v.characterId === id)) : [];
         const canHearAnswer = remote && singleSpeech && !selectedContext.protections.length;
         const format = remote
           ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
@@ -870,6 +874,23 @@ export function createSceneWriting({
                 : "",
             },
             { text: exchange ? subject : peers ? "" : changes },
+            ...(wishSpeakers.length
+              ? [
+                  {
+                    evidenceId: "wish-sharing",
+                    optional: "memory" as const,
+                    text:
+                      "If " +
+                      wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
+                      " lets a lasting goal show, even indirectly, put the tag on the very words that reveal it. One line, in their own voice:\n" +
+                      labels[named.indexOf(wishSpeakers[0])] +
+                      (references.some(({ block }) => block.evidenceId === "wish-outcomes")
+                        ? ": [wish h:N | …] “…”\nFor an existing Wish keep its exact h:N ref. Omit the ref only for a new goal. "
+                        : ": [wish | …] “…”\nFill the tag with the goal itself, not a speaking style. ") +
+                      "After | sum up only what that quote tells the player. Use a short verb phrase (usually 6–18 words) including conditions. Leave out private reasons. Let the conversation flow without a recap. Skip guesses, passing wants and completed aims.",
+                  },
+                ]
+              : []),
           ],
           circumstances: [
             ...references.filter((part) => !background(part)).map(({ block }) => block),
@@ -918,6 +939,7 @@ export function createSceneWriting({
             labels.length > 0,
             planning.map((p) => p.id),
             reaction && namedSubjects ? "named" : reaction,
+            wishSpeakers,
           ),
         };
       }
