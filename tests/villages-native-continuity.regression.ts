@@ -141,7 +141,7 @@ await runCase("native-continuity/authored-paragraphs", async () => {
   zone.description = paragraphs.join("\r\n \r\n");
   try {
     initializeRoomContinuity(state, room.placeId, room.zoneId, zone.description, "paragraph-creation", at);
-    const entries = currentRoomViews(state.continuity, state.episodes, room, at);
+    const entries = currentRoomViews(state, room, at);
     assert.deepEqual(
       entries.map((row) => row.version.text),
       paragraphs,
@@ -187,7 +187,7 @@ await runCase("native-continuity/authored-paragraphs", async () => {
     initializeRoomContinuity(cold, room.placeId, room.zoneId, zone.description, "paragraph-creation", at);
     assert.equal(memoryHash([cold.continuity, cold.episodes]), before);
     assert.deepEqual(
-      currentRoomViews(cold.continuity, cold.episodes, room, at).map((row) => row.id),
+      currentRoomViews(cold, room, at).map((row) => row.id),
       entries.map((row) => row.id),
     );
     const coldZone = findLocation(cold, room.placeId)!.zones!.find((row) => row.id === room.zoneId)!;
@@ -212,7 +212,7 @@ await runCase("native-continuity/authored-paragraphs", async () => {
       { forget: true },
     );
     assert.deepEqual(
-      currentRoomViews(cold.continuity, cold.episodes, room, at).map((row) => row.id),
+      currentRoomViews(cold, room, at).map((row) => row.id),
       entries.slice(1).map((row) => row.id),
     );
   } finally {

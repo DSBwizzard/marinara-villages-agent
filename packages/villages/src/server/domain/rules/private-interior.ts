@@ -55,7 +55,7 @@ export function capturePrivateInterior(state: VillageState, venue: VillageVenue,
       .filter((row) => row.venueId === venue.id && row.zoneId === zone.id)
       .flatMap((row) => row.repairEntries ?? []),
   );
-  const entries = generationRoomViews(state.continuity, state.episodes, room, at).filter(
+  const entries = generationRoomViews(state, room, at).filter(
     ({ version }) => version.room?.visibility === "observable" && !version.room.expiresAt,
   );
   const owners = [

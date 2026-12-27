@@ -950,10 +950,8 @@ await runCase("episodes/generated-memory-ancestry", () => {
   zone.observed = captureRoomObservation(state, venue, zone, at);
   const pictureRequest = observedPictureKey(state, venue.id, zone);
   assert(usableRoomObservation(state, venue.id, zone));
-  const copy = currentRoomViews(state.continuity, state.episodes, room, at).find((view) =>
-    view.version.text.includes(text),
-  )!;
-  const selection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
+  const copy = currentRoomViews(state, room, at).find((view) => view.version.text.includes(text))!;
+  const selection = selectRoomContinuity(state, room, at, {
     query: "",
     bytes: 12000,
     requiredIds: [],
@@ -969,9 +967,7 @@ await runCase("episodes/generated-memory-ancestry", () => {
     selection.packet.entries.map((entry) => entry.text),
     ["A room with a bench."],
   );
-  assert(
-    generationRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
-  );
+  assert(generationRoomViews(state, room, at).some(({ version }) => version.text.includes(text)));
   const root = state.continuity.records[0],
     key = continuityHolderKey(mara);
   state.continuity = protectContinuity(
@@ -987,9 +983,7 @@ await runCase("episodes/generated-memory-ancestry", () => {
     !generationActorViews(state.continuity, state.episodes, [leo], at).some(({ version }) => version.text === text),
   );
   assert(!continuityPreparationContext(state, leo.id, at).wishes.includes(text));
-  assert(
-    currentRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
-  );
+  assert(currentRoomViews(state, room, at).some(({ version }) => version.text.includes(text)));
   const next = narrationContinuityContext(state, scene, venue, "after-correction", "What can I see?", at);
   assert(!next.parts.some(({ block }) => block.text.includes(text)));
   assert(next.parts.some(({ block }) => block.text.includes("A room with a bench.")));

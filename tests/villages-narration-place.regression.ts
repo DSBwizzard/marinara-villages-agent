@@ -115,12 +115,7 @@ await runCase("narration-place/discovery", () => {
   assert.equal(f.state.venues.length, 3);
   assert.equal(memoryHash(f.state.venues[0]), before, "discovery never constructs or edits the current Venue");
   for (const zone of place.location.zones!) {
-    const views = currentRoomViews(
-      f.state.continuity,
-      f.state.episodes,
-      { kind: "room", placeId: place.id, zoneId: zone.id },
-      at,
-    );
+    const views = currentRoomViews(f.state, { kind: "room", placeId: place.id, zoneId: zone.id }, at);
     assert.deepEqual(
       views.map((row) => row.version.text),
       zone.id === "garden" ? gardenParagraphs : [zone.description],

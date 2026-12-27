@@ -3362,12 +3362,7 @@ await runCase("scene-passage/cup", async () => {
     try {
       const details = () => {
         const w = fixtureVillageState(host.records.get("villages-village").data, host.records);
-        return currentRoomViews(
-          w.continuity,
-          w.episodes,
-          { kind: "room", placeId: "mill", zoneId: "common" },
-          w.foundedAt,
-        );
+        return currentRoomViews(w, { kind: "room", placeId: "mill", zoneId: "common" }, w.foundedAt);
       };
       let fact = prior;
       host.model.chatComplete = async (messages) => {

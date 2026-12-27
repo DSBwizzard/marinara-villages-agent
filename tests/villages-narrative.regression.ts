@@ -430,9 +430,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     at,
   );
   assert.equal(correctedResult.held, false, JSON.stringify(correctedResult.rejected));
-  const fresh = currentRoomViews(corrected.continuity, corrected.episodes, context.room, at).find(
-    (row) => row.id === linked.id,
-  )!;
+  const fresh = currentRoomViews(corrected, context.room, at).find((row) => row.id === linked.id)!;
   assert.equal(fresh.repaired, false);
   assert.equal(fresh.version.sources[0].episodeId, correctedResult.episode!.id);
   const constraint = continuityConstraints(corrected.continuity, [context.room]).find((row) => row.id === linked.id)!;
@@ -463,7 +461,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   assert.equal(state.narrative!.conditions[0].clearedAt, at);
   assert.equal(state.eventAttempts?.attempts.length ?? 0, 0);
   const holder = { kind: "room" as const, placeId: venue.id, zoneId: zone.id };
-  assert.equal(currentRoomViews(state.continuity, state.episodes, holder, at)[0].version.text, repaired);
+  assert.equal(currentRoomViews(state, holder, at)[0].version.text, repaired);
   assert.deepEqual(result.episode!.commandReceipts[0].repairEntries, condition.repairEntries);
   const key = "a".repeat(32),
     encoded = encodeContinuityPages(
@@ -535,9 +533,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   const accepted = acceptNarration(state, { raw, readset, responseDigest: memoryHash(raw) }, "concealed-turn", at);
   assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
   const holder = { kind: "room" as const, placeId: venue.id, zoneId: zone.id };
-  const entry = currentRoomViews(state.continuity, state.episodes, holder, at).find(
-    (row) => row.version.text === secret,
-  )!;
+  const entry = currentRoomViews(state, holder, at).find((row) => row.version.text === secret)!;
   const grant = () => admitNarrative(state, at, "world:conceal", "world", { venueId: venue.id, zoneId: zone.id })!;
   assert.ok(!JSON.stringify(worldNarrativeContext(grant())).includes("Juniper"));
   state.continuity = protectContinuity(
@@ -586,7 +582,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     ...raw,
     weather: { description: "drizzle", endsAt: "2026-10-29T10:00:00.000Z", supersedes: null },
   });
-  assert.equal(currentRoomViews(state.continuity, state.episodes, room, at).length, 4);
+  assert.equal(currentRoomViews(state, room, at).length, 4);
   assert.equal(state.narrative!.weather?.description, "drizzle");
 }
 {
@@ -600,12 +596,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   const receipt = applyNarrativeDevelopment(state, grant, proposalValue);
   const circumstance = state.episodes.records.at(-1)!;
   assert.throws(() => readAcceptedEpisode({ ...circumstance, grounding: [] }, state.seed), /standalone World Room/);
-  const [foreign] = currentRoomViews(
-    state.continuity,
-    state.episodes,
-    { kind: "room", placeId: venue.id, zoneId: exterior.id },
-    at,
-  );
+  const [foreign] = currentRoomViews(state, { kind: "room", placeId: venue.id, zoneId: exterior.id }, at);
   const forged = structuredClone(state.episodes);
   forged.records.at(-1)!.dependencies = {
     [circumstance.grounding[0].unitId]: [continuityVersionUnit(foreign.version.id)],
@@ -648,7 +639,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     false,
   );
   const holder = { kind: "room" as const, placeId: venue.id, zoneId: zone.id };
-  const [entry] = currentRoomViews(state.continuity, state.episodes, holder, at);
+  const [entry] = currentRoomViews(state, holder, at);
   state.continuity = protectContinuity(
     state.continuity,
     {
@@ -713,7 +704,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     "A background publication cannot rewrite an active Scene snapshot.",
   );
   const holder = { kind: "room" as const, placeId: fixture.venue.id, zoneId: fixture.zone.id };
-  const room = () => currentRoomViews(fixture.state.continuity, fixture.state.episodes, holder, at);
+  const room = () => currentRoomViews(fixture.state, holder, at);
   assert.equal(room()[0].version.text, "The sign hangs from one loose bracket.");
   assert.equal(fixture.zone.image, image, "The event does not replace artwork or request an image.");
   assert.equal(

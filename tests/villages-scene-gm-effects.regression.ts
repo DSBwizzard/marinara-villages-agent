@@ -1287,7 +1287,7 @@ await runCase("gm-effects/room-appearance", async () => {
     const read = () => createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
     const before = await read();
     const holder = { kind: "room" as const, placeId: "mill", zoneId: "common" };
-    const prior = currentRoomViews(before.continuity, before.episodes, holder, before.foundedAt)[0];
+    const prior = currentRoomViews(before, holder, before.foundedAt)[0];
     const visible = "The wooden bench now faces the window.";
     const temporary = "An independent bright patch from a lantern falls on the floor.";
     const secret = "A violet envelope is hidden beneath the bench.";
@@ -1357,11 +1357,7 @@ await runCase("gm-effects/room-appearance", async () => {
     await send("a2222222-2222-4222-8222-222222222222", "I hide the envelope under the bench.", undefined, 502);
     assert.equal(await inspect(), observed, "concealed-only changes leave observable appearance unchanged");
     const cold = await read();
-    assert(
-      !currentRoomViews(cold.continuity, cold.episodes, holder, acceptedAt).some(
-        ({ version }) => version.text === secret,
-      ),
-    );
+    assert(!currentRoomViews(cold, holder, acceptedAt).some(({ version }) => version.text === secret));
     assert.equal(cold.zonePictureBudget?.used ?? 0, 0);
     assert.equal(cold.venues[0].zones!.find((zone) => zone.id === "common")!.image?.id, "old-art");
 

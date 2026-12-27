@@ -177,12 +177,9 @@ try {
   );
   assert.equal(prompt.target.controllers, undefined);
   assert.deepEqual(
-    currentRoomViews(
-      state.continuity,
-      state.episodes,
-      { kind: "room", placeId: chosen!.venueId, zoneId: chosen!.zoneId },
-      now.toISOString(),
-    ).map((row) => row.version.text),
+    currentRoomViews(state, { kind: "room", placeId: chosen!.venueId, zoneId: chosen!.zoneId }, now.toISOString()).map(
+      (row) => row.version.text,
+    ),
     ["Drizzle beads on the sill."],
   );
   assert.equal(state.episodes.records.filter((episode) => episode.room?.zoneId === chosen!.zoneId).length, 2);

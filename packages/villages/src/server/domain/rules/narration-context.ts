@@ -477,7 +477,7 @@ export function narrationContinuityContext(
     recall,
   });
   const repairs = sceneRepairOffers(state, scene, room, at);
-  const roomSelection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
+  const roomSelection = selectRoomContinuity(state, room, at, {
     query: recallInput,
     bytes: capacity,
     requiredIds: requiredRoomIds,

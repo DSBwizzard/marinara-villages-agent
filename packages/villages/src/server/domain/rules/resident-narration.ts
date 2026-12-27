@@ -580,7 +580,7 @@ export function captureResidentNarration(
       soloEntry = writing?.id,
       selection =
         writing ??
-        selectRoomContinuity(state.continuity, state.episodes, holder, at, {
+        selectRoomContinuity(state, holder, at, {
           query: opportunity.facts.join(" "),
           bytes: 16000,
           requiredIds: [],

@@ -28,7 +28,7 @@ export function captureZoneObservation(
 
 export function captureRoomObservation(state: VillageState, venue: VillageVenue, zone: VillageVenueZone, at: string) {
   const room = { kind: "room" as const, placeId: venue.id, zoneId: zone.id };
-  const observed = generationRoomViews(state.continuity, state.episodes, room, at).filter(
+  const observed = generationRoomViews(state, room, at).filter(
     ({ version }) => version.room?.visibility === "observable",
   );
   return {

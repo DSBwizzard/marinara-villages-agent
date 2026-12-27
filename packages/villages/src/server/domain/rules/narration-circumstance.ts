@@ -12,7 +12,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { narrationPositions, narrationWitnesses, type NarrationSourceContext } from "./narration-sources.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import { sceneContinuityView } from "./scene-continuity.js";
-import { currentRoomViews } from "./continuity-retrieval.js";
+import { currentRoomViews, partialRepairRoots } from "./continuity-retrieval.js";
 import { continuityRootId } from "./continuity.js";
 import { readContinuityProposal } from "./narration-contract.js";
 import { asRecord } from "./coerce.js";
@@ -63,7 +63,7 @@ export function sceneRepairOffers(
   );
   if (!local.length) return [];
   const observable = new Set(
-    currentRoomViews(state.continuity, state.episodes, room, at)
+    currentRoomViews(state, room, at)
       .filter((row) => row.version.room?.visibility === "observable" && !row.version.room.expiresAt)
       .map((row) => row.id),
   );
@@ -76,38 +76,9 @@ export function sceneRepairOffers(
 
 type Receipt = AcceptedEpisode["commandReceipts"][number];
 
-/** Credit a previous part only while its witnessed version is still current.
- * An intervening condition edit breaks the chain of repair receipts. */
-function repairedParts(
-  state: VillageState,
-  room: Extract<ContinuityHolder, { kind: "room" }>,
-  at: string,
-  offer: NarrationReadset["repairs"][number],
-) {
-  const versions = new Map(
-    currentRoomViews(state.continuity, state.episodes, room, at)
-      .filter((v) => !v.repaired && v.version.room?.visibility === "observable" && !v.version.room.expiresAt)
-      .map((v) => [v.id, v.version.id]),
-  );
-  const done = new Set<string>();
-  let revision = offer.revision;
-  for (let index = state.episodes.records.length - 1; index >= 0 && revision > 1; index--) {
-    const episode = state.episodes.records[index];
-    if (episode.room?.placeId !== room.placeId || episode.room.zoneId !== room.zoneId) continue;
-    for (const receipt of episode.commandReceipts.toReversed()) {
-      if (!receipt.partialRepair || receipt.targetId !== offer.id || receipt.revision !== revision) continue;
-      const part = receipt.repairEntries?.[0];
-      if (part && offer.entries.includes(part) && episode.continuityVersionIds.includes(versions.get(part) ?? ""))
-        done.add(part);
-      revision--;
-    }
-  }
-  return done;
-}
-
 export function sceneRoomActionOptions(state: VillageState, scene: VenueScene, at: string) {
   const room = { kind: "room" as const, placeId: scene.placeId, zoneId: scene.zoneId };
-  const observable = currentRoomViews(state.continuity, state.episodes, room, at).filter(
+  const observable = currentRoomViews(state, room, at).filter(
     ({ version }) => version.room?.visibility === "observable",
   );
   const damageEntries = new Set(
@@ -129,7 +100,7 @@ export function sceneRoomActionOptions(state: VillageState, scene: VenueScene, a
       return {
         ...repair,
         token: token(["repair", repair.id, repair.revision, entries.map(({ version }) => version.id)]),
-        completed: repairedParts(state, room, at, repair),
+        completed: partialRepairRoots(state.episodes, room, repair, observable),
         damage: repair.entries.map((id) => entries.find((row) => row.id === id)!.version.text),
         text: entries.map(({ version }) => version.text).join(" "),
       };
@@ -210,12 +181,12 @@ export function applyNarrationRepair(
     const observed = line.content.trim();
     memoryRequire(
       !preceding.some((r) => r.text.trim() === observed) &&
-        !currentRoomViews(state.continuity, state.episodes, room, readset.capturedAt).some(
+        !currentRoomViews(state, room, readset.capturedAt).some(
           (v) => offer.entries.includes(v.id) && v.version.text.trim() === observed,
         ),
       "a repair cannot repeat the evidence of another part",
     );
-    const done = repairedParts(state, room, readset.capturedAt, offer);
+    const done = partialRepairRoots(state.episodes, room, offer, currentRoomViews(state, room, readset.capturedAt));
     for (const receipt of preceding) done.add(receipt.repairEntries![0]);
     memoryRequire(
       kept.length === 1 &&

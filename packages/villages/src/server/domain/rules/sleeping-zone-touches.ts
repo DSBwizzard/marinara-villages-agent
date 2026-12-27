@@ -111,7 +111,7 @@ export function captureSleepingZoneTouches(
   const key = continuityHolderKey(room);
   const roots = state.continuity.records.filter((record) => record.protection[key]).map((record) => record.id);
   const fingerprint = continuityProtectionFingerprint(state.continuity, [room]);
-  const existing = generationRoomViews(state.continuity, state.episodes, room, at).filter(
+  const existing = generationRoomViews(state, room, at).filter(
     ({ version }) => version.room?.visibility === "observable" && !version.room.expiresAt,
   );
   const ownFact = currentNativeRoomFact(state, room, receiptId(touches));
