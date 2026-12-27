@@ -474,6 +474,7 @@ await runCase("resident-planning/one-gm", async () => {
   assert.equal(f.calls.length, 0);
   const input = f.queued[0].input;
   assert.equal(input.context.narration.opportunity.kind, "encounter");
+  assert.match(String(buildResidentPlanningMessages(input.context)[0].content), /one specific outcome/);
   f.payload(f.encounter(input));
   const result = await f.service.handler.generate(input);
   assert.equal(f.calls.length, 1);

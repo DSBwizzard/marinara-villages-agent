@@ -987,9 +987,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
-      ...(dialogueOnly || opportunity.id.startsWith("initiative-")
-        ? { groundedChoices: 5 as const, conciseWishes: true as const }
-        : {}),
+      conciseWishes: true as const,
+      ...(dialogueOnly || opportunity.id.startsWith("initiative-") ? { groundedChoices: 5 as const } : {}),
       ...(dialogueOnly
         ? {
             personalWishes: 4 as const,
