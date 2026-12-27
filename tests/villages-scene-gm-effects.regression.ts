@@ -540,6 +540,12 @@ await runCase("gm-effects/wish-share", async () => {
     "”";
   const gloves =
     "Kit: [wish | wants to be asked plainly for things and to be counted on for them] “And I mean it about the looking. If I'm going to be the one you come to about gloves, then ask me plain and I'll do it right, and don't go thinking it's too small a thing to bother me with.”";
+  const stray = decode(
+    "Bryn: [wish h:7] “A working cart before market day means my sister stops borrowing our uncle's wagon and stops owing him favors.”",
+    true,
+    3,
+  );
+  assert(stray && !("keep" in stray) && stray.segments[0].speakerId === "bryn");
   const longReply =
     "Mara: [wish h:7] “Then the handcart. My sister's apples go to the quay on market day, and she's been borrowing our uncle's big wagon and owing him for it. I'd like the cart rolling before the next market so she doesn't have to ask him again. Wheel's true, it's the bed that's split. New boards, proper joints, and no more favors.”";
   // Never cut a possible condition off a long speech to invent a shorter goal.
@@ -573,7 +579,8 @@ await runCase("gm-effects/wish-share", async () => {
     server.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map((r) => r.content).join("\n");
-      assert(prompt.includes("Mara: [wish h:N]") && prompt.includes("Skip routine favors"));
+      assert(prompt.includes("Only the owner can use [wish h:N]") && prompt.includes("Skip routine favors"));
+      assert(!prompt.includes("Mara: [wish h:N]"), "An example speaker cannot own another resident's goal");
       assert(prompt.includes("one short sentence in their own voice"));
       assert(!prompt.includes("sum up only"));
       if (follow) assert(prompt.includes('"mentionedToPlayer":true'));
