@@ -542,7 +542,7 @@ export function createSceneWriting({
           ...passage,
           boundedNotes: true,
           ...(planners.length && { planners }),
-          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 2 }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 3 }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -882,12 +882,13 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " lets a lasting goal show, even indirectly, put the tag on the very words that reveal it. One line, in their own voice:\n" +
-                      labels[named.indexOf(wishSpeakers[0])] +
+                      " reveals a lasting goal, mark one short sentence in their own voice, including any conditions. " +
+                      "Skip routine favors, passing wants and unchanged goals already shared. " +
+                      "Place the mark between the speaker’s name and their words. " +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
-                        ? ": [wish h:N | …] “…”\nFor an existing Wish keep its exact h:N ref. Omit the ref only for a new goal. "
-                        : ": [wish | …] “…”\nFill the tag with the goal itself, not a speaking style. ") +
-                      "After | sum up only what that quote tells the player. Use a short verb phrase (usually 6–18 words) including conditions. Leave out private reasons. Let the conversation flow without a recap. Skip guesses, passing wants and completed aims.",
+                        ? "Only the owner can use [wish h:N] for their own goal. Use [wish] for a new goal."
+                        : "Use [wish] for a new goal.") +
+                      " Never add a summary line.",
                   },
                 ]
               : []),
