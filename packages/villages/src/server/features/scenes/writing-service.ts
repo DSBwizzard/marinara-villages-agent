@@ -768,13 +768,12 @@ export function createSceneWriting({
                   block: {
                     ...part.block,
                     text:
-                      (repair.completed.size
-                        ? "When finishing, include earlier work still visible in the result. "
-                        : "") +
+                      "Damage tags only, one per part fixed now. Use " +
                       Object.keys(room)
                         .filter((n) => room[n].repair === repair.id)
                         .map((n) => "[repair " + n + "]")
-                        .join(", "),
+                        .join(", ") +
+                      (repair.completed.size ? ". Include earlier work still visible when you finish." : "."),
                   },
                 },
               ];
@@ -811,10 +810,10 @@ export function createSceneWriting({
             ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
               "\n[room new] What is now here and where it is." +
               (Object.values(room).some((target) => !target.repair)
-                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left if that entire line is gone."
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left when an entire [room N] line is gone."
                 : "") +
               (Object.values(room).some((target) => target.repair)
-                ? "\n[repair N] One line per part fixed now. Use [room new] for separate objects left behind."
+                ? "\n[repair N] Show the result of fixing or clearing damage. Use [room new] for separate objects left behind."
                 : "") +
               "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. Never restore old details from memory." +
               (reaction

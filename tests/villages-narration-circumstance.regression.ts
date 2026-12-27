@@ -503,6 +503,12 @@ await runCase("narration-circumstance/room-damage", () => {
         );
         assert.equal(memoryHash(state), before);
       } else assert(!decodeTaggedSceneReply("[repair 1] " + fixed + "\n[repair 2] " + fixed, ordinary).value);
+      if (id === "sweep")
+        for (const bad of [
+          "[remove 2]\n[room new] A tin dustpan heaped with glass shards sits beside the bench, glinting under the lamp.",
+          '[room 2] "A dustpan of swept glass rests by the bench; splinters still cling to the empty frame."',
+        ])
+          assert(!decodeTaggedSceneReply(bad, ordinary).value);
       const decoded = decodeTaggedSceneReply(wire, ordinary);
       assert(decoded.value, decoded.issue);
       const publication = { raw: decoded.value, readset: ordinary, responseDigest: memoryHash(wire) };
