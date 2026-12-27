@@ -1,3 +1,4 @@
+import { WISH_DIRECTION } from "./wish-writing.js";
 import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
 import { decisionCode } from "./resident-decisions.js";
@@ -766,6 +767,7 @@ export type ResidentPlanningContext = {
   // Queued reviews retain their original instructions and reply shape.
   groundedChoices?: true | 2 | 3 | 4 | 5;
   personalWishes?: true | 2 | 3 | 4;
+  conciseWishes?: true;
   awayWishes?: string[];
   bookedMeeting?: true;
   recalledTerms?: string[];
@@ -1577,6 +1579,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         content: preferences
           ? [
               ...preferenceInstructions(context.personal, wishes.length > 0, !!preferences?.steps.size),
+              ...(context.conciseWishes ? [WISH_DIRECTION] : []),
               "Check saidBy and daysAgo. A suggestion can inspire you, but it never promises participation. The player is absent. Only booked entries reserve time.",
               ...(introductions?.length
                 ? [
@@ -1858,6 +1861,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           'For a new Wish that specifically requires being in THIS Zone, include "requireHere":true. Omit it for portable goals. Only fulfill a Wish when every essential part has actually happened here. A helpful step, a similar outing elsewhere or a missing condition leaves it open. Never fulfill a Wish marked requiresOtherPlace.',
           "Start in the moment. Invitation roles are background. Do not recap scheduling. The invitation establishes only the activity, time and location. A player suggestion leaves everyone free to choose. Never invent prior visits, travel, promises or who first suggested an idea. Check saidBy and daysAgo before mentioning earlier events. If unknown, stay with what is happening here.",
           ...exchange,
+          ...(context.conciseWishes ? [WISH_DIRECTION] : []),
           ...(context.personalWishes === 3 && context.bookedMeeting
             ? [
                 'On a spoken line giving an independent answer or opinion in response to the other person’s request, include "answerTo":"earlier request line ID". Omit it on echoes, acknowledgments or quotations.',
@@ -1923,6 +1927,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
             : []),
           "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
           ...(offered.kind === "encounter" ? exchange : []),
+          ...(context.conciseWishes ? [WISH_DIRECTION] : []),
           "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
           "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
           `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use "source":["reflection"] for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
@@ -3027,6 +3032,7 @@ const contextSchema = z
     groundedChoices: z.union([z.literal(true), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
     awayWishes: z.array(id).optional(),
     personalWishes: z.union([z.literal(true), z.literal(2), z.literal(3), z.literal(4)]).optional(),
+    conciseWishes: z.literal(true).optional(),
     bookedMeeting: z.literal(true).optional(),
     recalledTerms: z.array(z.string().min(1)).max(2).optional(),
     presentPlace: z
