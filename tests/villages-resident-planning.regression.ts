@@ -225,6 +225,11 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           assert(last.includes("let go") && !last.includes(shared));
         }
         const instructions = String(buildResidentPlanningMessages(input.context)[0].content);
+        assert.match(instructions, /one specific outcome/);
+        assert.doesNotMatch(
+          String(buildResidentPlanningMessages({ ...input.context, conciseWishes: undefined })[0].content),
+          /one specific outcome/,
+        );
         assert(!instructions.includes('"pursue":"W code"'));
         assert.equal(
           instructions.includes('"pursue":"I code"'),
@@ -469,6 +474,7 @@ await runCase("resident-planning/one-gm", async () => {
   assert.equal(f.calls.length, 0);
   const input = f.queued[0].input;
   assert.equal(input.context.narration.opportunity.kind, "encounter");
+  assert.match(String(buildResidentPlanningMessages(input.context)[0].content), /one specific outcome/);
   f.payload(f.encounter(input));
   const result = await f.service.handler.generate(input);
   assert.equal(f.calls.length, 1);
