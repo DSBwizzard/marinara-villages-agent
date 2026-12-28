@@ -8,6 +8,7 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 import { firstSceneQuote, splitParagraphBeat } from "./scene-quoted-passage.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
+import { CONTINUITY_TEXT_BYTES } from "./continuity.js";
 import { memoryHash } from "./memory-integrity.js";
 
 export type SceneRoomTargets = Record<string, { entries: string[]; repair?: string; prior: string[] }>;
@@ -22,8 +23,8 @@ export type ScenePassage = {
   planners?: string[];
   /** Named villagers offered a witnessed Wish disclosure in this request. */
   wishSpeakers?: string[];
-  /** Only version 2 accepted a separate journal heading. New disclosures use the witnessed line. */
-  inlineWishes?: true | 2 | 3;
+  /** v2 used a separate heading, v3 capped speech as a heading, v4 keeps the whole storable line. */
+  inlineWishes?: true | 2 | 3 | 4;
   /** A complete single-line record delimits private assessments on new public turns. */
   boundedNotes?: true;
   meetLocal?: true;
@@ -119,6 +120,7 @@ function continuedInvitation(text: string) {
 
 // Emphasis on a word can be part of a spoken sentence. Never strip it from playback.
 const emphasizedWord = /(\*{1,2})([\p{L}\p{M}\p{N}’'-]+)\1/gu;
+const privateHeading = /^[\t *_#>–—-]*private[ \t]+line[*_ \t]*(?:[:—–-]|$)/imu;
 const reservedControl = /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu;
 
 const reaction = z
@@ -133,8 +135,9 @@ const reaction = z
 
 // A lone delivery cue or a copied template cannot describe an outcome.
 // Count words without relying on spaces or English sentence structure.
-function journalHeading(goal?: string) {
-  if (!goal || goal.length > 300 || goal.toLowerCase() === "public goal") return false;
+function journalHeading(goal?: string, wholeLine = false) {
+  if (!goal || goal.toLowerCase() === "public goal") return false;
+  if (wholeLine ? Buffer.byteLength(goal) > CONTINUITY_TEXT_BYTES : goal.length > 300) return false;
   let words = 0;
   for (const part of new Intl.Segmenter("en", { granularity: "word" }).segment(goal))
     if (part.isWordLike && ++words === 2) return true;
@@ -455,7 +458,9 @@ export function readScenePassage(
       const [name, mark] = a === "[plan]" ? [b, a] : [a, b];
       const speaker = passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
       const eligible =
-        mark === "[plan]" ? scope.planners : scope.inlineWishes === 3 && everyoneAware && scope.wishSpeakers;
+        mark === "[plan]"
+          ? scope.planners
+          : (scope.inlineWishes === 3 || scope.inlineWishes === 4) && everyoneAware && scope.wishSpeakers;
       if (!speaker || !eligible || !eligible.includes(speaker) || !scope.actors.includes(speaker)) return invalid;
       paragraph = name + ": " + mark + " " + words;
     }
@@ -590,12 +595,32 @@ export function readScenePassage(
         // The label is a public disclosure, never a lookup of the owner's private description.
         if (
           (scope.inlineWishes === true && wish[3] !== undefined) ||
-          !firstSceneQuote(wish[4]) ||
           /[\[\]{}<>\x60]/u.test(wish[4].normalize("NFKC")) ||
           (goal && /[\p{Cc}\u2028\u2029\[\]{}<>\x60|]/u.test(goal.normalize("NFKC")))
         )
           return invalid;
-        rawLine = wish[1] + ": " + wish[4];
+        let speech = wish[4];
+        if (!firstSceneQuote(speech)) {
+          // A named disclosure explicitly marks the whole line as speech. Accept
+          // only a single plain utterance, never an aside, summary or second label.
+          const owner = passageSpeakerLabel(wish[1]) && resolveSpeaker?.(wish[1], true);
+          if (
+            scope.inlineWishes !== 4 ||
+            !scope.boundedNotes ||
+            !everyoneAware ||
+            !allowReaction ||
+            !owner ||
+            !scope.wishSpeakers?.includes(owner) ||
+            !scope.actors.includes(owner) ||
+            wish[3] !== undefined ||
+            privateHeading.test(speech.normalize("NFKC")) ||
+            singleSpeakerWords(speech) !== speech ||
+            /[|\\\p{Cc}\p{Quotation_Mark}]/u.test(speech.normalize("NFKC").replace(/(?<=\p{L})['’](?=\p{L})/gu, ""))
+          )
+            return invalid;
+          speech = "“" + speech + "”";
+        }
+        rawLine = wish[1] + ": " + speech;
       }
       if (scope.inlineWishes && /\[\s*wish\b/iu.test(rawLine.normalize("NFKC"))) return invalid;
       const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
@@ -690,7 +715,8 @@ export function readScenePassage(
           speakerId,
           markedWishes.has(speakerId) ||
             (scope.inlineWishes === 2 && !journalHeading(goal)) ||
-            (scope.inlineWishes === 3 && (!journalHeading(words) || (wish[3] !== undefined && goal !== words)))
+            ((scope.inlineWishes === 3 || scope.inlineWishes === 4) &&
+              (!journalHeading(words, scope.inlineWishes === 4) || (wish[3] !== undefined && goal !== words)))
             ? null
             : {
                 line: segments[segments.length - 1],
@@ -765,7 +791,7 @@ export function readScenePassage(
     // heading has no safe end. Never infer an assessment from its prose.
     for (const part of segments) {
       if (part.kind !== "narration") continue;
-      if (/^[\t *_#>–—-]*private[ \t]+line[*_ \t]*(?:[:—–-]|$)/imu.test(part.text.normalize("NFKC"))) return invalid;
+      if (privateHeading.test(part.text.normalize("NFKC"))) return invalid;
       // A stray cue introducing a sentence or quote is layout only. Do
       // this after attribution so it cannot create speech or an invitation.
       // Inside an ordinary sentence the same text can be a literal sign.

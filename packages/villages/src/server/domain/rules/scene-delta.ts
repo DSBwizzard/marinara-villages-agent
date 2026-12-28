@@ -2,6 +2,7 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VenueLine, VenueScene } from "../models/scene-model.js";
 import { memoryRequire } from "./memory-integrity.js";
 import { contactNeighbors, contactPosition, retainsCompanyRefusal } from "./venue-contact.js";
+import { syncSceneParticipants } from "./scene-attendance.js";
 import { movedAttentionContacts } from "./scene-attention.js";
 import { findLocation } from "./places.js";
 import { admitNpcParticipants } from "./npc-participation.js";
@@ -106,13 +107,10 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       ...new Set([...scene.activeIds, ...(scene.sceneAttendance?.occupants ?? []).map((row) => row.characterId)]),
     ];
     scene.activeIds = ids.filter((id) => contactPosition(scene, id) === scene.zoneId);
-    for (const { characterId, name, doing } of scene.sceneAttendance?.occupants ?? []) {
-      if (
-        contactPosition(scene, characterId) === scene.zoneId &&
-        !scene.participants.some((person) => person.characterId === characterId)
-      )
-        scene.participants.push({ characterId, name, doing });
-    }
+    syncSceneParticipants(
+      scene,
+      (scene.sceneAttendance?.occupants ?? []).filter(({ characterId }) => scene.activeIds.includes(characterId)),
+    );
   }
   for (const receipt of episode.commandReceipts) {
     const departure = receipt.departure;

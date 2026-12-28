@@ -157,6 +157,21 @@ export function captureSceneAttendance(
     ],
   };
 }
+// Keep past participants for history. Only people in the admitted Zone get current details.
+export function syncSceneParticipants(scene: VenueScene, people: SceneAttendance["occupants"]) {
+  let changed = false;
+  for (const { characterId, name, doing } of people) {
+    const existing = scene.participants.find((row) => row.characterId === characterId);
+    if (existing) {
+      if (existing.name === name && existing.doing === doing) continue;
+      existing.name = name;
+      existing.doing = doing;
+    } else scene.participants.push({ characterId, name, doing });
+    changed = true;
+  }
+  return changed;
+}
+
 export function sceneZoneOccupants(session: VenueScene, venue: VillageVenue, zoneId: string) {
   const positions = (session.accompanying ?? []).filter((entry) => {
     const destination = resolveVenueZone(venue, entry.zoneId);
