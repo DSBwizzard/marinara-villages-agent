@@ -28,19 +28,23 @@ type Entry = {
   privateWish?: KnownWish;
 };
 function WishDetails({ wish, section }: { wish: KnownWish; section: string }) {
+  const source = wish.recollection?.place && <p>In conversation at {wish.recollection.place}</p>;
   const details = wish.details?.filter((detail) => detail.kind === section) ?? [];
   return (
     <section className="villages-wish-section" aria-label={sectionLabels[section] ?? section}>
       {section === "wish" ? (
         <>
           <p>{wish.text}</p>
-          {wish.recollection && (
-            <details className="villages-wish-recollection" key={wish.wishId + wish.at}>
-              <summary>How I learned this</summary>
-              {wish.recollection.place && <p>In conversation at {wish.recollection.place}</p>}
-              <blockquote>{wish.recollection.words}</blockquote>
-            </details>
-          )}
+          {wish.recollection &&
+            (wish.recollection.words === wish.text ? (
+              source
+            ) : (
+              <details className="villages-wish-recollection" key={wish.wishId + wish.at}>
+                <summary>How I learned this</summary>
+                {source}
+                <blockquote>{wish.recollection.words}</blockquote>
+              </details>
+            ))}
         </>
       ) : section === "history" ? (
         <ol className="villages-wish-timeline">
