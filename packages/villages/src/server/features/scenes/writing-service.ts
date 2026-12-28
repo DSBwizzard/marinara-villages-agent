@@ -466,7 +466,7 @@ export function createSceneWriting({
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const ownership =
-      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
+      "Keep each person’s words and promises straight, including who owes what to whom. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
       "Stay with the person addressed. Give each their own voice. Leave bystanders in the background. Never invent what the player did or why. Let a pause stand. " +
       ownership;
