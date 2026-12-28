@@ -257,10 +257,10 @@ await runCase("scene-passage/reaction", async () => {
     host.model.chatComplete = async (m) => {
       calls++;
       const reminder = m.find((row) => row.content.includes("my complete current view"))!.content;
-      assert(m.at(-1)!.content.startsWith("[spoken]"));
-      assert(!m.at(-1)!.content.includes("lasting trust"));
+      assert(m.at(-2)!.content.startsWith("[spoken]"));
+      assert(!m.at(-2)!.content.includes("lasting trust"));
       assert.match(reminder, /lasting change.*my complete current view/u);
-      assert.equal(reminder.includes('For Do, use "about":"player"'), m.at(-1)!.content.includes("I offer my hand."));
+      assert.equal(reminder.includes('For Do, use "about":"player"'), m.at(-2)!.content.includes("I offer my hand."));
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
@@ -3274,11 +3274,12 @@ await runCase("scene-passage/private-guidance", async () => {
       calls++;
       const notes = messages.filter(({ content }) => content.includes(thought));
       assert.equal(notes.length, 1);
-      assert.equal(notes[0], messages.at(-3));
+      assert.equal(notes[0], messages.at(-4));
+      assert.equal(messages.at(-3)!.content, "## Current player submission");
       assert(!notes[0].cacheBreakpoint);
       assert.match(notes[0].content, /Private subtext for the writer only/);
       assert(notes[0].content.includes(JSON.stringify([thought + " "])));
-      const [direction, ...playerOnly] = messages.at(-1)!.content.split("\n");
+      const [direction, ...playerOnly] = messages.at(-2)!.content.split("\n");
       assert(notes[0].content.includes("If Mara invites"));
       assert(!direction.includes("[plan]"));
       assert.deepEqual(playerOnly, ['"Hello, Mara."']);
@@ -3344,7 +3345,7 @@ await runCase("scene-passage/offer", async () => {
     const zone = h.scene().zoneId;
     h.model.chatComplete = async (messages) => {
       calls++;
-      const [boundary, parts] = messages.at(-1)!.content.split("\n");
+      const [boundary, parts] = messages.at(-2)!.content.split("\n");
       assert.match(boundary, / says:$/u);
       assert(!boundary.includes("handoff"));
       assert(messages.some((m) => m.content.includes('"presentHereNow":["player","mara"]')));
@@ -3364,7 +3365,7 @@ await runCase("scene-passage/offer", async () => {
       const message = attempt + "\n\n" + words;
       cold.model.chatComplete = async (messages) => {
         calls++;
-        const [boundary, deed, wordsLine, , next] = messages.at(-1)!.content.split("\n");
+        const [boundary, deed, wordsLine, , next] = messages.at(-2)!.content.split("\n");
         assert.match(boundary, /Player’s turn/);
         assert.equal(deed, "Player attempts: " + JSON.stringify(attempt));
         assert.equal(wordsLine, "Player: " + words);
@@ -3465,7 +3466,9 @@ await runCase("scene-passage/cup", async () => {
       const prompt = messages.map((row) => row.content).join("\n");
       assert(prompt.includes("one brief sensory detail"));
       assert(!prompt.includes("a line or two"));
-      assert(messages.at(-1)!.content.includes("I sit on the wall without saying anything."));
+      assert(messages.at(-2)!.content.includes("I sit on the wall without saying anything."));
+      assert(messages.at(-1)!.content.includes("one brief sensory detail without dialogue, then stop."));
+      assert.equal(prompt.split("one brief sensory detail").length, 2);
       return { content: line, finishReason: "stop" };
     };
     await send(quiet, "wall", "I sit on the wall without saying anything.", "do");
@@ -3478,6 +3481,21 @@ await runCase("scene-passage/cup", async () => {
     assert(!saved.e.commandReceipts.length);
     assert(!saved.e.continuityVersionIds.length);
     assert(saved.view("mara").some((v) => v.text === line));
+    quiet.model.chatComplete = async (messages) => {
+      calls++;
+      assert(messages.some((m) => m.content === line));
+      assert(messages.at(-2)!.content.includes("Do you know where I left the boards?"));
+      assert(messages.at(-1)!.content.includes("No need to ask something back."));
+      return { content: "Mara: “No.”", finishReason: "stop" };
+    };
+    await send(quiet, "boards", "Do you know where I left the boards?");
+    assert.equal(calls, 2);
+    assert.deepEqual(
+      episode(quiet, "boards")
+        .view("player")
+        .map((s) => s.text),
+      ["No."],
+    );
   } finally {
     await quiet.stop();
   }
@@ -3486,14 +3504,14 @@ await runCase("scene-passage/cup", async () => {
     let prefix = "";
     const failed = "The cup catches on the warped board and stays where it was. Mara catches the saucer.";
     h.model.chatComplete = async (messages) => {
-      assert(messages.at(-1)!.content.includes("Show its outcome once"));
-      assert(messages.at(-1)!.content.includes("[action player]: only"));
-      assert(messages.at(-1)!.content.includes("What will someone see"));
-      assert(messages.at(-1)!.content.includes("\n[room new] What is now here"));
-      assert(messages.at(-1)!.content.includes("It can fail"));
-      assert(messages.at(-1)!.content.includes("hidden coin"));
+      assert(messages.at(-2)!.content.includes("Show its outcome once"));
+      assert(messages.at(-2)!.content.includes("[action player]: only"));
+      assert(messages.at(-2)!.content.includes("What will someone see"));
+      assert(messages.at(-2)!.content.includes("\n[room new] What is now here"));
+      assert(messages.at(-2)!.content.includes("It can fail"));
+      assert(messages.at(-2)!.content.includes("hidden coin"));
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
-      assert(!messages.at(-1)!.content.startsWith("[spoken]"));
+      assert(!messages.at(-2)!.content.startsWith("[spoken]"));
       prefix = JSON.stringify(messages.slice(0, messages.findIndex((row) => row.cacheBreakpoint) + 1));
       return { content: "[action]: " + failed, finishReason: "stop" };
     };
@@ -3512,10 +3530,11 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.slice(0, cause).some((m) => m.content.includes("latest witnessed events")));
       assert(!messages.some((m) => m.content.includes("hidden coin")));
       assert(!messages.some((row) => row.content.includes("What will someone see")));
-      assert(messages.at(-1)!.content.includes("Was it my push"));
+      assert(messages.at(-2)!.content.includes("Was it my push"));
       assert(messages.some((m) => m.content.includes("a line or two")));
       assert(!messages.some((m) => m.content.includes("one brief sensory detail")));
-      assert(messages.at(-1)!.content.startsWith("[spoken]"));
+      assert(messages.at(-1)!.content.includes("a line or two, then stop."));
+      assert(messages.at(-2)!.content.startsWith("[spoken]"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
       return { content: "Mara taps the board. “Right there. Feel the ridge?”", finishReason: "stop" };
     };
