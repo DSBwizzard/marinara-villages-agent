@@ -1676,26 +1676,25 @@ export function narrationContinuityContext(
       sceneParts.push(earlier);
       earlierIds.add(earlier.episodeIds[0]);
     }
+    const supportingExchange = (id: string, directions: { view: Opinion }[]) => {
+      const moment = history.sceneSources?.get(id);
+      if (!moment) return;
+      const sources = directions.flatMap(({ view }) => view.version.sources);
+      return {
+        ...moment,
+        groundedInput: moment.groundedInput.filter((r) => sources.some((s) => s.id === r.id)),
+        segments: moment.segments.filter((r) => sources.some((s) => s.unitId === r.id)),
+        letters: [],
+      };
+    };
     // Keep a view only alongside the exact contributions that support it.
     // Live transcript rows fit together. Earlier exchanges can be pruned independently.
     const byExchange = new Map<string, { rows: string[][]; evidence: Set<string>; provenance: Part["provenance"] }>();
     for (const [id, directions] of linked) {
       const evidence = "episode-context:" + id;
-      // A reaction can recover its supporting evidence within this conversation.
-      // Across a separation, only an independently selected exchange can support it.
-      if (!earlierIds.has(id) && sharedRoom && !(opening && scene.visitEvent)) {
-        const moment = history.sceneSources?.get(id);
-        if (moment && history.sceneWindow.has(id)) {
-          const sources = directions.flatMap(({ view }) => view.version.sources);
-          tryOlder([
-            {
-              ...moment,
-              groundedInput: moment.groundedInput.filter((r) => sources.some((s) => s.id === r.id)),
-              segments: moment.segments.filter((r) => sources.some((s) => s.unitId === r.id)),
-              letters: [],
-            },
-          ]);
-        }
+      if (!earlierIds.has(id) && sharedRoom && !(opening && scene.visitEvent) && history.sceneWindow.has(id)) {
+        const moment = supportingExchange(id, directions);
+        if (moment) tryOlder([moment]);
       }
       const exchange = sceneParts.find((p) => retained.has(p) && p.block.evidenceId === evidence);
       if (!exchange) continue;
@@ -1777,6 +1776,55 @@ export function narrationContinuityContext(
       if (aims.length) {
         wishPart.block.text = instruction + JSON.stringify(aims);
         if (takeRecall(wishPart)) sceneParts.push(wishPart);
+      }
+    }
+    // On the first ordinary turn, use spare space for one earlier exchange
+    // behind current views of the player. Keep the dated proof and private guidance in one optional block
+    // so trimming cannot leave a stray callback or an unsupported opinion.
+    if (
+      searchShared &&
+      !opening &&
+      scene.submissions.every((row) => row.id === "greeting" && !row.message) &&
+      !scene.unawareOccupants?.length
+    ) {
+      for (const [id, directions] of [...linked].sort(([a], [b]) => episodeOrder.get(b)! - episodeOrder.get(a)!)) {
+        if (earlierIds.has(id) || history.sceneWindow.has(id)) continue;
+        const current = directions.filter(
+          ({ view, absent }) =>
+            !absent &&
+            view.version.about[0].id === "player" &&
+            view.holder.kind === "actor" &&
+            writerIds.includes(view.holder.id),
+        );
+        if (!current.length) continue;
+        const moment = supportingExchange(id, current);
+        if (!moment) continue;
+        const proof = historicalPart(moment);
+        const rows: string[][] = [];
+        for (const { view } of current) {
+          if (view.holder.kind !== "actor") continue;
+          const key = continuityHolderKey(view.holder);
+          if (
+            !supportedSceneReaction(
+              view,
+              (unit) => !!proof.witnessed?.has(unit) && !!proof.provenance[key]?.includes(unit),
+            )
+          )
+            continue;
+          rows.push([view.holder.id, "player", view.version.text]);
+          proof.provenance[key].push(continuityVersionUnit(view.version.id));
+        }
+        if (!rows.length) continue;
+        const part = privateViews(rows, proof.provenance);
+        part.episodeIds = [id];
+        part.block.optional = "history";
+        part.block.pruningPriority = -1;
+        part.block.evidenceId = "return-perspective:" + id;
+        part.block.text = proof.block.text + "\n" + part.block.text;
+        if (takeRecall(part)) {
+          sceneParts.push(part);
+          break;
+        }
       }
     }
     const bounded = completeEvidence(sceneParts.filter((part) => retained.has(part))).map((part): Part =>

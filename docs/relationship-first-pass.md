@@ -14,7 +14,7 @@ A Perspective records how one resident sees another person. Someone can trust a 
 
 The words or deed that prompted a Scene reaction and the listener's interpretation play different roles. A resident can misunderstand a promise or disagree with another witness. Villages keeps the speakers' original words and checks the recorded outcome separately. A private dating decision stays between the two people involved, even if one of them describes it differently later.
 
-When Villages recalls a Scene reaction, the writer also needs the contribution its owner witnessed. If the current audience or the available space rules out that evidence, Villages leaves the reaction in the resident's history. A later conversation can bring it back when the evidence fits.
+When Villages recalls a Scene reaction, the writer also needs the contribution its owner witnessed. If the current audience or the available space rules out that evidence, Villages leaves the reaction in the resident's history. A later conversation can bring it back when the evidence fits. On the first ordinary turn of a visit, spare space can bring back a current view of the player with the dated words or deed behind it. Everyone listening must have witnessed that contribution. Later turns can recall the exchange when it comes up again.
 
 A resident's own current view guides later decisions and portrayal. Older accounts remain attached to their events. The player learns through what they see, hear or receive. The ordinary profile shows known history and agreements. The private weekly planner connects each change to the conversation and the owner's Memory when available.
 
