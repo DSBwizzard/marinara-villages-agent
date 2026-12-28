@@ -1501,6 +1501,49 @@ await runCase("scene-passage/full-room", async () => {
 });
 
 await runCase("scene-passage/promises", async () => {
+  // Ordinary dialogue can describe a loan or misremember one. Neither answer makes a transfer.
+  const offer =
+    "Could you do me a favor and keep an eye out for my gloves? I'll bring you the pair I borrowed tomorrow.";
+  const correction = "Hang on, I borrowed yours. Who's bringing them back? Mine are green with a hole in the thumb.";
+  const mistaken =
+    "And tomorrow, then. I'll have the borrowed pair in my pocket, and you can tell me whether the missing ones are a tragedy or a blessing.";
+  for (const turns of [
+    [
+      [offer, mistaken],
+      [correction, "You're bringing mine back. I'll keep looking for the green ones."],
+    ],
+    [["Can you bring me the gloves you borrowed?", "I'll bring your pair back tomorrow."]],
+  ]) {
+    const loan = await outsideVisit(false);
+    try {
+      let calls = 0;
+      loan.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        assert(prompt.includes("who owes what to whom"));
+        if (calls) assert(prompt.includes(offer) && prompt.includes(mistaken));
+        const [message, reply] = turns[calls++];
+        assert(prompt.includes("Rin says:\n" + JSON.stringify(message)));
+        return { content: "Mara: “" + reply + "”", finishReason: "stop" };
+      };
+      for (const [i, [message, reply]] of turns.entries()) {
+        const id = "gloves-" + i;
+        const scene = await send(loan, id, message);
+        assert.equal(scene.lines.at(-1).content, reply);
+        const { e, view } = episode(loan, id);
+        assert(
+          e.grounding.some(
+            (source) => source.kind === "speech" && source.actorId === "player" && source.excerpt === message,
+          ),
+        );
+        assert(!e.commandReceipts.length && !e.continuityVersionIds.length);
+        for (const actor of ["mara", "player"])
+          assert(view(actor).some((s) => s.speakerId === "mara" && s.text === reply));
+      }
+      assert.equal(calls, turns.length);
+    } finally {
+      await loan.stop();
+    }
+  }
   const h = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
@@ -1780,6 +1823,8 @@ await runCase("scene-passage/return-evidence", async () => {
   } finally {
     await quiet.stop();
   }
+  await checkDeclinedWalk(true);
+  await checkDeclinedWalk(false);
   await checkActivityPerspective();
   await checkActivityRecall(false, "Packing the orchard picnic", true);
   await checkActivityRecall(false, "Walking around the orchard", false);
@@ -2000,6 +2045,100 @@ async function returnToMill(h: Host, { id, sceneRevision }: { id: string; sceneR
     payload: { venueId: "mill", zoneId: "common" },
   });
   assert.equal(entry.statusCode, 200, entry.body);
+}
+
+// Captured quay exchange, using the resident in this fixture. A topical
+// match on the offer used to eclipse the next three witnessed turns.
+async function checkDeclinedWalk(marked: boolean) {
+  const h = await outsideVisit(false);
+  const invitation = "Mara, fancy a walk down to the quay later?";
+  const offer = marked
+    ? "Come down about first light and I'll show you the boats coming in. I'm on the crossing at seven, so it'd have to be before that — say half past five, by the slipway. Wrap that scarf up properly, mind."
+    : "The quay? In this?";
+  const refusal = "Actually, no. I need some time on my own. Please don't wait for me.";
+  const answer = marked ? "Right. No. Of course." : "Fair enough. Change of plan, no hard feelings.";
+  const apology = "That came out mean. I'm sorry. I do like hearing about the birds.";
+  const gloves =
+    "Not since you came in. I'd have noticed — they're good gloves. Did you have them on the ferry? No, wait, you weren't on my crossing.";
+  try {
+    const replies = [
+      "Mara: “" + gloves + "”",
+      // Replay the attributed line. The continuation in the group capture was narration.
+      "Mara: " + (marked ? "[plan] " : "") + "“" + offer + "”",
+      "Mara: “" + answer + "”",
+      "Mara: “Let anyone else get a word in?”",
+      "Mara: “Mean? You've clearly never heard me at the boat shed when someone's put the wrong rope on my ferry.”",
+    ];
+    h.model.chatComplete = async () => ({ content: replies.shift()!, finishReason: "stop" });
+    await send(h, "gloves", "Have either of you seen my gloves?");
+    await send(h, "invite", invitation);
+    const declined = await send(h, "decline", refusal);
+    assert(JSON.stringify(declined.lines).includes(answer));
+    const saved = episode(h, "decline");
+    assert(
+      saved.e.grounding.some(
+        (s) => s.excerpt === refusal && s.perceptions.some((p) => p.actorId === "mara" && p.channel === "words"),
+      ),
+    );
+    assert.deepEqual(saved.e.commandReceipts, []);
+    const early = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+    try {
+      await returnToMill(early, declined);
+      let prompt = "";
+      early.model.chatComplete = async (messages) => {
+        prompt = messages.map((m) => m.content).join("\n");
+        return { content: "Mara nods.", finishReason: "stop" };
+      };
+      await send(early, "early", "Did I ask you not to wait for me?");
+      assert(prompt.includes(invitation) && prompt.includes(refusal) && !prompt.includes(gloves));
+    } finally {
+      await early.stop();
+    }
+    await send(h, "jab", "Mara, do you ever let anyone else get a word in?");
+    await returnToMill(h, await send(h, "sorry", apology));
+    for (const pressure of [false, true]) {
+      const back = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+      try {
+        const fit = back.model.fitContext;
+        if (pressure)
+          back.model.fitContext = (messages, options) => {
+            const result = fit(messages, options);
+            return messages.some((m) => m.content.includes(refusal))
+              ? { ...result, messages: [], trimmed: true }
+              : result;
+          };
+        const prompts: string[] = [];
+        back.model.chatComplete = async (messages) => {
+          prompts.push(messages.map((m) => m.content).join("\n"));
+          return { content: "Mara: “Of course.”", finishReason: "stop" };
+        };
+        await send(back, "back", "Morning, Mara. Still speaking to me?");
+        await send(back, "check", "I came down for the ferry. Just to be clear, did we actually agree on a walk?");
+        await send(back, "quote", "Did I ask you not to wait for me?");
+        await send(back, "other", "Wait, where are the gloves?");
+        await send(back, "similar", "I need some help. Did I leave my gloves on the ferry on your crossing?");
+        assert.equal(prompts.length, 5);
+        for (const prompt of prompts.slice(3)) assert(prompt.includes(gloves) && !prompt.includes(refusal));
+        for (const [i, prompt] of prompts.slice(0, 3).entries()) {
+          assert(!prompt.includes(gloves));
+          if (pressure) {
+            assert(!prompt.includes(invitation) && !prompt.includes(offer) && !prompt.includes(refusal));
+            continue;
+          }
+          let previous = -1;
+          for (const line of i ? [invitation, offer, refusal, answer] : [refusal, answer, apology]) {
+            assert(prompt.indexOf(line) > previous, line);
+            assert.equal(prompt.split(line).length, 2);
+            previous = prompt.indexOf(line);
+          }
+        }
+      } finally {
+        await back.stop();
+      }
+    }
+  } finally {
+    await h.stop();
+  }
 }
 
 async function checkActivityPerspective() {

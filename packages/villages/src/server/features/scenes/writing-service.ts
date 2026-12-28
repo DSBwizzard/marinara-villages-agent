@@ -466,7 +466,7 @@ export function createSceneWriting({
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const ownership =
-      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
+      "Keep each person’s words and promises straight, including who owes what to whom. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
       "Stay with the person addressed. Give each their own voice. Leave bystanders in the background. Never invent what the player did or why. Let a pause stand. " +
       ownership;
@@ -945,7 +945,7 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " reveals a lasting goal, mark one short sentence in their own voice, including any conditions. " +
+                      " reveals a lasting goal, mark only one short sentence in their own voice stating the outcome and any conditions. Put other remarks on separate lines. " +
                       "Skip routine favors, passing wants and unchanged goals already shared. " +
                       "Put the mark after the speaker’s colon, before the opening quote. " +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")

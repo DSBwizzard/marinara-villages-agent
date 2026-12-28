@@ -36,7 +36,7 @@ Chance encounters have no later meeting review. A private review cannot establis
 
 ## Authority and individual knowledge
 
-In People, open a Known Wish and expand **How I learned this** to revisit the resident’s words and the recorded Place when available. The section appears only for a single verified line of dialogue the player heard. Private inspection, protected entries and Wishes without that evidence keep their existing detail view.
+In People, open a Known Wish to see the goal in the resident’s words and the recorded Place when available. If the entry differs from the words you heard, expand **How I learned this** to revisit the original line. Both views require a single verified line for that recollection. Private inspection, protected entries and Wishes without that evidence keep their existing detail view.
 
 The same narration response supplies the fictional development and any retained meaning. Code binds proposed changes to actual supplied entries, owner incarnations, captured heads and exact source references. Replacement preserves unrelated meanings and never targets a new entry through an invented ID.
 
