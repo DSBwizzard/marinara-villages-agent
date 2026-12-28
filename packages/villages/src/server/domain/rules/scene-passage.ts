@@ -442,19 +442,22 @@ export function readScenePassage(
       if (rest) paragraphs.splice(index + 1, 0, rest);
       continue;
     }
-    // A transposed planning cue can only introduce one complete, named
-    // quotation. Route it through the same invitation and eligibility checks.
+    // A mark can sit on either side of the speaker's name before the colon.
+    // Require an explicit, eligible speaker and apply the normal quotation checks below.
     const prefix =
       publicRoom &&
       scope.boundedNotes &&
-      scope.planners &&
-      (/^\[plan\][ \t]+([^:\r\n]+):[ \t]+(.+)$/u.exec(original) ||
-        /^([^:\r\n]+)[ \t]+\[plan\]:[ \t]+(.+)$/u.exec(original));
+      (/^(\[plan\])[ \t]+([^:\r\n]+):[ \t]+(.+)$/u.exec(original) ||
+        /^([^:\r\n]+)[ \t]+(\[plan\]|\[wish(?: h:\d+)?\]):[ \t]+(.+)$/u.exec(original));
     let paragraph = original;
     if (prefix) {
-      const speaker = passageSpeakerLabel(prefix[1]) && resolveSpeaker?.(prefix[1], true);
-      if (!speaker || !scope.planners?.includes(speaker) || !scope.actors.includes(speaker)) return invalid;
-      paragraph = prefix[1] + ": [plan] " + prefix[2];
+      const [, a, b, words] = prefix;
+      const [name, mark] = a === "[plan]" ? [b, a] : [a, b];
+      const speaker = passageSpeakerLabel(name) && resolveSpeaker?.(name, true);
+      const eligible =
+        mark === "[plan]" ? scope.planners : scope.inlineWishes === 3 && everyoneAware && scope.wishSpeakers;
+      if (!speaker || !eligible || !eligible.includes(speaker) || !scope.actors.includes(speaker)) return invalid;
+      paragraph = name + ": " + mark + " " + words;
     }
     // Earlier writers appended a separate player report after the character's answer.
     // It has no place in a private response. Never infer a recap from the prose itself.

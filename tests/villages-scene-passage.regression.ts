@@ -1062,6 +1062,7 @@ await runCase("scene-passage/full-room", async () => {
       assert(format.includes("exactly as shown at the start of their profile, without the ID"));
       assert(!messages.some((m) => m.content.includes("Full name:")));
       assert(format.includes("Keep narration and actions outside the dialogue"));
+      assert(format.includes("Repeat the name when speech resumes."));
       assert(format.includes("what someone chose then"));
       for (const name of names) {
         assert(!format.includes(name + ":"), "The format must not script a turn for each resident");
@@ -1773,6 +1774,37 @@ await runCase("scene-passage/return-evidence", async () => {
     for (const [message, answer] of turns) assert(prompt.includes(message) && prompt.includes(answer), message);
   } finally {
     await h.stop();
+  }
+  const solo = await outsideVisit(false);
+  try {
+    const replies = [
+      "Keep mine till we find yours.",
+      "You’re bringing mine back. I’ll keep looking for the green ones.",
+    ];
+    const correction = "Hang on, I borrowed yours. Who's bringing them back? Mine are green with a hole in the thumb.";
+    let calls = 0;
+    solo.model.chatComplete = async (messages) => {
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(
+        prompt.includes("Mara: “…”") && prompt.includes("Start every spoken line with the speaker’s name and colon"),
+      );
+      if (calls === 2) for (const line of [...replies, correction]) assert(prompt.includes(line), line);
+      return { content: "Mara: “" + (replies[calls++] ?? "Hi.") + "”\n\nShe waves.", finishReason: "stop" };
+    };
+    await send(solo, "loan", "Could you keep an eye out for my gloves? I'll bring yours back tomorrow.");
+    await returnToMill(solo, await send(solo, "correction", correction));
+    await send(solo, "hello", "Hi.");
+    assert.equal(calls, 3);
+    for (const [i, id] of ["loan", "correction"].entries()) {
+      const { e, view } = episode(solo, id);
+      assert(e.segments.some((s) => s.speakerId === "mara" && s.content === replies[i]));
+      for (const segments of [view("player"), view("mara")]) {
+        assert(segments.some((s) => s.speakerId === "mara" && s.text === replies[i]));
+        assert(segments.some((s) => s.kind === "narration" && s.text === "She waves."));
+      }
+    }
+  } finally {
+    await solo.stop();
   }
   const quiet = await outsideVisit(false);
   try {
@@ -3015,7 +3047,9 @@ await runCase("scene-passage/composed-whisper", async () => {
       h.model.chatComplete = async (messages) => {
         calls++;
         assert(messages.at(-1)!.content.includes("moonstone"));
-        assert(messages.some((m) => m.content.includes("Keep a whispered reply brief")));
+        const format = messages.find((m) => m.content.includes("Keep a whispered reply brief"))!.content;
+        assert(format.includes("Mara: “…”") && format.includes("Start every spoken line"));
+        assert(!format.includes("Kit: “…”") && !format.includes("[plan]") && !format.includes("[wish"));
         assert(!messages.some((m) => m.content.includes("For routine actions")));
         assert.equal(
           JSON.parse(messages.at(-1)!.content).find((part: { kind: string }) => part.kind === "whisper").to,
@@ -3885,6 +3919,12 @@ await runCase("scene-passage/voice", async () => {
   const invited = { ...current, kind: "room" as const, planners: ["mara"] };
   const ask = "Mara: [plan] “Tomorrow?”";
   const entrance = { ...invited, boundedNotes: true as const };
+  const noon =
+    "[plan] “Noon, by the shed, and bring that rag. If it's rained in under the cover, we'll know soon enough.”";
+  const single = { ...entrance, actors: ["mara"] };
+  assert.equal(readScenePassage(noon, single, identify).value, null);
+  assert(readScenePassage("Mara: " + noon, single, identify).value?.segments[0].suggestsPlan);
+  assert(!readScenePassage("“The sign reads noon.”", single, identify).value?.segments[0].speakerId);
   for (const shifted of ['Mara: "[plan] Tomorrow?"', "Mara: “[plan] Tomorrow?”"]) {
     assert.deepEqual(readScenePassage(shifted, entrance, identify), readScenePassage(ask, entrance, identify));
     for (const scope of [
