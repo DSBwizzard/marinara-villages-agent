@@ -483,6 +483,19 @@ await runCase("gm-effects/wish-share", async () => {
   const marked = 'Mara: [wish h:7] "A dream."';
   const legacy = 'Mara: "A dream."\n\n[memories]: [{"owner":"mara","shared":"h:7","quote":"A dream."}]';
   assert.deepEqual(decode(marked), decode(legacy, true, false));
+  const cart =
+    "So the cart gets a new axle pin and a straight wheel, before market day, and the uncle can keep his wagon.";
+  const heard = "Mara [wish h:7]: “" + cart + "”";
+  const standard = "Mara: [wish h:7] “" + cart + "”";
+  const spokenGoal = (line: string) => decode(line, true, 3) as { keep?: { text: string }[] } | null;
+  assert.deepEqual(spokenGoal(heard), spokenGoal(standard));
+  assert.equal(spokenGoal(heard)?.keep?.[0]?.text, cart);
+  for (const bad of [heard.replace("Mara", "Bryn"), heard.replace("7", "8"), heard + "\n\n" + standard])
+    assert(!spokenGoal(bad)?.keep?.length);
+  for (const bad of [heard.replace("Mara", "Gone"), heard.replace("“", "[plan] “"), heard + " She shrugs."])
+    assert.equal(spokenGoal(bad), null);
+  assert.equal(decode(heard, false, 3), null);
+  assert.equal(decode(heard, true, 2), null);
   const journal = (text: string, aware = true) =>
     (decode(text, aware, 2) as { keep?: { text: string }[] } | null)?.keep ?? [];
   const natural =
@@ -580,8 +593,10 @@ await runCase("gm-effects/wish-share", async () => {
       calls++;
       const prompt = messages.map((r) => r.content).join("\n");
       assert(prompt.includes("Only the owner can use [wish h:N]") && prompt.includes("Skip routine favors"));
+      assert(prompt.includes("after the speaker’s colon, before the opening quote"));
       assert(!prompt.includes("Mara: [wish h:N]"), "An example speaker cannot own another resident's goal");
       assert(prompt.includes("one short sentence in their own voice"));
+      assert(prompt.includes("the outcome and any conditions. Put other remarks on separate lines."));
       assert(!prompt.includes("sum up only"));
       if (follow) assert(prompt.includes('"mentionedToPlayer":true'));
       assert(!prompt.includes('"shared":"new"'));
@@ -671,7 +686,7 @@ await runCase("gm-effects/wish-share", async () => {
     const lines = ["I will carry two. Save me the crust.", "She steadies the loaves.", spoken, "We should get inside."];
     const world = await send(
       host,
-      'Mara: "' + lines[0] + '"\n\n' + lines[1] + '\n\nMara: [wish ref] "' + spoken + '"\n\nMara: "' + lines[3] + '"',
+      'Mara: "' + lines[0] + '"\n\n' + lines[1] + '\n\nMara [wish ref]: "' + spoken + '"\n\nMara: "' + lines[3] + '"',
       () => [{ owner: "mara", about: "player", perspective: "I trust their patience." }],
     );
     const owner = continuityWishes(world, "mara", true, world.foundedAt);

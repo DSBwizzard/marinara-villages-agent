@@ -466,7 +466,7 @@ export function createSceneWriting({
     const publicView =
       "Everyone listening hears the dialogue. Show only what the player sees and hears, including visible signs of private exchanges.";
     const ownership =
-      "Keep each person's words their own. Only the player's own words can commit them. The game handles access and bookings.";
+      "Keep each person’s words and promises straight, including who owes what to whom. Only the player's own words can commit them. The game handles access and bookings.";
     const residentDirection =
       "Stay with the person addressed. Give each their own voice. Leave bystanders in the background. Never invent what the player did or why. Let a pause stand. " +
       ownership;
@@ -608,15 +608,16 @@ export function createSceneWriting({
       };
       const labels: string[] = [];
       const named: string[] = [];
-      if ((!passage?.privateGuidance && passage?.kind === "room") || focused) {
+      const whisperSpeaker =
+        whisper && !proposal && inputComposition !== undefined && findCardCharacter(village, whisper.actorId)
+          ? whisper.actorId
+          : undefined;
+      if ((!passage?.privateGuidance && passage?.kind === "room") || focused || whisperSpeaker) {
         const roles = passageLabels(selectedContext);
         const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, selectedContext.npcCandidates, roles);
+        const audience = whisperSpeaker ? [whisperSpeaker] : (passage?.actors ?? listeners);
         for (const { characterId, name } of cast) {
-          if (
-            !(passage?.actors ?? listeners).includes(characterId) ||
-            contactPosition(scene, characterId) !== scene.zoneId
-          )
-            continue;
+          if (!audience.includes(characterId) || contactPosition(scene, characterId) !== scene.zoneId) continue;
           const choices = roles[characterId] ? [roles[characterId]] : [npcSpeakerNames[characterId], name];
           const label = choices.find(
             (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
@@ -630,17 +631,14 @@ export function createSceneWriting({
       const group = passage?.kind === "room" && passage.actors.length > 1 && !passage.privateGuidance && !unaware.size;
       const useProfileNames = (people: typeof cast) =>
         group && people.length === labels.length && people.every((p, i) => p.name === labels[i]);
+      // Use only the names the reader can attribute in this audience.
+      const speech = (profileNames = false) =>
+        (profileNames
+          ? "For speech, copy the speaker’s name exactly as shown at the start of their profile, without the ID.\nProfile name: “words”"
+          : labels.map((label) => label + ": “…”").join(" or ")) +
+        "\nStart every spoken line with the speaker’s name and colon. Keep narration and actions outside the dialogue in separate paragraphs. Repeat the name when speech resumes.";
       const sharedStart = (people: typeof cast, remote = false, assessment = "") => {
         const solo = !people.length;
-        // The profiles already name these speakers. Only spell out captions
-        // when an alias, an ambiguous name or another format needs them.
-        const speech = useProfileNames(people)
-          ? "For speech, copy the speaker’s name exactly as shown at the start of their profile, without the ID. Give each spoken line its own paragraph:\nProfile name: “words”\nKeep narration and actions outside the dialogue on lines of their own."
-          : (people.length > 1
-              ? "Put speech on its own line as below. Give actions their own paragraphs when they matter."
-              : "Their words alone can be enough. Give marked dialogue its own line. Leave scenery unlabelled.") +
-            "\n" +
-            labels.map((label) => label + ": “…”").join(" or ");
         const direction = [
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
@@ -703,7 +701,7 @@ export function createSceneWriting({
                       (group
                         ? "Write the public scene directly. "
                         : "Write the public scene directly in natural paragraphs. ") +
-                      (labels.length ? speech : "Keep private reflections internal."),
+                      (labels.length ? speech(useProfileNames(people)) : "Keep private reflections internal."),
                   },
                 ]
               : []),
@@ -825,7 +823,7 @@ export function createSceneWriting({
             (planning.length === 1 ? planning[0].name : "a resident with listed hours") +
             " invites the player to meet later or suggests when, even with details open, " +
             (planning.length === 1
-              ? "start their line with " + planning[0].name + ": [plan] “…”"
+              ? "start their line with " + labels[named.indexOf(planning[0].id)] + ": [plan] “…”"
               : useProfileNames(people)
                 ? "give the invitation its own line as Profile name: [plan] “words”. Keep a suggestion open. Only entries in confirmedAppointments are bookings shared here"
                 : "put [plan] between the speaker’s colon and the opening quote") +
@@ -947,9 +945,9 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " reveals a lasting goal, mark one short sentence in their own voice, including any conditions. " +
+                      " reveals a lasting goal, mark only one short sentence in their own voice stating the outcome and any conditions. Put other remarks on separate lines. " +
                       "Skip routine favors, passing wants and unchanged goals already shared. " +
-                      "Place the mark between the speaker’s name and their words. " +
+                      "Put the mark after the speaker’s colon, before the opening quote. " +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
                         ? "Only the owner can use [wish h:N] for their own goal. Use [wish] for a new goal."
                         : "Use [wish] for a new goal.") +
@@ -1952,7 +1950,9 @@ export function createSceneWriting({
           identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
             "The player whispers only to this person. The whole exchange, including Do, is private. Continue from the player's words and actions. Show the outcome once through the response. Never replay the player’s contribution or change how loudly they spoke.",
-            "Keep a whispered reply brief. Their words alone can be enough.",
+            whisperSpeaker && labels.length
+              ? "Keep a whispered reply brief.\n" + speech()
+              : "Keep a whispered reply brief. Their words alone can be enough.",
             proposal
               ? "Private request: " +
                 personalTerms[proposal] +
