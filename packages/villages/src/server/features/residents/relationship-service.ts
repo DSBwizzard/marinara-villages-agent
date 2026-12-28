@@ -1,6 +1,10 @@
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { historyReviewed, startingHistoryReady } from "../../domain/rules/starting-history.js";
-import { continuityRelationships, inspectContinuityRelationships } from "../../domain/rules/continuity-library.js";
+import {
+  continuityRelationships,
+  inspectContinuityRelationships,
+  inspectPerspectiveHeads,
+} from "../../domain/rules/continuity-library.js";
 import type { RelationshipInspectView, RelationshipView } from "../../../shared/contracts/relationships.js";
 import type { readVillageState } from "../world/village-store.js";
 import { findCardCharacter, knownCardCharacters } from "../../domain/rules/visitors.js";
@@ -27,7 +31,8 @@ export function createRelationships(ports: RelationshipPorts) {
   }
   async function readRelationshipsInspect(): Promise<RelationshipInspectView> {
     const village = await ports.readVillageState(),
-      at = ports.now().toISOString();
+      at = ports.now().toISOString(),
+      currentPerspective = inspectPerspectiveHeads(village);
     const name = (id: string) =>
       id === "player"
         ? readPlayerIdentity(village).name || "Player"
@@ -50,7 +55,7 @@ export function createRelationships(ports: RelationshipPorts) {
         characterId: person.characterId,
         name: name(person.characterId),
         initialized: historyReviewed(village.startingHistory, person),
-        entries: inspectContinuityRelationships(village, person.characterId, at),
+        entries: inspectContinuityRelationships(village, person.characterId, at, currentPerspective),
       })),
       conflicts: village.startingHistory.conflicts.map((row) => ({
         question: row.question,
