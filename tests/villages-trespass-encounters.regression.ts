@@ -1,3 +1,5 @@
+import { mock } from "node:test";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -1285,6 +1287,128 @@ for (const scenario of ["ordinary", "staying", "escorted"]) {
     assert.equal(result.statusCode, 200, result.body, "An automatic no-op receipt replays with its original mode");
   } finally {
     await host.stop();
+  }
+}
+
+// An activity changed while we were away. The next clock refresh must not
+// silently correct an old participant and invalidate a fresh player action.
+for (const action of ["move", "say", "legacy", "concurrent", "changed-here"] as const) {
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T10:13:55Z") });
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      world.spontaneousEvents = false;
+      const block = (startMinute: number, endMinute: number, activity: string) => ({
+        startMinute,
+        endMinute,
+        activity,
+        zoneId: "common",
+        venueId: "mill",
+        flexible: true,
+      });
+      const day = [block(0, 614, "Listening"), block(614, 1440, "Sorting maps")];
+      world.villagers[0].agenda = agendaFixture({
+        generatedAt: now,
+        day,
+        activeDay: { dateKey: now.slice(0, 10), weekday: "Monday", scheduleInformed: false, blocks: day },
+      });
+    },
+    configureScene(scene) {
+      scene.accompanying = [];
+      if (action === "legacy" || action === "concurrent") scene.participants[0].doing = "Last week's work";
+    },
+  });
+  try {
+    const active = async () => (await host.app.inject("/api/villages/rooms/active")).json().session;
+    const move = (zoneId: string, operationId: string, expectedSceneRevision: number) =>
+      host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/zone",
+        payload: { sessionId: "browser", zoneId, operationId, follow: true, expectedSceneRevision },
+      });
+    if (action === "concurrent") {
+      const update = host.documents.update;
+      let moved = false;
+      host.documents.update = async (change) => {
+        if (
+          !moved &&
+          change.id === "villages-venue-visit-browser" &&
+          change.data.participants?.[0]?.doing === "Listening"
+        ) {
+          const record = host.records.get(change.id)!;
+          record.data.zoneId = "exterior";
+          record.data.activeIds = [];
+          record.data.sceneRevision++;
+          record.revision++;
+          moved = true;
+        }
+        return update(change);
+      };
+      const current = await active();
+      assert(moved);
+      assert.equal(current.zoneId, "exterior");
+      assert.deepEqual(host.scene().activeIds, []);
+      assert.equal(host.scene().participants[0].doing, "Last week's work");
+      continue;
+    }
+    const initial = await active();
+    assert.equal(initial.participants[0].doing, "Listening");
+    if (action === "legacy") {
+      assert.equal((await active()).sceneRevision, initial.sceneRevision);
+      continue;
+    }
+    if (action === "changed-here") {
+      mock.timers.tick(5000);
+      const stale = await move("exterior", "out", initial.sceneRevision);
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().code, "SCENE_STALE");
+      assert.equal(host.scene().zoneId, "common");
+      assert.equal(host.calls(), 0);
+      continue;
+    }
+    assert.equal((await move("exterior", "out", initial.sceneRevision)).statusCode, 200);
+    mock.timers.tick(6000);
+    const outside = await active();
+    assert.equal(host.scene().participants[0].doing, "Listening", "retain inactive history");
+    assert.equal((await move("common", "back", outside.sceneRevision)).statusCode, 200);
+    const returned = host.scene();
+    assert.equal(returned.participants[0].doing, "Sorting maps");
+    const view = await active();
+    assert.equal(view.sceneRevision, returned.sceneRevision);
+    assert.equal(view.participants[0].doing, "Sorting maps");
+    mock.timers.tick(58999);
+    assert.equal((await active()).sceneRevision, view.sceneRevision);
+    mock.timers.tick(1);
+    if (action === "move") {
+      const leave = () => move("exterior", "leave", view.sceneRevision);
+      assert.equal((await leave()).statusCode, 200);
+      assert.equal((await leave()).statusCode, 200);
+      assert.equal(host.scene().navigationReceipts?.length, 3);
+      assert.equal(host.calls(), 0);
+    } else {
+      const original = host.model.chatComplete;
+      host.model.chatComplete = async (messages) => {
+        assert.ok(messages.some((m) => m.content.includes('"doing":"Sorting maps"')));
+        return original(messages);
+      };
+      const response = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: "say-now",
+          mode: "chat",
+          targetId: "",
+          ...sceneChatDraft('"How are you doing?"'),
+          expectedSceneRevision: view.sceneRevision,
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body.slice(0, 300));
+      assert.equal(host.calls(), 1);
+    }
+  } finally {
+    await host.stop();
+    mock.timers.reset();
   }
 }
 

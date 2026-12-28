@@ -26,7 +26,12 @@ import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.
 import type { VillageState } from "../../domain/models/world.js";
 import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
 import { foundingHistoryReady, startingHistoryReady } from "../../domain/rules/starting-history.js";
-import { captureSceneAttendance, departureWitnesses, sceneZoneOccupants } from "../../domain/rules/scene-attendance.js";
+import {
+  captureSceneAttendance,
+  departureWitnesses,
+  sceneZoneOccupants,
+  syncSceneParticipants,
+} from "../../domain/rules/scene-attendance.js";
 import { movedAttentionContacts } from "../../domain/rules/scene-attention.js";
 import { sceneContinuityView, cloneSceneFacts, captureSceneContinuity } from "../../domain/rules/scene-continuity.js";
 import {
@@ -647,10 +652,7 @@ export function createSceneCommands({
             : row.from === zone.id,
       );
       state.doorwayContacts = movedAttentionContacts(venue, session, state);
-      for (const person of people) {
-        if (!state.participants.some((entry) => entry.characterId === person.characterId))
-          state.participants.push({ characterId: person.characterId, name: person.name, doing: person.doing });
-      }
+      syncSceneParticipants(state, people);
       state.activeIds = people.map((person) => person.characterId);
       const names = party.moves
         .map((member) => state.participants.find((person) => person.characterId === member.actorId)?.name)
