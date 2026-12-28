@@ -873,7 +873,7 @@ export function createSceneWriting({
         const changes = reaction
           ? [
               peers
-                ? 'Mark a deed that changes a relationship with [action ID]: in its own paragraph. End with a separate line [memories]: [] for passing reactions. Only if someone’s own words or marked deed this turn changed a witness’s view, use [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
+                ? 'Mark a deed that changes a relationship with [action ID]: in its own paragraph. Only if someone’s own words or marked deed this turn changed a witness’s lasting view, append [memories]: [{"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"}].'
                 : singleSpeech
                   ? 'Only for a lasting change from player speech, append [memories]: [{"owner":"listener ID","perspective":"my complete current view of the player"}].'
                   : 'Only for a lasting change, append [memories]: [{"owner":"listener ID","about":"player","perspective":"my complete current view of the player"}].',
@@ -986,17 +986,7 @@ export function createSceneWriting({
           blocks,
           input,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
-          exchange
-            ? pace +
-                ((!attempt || speeches) && useProfileNames(people)
-                  ? " Write speech as Profile name: “words” on its own line."
-                  : "") +
-                " End with the private [memories] line."
-            : peers
-              ? changes
-              : reaction
-                ? pace
-                : undefined,
+          peers && !exchange ? changes : reaction ? pace : undefined,
         );
         return {
           fitted,
