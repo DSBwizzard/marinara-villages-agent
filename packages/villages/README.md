@@ -274,7 +274,7 @@ Over time, arrangements can grow, shift or wear with use. A recent visit to a pu
 
 ### Activities and Keepsakes
 
-When a resident invites you to meet later, **Plan with** and their name can appear after you finish reading. Pick a suggested time and place or enter your own. The game checks the options against both calendars and access. An invitation leaves your calendar open.
+When a resident invites you to meet later, **Plan with** and their name can appear after you finish reading. This shortcut lasts until the next reply. Pick a suggested time and place or enter your own. The game checks the options against both calendars and access. An invitation leaves your calendar open.
 
 You can also select **Plan a time** on a portrait. Choose **Ask about availability** for a particular day or propose an activity, date, time and place. Continue in Say and write your own question. A resident can decline. Confirm an agreed time from the Scene or the Agenda. **Cancel appointment** releases the reservation.
 

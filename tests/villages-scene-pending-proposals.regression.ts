@@ -243,6 +243,16 @@ await runCase("scene-proposals/planning", async () => {
     const sample = await world();
     const invitation = suggestedPlanning(sample, host.scene(), "mara")!;
     const ep = sample.episodes.records.at(-1)!;
+    for (const status of ["pending", "held", "abandoned"] as const) {
+      const scene = structuredClone(host.scene());
+      scene.submissions.push({
+        ...scene.submissions.at(-1)!,
+        id: "attempt",
+        replyLineIds: [],
+        acceptance: { status, rejected: [] },
+      });
+      assert.equal(suggestedPlanning(sample, scene, "mara")?.id, invitation.id);
+    }
     assert(!JSON.stringify(ep).includes("[plan]"));
     assert.equal(invitation.content, "Shall we meet tomorrow and spread them out?");
     for (const id of ["player", "mara"]) {
@@ -296,12 +306,27 @@ await runCase("scene-proposals/planning", async () => {
       ["Suggested, not booked.", '"confirmedAppointments":[]', "Shall we meet tomorrow and spread them out?"],
       ["[plan] “Shall"],
     );
-    assert.equal((await read("offers")).residents[0].suggestsPlan, true);
+    assert.equal((await read("offers")).residents[0].suggestsPlan, undefined);
+    assert.equal((await read("planning?actorId=mara")).suggestions.length, 0);
+    assert((await read("planning")).residents.some((r: { id: string }) => r.id === "mara"));
+    assert(
+      host.scene().lines.some((l) => l.id === invitation.id && l.content === invitation.content && l.suggestsPlan),
+    );
     assert.equal((await read("offers")).appointments.length, 0);
     await send("I'd like to see you.", "Mara: [plan] “How about three?”", []);
-    await send("Where did you find this map?", "Mara: “The attic. I'll bring it at three.”", [
-      "Suggested, not booked.",
-    ]);
+    assert.equal((await read("offers")).residents[0].suggestsPlan, true);
+    await send(
+      "Actually, no. I need some time on my own. Please don't wait for me.",
+      "Mara: “Fair enough. No waiting.”",
+      ["Suggested, not booked."],
+    );
+    assert.equal((await read("offers")).residents[0].suggestsPlan, undefined);
+    await send(
+      "Where did you find this map?",
+      "Mara: “The attic.”",
+      ["Please don't wait for me.", "How about three?"],
+      ["Suggested, not booked."],
+    );
     await send("Did we settle on a time?", "Mara: “I suggested three. Would that work?”", [
       "How about three?",
       "Where did you find this map?",
