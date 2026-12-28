@@ -634,7 +634,7 @@ export function createSceneWriting({
       // Use only the names the reader can attribute in this audience.
       const speech = (profileNames = false) =>
         (profileNames
-          ? "For speech, copy the speaker’s name exactly as shown at the start of their profile, without the ID.\nProfile name: “words”"
+          ? "Quote each spoken line. Copy the speaker’s name exactly as shown at the start of their profile, without the ID.\nProfile name: “words”"
           : labels.map((label) => label + ": “…”").join(" or ")) +
         "\nStart every spoken line with the speaker’s name and colon. Keep narration and actions outside the dialogue in separate paragraphs. Repeat the name when speech resumes.";
       const sharedStart = (people: typeof cast, remote = false, assessment = "") => {

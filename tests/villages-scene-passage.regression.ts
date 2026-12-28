@@ -1058,6 +1058,7 @@ await runCase("scene-passage/full-room", async () => {
       assert(format.includes("original speaker or witnessed deed"));
       assert(!format.includes("quick interruption or comeback"));
       const names = ["Mara", "jay", "kit", "nell"];
+      assert(format.includes("Quote each spoken line."));
       assert(format.includes("Profile name: “words”"));
       assert(format.includes("exactly as shown at the start of their profile, without the ID"));
       assert(!messages.some((m) => m.content.includes("Full name:")));
