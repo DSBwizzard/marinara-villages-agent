@@ -1058,6 +1058,7 @@ await runCase("scene-passage/full-room", async () => {
       assert(format.includes("original speaker or witnessed deed"));
       assert(!format.includes("quick interruption or comeback"));
       const names = ["Mara", "jay", "kit", "nell"];
+      assert(format.includes("Quote each spoken line."));
       assert(format.includes("Profile name: “words”"));
       assert(format.includes("exactly as shown at the start of their profile, without the ID"));
       assert(!messages.some((m) => m.content.includes("Full name:")));
@@ -1079,11 +1080,13 @@ await runCase("scene-passage/full-room", async () => {
       assert(changes.includes('"owner":"listener ID","about":"subject ID","perspective":"how I feel about them now"'));
       assert.doesNotMatch(changes, /private line|per pair/);
       assert(changes.includes("without retelling events"));
-      assert(changes.includes("[memories]: [] for passing reactions"));
+      assert(!changes.includes("[memories]: []"));
+      assert(changes.includes("lasting view, append [memories]"));
       assert(changes.includes("someone’s own words"));
       assert.equal(changes, format);
       const continuation = messages.at(-1)!.content;
       assert(!continuation.includes("come right back"));
+      assert.doesNotMatch(continuation, /\[memories\]|Profile name/);
       assert(continuation.includes("Match the player's pace"));
       assert(continuation.includes("a line or two"));
       assert(messages[0].content.includes("Stay with the person addressed"));
@@ -3453,6 +3456,42 @@ await runCase("scene-passage/cup", async () => {
     );
     for (const id of ["player", "kit", "mara"]) assert(view(id).some((s) => s.text === detail));
     assert(!e.continuityVersionIds.length);
+
+    // Ordinary group replies can finish on the spoken line, including invitations.
+    const answer = "Ah — gloves. No, sorry, that was the whole thing. I haven't seen them.";
+    const invite = "Say first light, then?";
+    const declined = "Right. I won’t wait up.";
+    const plan = async () =>
+      (await rain.app.inject("/api/villages/rooms/browser/offers"))
+        .json()
+        .residents.find((r: { id: string }) => r.id === "kit").suggestsPlan;
+    let previous = detail;
+    for (const [id, words, line] of [
+      ["gloves", "No, I meant the gloves. Sorry, I lost the thread.", answer],
+      ["walk", "Kit, fancy a walk down to the quay later?", invite],
+      ["decline", "Actually, no. I need some time on my own. Please don't wait for me.", declined],
+    ]) {
+      rain.model.chatComplete = async (messages) => {
+        calls++;
+        assert(messages.some((m) => m.role === "assistant" && m.content.includes(previous)));
+        assert(messages.at(-2)!.content.includes(words));
+        const last = messages.at(-1)!.content;
+        assert(last.includes("a line or two, then stop."));
+        assert.doesNotMatch(last, /\[memories\]|Profile name/);
+        return { content: "Kit: " + (id === "walk" ? "[plan] " : "") + "“" + line + "”", finishReason: "stop" };
+      };
+      await send(rain, id, words);
+      const saved = episode(rain, id);
+      for (const who of ["player", "mara", "kit"])
+        assert.deepEqual(
+          saved.view(who).map((s) => s.text),
+          [line],
+        );
+      assert(!saved.e.continuityVersionIds.length);
+      assert.equal(!!(await plan()), id === "walk");
+      previous = line;
+    }
+    assert.equal(calls, 4);
   } finally {
     await rain.stop();
   }
