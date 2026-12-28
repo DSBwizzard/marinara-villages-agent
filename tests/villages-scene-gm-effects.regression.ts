@@ -461,7 +461,7 @@ await runCase("gm-effects/wish-share", async () => {
     wishSpeakers: ["mara", "bryn"],
     contributions: { words: 1, attempt: false, exchange: true as const },
   };
-  const decode = (text: string, aware = true, inline: boolean | 2 | 3 = true) =>
+  const decode = (text: string, aware = true, inline: boolean | 2 | 3 | 4 = true) =>
     readScenePassage(
       text,
       inline ? { ...room, inlineWishes: inline } : room,
@@ -568,6 +568,151 @@ await runCase("gm-effects/wish-share", async () => {
     assert.equal(result.segments.length, 1);
     assert.equal(result.segments[0].text, reply.split("] “").at(-1)!.slice(0, -1));
   }
+  const captured =
+    "The drawer's for the cart. Old handcart out back — one of the wheels has gone slack and the whole box rattles like a bucket of nails. My sister's apples need to get to the quay on market days, and she's been borrowing our uncle's big wagon to do it. That's a favor every single week. I'd rather she owed nobody.";
+  const privateAim =
+    "I would like to fix up the old handcart so my sister can get her apples to the quay on market days without having to borrow the big wagon from our uncle and owe him yet another favor.";
+  assert.equal(captured.length, 311);
+  const current = (words: string) =>
+    decode("Mara: [wish h:7] “" + words + "”", true, 4) as { keep?: { text: string }[]; segments: { text: string }[] };
+  for (const words of [captured.slice(0, 300), captured.slice(0, 301), captured, "苹".repeat(799) + " x!"]) {
+    assert.equal(current(words).keep?.[0]?.text, words);
+  }
+  // A gesture between two quotes ends the explicitly named speech. The first
+  // quote alone describes a problem. Neither the gesture nor the unlabelled
+  // ending authorizes a journal entry. The second quote can stand on its own.
+  const mixedWish =
+    "Mara: [wish h:7] “The old handcart's been rotting by the shed since spring. My sister hauls her apples to the quay with our uncle's wagon, and every trip costs her a favor she'll be repaying at Christmas.” The sandpaper stops. She turns the drawer front to the lamp, checking the edge. “Cart's sound underneath. New axle pins, a wheel re-spoked, and she's got a cart of her own and no one to thank for it but a strange woman with sandpaper.”";
+  const mixedResult = decode(mixedWish, true, 4);
+  assert(mixedResult && !("keep" in mixedResult));
+  const problem =
+    "The old handcart's been rotting by the shed since spring. My sister hauls her apples to the quay with our uncle's wagon, and every trip costs her a favor she'll be repaying at Christmas.";
+  const gesture = "The sandpaper stops. She turns the drawer front to the lamp, checking the edge.";
+  const outcome =
+    "Cart's sound underneath. New axle pins, a wheel re-spoked, and she's got a cart of her own and no one to thank for it but a strange woman with sandpaper.";
+  assert.deepEqual(
+    mixedResult.segments.map((s) => s.text),
+    [problem, gesture + " “" + outcome + "”"],
+  );
+  const separate = decode(
+    "Mara: “" + problem + "”\n\n" + gesture + "\n\nMara: [wish h:7] “" + outcome + "”",
+    true,
+    4,
+  ) as { keep: { text: string }[] };
+  assert.deepEqual(
+    separate.keep.map((k) => k.text),
+    [outcome],
+  );
+  const tooLarge = "苹".repeat(800) + " x!";
+  assert.equal(current(tooLarge).segments[0].text, tooLarge);
+  assert(!current(tooLarge).keep?.length);
+  assert(!spokenGoal("Mara: [wish h:7] “" + captured + "”")?.keep?.length, "pending v3 still uses its original limit");
+  const plain =
+    "I've an old handcart out in the loft that my father built. I mean to have it rolling again before market day, so my sister can get her apples down to the quay without borrowing our uncle's wagon and owing him for the privilege.";
+  const markedPlain = "Mara: [wish h:7] " + plain;
+  assert.deepEqual(decode(markedPlain, true, 4), decode("Mara: [wish h:7] “" + plain + "”", true, 4));
+  assert.equal(decode(markedPlain, true, 3), null);
+  assert.equal(decode(markedPlain, false, 4), null);
+  assert(!("keep" in decode(markedPlain.replace("Mara:", "Bryn:"), true, 4)!));
+  for (const bad of [
+    "Kit: I can help.",
+    "A cart. “Stop.”",
+    "A cart. [plan] Tomorrow.",
+    "Private: A cart.",
+    "| A separate summary",
+    "Private line — I don't trust Robin.",
+    "Private line - Keep this to yourself.",
+    "An axle. *She waves.*",
+    "“A wheel",
+    "A cart. {hidden}",
+    "A cart. «Help.»",
+  ])
+    assert.equal(decode("Mara: [wish h:7] " + bad, true, 4), null, bad);
+  for (const mode of ["unmarked", "shared", "trimmed", "plain"] as const) {
+    const line = mode === "plain" ? plain : captured;
+    const sharing = mode === "shared" || mode === "plain";
+    const sample = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world, now) {
+        retainNativeFact(
+          world,
+          { id: "cart", kind: "initialization", targetId: "mara", revision: 1, text: privateAim, witnesses: ["mara"] },
+          now,
+          { class: "desire", owner: continuityActor(world, "mara")!, current: true },
+        );
+      },
+    });
+    try {
+      const fit = sample.model.fitContext;
+      if (mode === "trimmed")
+        sample.model.fitContext = (messages, options) => {
+          const result = fit(messages, options);
+          return messages.some((m) => m.content.includes(privateAim))
+            ? { ...result, messages: [], trimmed: true }
+            : result;
+        };
+      let sent = 0;
+      sample.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        const mark = /Mara: (\[wish h:\d+\])/.exec(prompt)?.[1];
+        assert.equal(!!mark, mode !== "trimmed");
+        assert.equal(prompt.includes(privateAim), !!mark);
+        assert(!prompt.includes("[wish h:N]"));
+        assert(prompt.includes("new goal put [wish]"));
+        if (sent++) {
+          assert(prompt.includes(line));
+          assert.equal(prompt.includes('"mentionedToPlayer":true'), sharing);
+          return { content: "Mara: “Wheel first.”", finishReason: "stop" };
+        }
+        return {
+          content: "Mara: " + (sharing ? mark + " " : "") + (mode === "plain" ? line : "“" + line + "”"),
+          finishReason: "stop",
+        };
+      };
+      for (const [i, message] of [
+        "Never mind. Mara, what are you hoping to get done before market day?",
+        "Where do you start?",
+      ].entries()) {
+        const active = (await sample.app.inject("/api/villages/rooms/active")).json().session;
+        const reply = await sample.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/turn",
+          payload: {
+            sessionId: active.id,
+            mode: "chat",
+            targetId: "",
+            submissionId: "cart-" + i,
+            expectedSceneRevision: active.sceneRevision,
+            ...sceneChatDraft(JSON.stringify(message)),
+          },
+        });
+        assert.equal(reply.statusCode, 200, reply.body.slice(0, 300));
+        assert.equal(sent, i + 1);
+        const world = fixtureVillageState(sample.records.get("villages-village").data, sample.records);
+        assert.deepEqual(
+          continuityWishes(world, "mara", false, world.foundedAt).map((w) => w.text),
+          sharing ? [line] : [],
+        );
+        assert.deepEqual(
+          continuityWishes(world, "mara", true, world.foundedAt).map((w) => w.text),
+          [privateAim],
+        );
+        if (!i)
+          for (const id of ["player", "mara"])
+            assert.deepEqual(
+              actorEpisodeView(
+                world.episodes.records.at(-1)!,
+                world.continuity,
+                continuityActor(world, id)!,
+                world.episodes,
+              )?.segments.map((s) => s.text),
+              [line],
+            );
+      }
+    } finally {
+      await sample.stop();
+    }
+  }
   const newAim = "I want to plant a pear tree this spring.";
   const host = await packagedSceneServer({
     rawCompletion: true,
@@ -592,16 +737,17 @@ await runCase("gm-effects/wish-share", async () => {
     server.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map((r) => r.content).join("\n");
-      assert(prompt.includes("Only the owner can use [wish h:N]") && prompt.includes("Skip routine favors"));
+      assert(!prompt.includes("[wish h:N]") && prompt.includes("Skip routine favors"));
       assert(prompt.includes("after the speaker’s colon, before the opening quote"));
       assert(!prompt.includes("Mara: [wish h:N]"), "An example speaker cannot own another resident's goal");
-      assert(prompt.includes("one short sentence in their own voice"));
-      assert(prompt.includes("the outcome and any conditions. Put other remarks on separate lines."));
+      assert(prompt.includes("one short spoken line"));
+      assert(prompt.includes("the outcome and any conditions. Keep other remarks separate."));
       assert(!prompt.includes("sum up only"));
       if (follow) assert(prompt.includes('"mentionedToPlayer":true'));
       assert(!prompt.includes('"shared":"new"'));
       const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(prompt)?.[1];
       assert(ref && prompt.includes(expected));
+      assert(prompt.includes("a line of its own.\nMara: [wish " + ref + "] “…”"));
       if (expected === newAim) assert(prompt.includes('"aim":"' + newAim + '"'));
       if (follow) assert(prompt.includes(spoken), "the witnessed exchange survives reopening");
       const footer = notes(ref);
@@ -809,6 +955,9 @@ await runCase("gm-effects/wish-fit", async () => {
           }
           calls++;
           const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(messages.map((m) => m.content).join("\n"))?.[1];
+          const prompt = messages.map((m) => m.content).join("\n");
+          assert.equal(prompt.includes("Mara: [wish " + ref + "]"), eligible);
+          assert(!prompt.includes("Bryn: [wish h:"));
           // Reject a wrong owner and a stale alias, then accept a real public deed.
           const valid = group && calls === 2;
           const deed = valid ? "Mara dances across the room." : "Mara taps her foot.";

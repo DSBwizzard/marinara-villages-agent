@@ -49,7 +49,8 @@ await withBrowser(browser, async () => {
         { id: "new", text: "Actually, the shallow beach sounds better.", at: now },
       ],
     };
-    const goal = "I want our cart rolling by market day so my sister can haul the apples herself.";
+    const goal =
+      "The drawer's for the cart. Old handcart out back — one of the wheels has gone slack and the whole box rattles like a bucket of nails. My sister's apples need to get to the quay on market days, and she's been borrowing our uncle's big wagon to do it. That's a favor every single week. I'd rather she owed nobody.";
     const cart = {
       ...wish,
       wishId: "cart",
