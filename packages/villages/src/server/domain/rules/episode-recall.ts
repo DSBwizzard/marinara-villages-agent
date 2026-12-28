@@ -246,6 +246,7 @@ export type WitnessedContribution = {
   id?: string;
   text: string;
   formerSpeaker?: string;
+  suggestsPlan?: true;
 };
 
 /** Read-only history. Every retained line keeps its own witnesses and Repair ancestry. */
@@ -430,6 +431,7 @@ export function sharedSceneExchange(
           input: false,
           id: line.id,
           text: row.text,
+          ...(channel === "words" && line.suggestsPlan && { suggestsPlan: true as const }),
           ...(channel === "words" && !audience.includes(line.speakerId) && { formerSpeaker: line.name }),
         });
       }
@@ -740,9 +742,16 @@ export function activityRecall(
   if (selected.size === matches.size && [...matches].every((v) => selected.has(v.id))) return { primary, companions };
 }
 
-/** Only an exchange with this resident can ground a new greeting. Keep both
- * sides of each turn in order so an invitation cannot outlive its refusal. */
-export function lastConversation(rows: WitnessedContribution[], resident: string, order: ReadonlyMap<string, number>) {
+/** A witnessed invitation and its immediate answer belong together.
+ * Keep the ordinary short reunion window when there is no specific match. */
+export function lastConversation(
+  rows: WitnessedContribution[],
+  resident: string,
+  order: ReadonlyMap<string, number>,
+  query: string,
+  greeting: boolean,
+  match?: SceneView,
+) {
   const answered = new Map<SceneView, Set<string>>();
   for (const row of rows) {
     if (
@@ -761,16 +770,51 @@ export function lastConversation(rows: WitnessedContribution[], resident: string
     heard.get(row.view)!.add(row.id);
   }
   const turns = [...heard.keys()].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  const excerpt = (view: SceneView) => ({
+    ...view,
+    groundedInput: view.groundedInput.filter((r) => heard.get(view)!.has(r.id)),
+    segments: view.segments.filter((s) => answered.get(view)?.has(s.id)),
+  });
+  const offers = new Set(
+    rows.filter((row) => row.suggestsPlan && row.id && answered.get(row.view)?.has(row.id)).map((row) => row.view),
+  );
+  // Players can also invite a resident in ordinary speech. Within the
+  // reunion window, keep the next shared turn when both heard answers.
+  const pairs = turns.flatMap((offer, i) => {
+    const reply = turns[i + 1];
+    if (!reply || reply.sceneId !== offer.sceneId || order.get(reply.id) !== order.get(offer.id)! + 1) return [];
+    const recent = i >= turns.length - 4 && answered.has(offer) && answered.has(reply);
+    return offers.has(offer) || recent ? [{ offer, reply }] : [];
+  });
+  if (pairs.length) {
+    let pair =
+      pairs.find(({ offer }) => offers.has(offer) && offer.id === match?.id) ??
+      pairs.find(({ offer, reply }) => offers.has(offer) && reply.id === match?.id);
+    if (!pair) {
+      // An exact phrase in the player's answer ("wait for me") can be
+      // more specific than scattered words in an unrelated reply.
+      const phrases = (text: string) => {
+        const tokens = text.toLocaleLowerCase("en-US").match(/[\p{L}\p{N}]+/gu) ?? [];
+        return tokens.slice(2).map((_, i) => tokens.slice(i, i + 3).join(" "));
+      };
+      const matched = new Set(rows.filter((r) => r.view.id === match?.id).flatMap((r) => recallTerms(r.text)));
+      const clues = new Set(phrases(query).filter((p) => recallTerms(p).some((term) => !match || matched.has(term))));
+      const quoted = rows.filter((r) => r.input && clues.size && phrases(r.text).some((p) => clues.has(p)));
+      if (quoted.length === 1) pair = pairs.find(({ reply }) => reply === quoted[0].view);
+    }
+    pair ??= pairs.find(({ offer, reply }) => offer.id === match?.id && !offers.has(reply));
+    if (pair) {
+      const select = (v: SceneView) => (v.id === match?.id ? match : excerpt(v));
+      return { primary: select(pair.offer), companions: [select(pair.reply)] };
+    }
+  }
+  if (match || !greeting) return;
   const last = turns.at(-1);
   if (!last) return;
   const recent = turns.filter((v) => v.sceneId === last.sceneId).slice(-3);
   // A lone unrelated remark is still available through topical recall.
   if (recent.length < 2 || !recent.some((v) => answered.has(v))) return;
-  const [primary, ...companions] = recent.map((view) => ({
-    ...view,
-    groundedInput: view.groundedInput.filter((r) => heard.get(view)!.has(r.id)),
-    segments: view.segments.filter((s) => answered.get(view)?.has(s.id)),
-  }));
+  const [primary, ...companions] = recent.map(excerpt);
   return { primary, companions };
 }
 

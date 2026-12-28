@@ -582,6 +582,7 @@ await runCase("gm-effects/wish-share", async () => {
       assert(prompt.includes("Only the owner can use [wish h:N]") && prompt.includes("Skip routine favors"));
       assert(!prompt.includes("Mara: [wish h:N]"), "An example speaker cannot own another resident's goal");
       assert(prompt.includes("one short sentence in their own voice"));
+      assert(prompt.includes("the outcome and any conditions. Put other remarks on separate lines."));
       assert(!prompt.includes("sum up only"));
       if (follow) assert(prompt.includes('"mentionedToPlayer":true'));
       assert(!prompt.includes('"shared":"new"'));

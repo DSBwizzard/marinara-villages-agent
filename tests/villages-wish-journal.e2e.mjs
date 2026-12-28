@@ -49,6 +49,13 @@ await withBrowser(browser, async () => {
         { id: "new", text: "Actually, the shallow beach sounds better.", at: now },
       ],
     };
+    const goal = "I want our cart rolling by market day so my sister can haul the apples herself.";
+    const cart = {
+      ...wish,
+      wishId: "cart",
+      text: goal,
+      recollection: { words: goal, ...(width > 320 && { place: "The Mill" }) },
+    };
     const profiles = village.villagers.map((person) => ({
       characterId: person.characterId,
       name: person.name,
@@ -79,7 +86,7 @@ await withBrowser(browser, async () => {
       if (path.endsWith("/relationships")) value = { profiles, starting: { pending: false } };
       else if (path.endsWith("/agendas") && url.searchParams.has("characterId"))
         value = emptyAgendaWeek(url.searchParams.get("inspect") === "true");
-      else if (path.endsWith("/wishes")) value = { wishes: path.includes("/feddy/") ? [wish] : [] };
+      else if (path.endsWith("/wishes")) value = { wishes: path.includes("/feddy/") ? [wish, cart] : [] };
       else if (path.endsWith("/wishes/inspect")) {
         privateReads++;
         value = {
@@ -236,8 +243,15 @@ await withBrowser(browser, async () => {
       await expect(target).toBeInViewport({ ratio: 0.97 });
       assert.deepEqual(await hostScroll(), before, "Wishes scroll within the profile");
     };
-    await openWish.press("Enter");
     const details = profile.getByRole("region", { name: "Wish details", exact: true });
+    await profile.getByRole("button", { name: "Open Wish: " + goal, exact: true }).click();
+    await expect(details.getByText(goal, { exact: true })).toHaveCount(1);
+    await expect(details.locator("details, blockquote")).toHaveCount(0);
+    await expect(details.getByText("In conversation at The Mill")).toHaveCount(width > 320 ? 1 : 0);
+    await readTo(details.getByText(goal, { exact: true }));
+    await page.screenshot({ path: resolve(`.build-tmp/wish-journal/goal-${width}.png`), fullPage: true });
+    await details.getByRole("button", { name: /Wishes/ }).click();
+    await openWish.press("Enter");
     await expect(details).toBeFocused();
     const disclosure = details.getByText("How I learned this", { exact: true });
     const words = details.locator("blockquote");

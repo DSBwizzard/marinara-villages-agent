@@ -947,7 +947,7 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " reveals a lasting goal, mark one short sentence in their own voice, including any conditions. " +
+                      " reveals a lasting goal, mark only one short sentence in their own voice stating the outcome and any conditions. Put other remarks on separate lines. " +
                       "Skip routine favors, passing wants and unchanged goals already shared. " +
                       "Place the mark between the speaker’s name and their words. " +
                       (references.some(({ block }) => block.evidenceId === "wish-outcomes")
