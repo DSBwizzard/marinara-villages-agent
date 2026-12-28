@@ -860,8 +860,8 @@ export function createSceneWriting({
         const exchange = group && peers && reaction;
         const pace =
           attempt && !speeches
-            ? "For routine actions, give the result without dialogue. For a quiet pause, stop after one brief sensory detail. Let the silence stand."
-            : "Match the player's pace. A casual exchange takes a line or two. Stop when the answer feels complete. No need to ask something back. Give a story or decision room.";
+            ? "For routine actions, show just the result. For a quiet pause, give one brief sensory detail without dialogue, then stop."
+            : "Match the player's pace. In casual talk, let one person answer in a line or two, then stop. No need to ask something back. Give a story or decision room.";
         // Submission-specific eligibility follows history, outside both cache boundaries.
         const subject = [
           ...(namedSubjects

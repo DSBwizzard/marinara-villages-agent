@@ -3294,7 +3294,7 @@ await runCase("scene-passage/cup", async () => {
       assert(prompt.includes("one brief sensory detail"));
       assert(!prompt.includes("a line or two"));
       assert(messages.at(-2)!.content.includes("I sit on the wall without saying anything."));
-      assert(messages.at(-1)!.content.includes("one brief sensory detail"));
+      assert(messages.at(-1)!.content.includes("one brief sensory detail without dialogue, then stop."));
       assert.equal(prompt.split("one brief sensory detail").length, 2);
       return { content: line, finishReason: "stop" };
     };
@@ -3360,7 +3360,7 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.at(-2)!.content.includes("Was it my push"));
       assert(messages.some((m) => m.content.includes("a line or two")));
       assert(!messages.some((m) => m.content.includes("one brief sensory detail")));
-      assert(messages.at(-1)!.content.includes("Stop when the answer feels complete."));
+      assert(messages.at(-1)!.content.includes("a line or two, then stop."));
       assert(messages.at(-2)!.content.startsWith("[spoken]"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
       return { content: "Mara taps the board. “Right there. Feel the ridge?”", finishReason: "stop" };
