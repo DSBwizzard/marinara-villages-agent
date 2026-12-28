@@ -120,6 +120,7 @@ function continuedInvitation(text: string) {
 
 // Emphasis on a word can be part of a spoken sentence. Never strip it from playback.
 const emphasizedWord = /(\*{1,2})([\p{L}\p{M}\p{N}’'-]+)\1/gu;
+const privateHeading = /^[\t *_#>–—-]*private[ \t]+line[*_ \t]*(?:[:—–-]|$)/imu;
 const reservedControl = /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu;
 
 const reaction = z
@@ -594,12 +595,32 @@ export function readScenePassage(
         // The label is a public disclosure, never a lookup of the owner's private description.
         if (
           (scope.inlineWishes === true && wish[3] !== undefined) ||
-          !firstSceneQuote(wish[4]) ||
           /[\[\]{}<>\x60]/u.test(wish[4].normalize("NFKC")) ||
           (goal && /[\p{Cc}\u2028\u2029\[\]{}<>\x60|]/u.test(goal.normalize("NFKC")))
         )
           return invalid;
-        rawLine = wish[1] + ": " + wish[4];
+        let speech = wish[4];
+        if (!firstSceneQuote(speech)) {
+          // A named disclosure explicitly marks the whole line as speech. Accept
+          // only a single plain utterance, never an aside, summary or second label.
+          const owner = passageSpeakerLabel(wish[1]) && resolveSpeaker?.(wish[1], true);
+          if (
+            scope.inlineWishes !== 4 ||
+            !scope.boundedNotes ||
+            !everyoneAware ||
+            !allowReaction ||
+            !owner ||
+            !scope.wishSpeakers?.includes(owner) ||
+            !scope.actors.includes(owner) ||
+            wish[3] !== undefined ||
+            privateHeading.test(speech.normalize("NFKC")) ||
+            singleSpeakerWords(speech) !== speech ||
+            /[|\\\p{Cc}\p{Quotation_Mark}]/u.test(speech.normalize("NFKC").replace(/(?<=\p{L})['’](?=\p{L})/gu, ""))
+          )
+            return invalid;
+          speech = "“" + speech + "”";
+        }
+        rawLine = wish[1] + ": " + speech;
       }
       if (scope.inlineWishes && /\[\s*wish\b/iu.test(rawLine.normalize("NFKC"))) return invalid;
       const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
@@ -770,7 +791,7 @@ export function readScenePassage(
     // heading has no safe end. Never infer an assessment from its prose.
     for (const part of segments) {
       if (part.kind !== "narration") continue;
-      if (/^[\t *_#>–—-]*private[ \t]+line[*_ \t]*(?:[:—–-]|$)/imu.test(part.text.normalize("NFKC"))) return invalid;
+      if (privateHeading.test(part.text.normalize("NFKC"))) return invalid;
       // A stray cue introducing a sentence or quote is layout only. Do
       // this after attribution so it cannot create speech or an invitation.
       // Inside an ordinary sentence the same text can be a literal sign.

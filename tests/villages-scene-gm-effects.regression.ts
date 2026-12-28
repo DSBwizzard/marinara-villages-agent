@@ -607,7 +607,30 @@ await runCase("gm-effects/wish-share", async () => {
   assert.equal(current(tooLarge).segments[0].text, tooLarge);
   assert(!current(tooLarge).keep?.length);
   assert(!spokenGoal("Mara: [wish h:7] “" + captured + "”")?.keep?.length, "pending v3 still uses its original limit");
-  for (const mode of ["unmarked", "shared", "trimmed"] as const) {
+  const plain =
+    "I've an old handcart out in the loft that my father built. I mean to have it rolling again before market day, so my sister can get her apples down to the quay without borrowing our uncle's wagon and owing him for the privilege.";
+  const markedPlain = "Mara: [wish h:7] " + plain;
+  assert.deepEqual(decode(markedPlain, true, 4), decode("Mara: [wish h:7] “" + plain + "”", true, 4));
+  assert.equal(decode(markedPlain, true, 3), null);
+  assert.equal(decode(markedPlain, false, 4), null);
+  assert(!("keep" in decode(markedPlain.replace("Mara:", "Bryn:"), true, 4)!));
+  for (const bad of [
+    "Kit: I can help.",
+    "A cart. “Stop.”",
+    "A cart. [plan] Tomorrow.",
+    "Private: A cart.",
+    "| A separate summary",
+    "Private line — I don't trust Robin.",
+    "Private line - Keep this to yourself.",
+    "An axle. *She waves.*",
+    "“A wheel",
+    "A cart. {hidden}",
+    "A cart. «Help.»",
+  ])
+    assert.equal(decode("Mara: [wish h:7] " + bad, true, 4), null, bad);
+  for (const mode of ["unmarked", "shared", "trimmed", "plain"] as const) {
+    const line = mode === "plain" ? plain : captured;
+    const sharing = mode === "shared" || mode === "plain";
     const sample = await packagedSceneServer({
       rawCompletion: true,
       configure(world, now) {
@@ -637,12 +660,12 @@ await runCase("gm-effects/wish-share", async () => {
         assert(!prompt.includes("[wish h:N]"));
         assert(prompt.includes("new goal put [wish]"));
         if (sent++) {
-          assert(prompt.includes(captured));
-          assert.equal(prompt.includes('"mentionedToPlayer":true'), mode === "shared");
+          assert(prompt.includes(line));
+          assert.equal(prompt.includes('"mentionedToPlayer":true'), sharing);
           return { content: "Mara: “Wheel first.”", finishReason: "stop" };
         }
         return {
-          content: "Mara: " + (mode === "shared" ? mark + " " : "") + "“" + captured + "”",
+          content: "Mara: " + (sharing ? mark + " " : "") + (mode === "plain" ? line : "“" + line + "”"),
           finishReason: "stop",
         };
       };
@@ -668,7 +691,7 @@ await runCase("gm-effects/wish-share", async () => {
         const world = fixtureVillageState(sample.records.get("villages-village").data, sample.records);
         assert.deepEqual(
           continuityWishes(world, "mara", false, world.foundedAt).map((w) => w.text),
-          mode === "shared" ? [captured] : [],
+          sharing ? [line] : [],
         );
         assert.deepEqual(
           continuityWishes(world, "mara", true, world.foundedAt).map((w) => w.text),
@@ -683,7 +706,7 @@ await runCase("gm-effects/wish-share", async () => {
                 continuityActor(world, id)!,
                 world.episodes,
               )?.segments.map((s) => s.text),
-              [captured],
+              [line],
             );
       }
     } finally {
