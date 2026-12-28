@@ -91,37 +91,35 @@ export function sceneAgendaPlaces(
 export function suggestedPlanning(world: VillageState, scene: VenueScene, actorId: string) {
   const actor = world.villagers.find((v) => v.characterId === actorId);
   if (!actor?.agenda || !scene.activeIds.includes(actorId) || contactPosition(scene, actorId) !== scene.zoneId) return;
-  const lines = scene.lines.filter((l) => l.suggestsPlan && (l.contributorId ?? l.speakerId) === actorId);
-  if (!lines.length) return;
-  for (let i = scene.submissions.length - 1; i >= 0; i--) {
-    const turn = scene.submissions[i];
-    if (turn.acceptance.status !== "applied") continue;
-    if (
-      turn.zoneIdAtTurn !== scene.zoneId ||
-      (turn.episodeId && turn.episodeId === scene.conversationThrough) ||
-      turn.plan?.actorId === actorId ||
-      (turn.activeIdsAtTurn && !turn.activeIdsAtTurn.includes(actorId))
-    )
-      return;
-    const line = lines.findLast(
-      (line) =>
-        turn.replyLineIds?.includes(line.id) &&
-        !line.contactHidden &&
-        line.heardBy.includes("player") &&
-        line.heardBy.includes(actorId),
-    );
-    if (!line) continue;
-    const episode = world.episodes.records.find((e) => e.id === turn.episodeId);
-    const player = continuityActor(world, "player"),
-      speaker = continuityActor(world, actorId);
-    if (!episode || !speaker || !player) return;
-    const seen = gmEpisodeView(episode, world.continuity, [player, speaker], world.episodes)?.segments.find(
-      (s) => s.id === line.id,
-    );
-    if (seen && "text" in seen && seen.text === line.content && seen.perceivedBy.player && seen.perceivedBy[actorId])
-      return line;
+  // The shortcut belongs to the reply on screen. A pending or held attempt has no replacement reply.
+  const turn = scene.submissions.findLast((submission) => submission.acceptance.status === "applied");
+  if (
+    !turn ||
+    turn.zoneIdAtTurn !== scene.zoneId ||
+    (turn.episodeId && turn.episodeId === scene.conversationThrough) ||
+    turn.plan?.actorId === actorId ||
+    (turn.activeIdsAtTurn && !turn.activeIdsAtTurn.includes(actorId))
+  )
     return;
-  }
+  const line = scene.lines.findLast(
+    (line) =>
+      line.suggestsPlan &&
+      (line.contributorId ?? line.speakerId) === actorId &&
+      turn.replyLineIds?.includes(line.id) &&
+      !line.contactHidden &&
+      line.heardBy.includes("player") &&
+      line.heardBy.includes(actorId),
+  );
+  if (!line) return;
+  const episode = world.episodes.records.find((e) => e.id === turn.episodeId);
+  const player = continuityActor(world, "player"),
+    speaker = continuityActor(world, actorId);
+  if (!episode || !speaker || !player) return;
+  const seen = gmEpisodeView(episode, world.continuity, [player, speaker], world.episodes)?.segments.find(
+    (s) => s.id === line.id,
+  );
+  if (seen && "text" in seen && seen.text === line.content && seen.perceivedBy.player && seen.perceivedBy[actorId])
+    return line;
 }
 
 function planningDays(
