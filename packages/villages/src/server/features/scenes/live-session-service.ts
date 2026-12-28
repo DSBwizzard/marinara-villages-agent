@@ -21,6 +21,7 @@ import {
   accessExits,
   captureSceneAttendance,
   sceneZoneOccupants,
+  syncSceneParticipants,
   projectLiveAttendance,
 } from "../../domain/rules/scene-attendance.js";
 import { captureSceneContinuity, sceneContinuityView } from "../../domain/rules/scene-continuity.js";
@@ -262,6 +263,13 @@ export function createLiveScenes({
     });
   }
 
+  function refreshBlocked(state: VenueScene) {
+    return (
+      hasVenueOperation(state.id) ||
+      (state.operation && (state.operation.status !== "complete" || state.operation.error)) ||
+      narrationBlocker(state)
+    );
+  }
   async function refreshZoneParticipants(
     session: VenueScene,
     completing = false,
@@ -456,9 +464,11 @@ export function createLiveScenes({
       throw conflict("Five residents occupy this Zone in the Scene. Choose another Zone.");
     const activeIds = people.map((person) => person.characterId);
     const projected = structuredClone(session);
+    const participantsChanged = syncSceneParticipants(projected, people);
     queueTrespassReaction(projected);
     if (
       session.zoneId === zoneId &&
+      !participantsChanged &&
       JSON.stringify(activeIds) === JSON.stringify(session.activeIds) &&
       JSON.stringify(projected.unawareOccupants) === JSON.stringify(session.unawareOccupants) &&
       JSON.stringify(projected.trespassReaction) === JSON.stringify(session.trespassReaction) &&
@@ -466,12 +476,10 @@ export function createLiveScenes({
     )
       return session;
     return changeSession(session.id, (state) => {
-      if (!completing && hasVenueOperation(session.id)) return;
+      // A storage retry can see a newer move or an interrupted operation.
+      if (state.sceneRevision !== session.sceneRevision || (!completing && refreshBlocked(state))) return;
       state.zoneId = zoneId;
-      for (const person of people) {
-        if (!state.participants.some((entry) => entry.characterId === person.characterId))
-          state.participants.push({ characterId: person.characterId, name: person.name, doing: person.doing });
-      }
+      syncSceneParticipants(state, people);
       if (activeIds.some((id) => !state.activeIds.includes(id))) state.recap = "";
       state.activeIds = activeIds;
       queueTrespassReaction(state);
@@ -713,13 +721,7 @@ export function createLiveScenes({
     )
       return session;
     return changeSession(session.id, (state) => {
-      if (
-        state.sceneRevision !== session.sceneRevision ||
-        hasVenueOperation(state.id) ||
-        (state.operation && (state.operation.status !== "complete" || state.operation.error)) ||
-        narrationBlocker(state)
-      )
-        return;
+      if (state.sceneRevision !== session.sceneRevision || refreshBlocked(state)) return;
       if (retiredOpening) {
         if (state.operation || state.status !== "opening" || state.submissions.length || state.lines.length) return;
         state.status = "active";
@@ -756,12 +758,7 @@ export function createLiveScenes({
       const activeIds = people.map((row) => row.characterId);
       const departed = state.activeIds.filter((id) => !activeIds.includes(id));
       const arrived = people.filter((row) => !state.activeIds.includes(row.characterId));
-      for (const person of people) {
-        const existing = state.participants.findIndex((row) => row.characterId === person.characterId);
-        const participant = { characterId: person.characterId, name: person.name, doing: person.doing };
-        if (existing < 0) state.participants.push(participant);
-        else state.participants[existing] = participant;
-      }
+      syncSceneParticipants(state, people);
       state.activeIds = activeIds;
       if (
         state.status === "opening" &&
