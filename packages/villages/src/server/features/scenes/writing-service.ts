@@ -914,7 +914,7 @@ export function createSceneWriting({
                 // The actual speaker and reference travel with the private evidence through fitting.
                 const marks = Object.entries(sources).flatMap(([ref, source]) =>
                   source.actorId && wishSpeakers.includes(source.actorId)
-                    ? [labels[named.indexOf(source.actorId)] + ": [wish " + ref + "]"]
+                    ? [labels[named.indexOf(source.actorId)] + ": [wish " + ref + "] “…”"]
                     : [],
                 );
                 if (!marks.length) return block;
@@ -923,9 +923,8 @@ export function createSceneWriting({
                   requiresEvidence: [...(block.requiresEvidence ?? []), ["wish-sharing"]],
                   text:
                     block.text +
-                    "\nIf the owner reveals that goal in speech, start the line with " +
-                    marks.join(" or ") +
-                    ".",
+                    "\nOnly for a first disclosure or a change, give the owner's spoken goal a line of its own.\n" +
+                    marks.join("\n"),
                 };
               }),
             {
@@ -964,8 +963,7 @@ export function createSceneWriting({
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
                       " reveals a lasting goal, mark one short spoken line with the outcome and any conditions. Keep other remarks separate. " +
-                      "For a new goal put [wish] after the speaker’s colon, before the opening quote. " +
-                      "Skip routine favors, passing wants and unchanged goals already shared. Never add a summary.",
+                      "For a new goal put [wish] after the speaker’s colon, before the opening quote. Skip routine favors and passing wants.",
                   },
                 ]
               : []),

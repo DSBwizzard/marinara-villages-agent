@@ -578,6 +578,31 @@ await runCase("gm-effects/wish-share", async () => {
   for (const words of [captured.slice(0, 300), captured.slice(0, 301), captured, "苹".repeat(799) + " x!"]) {
     assert.equal(current(words).keep?.[0]?.text, words);
   }
+  // A gesture between two quotes ends the explicitly named speech. The first
+  // quote alone describes a problem. Neither the gesture nor the unlabelled
+  // ending authorizes a journal entry. The second quote can stand on its own.
+  const mixedWish =
+    "Mara: [wish h:7] “The old handcart's been rotting by the shed since spring. My sister hauls her apples to the quay with our uncle's wagon, and every trip costs her a favor she'll be repaying at Christmas.” The sandpaper stops. She turns the drawer front to the lamp, checking the edge. “Cart's sound underneath. New axle pins, a wheel re-spoked, and she's got a cart of her own and no one to thank for it but a strange woman with sandpaper.”";
+  const mixedResult = decode(mixedWish, true, 4);
+  assert(mixedResult && !("keep" in mixedResult));
+  const problem =
+    "The old handcart's been rotting by the shed since spring. My sister hauls her apples to the quay with our uncle's wagon, and every trip costs her a favor she'll be repaying at Christmas.";
+  const gesture = "The sandpaper stops. She turns the drawer front to the lamp, checking the edge.";
+  const outcome =
+    "Cart's sound underneath. New axle pins, a wheel re-spoked, and she's got a cart of her own and no one to thank for it but a strange woman with sandpaper.";
+  assert.deepEqual(
+    mixedResult.segments.map((s) => s.text),
+    [problem, gesture + " “" + outcome + "”"],
+  );
+  const separate = decode(
+    "Mara: “" + problem + "”\n\n" + gesture + "\n\nMara: [wish h:7] “" + outcome + "”",
+    true,
+    4,
+  ) as { keep: { text: string }[] };
+  assert.deepEqual(
+    separate.keep.map((k) => k.text),
+    [outcome],
+  );
   const tooLarge = "苹".repeat(800) + " x!";
   assert.equal(current(tooLarge).segments[0].text, tooLarge);
   assert(!current(tooLarge).keep?.length);
@@ -699,7 +724,7 @@ await runCase("gm-effects/wish-share", async () => {
       assert(!prompt.includes('"shared":"new"'));
       const ref = /"owner":"mara","ref":"(h:\d+)"/.exec(prompt)?.[1];
       assert(ref && prompt.includes(expected));
-      assert(prompt.includes("Mara: [wish " + ref + "]"));
+      assert(prompt.includes("a line of its own.\nMara: [wish " + ref + "] “…”"));
       if (expected === newAim) assert(prompt.includes('"aim":"' + newAim + '"'));
       if (follow) assert(prompt.includes(spoken), "the witnessed exchange survives reopening");
       const footer = notes(ref);
