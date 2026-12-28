@@ -2082,8 +2082,12 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     calls++;
     if (calls === 1) {
       assert.match(prompt, /The player's part is already written/);
-      const guidance = messages.at(-3)!.content;
-      const action = messages.at(-1)!.content;
+      const boundary = messages.findIndex((m) => m.content === "## Current player submission");
+      assert(boundary > 0);
+      const guidance = messages[boundary - 1].content;
+      const action = messages[boundary + 1].content;
+      assert(messages[boundary + 2].content.includes("Match the player's pace"));
+      assert.equal(messages.filter((m) => m.content.includes(secret)).length, 1);
       assert(guidance.includes(JSON.stringify([" " + secret + " "])));
       assert(!action.includes(secret));
       assert.deepEqual(action.split("\n").slice(1, 6), [
