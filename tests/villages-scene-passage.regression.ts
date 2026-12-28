@@ -1062,6 +1062,7 @@ await runCase("scene-passage/full-room", async () => {
       assert(format.includes("exactly as shown at the start of their profile, without the ID"));
       assert(!messages.some((m) => m.content.includes("Full name:")));
       assert(format.includes("Keep narration and actions outside the dialogue"));
+      assert(format.includes("Repeat the name when speech resumes."));
       assert(format.includes("what someone chose then"));
       for (const name of names) {
         assert(!format.includes(name + ":"), "The format must not script a turn for each resident");
@@ -2907,7 +2908,9 @@ await runCase("scene-passage/composed-whisper", async () => {
       h.model.chatComplete = async (messages) => {
         calls++;
         assert(messages.at(-1)!.content.includes("moonstone"));
-        assert(messages.some((m) => m.content.includes("Keep a whispered reply brief")));
+        const format = messages.find((m) => m.content.includes("Keep a whispered reply brief"))!.content;
+        assert(format.includes("Mara: “…”") && format.includes("Start every spoken line"));
+        assert(!format.includes("Kit: “…”") && !format.includes("[plan]") && !format.includes("[wish"));
         assert(!messages.some((m) => m.content.includes("For routine actions")));
         assert.equal(
           JSON.parse(messages.at(-1)!.content).find((part: { kind: string }) => part.kind === "whisper").to,
