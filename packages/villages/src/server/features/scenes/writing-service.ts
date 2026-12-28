@@ -545,7 +545,7 @@ export function createSceneWriting({
           boundedNotes: true,
           ...(room && { room }),
           ...(planners.length && { planners }),
-          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 3 }),
+          ...(evidenceIds.includes("wish-sharing") && { wishSpeakers, inlineWishes: 4 }),
           ...(publicLines && { publicLines: true }),
           ...((reaction || scene.unawareOccupants?.length) && {
             contributions: {
@@ -909,7 +909,25 @@ export function createSceneWriting({
               .filter(
                 (part) => background(part) && (reaction || canHearAnswer || part.block.evidenceId !== "wish-outcomes"),
               )
-              .map(({ block }) => block),
+              .map(({ block, sources }) => {
+                if (block.evidenceId !== "wish-outcomes" || !wishSpeakers.length) return block;
+                // The actual speaker and reference travel with the private evidence through fitting.
+                const marks = Object.entries(sources).flatMap(([ref, source]) =>
+                  source.actorId && wishSpeakers.includes(source.actorId)
+                    ? [labels[named.indexOf(source.actorId)] + ": [wish " + ref + "]"]
+                    : [],
+                );
+                if (!marks.length) return block;
+                return {
+                  ...block,
+                  requiresEvidence: [...(block.requiresEvidence ?? []), ["wish-sharing"]],
+                  text:
+                    block.text +
+                    "\nIf the owner reveals that goal in speech, start the line with " +
+                    marks.join(" or ") +
+                    ".",
+                };
+              }),
             {
               text: asides?.length
                 ? "Private subtext for the writer only. These are silent thoughts, neither actions nor dialogue.\n" +
@@ -945,13 +963,9 @@ export function createSceneWriting({
                     text:
                       "If " +
                       wishSpeakers.map((id) => labels[named.indexOf(id)]).join(" or ") +
-                      " reveals a lasting goal, mark only one short sentence in their own voice stating the outcome and any conditions. Put other remarks on separate lines. " +
-                      "Skip routine favors, passing wants and unchanged goals already shared. " +
-                      "Put the mark after the speaker’s colon, before the opening quote. " +
-                      (references.some(({ block }) => block.evidenceId === "wish-outcomes")
-                        ? "Only the owner can use [wish h:N] for their own goal. Use [wish] for a new goal."
-                        : "Use [wish] for a new goal.") +
-                      " Never add a summary line.",
+                      " reveals a lasting goal, mark one short spoken line with the outcome and any conditions. Keep other remarks separate. " +
+                      "For a new goal put [wish] after the speaker’s colon, before the opening quote. " +
+                      "Skip routine favors, passing wants and unchanged goals already shared. Never add a summary.",
                   },
                 ]
               : []),
