@@ -21,6 +21,8 @@ await withBrowser(browser, async () => {
     await mockEngineLookups(page);
     const state = structuredClone(base);
     state.mailboxUnread = true;
+    if (width !== 320) state.settings.backgroundPace = width === 390 ? "off" : "quiet";
+    state.village.dateLabel = "Wednesday, May 26";
     state.nextAppointment = {
       name: "Mei",
       activity: "Compare atlases",
@@ -249,10 +251,21 @@ await withBrowser(browser, async () => {
     await expect(todayPanel.getByText("2027-05-27 09:05–10:05 at Pier")).toBeVisible();
     await expect(todayPanel.getByRole("button", { name: "Read new mail" })).toBeVisible();
     await expect(todayPanel.getByText("Bring the winding key")).toBeVisible();
+    await expect(todayPanel).toContainText(
+      width === 320 ? "Open Simulation" : width === 390 ? "Agendas still run" : "Residents can make plans",
+    );
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/today-${width}.png`) });
     await todayPanel.getByRole("button", { name: "Open Lobby" }).click();
     await expect(page.getByText(/In progress.*Restore the clock/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Update project" })).toBeVisible();
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation.effect?.getTiming().iterations === 1)
+          .map((animation) => animation.finished.catch(() => {})),
+      ),
+    );
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/project-${width}.png`) });
     await mount();
     await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();

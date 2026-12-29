@@ -291,7 +291,7 @@ export function ExplorationScreen({
         <ModalDialog title="Today" compact scrollBody onClose={() => setTodayOpen(false)}>
           <div className={ELEMENT_TAG + "-today-page"}>
             <strong>
-              {snapshot.village.dateLabel} {snapshot.village.weather}
+              {snapshot.village.dateLabel} — {snapshot.village.weather}
             </strong>
             {meeting ? (
               <section>
@@ -362,15 +362,17 @@ export function ExplorationScreen({
             <section>
               <h3>Activity — {VILLAGE_ACTIVITY_POLICY[pace]?.label ?? "Check settings"}</h3>
               <p>
-                {pace === "off"
-                  ? "Agendas still run. Turn on Activity for independent outings, conversations and letters."
-                  : snapshot.settings.villageLife?.mode === "visible"
-                    ? "Residents make independent plans while you play."
-                    : snapshot.settings.villageLife?.returnLimit === 0
-                      ? snapshot.settings.villageLife.mode === "continuous"
-                        ? "Residents can meet while Marinara runs. Offline catch-up is off."
-                        : "Offline catch-up is off."
-                      : "Residents can make plans and meet while you’re away. You may hear about it later."}
+                {!VILLAGE_ACTIVITY_POLICY[pace]
+                  ? "Open Simulation to check this Village’s Activity setting."
+                  : pace === "off"
+                    ? "Agendas still run. Turn on Activity for independent outings, conversations and letters."
+                    : snapshot.settings.villageLife?.mode === "visible"
+                      ? "Residents make independent plans while you play."
+                      : snapshot.settings.villageLife?.returnLimit === 0
+                        ? snapshot.settings.villageLife.mode === "continuous"
+                          ? "Residents can meet while Marinara runs. Offline catch-up is off."
+                          : "Offline catch-up is off."
+                        : "Residents can make plans and meet while you’re away. You may hear about it later."}
               </p>
               <button
                 type="button"
