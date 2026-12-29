@@ -172,12 +172,13 @@ export function useLoadAgendas(ports: {
 export function useRewriteAgenda(ports: {
   currentSnapshotRef: React.RefObject<VillageSnapshot>;
   retryWork: (job: BackgroundWork) => Promise<void>;
+  loadAgendas: () => Promise<void>;
   loadSnapshot: () => Promise<unknown>;
   setAgendas: React.Dispatch<SetStateAction<VillagerAgendaView[]>>;
   setBusy: React.Dispatch<SetStateAction<boolean>>;
   setError: React.Dispatch<SetStateAction<string>>;
 }) {
-  const { currentSnapshotRef, retryWork, loadSnapshot, setAgendas, setBusy, setError } = ports;
+  const { currentSnapshotRef, retryWork, loadAgendas, loadSnapshot, setAgendas, setBusy, setError } = ports;
   const agendaActions = useRef(new Map<string, string>());
   return useCallback(
     async (characterId: string) => {
@@ -186,19 +187,36 @@ export function useRewriteAgenda(ports: {
       const current = () => currentSnapshotRef.current?.worldScope === worldScope && villageAccessRevision() === access;
       setBusy(true);
       try {
+        const basic = currentSnapshotRef.current?.foundingPreparation?.basicAgendas?.find(
+          (entry) => entry.characterId === characterId,
+        );
         const job = currentSnapshotRef.current?.backgroundWork?.find(
           (entry) =>
             entry.kind === "agenda" &&
             entry.subjectId === characterId &&
             ["failed", "interrupted", "paused"].includes(entry.status),
         );
-        if (job) {
+        if (job && !basic) {
           await retryWork(job);
           return;
         }
-        const key = JSON.stringify([worldScope, characterId]);
+        const key = JSON.stringify([worldScope, characterId, basic?.expectedAttempt]);
         const actionId = agendaActions.current.get(key) ?? createVillagesClientId();
         agendaActions.current.set(key, actionId);
+        if (basic) {
+          await request("/setup/preparation/retry", {
+            method: "POST",
+            body: JSON.stringify({ actionId, characterId, task: "routine", expectedAttempt: basic.expectedAttempt }),
+          });
+          agendaActions.current.delete(key);
+          if (current()) {
+            setAgendas(null);
+            setError("");
+            await loadSnapshot();
+            if (current()) await loadAgendas();
+          }
+          return;
+        }
         const response = await request<AgendaListResponse>(`/agendas/${encodeURIComponent(characterId)}/regenerate`, {
           method: "POST",
           body: JSON.stringify({ actionId }),
@@ -214,7 +232,7 @@ export function useRewriteAgenda(ports: {
         if (current()) setBusy(false);
       }
     },
-    [currentSnapshotRef, retryWork, loadSnapshot, setAgendas, setBusy, setError],
+    [currentSnapshotRef, retryWork, loadAgendas, loadSnapshot, setAgendas, setBusy, setError],
   );
 }
 

@@ -120,7 +120,7 @@ await withBrowser(browser, async () => {
           assert.equal(body.expectedInstanceId, "held-week");
           assert.equal(body.expectedAttempt, 2);
           assert.equal(body.weekChoice, mobile ? "routine" : "renew");
-          agenda = null;
+          agenda = { expired: false, completed: 2, total: 3, basic: ["Fenn"] };
           await fulfill(route, { status: 200, json: fixture });
           return;
         }
@@ -450,7 +450,8 @@ await withBrowser(browser, async () => {
     agenda = {
       expired: true,
       completed: 1,
-      total: 2,
+      total: 3,
+      basic: ["Fenn"],
       failure: {
         name: "Mara",
         message: "The previous request may have been billed.",
@@ -461,6 +462,7 @@ await withBrowser(browser, async () => {
       },
     };
     await expect(details).toContainText("regular routine this week", { timeout: 8000 });
+    await expect(details).toContainText("Fenn follows a basic routine.");
     await expect(details).toContainText("model credits");
     assert.equal(retryWrites, 3);
     await details.getByRole("button", { name: mobile ? "Use regular routine" : "Retry Mara’s Agenda" }).click();

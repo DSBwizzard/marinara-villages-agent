@@ -175,6 +175,7 @@ export type AgendaCatchupView = {
   expired: boolean;
   completed: number;
   total: number;
+  basic?: string[];
   admissionPending?: true;
   working?: true;
   automaticRetryReason?: string;
@@ -235,6 +236,7 @@ export type VillageSnapshot = {
   foundingPreparation: {
     canPlay: boolean;
     basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
+    retryingOptionalRoutines?: true;
     startingHistoryReady?: boolean;
     historyConflict?: true;
     startingLoreReview?: import("./relationships.js").StartingLoreReview;

@@ -8,6 +8,10 @@ import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { requestNotice, supportReason, type SupportNotice } from "../../shared/support-report.js";
 
+// Count basic schedules during catch-up without leaving a permanent warning on the Map.
+const basicOnly = (view: AgendaCatchupView | null | undefined) =>
+  !!view?.basic?.length && !view.failure && !view.working && view.completed + view.basic.length === view.total;
+
 const reviewActivities = {
   world: "Checking for Village changes",
   residents: "Reviewing resident activity",
@@ -225,9 +229,10 @@ export function ReturnCatchup({
         if (stopped) return;
         const active = !!next && !["completed", "cancelled"].includes(next.status);
         const blocked = active || !!plans?.expired;
-        if ((previous.current.blocked && !blocked) || (previous.current.preparing && !plans)) await onSettled();
+        const preparing = !!plans && !basicOnly(plans);
+        if ((previous.current.blocked && !blocked) || (previous.current.preparing && !preparing)) await onSettled();
         if (stopped) return;
-        previous.current = { blocked, preparing: !!plans };
+        previous.current = { blocked, preparing };
         setBatch(active ? next : null);
         setAgenda(plans ?? null);
         setSettlingScene(!!settling);
@@ -272,7 +277,7 @@ export function ReturnCatchup({
           ? "Catch-up blocked"
           : checking || settlingScene || batch
             ? "Catching up…"
-            : agenda
+            : agenda && !basicOnly(agenda)
               ? waiting && !agenda.working
                 ? "Agendas need attention"
                 : "Preparing Agendas"
@@ -470,19 +475,24 @@ export function ReturnCatchup({
                     {agenda || waiting ? (
                       <li>
                         <strong>
-                          {agenda?.failure
-                            ? "Agendas couldn’t be prepared"
-                            : canStart || startProblem || (waiting && !agenda?.working && !batch)
-                              ? "Today’s Agendas need preparation"
-                              : waiting
-                                ? "Preparing today’s Agendas"
-                                : "Preparing next week’s Agendas"}
+                          {basicOnly(agenda)
+                            ? "Agendas"
+                            : agenda?.failure
+                              ? "Agendas couldn’t be prepared"
+                              : canStart || startProblem || (waiting && !agenda?.working && !batch)
+                                ? "Today’s Agendas need preparation"
+                                : waiting
+                                  ? "Preparing today’s Agendas"
+                                  : "Preparing next week’s Agendas"}
                         </strong>
                         {agenda ? (
                           <small>
                             {agenda.completed} of {agenda.total} ready
                           </small>
                         ) : null}
+                        {agenda?.basic?.map((name, index) => (
+                          <p key={index}>{name} follows a basic routine.</p>
+                        ))}
                         {batch && waiting && !agenda?.working && !agenda?.failure ? (
                           <p>Waiting for Village catch-up to finish</p>
                         ) : null}

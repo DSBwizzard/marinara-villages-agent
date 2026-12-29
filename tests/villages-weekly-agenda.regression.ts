@@ -1327,6 +1327,25 @@ await runCase("weekly-agenda/return-refresh", async () => {
       await interrupted.stop();
       mock.timers.setTime(Date.parse("2026-11-10T15:01:00Z"));
     }
+    const basic = await packagedSceneServer({
+      configure(world) {
+        const first = world.villagers[0]!;
+        first.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2026-11-16" });
+        const second = structuredClone(first);
+        second.characterId = second.cardSnapshot.id = "fenn";
+        second.incarnation = "fenn:packaged";
+        second.cardSnapshot.name = "Fenn";
+        second.agenda = agendaFixture({ calendarVersion: 1, personalizationFailure: "Using the basic schedule." });
+        world.villagers.push(second);
+      },
+    });
+    try {
+      const status = await agendaStatus(basic.app);
+      assert.deepEqual(status, { expired: false, completed: 1, total: 2, basic: ["Fenn"] });
+      assert.equal((await basic.app.inject("/api/villages")).json().todayAgendasPending, undefined);
+    } finally {
+      await basic.stop();
+    }
     const capped = await packagedSceneServer({
       configure(world) {
         world.backgroundPace = "off";

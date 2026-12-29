@@ -206,7 +206,9 @@ Automatic renewals check suggestions separately and leave ordinary routines in g
 
 Villages prepares the next week in the background on the last covered day while Marinara runs, even with Villages closed. If Marinara was offline, it checks for missing Agendas when it starts again. At midnight, prepared plans take effect automatically. The chip on the left opens progress and offers **Prepare today’s Agendas** when needed. If a completed automatic reply lacks enough usable activities, Villages keeps the resident’s ordinary routine for the week. Sleep, shifts and confirmed appointments still apply. Personalization requests that you start yourself still report incomplete plans. The full Agenda shows **Personal plans pending** while coverage is missing.
 
-If personalization fails, you can still move, talk and advance time. A failed regeneration leaves the existing week intact. Playing does not buy the failed week again. Check **Repair → Progress** for unfinished work and retry options. Other Founding requirements and active catch-up still apply.
+If a weekly request stalls, open **Agendas need attention**. When Villages has no saved answer, **Use regular routine** covers the current week for free. Retrying can spend model credits on a new week. The provider may have charged for the previous attempt. Neither choice buys past weeks or changes anyone else’s plans.
+
+If a first Agenda fails, the resident can follow a basic routine. You can keep playing. To try again, open the resident’s profile and choose **Character Tools → Inspect Agenda → Retry Agenda**. Retrying a Founding routine pauses play and may use model credits. **Repair → Progress** also lists unfinished work. A failed regeneration leaves the existing week intact.
 
 Ask a villager about their plans or a recent change in a Scene. They can recall ordinary changes from today and yesterday in Village time. Promises and shared events follow the usual commitment and Memory rules.
 

@@ -43,6 +43,8 @@ await withBrowser(browser, async () => {
     };
     let agendaJob;
     let retryBody;
+    let foundingRetry;
+    let pending = false;
     const resident = { characterId: "mara", agenda: null };
     await page.route("http://villages.test/", (route) =>
       fulfill(route, {
@@ -54,7 +56,22 @@ await withBrowser(browser, async () => {
       const url = new URL(route.request().url());
       const path = url.pathname;
       let value = structuredClone(snapshot);
+      if (pending)
+        value.foundingPreparation = {
+          status: "pending",
+          retryingOptionalRoutines: true,
+          canPlay: false,
+          currentId: "mara",
+          completedIds: [],
+        };
       if (agendaJob) value.backgroundWork = [agendaJob];
+      if (agendaJob?.foundingTask)
+        value.foundingPreparation = {
+          status: "ready",
+          canPlay: true,
+          startingHistoryReady: true,
+          basicAgendas: [{ name: "Mara", characterId: "mara", expectedAttempt: 3 }],
+        };
       if (path.endsWith("/agendas") && url.searchParams.has("characterId")) {
         const inspect = url.searchParams.get("inspect") === "true";
         value = {
@@ -85,6 +102,11 @@ await withBrowser(browser, async () => {
         paid++;
         agendaJob = failedAgenda;
         value = { villagers: [resident] };
+      } else if (path.endsWith("/setup/preparation/retry")) {
+        foundingRetry = route.request().postDataJSON();
+        agendaJob = undefined;
+        resident.agenda = null;
+        pending = width !== 1440;
       } else if (path.endsWith("/background/retry")) {
         retryBody = route.request().postDataJSON();
         agendaJob = { ...failedAgenda, status: "queued", error: "", failure: undefined };
@@ -92,14 +114,17 @@ await withBrowser(browser, async () => {
       } else if (/generate|regenerate|remap/u.test(path)) paid++;
       await fulfill(route, { contentType: "application/json", body: JSON.stringify(value) });
     });
-    await page.goto("http://villages.test/");
-    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
-    await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
-    await page
-      .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "People", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Open Mara profile" }).click();
+    const openProfile = async () => {
+      await page.goto("http://villages.test/");
+      await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+      await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "Village navigation" })
+        .getByRole("button", { name: "People", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Open Mara profile" }).click();
+    };
+    await openProfile();
     const known = page.getByText(disclosed.activity, { exact: true });
     await expect(known).toBeVisible();
     const label = page.getByText(block.label, { exact: true });
@@ -153,6 +178,30 @@ await withBrowser(browser, async () => {
     await clickCharacterTool(page, "Leave Inspect");
     await expect(known).toBeVisible();
     await expect(label).toHaveCount(0);
+    agendaJob = { ...failedAgenda, foundingTask: true };
+    resident.agenda = { personalizationFailure: "Using the basic schedule." };
+    await openProfile();
+    await clickCharacterTool(page, "Inspect Agenda");
+    await expect(
+      page.getByText("Mara follows a basic routine. Retrying pauses play and may use model credits."),
+    ).toBeVisible();
+    await retry.click();
+    await expect.poll(() => foundingRetry?.task).toBe("routine");
+    assert.equal(foundingRetry.characterId, "mara");
+    assert.equal(foundingRetry.expectedAttempt, 3);
+    assert.match(foundingRetry.actionId, /^[a-zA-Z0-9-]+$/);
+    if (width !== 1440) {
+      await expect(page.getByRole("heading", { name: "Updating the Agenda" })).toBeVisible();
+      pending = false;
+      // Remount the normal profile without exposing the private inspection view.
+      await expect(known).toBeVisible({ timeout: 8000 });
+      await expect(label).toHaveCount(0);
+      await clickCharacterTool(page, "Inspect Agenda");
+    }
+    await expect(update).toBeVisible({ timeout: 8000 });
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Enter village" })).toHaveCount(0);
+    assert.equal(paid, 1);
     assert.deepEqual(errors, []);
     await page.close();
   }

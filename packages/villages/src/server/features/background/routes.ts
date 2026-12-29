@@ -83,19 +83,16 @@ export function registerBackgroundRoutes(
   async function agendaView(): Promise<AgendaCatchupView | null> {
     const state = await readVillageSnapshot();
     const { residents, ready, prepared, start, today } = agendaCoverage(state, villageNow());
-    // Optional initial preparation must never hide a resident's missing dated plans.
-    const missingInitial =
-      prepared.length !== residents.length
-        ? []
-        : state.villagers.filter(
-            (resident) => resident.agenda?.personalizationFailure && !residents.includes(resident),
-          );
+    // A failed first Agenda still has a usable routine, but no dated plans.
+    const missingInitial = state.villagers.filter(
+      (resident) => resident.agenda?.personalizationFailure && !residents.includes(resident),
+    );
     if (prepared.length === residents.length && !missingInitial.length) return null;
     const expired = ready.length !== residents.length;
     const finished = expired ? ready : prepared;
     const jobs = await backgroundWorkSummaries();
     const retryable = ["failed", "interrupted", "paused"];
-    const relevant = [...residents, ...missingInitial]
+    const relevant = (prepared.length === residents.length ? missingInitial : residents)
       .filter((resident) => !finished.includes(resident))
       .flatMap((resident) => {
         const weeklyId = backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation });
@@ -147,7 +144,6 @@ export function registerBackgroundRoutes(
       !calendarReplay(state, today) &&
       canChooseCurrentWeek(weekly);
     const reason = job?.failure;
-    if (!job && prepared.length === residents.length) return null;
     let admissionPending = false;
     if (expired && !job && !reviewing && !calendarReplay(state, today)) {
       for (const resident of residents) {
@@ -174,6 +170,7 @@ export function registerBackgroundRoutes(
       expired,
       completed: finished.length,
       total: residents.length + missingInitial.length,
+      ...(missingInitial.length ? { basic: missingInitial.map((resident) => resident.cardSnapshot.name) } : {}),
       ...(legacySummary?.status === "running" ||
       relevant.some(({ job }) => job.status === "running" || job.status === "queued")
         ? { working: true as const }
