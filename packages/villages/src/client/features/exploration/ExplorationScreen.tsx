@@ -79,9 +79,9 @@ export function ExplorationScreen({
   useLetterFont("lora");
   const inScene = !!room && room.status !== "closed";
   const [todayOpen, setTodayOpen] = useState(false);
-  const meeting = snapshot?.nextAppointment;
   const project = snapshot?.placeProjects?.findLast((entry) => !entry.finished && entry.next.trim());
   const projectPlace = project && snapshot.settings.venues.find((place) => place.id === project.venueId);
+  const meetings = [snapshot?.currentAppointment, snapshot?.nextAppointment].filter((entry) => !!entry);
   const visit = snapshot?.visitorNotice;
   const visitorPlace = snapshot?.settings.venues.find((place) => place.id === visit?.venueId);
   const pace = snapshot?.settings.backgroundPace ?? "off";
@@ -269,7 +269,7 @@ export function ExplorationScreen({
             onClick={() => setTodayOpen(true)}
             aria-haspopup="dialog"
           >
-            Today{meeting ? " •" : ""}
+            Today{meetings.length ? " •" : ""}
           </button>
           <button
             type="button"
@@ -293,16 +293,19 @@ export function ExplorationScreen({
             <strong>
               {snapshot.village.dateLabel} — {snapshot.village.weather}
             </strong>
-            {meeting ? (
-              <section>
-                <h3>Next appointment</h3>
-                <p>
-                  {meeting.name} — {meeting.activity}
-                </p>
-                <p>
-                  {meeting.date} {villageHour(meeting.startMinute)}–{villageHour(meeting.endMinute)} at {meeting.place}
-                </p>
-              </section>
+            {meetings.length ? (
+              meetings.map((meeting) => (
+                <section key={meeting.date + "/" + meeting.startMinute}>
+                  <h3>{meeting === snapshot.currentAppointment ? "Happening now" : "Next appointment"}</h3>
+                  <p>
+                    {meeting.name} — {meeting.activity}
+                  </p>
+                  <p>
+                    {meeting.date} {villageHour(meeting.startMinute)}–{villageHour(meeting.endMinute)} at{" "}
+                    {meeting.place}
+                  </p>
+                </section>
+              ))
             ) : (
               <p>No upcoming appointments to show.</p>
             )}

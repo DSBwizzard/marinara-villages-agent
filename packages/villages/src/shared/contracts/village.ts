@@ -206,6 +206,7 @@ export type VillageSnapshot = {
   worldScope: string;
   todayAgendasPending?: true;
   mailboxUnread?: boolean;
+  currentAppointment?: VillageSnapshot["nextAppointment"];
   nextAppointment?: {
     name: string;
     activity: string;

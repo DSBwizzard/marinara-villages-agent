@@ -911,6 +911,7 @@ type ClientVisibleSnapshot<T extends import("../../../shared/contracts/village.j
 export type VillageSnapshot = ClientVisibleSnapshot<{
   worldScope: string;
   mailboxUnread?: boolean;
+  currentAppointment?: import("../../../shared/contracts/village.js").VillageSnapshot["currentAppointment"];
   nextAppointment?: import("../../../shared/contracts/village.js").VillageSnapshot["nextAppointment"];
   placeProjectEpoch?: number;
   placeProjects?: import("../../../shared/contracts/village.js").PlaceProject[];

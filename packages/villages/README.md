@@ -186,7 +186,7 @@ On returning, earlier replies remain saved and your draft stays unsent. A small 
 
 Saved and interrupted supported requests keep their admitted time, evidence, allowance and recovery controls.
 
-Open **Today** on the map to see the next confirmed appointment whose details you remember, a visiting guest and unread mail when available. You can open Simulation here to review Activity and its cost before choosing a pace. Each update can use a paid retry.
+Open **Today** on the map to see your current and next confirmed appointments when you remember their details, a visiting guest and unread mail when available. You can open Simulation here to review Activity and its cost before choosing a pace. Each update can use a paid retry.
 
 ## Get to know the residents
 

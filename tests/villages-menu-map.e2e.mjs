@@ -23,6 +23,14 @@ await withBrowser(browser, async () => {
     state.mailboxUnread = true;
     if (width !== 320) state.settings.backgroundPace = width === 390 ? "off" : "quiet";
     state.village.dateLabel = "Wednesday, May 26";
+    state.currentAppointment = {
+      name: "Mei",
+      activity: "Open the chart room",
+      date: "2027-05-26",
+      startMinute: 360,
+      endMinute: 390,
+      place: "Pier",
+    };
     state.nextAppointment = {
       name: "Mei",
       activity: "Compare atlases",
@@ -247,6 +255,9 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/controls-${width}.png`) });
     await page.getByRole("button", { name: /^Today/ }).click();
     const todayPanel = page.getByRole("dialog", { name: "Today", exact: true });
+    await expect(todayPanel.getByRole("heading", { name: "Happening now" })).toBeVisible();
+    await expect(todayPanel.getByText("Mei — Open the chart room")).toBeVisible();
+    await expect(todayPanel.getByRole("heading", { name: "Next appointment" })).toBeVisible();
     await expect(todayPanel.getByText("Mei — Compare atlases")).toBeVisible();
     await expect(todayPanel.getByText("2027-05-27 09:05–10:05 at Pier")).toBeVisible();
     await expect(todayPanel.getByRole("button", { name: "Read new mail" })).toBeVisible();

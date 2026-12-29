@@ -669,10 +669,12 @@ export function sceneAppointmentFacts(
 }
 
 /** Only display terms the player could read in the resident's Agenda. Never project private bookings or edit tokens. */
-export function nextKnownAppointment(world: VillageState, now: Date) {
+export function knownAppointments(world: VillageState, now: Date) {
   const player = continuityActor(world, "player");
-  if (!player || !world.residentPlans.appointments?.length) return;
-  const candidates = currentAppointments(world, dateAt(world, now))
+  const result: Pick<import("../models/world.js").VillageSnapshot, "currentAppointment" | "nextAppointment"> = {};
+  if (!player || !world.residentPlans.appointments?.length) return result;
+  const at = dateAt(world, now);
+  const candidates = currentAppointments(world, at)
     .filter((row) => !row.cancelled && row.playerIncarnation === player.incarnation)
     .sort((a, b) => a.time.date.localeCompare(b.time.date) || a.time.startMinute - b.time.startMinute);
   const checked = new Map<string, AgendaWeek["confirmed"]>();
@@ -683,8 +685,14 @@ export function nextKnownAppointment(world: VillageState, now: Date) {
     if (!meeting?.time || !meeting.place) continue;
     const { date, startMinute, endMinute } = meeting.time;
     const name = world.villagers.find((person) => person.characterId === id)!.cardSnapshot.name;
-    return { name, activity: meeting.activity, date, startMinute, endMinute, place: meeting.place };
+    const terms = { name, activity: meeting.activity, date, startMinute, endMinute, place: meeting.place };
+    if (calendarAt(at, date, startMinute).getTime() <= at.getTime()) result.currentAppointment ??= terms;
+    else {
+      result.nextAppointment = terms;
+      break;
+    }
   }
+  return result;
 }
 
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
