@@ -34,6 +34,9 @@ ${profile} .${P}-venue-profile-body{padding:0}
 .${P}-project-form :is(input:not([type=checkbox]),textarea){display:block; margin-top:4px; width:100%; min-width:0; border:1px solid var(--border); border-radius:6px; padding:.5rem; font:inherit; color:var(--foreground); background:var(--background); }
 ${profile} .${P}-venue-summary{font:400 20px/1.6 var(--menu-font)}
 ${profile} .${P}-venue-summary p{margin:24px 0 0;white-space:pre-line}
+${profile} .${P}-venue-project { margin-top:20px; border-top:1px solid var(--venue-accent); padding-top:8px; }
+${profile} .${P}-venue-project p { margin-top:8px; }
+${profile} .${P}-venue-project > button { min-height:44px; padding:0; background:none; color:inherit; font:inherit; cursor:pointer; border:0; text-decoration:underline; text-underline-offset:4px; }
 ${profile} .villages-venue-actions{display:flex;align-items:center;margin-top:26px}
 ${profile} .villages-venue-actions button,${profile} .${P}-venue-zone-list .villages-people-actions button{
  display:inline-flex;gap:8px;align-items:center;justify-content:center;padding:0;min-height:44px;border:0;background:none;color:inherit;cursor:pointer;font:400 18px/1.3 var(--menu-font)

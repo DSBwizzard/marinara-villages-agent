@@ -24,7 +24,7 @@ export function VenueProject({
   const [problem, setProblem] = useState("");
   const button = P + "-button";
   return (
-    <section aria-label="Project at this Venue">
+    <section className={P + "-venue-project"} aria-label="Project at this Venue">
       {current && (
         <>
           <p>
