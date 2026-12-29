@@ -90,6 +90,7 @@ import { MAX_AGENDA_CHANGES } from "../rules/agenda-changes.js";
 import { VILLAGE_WEEKDAYS } from "../rules/village-clock.js";
 import { emptyStartingHistory } from "../rules/starting-history.js";
 import { readStartingHistory } from "./starting-history-codec.js";
+import { projectEpoch, savedPlaceProjects } from "../rules/place-project.js";
 import { emptyMailbox, readMailboxState } from "./mailbox-codec.js";
 import { emptyResidentPlans, readResidentPlans } from "./resident-plans-codec.js";
 
@@ -1365,6 +1366,8 @@ export function coerceVillageState(
   const episodes = readEpisodes(raw.episodes ?? fallback.episodes, asString(raw.seed));
   const state: VillageState = {
     worldPlaces: readPlaceRegistry(raw.worldPlaces),
+    ...(raw.placeProjectEpoch === undefined ? {} : { placeProjectEpoch: projectEpoch.parse(raw.placeProjectEpoch) }),
+    ...(raw.placeProjects === undefined ? {} : { placeProjects: savedPlaceProjects.parse(raw.placeProjects) }),
     version: 20,
     continuity,
     episodes,

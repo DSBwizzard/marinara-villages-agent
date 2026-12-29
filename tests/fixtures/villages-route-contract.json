@@ -237,6 +237,10 @@
     },
     {
       "method": "put",
+      "path": "/venues/:venueId/project"
+    },
+    {
+      "method": "put",
       "path": "/venues/:venueId/layout"
     },
     {

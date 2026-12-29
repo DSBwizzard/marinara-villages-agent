@@ -7,7 +7,9 @@ import type { VenuesState } from "./useVenuesState.js";
 
 /** Values and actions used by VenueScreen; independent of shell implementation. */
 export type VenueScreenController = {
-  readonly setSnapshot: (value: import("../../../shared/contracts/village.js").VillageSnapshot) => void;
+  readonly setSnapshot: React.Dispatch<
+    React.SetStateAction<import("../../../shared/contracts/village.js").VillageSnapshot>
+  >;
   readonly portraits: import("../../shared/types.js").PortraitMap;
   readonly loadSnapshot: () => Promise<unknown>;
   readonly beginPlaceAdmission: (place: import("../../../shared/contracts/places.js").PlaceSummary) => void;

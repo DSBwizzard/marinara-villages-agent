@@ -188,7 +188,21 @@ export type AgendaCatchupView = {
   };
 };
 
+/** The player's record. It never grants access, books time or changes physical facts. */
+export type PlaceProject = {
+  venueId: string;
+  revision: number;
+  at: string;
+  goal: string;
+  together: string;
+  progress: string;
+  next: string;
+  finished: boolean;
+};
+
 export type VillageSnapshot = {
+  placeProjectEpoch?: number;
+  placeProjects?: PlaceProject[];
   worldScope: string;
   todayAgendasPending?: true;
   mailboxUnread?: boolean;

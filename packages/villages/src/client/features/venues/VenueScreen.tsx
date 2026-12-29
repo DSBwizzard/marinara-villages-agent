@@ -1,3 +1,4 @@
+import { VenueProject } from "./VenueProject.js";
 import { useZonePages } from "./VenueZonePages.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import {
@@ -589,6 +590,36 @@ export function VenueScreen({
                   </button>
                 ) : null}
               </div>
+              {venue && snapshot.isFounded && (
+                <VenueProject
+                  key={JSON.stringify([snapshot.worldScope, snapshot.placeProjectEpoch, venue.id])}
+                  scope={snapshot.worldScope}
+                  epoch={snapshot.placeProjectEpoch ?? 0}
+                  venueId={venue.id}
+                  project={snapshot.placeProjects?.find((entry) => entry.venueId === venue.id)}
+                  onSaved={(saved) =>
+                    controller.setSnapshot((current) => {
+                      if (
+                        !current ||
+                        current.worldScope !== snapshot.worldScope ||
+                        current.placeProjectEpoch !== snapshot.placeProjectEpoch ||
+                        !current.settings.venues.some((place) => place.id === saved.venueId) ||
+                        current.placeProjects?.some(
+                          (item) => item.venueId === saved.venueId && item.revision >= saved.revision,
+                        )
+                      )
+                        return current;
+                      return {
+                        ...current,
+                        placeProjects: [
+                          ...(current.placeProjects ?? []).filter((item) => item.venueId !== saved.venueId),
+                          saved,
+                        ],
+                      };
+                    })
+                  }
+                />
+              )}
               {!venue && detail?.visited && detail.prepared ? (
                 <button
                   type="button"
