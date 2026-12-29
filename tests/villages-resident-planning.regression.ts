@@ -961,6 +961,24 @@ await runCase("resident-planning/catchup", async () => {
     },
   ]);
   assert.deepEqual(recovered, result, "the same purchased reply validates for recovery");
+  const greeting = {
+    encounter: { opportunityId: opportunity.id, lines: [{ id: "hello", speakerId: "mara", text: "Anyone here?" }] },
+  };
+  const savedGreeting = f.service.handler.recoverSavedResult(input, [savedStep(opportunity.id, greeting)]);
+  f.payload(greeting);
+  const freshGreeting = await f.service.handler.generate(input);
+  assert.deepEqual(freshGreeting, savedGreeting);
+  for (const response of [freshGreeting, savedGreeting]) {
+    const copy = structuredClone(f.state);
+    const expected = structuredClone(copy);
+    const record = expected.returnCatchup!.batch!.records![0];
+    record.status = "rejected";
+    record.error = "The reply did not establish a meeting.";
+    expected.processedActionIds.push(opportunity.id);
+    f.service.handler.apply(copy, input, response, { retrying: false });
+    assert.deepEqual(copy, expected, "Only the unusable opportunity settles. No fiction or effects publish.");
+    assert.equal(coerceVillageState(copy).returnCatchup!.batch!.records![0].status, "rejected");
+  }
   f.service.handler.apply(f.state, input, result, { retrying: false });
   assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
   assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);
@@ -968,7 +986,7 @@ await runCase("resident-planning/catchup", async () => {
   assert.equal(f.views("mara")[0].version.text, "Quiet, thank you.");
   assert.doesNotMatch(f.calls[0].find(({ role }: { role: string }) => role === "system").content, /visible-action/);
   assert(!f.state.socialOutbox?.length);
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, 3, "Applying a saved reply does not dispatch a model request.");
   assert.equal(coerceVillageState(f.state).returnCatchup!.capture!.episodeRevision, f.state.episodes.revision);
 });
 await runCase("resident-planning/private-continuity", async () => {

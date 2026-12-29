@@ -47,6 +47,7 @@ import {
   meetingProof,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
+  UnsubstantiatedEncounter,
 } from "../../domain/rules/resident-narration.js";
 import {
   answerIdentity,
@@ -1833,14 +1834,28 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               )
             : next;
         const fiction = {
-            ...(proposal.discovery ? { discovery: proposal.discovery } : {}),
-            ...(proposal.encounter ? { encounter: proposal.encounter } : {}),
-            ...(proposal.reflection ? { reflection: proposal.reflection } : {}),
-            keep: proposal.keep,
-            requires: proposal.requires,
-            commands: proposal.commands,
-          },
+          ...(proposal.discovery ? { discovery: proposal.discovery } : {}),
+          ...(proposal.encounter ? { encounter: proposal.encounter } : {}),
+          ...(proposal.reflection ? { reflection: proposal.reflection } : {}),
+          keep: proposal.keep,
+          requires: proposal.requires,
+          commands: proposal.commands,
+        };
+        let accepted;
+        try {
           accepted = acceptResidentNarration(target, capture, fiction, saved.responseDigest, at);
+        } catch (error) {
+          // Reapplying a purchased transcript cannot supply the missing evidence. Settle only this
+          // opportunity with the worker's normal receipt, without publishing any part of the proposal.
+          if (!(error instanceof UnsubstantiatedEncounter) || !input.catchup || !capture.historical || replayed)
+            throw error;
+          const record = state.returnCatchup?.batch?.records?.find((row) => row.opportunityId === opportunity.id);
+          if (!record || (record.status !== "queued" && record.status !== "held") || record.outcome) throw error;
+          record.status = "rejected";
+          record.error = "The reply did not establish a meeting.";
+          state.processedActionIds = [...state.processedActionIds, opportunity.id].slice(-256);
+          return;
+        }
         memoryRequire(
           !accepted.held,
           "Resident activity held: " + accepted.rejected.map((row) => row.id + ": " + row.reason).join("; "),

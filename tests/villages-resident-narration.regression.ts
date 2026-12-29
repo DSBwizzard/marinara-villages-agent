@@ -9,6 +9,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../packages/vill
 import {
   captureResidentNarration,
   acceptResidentNarration,
+  UnsubstantiatedEncounter,
 } from "../packages/villages/src/server/domain/rules/resident-narration.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
@@ -1363,6 +1364,25 @@ await runCase("resident-narration/catchup-private-replay", () => {
 await runCase("resident-narration/catchup-dialogue-perspectives", () => {
   const f = fixture();
   const capture = captureResidentNarration(f.state, f.opportunity, true);
+  const before = structuredClone(f.state);
+  const first = f.ordinary.encounter.lines[0]!;
+  for (const lines of [[first], [first, { ...first, id: "again", text: "Still there?" }]]) {
+    const oneVoice = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
+    const accept = (source: typeof capture) =>
+      acceptResidentNarration(f.state, source, oneVoice, memoryHash(oneVoice), later);
+    assert.throws(() => accept(capture), UnsubstantiatedEncounter);
+    assert.throws(() => accept(f.capture()), /encounter needs a visible deed or two actual speakers/);
+    assert.deepEqual(f.state, before, "A rejected greeting cannot create a meeting or a witness memory.");
+  }
+  const deed = {
+    ...f.ordinary,
+    encounter: {
+      ...f.ordinary.encounter,
+      lines: [{ id: "wave", kind: "narration", actors: ["leo"], text: "Leo waves to Mara." }],
+    },
+  };
+  const seen = acceptResidentNarration(structuredClone(f.state), capture, deed, memoryHash(deed), later);
+  assert(!seen.held && seen.episode, "One visible action can stand alone.");
   const reply = {
     ...f.ordinary,
     keep: [

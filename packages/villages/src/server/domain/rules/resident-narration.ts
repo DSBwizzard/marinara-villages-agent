@@ -68,6 +68,8 @@ import { capturedSceneCalendar } from "./scene-calendar.js";
 import { readNarrationNativeCommand } from "./narration-command-contract.js";
 import { ObsoleteBackgroundWork, RESIDENT_SOURCE_REQUIRED } from "./work-failure.js";
 
+export class UnsubstantiatedEncounter extends Error {}
+
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
 // A private view can cite seven contributions plus the listener's own reaction.
@@ -878,14 +880,15 @@ function prepareResidentNarration(
         kind: line.kind ?? "dialogue",
       })) ?? (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
     parsed = segments.length ? readNarrationReply({ segments, keep: value.keep }, actorIds) : undefined;
-  memoryRequire(
-    !value.encounter ||
-      !!soloEntry ||
-      !!soloWish ||
-      parsed!.segments.some((line) => line.kind === "narration" && line.actors?.length === 1) ||
-      new Set(parsed!.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size >= 2,
-    "encounter needs a visible deed or two actual speakers",
-  );
+  if (
+    value.encounter &&
+    !soloEntry &&
+    !soloWish &&
+    !parsed!.segments.some((line) => line.kind === "narration" && line.actors?.length === 1) &&
+    new Set(parsed!.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size < 2
+  ) {
+    throw new UnsubstantiatedEncounter("Memory: encounter needs a visible deed or two actual speakers");
+  }
   for (const line of parsed?.segments ?? [])
     if (line.kind === "narration" && line.actors)
       memoryRequire(
