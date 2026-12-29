@@ -668,6 +668,25 @@ export function sceneAppointmentFacts(
   };
 }
 
+/** Only display terms the player could read in the resident's Agenda. Never project private bookings or edit tokens. */
+export function nextKnownAppointment(world: VillageState, now: Date) {
+  const player = continuityActor(world, "player");
+  if (!player || !world.residentPlans.appointments?.length) return;
+  const candidates = currentAppointments(world, dateAt(world, now))
+    .filter((row) => !row.cancelled && row.playerIncarnation === player.incarnation)
+    .sort((a, b) => a.time.date.localeCompare(b.time.date) || a.time.startMinute - b.time.startMinute);
+  const checked = new Map<string, AgendaWeek["confirmed"]>();
+  for (const row of candidates) {
+    const id = row.resident.id;
+    if (!checked.has(id)) checked.set(id, agendaWeek(world, id, now, false).confirmed);
+    const meeting = checked.get(id)?.find((item) => item.id === row.id);
+    if (!meeting?.time || !meeting.place) continue;
+    const { date, startMinute, endMinute } = meeting.time;
+    const name = world.villagers.find((person) => person.characterId === id)!.cardSnapshot.name;
+    return { name, activity: meeting.activity, date, startMinute, endMinute, place: meeting.place };
+  }
+}
+
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
   const { resident, actor, player, known, pending, disclosures } = knownAgenda(world, actorId, now, true);
   const at = dateAt(world, now);

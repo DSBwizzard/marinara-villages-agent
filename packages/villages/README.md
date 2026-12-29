@@ -184,6 +184,8 @@ On returning, earlier replies remain saved and your draft stays unsent. A small 
 
 Saved and interrupted supported requests keep their admitted time, evidence, allowance and recovery controls.
 
+Open **Today** on the map to see the next confirmed appointment whose details you remember, a visiting guest and unread mail when available. You can open Simulation here to review Activity and its cost before choosing a pace. Each update can use a paid retry.
+
 ## Get to know the residents
 
 People shows each Villager’s assigned sleeping place and workplace under Home and work. The listing follows assignment changes immediately. You still need permission to enter restricted Zones.

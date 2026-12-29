@@ -297,9 +297,9 @@ await withBrowser(browser, async () => {
         await expect(group.getByRole("button")).toHaveCount(4);
         await expect(only).toHaveAttribute("aria-pressed", String(!legacy));
         await expect(only).toContainText("Agendas Only");
-        const intro = main.getByText(
-          "Villages simulates Villagers' life while Marinara runs, and catches up after being offline.",
-          { exact: true },
+        const intro = main.getByText(/Each update can use one call and one paid retry/);
+        await expect(intro).toContainText(
+          legacy ? "Offline catch-up is disabled." : "Catch-up shares the daily limit.",
         );
         await expect(intro).toBeVisible();
         await expect(main.getByRole("spinbutton")).toHaveCount(0);

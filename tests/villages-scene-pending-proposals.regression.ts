@@ -12,6 +12,7 @@ import {
   suggestedMeetingTimes,
   confirmAgendaAppointment,
   agendaWeek,
+  nextKnownAppointment,
   repairSceneAppointment,
 } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
@@ -557,6 +558,9 @@ await runCase("scene-proposals/counter", async () => {
       },
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).confirmed?.[0]?.activity, "Compare atlases");
+    const upcoming = nextKnownAppointment(await world(), new Date());
+    assert.equal(upcoming?.activity, "Compare atlases");
+    assert(!("token" in upcoming!));
     await discuss(
       "Compare atlases",
       "What about the atlases?",
@@ -565,6 +569,7 @@ await runCase("scene-proposals/counter", async () => {
     );
     const cancelled = await world();
     assert(!agendaWeek(cancelled, "mara", new Date(), false).confirmed?.length);
+    assert.equal(nextKnownAppointment(cancelled, new Date()), undefined);
     assert(cancelled.residentPlans.appointments?.find((a) => a.id === booked.id)?.cancelled);
     assert(
       !captureSceneAttendance(cancelled, booked.time.venueId, new Date("2026-11-11T12:35:00Z")).occupants.some(

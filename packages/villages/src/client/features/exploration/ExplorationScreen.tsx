@@ -13,6 +13,12 @@ import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PlacesDirectory } from "./PlacesDirectory.js";
+import { ModalDialog } from "../../shared/ModalDialog.js";
+import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
+
+function villageHour(minutes: number) {
+  return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+}
 
 type MarkerDraft = {
   mapId: string;
@@ -72,6 +78,11 @@ export function ExplorationScreen({
   } = controller;
   useLetterFont("lora");
   const inScene = !!room && room.status !== "closed";
+  const [todayOpen, setTodayOpen] = useState(false);
+  const meeting = snapshot?.nextAppointment;
+  const visit = snapshot?.visitorNotice;
+  const visitorPlace = snapshot?.settings.venues.find((place) => place.id === visit?.venueId);
+  const pace = snapshot?.settings.backgroundPace ?? "off";
   const showAllMaps = overviewRequested && !inScene && !mobile;
   const directoryVenue = useRef<string | null>(null);
   const mapChoice = useRef<HTMLButtonElement>(null);
@@ -251,6 +262,15 @@ export function ExplorationScreen({
         <span className={`${ELEMENT_TAG}-home-bar-actions`}>
           <button
             type="button"
+            className={ELEMENT_TAG + "-today"}
+            disabled={!!markerDraft || busy || !snapshot}
+            onClick={() => setTodayOpen(true)}
+            aria-haspopup="dialog"
+          >
+            Today{meeting ? " •" : ""}
+          </button>
+          <button
+            type="button"
             className={ELEMENT_TAG + "-mailbox-launch"}
             aria-label={snapshot?.mailboxUnread ? "Mailbox, unread mail" : "Mailbox"}
             title="Mailbox"
@@ -265,6 +285,85 @@ export function ExplorationScreen({
           </button>
         </span>
       </div>
+      {todayOpen && snapshot ? (
+        <ModalDialog title="Today" compact scrollBody onClose={() => setTodayOpen(false)}>
+          <div className={ELEMENT_TAG + "-today-page"}>
+            <strong>
+              {snapshot.village.dateLabel} {snapshot.village.weather}
+            </strong>
+            {meeting ? (
+              <section>
+                <h3>Next appointment</h3>
+                <p>
+                  {meeting.name} — {meeting.activity}
+                </p>
+                <p>
+                  {meeting.date} {villageHour(meeting.startMinute)}–{villageHour(meeting.endMinute)} at {meeting.place}
+                </p>
+              </section>
+            ) : (
+              <p>No upcoming appointments to show.</p>
+            )}
+            {visit ? (
+              <p>
+                {visit.name ?? "A visitor"} at{" "}
+                {visitorPlace && !inScene ? (
+                  <button
+                    type="button"
+                    className={ELEMENT_TAG + "-button"}
+                    disabled={busy}
+                    onClick={() => {
+                      setTodayOpen(false);
+                      openMapVenue(visitorPlace);
+                    }}
+                  >
+                    {visit.venueName}
+                  </button>
+                ) : (
+                  visit.venueName
+                )}
+              </p>
+            ) : null}
+            {snapshot.mailboxUnread ? (
+              <button
+                type="button"
+                className={ELEMENT_TAG + "-button"}
+                onClick={() => {
+                  setTodayOpen(false);
+                  controller.setMailboxOpen(true);
+                }}
+              >
+                Read new mail
+              </button>
+            ) : null}
+            <section>
+              <h3>Activity — {VILLAGE_ACTIVITY_POLICY[pace]?.label ?? "Check settings"}</h3>
+              <p>
+                {pace === "off"
+                  ? "Agendas still run. Turn on Activity for independent outings, conversations and letters."
+                  : snapshot.settings.villageLife?.mode === "visible"
+                    ? "Residents make independent plans while you play."
+                    : snapshot.settings.villageLife?.returnLimit === 0
+                      ? snapshot.settings.villageLife.mode === "continuous"
+                        ? "Residents can meet while Marinara runs. Offline catch-up is off."
+                        : "Offline catch-up is off."
+                      : "Residents can make plans and meet while you’re away. You may hear about it later."}
+              </p>
+              <button
+                type="button"
+                className={ELEMENT_TAG + "-button"}
+                disabled={busy}
+                onClick={() => {
+                  setTodayOpen(false);
+                  openMenu("simulation");
+                }}
+              >
+                Review Activity costs and settings
+              </button>
+            </section>
+          </div>
+        </ModalDialog>
+      ) : null}
       {placingPlace || markerDraft ? (
         <div className={ELEMENT_TAG + "-maps-toolbar"}>
           {placingPlace ? (

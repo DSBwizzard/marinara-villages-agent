@@ -21,6 +21,14 @@ await withBrowser(browser, async () => {
     await mockEngineLookups(page);
     const state = structuredClone(base);
     state.mailboxUnread = true;
+    state.nextAppointment = {
+      name: "Mei",
+      activity: "Compare atlases",
+      date: "2027-05-27",
+      startMinute: 545,
+      endMinute: 605,
+      place: "Pier",
+    };
     state.settings.menuAppearance = width === 320 ? "night" : "day";
     state.village.weather = "Light rain";
     state.village.name = "Maple House";
@@ -215,6 +223,12 @@ await withBrowser(browser, async () => {
     await expect(page.locator("." + P + "-maps-toolbar")).toHaveCount(0);
     mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/controls-${width}.png`) });
+    await page.getByRole("button", { name: /^Today/ }).click();
+    const todayPanel = page.getByRole("dialog", { name: "Today", exact: true });
+    await expect(todayPanel.getByText("Mei — Compare atlases")).toBeVisible();
+    await expect(todayPanel.getByText("2027-05-27 09:05–10:05 at Pier")).toBeVisible();
+    await expect(todayPanel.getByRole("button", { name: "Read new mail" })).toBeVisible();
+    await todayPanel.getByRole("button", { name: /Close/ }).click();
     state.mailboxUnread = false;
     await page.getByRole("button", { name: "Mailbox, unread mail", exact: true }).click();
     await page
