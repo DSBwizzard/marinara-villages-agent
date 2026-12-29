@@ -44,6 +44,18 @@ await withBrowser(browser, async () => {
     });
     state.settings.venues = state.settings.venues.slice(0, 2);
     state.settings.venues[0].name = "Lobby";
+    state.placeProjects = [
+      {
+        venueId: state.settings.venues[0].id,
+        at: state.village.instant,
+        revision: 1,
+        goal: "Restore the clock",
+        together: "Mei",
+        progress: "Found a spring",
+        next: "Bring the winding key",
+        finished: false,
+      },
+    ];
     state.settings.venues[1].name = "Corner Café";
     Object.assign(state.settings.venues[1].presentation, { mapId: "map-street", x: 0.5, y: 0.5 });
     const writes = [];
@@ -236,7 +248,14 @@ await withBrowser(browser, async () => {
     await expect(todayPanel.getByText("Mei — Compare atlases")).toBeVisible();
     await expect(todayPanel.getByText("2027-05-27 09:05–10:05 at Pier")).toBeVisible();
     await expect(todayPanel.getByRole("button", { name: "Read new mail" })).toBeVisible();
-    await todayPanel.getByRole("button", { name: /Close/ }).click();
+    await expect(todayPanel.getByText("Bring the winding key")).toBeVisible();
+    await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/today-${width}.png`) });
+    await todayPanel.getByRole("button", { name: "Open Lobby" }).click();
+    await expect(page.getByText(/In progress.*Restore the clock/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Update project" })).toBeVisible();
+    await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/project-${width}.png`) });
+    await mount();
+    await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();
     state.mailboxUnread = false;
     await page.getByRole("button", { name: "Mailbox, unread mail", exact: true }).click();
     await page

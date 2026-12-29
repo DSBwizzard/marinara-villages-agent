@@ -314,6 +314,8 @@ Opening REPAIR and applying ordinary corrections preserve unfinished Scenes, acc
 
 ## Projects at a Venue
 
+The map’s **Today** page links to your most recently updated unfinished project with a next step.
+
 Choose **Start a project** on a Venue’s overview to keep a personal record of what you’re making there. Write who helped, what changed and an optional next step. **Update project** edits that same record. Mark it **Finished** to leave the result on the overview. You can reopen it by clearing the check.
 
 Your project stays in the Village save. The GM and residents do not receive these notes. Invite someone in a Scene and use **Do** to work on the place. Check the room after the action to see what actually changed. Marking a project finished leaves the room, appointments and Wishes alone.

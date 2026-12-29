@@ -80,6 +80,8 @@ export function ExplorationScreen({
   const inScene = !!room && room.status !== "closed";
   const [todayOpen, setTodayOpen] = useState(false);
   const meeting = snapshot?.nextAppointment;
+  const project = snapshot?.placeProjects?.findLast((entry) => !entry.finished && entry.next.trim());
+  const projectPlace = project && snapshot.settings.venues.find((place) => place.id === project.venueId);
   const visit = snapshot?.visitorNotice;
   const visitorPlace = snapshot?.settings.venues.find((place) => place.id === visit?.venueId);
   const pace = snapshot?.settings.backgroundPace ?? "off";
@@ -323,6 +325,27 @@ export function ExplorationScreen({
                   visit.venueName
                 )}
               </p>
+            ) : null}
+            {project && projectPlace ? (
+              <section>
+                <h3>{project.goal}</h3>
+                <p>{project.next}</p>
+                {inScene ? (
+                  projectPlace.name
+                ) : (
+                  <button
+                    type="button"
+                    className={ELEMENT_TAG + "-button"}
+                    disabled={busy}
+                    onClick={() => {
+                      setTodayOpen(false);
+                      openMapVenue(projectPlace);
+                    }}
+                  >
+                    Open {projectPlace.name}
+                  </button>
+                )}
+              </section>
             ) : null}
             {snapshot.mailboxUnread ? (
               <button
