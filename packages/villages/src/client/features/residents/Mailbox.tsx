@@ -220,6 +220,19 @@ function LetterPages({
   );
 }
 
+function deliveryLabel(message: PersonalLetter["message"] | MailboxView["letters"][number]["message"]) {
+  if (message.withheld) return "Unavailable";
+  if (message.retryAvailable) return "Saved, needs attention";
+  if (message.status === "delivered") {
+    if (message.replyStatus === "unavailable") return "Delivered, reply unavailable";
+    if (message.replyStatus === "received") return "Delivered, reply received";
+    return message.replyStatus === "none" ? "Delivered, no reply" : "Delivered";
+  }
+  if (message.status === "undeliverable") return "Undeliverable";
+  if (message.status === "cancelled") return "Cancelled";
+  return "Saved, sending";
+}
+
 export function Mailbox({
   open,
   snapshot,
@@ -783,6 +796,10 @@ export function Mailbox({
               {view?.recoveryTotal ? <h4>Recovery</h4> : null}
               {(view?.recovery ?? []).map((row) => (
                 <article key={row.messageId}>
+                  <strong>To {row.recipient}</strong>{" "}
+                  <time dateTime={row.at}>
+                    {new Date(row.at).toLocaleString(undefined, { timeZone: snapshot.village.timeZone })}
+                  </time>
                   <ErrorNotice
                     action="processLetter"
                     message={row.label}
@@ -850,6 +867,7 @@ export function Mailbox({
                   />
                   <span>
                     <strong>{thread.residentName}</strong>
+                    {message.fromId === "player" && !message.withheld && <small>{deliveryLabel(message)}</small>}
                     <small>
                       {message.withheld
                         ? "Unavailable"
@@ -1021,6 +1039,7 @@ export function Mailbox({
                     portraitName={selected.message.fromId !== "player" ? selected.thread.residentName : undefined}
                   />
                 )}
+                {selected.message.fromId === "player" && <p role="status">{deliveryLabel(selected.message)}</p>}
                 {selected.message.visitRequest && (
                   <p>{selected.message.visitRequest === "invite" ? "Invited to visit" : "Asked for space"}</p>
                 )}
@@ -1038,9 +1057,12 @@ export function Mailbox({
                   selected.message.read &&
                   !selected.thread.former &&
                   people.some((person) => person.id === selected.thread.residentId) ? (
-                    <button type="button" onClick={() => write(selected.thread.residentId)}>
-                      Write back
-                    </button>
+                    <>
+                      <button type="button" onClick={() => write(selected.thread.residentId)}>
+                        Write back
+                      </button>
+                      <small>Meeting up? Confirm the time in a Scene or Agenda. A letter alone doesn’t book it.</small>
+                    </>
                   ) : null}
                   {selected.message.retryAvailable ? (
                     <button

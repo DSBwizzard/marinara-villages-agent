@@ -189,6 +189,11 @@ export async function packagedSceneServer(
     }),
     chatComplete: async (messages: any[], _options?: unknown) => {
       calls++;
+      if (messages.some((row) => row.content.includes("Private direction only. Nobody heard the player speak."))) {
+        assert(messages.some((row) => row.content === "## Current player submission"));
+        assert(!messages.some((row) => row.content.includes("Write the public scene directly")));
+        return { content: "A moment passes.", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 10 } };
+      }
       if (messages.some((row) => row.content.includes("Write the public scene directly"))) {
         assert(messages.some((row) => row.content === "## Current player submission"));
         return {

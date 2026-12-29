@@ -694,7 +694,7 @@ export function createSceneWriting({
                   ? " Credit the original speaker or witnessed deed even when someone retells it differently. Distinguish what someone chose then from what they want now. Leave unknowns open."
                   : ""),
             },
-            ...(!remote && !solo
+            ...(!remote && !solo && !passage?.privateGuidance
               ? [
                   {
                     text:
@@ -798,6 +798,7 @@ export function createSceneWriting({
         const wishSpeakers =
           reaction && !unaware.size ? named.filter((id) => village.villagers.some((v) => v.characterId === id)) : [];
         const canHearAnswer = remote && singleSpeech && !selectedContext.protections.length;
+        const firstEditable = Object.keys(room).find((id) => !room[id].repair);
         const format = remote
           ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
@@ -806,14 +807,16 @@ export function createSceneWriting({
           "Show its outcome once. It can fail. Keep concealed details private." +
           (passage.meetLocal
             ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
-              "\n[room new] What is now here and where it is." +
-              (Object.values(room).some((target) => !target.repair)
-                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left when an entire [room N] line is gone."
+              "\n[room new] What is now here and where it is. Never assign a number to a new detail." +
+              (firstEditable
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true. Use each listed number at most once.\n[remove N] Describe what left on this same line. Never write a bare tag. Format example only: [remove " +
+                  firstEditable +
+                  "] The shelf is empty again."
                 : "") +
               (Object.values(room).some((target) => target.repair)
                 ? "\n[repair N] Show the result of fixing or clearing damage. Use [room new] for separate objects left behind."
                 : "") +
-              "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. Never restore old details from memory." +
+              "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. If nothing changed, give only the story. Never restore old details from memory." +
               (reaction
                 ? " A Room line is the deed. Use [action player]: only for a different witnessed deed. Never add an action summary."
                 : "")
@@ -843,7 +846,11 @@ export function createSceneWriting({
               writerInput
             : passage.privateGuidance || solo
               ? [
-                  attempt ? "Resolve only the listed attempts. " + outcome : "No player action or handoff.",
+                  attempt
+                    ? "Resolve only the listed attempts. " + outcome
+                    : passage.privateGuidance
+                      ? "Private direction only. Nobody heard the player speak. Do not quote, answer or give these words to someone else. Let the moment pass quietly."
+                      : "No player action or handoff.",
                   JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
                 ].join("\n")
               : [
@@ -973,7 +980,7 @@ export function createSceneWriting({
             ...(passage.meetLocal
               ? [
                   {
-                    text: "Only if Do actually meets a supporting local, start their first contribution with [meet Name | public role]. Include their greeting or reaction there. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
+                    text: "Use only speakers present here. A name in a memory or across a door is not a speaker. Only if Do actually meets a supporting local, start their first contribution with [meet Name | public role]. Include their greeting or reaction there. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
                   },
                 ]
               : []),

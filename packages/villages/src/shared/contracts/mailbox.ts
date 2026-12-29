@@ -19,6 +19,7 @@ export type PersonalMailSummary = {
   read: boolean;
   withheld?: "protection-changed";
   replyPending: boolean;
+  replyStatus?: "received" | "unavailable" | "none";
   error?: string;
   processingDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   retryAvailable: boolean;
@@ -43,6 +44,8 @@ export type MailboxView = {
     threadId: string;
     messageId: string;
     label: string;
+    recipient: string;
+    at: string;
     reinterpretRequired: boolean;
     processingDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   }[];

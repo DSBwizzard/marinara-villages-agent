@@ -141,6 +141,13 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
     );
   }
   function summary(message: MailboxMessage) {
+    const reply = state.messages[message.id + ":reply"];
+    const received =
+      reply?.replyTo === message.id &&
+      reply.status === "delivered" &&
+      reply.to.id === "player" &&
+      reply.from.id === message.to.id &&
+      reply.from.incarnation === message.to.incarnation;
     const job = jobByMessage.get(message.id),
       retryAvailable = canRecover(message),
       known = message.from.id === "player" || !!message.readAt;
@@ -153,6 +160,15 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       at: message.at,
       status: message.status,
       read: !!message.readAt,
+      ...(message.from.id === "player" && message.status === "delivered" && !message.withheld
+        ? {
+            replyStatus: !received
+              ? ("none" as const)
+              : reply.withheld
+                ? ("unavailable" as const)
+                : ("received" as const),
+          }
+        : {}),
       ...(message.withheld ? { withheld: message.withheld } : {}),
       replyPending:
         message.from.id === "player" &&
@@ -252,6 +268,8 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
             token,
             threadId: mailboxThreadId(peer(message).id),
             messageId: message.id,
+            recipient: threadInfo(message).residentName,
+            at: message.at,
             label: "Couldn’t confirm letter processing.",
             reinterpretRequired: false,
             processingDiagnostic,

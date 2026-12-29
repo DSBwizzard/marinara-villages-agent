@@ -4,6 +4,7 @@ import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import {
   onlySpokenSceneDraft,
+  sceneDraftParts,
   sceneDraftSpeech,
   type SceneComposition,
   type SceneMode,
@@ -704,6 +705,8 @@ export function RoomPanel({
   const canCompose = canDraft && !historyOpen && !waitingToCompose;
   const canSend = canCompose && !contactRecovery && !agendaWaiting;
   const spoken = sceneDraftSpeech(draft, draftComposition);
+  const privateSay =
+    !spoken.length && !!draft.trim() && sceneDraftParts(draft, draftComposition).every(({ kind }) => kind === "say");
   const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
   const visits = travel ? [travel, ...(travel.alternatives ?? [])] : [];
@@ -1784,6 +1787,25 @@ export function RoomPanel({
               <p className={`${ELEMENT_TAG}-scene-spoken-preview`}>
                 Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
               </p>
+            ) : canCompose && privateSay ? (
+              <div className={`${ELEMENT_TAG}-scene-spoken-preview`}>
+                Only the GM sees this.{" "}
+                {/["“”\r\n]/u.test(draft) ? (
+                  "Quote speech on each line."
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const value = '"' + draft + '"';
+                      onDraft(value, [{ kind: "say", end: value.length }]);
+                      requestAnimationFrame(() => composerRef.current?.switchTo("say"));
+                    }}
+                  >
+                    Quote as speech
+                  </button>
+                )}
+              </div>
             ) : null}
             <div className={`${ELEMENT_TAG}-composer-row`} hidden={waitingToCompose}>
               <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-composer-box`}>

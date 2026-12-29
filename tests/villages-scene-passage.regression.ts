@@ -3547,6 +3547,7 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.at(-2)!.content.includes("[action player]: only"));
       assert(messages.at(-2)!.content.includes("What will someone see"));
       assert(messages.at(-2)!.content.includes("\n[room new] What is now here"));
+      assert(messages.at(-2)!.content.includes("Never assign a number to a new detail."));
       assert(messages.at(-2)!.content.includes("It can fail"));
       assert(messages.at(-2)!.content.includes("hidden coin"));
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
@@ -3591,6 +3592,7 @@ await runCase("scene-passage/cup", async () => {
     };
     const mug = "A split oak table stands by the door, one corner of it ringed with water where a tin mug used to sit.";
     const deed = { ...local, contributions: { attempt: true, words: 0 } };
+    assert.deepEqual(readScenePassage("No room lines\n\n" + gone, deed), readScenePassage(gone, deed));
     const once = readScenePassage("[room 1] " + mug, deed);
     assert(once.value);
     assert.deepEqual(readScenePassage("[room 1] " + mug + "\n\n[action player]: " + mug, deed), once);
