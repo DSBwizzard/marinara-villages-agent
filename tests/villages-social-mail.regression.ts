@@ -377,7 +377,7 @@ await runCase("social-mail/visitor", async () => {
     queueVillagerAgenda: async () => {},
     retireBackgroundResident: () => {},
   });
-  await roster.addVillager("ada", undefined, undefined, f.scope);
+  await roster.addVillager("ada", undefined, undefined, { kind: "visitor", scope: f.scope });
   const promoted = await f.read();
   assert.equal(promoted.visitors?.length, 0);
   assert.equal(promoted.villagers[0].incarnation, input.incarnation);

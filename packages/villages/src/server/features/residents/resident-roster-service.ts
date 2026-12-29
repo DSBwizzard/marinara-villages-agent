@@ -16,6 +16,8 @@ import { randomVillageSeed } from "../../domain/rules/village-clock.js";
 import { MAX_VILLAGERS } from "../../domain/rules/village-limits.js";
 import { snapshotFromCard } from "../../domain/rules/resident-card-snapshot.js";
 import { historyReviewed } from "../../domain/rules/starting-history.js";
+import { canEnterFoundedVillage } from "../../domain/rules/founding-tasks.js";
+import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { clearVisitorLodging, setVisitorVisits } from "../../domain/rules/visitors.js";
 import { clearSleepingZoneTouches } from "../../domain/rules/sleeping-zone-touches.js";
@@ -60,22 +62,26 @@ export function createResidentRoster({
     characterId: string,
     spriteSetupRevision?: number,
     admissionValue?: unknown,
-    scope?: string,
+    source?: { kind: "library" | "visitor"; scope: string },
   ): Promise<void> {
     const admission =
       admissionValue === undefined ? { ...EMPTY_RESIDENT_ADMISSION } : readResidentAdmission(admissionValue);
     if (!admission)
       throw badRequest("Use a homeworld within 120 characters and starting situation within 1,200 characters.");
-    const card = scope ? null : await findVillagerCard(characterId);
-    if (!scope && !card) throw notFound("That character is not in your library.");
+    const movingVisitor = source?.kind === "visitor";
+    const card = movingVisitor ? null : await findVillagerCard(characterId);
+    if (!movingVisitor && !card) throw notFound("That character is not in your library.");
     const village = await readVillageState();
     if (characterId === PROFESSOR_MARI_ID && village.visitorIntroduction && !village.visitorIntroduction.completedAt)
       throw badRequest("Meet Professor Mari on her first visit before moving her in.");
     const worldScope = villageWorldScope(village);
-    if (scope && worldScope !== scope) throw conflict("The Village changed.");
+    if (source && (worldScope !== source.scope || !isVillageFounded(village))) throw conflict("The Village changed.");
+    if (source?.kind === "library" && !canEnterFoundedVillage(village))
+      throw conflict("Finish Founding before adding Villagers.");
     const expectedVisitor = village.visitors?.find((person) => person.characterId === characterId);
     const alreadyResident = village.villagers.some((villager) => villager.characterId === characterId);
-    if (scope && !expectedVisitor && !alreadyResident) throw notFound("That Visitor is no longer here.");
+    if (movingVisitor && !expectedVisitor && !alreadyResident) throw notFound("That Visitor is no longer here.");
+    if (expectedVisitor && !movingVisitor) throw conflict("Use Move in from this Visitor’s profile.");
     if (!alreadyResident && village.villagers.length >= MAX_VILLAGERS) {
       throw badRequest(`A village holds at most ${MAX_VILLAGERS} villagers.`);
     }
@@ -93,7 +99,11 @@ export function createResidentRoster({
       await mutateVillageState((state) => {
         movedIn = false;
         promoted = false;
-        if (villageWorldScope(state) !== worldScope) throw conflict("The Village changed.");
+        if (villageWorldScope(state) !== worldScope || (source && !isVillageFounded(state)))
+          throw conflict("The Village changed.");
+        if (source?.kind === "library" && !canEnterFoundedVillage(state))
+          throw conflict("Finish Founding before adding Villagers.");
+        if (characterId === state.playerPersonaId) throw badRequest("Your Persona already lives here.");
         if (state.villagers.some((villager) => villager.characterId === characterId)) return;
         if (state.villagers.length >= MAX_VILLAGERS) {
           throw badRequest(`A village holds at most ${MAX_VILLAGERS} villagers.`);
@@ -106,7 +116,7 @@ export function createResidentRoster({
         const visitor = state.visitors?.find((person) => person.characterId === characterId);
         if (visitor?.incarnation !== expectedVisitor?.incarnation)
           throw conflict("This Visitor changed. Reopen People.");
-        if (visitor && scope && !visitor.firstMetAt) throw badRequest("Meet this Visitor before moving them in.");
+        if (visitor && !visitor.firstMetAt) throw badRequest("Meet this Visitor before moving them in.");
         state.villagers.push({
           incarnation: visitor?.incarnation ?? incarnation,
           characterId,

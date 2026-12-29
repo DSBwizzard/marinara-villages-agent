@@ -210,7 +210,7 @@ export const EXPLORATION_STYLES = `
 .${P}-maps-grid img { width:100%; aspect-ratio:16/9; object-fit:cover; }
 .${P}-maps-grid strong { padding:12px 12px 4px; }
 .${P}-maps-grid small { padding:0 12px 12px; color:var(--explore-muted); }
-.${P}-maps-empty { position:absolute; top:16px; left:16px; padding:10px 14px; border-radius:7px; background:var(--explore-panel); color:var(--explore-text); }
+.${P}-maps-empty { position:absolute; z-index:2; top:16px; left:16px; max-width:calc(100% - 32px); padding:10px 14px; border-radius:7px; background:var(--explore-panel); color:var(--explore-text); }
 .${P}-maps-settings { margin:16px 0; }
 .${P}-maps-saved-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; border:1px solid var(--border); border-radius:8px; padding:10px; margin:10px 0; }
 .${P}-maps-saved-row img { width:100px; height:64px; object-fit:cover; border-radius:4px; }

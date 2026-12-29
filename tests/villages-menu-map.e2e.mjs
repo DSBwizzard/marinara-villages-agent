@@ -158,6 +158,14 @@ await withBrowser(browser, async () => {
     await expect(mapImage("Maple House")).toBeVisible();
     const streetPresentation = state.settings.venues[1].presentation;
     const housePresentation = state.settings.venues[0].presentation;
+    state.settings.venues[0].presentation = { ...streetPresentation };
+    await mount();
+    const discover = page.locator("." + P + "-maps-empty").getByRole("button", { name: "Explore" });
+    if (mobile) await discover.tap();
+    else await discover.click();
+    await expect(places.getByPlaceholder("New location (optional)")).toBeVisible();
+    await expect(places.getByText(/Maple House — Exploring/)).toBeVisible();
+    assert.equal(writes.length, 0, "Opening Explore never spends an update");
     state.settings.venues[0].presentation = { ...housePresentation, x: 0.5, y: 0.5 };
     state.settings.venues[1].presentation = { ...state.settings.venues[0].presentation };
     await mount();

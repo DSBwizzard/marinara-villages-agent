@@ -195,7 +195,7 @@ export function registerResidentRoutes(engine: VillageRoutes) {
   app.post<{ Params: CharacterParams }>("/visitors/:characterId/move-in", async (request, reply) => {
     try {
       const { scope } = z.object({ scope: scopeId }).strict().parse(request.body);
-      await addVillager(readCharacterId(request.params.characterId), undefined, undefined, scope);
+      await addVillager(readCharacterId(request.params.characterId), undefined, undefined, { kind: "visitor", scope });
       return await buildVillageSnapshot();
     } catch (error) {
       return fail(reply, error, "moving a Visitor in");
@@ -228,14 +228,17 @@ export function registerResidentRoutes(engine: VillageRoutes) {
       }
     },
   );
-  app.post<{ Body: { characterId?: unknown; admission?: unknown; spriteSetupRevision?: number } }>(
+  app.post<{ Body: { characterId?: unknown; admission?: unknown; spriteSetupRevision?: number; scope?: unknown } }>(
     "/villagers",
     async (request, reply) => {
       try {
+        const scope = scopeId.safeParse(request.body?.scope);
+        if (!scope.success) throw badRequest("Reopen People in the current Village.");
         await addVillager(
           readCharacterId(request.body?.characterId),
           request.body?.spriteSetupRevision,
           request.body?.admission,
+          { kind: "library", scope: scope.data },
         );
         return await buildVillageSnapshot();
       } catch (error) {

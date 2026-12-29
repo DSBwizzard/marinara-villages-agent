@@ -323,7 +323,9 @@ export function FoundingVillagerPicker({
         >
           + Add villager
         </button>
-      ) : null}
+      ) : (
+        <p>Start with three. After Founding, open People to add more Villagers or Visitors.</p>
+      )}
       {catalog === null ? (
         <p role="status">Reading character cards…</p>
       ) : !catalog?.length ? (

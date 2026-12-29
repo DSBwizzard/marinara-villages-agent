@@ -56,6 +56,10 @@ export function MapsPanel({
           Add map
         </button>
       </div>
+      <p>
+        New maps start empty. Switch to the map and choose Explore. Visit a location and verify it before making it a
+        Venue.
+      </p>
       {snapshot.settings.maps.map((map) => (
         <div key={map.id} className={P + "-maps-saved-row"}>
           <img src={map.artwork.url} alt="" loading="lazy" />

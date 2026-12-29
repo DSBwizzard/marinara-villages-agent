@@ -494,7 +494,10 @@ export function VillagerDossier({
                                   )}
                                 </ul>
                               ) : (
-                                <p>No home or workplace assigned.</p>
+                                <p>
+                                  No home or workplace assigned. Open a Venue and choose Residents or Workers to make an
+                                  assignment.
+                                </p>
                               )}
                             </Sheet>
                           ) : null}

@@ -424,6 +424,7 @@ export function ExplorationScreen({
           {snapshot ? (
             <PlacesDirectory
               key={snapshot.worldScope}
+              discover={exploreSheet?.discover}
               snapshot={snapshot}
               mapId={selectedMap?.id ?? ""}
               mobile={mobile}
@@ -618,7 +619,25 @@ export function ExplorationScreen({
                       {lastSceneEnding ? <p className={`${ELEMENT_TAG}-status`}>{lastSceneEnding}</p> : null}
                     </div>
                   ) : null}
-                  {!places.length ? <div className={ELEMENT_TAG + "-maps-empty"}>No Venues on this map.</div> : null}
+                  {!places.length && !markerDraft && !placingPlace ? (
+                    <div className={ELEMENT_TAG + "-maps-empty"}>
+                      No Venues on this map.{" "}
+                      {selectedMap && !inScene ? (
+                        <button
+                          type="button"
+                          className={ELEMENT_TAG + "-button"}
+                          disabled={busy}
+                          onClick={(event) => {
+                            explorationOrigin.current = event.currentTarget;
+                            explorationReturnTab.current = "places";
+                            setExploreSheet({ tab: "places", discover: selectedMap.id });
+                          }}
+                        >
+                          Explore
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </MapStage>
               </div>
             </div>

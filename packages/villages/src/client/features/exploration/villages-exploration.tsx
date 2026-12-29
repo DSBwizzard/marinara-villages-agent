@@ -7,7 +7,7 @@ const P = "marinara-capability-villages";
 
 export type ExplorationTab = "map" | "places" | "people" | "more";
 
-export type ExplorationSheet = { tab: "places" | "people" };
+export type ExplorationSheet = { tab: "places" | "people"; discover?: string };
 
 export type ExplorationPin = {
   id: string;

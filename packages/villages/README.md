@@ -248,6 +248,10 @@ A Visitor can arrive during the Village day and stays for two local nights, leav
 
 After you hear a Visitor speak in a Scene, you can write to them in **Mailbox**, including while they’re away. Scenes and letters can change their Perspective just as they can for a Villager. When writing to a Visitor, choose **Invite** to increase their chance of visiting over the next three days or **Ask for space** to pause arrivals for seven days. **Letter only** leaves their visit preference alone. The Visitor can reply in their own words. **Turn visits off** stops appearances and keeps the correspondence available.
 
+After Founding, use **People → Villagers → Add Villager** to select another library card. You can start with up to three residents and grow to twelve. Adding someone prepares history and Agendas and can use paid requests. Select **Residents** or **Workers** at a Venue to arrange a home or workplace. A card already listed as a Visitor follows the Visitor path below.
+
+Switch to a new map and choose **Explore** to look for its first destination. Opening the form is free. Submitting it can use a model request. Visit and verify the location before choosing **Add as Venue**.
+
 After meeting someone, **Character Tools → Move in** adds them to the Villagers with their existing relationship, Memories, letters and artwork. Visitors gain Villager Agendas and Wishes after they move in.
 
 Moving into an occupied home requires your incoming resident and every current housemate to agree to the exact destination and sleeping space. Private rooms retain their individual control; shared rooms use household control. Resident moves take 24 Village hours after approval; your own move applies immediately once the required people agree. Changed membership or room availability holds a scheduled move for renewed review. Cancelling releases its reservation.

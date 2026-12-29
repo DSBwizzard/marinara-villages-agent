@@ -549,7 +549,7 @@ await runCase("starting-history/later-arrivals", async () => {
     await mutate((state) => {
       state.visitors![0].firstMetAt = at;
     });
-    await roster.addVillager("ada", undefined, undefined, scope);
+    await roster.addVillager("ada", undefined, undefined, { kind: "visitor", scope });
     await f.feature.prepare();
     assert.equal(await score("ada", "player"), "Ada has a crush on the player.");
     assert.equal(await score("mara", "player"), "I keep my distance.");

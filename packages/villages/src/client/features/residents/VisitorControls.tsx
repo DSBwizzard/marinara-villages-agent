@@ -23,11 +23,15 @@ async function saveVisitor({ snapshot, setSnapshot }: VisitorPorts, id: string, 
 }
 
 export function AddVisitorDialog({
+  resident,
+  onAdded,
   snapshot,
   setSnapshot,
   scope,
   onClose,
-}: VisitorPorts & { scope: HTMLElement; onClose(): void }) {
+}: VisitorPorts & { resident: boolean; onAdded(): void; scope: HTMLElement; onClose(): void }) {
+  const title = resident ? "Add Villager" : "Add Visitor";
+  const confirm = useConfirmation(snapshot.worldScope);
   const [catalog, setCatalog] = useState<CatalogResponse["characters"]>([]);
   const [choice, setChoice] = useState("");
   const [search, setSearch] = useState("");
@@ -84,7 +88,7 @@ export function AddVisitorDialog({
   const currentPage = Math.min(page, pageCount - 1);
   return (
     <ModalDialog
-      title="Add Visitor"
+      title={title}
       scope={scope}
       className={`${ELEMENT_TAG}-visitor-picker`}
       onClose={onClose}
@@ -99,10 +103,41 @@ export function AddVisitorDialog({
           setBusy(true);
           setError("");
           try {
-            await saveVisitor({ snapshot, setSnapshot }, choice, true);
+            if (resident) {
+              if (
+                !(await confirm(
+                  `Add ${selected.name} as a resident now? Preparing history and Agendas can cost money. This doesn’t assign a home or job.`,
+                  { cancel: "Cancel", confirm: "Add resident" },
+                ))
+              )
+                return;
+              const scope = snapshot.worldScope;
+              const next = await request<VillageSnapshot>("/villagers", {
+                method: "POST",
+                body: JSON.stringify({ scope, characterId: choice }),
+              });
+              setSnapshot((current) => (current?.worldScope === scope && next.worldScope === scope ? next : current));
+            } else await saveVisitor({ snapshot, setSnapshot }, choice, true);
+            onAdded();
             onClose();
           } catch (cause) {
-            setError(messageFrom(cause, "Could not add Visitor."));
+            // A lost response or a failed preparation job can follow a committed admission.
+            // Reconcile membership without submitting or retrying the operation.
+            if (resident) {
+              const current = await request<VillageSnapshot>("").catch(() => null);
+              if (
+                current?.worldScope === snapshot.worldScope &&
+                current.villagers.some((person) => person.characterId === choice)
+              ) {
+                setSnapshot((previous) => (previous?.worldScope === current.worldScope ? current : previous));
+                onAdded();
+                setError(
+                  `${selected.name} now lives here. Close this window and check People or Recover work for unfinished preparation.`,
+                );
+                return;
+              }
+            }
+            setError(messageFrom(cause, resident ? "Could not add Villager." : "Could not add Visitor."));
           } finally {
             setBusy(false);
           }
@@ -195,7 +230,7 @@ export function AddVisitorDialog({
             Cancel
           </button>
           <button type="submit" disabled={!selected || loading || !!loadError || busy}>
-            {busy ? "Adding…" : "Add Visitor"}
+            {busy ? "Adding…" : title}
           </button>
         </footer>
       </form>
@@ -236,7 +271,7 @@ export function VisitorProfileControls({
           onClick={async () => {
             if (
               await confirm(
-                `Make ${person.name} a resident? This changes their role immediately without asking them.`,
+                `Make ${person.name} a resident? This changes their role immediately without asking them. Preparing Agendas can cost money. Choose a home and job separately.`,
                 { cancel: "Cancel", confirm: "Move in" },
               )
             )
@@ -245,7 +280,9 @@ export function VisitorProfileControls({
         >
           Move in
         </button>
-      ) : null}
+      ) : (
+        <small>Meet this Visitor to unlock Move in. Hosting a visit is temporary.</small>
+      )}
       {error ? <ErrorNotice action="person" message={error} /> : null}
     </>
   );
