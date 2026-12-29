@@ -23,6 +23,7 @@ await withBrowser(browser, async () => {
     state.mailboxUnread = true;
     if (width !== 320) state.settings.backgroundPace = width === 390 ? "off" : "quiet";
     state.village.dateLabel = "Wednesday, May 26";
+    state.village.instant = "2027-05-26T06:15:00.000Z";
     state.currentAppointment = {
       name: "Mei",
       activity: "Open the chart room",
