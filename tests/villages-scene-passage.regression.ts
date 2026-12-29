@@ -3608,6 +3608,32 @@ await runCase("scene-passage/cup", async () => {
     const standard = readScenePassage("[remove 1] " + gone, local);
     assert.match(JSON.stringify(standard), /"retire":"ended"/);
     assert.deepEqual(readScenePassage(gone + marker, local), standard);
+    const pureDo = { ...deed, meetLocal: true as const };
+    const opening = "[remove 1]\n\n";
+    assert.deepEqual(readScenePassage(opening + gone, pureDo), readScenePassage("[remove 1] " + gone, pureDo));
+    for (const reserved of [
+      "Mara: Gone.",
+      "“Gone.”",
+      "[private] Gone.",
+      gone + marker,
+      "[room new] A toy.",
+      "No room lines.",
+    ])
+      assert.equal(readScenePassage(opening + reserved, pureDo).value, null);
+    assert.equal(readScenePassage("No room lines\n\n" + opening + "The stool remains.", pureDo).value, null);
+    assert.equal(
+      readScenePassage(opening + gone, { ...pureDo, actors: [], contributions: { words: 1, attempt: true } }).value,
+      null,
+    );
+    assert.equal(
+      readScenePassage(opening + gone, { ...pureDo, contributions: { words: 0, attempt: false } }).value,
+      null,
+    );
+    assert.equal(readScenePassage("[remove 2]\n" + gone, pureDo).value, null);
+    assert.equal(
+      readScenePassage(opening + gone, { ...pureDo, contributions: { words: 1, attempt: true } }).value,
+      null,
+    );
     assert.deepEqual(readScenePassage(gone + marker, { kind: "room", actors: [], room: local.room }), standard);
     assert.doesNotMatch(
       JSON.stringify(readScenePassage(gone + marker, local, undefined, false, undefined, false)),
@@ -3642,7 +3668,7 @@ await runCase("scene-passage/cup", async () => {
         return {
           content:
             (kind === "remove"
-              ? result + "\n\n[remove " + number + "]"
+              ? "[remove " + number + "]\n\n" + result
               : "[room " + (number || "new") + "] " + result) + "\n\nMara: “Careful.”",
           finishReason: "stop",
         };

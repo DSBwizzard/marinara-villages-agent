@@ -356,21 +356,31 @@ export function readScenePassage(
   // A speaker caption can hide a private list, even without an assessment.
   if (scope.kind === "room" && scope.boundedNotes && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
   const removedNotes = prose !== raw;
+  if (scope.room && /\bNo room lines\b/iu.test(prose) && /\[(?:room|remove|repair)\b/iu.test(prose)) return invalid;
   // Drop only the writer's opening no-change label. Retain the observation after it.
   if (scope.room && !scope.privateGuidance && !scope.privateReply) {
     prose = prose.replace(/^No room lines\.?[ \t]*\r?\n(?:[ \t]*\r?\n)?(?=\S)/u, "");
     if (!scope.actors.length)
       prose = prose.replace(/^No room lines—(\p{Ll})/u, (_, first: string) => first.toUpperCase());
   }
-  // The writer can put the removal marker immediately after the opening observation.
+  // A single removal marker can sit beside the opening observation in either order.
   // Never attach it to a caption, speech, another result or a later paragraph.
   if (scope.room && everyoneAware) {
-    const removal = /^([^\r\n]+)\r?\n(?:[ \t]*\r?\n)?(\[remove [1-9]\d*\])(?=\r?\n|$)/u.exec(prose);
+    const onlyAction = scope.contributions
+      ? scope.contributions.attempt && scope.contributions.words === 0
+      : !scope.actors.length;
+    const leading =
+      scope.meetLocal && onlyAction
+        ? /^(\[remove [1-9]\d*\])\r?\n(?:[ \t]*\r?\n)?([^\r\n]+)(?=\r?\n|$)/u.exec(prose)
+        : null;
+    const removal = leading
+      ? [leading[0], leading[2], leading[1]]
+      : /^([^\r\n]+)\r?\n(?:[ \t]*\r?\n)?(\[remove [1-9]\d*\])(?=\r?\n|$)/u.exec(prose);
     if (removal && !/[:\[\]{}<>\p{Quotation_Mark}\x60\\\u2028\u2029]/u.test(removal[1].normalize("NFKC"))) {
       const rest = prose.slice(removal[0].length);
       if (/\[(?:room|remove|repair)\b/iu.test(rest)) return invalid;
       prose = removal[2] + " " + removal[1] + rest;
-    }
+    } else if (leading) return invalid;
   }
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
