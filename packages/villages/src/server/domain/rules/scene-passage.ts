@@ -356,9 +356,12 @@ export function readScenePassage(
   // A speaker caption can hide a private list, even without an assessment.
   if (scope.kind === "room" && scope.boundedNotes && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
   const removedNotes = prose !== raw;
-  // A standalone no-change header isn't narration. Never strip a quotation or speaker line.
-  if (scope.room && scope.contributions?.attempt)
+  // Drop only the writer's opening no-change label. Retain the observation after it.
+  if (scope.room && !scope.privateGuidance && !scope.privateReply) {
     prose = prose.replace(/^No room lines\.?[ \t]*\r?\n(?:[ \t]*\r?\n)?(?=\S)/u, "");
+    if (!scope.actors.length)
+      prose = prose.replace(/^No room lines—(\p{Ll})/u, (_, first: string) => first.toUpperCase());
+  }
   // The writer can put the removal marker immediately after the opening observation.
   // Never attach it to a caption, speech, another result or a later paragraph.
   if (scope.room && everyoneAware) {

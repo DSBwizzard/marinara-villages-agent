@@ -798,7 +798,6 @@ export function createSceneWriting({
         const wishSpeakers =
           reaction && !unaware.size ? named.filter((id) => village.villagers.some((v) => v.characterId === id)) : [];
         const canHearAnswer = remote && singleSpeech && !selectedContext.protections.length;
-        const firstEditable = Object.keys(room).find((id) => !room[id].repair);
         const format = remote
           ? 'Return {"words":"…"} with just the words they call back on one line. Omit names as labels, gestures and narration.'
           : "Write in paragraphs. Use private thoughts only to guide this reply.";
@@ -808,10 +807,8 @@ export function createSceneWriting({
           (passage.meetLocal
             ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
               "\n[room new] What is now here and where it is. Never assign a number to a new detail." +
-              (firstEditable
-                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true. Use each listed number at most once.\n[remove N] Describe what left on this same line. Never write a bare tag. Format example only: [remove " +
-                  firstEditable +
-                  "] The shelf is empty again."
+              (Object.values(room).some((target) => !target.repair)
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true. Use each listed number at most once.\n[remove N] Only when the entire listed detail is gone, describe what left on this same line. Never write a bare tag."
                 : "") +
               (Object.values(room).some((target) => target.repair)
                 ? "\n[repair N] Show the result of fixing or clearing damage. Use [room new] for separate objects left behind."

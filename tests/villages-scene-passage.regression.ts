@@ -3593,6 +3593,10 @@ await runCase("scene-passage/cup", async () => {
     const mug = "A split oak table stands by the door, one corner of it ringed with water where a tin mug used to sit.";
     const deed = { ...local, contributions: { attempt: true, words: 0 } };
     assert.deepEqual(readScenePassage("No room lines\n\n" + gone, deed), readScenePassage(gone, deed));
+    const soloDo = { kind: "room" as const, room: {}, actors: [] };
+    const quiet = readScenePassage("No room lines—nothing has moved.\n\nThe rosemary stirs.", soloDo);
+    assert(quiet.value);
+    assert.deepEqual(quiet, readScenePassage("Nothing has moved.\n\nThe rosemary stirs.", soloDo));
     const once = readScenePassage("[room 1] " + mug, deed);
     assert(once.value);
     assert.deepEqual(readScenePassage("[room 1] " + mug + "\n\n[action player]: " + mug, deed), once);
