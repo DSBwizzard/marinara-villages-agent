@@ -1,8 +1,5 @@
 import type { VillageRoutes } from "../../adapters/http/routes.js";
 import { fail, readPlaceId, readVenueId } from "../../adapters/http/route-support.js";
-import { mutateVillageState } from "../world/village-store.js";
-import { savePlaceProject } from "../../domain/rules/place-project.js";
-import { villageNow } from "../../adapters/time/clock-gate.js";
 import { retryPrivateSpaces } from "../../jobs/private-space-preparation.js";
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import {
@@ -16,18 +13,6 @@ import {
 
 export function registerVenueAccessRoutes(engine: VillageRoutes) {
   const app = engine;
-  app.put<{ Params: { venueId: string }; Body: unknown }>("/venues/:venueId/project", async (request, reply) => {
-    try {
-      const id = readVenueId(request.params.venueId);
-      let saved: ReturnType<typeof savePlaceProject> | undefined;
-      await mutateVillageState((state) => {
-        saved = savePlaceProject(state, id, request.body, villageNow(state.clock?.advanceMs ?? 0).toISOString());
-      });
-      return saved;
-    } catch (error) {
-      return fail(reply, error, "saving your project");
-    }
-  });
   app.put<{ Params: { venueId: string }; Body: unknown }>("/venues/:venueId/layout", async (request, reply) => {
     try {
       return await updateVenueZoneLayout(readPlaceId(request.params.venueId), request.body);

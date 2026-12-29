@@ -495,8 +495,6 @@ export type ReturnCatchupCapture = {
 };
 
 export type VillageState = {
-  placeProjectEpoch?: number;
-  placeProjects?: import("../../../shared/contracts/village.js").PlaceProject[];
   visitors?: VillageVisitor[];
   /** Absent in existing worlds; new founding schedules Mari's first visit. */
   visitorIntroduction?: { sceneId: string; completedAt: string };
@@ -912,8 +910,6 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   worldScope: string;
   mailboxUnread?: boolean;
   playerAgenda?: import("../../../shared/contracts/village.js").VillageSnapshot["playerAgenda"];
-  placeProjectEpoch?: number;
-  placeProjects?: import("../../../shared/contracts/village.js").PlaceProject[];
   sceneChanges?: { sceneId: string; revision: string };
   sceneVenue?: { sceneId: string; venue: VillageSettingsView["venues"][number] };
   opening?: import("../../../shared/contracts/opening.js").OpeningView;

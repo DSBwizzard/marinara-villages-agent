@@ -123,9 +123,6 @@ type PlanData = {
   history: HistoryData;
 };
 function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
-  // Fence even a draft that started before the first note at this Venue.
-  prior.placeProjectEpoch = Math.max(prior.placeProjectEpoch ?? 0, current.placeProjectEpoch ?? 0) + 1;
-  prior.placeProjects ??= [];
   if (placeRegistry(prior) && placeRegistry(current)) {
     prior.worldPlaces.revision = Math.max(prior.worldPlaces.revision, current.worldPlaces.revision) + 1;
     for (const place of Object.values(prior.worldPlaces.places))

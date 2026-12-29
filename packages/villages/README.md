@@ -314,12 +314,6 @@ Short named steps keep each editor within the window. **Previous**, **Next**, **
 
 Opening REPAIR and applying ordinary corrections preserve unfinished Scenes, accepted history and drafts. Leaving a review releases its server preview while keeping the edit draft. If a preview expires, review again before saving. A restored snapshot can reopen its saved idle Scene under its original temporal contract; a draft from another Scene remains available to copy. See the [REPAIR implementation scope](../../docs/repair.md) for supported controls and delivery details.
 
-## Projects at a Venue
-
-Choose **Start a project** on a Venue’s overview to keep a personal record of what you’re making there. Write who helped, what changed and an optional next step. **Update project** edits that same record. Mark it **Finished** to leave the result on the overview. You can reopen it by clearing the check.
-
-Your project stays in the Village save. The GM and residents do not receive these notes. Invite someone in a Scene and use **Do** to work on the place. Check the room after the action to see what actually changed. Marking a project finished leaves the room, appointments and Wishes alone.
-
 ## Wishes
 
 **Wishes** are concrete personal goals, including social desires and individual projects. Villagers can form one during a conversation, while planning an invitation or outing, through correspondence or in private reflection. Only the person making a plan knows the Wish behind it unless they share it. Residents can act on them, reconsider an approach, keep them quietly in the background, fulfill them or withdraw them. The desired interaction must actually happen. If a Villager makes the current Zone part of a new Wish during an encounter, doing something similar elsewhere leaves the Wish open. NPCs can satisfy Wishes without player involvement.

@@ -769,18 +769,6 @@ await runCase("repair/checkpoints", async () => {
   await f.repo.mutateAuthority(
     (s) => {
       s.setting = "Later setting";
-      s.placeProjects = [
-        {
-          venueId: "mill",
-          revision: 1,
-          at: s.setupAt,
-          goal: "Frame the picture",
-          next: "Bring hooks",
-          progress: "",
-          together: "",
-          finished: false,
-        },
-      ];
       s.automaticZonePictures = false;
       delete s.spontaneousEvents;
       s.backgroundPace = "off";
@@ -829,10 +817,7 @@ await runCase("repair/checkpoints", async () => {
   f.reopen();
   const review = await f.api.restore(cp.id, "restore-first");
   assert.equal((await f.read()).setting, "Later setting");
-  assert.equal((await f.read()).placeProjects?.length, 1);
   await f.api.apply(review.id, review.token);
-  assert.deepEqual((await f.read()).placeProjects, []);
-  assert.equal((await f.read()).placeProjectEpoch, 1);
   assert.equal((await f.read()).setting, "Original setting");
   assert.equal((await f.read()).automaticZonePictures, false);
   assert(!(await f.read()).spontaneousEvents);

@@ -57,18 +57,6 @@ await withBrowser(browser, async () => {
     });
     state.settings.venues = state.settings.venues.slice(0, 2);
     state.settings.venues[0].name = "Lobby";
-    state.placeProjects = [
-      {
-        venueId: state.settings.venues[0].id,
-        at: state.village.instant,
-        revision: 1,
-        goal: "Restore the clock",
-        together: "Mei",
-        progress: "Found a spring",
-        next: "Bring the winding key",
-        finished: false,
-      },
-    ];
     state.settings.venues[1].name = "Corner Café";
     Object.assign(state.settings.venues[1].presentation, { mapId: "map-street", x: 0.5, y: 0.5 });
     const writes = [];
@@ -267,7 +255,7 @@ await withBrowser(browser, async () => {
     await expect(agenda.getByRole("listitem").last()).toContainText("Gidget");
     await expect(agenda.getByText("09:00–10:30")).toBeVisible();
     await expect(agenda.getByText("Workshop")).toBeVisible();
-    await expect(agenda).not.toContainText(/mail|Activity|settings|winding key|Light rain|May 26/i);
+    await expect(agenda).not.toContainText(/mail|Activity|settings|Light rain|May 26/i);
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/agenda-${width}.png`) });
     await page.keyboard.press("Escape");
     await expect(agenda).toBeHidden();

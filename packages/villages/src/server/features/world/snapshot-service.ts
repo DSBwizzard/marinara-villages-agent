@@ -234,14 +234,6 @@ export function createVillageSnapshot({
         : {}),
       worldScope: villageWorldScope(village),
       mailboxUnread: hasUnreadMail(village.mailbox),
-      ...(village.placeProjectEpoch ? { placeProjectEpoch: village.placeProjectEpoch } : {}),
-      ...(village.placeProjects?.length
-        ? {
-            placeProjects: village.placeProjects.filter((row) =>
-              village.venues.some((place) => place.id === row.venueId),
-            ),
-          }
-        : {}),
       status: "ready",
       ...(todayAgendasPending(village, now) ? { todayAgendasPending: true as const } : {}),
       clock,
