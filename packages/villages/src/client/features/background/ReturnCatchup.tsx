@@ -199,6 +199,7 @@ export function ReturnCatchup({
   const [readProblem, setReadProblem] = useState<SupportNotice>();
   const [startProblem, setStartProblem] = useState<SupportNotice>();
   const [starting, setStarting] = useState(false);
+  const [agendaRetry, setAgendaRetry] = useState<{ instance: string; problem?: SupportNotice }>();
   const [retrying, setRetrying] = useState(false);
   const [retryProblem, setRetryProblem] = useState<{ batchId: string; message: string }>();
   const previous = useRef({ blocked: false, preparing: false });
@@ -314,6 +315,32 @@ export function ReturnCatchup({
     }
   };
 
+  const failure = agenda?.failure;
+  const retryAgenda = async (weekChoice?: "routine" | "renew") => {
+    if (!failure || starting) return;
+    const { id, expectedAttempt, expectedInstanceId: instance } = failure;
+    setStarting(true);
+    setAgendaRetry({ instance });
+    try {
+      await request("/background/retry", {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          expectedAttempt,
+          expectedInstanceId: instance,
+          actionId: createVillagesClientId(),
+          weekChoice,
+        }),
+      });
+    } catch (cause) {
+      setAgendaRetry({
+        instance,
+        problem: requestNotice(cause, "agenda", messageFrom(cause, "Couldn’t prepare the Agenda.")),
+      });
+    } finally {
+      setStarting(false);
+    }
+  };
   const retryTarget = batch?.savedApplication ?? batch?.retryPreparation ?? batch?.retryGeneration;
 
   const retryCatchup = async () => {
@@ -459,12 +486,37 @@ export function ReturnCatchup({
                         {batch && waiting && !agenda?.working && !agenda?.failure ? (
                           <p>Waiting for Village catch-up to finish</p>
                         ) : null}
-                        {agenda?.failure ? (
-                          <ErrorNotice
-                            action="agenda"
-                            message={agenda.failure.message}
-                            diagnostic={agenda.failure.diagnostic}
-                          />
+                        {failure ? (
+                          <>
+                            <ErrorNotice action="agenda" message={failure.message} diagnostic={failure.diagnostic} />
+                            {!batch && !checking && !settlingScene && !checkProblem && failure.name ? (
+                              <>
+                                {failure.currentWeek ? (
+                                  <>
+                                    <p>{failure.name} can keep their regular routine this week at no cost.</p>
+                                    <button
+                                      type="button"
+                                      disabled={starting}
+                                      onClick={() => void retryAgenda("routine")}
+                                    >
+                                      Use regular routine
+                                    </button>
+                                  </>
+                                ) : null}
+                                <p>Trying again may use model credits.</p>
+                                <button
+                                  type="button"
+                                  disabled={starting}
+                                  onClick={() => void retryAgenda(failure.currentWeek ? "renew" : undefined)}
+                                >
+                                  {starting ? "Preparing…" : "Retry " + failure.name + "’s Agenda"}
+                                </button>
+                                {agendaRetry?.instance === failure.expectedInstanceId && agendaRetry.problem ? (
+                                  <ErrorNotice action="agenda" message={agendaRetry.problem} />
+                                ) : null}
+                              </>
+                            ) : null}
+                          </>
                         ) : null}
                       </li>
                     ) : null}

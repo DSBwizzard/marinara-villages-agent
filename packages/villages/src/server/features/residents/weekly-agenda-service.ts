@@ -5,7 +5,7 @@ import type { villagesLanguageModels } from "../../adapters/models/language-mode
 import type { readVillageLore } from "../../adapters/engine/lorebooks.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
-import type { Handler, Step } from "../../domain/models/background-model.js";
+import type { BackgroundInput, Handler, Job, Step } from "../../domain/models/background-model.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import {
@@ -1037,36 +1037,49 @@ export function createWeeklyAgenda(ports: {
         }
         continue;
       }
-      const input: Input = {
-        ...captureWeek({ ...authority, villagers: [resident] }, today, start, { renew: true, fullVillage: authority }),
-        coverage: true,
-        ...(run?.id ? { historyRun: run.id } : {}),
-        ideas: true,
-        fitOpenings: true,
-        distinctDailyActivities: true,
-      };
-      if (!input.residents.length) continue;
-      let initialError: string | undefined;
-      try {
-        await captureLore(authority, input);
-      } catch {
-        initialError = "Couldn’t load the resident’s Lorebooks.";
-      }
-      await ports.queue({
-        kind: KIND,
-        subjectId,
-        seed: state.seed,
-        revision: backgroundRevision(repeatWeekId ? [CARD_STEP, input.start, repeatWeekId] : [CARD_STEP, input.start]),
-        ...(repeatWeekId ? { repeatWeekId } : {}),
-        automaticDate: input.start,
-        expectedAttempt: prior?.attempt ?? 0,
-        expectedInstanceId: prior?.instanceId ?? null,
-        finite: false,
-        label: `${resident.cardSnapshot.name}’s Agenda`,
-        initialError,
-        input,
-      });
+      await ports.queue(await renewalWork(authority, resident, today, start, prior, false));
     }
+  }
+
+  async function renewalWork(
+    authority: VillageState,
+    resident: VillageState["villagers"][number],
+    today: Date,
+    start: Date,
+    prior: Job | null,
+    routine: boolean,
+  ): Promise<BackgroundInput> {
+    const run = authority.clock?.simulationAt !== undefined ? authority.eventAttempts?.simulation : undefined;
+    const repeatWeekId = repeatingWeek(authority, authority.clock?.lastAdvance?.actionId);
+    const input: Input = {
+      ...captureWeek({ ...authority, villagers: [resident] }, today, start, { renew: true, fullVillage: authority }),
+      coverage: true,
+      ...(run?.id ? { historyRun: run.id } : {}),
+      ideas: true,
+      fitOpenings: true,
+      distinctDailyActivities: true,
+    };
+    if (!input.residents.length) throw conflict("This resident’s Agenda changed.");
+    let initialError: string | undefined;
+    try {
+      if (!routine) await captureLore(authority, input);
+    } catch {
+      initialError = "Couldn’t load the resident’s Lorebooks.";
+    }
+    return {
+      kind: KIND,
+      subjectId: resident.incarnation,
+      seed: authority.seed,
+      revision: backgroundRevision(repeatWeekId ? [CARD_STEP, input.start, repeatWeekId] : [CARD_STEP, input.start]),
+      ...(repeatWeekId ? { repeatWeekId } : {}),
+      automaticDate: input.start,
+      expectedAttempt: prior?.attempt ?? 0,
+      expectedInstanceId: prior?.instanceId ?? null,
+      finite: false,
+      label: `${resident.cardSnapshot.name}’s Agenda`,
+      initialError,
+      input,
+    };
   }
 
   const guards: Pick<Handler, "valid" | "refreshRetryInput"> = {
@@ -1363,6 +1376,29 @@ export function createWeeklyAgenda(ports: {
   };
   const handler: Handler = {
     ...guards,
+    currentWeek(prior, routine, commit) {
+      return admit(async () => {
+        const state = await ports.readVillageState({ memories: true });
+        const { residents, prepared, today, start } = agendaCoverage(state, ports.now());
+        const resident = residents.find((row) => row.incarnation === prior.subjectId);
+        const batch = state.returnCatchup?.batch;
+        if (
+          state.seed !== prior.seed ||
+          !resident ||
+          prepared.includes(resident) ||
+          resident.agenda?.personalizationPending ||
+          calendarReplay(state, today) ||
+          state.clock?.simulationAt !== undefined ||
+          (batch && !["completed", "cancelled"].includes(batch.status)) ||
+          agendaDateKey(start) < prior.highWaterDate
+        )
+          throw conflict("The Agenda changed. Check the current week.");
+        const manual = await ports.job("agenda", resident.characterId);
+        if (manual?.seed === state.seed && ["queued", "running"].includes(manual.status))
+          throw conflict("This resident’s Agenda is already being prepared.");
+        await commit(await renewalWork(state, resident, today, start, prior, routine));
+      });
+    },
     async generate(input: Input) {
       if (input.coverage && input.residents.every(({ slots }) => !slots.length)) return input.residents.map(() => []);
       try {

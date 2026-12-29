@@ -114,6 +114,16 @@ await withBrowser(browser, async () => {
         value = { agenda };
       } else if (path.endsWith("/background/catchup/retry") || path.endsWith("/background/retry")) {
         retryWrites++;
+        if (path.endsWith("/background/retry") && agenda?.failure) {
+          const body = route.request().postDataJSON();
+          assert.equal(body.id, agenda.failure.id);
+          assert.equal(body.expectedInstanceId, "held-week");
+          assert.equal(body.expectedAttempt, 2);
+          assert.equal(body.weekChoice, mobile ? "routine" : "renew");
+          agenda = null;
+          await fulfill(route, { status: 200, json: fixture });
+          return;
+        }
         if (path.endsWith("/background/catchup/retry") && batch?.retryPreparation) {
           const { batchId, opportunityId, actionId, instanceId, attempt } = route.request().postDataJSON();
           assert.equal(batchId, batch.id);
@@ -437,9 +447,25 @@ await withBrowser(browser, async () => {
     await expect(chip).toHaveAccessibleName("Preparing Agendas", { timeout: 8000 });
     await showDetails();
     await expect(details).toContainText("Preparing next week’s Agendas");
-    agenda = null;
-    await expect(chip).toHaveCount(0, { timeout: 8000 });
+    agenda = {
+      expired: true,
+      completed: 1,
+      total: 2,
+      failure: {
+        name: "Mara",
+        message: "The previous request may have been billed.",
+        id: "weekly",
+        expectedAttempt: 2,
+        expectedInstanceId: "held-week",
+        currentWeek: true,
+      },
+    };
+    await expect(details).toContainText("regular routine this week", { timeout: 8000 });
+    await expect(details).toContainText("model credits");
     assert.equal(retryWrites, 3);
+    await details.getByRole("button", { name: mobile ? "Use regular routine" : "Retry Mara’s Agenda" }).click();
+    await expect(chip).toHaveCount(0, { timeout: 8000 });
+    assert.equal(retryWrites, 4);
     await page.close();
   }
 });

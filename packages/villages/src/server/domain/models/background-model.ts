@@ -132,6 +132,8 @@ export type Handler = {
   recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;
   /** A new revision may accept a paid reply only when its captured generation evidence still matches. */
   canReuseSavedReply?(previous: any, next: any): boolean;
+  /** Rebuild a stalled resident's dated week only on a deliberate recovery action. */
+  currentWeek?(prior: Job, routine: boolean, commit: (week: BackgroundInput) => Promise<void>): Promise<void>;
   /** Fill in missing capture data for an explicit retry that will start a new request. */
   refreshRetryInput?(
     input: any,

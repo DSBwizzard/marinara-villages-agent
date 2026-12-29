@@ -146,6 +146,20 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   });
 }
 
+export function canChooseCurrentWeek(job: Job): boolean {
+  return (
+    job.kind === "weekly-agenda" &&
+    !!job.automaticDate &&
+    !job.simulationStep &&
+    record(job.input) &&
+    job.input.coverage === true &&
+    ["failed", "interrupted", "paused"].includes(job.status) &&
+    !job.hasResult &&
+    !job.partialResult &&
+    !job.steps.some((step) => step.response || step.responseRef)
+  );
+}
+
 export function rejectedResidentSourceStep(job: Job): number | undefined {
   const input = record(job.input) ? job.input : undefined;
   const result = record(job.result) ? job.result : undefined;

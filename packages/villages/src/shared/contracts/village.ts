@@ -180,6 +180,7 @@ export type AgendaCatchupView = {
   automaticRetryReason?: string;
   failure?: {
     name: string;
+    currentWeek?: true;
     message: string;
     id: string;
     expectedAttempt: number;

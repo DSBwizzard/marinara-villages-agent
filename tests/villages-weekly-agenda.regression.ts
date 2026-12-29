@@ -1212,6 +1212,121 @@ await runCase("weekly-agenda/return-refresh", async () => {
       await host.stop();
     }
 
+    const interrupted = await packagedSceneServer({
+      configure(world) {
+        world.backgroundPace = "off";
+        world.villagers[0]!.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2026-11-09" });
+      },
+    });
+    const enter = (app: typeof interrupted.app) =>
+      app.inject({
+        method: "POST",
+        url: "/api/villages/background/presence",
+        payload: { sessionId: "week-recovery", visible: true },
+      });
+    const agendaStatus = async (app: typeof interrupted.app) =>
+      (await app.inject("/api/villages/background/catchup")).json().agenda;
+    let interruptedCalls = 0;
+    interrupted.model.chatComplete = async () => {
+      interruptedCalls++;
+      throw new Error("Request interrupted");
+    };
+    try {
+      await enter(interrupted.app);
+      await eventually(async () => !!(await agendaStatus(interrupted.app))?.failure);
+      mock.timers.setTime(Date.parse("2026-11-18T12:00:00Z"));
+      await enter(interrupted.app);
+      const held = await agendaStatus(interrupted.app);
+      assert.equal(held.failure.currentWeek, true);
+      const stalled = interrupted.records.get(held.failure.id).data;
+      // Reproduce an unresolved request with the next week's replacement still held at reopening.
+      stalled.status = "interrupted";
+      stalled.failure = { cause: "unknown_request", stage: "recovery", message: "Uncertain previous request" };
+      stalled.replacement = {
+        seed: stalled.seed,
+        kind: stalled.kind,
+        subjectId: stalled.subjectId,
+        revision: "second-week",
+        label: stalled.label,
+        finite: false,
+        automaticDate: "2026-11-18",
+        input: { ...stalled.input, start: "2026-11-18", end: "2026-11-24" },
+      };
+      assert.equal(interruptedCalls, 1);
+      mock.timers.setTime(Date.parse("2026-12-02T12:00:00Z"));
+      for (const weekChoice of ["routine", "renew"]) {
+        const branch = await packagedSceneServer({ records: structuredClone(interrupted.records) });
+        try {
+          let calls = 0;
+          branch.model.chatComplete = async () => {
+            calls++;
+            return {
+              content: JSON.stringify({
+                activities: ["Walk the path", "Paint a sign", "Water flowers", "Weed the garden", "Check the shutters"],
+              }),
+              finishReason: "stop",
+            };
+          };
+          const before = await agendaStatus(branch.app);
+          assert.equal(before.failure.currentWeek, true);
+          assert.match(before.failure.message, /may have used model credits/);
+          const payload = { ...before.failure, actionId: randomUUID(), weekChoice };
+          const post = (body: object) =>
+            branch.app.inject({ method: "POST", url: "/api/villages/background/retry", payload: body });
+          assert.equal((await post({ ...payload, expectedAttempt: 999 })).statusCode, 409);
+          const manualId = backgroundSlotId({ kind: "agenda", subjectId: "mara" });
+          const pending = await branch.documents.create({
+            id: manualId,
+            packageId: "villages",
+            kind: "background-work",
+            data: {
+              ...stalled,
+              id: "manual",
+              kind: "agenda",
+              subjectId: "mara",
+              status: "running",
+              instanceId: randomUUID(),
+              replacement: undefined,
+              automaticDate: undefined,
+              failure: undefined,
+              steps: [],
+              requests: 0,
+              error: "",
+              input: { weekActionId: "manual" },
+            },
+          });
+          try {
+            const busy = await post(payload);
+            assert.equal(busy.statusCode, 409, busy.body);
+            assert.match(busy.body, /already being prepared/);
+          } finally {
+            await branch.documents.remove("villages", manualId, pending.revision);
+          }
+          assert.equal(calls, 0);
+          const accepted = await post(payload);
+          assert.equal(accepted.statusCode, 200, accepted.body);
+          assert.equal((await post(payload)).statusCode, 200);
+          await eventually(async () => (await agendaStatus(branch.app)) === null);
+          const state = fixtureVillageState(branch.records.get("villages-village").data, branch.records);
+          const agenda = state.villagers[0]!.agenda!;
+          assert.equal(agenda.weeklyFrom, "2026-12-02");
+          assert.equal(agenda.weeklyThrough, "2026-12-08");
+          assert.equal(calls, weekChoice === "routine" ? 0 : 1);
+          assert.equal(branch.records.get(payload.id).data.highWaterDate, "2026-12-02");
+          assert(
+            [...branch.records.values()].some(
+              (r) => r.kind === "background-history" && r.data.instanceId === payload.expectedInstanceId,
+            ),
+          );
+          assert.equal((await post({ ...payload, actionId: randomUUID() })).statusCode, 409);
+        } finally {
+          await branch.stop();
+        }
+      }
+    } finally {
+      await interrupted.stop();
+      mock.timers.setTime(Date.parse("2026-11-10T15:01:00Z"));
+    }
     const capped = await packagedSceneServer({
       configure(world) {
         world.backgroundPace = "off";

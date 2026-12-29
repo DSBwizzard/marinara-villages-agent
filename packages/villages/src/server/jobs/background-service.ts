@@ -68,6 +68,7 @@ import {
 } from "../domain/rules/work-failure.js";
 import {
   backgroundRecoveryState,
+  canChooseCurrentWeek,
   canAutomaticallyRetryBackgroundJob,
   exhaustedProviderFailure,
   isBackgroundInput,
@@ -1814,6 +1815,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     startingHistoryReview?: unknown,
     savedCatchupDigest?: string,
     simulationAction?: "skip" | "recover" | "retry",
+    weekChoice?: "routine" | "renew",
   ): Promise<void> {
     const reviewing = startingHistoryReview !== undefined;
     const documents = villagesDocuments();
@@ -1832,11 +1834,13 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     )
       throw badRequest("Invalid background retry.");
     const action = backgroundRevision(
-      simulationAction
-        ? [expectedInstanceId, actionId, simulationAction]
-        : reviewing
-          ? [expectedInstanceId, actionId, startingHistoryReview]
-          : [expectedInstanceId, actionId],
+      weekChoice
+        ? [expectedInstanceId, actionId, weekChoice]
+        : simulationAction
+          ? [expectedInstanceId, actionId, simulationAction]
+          : reviewing
+            ? [expectedInstanceId, actionId, startingHistoryReview]
+            : [expectedInstanceId, actionId],
     );
     // A newer validator may understand a previously rejected, purchased reply.
     // Recovery is pure and deliberate; an invalid reply still uses the normal retry path.
@@ -1859,6 +1863,51 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         throw conflict("Finish the open history review before retrying.");
     }
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
+    if (weekChoice) {
+      const prepare = handlers.get(savedPrior.kind)?.currentWeek;
+      if (
+        !prepare ||
+        !canChooseCurrentWeek(savedPrior) ||
+        reviewing ||
+        simulationAction ||
+        savedCatchupDigest ||
+        running.has(id)
+      )
+        throw conflict("Check the saved Agenda before preparing another week.");
+      const routine = weekChoice === "routine";
+      await prepare(savedPrior, routine, async (week) => {
+        // A reply may have arrived while gathering this week's context.
+        const latest = await adoptLateResponses(id, savedPrior, documents);
+        if (!canChooseCurrentWeek(latest)) throw conflict("Check the saved Agenda reply before retrying.");
+        makeFinite(week);
+        await changeJob(
+          id,
+          (job) => {
+            if (job?.retryActions.includes(action)) return job;
+            if (
+              !job ||
+              running.has(id) ||
+              slotId(week) !== id ||
+              week.seed !== job.seed ||
+              backgroundRevision(nativeBackgroundJob(job)) !== backgroundRevision(nativeBackgroundJob(savedPrior))
+            )
+              throw conflict("The saved Agenda changed. Check the current week.");
+            // Keep the old attempt in retention. A local routine is already a complete result.
+            const next = fresh(week, job);
+            next.retryActions.push(action);
+            if (routine) {
+              next.result = "basic";
+              next.hasResult = true;
+            } else next.retrying = true;
+            return next;
+          },
+          documents,
+        );
+        superseded.delete(savedPrior.instanceId);
+        launch(id, documents);
+      });
+      return;
+    }
     if (
       simulationAction &&
       ((!savedPrior.simulationStep && simulationAction !== "skip") ||
