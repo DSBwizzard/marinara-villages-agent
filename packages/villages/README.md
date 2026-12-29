@@ -186,7 +186,7 @@ On returning, earlier replies remain saved and your draft stays unsent. A small 
 
 Saved and interrupted supported requests keep their admitted time, evidence, allowance and recovery controls.
 
-Open **Today** on the map to see your current and next confirmed appointments when you remember their details, a visiting guest and unread mail when available. You can open Simulation here to review Activity and its cost before choosing a pace. Each update can use a paid retry.
+Open **Agenda** on the map to see today’s plans across Villagers in time order. The list includes activities they told you about and appointments you confirmed together. A plan can change without you hearing about it. A red dot on the envelope means you have unread mail.
 
 ## Get to know the residents
 
@@ -315,8 +315,6 @@ Short named steps keep each editor within the window. **Previous**, **Next**, **
 Opening REPAIR and applying ordinary corrections preserve unfinished Scenes, accepted history and drafts. Leaving a review releases its server preview while keeping the edit draft. If a preview expires, review again before saving. A restored snapshot can reopen its saved idle Scene under its original temporal contract; a draft from another Scene remains available to copy. See the [REPAIR implementation scope](../../docs/repair.md) for supported controls and delivery details.
 
 ## Projects at a Venue
-
-The map’s **Today** page links to your most recently updated unfinished project with a next step.
 
 Choose **Start a project** on a Venue’s overview to keep a personal record of what you’re making there. Write who helped, what changed and an optional next step. **Update project** edits that same record. Mark it **Finished** to leave the result on the overview. You can reopen it by clearing the check.
 

@@ -27,6 +27,7 @@ import {
   sceneAgendaContext,
   sceneAgendaPlaces,
   agendaWeek,
+  playerAgendaToday,
   repairSceneAppointment,
   applySceneAppointment,
 } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
@@ -1308,6 +1309,7 @@ await runCase("weekly-agenda/visibility", () => {
   ];
   assert.equal(activeAgendaSleep(ordinary, when)?.at(-1)?.activity, "Sleeping");
   const view = (inspect = false) => agendaWeek(world, "mara", when, inspect);
+  assert.deepEqual(playerAgendaToday(world, when), [], "Private routines stay off the map");
   assert.equal(view().days.length, 7);
   assert.deepEqual(
     view().days.flatMap((day) => day.blocks),
@@ -1357,6 +1359,13 @@ await runCase("weekly-agenda/visibility", () => {
   );
   const state = coerceVillageState(JSON.parse(JSON.stringify(world)));
   assert.deepEqual(agendaWeek(state, "mara", when, false), view());
+  const shared = playerAgendaToday(state, when);
+  assert.deepEqual(
+    shared.map((row) => [row.startMinute, row.endMinute, row.activity, row.source]),
+    [[540, 660, "Sort maps", "told"]],
+  );
+  assert.deepEqual(playerAgendaToday(state, next), []);
+  assert.deepEqual(playerAgendaToday(state, new Date("2026-11-10T18:00:00Z")), shared);
   const seenAt = "2026-11-10T09:07:00.000Z";
   const sighting = publish(
     {
@@ -1384,6 +1393,7 @@ await runCase("weekly-agenda/visibility", () => {
   assert.equal(sighting.held, false, JSON.stringify(sighting.rejected));
   const reloaded = coerceVillageState(JSON.parse(JSON.stringify(world)));
   assert(reloaded.continuity.versions.some(({ agenda }) => agenda?.kind === "seen"));
+  assert.deepEqual(playerAgendaToday(reloaded, new Date(seenAt)), shared, "A sighting never reveals the shift");
   assert.deepEqual(
     agendaWeek(reloaded, "mara", new Date(seenAt), false).days[0].blocks,
     agendaWeek(state, "mara", new Date(seenAt), false).days[0].blocks,

@@ -8,7 +8,7 @@ import type { VillageSnapshot } from "../../domain/models/world.js";
 import { canEnterFoundedVillage, foundingCompletedIds } from "../../domain/rules/founding-tasks.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
-import { knownAppointments } from "../../domain/rules/agenda-overview.js";
+import { playerAgendaToday } from "../../domain/rules/agenda-overview.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
 import { PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { sceneContinuityView } from "../../domain/rules/scene-continuity.js";
@@ -220,8 +220,9 @@ export function createVillageSnapshot({
             .filter((person) => !historyReviewed(village.startingHistory, person))
             .map((person) => person.characterId)
         : [];
+    const playerAgenda = playerAgendaToday(village, now);
     const snapshot: VillageSnapshot = {
-      ...knownAppointments(village, now),
+      ...(playerAgenda.length ? { playerAgenda } : {}),
       ...(arrivals.length
         ? {
             arrivalHistory: {

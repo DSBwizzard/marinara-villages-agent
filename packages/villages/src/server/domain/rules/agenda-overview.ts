@@ -333,7 +333,13 @@ function agendaViews(world: VillageState, holder: NonNullable<ReturnType<typeof 
   );
 }
 
-function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookable = false) {
+function knownAgenda(
+  world: VillageState,
+  actorId: string,
+  now: Date,
+  onlyBookable = false,
+  visible?: ContinuityView[],
+) {
   const resident = world.villagers.find((row) => row.characterId === actorId);
   const player = continuityActor(world, "player");
   if (!resident || !player) throw notFound("That villager does not live here.");
@@ -341,7 +347,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
   const pending: (AgendaAppointmentOffer & { booked: boolean; termsVersionId: string; assentLines: string[] })[] = [];
   const disclosures: NonNullable<AgendaWeek["disclosures"]> = [];
   const at = dateAt(world, now);
-  const known = agendaViews(world, player, now).flatMap<{
+  const known = (visible ?? agendaViews(world, player, now)).flatMap<{
     id: string;
     time: AgendaTime;
     activity: string;
@@ -668,31 +674,46 @@ export function sceneAppointmentFacts(
   };
 }
 
-/** Only display terms the player could read in the resident's Agenda. Never project private bookings or edit tokens. */
-export function knownAppointments(world: VillageState, now: Date) {
+/** Today's timetable is the player's account, including plans already past. Never consult private routines. */
+export function playerAgendaToday(world: VillageState, now: Date) {
+  const day = agendaDateKey(dateAt(world, now));
   const player = continuityActor(world, "player");
-  const result: Pick<import("../models/world.js").VillageSnapshot, "currentAppointment" | "nextAppointment"> = {};
-  if (!player || !world.residentPlans.appointments?.length) return result;
-  const at = dateAt(world, now);
-  const candidates = currentAppointments(world, at)
-    .filter((row) => !row.cancelled && row.playerIncarnation === player.incarnation)
-    .sort((a, b) => a.time.date.localeCompare(b.time.date) || a.time.startMinute - b.time.startMinute);
-  const checked = new Map<string, AgendaWeek["confirmed"]>();
-  for (const row of candidates) {
-    const id = row.resident.id;
-    if (!checked.has(id)) checked.set(id, agendaWeek(world, id, now, false).confirmed);
-    const meeting = checked.get(id)?.find((item) => item.id === row.id);
-    if (!meeting?.time || !meeting.place) continue;
-    const { date, startMinute, endMinute } = meeting.time;
-    const name = world.villagers.find((person) => person.characterId === id)!.cardSnapshot.name;
-    const terms = { name, activity: meeting.activity, date, startMinute, endMinute, place: meeting.place };
-    if (calendarAt(at, date, startMinute).getTime() <= at.getTime()) result.currentAppointment ??= terms;
-    else {
-      result.nextAppointment = terms;
-      break;
+  if (
+    !player ||
+    (!world.residentPlans.appointments?.some((row) => !row.cancelled && row.time.date === day) &&
+      !world.continuity.versions.some(({ agenda }) => agenda?.time.date === day))
+  )
+    return [];
+  const visible = agendaViews(world, player, now);
+  const rows: NonNullable<import("../models/world.js").VillageSnapshot["playerAgenda"]> = [];
+  for (const resident of world.villagers) {
+    const { known } = knownAgenda(world, resident.characterId, now, false, visible);
+    const seen = new Set<string>();
+    for (const { time, activity, source } of known) {
+      if (time.date !== day) continue;
+      const venue = findLocation(world, time.venueId);
+      const zone = venue && resolveVenueZone(venue, time.zoneId ?? "exterior");
+      if (source === "agreed" && (!venue || !zone)) continue;
+      const place =
+        zone && zone.kind !== "exterior" && (source === "agreed" || zone.seen)
+          ? venue!.name + ", " + zone.name
+          : venue?.name;
+      const row = {
+        name: resident.cardSnapshot.name,
+        activity,
+        startMinute: time.startMinute,
+        endMinute: time.endMinute,
+        ...(place ? { place } : {}),
+        source,
+      };
+      const key = memoryHash(row);
+      if (!seen.has(key)) rows.push(row);
+      seen.add(key);
     }
   }
-  return result;
+  return rows.sort(
+    (a, b) => a.startMinute - b.startMinute || a.endMinute - b.endMinute || a.name.localeCompare(b.name),
+  );
 }
 
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {

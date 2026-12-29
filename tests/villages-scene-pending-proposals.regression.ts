@@ -12,7 +12,7 @@ import {
   suggestedMeetingTimes,
   confirmAgendaAppointment,
   agendaWeek,
-  knownAppointments,
+  playerAgendaToday,
   repairSceneAppointment,
 } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
@@ -558,12 +558,23 @@ await runCase("scene-proposals/counter", async () => {
       },
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).confirmed?.[0]?.activity, "Compare atlases");
-    const upcoming = knownAppointments(await world(), new Date()).nextAppointment;
-    assert.equal(upcoming?.activity, "Compare atlases");
-    assert(!("token" in upcoming!));
-    const during = knownAppointments(await world(), new Date("2026-11-11T12:35:00Z"));
-    assert.deepEqual(during.currentAppointment, upcoming);
-    assert.equal(during.nextAppointment, undefined);
+    const meetingTime = new Date("2026-11-11T12:35:00Z");
+    assert.deepEqual(playerAgendaToday(await world(), new Date()), [], "Tomorrow's meeting stays on tomorrow's page");
+    const moved = structuredClone(await world());
+    repairSceneAppointment(
+      moved,
+      booked.id,
+      { activity: "Compare atlases", time: { ...schedule, date: "2026-11-10" } },
+      new Date().toISOString(),
+      "move-to-today",
+    );
+    assert.equal(playerAgendaToday(moved, new Date())[0]?.activity, "Compare atlases");
+    assert.deepEqual(playerAgendaToday(moved, meetingTime), []);
+    const during = playerAgendaToday(await world(), meetingTime);
+    assert.equal(during.length, 1);
+    assert.equal(during[0].activity, "Compare atlases");
+    assert.equal(during[0].source, "agreed");
+    assert(!("token" in during[0]) && !("id" in during[0]));
     await discuss(
       "Compare atlases",
       "What about the atlases?",
@@ -572,7 +583,7 @@ await runCase("scene-proposals/counter", async () => {
     );
     const cancelled = await world();
     assert(!agendaWeek(cancelled, "mara", new Date(), false).confirmed?.length);
-    assert.deepEqual(knownAppointments(cancelled, new Date()), {});
+    assert.deepEqual(playerAgendaToday(cancelled, meetingTime), []);
     assert(cancelled.residentPlans.appointments?.find((a) => a.id === booked.id)?.cancelled);
     assert(
       !captureSceneAttendance(cancelled, booked.time.venueId, new Date("2026-11-11T12:35:00Z")).occupants.some(

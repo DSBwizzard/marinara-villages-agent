@@ -20,9 +20,13 @@ export const EXPLORATION_STYLES = `
 }
 .${P}-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
 .${P}-home-full .${P}-home-bar { min-height:48px; padding:4px 12px; gap:10px; border-bottom:1px solid var(--explore-border); background:var(--explore-chrome); }
-.${P}-home-full .${P}-today { color:var(--explore-text); font-size:14px; font-weight:600; background:transparent; cursor:pointer; padding:4px; min-height:44px; border:0; }
-.${P}-today-page { display:grid; gap:1rem; padding: 1rem; overflow-wrap:anywhere; }
-.${P}-today-page p { margin:.35rem 0; }
+.${P}-home-full .${P}-agenda-launch { color:var(--explore-text); font-size:14px; font-weight:600; background:transparent; cursor:pointer; padding:4px; min-height:44px; border:0; }
+.villages-founding-dialog.${P}-agenda-dialog[data-compact=true] { height:fit-content; margin:auto; }
+.${P}-day-plans { list-style:none; margin:0; padding:0 10px; }
+.${P}-day-plans li { display:flex; gap:1rem; flex-wrap:wrap; padding:14px 0; border-bottom:1px solid color-mix(in srgb,currentColor 16%,transparent); }
+.${P}-day-plans li:last-child { border-bottom:0; }
+.${P}-day-plans li > span { font-variant-numeric:tabular-nums; font-size:.9em; }
+.${P}-day-plans li > div { flex:1 0 8rem; min-width:0; overflow-wrap:anywhere; line-height:1.4; }
 .${P}-map-identity { display:flex; align-items:center; gap:12px; min-width:0; max-width:42%; }
 .${P}-map-identity>strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(16px,1.45cqw,22px); }
 .${P}-home-full .${P}-mobile-datetime { border:0; background:transparent; color:var(--explore-muted); padding:0; gap:5px; }
@@ -77,7 +81,7 @@ export const EXPLORATION_STYLES = `
 .${P}-map-options input { width:18px; height:18px; }
 .${P}-home-full .${P}-mailbox-launch { position:relative; display:grid; place-items:center; width:44px; height:44px; padding:10px; border:0; border-radius:8px; background:transparent; color:var(--explore-muted); cursor:pointer; }
 .${P}-mailbox-launch svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; }
-.${P}-mailbox-dot { position:absolute; top:7px; right:6px; width:7px; height:7px; border-radius:50%; background:#e7bb73; box-shadow:0 0 0 2px var(--explore-background); }
+.${P}-mailbox-dot { position:absolute; top:7px; right:6px; width:8px; height:8px; border-radius:50%; background:#e33440; box-shadow:0 0 0 2px var(--explore-background); }
 .${P}-stage[data-exploration="true"] { flex:1; display:block; width:100%!important; height:100%!important; aspect-ratio:auto!important; border:0; border-radius:0; touch-action:none; user-select:none; }
 .${P}-stage[data-exploration="true"] .${P}-canvas { overflow:clip; cursor:grab; }
 .${P}-stage[data-exploration="true"][data-mobile-gesturing="true"] .${P}-canvas { cursor:grabbing; }

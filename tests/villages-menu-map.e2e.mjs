@@ -24,22 +24,24 @@ await withBrowser(browser, async () => {
     if (width !== 320) state.settings.backgroundPace = width === 390 ? "off" : "quiet";
     state.village.dateLabel = "Wednesday, May 26";
     state.village.instant = "2027-05-26T06:15:00.000Z";
-    state.currentAppointment = {
-      name: "Mei",
-      activity: "Open the chart room",
-      date: "2027-05-26",
-      startMinute: 360,
-      endMinute: 390,
-      place: "Pier",
-    };
-    state.nextAppointment = {
-      name: "Mei",
-      activity: "Compare atlases",
-      date: "2027-05-27",
-      startMinute: 545,
-      endMinute: 605,
-      place: "Pier",
-    };
+    state.playerAgenda = [
+      {
+        name: "Mei",
+        activity: "Open the chart room",
+        startMinute: 360,
+        endMinute: 390,
+        place: "Pier",
+        source: "agreed",
+      },
+      {
+        name: "Gidget",
+        activity: "Repair the motor",
+        startMinute: 540,
+        endMinute: 630,
+        place: "Workshop",
+        source: "told",
+      },
+    ];
     state.settings.menuAppearance = width === 320 ? "night" : "day";
     state.village.weather = "Light rain";
     state.village.name = "Maple House";
@@ -254,33 +256,26 @@ await withBrowser(browser, async () => {
     await expect(page.locator("." + P + "-maps-toolbar")).toHaveCount(0);
     mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/controls-${width}.png`) });
-    await page.getByRole("button", { name: /^Today/ }).click();
-    const todayPanel = page.getByRole("dialog", { name: "Today", exact: true });
-    await expect(todayPanel.getByRole("heading", { name: "Happening now" })).toBeVisible();
-    await expect(todayPanel.getByText("Mei — Open the chart room")).toBeVisible();
-    await expect(todayPanel.getByRole("heading", { name: "Next appointment" })).toBeVisible();
-    await expect(todayPanel.getByText("Mei — Compare atlases")).toBeVisible();
-    await expect(todayPanel.getByText("2027-05-27 09:05–10:05 at Pier")).toBeVisible();
-    await expect(todayPanel.getByRole("button", { name: "Read new mail" })).toBeVisible();
-    await expect(todayPanel.getByText("Bring the winding key")).toBeVisible();
-    await expect(todayPanel).toContainText(
-      width === 320 ? "Open Simulation" : width === 390 ? "Agendas still run" : "Residents can make plans",
-    );
-    await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/today-${width}.png`) });
-    await todayPanel.getByRole("button", { name: "Open Lobby" }).click();
-    await expect(page.getByText(/In progress.*Restore the clock/)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Update project" })).toBeVisible();
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((animation) => animation.effect?.getTiming().iterations === 1)
-          .map((animation) => animation.finished.catch(() => {})),
-      ),
-    );
-    await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/project-${width}.png`) });
+    const dot = page.locator("." + P + "-mailbox-dot");
+    await expect(dot).toHaveCSS("background-color", "rgb(227, 52, 64)");
+    const agendaButton = page.getByRole("button", { name: "Agenda", exact: true });
+    await agendaButton.click();
+    const agenda = page.getByRole("dialog", { name: "Today's agenda", exact: true });
+    await expect(agenda.getByRole("listitem")).toHaveCount(2);
+    await expect(agenda.getByRole("listitem").first()).toContainText("You and Mei");
+    assert((await agenda.boundingBox()).height < 600, "A short Agenda leaves the map in view");
+    await expect(agenda.getByRole("listitem").last()).toContainText("Gidget");
+    await expect(agenda.getByText("09:00–10:30")).toBeVisible();
+    await expect(agenda.getByText("Workshop")).toBeVisible();
+    await expect(agenda).not.toContainText(/mail|Activity|settings|winding key|Light rain|May 26/i);
+    await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/agenda-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(agenda).toBeHidden();
+    delete state.playerAgenda;
     await mount();
-    await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();
+    await agendaButton.click();
+    await expect(agenda.getByText("No plans to show for today.")).toBeVisible();
+    await page.keyboard.press("Escape");
     state.mailboxUnread = false;
     await page.getByRole("button", { name: "Mailbox, unread mail", exact: true }).click();
     await page
@@ -289,6 +284,7 @@ await withBrowser(browser, async () => {
       .click();
     await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toHaveCount(0);
+    await expect(dot).toHaveCount(0);
     if (!mobile) {
       const originalMarker = { ...state.settings.venues[0].presentation };
       await page.getByRole("button", { name: "Map options", exact: true }).click();
