@@ -223,6 +223,17 @@ await runCase("mailbox-pages/recovery", () => {
   } while (cursor);
   assert.equal(ids.length, 105);
   assert.equal(new Set(ids).size, 105);
+  const saved = f.jobs.at(-1)!;
+  saved.savedWork = true;
+  saved.failure = {
+    stage: "application",
+    cause: "storage_application",
+    message: "Private provider diagnostic sentinel",
+  };
+  const recovery = f.present().mailbox({}).recovery;
+  assert.match(recovery.find((row) => row.messageId === saved.subjectId)!.label, /couldn’t apply the reply/);
+  assert.match(recovery.find((row) => row.messageId === "held:103")!.label, /may use model credits/);
+  assert(!JSON.stringify(recovery).includes("Private provider diagnostic sentinel"));
   f.jobs.push({ id: "active", subjectId: "held:000", kind: "personal-mail", status: "running" } as BackgroundSummary);
   assert.equal(f.present().mailbox({}).recoveryTotal, 104, "an active owner takes precedence over prior failed work");
 });

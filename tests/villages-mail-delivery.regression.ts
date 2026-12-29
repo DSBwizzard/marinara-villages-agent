@@ -320,6 +320,61 @@ await runCase("mail-delivery/frozen-reading", () => {
 });
 
 await runCase("mail-delivery/rollback", () => {
+  const impression = {
+    class: "perspective",
+    current: true,
+    relationship: true,
+    owner: "mara",
+    for: ["mara"],
+    about: ["player"],
+    text: "Mara thinks the player is patient.",
+    source: ["letter"],
+  };
+  const reply = fixture();
+  reply.exchange.replyMeaning.keep.push(impression);
+  const rejected = acceptMailExchange(reply.state, reply.exchange, at);
+  assert.match(rejected[0]!.reason, /witnessed contribution/);
+  const id = reply.exchange.incoming.id + ":reply";
+  assert.equal(reply.state.mailbox.messages[id].text, reply.exchange.replyText);
+  assert.equal(reply.state.continuity.records.length, 1, "No extra perspective was granted.");
+  assert.equal(reply.state.episodes.records.at(-1)!.rejectedEffects![0]!.id, "keep-1");
+  reply.cold();
+  acceptMailExchange(reply.state, reply.exchange, later);
+  assert.equal(reply.state.episodes.records.length, 3);
+  assert(!reply.state.mailbox.messages[id].readAt);
+  readDeliveredLetter(reply.state, id, later);
+  assert(reply.rows()[0].offer?.contributions.some((event) => event.act === "accept"));
+  const explicit = fixture();
+  explicit.exchange.replyMeaning.keep.push({ ...impression, requires: [] });
+  assert.match(acceptMailExchange(explicit.state, explicit.exchange, at)[0]!.reason, /witnessed contribution/);
+  assert.equal(explicit.state.mailbox.messages[id].text, explicit.exchange.replyText);
+
+  const dependent = fixture();
+  dependent.exchange.replyMeaning.keep.push(impression, {
+    id: "reader",
+    for: ["player"],
+    text: "Mara is willing to wait.",
+    source: ["letter"],
+    independent: true,
+    requires: ["keep-1"],
+  });
+  const prior = structuredClone(dependent.state);
+  assert.throws(() => acceptMailExchange(dependent.state, dependent.exchange, at));
+  assert.deepEqual(dependent.state, prior);
+  for (const unsafe of [
+    { ...impression, for: ["mara", "player"] },
+    { ...impression, owner: "player" },
+    { ...impression, replace: "missing" },
+    { class: "commitment", for: ["player", "mara"], text: "We agreed to meet at six.", source: ["letter"] },
+    impression,
+  ]) {
+    const held = fixture();
+    held.exchange.replyMeaning.keep.push(unsafe);
+    if (unsafe === impression) held.exchange.replyMeaning.requires.push("keep-1");
+    const before = structuredClone(held.state);
+    assert.throws(() => acceptMailExchange(held.state, held.exchange, at));
+    assert.deepEqual(held.state, before);
+  }
   for (const invalid of [
     { id: "bad", for: ["unknown"], text: "A new statement", source: ["letter"] },
     { id: "bad", for: "room", text: "The roof is rebuilt.", source: ["letter"] },

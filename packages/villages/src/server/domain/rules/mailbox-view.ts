@@ -190,7 +190,9 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         : message.status === "undeliverable"
           ? message.error
           : retryAvailable
-            ? "Couldn’t process the letter. Open Mailbox → Recovery."
+            ? job?.savedWork && job.failure?.stage === "application"
+              ? "Villages saved your letter in Sent but couldn’t apply the reply."
+              : "Villages saved your letter in Sent. Retrying may use model credits."
             : undefined,
     };
   }
@@ -263,14 +265,14 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         "recovery",
         16 * 1024,
         (message) => {
-          const { token, processingDiagnostic } = summary(message);
+          const { token, processingDiagnostic, error } = summary(message);
           return {
             token,
             threadId: mailboxThreadId(peer(message).id),
             messageId: message.id,
             recipient: threadInfo(message).residentName,
             at: message.at,
-            label: "Couldn’t confirm letter processing.",
+            label: error ?? "Couldn’t confirm letter processing.",
             reinterpretRequired: false,
             processingDiagnostic,
           };

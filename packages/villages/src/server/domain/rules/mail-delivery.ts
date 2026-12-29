@@ -32,7 +32,32 @@ const plan = ({
   reading: _reading,
   ...value
 }: MailPublication): MailContinuityPlan => value;
-function mailRows(meaning: MailMeaning, mail: MailIdentity) {
+// A reply is evidence of the writer's words, not a new action by the recipient.
+// A private first impression cannot change what the letter promises or teaches.
+function privateReaction(row: Record<string, unknown>, mail: MailIdentity) {
+  return (
+    mail.from.id !== "player" &&
+    mail.to.id === "player" &&
+    row.class === "perspective" &&
+    row.relationship === true &&
+    row.owner === mail.from.id &&
+    Array.isArray(row.for) &&
+    row.for.length === 1 &&
+    row.for[0] === mail.from.id &&
+    Array.isArray(row.about) &&
+    row.about.length === 1 &&
+    row.about[0] === mail.to.id &&
+    Array.isArray(row.source) &&
+    row.source.length === 1 &&
+    row.source[0] === "letter" &&
+    (row.requires === undefined || (Array.isArray(row.requires) && !row.requires.length)) &&
+    Object.keys(row).every((key) =>
+      ["id", "class", "relationship", "current", "owner", "for", "about", "source", "text", "requires"].includes(key),
+    )
+  );
+}
+
+function mailRows(meaning: MailMeaning, mail: MailIdentity, reply = false) {
   const rows: (Record<string, unknown> & { id: string })[] = meaning.keep.map((raw, index) => ({
       ...asRecord(raw),
       id: readNarrationEffectHeader(raw, "keep-" + index).id,
@@ -49,7 +74,20 @@ function mailRows(meaning: MailMeaning, mail: MailIdentity) {
     labels.size === rows.length && meaning.requires.every((id) => labels.has(id)),
     "mail effect identity or required meaning is missing",
   );
-  return { writer: writer.map((row) => (valid(row) ? { ...row, for: [mail.from.id] } : row)), reader };
+  // Decide before splitting writer and reader. A shared claim must never look private.
+  return {
+    writer: writer.map((row) => {
+      if (
+        reply &&
+        privateReaction(row, mail) &&
+        !meaning.requires.includes(row.id) &&
+        !rows.some((other) => Array.isArray(other.requires) && other.requires.includes(row.id))
+      )
+        return { ...row, independent: true };
+      return valid(row) ? { ...row, for: [mail.from.id] } : row;
+    }),
+    reader,
+  };
 }
 
 /** Rebase only writes already validated inside this same, still unpublished correspondence candidate. */
@@ -108,7 +146,7 @@ function deliverLetter(
   const { readNow, replyTo, roomContext } = options,
     baseline = options.baseline ?? { ...state };
   const before = { ...state },
-    { writer, reader } = mailRows(meaning, mail);
+    { writer, reader } = mailRows(meaning, mail, !!replyTo);
   const writing = mailStagePublication(
       capture,
       mail,
