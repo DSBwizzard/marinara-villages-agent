@@ -3,7 +3,7 @@ import type { ScenePlan, ScenePlanningOptions } from "../../../shared/contracts/
 import { messageFrom, request } from "../../shared/api.js";
 import { ModalDialog } from "../../shared/ModalDialog.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
-import { WeeklyAgenda } from "../../shared/WeeklyAgenda.js";
+import { PlayerAgenda } from "../residents/PlayerAgenda.js";
 
 export function ScenePlanning({
   sceneId,
@@ -218,14 +218,12 @@ export function ScenePlanning({
           ))}
       </form>
       {showWeek && resident && (
-        <WeeklyAgenda
+        <PlayerAgenda
           key={resident}
           actorId={resident}
-          inspect={false}
-          refresh={sceneId}
-          request={request}
-          date={date}
-          onDate={(value) => setDate(value ?? "")}
+          initialDate={date}
+          onDate={setDate}
+          onClose={() => setShowWeek(false)}
         />
       )}
     </ModalDialog>

@@ -18,7 +18,12 @@ import { generateResidentSignature, readResidentSignature } from "./resident-sig
 import { socialMail } from "./social-mail.js";
 import { continuityWishes } from "../../domain/rules/continuity-library.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { agendaWeek, cancelAgendaAppointment, confirmAgendaAppointment } from "../../domain/rules/agenda-overview.js";
+import {
+  playerAgenda,
+  agendaWeek,
+  cancelAgendaAppointment,
+  confirmAgendaAppointment,
+} from "../../domain/rules/agenda-overview.js";
 import { readKeepsakes } from "../../domain/rules/mailbox-view.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { keepsakeArt } from "./keepsake-art.js";
@@ -286,22 +291,23 @@ export function registerResidentRoutes(engine: VillageRoutes) {
 export function registerAgendaRoutes(engine: VillageRoutes) {
   const app = engine;
 
-  app.get<{ Querystring: { characterId?: string; inspect?: string } }>("/agendas", async (request, reply) => {
-    try {
-      if (request.query.characterId !== undefined) {
-        reply.header("Cache-Control", "no-store");
-        return agendaWeek(
-          await readVillageState({ memories: true }),
-          readCharacterId(request.query.characterId),
-          villageNow(),
-          request.query.inspect === "true",
-        );
+  app.get<{ Querystring: { characterId?: string; inspect?: string; player?: string } }>(
+    "/agendas",
+    async (request, reply) => {
+      try {
+        if (request.query.player === "true" || request.query.characterId !== undefined) {
+          reply.header("Cache-Control", "no-store");
+          const state = await readVillageState({ memories: true });
+          const now = villageNow(state.clock?.advanceMs ?? 0);
+          if (request.query.player === "true") return playerAgenda(state, now);
+          return agendaWeek(state, readCharacterId(request.query.characterId), now, request.query.inspect === "true");
+        }
+        return { villagers: await buildVillageAgendas() };
+      } catch (error) {
+        return fail(reply, error, "reading Agendas");
       }
-      return { villagers: await buildVillageAgendas() };
-    } catch (error) {
-      return fail(reply, error, "reading Agendas");
-    }
-  });
+    },
+  );
   app.post<{ Params: CharacterParams }>("/agendas/:characterId/appointments", async (request, reply) => {
     try {
       const id = readCharacterId(request.params.characterId);

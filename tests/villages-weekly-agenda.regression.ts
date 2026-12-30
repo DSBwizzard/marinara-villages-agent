@@ -27,7 +27,7 @@ import {
   sceneAgendaContext,
   sceneAgendaPlaces,
   agendaWeek,
-  playerAgendaToday,
+  playerAgenda,
   repairSceneAppointment,
   applySceneAppointment,
 } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
@@ -1443,7 +1443,35 @@ await runCase("weekly-agenda/visibility", () => {
   ];
   assert.equal(activeAgendaSleep(ordinary, when)?.at(-1)?.activity, "Sleeping");
   const view = (inspect = false) => agendaWeek(world, "mara", when, inspect);
-  assert.deepEqual(playerAgendaToday(world, when), [], "Private routines stay off the map");
+  assert.deepEqual(playerAgenda(world, when).days[0]!.entries, [], "Private routines stay off the map");
+  const shifts = structuredClone(world);
+  const access = shifts.venues[0].access!;
+  access.managerIds = ["mara"];
+  access.work = [
+    {
+      characterId: "mara",
+      activity: "Cover counter",
+      zoneId: "exterior",
+      accessZoneIds: ["exterior"],
+      days: ["Sunday", "Monday"],
+      startMinute: 420,
+      endMinute: 900,
+    },
+  ];
+  assert.deepEqual(
+    playerAgenda(shifts, when).days.flatMap((d) => d.entries),
+    [],
+  );
+  access.managerIds = ["player"];
+  const week = playerAgenda(shifts, when);
+  assert.equal(week.days.length, 7);
+  assert.deepEqual(
+    week.days.flatMap((d) => d.entries.map((e) => [d.weekday, d.date, e.source, e.activity])),
+    [
+      ["Sunday", "2026-11-15", "work", "Cover counter"],
+      ["Monday", "2026-11-16", "work", "Cover counter"],
+    ],
+  );
   assert.equal(view().days.length, 7);
   assert.deepEqual(
     view().days.flatMap((day) => day.blocks),
@@ -1493,13 +1521,13 @@ await runCase("weekly-agenda/visibility", () => {
   );
   const state = coerceVillageState(JSON.parse(JSON.stringify(world)));
   assert.deepEqual(agendaWeek(state, "mara", when, false), view());
-  const shared = playerAgendaToday(state, when);
+  const shared = playerAgenda(state, when).days[0]!.entries;
   assert.deepEqual(
     shared.map((row) => [row.startMinute, row.endMinute, row.activity, row.source]),
     [[540, 660, "Sort maps", "told"]],
   );
-  assert.deepEqual(playerAgendaToday(state, next), []);
-  assert.deepEqual(playerAgendaToday(state, new Date("2026-11-10T18:00:00Z")), shared);
+  assert.deepEqual(playerAgenda(state, next).days[0]!.entries, []);
+  assert.deepEqual(playerAgenda(state, new Date("2026-11-10T18:00:00Z")).days[0]!.entries, shared);
   const seenAt = "2026-11-10T09:07:00.000Z";
   const sighting = publish(
     {
@@ -1527,7 +1555,11 @@ await runCase("weekly-agenda/visibility", () => {
   assert.equal(sighting.held, false, JSON.stringify(sighting.rejected));
   const reloaded = coerceVillageState(JSON.parse(JSON.stringify(world)));
   assert(reloaded.continuity.versions.some(({ agenda }) => agenda?.kind === "seen"));
-  assert.deepEqual(playerAgendaToday(reloaded, new Date(seenAt)), shared, "A sighting never reveals the shift");
+  assert.deepEqual(
+    playerAgenda(reloaded, new Date(seenAt)).days[0]!.entries,
+    shared,
+    "A sighting never reveals the shift",
+  );
   assert.deepEqual(
     agendaWeek(reloaded, "mara", new Date(seenAt), false).days[0].blocks,
     agendaWeek(state, "mara", new Date(seenAt), false).days[0].blocks,
@@ -1676,6 +1708,32 @@ await runCase("weekly-agenda/agreement", () => {
 
   const originalEpisodes = structuredClone(state.episodes);
   const oldCancellation = agendaWeek(state, "mara", when, false).confirmed![0]!.token;
+  const legacy = structuredClone(state);
+  delete legacy.residentPlans.appointments![0].termsVersionId;
+  const legacyBooking = playerAgenda(legacy, when)
+    .days.flatMap((d) => d.entries)
+    .find((e) => e.source === "agreed")!;
+  cancelAgendaAppointment(legacy, "mara", legacyBooking.action!.token, when);
+  assert(
+    playerAgenda(legacy, when).days.some((d) =>
+      d.entries.some((e) => e.source === "cancelled" && e.activity === booking.activity && !e.action),
+    ),
+  );
+  legacy.continuity.records
+    .find((r) => r.id === booking.id)!
+    .offer!.events.push({ id: "unread", act: "withdraw", by: "mara", sources: [] });
+  assert(
+    playerAgenda(legacy, when).days.some((d) =>
+      d.entries.some((e) => e.source === "cancelled" && e.activity === booking.activity && !e.action),
+    ),
+  );
+  const laterMeeting = structuredClone(state);
+  const laterOffer = laterMeeting.continuity.records.find((r) => r.id === booking.id)!.offer!;
+  laterMeeting.continuity.versions.find((v) => v.id === laterOffer.termsVersionId)!.agenda!.time.date = "2026-11-19";
+  laterMeeting.residentPlans.appointments![0].time.date = "2026-11-19";
+  const laterPage = playerAgenda(laterMeeting, when).days.at(-1)!;
+  assert.equal(laterPage.date, "2026-11-19");
+  assert(laterPage.entries.some((e) => e.source === "agreed" && e.action?.id === booking.id));
   const beforeRepair = structuredClone(state);
   repairSceneAppointment(
     state,

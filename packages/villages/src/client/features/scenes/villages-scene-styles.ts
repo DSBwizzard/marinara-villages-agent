@@ -163,11 +163,13 @@ div.${tag}-scene-spoken-preview button { min-height:36px; padding:4px 8px; curso
 .${tag}-scene-notice-chips { display: flex; align-items: center; flex: 0 0 auto; gap: .375rem; }
 .${tag}-scene-notice-chips:empty { display: none; }
 .villages-scene-appointment-chip, .villages-scene-appointment-status {
-  display:inline-flex; align-items:center; min-height:44px; box-sizing:border-box; padding:.45rem .75rem;
-  border:1px solid var(--border); border-radius:.65rem; color:var(--foreground); background:var(--popover);
-  font: .875rem/1.3 var(--menu-font);
+  display:inline-flex; align-items:center; min-height:44px; gap:9px; box-sizing:border-box; padding:8px 14px;
+  border:1px solid #7e947c; border-radius:10px; color:#264b3a; background:#fffaec;
+  font: 600 15px/1.3 var(--menu-font); box-shadow:0 2px 9px #12241630;overflow-wrap:anywhere;
 }
-.villages-scene-appointment-chip { border-color:var(--menu-tab-line); cursor:pointer; }
+.villages-scene-appointment-chip {cursor:pointer;}
+.villages-scene-appointment-status {background:#e8efdf}
+.villages-scene-appointment-chip svg, .villages-scene-appointment-status svg{width:19px;height:19px;flex:none}
 .villages-founding-dialog.villages-scene-appointment {
   position:fixed; inset:0; margin:auto; width:min(27rem,calc(100% - 1.5rem)); height:fit-content; min-height:0;
   max-height:calc(100dvh - 1.5rem); box-sizing:border-box; overflow:auto; padding:1rem; border:1px solid var(--border);

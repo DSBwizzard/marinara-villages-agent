@@ -1,3 +1,4 @@
+import { PlayerAgenda } from "./PlayerAgenda.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useVillageActivity } from "../../shared/activity.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
@@ -255,6 +256,7 @@ export function Mailbox({
   });
   const [loadedView, setView] = useState<(MailboxView & { queryKey: string }) | null>(null);
   const [folder, setFolder] = useState<"inbox" | "sent">("inbox");
+  const [agenda, setAgenda] = useState(false);
   const [journal, setJournal] = useState(false);
   const [gifts, setGifts] = useState<Keepsake[]>([]);
   const [giftId, setGiftId] = useState("");
@@ -626,7 +628,7 @@ export function Mailbox({
         if (event.target === event.currentTarget) onClose();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (!agenda && event.key === "Escape") {
           event.stopPropagation();
           onClose();
         }
@@ -1061,7 +1063,16 @@ export function Mailbox({
                       <button type="button" onClick={() => write(selected.thread.residentId)}>
                         Write back
                       </button>
-                      <small>Meeting up? Confirm the time in a Scene or Agenda. A letter alone doesn’t book it.</small>
+                      {snapshot.villagers.some((person) => person.characterId === selected.thread.residentId) && (
+                        <>
+                          <button type="button" aria-haspopup="dialog" onClick={() => setAgenda(true)}>
+                            View in Agenda
+                          </button>
+                          {agenda && (
+                            <PlayerAgenda actorId={selected.thread.residentId} onClose={() => setAgenda(false)} />
+                          )}
+                        </>
+                      )}
                     </>
                   ) : null}
                   {selected.message.retryAvailable ? (

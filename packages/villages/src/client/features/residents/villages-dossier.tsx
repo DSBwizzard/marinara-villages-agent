@@ -1,3 +1,5 @@
+import { PlayerAgenda } from "./PlayerAgenda.js";
+import { calendar } from "./AgendaPaper.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -172,6 +174,7 @@ export function VillagerDossier({
   );
   const [inspect, setInspect] = useState(false);
   const [administration, setAdministration] = useState(false);
+  const [showAgenda, setShowAgenda] = useState(false);
   const [agendaDate, setAgendaDate] = useState<string>();
   const [visited, setVisited] = useState<ProfileSection[]>([section]);
   const toolsOrigin = useRef<DossierSection>("overview");
@@ -466,13 +469,12 @@ export function VillagerDossier({
                                 ? "Profile information is still being prepared."
                                 : "Profile information is unavailable."}
                             </p>
-                          ) : villager && !visitor ? (
-                            <div className={`${P}-dossier-sheet`}>
-                              {inspectedSection("overview") && viewing !== false ? inspectors.overview : null}
+                          ) : villager && !visitor && inspectedSection("overview") && viewing !== false ? (
+                            <div className={P + "-dossier-sheet"}>
+                              {inspectors.overview}
                               <WeeklyAgenda
-                                key={inspect && viewing !== false ? "inspect" : "player"}
                                 actorId={navigation.actorId}
-                                inspect={inspect && viewing !== false}
+                                inspect
                                 refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
                                 request={request}
                                 date={agendaDate}
@@ -480,7 +482,17 @@ export function VillagerDossier({
                               />
                             </div>
                           ) : null}
-                          <div ref={setSignatureSurface} />
+                          <div className={P + "-profile-signature"}>
+                            <div ref={setSignatureSurface} />
+                            {villager && !visitor && viewing !== false && (
+                              <button type="button" aria-haspopup="dialog" onClick={() => setShowAgenda(true)}>
+                                {calendar} View in Agenda
+                              </button>
+                            )}
+                          </div>
+                          {showAgenda && villager && !visitor && (
+                            <PlayerAgenda actorId={navigation.actorId} onClose={() => setShowAgenda(false)} />
+                          )}
                           {!visitor ? (
                             <Sheet title="Home and work" icon="venues">
                               {venues.some((venue) => venue.publicConnections.length) ? (

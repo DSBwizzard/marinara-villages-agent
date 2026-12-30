@@ -194,14 +194,6 @@ export type VillageSnapshot = {
   worldScope: string;
   todayAgendasPending?: true;
   mailboxUnread?: boolean;
-  playerAgenda?: {
-    name: string;
-    activity: string;
-    startMinute: number;
-    endMinute: number;
-    place?: string;
-    source: "agreed" | "told";
-  }[];
   sceneChanges?: { sceneId: string; revision: string };
   sceneVenue?: { sceneId: string; venue: VillageSettings["venues"][number] };
   clock?: import("./clock.js").VillageClockView;

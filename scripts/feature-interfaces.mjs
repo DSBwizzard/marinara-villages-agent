@@ -142,6 +142,8 @@ export const clientFeatureInterfaces = Object.freeze({
   "founding/villages-founding-editor.tsx": ["SceneryStyleFields", "venueHasCommon", "VenueLayoutFields"],
   "founding/villages-founding-zones.tsx": ["foundingZoneProblem", "draftZonePolicy"],
   "founding/villages-player-background.tsx": ["PlayerBackgroundSummary"],
+  "residents/PlayerAgenda.tsx": ["PlayerAgenda"],
+  "residents/AgendaPaper.tsx": ["MeetingCard", "clockText", "calendar", "confirmed"],
   "residents/ResidentPanels.tsx": ["AvatarFace", "readAvatarCrop", "readPortraits"],
   "residents/PersonDirectoryCard.tsx": ["PersonDirectoryCard"],
   "residents/Appearance.tsx": ["Appearance"],

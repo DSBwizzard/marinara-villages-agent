@@ -1642,6 +1642,7 @@ export function RoomPanel({
         </DialogueReader>
         {!waitingToCompose && !ended && !room.visitorIntroduction && room.status === "active" && (
           <SceneOffers
+            portraits={portraits}
             key={JSON.stringify([replyKey, room.sceneRevision])}
             sceneId={room.id}
             disabled={!canSend}

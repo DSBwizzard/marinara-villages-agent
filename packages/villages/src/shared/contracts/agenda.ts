@@ -45,3 +45,20 @@ export type AgendaWeek = {
     }[];
   }[];
 };
+
+/** A player's visible account. Times are in Village civil time. */
+export type PlayerPlan = {
+  actorId: string;
+  name: string;
+  startMinute: number;
+  endMinute: number;
+  activity: string;
+  place?: string;
+  source: "agreed" | "told" | "work" | "free" | "invitation" | "cancelled";
+  action?: { id: string; token: string };
+};
+export type PlayerWeek = {
+  worldScope: string;
+  residents: { id: string; name: string }[];
+  days: { date: string; weekday: string; entries: PlayerPlan[] }[];
+};

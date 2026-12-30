@@ -24,9 +24,20 @@ await withBrowser(browser, async () => {
     if (width !== 320) state.settings.backgroundPace = width === 390 ? "off" : "quiet";
     state.village.dateLabel = "Wednesday, May 26";
     state.village.instant = "2027-05-26T06:15:00.000Z";
-    state.playerAgenda = [
+    const plans = [
       {
-        name: "Mei",
+        actorId: "aqua",
+        name: "Aqua",
+        activity: "Start the shift",
+        place: "The Mill",
+        source: "work",
+        startMinute: 360,
+        endMinute: 900,
+      },
+      {
+        actorId: "sneak",
+        name: "Sneak McKnickit",
+        action: { id: "chart", token: "cancel-chart" },
         activity: "Open the chart room",
         startMinute: 360,
         endMinute: 390,
@@ -34,6 +45,7 @@ await withBrowser(browser, async () => {
         source: "agreed",
       },
       {
+        actorId: "gidget",
         name: "Gidget",
         activity: "Repair the motor",
         startMinute: 540,
@@ -42,6 +54,24 @@ await withBrowser(browser, async () => {
         source: "told",
       },
     ];
+    for (let i = 0; i < 9; i++)
+      plans.push({ ...plans[2], activity: "Afternoon " + (i + 1), startMinute: 720 + i * 30, endMinute: 750 + i * 30 });
+    const week = {
+      worldScope: state.worldScope,
+      residents: plans.slice(0, 3).map(({ actorId, name }) => ({ id: actorId, name })),
+      days: ["Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday"].map((weekday, i) => ({
+        weekday,
+        date: new Date(Date.UTC(2027, 4, 26 + i)).toISOString().slice(0, 10),
+        entries: i ? [] : plans,
+      })),
+    };
+    week.days.push({
+      weekday: "Thursday",
+      date: "2027-06-10",
+      entries: [{ ...plans[1], activity: "A later meeting" }],
+    });
+    for (let index = 0; index < 6; index++)
+      week.residents.push({ id: "resident" + index, name: "Visitor test name " + index });
     state.settings.menuAppearance = width === 320 ? "night" : "day";
     state.village.weather = "Light rain";
     state.village.name = "Maple House";
@@ -76,6 +106,14 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = state;
+      if (path.endsWith("/agendas") && new URL(route.request().url()).searchParams.has("player"))
+        return fulfill(route, { json: week });
+      if (path.endsWith("/agendas/sneak/appointments")) {
+        assert.deepEqual(route.request().postDataJSON(), { cancel: true, token: "cancel-chart" });
+        plans[1].source = "cancelled";
+        delete plans[1].action;
+        return fulfill(route, { json: { days: [], confirmed: [] } });
+      }
       if (path.endsWith("/debug/lore")) {
         loreHistoryReads++;
         return fulfill(route, { json: { scope: state.worldScope, revision: 1, records: [{ entries: lore }] } });
@@ -248,21 +286,56 @@ await withBrowser(browser, async () => {
     await expect(dot).toHaveCSS("background-color", "rgb(227, 52, 64)");
     const agendaButton = page.getByRole("button", { name: "Agenda", exact: true });
     await agendaButton.click();
-    const agenda = page.getByRole("dialog", { name: "Today's agenda", exact: true });
-    await expect(agenda.getByRole("listitem")).toHaveCount(2);
-    await expect(agenda.getByRole("listitem").first()).toContainText("You and Mei");
-    assert((await agenda.boundingBox()).height < 600, "A short Agenda leaves the map in view");
-    await expect(agenda.getByRole("listitem").last()).toContainText("Gidget");
-    await expect(agenda.getByText("09:00–10:30")).toBeVisible();
-    await expect(agenda.getByText("Workshop")).toBeVisible();
-    await expect(agenda).not.toContainText(/mail|Activity|settings|Light rain|May 26/i);
+    const agenda = page.getByRole("dialog", { name: "Agenda", exact: true });
+    await expect(agenda.getByText("You & Sneak McKnickit", { exact: true })).toBeVisible();
+    await expect(agenda.getByText("Work", { exact: true })).toBeVisible();
+    await expect(agenda.getByText("Workshop").first()).toBeVisible();
+    await expect(agenda).not.toContainText(/mail|Activity|settings|Light rain/i);
+    await expect(agenda.getByText("Page 1 of 2")).toBeVisible();
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/agenda-${width}.png`) });
+    assert(
+      await agenda.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return (
+          rect.top >= 0 &&
+          rect.bottom <= innerHeight &&
+          rect.left >= 0 &&
+          rect.right <= innerWidth &&
+          el.scrollHeight <= el.clientHeight + 1 &&
+          el.scrollWidth <= el.clientWidth + 1 &&
+          [...el.querySelectorAll("button")].every((b) => b.getBoundingClientRect().right <= rect.right + 1)
+        );
+      }),
+    );
+    await agenda.getByRole("button", { name: "Later", exact: true }).click();
+    await expect(agenda.getByText("Afternoon 9")).toBeVisible();
+    await agenda.getByRole("button", { name: "Earlier", exact: true }).click();
+    await agenda.getByRole("button", { name: "Everyone" }).click();
+    await agenda.getByRole("button", { name: "With me" }).click();
+    await expect(agenda.getByText("Work", { exact: true })).toHaveCount(0);
+    await agenda.getByRole("button", { name: /Open the chart room/ }).click();
+    await page.getByRole("button", { name: "Cancel meeting…", exact: true }).click();
+    await page.getByRole("button", { name: "Keep it" }).click();
+    await expect(agenda.getByText("Confirmed")).toBeVisible();
+    await agenda.getByRole("button", { name: /Open the chart room/ }).click();
+    await page.getByRole("button", { name: "Cancel meeting…", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel meeting", exact: true }).click();
+    await expect(agenda.getByText("Cancelled")).toBeVisible();
+    await agenda.getByRole("button", { name: "Later meeting dates" }).click();
+    await expect(agenda.getByText("A later meeting")).toBeVisible();
+    await agenda.getByRole("button", { name: "With me" }).click();
+    await agenda.getByRole("button", { name: "Next names" }).click();
+    await agenda.getByRole("button", { name: "Next names" }).click();
+    const lastName = agenda.getByRole("button", { name: "Visitor test name 5" });
+    await expect(lastName).toBeInViewport();
+    await lastName.click();
+    await agenda.getByRole("button", { name: "This week" }).click();
     await page.keyboard.press("Escape");
     await expect(agenda).toBeHidden();
-    delete state.playerAgenda;
+    plans.length = 0;
     await mount();
     await agendaButton.click();
-    await expect(agenda.getByText("No plans to show for today.")).toBeVisible();
+    await expect(agenda.getByText("No one has shared plans for Wednesday.")).toBeVisible();
     await page.keyboard.press("Escape");
     state.mailboxUnread = false;
     await page.getByRole("button", { name: "Mailbox, unread mail", exact: true }).click();

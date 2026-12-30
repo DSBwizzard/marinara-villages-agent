@@ -172,7 +172,7 @@ await withBrowser(browser, async () => {
           assert.equal(route.request().method(), "POST");
           assert.deepEqual(route.request().postDataJSON(), { token: "tea-token" });
           appointmentPending = false;
-          value = { confirmed: [{ id: "tea" }] };
+          value = { days: [], confirmed: [{ id: "tea" }] };
         } else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
         else if (path.endsWith("/rooms/" + session.id + "/history")) {
           assert.equal(new URL(route.request().url()).searchParams.get("scope"), fixture.worldScope);
@@ -238,8 +238,8 @@ await withBrowser(browser, async () => {
       const dock = page.locator(`.${tag}-chat-vn`);
       const compactDock = await dock.boundingBox();
       const images = page.locator(`.${tag}-chat-cast-person > img`);
-      const appointmentChip = page.getByRole("button", { name: "Appointment", exact: true });
-      const appointment = page.getByRole("dialog", { name: "Appointment", exact: true });
+      const appointmentChip = page.getByRole("button", { name: "Mara’s invitation", exact: true });
+      const appointment = page.getByRole("dialog", { name: "Meet Mara?", exact: true });
       if (count === 2) await expect(appointmentChip).toHaveCount(0);
       while (
         (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
@@ -328,16 +328,16 @@ await withBrowser(browser, async () => {
         await expect(composer).toContainText("A draft I want to keep.");
         const dockWithDraft = await dock.boundingBox();
         await appointmentChip.click();
-        await expect(appointment).toContainText("Tea with Mara");
-        await expect(appointment).toContainText("13:00–13:45");
+        await expect(appointment).toContainText("Tea");
+        await expect(appointment).toContainText("1:00–1:45 PM");
         await expect(appointment).toContainText("The Mill");
-        await appointment.getByRole("button", { name: "Close Appointment" }).click();
+        await appointment.getByRole("button", { name: "Not now" }).click();
         await expect(appointment).toHaveCount(0);
         await expect(composer).toContainText("A draft I want to keep.");
         assert.deepEqual(await dock.boundingBox(), dockWithDraft);
         await appointmentChip.click();
-        await appointment.getByRole("button", { name: "Confirm appointment" }).click();
-        await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
+        await appointment.getByRole("button", { name: "Confirm" }).click();
+        await expect(page.getByRole("status").filter({ hasText: "1:00 PM with Mara" })).toBeVisible();
         await expect(appointment).toHaveCount(0);
         await expect(appointmentChip).toHaveCount(0);
         assert.equal(turns, 0);

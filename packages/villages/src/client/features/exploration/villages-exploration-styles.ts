@@ -21,12 +21,6 @@ export const EXPLORATION_STYLES = `
 .${P}-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
 .${P}-home-full .${P}-home-bar { min-height:48px; padding:4px 12px; gap:10px; border-bottom:1px solid var(--explore-border); background:var(--explore-chrome); }
 .${P}-home-full .${P}-agenda-launch { color:var(--explore-text); font-size:14px; font-weight:600; background:transparent; cursor:pointer; padding:4px; min-height:44px; border:0; }
-.villages-founding-dialog.${P}-agenda-dialog[data-compact=true] { height:fit-content; margin:auto; }
-.${P}-day-plans { list-style:none; margin:0; padding:0 10px; }
-.${P}-day-plans li { display:flex; gap:1rem; flex-wrap:wrap; padding:14px 0; border-bottom:1px solid color-mix(in srgb,currentColor 16%,transparent); }
-.${P}-day-plans li:last-child { border-bottom:0; }
-.${P}-day-plans li > span { font-variant-numeric:tabular-nums; font-size:.9em; }
-.${P}-day-plans li > div { flex:1 0 8rem; min-width:0; overflow-wrap:anywhere; line-height:1.4; }
 .${P}-map-identity { display:flex; align-items:center; gap:12px; min-width:0; max-width:42%; }
 .${P}-map-identity>strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(16px,1.45cqw,22px); }
 .${P}-home-full .${P}-mobile-datetime { border:0; background:transparent; color:var(--explore-muted); padding:0; gap:5px; }

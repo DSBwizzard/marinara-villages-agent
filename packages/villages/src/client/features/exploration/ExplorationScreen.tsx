@@ -13,8 +13,7 @@ import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PlacesDirectory } from "./PlacesDirectory.js";
-import { ModalDialog } from "../../shared/ModalDialog.js";
-import { workTime } from "../../../shared/helpers/venue-work.js";
+import { PlayerAgenda } from "../residents/PlayerAgenda.js";
 
 type MarkerDraft = {
   mapId: string;
@@ -277,37 +276,7 @@ export function ExplorationScreen({
           </button>
         </span>
       </div>
-      {agendaOpen && snapshot ? (
-        <ModalDialog
-          title="Today's agenda"
-          className={ELEMENT_TAG + "-agenda-dialog"}
-          compact
-          scrollBody
-          onClose={() => setAgendaOpen(false)}
-        >
-          {snapshot.playerAgenda?.length ? (
-            <ol className={ELEMENT_TAG + "-day-plans"}>
-              {snapshot.playerAgenda.map((entry, index) => (
-                <li key={index}>
-                  <span>
-                    {workTime(entry.startMinute)}–{workTime(entry.endMinute)}
-                  </span>
-                  <div>
-                    <strong>
-                      {entry.source === "agreed" ? "You and " : ""}
-                      {entry.name}
-                    </strong>
-                    <div>{entry.activity}</div>
-                    {entry.place && <small>{entry.place}</small>}
-                  </div>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p>No plans to show for today.</p>
-          )}
-        </ModalDialog>
-      ) : null}
+      {agendaOpen && snapshot ? <PlayerAgenda onClose={() => setAgendaOpen(false)} /> : null}
       {placingPlace || markerDraft ? (
         <div className={ELEMENT_TAG + "-maps-toolbar"}>
           {placingPlace ? (

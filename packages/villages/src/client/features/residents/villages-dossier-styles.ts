@@ -88,6 +88,9 @@ export const DOSSIER_STYLES = `
 .${P}-dossier-inspect[aria-pressed="true"]{color:var(--menu-selected-ink,#f5c4c7)}
 .${P}-dossier-content{min-width:0;min-height:0;flex:1;overflow:visible;padding:0 5px 16px 0;display:block}
 .${P}-dossier-content>*{min-width:0}
+.${P}-profile-signature{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between;margin-bottom:22px;padding:0 0 12px;border-bottom:1px solid var(--dossier-line)}
+.${P}-profile-signature>div{min-width:0}
+.${P}-profile-signature>button{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:7px 14px;min-height:44px;flex:none;font:500 17px/1.3 var(--notebook-hand);border-radius:7px}
 .${P}-dossier-sheet{min-width:0;background:transparent;border:0;border-radius:0;padding:0;box-shadow:none;margin-bottom:22px}
 .${P}-dossier-sheet h2,.${P}-dossier-content h2{display:flex;align-items:center;gap:8px;margin:0 0 10px;font:600 30px/1.25 var(--notebook-hand)}
 .${P}-dossier-root svg{width:20px;height:20px;flex:none;color:inherit!important}
@@ -157,6 +160,7 @@ export const DOSSIER_STYLES = `
 .${P}-dossier-root[data-visitor=true] .${P}-dossier-tabs button{background:var(--menu-card,#969b7eb0);border-radius:10px 10px 0 0;padding:10px;font-size:18px}
 .${P}-dossier-root[data-visitor=true] .${P}-dossier-tabs button[aria-pressed=true]{background:var(--menu-field,#74536755);border-bottom-color:var(--menu-selected-ink,#fff0d5)}
 .${P}-directory-root .${P}-directory-head>button{margin-left:auto;flex:none;width:44px;padding-block:0}
+.${P}-directory-head:has(.${P}-directory-find-visitor){gap:8px}
 .${P}-directory-root .${P}-directory-head>.${P}-directory-find-visitor{flex:0 1 auto;width:auto;min-width:0;padding-inline:8px;font-size:16px;line-height:1.2}
 .villages-founding-overlay:has(>.${P}-visitor-picker){padding:16px;background:#172c3b88}
 dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto;width:min(960px,100%);height:min(760px,100%);max-height:100%;margin:0;padding:0;border:1px solid var(--menu-card-line,#a39b84);border-radius:18px;background:var(--popover,#393047);color:var(--menu-dossier-ink,#f0dfbc);box-shadow:0 18px 60px #0005;font:400 20px/1.4 var(--menu-font,Georgia,serif)}

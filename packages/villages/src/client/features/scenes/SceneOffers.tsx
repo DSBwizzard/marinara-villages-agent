@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { request, messageFrom } from "../../shared/api.js";
+import { request, messageFrom, villageAccessRevision, VILLAGE_ACCESS_DENIED } from "../../shared/api.js";
 import { SceneActionDialog } from "./SceneActionDialog.js";
 import type { SceneAction } from "../../../shared/contracts/village.js";
-import { ModalDialog } from "../../shared/ModalDialog.js";
-import type { AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
-import { workTime } from "../../../shared/helpers/venue-work.js";
+import type { AgendaTime } from "../../../shared/contracts/agenda.js";
+import type { PortraitMap } from "../../shared/types.js";
+import { MeetingCard, calendar, confirmed as confirmedIcon, clockText } from "../residents/AgendaPaper.js";
 
 type Appointment = {
   id: string;
@@ -13,6 +13,7 @@ type Appointment = {
   name: string;
   token: string;
   terms: string;
+  today?: string;
   activity?: string;
   place?: string;
   time?: Pick<AgendaTime, "date" | "startMinute" | "endMinute">;
@@ -28,14 +29,8 @@ type Offers = {
   residents?: { id: string; name: string; suggestsPlan?: true }[];
 };
 
-const appointmentDate = new Intl.DateTimeFormat(undefined, {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-  timeZone: "UTC",
-});
-
 export function SceneOffers({
+  portraits,
   sceneId,
   disabled,
   noticeChips,
@@ -44,6 +39,7 @@ export function SceneOffers({
   onAccess,
   onSceneAction,
 }: {
+  portraits: PortraitMap;
   sceneId: string;
   disabled: boolean;
   noticeChips: HTMLDivElement | null;
@@ -57,8 +53,8 @@ export function SceneOffers({
   const [residents, setResidents] = useState<NonNullable<Offers["residents"]>>([]);
   const [choices, setChoices] = useState<Offers["offers"]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [appointmentsOpen, setAppointmentsOpen] = useState(false);
-  const [appointmentError, setAppointmentError] = useState("");
+  const [selected, select] = useState<string>();
+  const offer = appointments.find((row) => row.token === selected);
   const [confirmed, setConfirmed] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,10 +62,21 @@ export function SceneOffers({
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
+    const revision = villageAccessRevision();
+    const deny = () => {
+      setChoices([]);
+      setResidents([]);
+      setAppointments([]);
+      select(undefined);
+      setDiscussion(undefined);
+      setConfirmed("");
+      setError("Access denied.");
+    };
+    window.addEventListener(VILLAGE_ACCESS_DENIED, deny);
     const controller = new AbortController();
     void request<Offers>(path, { signal: controller.signal })
       .then((reply) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && revision === villageAccessRevision()) {
           setChoices(reply.offers ?? []);
           setResidents(reply.residents ?? []);
           setAppointments(reply.appointments ?? []);
@@ -77,40 +84,21 @@ export function SceneOffers({
         }
       })
       .catch((cause) => {
-        if (!controller.signal.aborted) setError(messageFrom(cause, "Couldn’t load invitations."));
+        if (!controller.signal.aborted && revision === villageAccessRevision())
+          setError(messageFrom(cause, "Couldn’t load invitations."));
       });
     return () => {
       mounted.current = false;
       controller.abort();
+      window.removeEventListener(VILLAGE_ACCESS_DENIED, deny);
     };
   }, [path, refresh]);
-  async function confirm(offer: Appointment) {
-    setAppointmentError("");
-    setBusy(true);
-    try {
-      const week = await request<AgendaWeek>(`/agendas/${encodeURIComponent(offer.actorId)}/appointments`, {
-        method: "POST",
-        body: JSON.stringify({ token: offer.token }),
-      });
-      if (mounted.current) {
-        if (!week.confirmed?.some((entry) => entry.id === offer.id))
-          throw new Error("Refresh to check the appointment.");
-        setAppointments((entries) => entries.filter((entry) => entry.id !== offer.id));
-        setAppointmentsOpen(false);
-        setConfirmed(`Appointment confirmed with ${offer.name}.`);
-        setRefresh((n) => n + 1);
-      }
-    } catch (cause) {
-      if (mounted.current) setAppointmentError(messageFrom(cause, "Couldn’t confirm the appointment."));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  }
   async function acceptAccess(token: string) {
+    const revision = villageAccessRevision();
     setBusy(true);
     try {
       const reply = await request<Offers>(path, { method: "POST", body: JSON.stringify({ token, act: "accept" }) });
-      if (mounted.current) {
+      if (mounted.current && revision === villageAccessRevision()) {
         if (!Array.isArray(reply.offers)) throw new Error("Refresh the Scene to check your access.");
         setChoices(reply.offers);
         setError("");
@@ -119,12 +107,14 @@ export function SceneOffers({
           try {
             await onAccess?.();
           } catch {
-            if (mounted.current) setError("Permission saved. Refresh the Scene to update destinations.");
+            if (mounted.current && revision === villageAccessRevision())
+              setError("Permission saved. Refresh the Scene to update destinations.");
           }
         }
       }
     } catch (cause) {
-      if (mounted.current) setError(messageFrom(cause, "Couldn’t save permission."));
+      if (mounted.current && revision === villageAccessRevision())
+        setError(messageFrom(cause, "Couldn’t save permission."));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -151,69 +141,53 @@ export function SceneOffers({
                     </button>
                   ),
               )}
-            {!disabled && appointments.length > 0 && (
-              <button
-                type="button"
-                className="villages-scene-appointment-chip"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  setAppointmentError("");
-                  setAppointmentsOpen(true);
-                }}
-              >
-                {appointments.length === 1 ? "Appointment" : "Appointments"}
-              </button>
-            )}
+            {!disabled &&
+              appointments.map((row) => (
+                <button
+                  type="button"
+                  key={row.token}
+                  className="villages-scene-appointment-chip"
+                  aria-haspopup="dialog"
+                  disabled={busy}
+                  onClick={() => select(row.token)}
+                >
+                  {calendar}
+                  {row.name}’s invitation
+                </button>
+              ))}
             {confirmed && (
               <span className="villages-scene-appointment-status" role="status">
+                {confirmedIcon}
                 {confirmed}
               </span>
             )}
-            {appointmentsOpen && appointments.length > 0 && (
-              <ModalDialog
-                compact
-                title={appointments.length === 1 ? "Appointment" : "Appointments"}
-                className="villages-scene-appointment"
-                onClose={() => setAppointmentsOpen(false)}
-              >
-                <p>Waiting for your confirmation.</p>
-                {appointments.map((offer) => (
-                  <section key={offer.token}>
-                    <strong>{offer.activity ? `${offer.activity} with ${offer.name}` : offer.name}</strong>
-                    {offer.time && offer.place ? (
-                      <>
-                        <p>
-                          <time dateTime={offer.time.date}>
-                            {appointmentDate.format(new Date(offer.time.date + "T00:00:00Z"))}
-                          </time>
-                          <span>
-                            {workTime(offer.time.startMinute)}–{workTime(offer.time.endMinute)}
-                          </span>
-                        </p>
-                        <p>{offer.place}</p>
-                      </>
-                    ) : (
-                      <p>{offer.terms}</p>
-                    )}
-                    <button type="button" disabled={disabled || busy} onClick={() => void confirm(offer)}>
-                      Confirm appointment
-                    </button>
-                    {onSceneAction && residents.some(({ id }) => id === offer.actorId) && (
-                      <button
-                        type="button"
-                        disabled={disabled || busy}
-                        onClick={() => {
-                          setAppointmentsOpen(false);
-                          setDiscussion({ token: offer.token, actorIds: [offer.actorId] });
-                        }}
-                      >
-                        Discuss appointment
-                      </button>
-                    )}
-                  </section>
-                ))}
-                {appointmentError && <p role="alert">{appointmentError}</p>}
-              </ModalDialog>
+            {offer && !disabled && !busy && (
+              <MeetingCard
+                key={offer.token}
+                meeting={offer}
+                action={offer}
+                portrait={portraits[offer.actorId]}
+                today={offer.today}
+                onClose={() => select(undefined)}
+                onRefresh={() => {
+                  select(undefined);
+                  setRefresh((n) => n + 1);
+                }}
+                onChange={() => {
+                  setAppointments((entries) => entries.filter((entry) => entry.id !== offer.id));
+                  select(undefined);
+                  setConfirmed((offer.time ? clockText(offer.time.startMinute) : "Confirmed") + " with " + offer.name);
+                  setRefresh((n) => n + 1);
+                }}
+                onDiscuss={
+                  onSceneAction && residents.some(({ id }) => id === offer.actorId)
+                    ? () => {
+                        select(undefined);
+                        setDiscussion({ token: offer.token, actorIds: [offer.actorId] });
+                      }
+                    : undefined
+                }
+              />
             )}
           </>,
           noticeChips,
