@@ -22,7 +22,6 @@ import {
 
 const mark: Partial<Record<PlayerPlan["source"], ReactNode>> = {
   work: <span className="entry-tick shift">{briefcase}Work</span>,
-  agreed: <span className="entry-tick">{check}Confirmed</span>,
   invitation: <span className="entry-tick">{calendar}Invitation</span>,
   cancelled: <span className="entry-tick">Cancelled</span>,
 };

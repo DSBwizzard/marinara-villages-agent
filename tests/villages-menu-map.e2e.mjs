@@ -316,7 +316,11 @@ await withBrowser(browser, async () => {
     await agenda.getByRole("button", { name: /Open the chart room/ }).click();
     await page.getByRole("button", { name: "Cancel meeting…", exact: true }).click();
     await page.getByRole("button", { name: "Keep it" }).click();
-    await expect(agenda.getByText("Confirmed")).toBeVisible();
+    const booking = agenda.getByRole("button", { name: /Open the chart room/ });
+    await expect(booking).toHaveAttribute("data-kind", "agreed");
+    await expect(booking).toHaveCSS("background-image", /linear-gradient/);
+    await expect(booking.locator(".entry-tick")).toHaveCount(0);
+    await expect(agenda.getByText(/^(Confirmed|Ended)$/)).toHaveCount(0);
     await agenda.getByRole("button", { name: /Open the chart room/ }).click();
     await page.getByRole("button", { name: "Cancel meeting…", exact: true }).click();
     await page.getByRole("button", { name: "Cancel meeting", exact: true }).click();
