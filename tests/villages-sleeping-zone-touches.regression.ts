@@ -17,10 +17,13 @@ import {
   assignSleepingZoneTouches,
   captureSleepingZoneTouches,
   discardNarrativeClaims,
+  dueSleepingZoneReviews,
   readSleepingZoneArrangement,
+  roomReviewBasis,
 } from "../packages/villages/src/server/domain/rules/sleeping-zone-touches.js";
 import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { villageSettings } from "../packages/villages/src/server/domain/rules/world-snapshot.js";
+import { captureRoomObservation, observedZone } from "../packages/villages/src/server/domain/rules/zone-observation.js";
 import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
 import { createModelCompletions } from "../packages/villages/src/server/features/generation/completion-service.js";
 import { createUsagePreview } from "../packages/villages/src/server/features/settings/usage-preview-service.js";
@@ -403,6 +406,11 @@ try {
     undefined,
   );
   assert.deepEqual(readSleepingZoneArrangement({ quiet: true }, scope, true), { quiet: true });
+  const reviewDetail = (line: string) => readSleepingZoneArrangement({ keep: [0, 1], details: [line] }, scope, true);
+  assert(reviewDetail("Wrenches rest in graded slots."));
+  assert(!reviewDetail("Wrenches rest in their graded slots."));
+  assert(!reviewDetail("She leaves wrenches in the graded slots."));
+  assert(!reviewDetail("Their coat hangs by the door."));
   assert.equal(
     readSleepingZoneArrangement({ keep: [0, 1, 2], details: [basket, "Two swatches shade a tiny loom."] }, scope, true)
       ?.quiet,
@@ -533,6 +541,21 @@ try {
   const ordinaryInput = readWorldNarrativeInput(ordinaryJob.input, ordinary.seed);
   assert.equal(ordinaryInput.sleepingZone?.residentId, "a");
   assert.match(ordinaryInput.grant.id, /^room-arrangement:/);
+  // A stale queue entry cannot start a new review, even if its captured request still fits.
+  const stale = structuredClone(ordinary);
+  const unchanged = captureSleepingZoneTouches(stale, stale.villagers[0], until.toISOString())!;
+  assert(review.handler.valid(stale, ordinaryInput));
+  unchanged.touches.reviewBasis = roomReviewBasis(unchanged);
+  assert(!review.handler.valid(stale, ordinaryInput));
+  const settled = structuredClone(ordinary);
+  review.handler.reserve!(settled, ordinaryInput, "quiet-review");
+  const claimed = captureSleepingZoneTouches(settled, settled.villagers[0], until.toISOString())!;
+  claimed.touches.reviewBasis = roomReviewBasis(claimed);
+  assert(review.handler.valid(settled, ordinaryInput), "An already claimed result can still recover.");
+  delete claimed.touches.reviewBasis;
+  await review.handler.apply(settled, ordinaryInput, { quiet: true }, { retrying: false });
+  assert.equal(claimed.touches.reviewBasis, roomReviewBasis(claimed));
+  assert.equal(description(settled, "loft"), description(ordinary, "loft"));
   reserveEventAttempt(
     ordinary,
     "used-one",
@@ -571,9 +594,14 @@ try {
   assert.throws(() => review.handler.valid(changed, reviewInput), /arrangement|assignment|target changed/);
   review.handler.reserve!(reviewWorld, reviewInput, "room-review-attempt");
   const skipped = structuredClone(reviewWorld);
+  skipped.villagers[0].sleepingZoneTouches!.reviewBasis = "a".repeat(64);
   discardNarrativeClaims(skipped, (claim) => claim.attemptId === "room-review-attempt");
   assert.equal(skipped.narrative!.claims!.length, 0);
   assert.equal(skipped.villagers[0].sleepingZoneTouches!.reviewedAt, until.toISOString());
+  assert(
+    !skipped.villagers[0].sleepingZoneTouches!.reviewBasis,
+    "Rejecting work cannot restart a successful review window.",
+  );
   assert.equal(
     description(skipped, "loft"),
     description(reviewWorld, "loft"),
@@ -636,8 +664,53 @@ try {
   const nextCheck = new Date(until.getTime() + 60 * 60_000);
   reviewWorld.villagers[1].sleepingZoneTouches!.reviewedAt = until.toISOString();
   await review.reconcile(nextCheck);
+  assert.deepEqual(
+    jobs.splice(0).map((j) => readWorldNarrativeInput(j.input, reviewWorld.seed).sleepingZone?.residentId),
+    ["b"],
+    "The spare slot should pass to the other eligible room.",
+  );
+  assert.equal(requests, 1);
+  const resident = reviewWorld.villagers[0];
+  const again = captureSleepingZoneTouches(reviewWorld, resident, nextCheck.toISOString())!;
+  assert.equal(resident.sleepingZoneTouches!.reviewBasis, roomReviewBasis(again));
+  assert.match(again.packet.arrangement.join(" "), /split willow basket/);
+  const loftVisit = reviewWorld.venues.find((v) => v.id === "loft")!;
+  const room = loftVisit.zones!.find((z) => z.id === "common")!;
+  assert.doesNotMatch(observedZone(room, false).description, /split willow basket/);
+  const visit = captureRoomObservation(reviewWorld, loftVisit, room, nextCheck.toISOString());
+  assert.match(observedZone({ ...room, observed: visit }, false).description, /split willow basket/);
+  assert(!JSON.stringify(settings(reviewWorld)).includes(resident.sleepingZoneTouches!.reviewBasis!));
+  const followup = (state: VillageState, when: Date) =>
+    dueSleepingZoneReviews(state, when.toISOString()).some((d) => d.resident.characterId === "a");
+  const tomorrow = new Date(until.getTime() + 86400000);
+  assert(!followup(reviewWorld, tomorrow), "The day counter alone cannot trigger another review.");
+  const quiet = structuredClone(reviewWorld);
+  quiet.residentPlans.plans = [];
+  const prior = quiet.villagers[0];
+  prior.sleepingZoneTouches!.reviewBasis = roomReviewBasis(
+    captureSleepingZoneTouches(quiet, prior, until.toISOString())!,
+  );
+  assert(!followup(settled, nextCheck), "A quiet result also consumes the opportunity.");
+  const week = new Date(until.getTime() + 7 * 86400000);
+  assert(followup(quiet, week), "Routine wear can matter again after the recent-experience window.");
+  const old = structuredClone(reviewWorld);
+  delete old.villagers[0].sleepingZoneTouches!.reviewBasis;
+  assert(followup(old, nextCheck), "Legacy reviews lack evidence of an unchanged room.");
+  const returnRoom = (s: VillageState) => {
+    const copy = structuredClone(s);
+    copy.returnCatchup = { capture: captureReturnContext(copy, until) };
+    // An unrelated Episode changed while away. The resident and room still match.
+    copy.episodes.revision++;
+    discoverReturnBatch(copy, tomorrow, "after-review");
+    return copy.returnCatchup.batch?.opportunities?.some((row) => row.sleepingZoneResidentId === "a");
+  };
+  assert(returnRoom(old), "The old room remains eligible after unrelated drift.");
+  assert(!returnRoom(reviewWorld), "Catch-Up skips the same review after unrelated drift.");
+  // The public use of the visited workshop changes, so there is new inspiration.
+  reviewWorld.venues.find((v) => v.id === "craft")!.zones![1].purpose = "Cutting wooden patterns";
+  await review.reconcile(nextCheck);
   const nextJob = jobs.pop();
-  assert(nextJob, "The next Quiet check can select the same assignment with one daily slot left.");
+  assert(nextJob, "New context can inspire a change at the next otherwise eligible check.");
   assert.equal(readWorldNarrativeInput(nextJob.input, reviewWorld.seed).sleepingZone?.residentId, "a");
   reviewWorld.narrative!.situations.push({
     scope: "zone",

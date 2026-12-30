@@ -243,6 +243,7 @@ function coerceVillager(
         touches.attempt >= 0 &&
         (touches.assignedAt === undefined || !!asIsoString(touches.assignedAt)) &&
         (touches.reviewedAt === undefined || !!asIsoString(touches.reviewedAt)) &&
+        (touches.reviewBasis === undefined || /^[a-f0-9]{64}$/.test(asString(touches.reviewBasis))) &&
         (touches.appearanceRevision === undefined ||
           (Number.isSafeInteger(touches.appearanceRevision) && Number(touches.appearanceRevision) >= 0)) &&
         (touches.basis === undefined || /^[a-f0-9]{64}$/.test(asString(touches.basis))),

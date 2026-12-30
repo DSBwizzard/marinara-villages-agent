@@ -146,7 +146,10 @@ export function discoverReturnBatch(
     // A room may use a spare return update only after existing opportunities and follow-ups.
     if (opportunities.length < opportunityLimit && (residentEligible || capture.evidence)) {
       const at = now.toISOString();
-      for (const { resident, touches } of dueSleepingZoneReviews(historical, at, capture.at)) {
+      // Unrelated changes can leave historical without memories. Compare real room
+      // contents, then require the resident and room evidence before admission.
+      const rooms = { ...historical, continuity: state.continuity, episodes: state.episodes };
+      for (const { resident, touches } of dueSleepingZoneReviews(rooms, at, capture.at)) {
         if (!(resident.addedAt <= capture.at && resident.cardSnapshot.capturedAt <= capture.at)) continue;
         const room = { venueId: touches.placeId, zoneId: touches.zoneId };
         const opportunity = {

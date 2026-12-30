@@ -36,6 +36,8 @@ import {
   dueSleepingZoneReviews,
   publishSleepingZoneTouches,
   readSleepingZoneArrangement,
+  roomReviewBasis,
+  repeatRoomReview,
   ROOM_DIRECTION,
   ROOM_DETAIL_LIMIT,
 } from "../../domain/rules/sleeping-zone-touches.js";
@@ -349,6 +351,7 @@ export function createNarrative(ports: Ports) {
           capture.at,
         ) ||
         currentHome?.basis !== home.basis ||
+        repeatRoomReview(currentHome, grant.at) ||
         live.narrative?.claims?.some((row) => row.roomArrangement === home.touches.id))
     )
       throw new ReturnOpportunityUnavailable("The saved room arrangement changed.");
@@ -422,6 +425,7 @@ export function createNarrative(ports: Ports) {
           const scope = sleepingScope(state, input.sleepingZone.residentId, grant.at);
           if (
             scope?.basis !== input.sleepingZone.basis ||
+            (!claimed && repeatRoomReview(scope, grant.at)) ||
             scope.touches.placeId !== grant.targets[0]!.venueId ||
             scope.touches.zoneId !== grant.targets[0]!.zoneId ||
             (!claimed &&
@@ -489,6 +493,7 @@ export function createNarrative(ports: Ports) {
         const reply = readSleepingZoneArrangement(result, scope, true);
         if (!reply) throw conflict("The saved Room arrangement could not be applied.");
         if (!reply.quiet) publishSleepingZoneTouches(state, scope, reply.text, input.grant.at, true);
+        scope.touches.reviewBasis = roomReviewBasis(scope, reply.quiet ? undefined : reply.text);
         scope.touches.reviewedAt = input.grant.at;
         state.villagers.find(({ characterId }) => characterId === residentId)!.sleepingZoneTouches = scope.touches;
         roomOutcome = { quiet: reply.quiet };
