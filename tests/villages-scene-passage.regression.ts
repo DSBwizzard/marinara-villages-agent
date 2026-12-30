@@ -3782,7 +3782,7 @@ await runCase("scene-passage/cup", async () => {
     for (const [id, input, prior, kind, result] of [
       ["place", "I put my stool under the window.", "", "room", stool],
       ["shift", "I drag it to the door.", stool, "room", moved],
-      ["take", "I pick it up and tuck it under my arm.", moved, "remove", gone],
+      ["take", "I pick it up and tuck it under my arm.", moved, "remove", "You take the low stool under your arm."],
     ]) {
       let requests = 0;
       h.model.chatComplete = async (messages) => {
@@ -3814,6 +3814,24 @@ await runCase("scene-passage/cup", async () => {
       assert.equal(saved.includes(result), kind === "room");
       assert(!saved.includes(prior));
     }
+    const exit = await h.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/zone",
+      payload: {
+        sessionId: h.scene().id,
+        operationId: "carry-out",
+        zoneId: "exterior",
+        expectedSceneRevision: h.scene().sceneRevision,
+      },
+    });
+    assert.equal(exit.statusCode, 200, exit.body);
+    h.model.chatComplete = async (messages) => {
+      const text = messages.map((m) => m.content).join("\n");
+      assert(text.includes("You take the low stool under your arm."), text.slice(-1450));
+      assert(!text.includes(stool) && !text.includes(moved));
+      return { content: "[room new] A low stool rests beside the gate.", finishReason: "stop" };
+    };
+    await send(h, "stool-outside", "I set the low stool beside the gate.", "do");
   } finally {
     await h.stop();
   }

@@ -1133,7 +1133,9 @@ export function narrationContinuityContext(
   // A solo return can recall one observation of this exact place. Reuse the
   // filtered Scene sources and the ordinary recall allowance, never Room truth.
   const placeMemory = () => {
-    if (!passage?.meetLocal || audience.length !== 1 || writerIds.length || scene.unawareOccupants?.length) return;
+    if (returning || !passage?.meetLocal || audience.length !== 1 || writerIds.length || scene.unawareOccupants?.length)
+      return;
+    const visible = new Set(transcript.map((part) => part.episodeIds[0]));
     // Room versions own physical truth. Exclude their old descriptions from
     // incidental scenery. A witnessed removal can explain a later action in
     // another Zone, but never establishes the object's current owner.
@@ -1151,14 +1153,17 @@ export function narrationContinuityContext(
     const rows: WitnessedContribution[] = [];
     for (const view of history.sceneSources?.values() ?? []) {
       const episode = episodesById.get(view.id)!;
-      if (episode.sceneId === scene.id || !episode.room || returning) continue;
+      if (visible.has(episode.id) || !episode.room) continue;
       const here = new Set<string>();
       for (const { line, positions } of positionedEpisodeLines(episode))
         if (positions.get("player") === line.zoneId && line.zoneId) {
           const removed = changes.get(JSON.stringify([episode.id, line.id]));
           if (
             (removed && line.performedBy === "player") ||
-            (removed === undefined && episode.room.placeId === scene.placeId && line.zoneId === scene.zoneId)
+            (removed === undefined &&
+              episode.sceneId !== scene.id &&
+              episode.room.placeId === scene.placeId &&
+              line.zoneId === scene.zoneId)
           )
             here.add(line.id);
         }
