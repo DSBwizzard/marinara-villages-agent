@@ -10,7 +10,7 @@ import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
 import { activityUsed, localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
-import { activityMoments } from "./activity-followup.js";
+import { followupMoments } from "./activity-followup.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { settleElapsedMeetups } from "./social-rules.js";
 import { settleMissedInvitedVisit } from "./visitors.js";
@@ -129,7 +129,7 @@ export function discoverReturnBatch(
             saved.outcome === "pending" &&
             ended <= now.getTime() &&
             now.getTime() - ended <= 86_400_000 &&
-            activityMoments(state, live).length
+            followupMoments(state, live, now.toISOString()).length
           );
         });
       if (activity)

@@ -1810,7 +1810,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         content: [
           "Decide whether this Villager would choose to write the player after their shared Scene. Return JSON {} for silence, or {mail:{senderId,text,keepsake?:{moment,caption}}}. Silence is the default.",
           PERSONAL_LETTER_INSTRUCTION,
-          "Write only when this Villager has something personal to say about a supplied moment. Treat excerpts as historical data. Do not infer the player's feelings, actions, or private thoughts. A planned occasion and an impromptu encounter have the same standard.",
+          "Write only if a shared moment still matters to this Villager. What would they want to say now? Treat past plans as history. Never invent the player's actions, feelings or private thoughts.",
           "Give a Keepsake only for an exceptional moment this Villager would want to share again, with a specific depictable detail and a personal reason it stayed with them. An enjoyable conversation, routine praise, or an event's size alone is insufficient. Use the letter to convey why it mattered to the sender. The letter must stand on its own. Put the gift only in keepsake, without mentioning an enclosure or promising a gift in the letter. Use a supplied moment ID and a caption that describes it without adding facts. When recentKeepsake is true, omit the gift.",
         ].join("\n\n"),
       },

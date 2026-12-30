@@ -76,6 +76,37 @@ export function activityMoments(state: VillageState, activity: Parameters<typeof
     .slice(-12);
 }
 
+/** The visit has its own follow-up. Don't spend another opportunity writing
+ * about arranging it. Check only before admission, never on a retry or gift. */
+export function followupMoments(state: VillageState, activity: SceneFollowup, at: string) {
+  const attended = new Set<string>();
+  for (const e of state.episodes.records) {
+    if (
+      e.attended?.actorId === activity.resident.id &&
+      e.sceneId !== activity.sceneId &&
+      e.capturedAt <= at &&
+      e.acceptedAt <= at &&
+      e.actors.some((a) => a.id === activity.resident.id && a.incarnation === activity.resident.incarnation) &&
+      e.actors.some((a) => a.id === "player" && a.incarnation === activity.playerIncarnation)
+    )
+      attended.add(e.attended.booking);
+  }
+  if (attended.size) {
+    const sourceIds = new Set(state.episodes.records.filter((e) => e.sceneId === activity.sceneId).map((e) => e.id));
+    if (
+      state.continuity.versions.some(
+        (v) =>
+          attended.has(v.rootId) &&
+          v.agenda?.kind === "offer" &&
+          v.agenda.actorId === activity.resident.id &&
+          v.sources.some((s) => sourceIds.has(s.episodeId)),
+      )
+    )
+      return [];
+  }
+  return activityMoments(state, activity);
+}
+
 export function recordSceneFollowup(state: VillageState, scene: VenueScene) {
   if (
     scene.status !== "closed" ||

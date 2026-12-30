@@ -475,6 +475,15 @@ await runCase("resident-planning/one-gm", async () => {
   const input = f.queued[0].input;
   assert.equal(input.context.narration.opportunity.kind, "encounter");
   assert.match(String(buildResidentPlanningMessages(input.context)[0].content), /one specific outcome/);
+  const earlier = new Date(Date.parse(input.context.moment.instant) - 2 * 86400000).toISOString();
+  const letter = buildResidentPlanningMessages({
+    ...input.context,
+    activity: { moments: [{ id: "past", text: "I'll see you tomorrow.", at: earlier, unit: "server-only" }] },
+  });
+  const packet = JSON.parse(String(letter[1].content));
+  assert(packet.writingNow && packet.moments[0].then && packet.writingNow !== packet.moments[0].then);
+  assert(!JSON.stringify(packet).includes("server-only"));
+  assert(String(letter[0].content).includes("Silence is the default."));
   f.payload(f.encounter(input));
   const result = await f.service.handler.generate(input);
   assert.equal(f.calls.length, 1);

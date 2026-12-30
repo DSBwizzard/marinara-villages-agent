@@ -24,7 +24,7 @@ import { continuityContextScopeKey } from "../../domain/rules/continuity-context
 import { protectedGenerationSources } from "../../domain/rules/episodes.js";
 import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
-import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
+import { activityMoments, followupMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import {
   activityDate,
   emptyEventAttempts,
@@ -1348,7 +1348,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               row.outcome !== "pending" ||
               now.getTime() - Date.parse(row.endedAt) > 86_400_000 ||
               conflicts.has(row.resident.id) ||
-              !activityMoments(state, row).length
+              !followupMoments(state, row, now.toISOString()).length
             )
               continue;
             const work = await ports.backgroundJobSnapshot("resident-planning", "activity:" + row.id);
@@ -1478,7 +1478,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     if (followup) {
       const activity = state.residentPlans.activities?.[opportunity.id];
       const prior = await ports.backgroundJobSnapshot("resident-planning", "activity:" + opportunity.id);
-      const moments = activity && activityMoments(state, activity);
+      const moments = activity && followupMoments(state, activity, opportunity.endsAt);
       if (prior?.seed === state.seed)
         throw new ReturnOpportunityUnavailable("This follow-up already has its own saved request.");
       if (!activity || activity.outcome !== "pending" || !moments?.length)

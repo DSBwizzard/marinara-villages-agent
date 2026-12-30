@@ -35,6 +35,7 @@ import { arrangementRepairRecords } from "../packages/villages/src/server/domain
 import { agendaRepairRecords, applyAgendaRepair } from "../packages/villages/src/server/domain/rules/repair-agenda.js";
 import {
   activityMoments,
+  followupMoments,
   keepsakeAvailable,
   recordSceneFollowup,
 } from "../packages/villages/src/server/domain/rules/activity-followup.js";
@@ -1693,6 +1694,27 @@ await runCase("weekly-agenda/agreement", () => {
     due.toISOString(),
   );
   assert.equal(greeting.held, false, JSON.stringify(greeting.rejected));
+  const planning = {
+    sceneId: scene.id,
+    id: "proposal",
+    outcome: "pending" as const,
+    endedAt: result.episode!.acceptedAt,
+    resident: { id: "mara", incarnation: state.villagers[0].incarnation },
+    playerIncarnation: continuityActor(state, "player")!.incarnation,
+  };
+  assert(followupMoments(state, planning, planning.endedAt).length);
+  // A booking alone can't prove attendance. Supply the receipt produced
+  // by ordinary Send (covered in scene-scheduling) on an independent copy.
+  assert(followupMoments(state, planning, greeting.episode!.acceptedAt).length);
+  const visit = structuredClone(state);
+  const receipt = meetingHere(state, meetup, due)!;
+  visit.episodes.records.find((e) => e.id === greeting.episode!.id)!.attended = receipt;
+  assert(followupMoments(visit, planning, planning.endedAt).length);
+  assert.deepEqual(followupMoments(visit, planning, greeting.episode!.acceptedAt), []);
+  assert(followupMoments(visit, { ...planning, sceneId: meetup.id }, greeting.episode!.acceptedAt).length);
+  assert(activityMoments(state, planning).length, "A pending letter keeps its original evidence.");
+  const attended = followupMoments(state, { ...planning, sceneId: meetup.id }, greeting.episode!.acceptedAt);
+  assert(attended.some((m) => m.at === greeting.episode!.capturedAt));
   const offerEvidence = "episode-context:" + result.episode!.id;
   const recall = () =>
     narrationContinuityContext(state, meetup, state.venues[0], "activity-next", "Mm-hm.", due.toISOString());
