@@ -308,6 +308,62 @@ await runCase("npc-admission/tagged-turn", () => {
     assert(f.scene.participants.some((person) => person.characterId === id));
     assert.equal(Object.keys(f.state.worldPlaces.npcs).length, count);
   }
+  for (const scenario of [
+    "same name",
+    "exact mononym",
+    "omitted",
+    "never met",
+    "wrong place",
+    "wrong role",
+    "address only",
+    "name as role",
+    "generic role at address",
+    "player only",
+  ]) {
+    const f = fixture();
+    f.existing.name = "Inês Marchetti";
+    f.existing.label = "Cafe, dock fabricator";
+    if (scenario === "wrong place") f.existing.associations = [];
+    if (scenario === "name as role") f.existing.label = f.existing.name;
+    if (scenario === "generic role at address") f.existing.label = "Stranger, Cafe";
+    if (scenario === "player only") {
+      f.state.playerPersonaId = "player-persona";
+      f.state.playerPersonaName = "Inês Day";
+      f.existing.name = "Nola Vale";
+    }
+    if (scenario === "same name" || scenario === "exact mononym")
+      f.state.worldPlaces.npcs["npc:other"] = {
+        ...f.existing,
+        id: "npc:other",
+        name: scenario === "same name" ? "Inês Day" : "Inês",
+      };
+    const pub = f.publication({}, "I ring the bell.", "door", at, true);
+    const captured = {
+      ...pub.readset,
+      taggedSceneReply: true as const,
+      localNpcBeats: true as const,
+      scenePassage: { kind: "room" as const, actors: [], meetLocal: true as const },
+      npcCandidates: pub.readset.npcCandidates
+        .filter(({ npc }) => scenario !== "omitted" && (scenario !== "same name" || npc.id !== "npc:other"))
+        .map((row) => ({ ...row, met: scenario !== "never met" })),
+    };
+    let role = "dock fabricator";
+    if (scenario === "address only") role = "Cafe";
+    if (scenario === "wrong role") role = "baker";
+    if (scenario === "name as role" || scenario === "generic role at address") role = f.existing.label;
+    const content = `[meet Inês | ${role}] A hand waves.`;
+    const raw = decodeTaggedSceneReply(content, captured).value!;
+    assert(raw, scenario);
+    const save = memoryHash(f.state);
+    const result = acceptNarration(
+      f.state,
+      { raw, readset: captured, responseDigest: memoryHash(content) },
+      "door",
+      at,
+    );
+    assert(result.held && !result.episode, scenario);
+    assert.equal(memoryHash(f.state), save, scenario);
+  }
   const f = fixture(),
     readset = f.publication({}).readset;
   const privateTail = decodeTaggedSceneReply(

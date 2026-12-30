@@ -1229,7 +1229,9 @@ export function narrationContinuityContext(
       block: {
         text: JSON.stringify({
           localNpc: {
-            id: npc.id,
+            ...(passage?.meetLocal && !/[\[\]|\r\n]/u.test(npc.name + npc.label)
+              ? { arrival: `[meet ${npc.name} | ${npc.label.trim() || "local"}]` }
+              : { id: npc.id }),
             profile: npcProfile(npc),
             ...(met !== undefined ? { metByPlayer: met } : {}),
           },

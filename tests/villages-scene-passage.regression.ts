@@ -3002,7 +3002,7 @@ await runCase("scene-passage/meet-from-do", async () => {
       const prompt = messages.map((m) => m.content).join("\n");
       assert.match(prompt, /oat bread/);
       assert.doesNotMatch(prompt, /Leave them alone/);
-      return { content: "[meet Nola | Baker] The baker waves you over.", finishReason: "stop" };
+      return { content: "[meet Nola Vale | Mill, Baker] The baker waves you over.", finishReason: "stop" };
     };
     const result = await empty.app.inject({
       method: "POST",
@@ -3044,21 +3044,88 @@ await runCase("scene-passage/meet-from-do", async () => {
     empty.model.chatComplete = async () => ({ content: "The baker nods.", finishReason: "stop" });
     const back = await send(empty, "respond", "It was the old ferryman.");
     await returnToMill(empty, back);
+    let returns = 0;
     empty.model.chatComplete = async (messages) => {
+      returns++;
       const text = messages.map((m) => m.content).join("\n");
+      assert(text.includes('"arrival":"[meet Nola Vale | Mill, Baker]"'));
       assert(
         text.includes("Who ordered these rosemary rolls?") && text.includes("It was the old ferryman."),
         text.slice(-2500),
       );
       return { content: "[meet Nola | Baker] The baker waves.", finishReason: "stop" };
     };
-    await send(empty, "return-baker", "I look for Nola to collect the rosemary rolls.", "do");
-    assert.equal(
-      episode(empty, "return-baker").e.commandReceipts.find((c) => c.admission)?.targetId,
-      admission!.npc.id,
+    const returned = await send(empty, "return-baker", "I look for Nola to collect the rosemary rolls.", "do");
+    assert.equal(returns, 1);
+    assert(!JSON.stringify(returned.lines).includes("[meet "));
+    assert(returned.lines.some((line: { content: string }) => line.content === "The baker waves."));
+    const original = admission!.npc.id;
+    const arrival = episode(empty, "return-baker");
+    assert.equal(arrival.e.commandReceipts.find((c) => c.admission)?.targetId, original);
+    assert.deepEqual(
+      arrival.view(original).map((s) => s.text),
+      ["The baker waves."],
     );
+    const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(empty.records) });
+    try {
+      const saved = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
+      assert.deepEqual(Object.keys(saved.worldPlaces.npcs), [original]);
+      assert.equal(saved.worldPlaces.npcs[original].name, "Nola Vale");
+      cold.model.chatComplete = async (messages) => {
+        returns++;
+        assert(messages.some((m) => m.content.includes("The baker waves.")));
+        return { content: "The baker sets down the rolls.", finishReason: "stop" };
+      };
+      await send(cold, "after-return", "Is the bag ready?");
+      assert.equal(returns, 2);
+      assert(episode(cold, "after-return").view(original).length);
+    } finally {
+      await cold.stop();
+    }
   } finally {
     await empty.stop();
+  }
+  const home = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      world.venues[0].residentIds = ["mara"];
+      const day = [
+        {
+          startMinute: 0,
+          endMinute: 1440,
+          venueId: world.venues[1].id,
+          zoneId: "exterior",
+          activity: "Visiting",
+          flexible: true,
+        },
+      ];
+      world.villagers[0].agenda = agendaFixture({
+        generatedAt: now,
+        day,
+        activeDay: { dateKey: now.slice(0, 10), weekday: "Thursday", scheduleInformed: false, blocks: day },
+      });
+    },
+    configureScene(scene) {
+      scene.activeIds = [];
+      scene.participants = [];
+      scene.sceneAttendance!.occupants = [];
+      scene.accompanying = [];
+    },
+  });
+  try {
+    home.model.chatComplete = async (messages) => {
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(prompt.includes("Keep the existing household."));
+      assert.doesNotMatch(prompt, /\bmara\b/iu);
+      return { content: "The door stays shut.", finishReason: "stop" };
+    };
+    await send(home, "home", "I check the nameplate on the door.", "do");
+    assert.deepEqual(
+      episode(home, "home").e.actors.map((a) => a.id),
+      ["player"],
+    );
+  } finally {
+    await home.stop();
   }
   const h = await packagedSceneServer({ rawCompletion: true });
   try {

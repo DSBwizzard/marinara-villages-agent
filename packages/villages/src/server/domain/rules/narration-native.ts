@@ -9,7 +9,9 @@ import {
 } from "../../../shared/helpers/scene-composer.js";
 import { exactInputSpan } from "./source-span.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { npcNameKey } from "./npc-index.js";
+import { npcIndex, npcNameKey, npcNameKeys } from "./npc-index.js";
+import { cardCharacters } from "./visitors.js";
+import { readPlayerIdentity } from "./player-identity.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import {
   bindNarrationSource,
@@ -38,6 +40,7 @@ import {
 import { assertSceneMovementCapacity } from "./resident-movement.js";
 import { selectSceneEffects, resolveNarrationEffects } from "./scene-acceptance.js";
 import {
+  usefulNpcRole,
   prepareNpcAdmission,
   bindNpcReferences,
   admitNpcParticipants,
@@ -64,6 +67,51 @@ class TaggedNpcAdmissionFailure extends Error {
   ) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
   }
+}
+
+// A shortened [meet] can look like a new person. The whole Village can rule
+// out an ambiguous return, but only a fitted local can actually come back.
+function resolveShortMeeting(state: VillageState, readset: NarrationReadset, value: unknown) {
+  const row = asRecord(value);
+  if (row.type !== "npc.admit") return value;
+  const exact = readset.npcCandidates.find(({ npc }) => npc.id === row.existingId);
+  const key = npcNameKey(exact?.npc.name ?? (typeof row.name === "string" ? row.name : ""));
+  if (!key || key.includes(" ")) return value;
+  const ids = npcIndex(state.worldPlaces).names.get(key);
+  if (
+    (ids && ids.size > 1) ||
+    npcNameKeys(readPlayerIdentity(state).name).includes(key) ||
+    cardCharacters(state).some((person) => npcNameKeys(person.cardSnapshot.name).includes(key))
+  )
+    throw new TaggedNpcAdmissionFailure(String(row.id), "Ambiguous local introduction");
+  if (exact || !ids?.size) return value;
+
+  const match = readset.npcCandidates.find(({ npc }) => ids.has(npc.id));
+  const scene = readset.source.scene;
+  // Ignore a comma-separated address on either side of the role, e.g.
+  // "12B, dock fabricator" at Habitat 12B. An address alone is no role.
+  const address = (part: string) => (" " + npcNameKey(scene.placeName)).endsWith(" " + part);
+  const roleHere = (label: string) => {
+    const parts = label.split(",").map(npcNameKey);
+    if (parts.length === 2 && address(parts[0])) return parts[1];
+    if (parts.length === 2 && address(parts[1])) return parts[0];
+    return npcNameKey(label);
+  };
+  const role = typeof row.label === "string" ? roleHere(row.label) : "";
+  if (
+    !match?.met ||
+    !match.npc.associations.some((a) => a.placeId === scene.placeId) ||
+    !usefulNpcRole(match.npc.name, role) ||
+    role === key ||
+    address(role) ||
+    role !== roleHere(match.npc.label)
+  )
+    throw new TaggedNpcAdmissionFailure(String(row.id), "Unresolved local introduction");
+
+  // First contact applies only to a new person. Preserve the purchased reply
+  // and use the same admission command as a full-name return for settlement.
+  const { name: _name, label: _label, firstContact: _contact, ...arrival } = row;
+  return { ...arrival, existingId: match.npc.id, returning: true };
 }
 
 /** Fixed native validators prepare a detached candidate inside the existing Village CAS. */
@@ -882,6 +930,8 @@ export function acceptNarration(
     });
   let selected: ReturnType<typeof selectCandidate>;
   try {
+    if (publication.readset.scenePassage?.meetLocal && Array.isArray(raw.commands))
+      raw = { ...raw, commands: raw.commands.map((row) => resolveShortMeeting(state, publication.readset, row)) };
     for (;;) {
       selected = selectCandidate();
       if (!publication.readset.finalResidentCrossings || !selected.routingFailure || !Array.isArray(raw.commands))

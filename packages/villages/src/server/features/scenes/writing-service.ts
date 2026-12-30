@@ -73,7 +73,7 @@ import {
   sharedSceneReturn,
   rejoinedSceneListeners,
 } from "../../domain/rules/scene-continuity.js";
-import { familiarWithZone } from "../../domain/rules/venue-model.js";
+import { familiarWithZone, venueAssignedCount } from "../../domain/rules/venue-model.js";
 import { evaluateZoneAccess } from "../../domain/rules/venue-access.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
 import { assertCurrentSceneGeneration, completeSceneObject } from "../../domain/rules/scene-writing-contract.js";
@@ -589,6 +589,10 @@ export function createSceneWriting({
       );
       const frame = {
         venue: venue.name,
+        ...(passage?.meetLocal &&
+          venueAssignedCount(venue) > 0 && {
+            home: "Keep the existing household. A local introduced here does not live here.",
+          }),
         zone: venue.zones?.find((row) => row.id === origin)?.name ?? origin,
         calendar: sceneWritingCalendar(selectedContext.calendar),
         ...(familiarWithRoom.length && { familiarWithRoom }),
@@ -978,7 +982,7 @@ export function createSceneWriting({
             ...(passage.meetLocal
               ? [
                   {
-                    text: "Reserve quotation marks for speech. Only people here can speak. If Do meets a new or returning local, start their first paragraph with [meet Name | public role] before any reaction or speech. Reuse the supplied name for a returning local. Keep unlearned names out of prose. Omit for bystanders and people already here.",
+                    text: "Reserve quotation marks for speech. Only people here can speak. If Do meets a new or returning local, start their first paragraph with [meet Name | public role] before any reaction or speech. Copy the supplied arrival tag for a listed local. Keep unlearned names out of prose. Omit for bystanders and people already here.",
                   },
                 ]
               : []),
