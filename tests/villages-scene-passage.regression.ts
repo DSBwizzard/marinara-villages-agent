@@ -3031,7 +3031,13 @@ await runCase("scene-passage/meet-from-do", async () => {
     assert.equal(calls, 1);
     assert(episode(empty, "ask-baker").view(admission!.npc.id).length);
     empty.model.chatComplete = async () => ({
-      content: "The baker frowns. “Who ordered these rosemary rolls?”",
+      content:
+        "The baker folds another paper bag. ".repeat(28) +
+        "\n\n" +
+        "A curl of flour drifts over the counter. ".repeat(23) +
+        "\n\n" +
+        "The baker sets a loaf aside. ".repeat(30) +
+        "\n\nThe baker frowns. “Who ordered these rosemary rolls?”",
       finishReason: "stop",
     });
     await send(empty, "ask", "Any trouble?");

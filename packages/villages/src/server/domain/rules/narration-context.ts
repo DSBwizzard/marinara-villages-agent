@@ -1196,8 +1196,19 @@ export function narrationContinuityContext(
     // answer ("I'm guessing. Right hand?") without attaching unrelated queries.
     if (!next || heard.every((row) => /^[^.!?。！？]*[?？]\s*$/u.test(row.text))) return hit;
     const ids = new Set(heard.map((row) => row.id));
+    // A mixed narrative reply can have several long paragraphs before the
+    // last question. Preserve that entire paragraph, without inventing speech.
+    const last = first.segments.at(-1);
+    const longReply =
+      first.segments.length > 1 &&
+      last &&
+      "text" in last &&
+      last.text &&
+      /[?？]/u.test(last.text) &&
+      first.segments.every((s) => s.kind === "narration") &&
+      estimatedTextTokens(first.segments.map((s) => ("text" in s ? s.text : "")).join("\n")) > recallBudget / 2;
     return {
-      primary: first,
+      primary: longReply ? { ...first, segments: [last] } : first,
       companions: [
         { ...next, groundedInput: next.groundedInput.filter((r) => ids.has(r.id)), segments: [], letters: [] },
       ],
