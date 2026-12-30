@@ -1,4 +1,5 @@
 import type { VillageState } from "../models/world.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import type { MailContinuityPlan, MailRoomContext } from "../models/social-mail.js";
 import type { ContinuityCapture } from "../models/continuity-model.js";
 import { continuityActor } from "./continuity-actors.js";
@@ -10,6 +11,7 @@ import { episodeContextRooms } from "./episode-sources.js";
 import { continuityHolderKey, continuityProtectionFingerprint, continuitySourceUnit } from "./continuity.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import { mailEvidence, mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
+import { scenePlanDestination } from "./agenda-overview.js";
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
@@ -141,7 +143,13 @@ function deliverLetter(
   meaning: MailMeaning,
   digest: string,
   at: string,
-  options: { readNow: boolean; replyTo?: string; baseline?: VillageState; roomContext?: MailRoomContext },
+  options: {
+    readNow: boolean;
+    replyTo?: string;
+    baseline?: VillageState;
+    roomContext?: MailRoomContext;
+    meetingId?: string;
+  },
 ) {
   const { readNow, replyTo, roomContext } = options,
     baseline = options.baseline ?? { ...state };
@@ -159,8 +167,9 @@ function deliverLetter(
       replyTo,
       roomContext,
     ),
-    candidate = { ...state },
-    written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
+    candidate = { ...state };
+  if (options.meetingId) writing.meetingId = options.meetingId;
+  const written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
     roots = written.repeatedWishes;
   for (const id of written.acceptedIds) {
     const receipt = candidate.continuity.receipts[writing.admission.operationId + ":" + id];
@@ -230,6 +239,7 @@ export type MailExchange = {
   capture: ContinuityCapture;
   incoming: MailIdentity & { text: string; requestId: string };
   incomingMeaning: MailMeaning;
+  meet?: true;
   replyText: string;
   replyMeaning: MailMeaning;
   responseDigest: string;
@@ -293,16 +303,47 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
       ...replyCapture.provenance,
       [writerKey]: [...new Set([...(replyCapture.provenance[writerKey] ?? []), ancestry])],
     };
+    // Only the server can attach an Agenda offer. A letter becomes known
+    // to the player at reading and still needs their separate confirmation.
+    const proposal = state.mailbox.messages[incoming.id]?.proposal;
+    let meetingId: string | undefined;
+    if (
+      exchange.meet &&
+      proposal &&
+      exchange.replyText.trim() &&
+      scenePlanDestination(state, undefined, proposal.plan, new Date(at))
+    ) {
+      const {
+        plan: { actorId, activity, time },
+        place,
+      } = proposal;
+      memoryRequire(actorId === reply.from.id && reply.to.id === "player", "Wrong meeting correspondent");
+      meetingId = "mail-meeting-" + memoryHash(incoming.id).slice(0, 16);
+      keep.push({
+        id: meetingId,
+        // Exact player-supplied terms only. No generated text or recalled facts.
+        protection: { roots: [], disposition: "clear" },
+        class: "commitment",
+        for: [actorId, "player"],
+        source: ["letter"],
+        text: [activity, place, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute)].join(" — "),
+        offer: { proposer: actorId, participants: [actorId, "player"] },
+      });
+    }
     const replyDelivery = deliverLetter(
       candidate,
       replyCapture,
       reply,
       exchange.replyText,
       "reply-" + mailSourceHash(capture.seed, incoming, incoming.text).slice(0, 32),
-      { ...exchange.replyMeaning, keep },
+      {
+        ...exchange.replyMeaning,
+        keep,
+        ...(meetingId && { requires: [...new Set([...exchange.replyMeaning.requires, meetingId])] }),
+      },
       digest,
       at,
-      { readNow: false, replyTo: incoming.id, baseline: before },
+      { readNow: false, replyTo: incoming.id, baseline: before, meetingId },
     );
     delivered.rejected = [...delivered.rejected, ...replyDelivery.rejected];
   } else

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scenePlan } from "./agenda-codec.js";
 import { continuityCaptureSchema } from "./continuity-context-codec.js";
 import type { MailboxState, PersonalMailInput } from "../models/social-mail.js";
 import type { EpisodeCollection } from "../models/episode-model.js";
@@ -35,7 +36,7 @@ export const mailPlanSchema = z
       })
       .strict(),
     historical: z.record(z.string().regex(/^h:/), continuityEvidenceSchema),
-    keep: z.array(z.unknown()).max(32),
+    keep: z.array(z.unknown()).max(33), // 32 notes plus the server’s meeting offer
     offered: continuityCaptureSchema.shape.offered,
     requires: z.array(z.string().min(1).max(48)).max(48),
     responseDigest: digest,
@@ -51,6 +52,10 @@ export const mailPlanSchema = z
   })
   .strict();
 const visitRequest = z.enum(["invite", "space"]).optional();
+const proposal = z
+  .object({ plan: scenePlan, place: z.string().min(1).max(512) })
+  .strict()
+  .optional();
 const personalInput = z
   .object({
     seed: id,
@@ -59,6 +64,7 @@ const personalInput = z
     incarnation: id,
     residentName: z.string().min(1),
     identity: z.string().min(1),
+    canMeet: z.literal(true).optional(),
     incoming: z
       .object({
         id: z.string().min(1).max(512),
@@ -67,6 +73,7 @@ const personalInput = z
         to: party,
         text: z.string().min(1).max(4000),
         visitRequest,
+        proposal,
         requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/),
       })
       .strict(),
@@ -82,6 +89,11 @@ export function readPersonalMailInput(raw: unknown): PersonalMailInput {
   memoryRequire(
     value.incoming.from.id === "player" &&
       value.incoming.to.id === value.residentId &&
+      (!value.canMeet || value.incoming.proposal) &&
+      (!value.incoming.proposal ||
+        (!value.visitor &&
+          !value.incoming.visitRequest &&
+          value.incoming.proposal.plan.actorId === value.residentId)) &&
       value.incoming.to.incarnation === value.incarnation &&
       value.capture.seed === value.seed &&
       value.capture.setupAt === value.setupAt &&
@@ -106,6 +118,7 @@ const message = z
       .max(4000)
       .refine((value) => value.trim().length > 0),
     visitRequest,
+    proposal,
     status: z.enum(["pending", "delivered", "cancelled", "undeliverable"]),
     deliveredAt: at.optional(),
     readAt: at.optional(),
@@ -157,6 +170,7 @@ export function readMailboxState(raw: unknown, seed: string): MailboxState {
         (!row.readAt || (row.deliveredAt && row.deliveredAt <= row.readAt)) &&
         (!row.visitRequest || row.from.id === "player") &&
         (!row.admissionFailed || row.status === "pending") &&
+        (!row.proposal || (!row.visitRequest && row.from.id === "player" && row.to.id === row.proposal.plan.actorId)) &&
         (!row.withheld || (row.status === "delivered" && row.to.id === "player" && row.reading && !row.readAt)),
       "invalid native letter delivery state",
     );

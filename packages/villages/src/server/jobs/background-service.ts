@@ -2304,6 +2304,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           ? { savedWork: true as const }
           : {}),
         ...(canSkip ? { canSkip: true as const } : {}),
+        ...(job.kind === "personal-mail" &&
+          stopped &&
+          backgroundRecoveryState(job) === "failed" && { canStopMail: true as const }),
         id: record.id,
         instanceId: job.instanceId,
         kind: job.kind,

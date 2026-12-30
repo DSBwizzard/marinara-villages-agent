@@ -26,6 +26,7 @@ export type MailContinuityPlan = {
 export type VisitRequest = "invite" | "space";
 export type MailboxMessage = {
   visitRequest?: VisitRequest;
+  proposal?: { plan: import("../../../shared/contracts/agenda.js").ScenePlan; place: string };
   id: string;
   requestId: string;
   at: string;
@@ -52,8 +53,10 @@ export type PersonalMailInput = {
   setupAt: string;
   residentId: string;
   incarnation: string;
+  canMeet?: true;
   incoming: {
     visitRequest?: VisitRequest;
+    proposal?: MailboxMessage["proposal"];
     id: string;
     at: string;
     from: { id: string; incarnation: string };
@@ -67,6 +70,7 @@ export type PersonalMailInput = {
 };
 export type PersonalMailResult = {
   replyText: string;
+  meet?: true;
   incomingMeaning: { keep: unknown[]; requires: string[] };
   replyMeaning: { keep: unknown[]; requires: string[] };
   responseDigest: string;

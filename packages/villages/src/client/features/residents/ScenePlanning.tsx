@@ -3,17 +3,19 @@ import type { ScenePlan, ScenePlanningOptions } from "../../../shared/contracts/
 import { messageFrom, request } from "../../shared/api.js";
 import { ModalDialog } from "../../shared/ModalDialog.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
-import { PlayerAgenda } from "../residents/PlayerAgenda.js";
+import { PlayerAgenda } from "./PlayerAgenda.js";
 
 export function ScenePlanning({
   sceneId,
+  mailScope,
   actor,
   disabled,
   onPlan,
   onAvailability,
   onClose,
 }: {
-  sceneId: string;
+  sceneId?: string;
+  mailScope?: string;
   actor: { id: string; name: string };
   disabled: boolean;
   onPlan: (plan: ScenePlan, message: string) => void;
@@ -32,7 +34,9 @@ export function ScenePlanning({
   useEffect(() => {
     const controller = new AbortController();
     void request<ScenePlanningOptions>(
-      "/rooms/" + encodeURIComponent(sceneId) + "/planning?actorId=" + encodeURIComponent(resident),
+      (mailScope
+        ? "/mailbox/planning?scope=" + encodeURIComponent(mailScope) + "&actorId="
+        : "/rooms/" + encodeURIComponent(sceneId!) + "/planning?actorId=") + encodeURIComponent(resident),
       {
         signal: controller.signal,
       },
@@ -46,7 +50,7 @@ export function ScenePlanning({
         if (!controller.signal.aborted) setError(messageFrom(cause, "Unable to load planning options."));
       });
     return () => controller.abort();
-  }, [sceneId, resident]);
+  }, [sceneId, resident, mailScope]);
   const locations = options?.places.flatMap((venue) => venue.zones.map((zone) => ({ venue, zone }))) ?? [];
   const place = destination ? locations[Number(destination)] : undefined;
   return (
@@ -212,7 +216,7 @@ export function ScenePlanning({
                 Known Agenda
               </button>
               <button type="submit" disabled={disabled}>
-                Continue in Say
+                {mailScope ? "Attach to letter" : "Continue in Say"}
               </button>
             </>
           ))}

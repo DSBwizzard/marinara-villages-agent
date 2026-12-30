@@ -58,19 +58,23 @@ function flexibleAgendaRanges(blocks: VillageAgendaBlock[], start: number) {
 /** Meeting choices share the town map. An Explore destination also needs a known identity for both parties. */
 export function sceneAgendaPlaces(
   world: VillageState,
-  scene: VenueScene,
+  scene: VenueScene | undefined,
   residents: string[],
   places: readonly { id: string }[],
   at: Date,
 ) {
   if (!residents.length) return [];
-  const ids = new Set([scene.placeId, ...world.venues.map((v) => v.id), ...places.map((p) => p.id)]);
+  const ids = new Set([
+    ...(scene ? [scene.placeId] : []),
+    ...world.venues.map((v) => v.id),
+    ...places.map((p) => p.id),
+  ]);
   return [...ids].flatMap((id) => {
     const venue = findLocation(world, id);
     const known = world.worldPlaces.places[id]?.knownBy;
-    if (!venue || (known && !known.includes("player") && id !== scene.placeId)) return [];
+    if (!venue || (known && !known.includes("player") && id !== scene?.placeId)) return [];
     const zones = (venue.zones ?? []).flatMap((zone) => {
-      if (!(zone.kind === "exterior" || (id === scene.placeId && zone.id === scene.zoneId) || zone.seen)) return [];
+      if (!(zone.kind === "exterior" || (id === scene?.placeId && zone.id === scene.zoneId) || zone.seen)) return [];
       const canVisit = (actor: string) => {
         const access = evaluateZoneAccess(venue, zone, actor, { at, environment: world.narrative });
         return (
@@ -81,12 +85,29 @@ export function sceneAgendaPlaces(
       const speakers =
         zoneClosed(zone) || !canVisit("player")
           ? []
-          : residents.filter((actor) => (!known || known.includes(actor) || id === scene.placeId) && canVisit(actor));
+          : residents.filter((actor) => (!known || known.includes(actor) || id === scene?.placeId) && canVisit(actor));
       const publicHours = zone.access?.mode === "public" ? effectiveHours(venue, zone) : null;
       return [{ id: zone.id, name: zone.name, speakers, publicHours }];
     });
     return zones.length ? [{ id, name: venue.name, zones }] : [];
   });
+}
+
+export function mailPlanningOptions(world: VillageState, actorId: string, now: Date): ScenePlanningOptions {
+  const resident = world.villagers.find((r) => r.characterId === actorId && r.agenda);
+  if (!resident) throw conflict("Only residents with an Agenda can plan a time.");
+  const places = sceneAgendaPlaces(world, undefined, ["player"], Object.values(world.worldPlaces.places), now)
+    .map(({ id, name, zones }) => ({
+      id,
+      name,
+      zones: zones.filter((z) => z.speakers.includes("player")).map(({ id, name }) => ({ id, name })),
+    }))
+    .filter((p) => p.zones.length);
+  return {
+    residents: [{ id: actorId, name: resident.cardSnapshot.name }],
+    places,
+    today: agendaDateKey(dateAt(world, now)),
+  };
 }
 
 /** Suggestions open the planner. They never grant assent or reserve a time. */
@@ -231,7 +252,7 @@ export function suggestedMeetingTimes(
   return choices;
 }
 
-export function scenePlanDestination(world: VillageState, scene: VenueScene, plan: ScenePlan, at: Date) {
+export function scenePlanDestination(world: VillageState, scene: VenueScene | undefined, plan: ScenePlan, at: Date) {
   if (!availableProposalAppointment(world, plan.actorId, plan.time, at.toISOString())) return;
   const venue = sceneAgendaPlaces(world, scene, [plan.actorId], [{ id: plan.time.venueId }], at).find(
     (v) => v.id === plan.time.venueId,
@@ -382,7 +403,7 @@ function knownAgenda(
           event.sources.some(
             (source) =>
               sceneAppointmentOffer(source) ||
-              (source.kind === "speech" &&
+              ((source.kind === "speech" || (event.act === "offer" && source.kind === "written")) &&
                 source.perceptions.some((reader) => reader.actorId === "player" && reader.channel === "words")),
           ),
       )
@@ -447,6 +468,19 @@ function knownAgenda(
     return booked ? [{ ...fact, id: row.id, source: "agreed" as const }] : [];
   });
   return { resident, actor, player, known, pending, disclosures };
+}
+
+/** Only the player’s current, read copy of this exact signed letter can expose the confirmation. */
+export function letterAppointment(world: VillageState, actorId: string, sourceHash: string, now: Date) {
+  if (!world.villagers.some((v) => v.characterId === actorId)) return;
+  const row = knownAgenda(world, actorId, now, true).pending.find((p) =>
+    world.continuity.versions
+      .find((v) => v.id === p.termsVersionId)
+      ?.sources.some((s) => s.kind === "written" && s.actorId === actorId && s.fingerprint === sourceHash),
+  );
+  if (!row || row.booked) return;
+  const { booked: _booked, termsVersionId: _terms, assentLines: _lines, ...meeting } = row;
+  return meeting;
 }
 
 export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, now: Date) {

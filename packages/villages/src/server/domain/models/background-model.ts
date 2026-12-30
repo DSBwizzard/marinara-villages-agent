@@ -30,6 +30,7 @@ export type BackgroundSummary = {
   arrivalIds?: string[];
   savedHistoryDigest?: string;
   savedWork?: true;
+  canStopMail?: true;
   simulation?: true;
   canSkip?: true;
   supportDiagnostic?: import("../../../shared/contracts/support-diagnostic.js").SupportDiagnostic;

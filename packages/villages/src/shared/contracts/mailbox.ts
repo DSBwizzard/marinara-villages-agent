@@ -30,6 +30,9 @@ export type PersonalLetter = {
   thread: PersonalMailThread;
   message: PersonalMailSummary & { text: string };
   keepsake?: Keepsake;
+  stopToken?: string;
+  proposal?: { plan: import("./agenda.js").ScenePlan; place: string };
+  meeting?: import("./agenda.js").AgendaAppointmentOffer;
 };
 export type Keepsake = { id: string; caption: string; sender: string; at: string };
 export type MailboxMutation = { scope: string; threadId: string; messageId: string; token: string };

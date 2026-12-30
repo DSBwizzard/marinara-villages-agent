@@ -9,7 +9,7 @@ import {
   type SceneComposition,
   type SceneMode,
 } from "../../../shared/helpers/scene-composer.js";
-import { ScenePlanning } from "./ScenePlanning.js";
+import { ScenePlanning } from "../residents/ScenePlanning.js";
 import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {

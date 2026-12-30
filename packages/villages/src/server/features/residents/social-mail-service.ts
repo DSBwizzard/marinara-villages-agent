@@ -1,5 +1,7 @@
 import { relationshipPlayView, PLAY_RELATIONSHIP_RULE } from "../../domain/rules/authored-relationships.js";
 import { z } from "zod";
+import { scenePlan } from "../../domain/decoding/agenda-codec.js";
+import { mailPlanningOptions, scenePlanDestination } from "../../domain/rules/agenda-overview.js";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import type { MailboxView, PersonalLetter } from "../../../shared/contracts/mailbox.js";
 import type { Handler } from "../../domain/models/background-model.js";
@@ -59,13 +61,16 @@ const scopeId = z.string().regex(/^[a-f0-9]{64}$/),
   replySchema = z
     .object({
       incoming: meaning.optional(),
-      reply: meaning.extend({ text: z.string().max(2000), visitPreference: z.unknown().optional() }).strict(),
+      reply: meaning
+        .extend({ meet: z.boolean().optional(), text: z.string().max(2000), visitPreference: z.unknown().optional() })
+        .strict(),
       replyVisitPreference: z.unknown().optional(),
     })
     .strict(),
   resultSchema = z
     .object({
       replyText: z.string().max(2000),
+      meet: z.literal(true).optional(),
       incomingMeaning: meaning.required(),
       replyMeaning: meaning.required(),
       responseDigest: scopeId,
@@ -75,7 +80,7 @@ const scopeId = z.string().regex(/^[a-f0-9]{64}$/),
 const MAIL_DIRECTION =
   "You are the GM of Villages correspondence. Portray the complete authored resident faithfully. Return ONE JSON object {incoming?:{keep?:[],requires?:[]},reply:{text,keep?:[],requires?:[]}}. A natural decision not to reply uses empty text. Letters establish what their authors wrote, never verified meetings, physical work, access grants or native operations. Preserve refusal and resident initiative. Private GM chronology and entries marked for Player or other people never become this resident's knowledge. Only explicit sources/individual perceptions establish knowledge; formerActors are earlier identities, never replacements. Omitted history never proves absence. " +
   PERSONAL_LETTER_INSTRUCTION +
-  ' Keep reply.text under 2,000 characters. A few lines usually suffice. For an ordinary reply use {"reply":{"text":"…"}}. Omit notes unless something lasting changed. A meeting suggested by post still needs confirmation. ' +
+  ' Keep reply.text under 2,000 characters. A few lines usually suffice. For an ordinary reply use {"reply":{"text":"…"}}. Omit notes unless something lasting changed. Keep informal invitations tentative. Only an attached proposal can open appointment confirmation. Never accept an offer without a supplied replace ID. ' +
   RELATIONSHIP_DIRECTION +
   " " +
   RELATIONSHIP_KEEP +
@@ -91,6 +96,7 @@ function parseReply(answer: Parameters<typeof extractModelJsonObject>[0]): Perso
   const raw = replySchema.parse(decoded);
   return {
     replyText: raw.reply.text,
+    ...(raw.reply.meet && raw.reply.text.trim() && { meet: true as const }),
     incomingMeaning: { keep: raw.incoming?.keep ?? [], requires: raw.incoming?.requires ?? [] },
     replyMeaning: { keep: raw.reply.keep ?? [], requires: raw.reply.requires ?? [] },
     responseDigest: memoryHash(raw),
@@ -115,7 +121,13 @@ export function createSocialMail(ports: SocialMailPorts) {
     return (await presentation(query.scope)).mailbox(query);
   }
   async function getLetter(threadId: string, messageId: string, scope: string, token: string): Promise<PersonalLetter> {
-    const letter = (await presentation(scope)).letter(threadId, messageId);
+    const state = await ports.readVillageSnapshot({ memories: true });
+    assertScope(state, scope);
+    const letter = createMailboxPresentation(state, state.mailbox, await ports.backgroundWorkSummaries()).letter(
+      threadId,
+      messageId,
+      new Date(now(state)),
+    );
     if (letter.message.token !== scopeId.parse(token)) throw conflict("The letter changed. Choose it again.");
     return letter;
   }
@@ -148,7 +160,9 @@ export function createSocialMail(ports: SocialMailPorts) {
     const buildCapture = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
       captureContinuityContext(state, ["player", resident.characterId], message.text, at, "correspondence", recall);
     const capture = ports.rankRecall ? await ports.rankRecall(message.text, buildCapture) : buildCapture();
+    const canMeet = message.proposal && scenePlanDestination(state, undefined, message.proposal.plan, new Date(at));
     return readPersonalMailInput({
+      ...(canMeet && { canMeet: true }),
       seed: state.seed,
       setupAt: state.setupAt,
       residentId: resident.characterId,
@@ -163,10 +177,16 @@ export function createSocialMail(ports: SocialMailPorts) {
         text: message.text,
         requestId: message.requestId,
         ...(message.visitRequest ? { visitRequest: message.visitRequest } : {}),
+        ...(message.proposal && { proposal: message.proposal }),
       },
       capture,
       identity:
         venueCardProfile(readEffectiveVillagerCard(findCardCharacter(play, resident.characterId)!), player.name) +
+        (message.proposal
+          ? canMeet
+            ? "\nThe attached time and place are available. Only if your reply agrees to those exact terms, set reply.meet to true. Leave booking to the player. No meeting note needed."
+            : "\nThe proposed slot is unavailable. Decline or suggest another time in words only."
+          : "") +
         "\n\n" +
         JSON.stringify({ setting: villageCurrentSetting(play), player }) +
         (play !== state ? "\n" + PLAY_RELATIONSHIP_RULE : ""),
@@ -212,6 +232,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/),
         text: z.string().min(1).max(4000),
         visitRequest: z.enum(["invite", "space"]).optional(),
+        plan: scenePlan.optional(),
       })
       .strict()
       .parse(value);
@@ -228,9 +249,12 @@ export function createSocialMail(ports: SocialMailPorts) {
             prior.to.id !== input.residentId ||
             prior.requestId !== input.requestId ||
             prior.text !== input.text ||
-            prior.visitRequest !== input.visitRequest
+            prior.visitRequest !== input.visitRequest ||
+            memoryHash(prior.proposal?.plan ?? null) !== memoryHash(input.plan ?? null)
           )
             throw conflict("This request ID already belongs to a different letter.");
+          if (prior.status === "cancelled")
+            throw conflict("You stopped this delivery. Send again to post a new letter.", "MAIL_STOPPED");
           return;
         }
         if (!startingHistoryReady(state, new Set([input.residentId])))
@@ -247,6 +271,16 @@ export function createSocialMail(ports: SocialMailPorts) {
         if (input.visitRequest && !(visitor?.firstMetAt && visitor.visitsEnabled))
           throw conflict("Visit preferences are unavailable for this correspondent.");
         const at = now(state);
+        let proposal;
+        if (input.plan) {
+          if (visitor || input.plan.actorId !== to.id) throw badRequest("Choose the letter’s resident.");
+          const options = mailPlanningOptions(state, to.id, new Date(at));
+          const venue = options.places.find((v) => v.id === input.plan!.time.venueId);
+          const zone = venue?.zones.find((z) => z.id === input.plan!.time.zoneId);
+          if (!venue || !zone || input.plan.time.date < options.today)
+            throw conflict("Choose a current meeting place and time.", "MAIL_PLAN_CHANGED");
+          proposal = { plan: input.plan, place: venue.name + ", " + zone.name };
+        }
         state.mailbox = queueMailboxLetter(
           state.mailbox,
           state.seed,
@@ -254,6 +288,7 @@ export function createSocialMail(ports: SocialMailPorts) {
           input.requestId,
           input.text,
           input.visitRequest,
+          proposal,
         );
         if (input.visitRequest && visitor) applyVisitPreference(visitor, input.visitRequest, { id: messageId, at }, at);
       },
@@ -279,7 +314,14 @@ export function createSocialMail(ports: SocialMailPorts) {
     );
     return mutation(state, messageId);
   }
-  async function retry(threadId: string, messageId: string, requestId: string, scope: string, token: string) {
+  async function retry(
+    threadId: string,
+    messageId: string,
+    requestId: string,
+    scope: string,
+    token: string,
+    cancel?: string,
+  ) {
     z.string()
       .regex(/^[a-zA-Z0-9_-]{1,200}$/)
       .parse(requestId);
@@ -296,6 +338,27 @@ export function createSocialMail(ports: SocialMailPorts) {
       job = jobs.find((job) => ["queued", "running", "paused"].includes(job.status)) ?? jobs[0];
     if (job && ["queued", "running", "paused"].includes(job.status))
       throw conflict("This letter is already being processed.");
+    if (cancel) {
+      const current = createMailboxPresentation(state, state.mailbox, jobs).letter(threadId, messageId);
+      if (!current.stopToken || current.stopToken !== cancel)
+        throw conflict("Letter processing changed. Check Sent again.");
+      const saved = await ports.mutateVillageState(
+        (world) => {
+          assertScope(world, scope);
+          const row = world.mailbox.messages[messageId];
+          if (!row || row.status !== "pending" || mailboxLetterIdentity(world, world.mailbox, threadId, row) !== token)
+            throw conflict("The letter changed. Check Sent again.");
+          const { admissionFailed: _failed, ...prior } = row;
+          world.mailbox = {
+            ...world.mailbox,
+            revision: world.mailbox.revision + 1,
+            messages: { ...world.mailbox.messages, [messageId]: { ...prior, status: "cancelled" } },
+          };
+        },
+        { memories: true },
+      );
+      return mutation(saved, messageId);
+    }
     if (job && ["failed", "interrupted"].includes(job.status))
       await ports.retryBackgroundJob(job.id, job.attempt, requestId, job.instanceId);
     else if (!job && message.admissionFailed) await admit(state, messageId);
@@ -363,6 +426,7 @@ export function createSocialMail(ports: SocialMailPorts) {
       const source = state.mailbox.messages[input.incoming.id];
       memoryRequire(
         source &&
+          memoryHash(source.proposal ?? null) === memoryHash(input.incoming.proposal ?? null) &&
           source.text === input.incoming.text &&
           source.visitRequest === input.incoming.visitRequest &&
           memoryHash([source.id, source.at, source.from, source.to, source.requestId]) ===
@@ -401,6 +465,11 @@ export function createSocialMail(ports: SocialMailPorts) {
           incomingMeaning: result.incomingMeaning,
           replyMeaning: result.replyMeaning,
           replyText: result.replyText,
+          ...(result.meet &&
+            input.canMeet &&
+            input.incoming.proposal && {
+              meet: true as const,
+            }),
           responseDigest: result.responseDigest,
         },
         now(state),

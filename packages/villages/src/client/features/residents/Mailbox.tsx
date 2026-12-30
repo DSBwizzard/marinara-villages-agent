@@ -1,3 +1,7 @@
+import { ScenePlanning } from "./ScenePlanning.js";
+import { MeetingCard, clockText } from "./AgendaPaper.js";
+import { ModalDialog } from "../../shared/ModalDialog.js";
+import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { PlayerAgenda } from "./PlayerAgenda.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useVillageActivity } from "../../shared/activity.js";
@@ -257,6 +261,12 @@ export function Mailbox({
   const [loadedView, setView] = useState<(MailboxView & { queryKey: string }) | null>(null);
   const [folder, setFolder] = useState<"inbox" | "sent">("inbox");
   const [agenda, setAgenda] = useState(false);
+  const [planner, setPlanner] = useState("");
+  const [confirmedLetter, setConfirmedLetter] = useState("");
+  const [meetingToken, showMeeting] = useState("");
+  const [stopToken, askStop] = useState("");
+  const [proposals, setProposals] = useState<Record<string, { plan: ScenePlan; label: string } | undefined>>({});
+  const [pending, setPending] = useState("");
   const [journal, setJournal] = useState(false);
   const [gifts, setGifts] = useState<Keepsake[]>([]);
   const [giftId, setGiftId] = useState("");
@@ -333,7 +343,11 @@ export function Mailbox({
     uiEpoch.current++;
     navigationEpoch.current++;
     setBusy(false);
-  }, [open]);
+    setPlanner("");
+    showMeeting("");
+    askStop("");
+    setPending("");
+  }, [open, scope]);
   useLayoutEffect(() => {
     uiEpoch.current++;
     navigationEpoch.current++;
@@ -367,6 +381,9 @@ export function Mailbox({
     navigationEpoch.current++;
     setError("");
     setReadError("");
+    showMeeting("");
+    askStop("");
+    setPending("");
     setSelection(next);
     setLoadedLetter(null);
   }, []);
@@ -518,16 +535,18 @@ export function Mailbox({
       controller.abort();
     };
   }, [open, visible, catchupHoldingPlay, selectedThreadId, unreadId, selectedToken, readAttempt, scope, choose]);
-  const action = async (path: string, token: string) => {
+  const action = async (path: string, token: string, cancel?: string) => {
     const epoch = uiEpoch.current,
-      key = scope + ":" + path + ":" + token;
+      key = scope + ":" + path + ":" + token + ":" + (cancel ?? "");
     retryIdentity.current[key] ??= createVillagesClientId();
     setBusy(true);
     setError("");
     try {
       const next = await request<MailboxMutation>(path, {
         method: "POST",
-        body: JSON.stringify({ scope, token, requestId: retryIdentity.current[key] }),
+        body: JSON.stringify(
+          cancel ? { scope, token, cancel } : { scope, token, requestId: retryIdentity.current[key] },
+        ),
       });
       if (epoch !== uiEpoch.current || next.scope !== scope) return;
       delete retryIdentity.current[key];
@@ -560,6 +579,12 @@ export function Mailbox({
   );
   const visitRequest = visitor ? visitRequests[draftKey] : undefined;
   const draft = drafts[draftKey] ?? "";
+  const proposer = people.find((p) => p.id === planner);
+  const mayPlan = (id: string) => snapshot.villagers.some((v) => v.characterId === id);
+  const attachment = mayPlan(recipient) ? proposals[draftKey] : undefined;
+  const meeting = selected?.meeting;
+  const proposal = selected?.proposal;
+  const pendingLetter = view?.recovery.find((r) => r.threadId === "personal:" + recipient);
   const write = (id = "") => {
     setJournal(false);
     choose(null);
@@ -569,7 +594,8 @@ export function Mailbox({
   const send = async () => {
     const epoch = uiEpoch.current,
       navigation = navigationEpoch.current;
-    const key = JSON.stringify([scope, recipient, draft, visitRequest || null]);
+    const key = JSON.stringify([scope, recipient, draft, visitRequest || null, attachment?.plan]);
+    setPending("");
     const requestId = sendIdentities.current.get(key) ?? createVillagesClientId();
     sendIdentities.current.set(key, requestId);
     const identity = {
@@ -578,6 +604,7 @@ export function Mailbox({
         text: draft,
         requestId,
         ...(visitRequest ? { visitRequest } : {}),
+        ...(attachment && { plan: attachment.plan }),
       },
       savedDraftKey = draftKey;
     setBusy(true);
@@ -591,6 +618,9 @@ export function Mailbox({
       if (epoch !== uiEpoch.current || next.scope !== scope) return;
       stored = true;
       if (sendIdentities.current.get(key) === requestId) sendIdentities.current.delete(key);
+      setProposals((current) =>
+        current[savedDraftKey] === attachment ? { ...current, [savedDraftKey]: undefined } : current,
+      );
       setVisitRequests((current) =>
         current[savedDraftKey] === visitRequest ? { ...current, [savedDraftKey]: "" } : current,
       );
@@ -606,6 +636,20 @@ export function Mailbox({
       }
     } catch (cause) {
       if (epoch === uiEpoch.current) {
+        if (
+          !stored &&
+          cause instanceof VillageApiError &&
+          cause.status === 409 &&
+          navigation === navigationEpoch.current
+        ) {
+          if (cause.code === "MAIL_STOPPED" && sendIdentities.current.get(key) === requestId)
+            sendIdentities.current.delete(key);
+          if (cause.code === "MAIL_PENDING") {
+            setPending(draftKey);
+            void refreshLatest.current();
+          } else setError(cause.message);
+          return;
+        }
         const notice = requestNotice(
           cause,
           "sendLetter",
@@ -991,7 +1035,46 @@ export function Mailbox({
                     />
                   </label>
                 </div>
+                {attachment && <p>{attachment.label} (proposed)</p>}
+                {pending === draftKey && (
+                  <div role="alert">
+                    You already have a pending letter for this resident. Your draft is here when you return.
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFolder("sent");
+                        setCursors([]);
+                        setComposing(false);
+                        choose(
+                          pendingLetter
+                            ? {
+                                threadId: pendingLetter.threadId,
+                                messageId: pendingLetter.messageId,
+                                token: pendingLetter.token,
+                              }
+                            : null,
+                        );
+                      }}
+                    >
+                      {pendingLetter ? "Review letter" : "Open Sent"}
+                    </button>
+                  </div>
+                )}
                 <div className="villages-letter-actions">
+                  {mayPlan(recipient) && (
+                    <button type="button" disabled={busy} onClick={() => setPlanner(recipient)}>
+                      {attachment ? "Edit time" : "Plan a time"}
+                    </button>
+                  )}
+                  {attachment && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setProposals((current) => ({ ...current, [draftKey]: undefined }))}
+                    >
+                      Remove plan
+                    </button>
+                  )}
                   <button type="button" disabled={busy || !recipient || !draft.trim()} onClick={() => void send()}>
                     Send letter
                   </button>
@@ -1045,6 +1128,19 @@ export function Mailbox({
                 {selected.message.visitRequest && (
                   <p>{selected.message.visitRequest === "invite" ? "Invited to visit" : "Asked for space"}</p>
                 )}
+                {proposal && (
+                  <p>
+                    {proposal.plan.activity} — {proposal.place}, {proposal.plan.time.date},{" "}
+                    {clockText(proposal.plan.time.startMinute)}–{clockText(proposal.plan.time.endMinute)}.{" "}
+                    {confirmedLetter === selected.message.token
+                      ? "You confirmed this invitation."
+                      : meeting
+                        ? "Awaiting your confirmation"
+                        : selected.message.fromId === "player"
+                          ? "Proposed"
+                          : "Proposed time"}
+                  </p>
+                )}
                 {selected.keepsake ? (
                   <KeepsakeCard key={scope + selected.keepsake.id} gift={selected.keepsake} scope={scope} />
                 ) : null}
@@ -1065,6 +1161,19 @@ export function Mailbox({
                       </button>
                       {snapshot.villagers.some((person) => person.characterId === selected.thread.residentId) && (
                         <>
+                          {meeting ? (
+                            <button type="button" aria-haspopup="dialog" onClick={() => showMeeting(meeting.token)}>
+                              Review invitation
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-haspopup="dialog"
+                              onClick={() => setPlanner(selected.thread.residentId)}
+                            >
+                              Plan a time
+                            </button>
+                          )}
                           <button type="button" aria-haspopup="dialog" onClick={() => setAgenda(true)}>
                             View in Agenda
                           </button>
@@ -1075,6 +1184,11 @@ export function Mailbox({
                       )}
                     </>
                   ) : null}
+                  {selected.stopToken && (
+                    <button type="button" disabled={busy} onClick={() => askStop(selected.stopToken!)}>
+                      Stop delivery
+                    </button>
+                  )}
                   {selected.message.retryAvailable ? (
                     <button
                       type="button"
@@ -1094,6 +1208,51 @@ export function Mailbox({
           </section>
         </div>
       </div>
+      {proposer && mayPlan(proposer.id) && (
+        <ScenePlanning
+          key={planner}
+          mailScope={scope}
+          actor={proposer}
+          disabled={busy}
+          onClose={() => setPlanner("")}
+          onPlan={(plan, label) => {
+            setProposals((current) => ({ ...current, [scope + ":" + plan.actorId]: { plan, label } }));
+            setPlanner("");
+            write(plan.actorId);
+          }}
+        />
+      )}
+      {meeting && selected && meetingToken === meeting.token && (
+        <MeetingCard
+          meeting={{ ...meeting, actorId: selected.thread.residentId, name: selected.thread.residentName }}
+          portrait={portraits[selected.thread.residentId]}
+          action={meeting}
+          onClose={() => showMeeting("")}
+          onChange={() => {
+            setConfirmedLetter(selected.message.token);
+            showMeeting("");
+            setDetailAttempt((n) => n + 1);
+          }}
+        />
+      )}
+      {stopToken && selected?.stopToken === stopToken && (
+        <ModalDialog title="Stop this delivery?" onClose={() => askStop("")} compact>
+          <p>Your letter stays in Sent. You can write again, but you cannot retry this delivery.</p>
+          <button type="button" onClick={() => askStop("")}>
+            Keep letter pending
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              askStop("");
+              void action(retryPath(selected.thread.id, selected.message.id), selected.message.token, stopToken);
+            }}
+          >
+            Stop delivery
+          </button>
+        </ModalDialog>
+      )}
     </div>
   );
 }

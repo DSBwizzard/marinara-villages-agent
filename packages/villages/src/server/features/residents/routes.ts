@@ -23,6 +23,7 @@ import {
   agendaWeek,
   cancelAgendaAppointment,
   confirmAgendaAppointment,
+  mailPlanningOptions,
 } from "../../domain/rules/agenda-overview.js";
 import { readKeepsakes } from "../../domain/rules/mailbox-view.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
@@ -71,6 +72,20 @@ export function registerRelationshipRoutes(engine: VillageRoutes) {
       return { wishes: continuityWishes(state, resident.characterId, true, villageNow().toISOString()) };
     } catch (error) {
       return fail(reply, error, "inspect Wishes");
+    }
+  });
+  engine.get<{ Querystring: { scope: string; actorId: string } }>("/mailbox/planning", async (request, reply) => {
+    try {
+      reply.header("Cache-Control", "no-store");
+      const world = await readVillageState({ memories: true });
+      if (villageWorldScope(world) !== request.query.scope) throw badRequest("Open this Village’s mailbox.");
+      return mailPlanningOptions(
+        world,
+        readCharacterId(request.query.actorId),
+        villageNow(world.clock?.advanceMs ?? 0),
+      );
+    } catch (error) {
+      return fail(reply, error, "reading meeting places");
     }
   });
   engine.get("/mailbox", async (request, reply) => {
@@ -125,14 +140,22 @@ export function registerRelationshipRoutes(engine: VillageRoutes) {
     "/mailbox/threads/:threadId/messages/:messageId/retry",
     async (request, reply) => {
       try {
-        const { requestId, scope, token } = z
-          .object({
-            requestId: z.string(),
-            scope: z.string().regex(/^[a-f0-9]{64}$/),
-            token: z.string().regex(/^[a-f0-9]{64}$/),
-          })
+        const digest = z.string().regex(/^[a-f0-9]{64}$/u);
+        // A stop body has no requestId, so even older retry handlers must reject it.
+        const body = z
+          .union([
+            z.object({ scope: digest, token: digest, requestId: z.string() }).strict(),
+            z.object({ scope: digest, token: digest, cancel: digest }).strict(),
+          ])
           .parse(request.body);
-        return await socialMail().retry(request.params.threadId, request.params.messageId, requestId, scope, token);
+        return await socialMail().retry(
+          request.params.threadId,
+          request.params.messageId,
+          "requestId" in body ? body.requestId : "stop",
+          body.scope,
+          body.token,
+          "cancel" in body ? body.cancel : undefined,
+        );
       } catch (error) {
         return fail(reply, error, "retry personal mail");
       }

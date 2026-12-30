@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { letterAppointment } from "./agenda-overview.js";
+import { mailSourceHash } from "./mail-evidence.js";
 import type {
   MailboxQuery,
   MailboxView,
@@ -62,6 +64,7 @@ export function mailboxLetterIdentity(
     message.to,
     message.text,
     message.reading ?? null,
+    ...(message.proposal ? [message.proposal] : []),
   ]);
 }
 export function hasUnreadMail(state: MailboxState | undefined) {
@@ -289,7 +292,7 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       recoveryNextCursor: recovery.next,
     };
   }
-  function letter(threadId: string, messageId: string): PersonalLetter {
+  function letter(threadId: string, messageId: string, now?: Date): PersonalLetter {
     const message = Object.hasOwn(state.messages, messageId) ? state.messages[messageId] : undefined;
     if (!message || mailboxThreadId(peer(message).id) !== threadId || !visible(message))
       throw badRequest("That letter is unavailable.");
@@ -297,11 +300,35 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       (row) => row.keepsake?.letterId === messageId,
     );
     const keepsake = attachment && readKeepsakes(village).find((row) => row.id === attachment.id);
+    const failed = jobByMessage.get(messageId);
+    const stopToken =
+      canRecover(message) && message.from.id === "player" && (!failed || failed.canStopMail)
+        ? memoryHash([
+            mailboxLetterIdentity(village, state, threadId, message),
+            failed?.instanceId,
+            failed?.attempt,
+            failed?.status,
+          ])
+        : undefined;
+    const sent = message.replyTo ? state.messages[message.replyTo] : undefined;
+    const proposal =
+      message.from.id === "player"
+        ? message.proposal
+        : message.readAt && !message.withheld
+          ? sent?.proposal
+          : undefined;
+    const meeting =
+      proposal && sent && now && !threadInfo(message).former
+        ? letterAppointment(village, message.from.id, mailSourceHash(village.seed, message, message.text), now)
+        : undefined;
     return {
       scope: villageWorldScope(village),
       thread: threadInfo(message),
       message: { ...summary(message), text: message.from.id === "player" || message.readAt ? message.text : "" },
       ...(keepsake ? { keepsake } : {}),
+      ...(proposal && { proposal }),
+      ...(stopToken && { stopToken }),
+      ...(meeting && { meeting }),
     };
   }
   return { mailbox, letter };
