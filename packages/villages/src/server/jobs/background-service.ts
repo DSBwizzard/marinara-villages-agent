@@ -1,4 +1,5 @@
 import { ReturnOpportunityUnavailable } from "../domain/rules/return-catchup-authority.js";
+import { residentAuthorityMatches } from "../domain/rules/resident-narration.js";
 import { readResidentPlanningInput } from "../domain/rules/resident-planning.js";
 import type { CapabilityDocumentStore, CapabilityRuntimeLogger } from "@marinara-engine/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -76,6 +77,7 @@ import {
   rejectedResidentSourceStep,
   rejectedSimulationReply,
   savedCatchupApplication,
+  savedResidentApplication,
 } from "../domain/rules/work-recovery.js";
 import type { mutateVillageState, readVillageState } from "../features/world/village-store.js";
 const KIND = "background-work";
@@ -372,7 +374,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           if (
             recovery === "uncertain" ||
             recovery === "recoverable" ||
-            (retained.closedReview && exhaustedProviderFailure(retained))
+            (retained.closedReview && (retained.hasResult || exhaustedProviderFailure(retained)))
           )
             retention = { data: retained, uncertain: recovery === "uncertain" };
         }
@@ -1616,7 +1618,57 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (job.kind === "world-development" && state.narrative?.claims)
       discardNarrativeClaims(state, (claim) => claim.attemptId === job.id && claim.batchId === catchupBatchId(job));
   }
+  // A failed, fully received automatic encounter can outlive the world it was captured in.
+  // Keep the original claim. Never replay stale permissions or abandon a still-applicable reply.
+  function expiredEncounter(job: Job, state: VillageState) {
+    if (
+      !job.automaticDate ||
+      job.simulationStep ||
+      job.skipPending ||
+      job.seed !== state.seed ||
+      !savedResidentApplication(job, "live") ||
+      uncertainAttempt(job) ||
+      state.backgroundReceipts[slotId(job)] === job.id ||
+      job.automaticDate >= activityDate(state, villageNow())
+    )
+      return false;
+    const input = readResidentPlanningInput(job.input);
+    const capture = input.context.narration;
+    const encounter = asRecord(asRecord(asRecord(job.result).proposal).encounter);
+    return (
+      input.dateKey === job.automaticDate &&
+      job.steps[0].key === "resident-planning:gm:" + capture.opportunity.id &&
+      !capture.historical &&
+      capture.opportunity.kind === "encounter" &&
+      encounter.opportunityId === capture.opportunity.id &&
+      !state.processedActionIds.includes(capture.opportunity.id) &&
+      !residentAuthorityMatches(state, capture)
+    );
+  }
   async function retireExhaustedReview(job: Job, documents: CapabilityDocumentStore) {
+    if (job.automaticDate && savedResidentApplication(job, "live")) {
+      return ports.withCurrentJobWrite(async () => {
+        const state = await readForJob(job);
+        if (!expiredEncounter(job, state)) return job;
+        return changeJob(
+          slotId(job),
+          (current) => {
+            if (
+              !current ||
+              current.instanceId !== job.instanceId ||
+              current.attempt !== job.attempt ||
+              current.id !== job.id ||
+              current.steps[0]?.responseRef?.digest !== job.steps[0].responseRef?.digest ||
+              running.has(slotId(job)) ||
+              !expiredEncounter(current, state)
+            )
+              return current!;
+            return { ...current, status: "obsolete", closedReview: true };
+          },
+          documents,
+        );
+      });
+    }
     if (
       !job.automaticDate ||
       !["resident-planning", "world-development"].includes(job.kind) ||
@@ -2234,7 +2286,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       ) {
         const recovery = backgroundRecoveryState(job);
         // Explicit Reset ends the prior world's ownership; a removed subject alone does not.
-        const disposable = oldWorld || ["completed", "failed", "abandoned"].includes(recovery);
+        const disposable =
+          oldWorld ||
+          (!(job?.closedReview && job.hasResult) && ["completed", "failed", "abandoned"].includes(recovery));
         if (disposable && removed++ < 8 && !running.has(record.id))
           if (
             await ports.withCurrentJobWrite(

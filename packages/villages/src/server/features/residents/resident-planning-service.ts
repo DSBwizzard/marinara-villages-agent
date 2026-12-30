@@ -47,6 +47,7 @@ import {
   meetingProof,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
+  validateEncounterTranscript,
   UnsubstantiatedEncounter,
 } from "../../domain/rules/resident-narration.js";
 import {
@@ -1575,6 +1576,22 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       });
     return { model, messages: fitted.messages, maxTokens, reasoningEffort };
   }
+  function readReply(payload: unknown, context: ResidentPlanningContext) {
+    const proposal = readResidentPlanningProposal(payload, context);
+    // Historical encounters have their own rejection and settlement policy.
+    if (proposal.encounter !== undefined && !context.narration.historical && !context.catchup) {
+      try {
+        validateEncounterTranscript(proposal.encounter, context.narration);
+      } catch {
+        throw new WorkFailureError({
+          cause: "invalid_reply",
+          stage: "resident-planning",
+          message: "Villages couldn't verify the lines in this encounter.",
+        });
+      }
+    }
+    return proposal;
+  }
   const handler: Handler = {
     authority: "raw",
     reserve(state, raw) {
@@ -1672,7 +1689,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         });
       try {
         return {
-          proposal: readResidentPlanningProposal(payload, input.context),
+          proposal: readReply(payload, input.context),
           responseDigest: memoryHash(completion.content),
         };
       } catch (error) {
@@ -1697,7 +1714,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         failure = completionFailure(completion, "resident-planning", 4096);
       memoryRequire(payload && !failure, "saved resident response is incomplete");
       return {
-        proposal: readResidentPlanningProposal(payload, input.context),
+        proposal: readReply(payload, input.context),
         responseDigest: memoryHash(completion.content),
       };
     },

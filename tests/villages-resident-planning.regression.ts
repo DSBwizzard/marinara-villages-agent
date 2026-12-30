@@ -977,7 +977,12 @@ await runCase("resident-planning/catchup", async () => {
   f.payload(greeting);
   const freshGreeting = await f.service.handler.generate(input);
   assert.deepEqual(freshGreeting, savedGreeting);
-  for (const response of [freshGreeting, savedGreeting]) {
+  const ungroundedRead = f.service.handler.recoverSavedResult(input, [
+    savedStep(opportunity.id, {
+      encounter: { opportunityId: opportunity.id, lines: [{ ...greeting.encounter.lines[0], read: "paper" }] },
+    }),
+  ]);
+  for (const response of [freshGreeting, savedGreeting, ungroundedRead]) {
     const copy = structuredClone(f.state);
     const expected = structuredClone(copy);
     const record = expected.returnCatchup!.batch!.records![0];
@@ -1386,6 +1391,32 @@ await runCase("resident-planning/delayed-meeting", async () => {
     "provider delay beyond an unchanged meeting interval does not erase its captured event",
   );
   assert.equal(f.calls.length, 1);
+});
+
+await runCase("resident-planning/validate-before-saving", async () => {
+  const f = fixture();
+  await f.service.reconcile(f.now);
+  const input = f.queued[0].input;
+  const reply = f.encounter(input);
+  const { opportunityId, lines } = reply.encounter;
+  const both = { kind: "narration", actors: ["mara", "leo"], text: "They lower the table." };
+  const valid = { ...reply, encounter: { opportunityId, lines: [...lines, both] } };
+  f.payload(valid);
+  const result = await f.service.handler.generate(input);
+  assert.deepEqual(f.service.handler.recoverSavedResult(input, [savedStep(opportunityId, valid)]), result);
+  assert.equal(f.calls.length, 1);
+  for (const encounter of [
+    { opportunityId: "wrong", lines },
+    { opportunityId, lines: [...lines, { ...both, actors: ["mara", "absent"] }] },
+    { opportunityId, lines: [...lines, { ...both, text: "  " }] },
+    { opportunityId, lines: [...lines, { ...both, read: "entry" }] },
+    { opportunityId, lines: [both, { ...lines[0], id: "segment-0" }, lines[1]] },
+  ]) {
+    const bad = { ...reply, encounter };
+    f.payload(bad);
+    await assert.rejects(f.service.handler.generate(input), (error: any) => error.failure?.cause === "invalid_reply");
+    assert.throws(() => f.service.handler.recoverSavedResult(input, [savedStep(opportunityId, bad)]));
+  }
 });
 
 await runCase("resident-planning/strict-input", async () => {

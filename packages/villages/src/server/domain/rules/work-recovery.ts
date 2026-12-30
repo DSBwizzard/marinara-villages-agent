@@ -195,14 +195,18 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
 
 /** A finished encounter or reflection may be applied again from its purchased reply, without calling the provider. */
 export function savedCatchupApplication(job: Job | null) {
+  if (job && record(job.input) && record(job.input.catchup)) return savedResidentApplication(job, "catchup");
+}
+
+export function savedResidentApplication(job: Job | null, mode: "catchup" | "live") {
   if (
     !job ||
     job.kind !== "resident-planning" ||
     job.status !== "failed" ||
     job.failure?.cause !== "storage_application" ||
-    job.failure.stage !== "application" ||
+    (job.failure.stage !== "application" && !(mode === "live" && job.failure.stage === "generation")) ||
     !record(job.input) ||
-    !record(job.input.catchup) ||
+    (mode === "live" && !!job.input.catchup) ||
     !job.hasResult ||
     job.failedStep !== null ||
     job.partialResult ||
@@ -220,7 +224,8 @@ export function savedCatchupApplication(job: Job | null) {
     step.timing?.outcome !== "complete" ||
     !step.responseRef ||
     step.responseClaim?.instanceId !== job.instanceId ||
-    step.responseClaim.attempt !== job.attempt ||
+    // A local retry can reuse the same instance's earlier paid response.
+    (mode === "live" ? step.responseClaim.attempt > job.attempt : step.responseClaim.attempt !== job.attempt) ||
     step.responseClaim.id !== step.responseRef.id ||
     typeof step.response?.content !== "string" ||
     memoryHash(step.response.content) !== job.result.responseDigest

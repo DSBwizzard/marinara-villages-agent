@@ -531,6 +531,56 @@ await runCase("resident-narration/native-residence", () => {
   }
 });
 
+await runCase("resident-narration/shared-action", () => {
+  for (const historical of [false, true]) {
+    for (const count of [8, 11]) {
+      const f = fixture(),
+        capture = captureResidentNarration(f.state, f.opportunity, historical);
+      const lines = Array.from({ length: count }, (_, index) => {
+        const id = "line" + index;
+        return (count === 8 ? index === 4 : index % 5 === 0)
+          ? { id, kind: "narration", actors: ["mara", "leo"], text: "They both reach for the blue cup." }
+          : { ...f.ordinary.encounter.lines[index % 2], id };
+      });
+      const reply = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
+      const digest = memoryHash(reply);
+      const result = acceptResidentNarration(f.state, capture, reply, digest, later);
+      assert(!result.held && result.episode);
+      assert.deepEqual(
+        result.episode.segments.map((s) => s.content),
+        lines.map((s) => s.text),
+      );
+      for (const segment of result.episode.segments) {
+        assert.deepEqual(segment.heardBy, ["mara", "leo"]);
+        assert.equal(segment.performedBy, undefined);
+      }
+      assert.equal(
+        actorEpisodeView(result.episode, f.state.continuity, continuityActor(f.state, "player")!, f.state.episodes),
+        null,
+      );
+      f.cold();
+      const before = structuredClone(f.state);
+      assert(acceptResidentNarration(f.state, capture, reply, digest, later).replayed);
+      assert.deepEqual(f.state, before);
+    }
+  }
+  const f = fixture(),
+    capture = f.capture();
+  const both = { kind: "narration", actors: ["mara", "leo"], text: "They lift the table." };
+  const [mara, leo] = f.ordinary.encounter.lines;
+  for (const lines of [
+    [mara, both],
+    [mara, leo, { ...both, read: "paper" }],
+    [mara, leo, { ...both, actors: ["mara", "mara"] }],
+    [mara, leo, { ...both, actors: ["leo", "player"] }],
+    [mara, leo, { ...both, actors: ["mara", "leo", "third"] }],
+    [leo, both, ...Array.from({ length: 7 }, (_, i) => ({ ...mara, id: "m" + i }))],
+  ]) {
+    const reply = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
+    assert.throws(() => acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later));
+  }
+});
+
 await runCase("resident-narration/ordinary", () => {
   const f = fixture(),
     result = acceptResidentNarration(f.state, f.capture(), f.ordinary, memoryHash("one GM"), later);

@@ -90,7 +90,12 @@ const encounter = z
             kind: z.enum(["dialogue", "narration"]).optional(),
             speakerId: id.optional(),
             answerTo: label.optional().catch(undefined),
-            actors: z.array(id).length(1).optional(),
+            actors: z
+              .array(id)
+              .min(1)
+              .max(2)
+              .refine((actors) => new Set(actors).size === actors.length)
+              .optional(),
             read: id.optional(),
             text: z.string().min(1).max(600),
           })
@@ -106,9 +111,9 @@ const encounter = z
         for (const l of lines) {
           // A witnessed action counts against the same evidence and text
           // limits as speech. Never promote a private update to playback.
-          const performer = l.kind === "narration" ? l.actors?.[0] : l.speakerId;
-          if (!performer || (l.kind === "narration" ? l.speakerId : l.actors)) return false;
-          speakers.set(performer, (speakers.get(performer) ?? 0) + 1);
+          const performers = l.kind === "narration" ? l.actors : l.speakerId && [l.speakerId];
+          if (!performers?.length || (l.kind === "narration" ? l.speakerId : l.actors)) return false;
+          for (const performer of performers) speakers.set(performer, (speakers.get(performer) ?? 0) + 1);
         }
         return (
           speakers.size === 2 &&
@@ -119,6 +124,7 @@ const encounter = z
   })
   .strict()
   .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
+
 const privatePerspective = z.object({
   id: label.optional(),
   class: z.literal("perspective"),
@@ -638,6 +644,15 @@ export function captureResidentNarration(
   return readResidentNarrationCapture(capture);
 }
 
+export function residentAuthorityMatches(state: VillageState, capture: ResidentNarrationCapture) {
+  return (
+    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity) ||
+    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "original-starter") ||
+    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "typed-fragments") ||
+    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined")
+  );
+}
+
 export function assertResidentNarrationCurrent(
   state: VillageState,
   capture: ResidentNarrationCapture,
@@ -664,13 +679,7 @@ export function assertResidentNarrationCurrent(
     capture.context.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),
     "resident narration context actor incarnation changed",
   );
-  requireCurrent(
-    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity) ||
-      capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "original-starter") ||
-      capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "typed-fragments") ||
-      capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined"),
-    "resident narration native authority changed",
-  );
+  requireCurrent(residentAuthorityMatches(state, capture), "resident narration native authority changed");
   for (const actor of capture.actors) {
     if (state.visitors?.some((v) => v.characterId === actor.id))
       requireCurrent(
@@ -792,6 +801,47 @@ function recoverPrivatePerspective(
   return { ...perspective, for: [owner], owner, source: [...sources, "self"] };
 }
 
+// Check the same transcript before a live reply becomes reusable and again when applying it.
+// A shared moment is visible, but cannot stand in for either resident's individual deed.
+export function validateEncounterTranscript(raw: unknown, capture: ResidentNarrationCapture) {
+  readEncounterTranscript(encounter.parse(raw), capture);
+}
+
+function readEncounterTranscript(value: z.infer<typeof encounter>, capture: ResidentNarrationCapture) {
+  const actorIds = capture.actors.map((actor) => actor.id);
+  const { soloEntry, soloWish } = capture.room ?? {};
+  memoryRequire(
+    (capture.opportunity.kind === "encounter" || !!soloEntry || !!soloWish) &&
+      value.opportunityId === capture.opportunity.id,
+    "encounter changed its captured opportunity",
+  );
+  const segments = value.lines.map(({ read: _read, answerTo: _request, ...line }) => {
+    return { ...line, kind: line.kind ?? "dialogue" };
+  });
+  const parsed = readNarrationReply({ segments }, actorIds);
+  if (
+    !soloEntry &&
+    !soloWish &&
+    !parsed.segments.some((line) => line.kind === "narration" && line.actors?.length === 1) &&
+    new Set(parsed.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size < 2
+  ) {
+    throw new UnsubstantiatedEncounter("Memory: encounter needs a visible deed or two actual speakers");
+  }
+  for (const line of value.lines)
+    if (line.read)
+      memoryRequire(
+        line.kind === "narration" && line.actors?.length === 1 && !capture.historical,
+        "reading needs its local performer",
+      );
+  for (const line of parsed.segments)
+    if (line.kind === "narration" && line.actors)
+      memoryRequire(
+        line.actors.every((id) => actorIds.includes(id)),
+        "encounter performer was absent",
+      );
+  return parsed;
+}
+
 function prepareResidentNarration(
   state: VillageState,
   before: VillageState,
@@ -863,38 +913,19 @@ function prepareResidentNarration(
   memoryRequire(!(value.encounter && value.reflection), "choose an encounter or private reflection");
   const actorIds = capture.actors.map((actor) => actor.id),
     reflector = value.reflection?.actorId;
-  if (value.encounter)
-    memoryRequire(
-      (capture.opportunity.kind === "encounter" || !!soloEntry || !!soloWish) &&
-        value.encounter.opportunityId === capture.opportunity.id,
-      "encounter changed its captured opportunity",
-    );
   if (reflector) memoryRequire(actorIds.includes(reflector), "private reflection actor was not offered");
   memoryRequire(
     value.encounter || value.reflection || (!value.keep.length && !value.requires.length && !value.commands.length),
     RESIDENT_SOURCE_REQUIRED,
   );
-  const segments =
-      value.encounter?.lines.map(({ read: _read, answerTo: _request, ...line }) => ({
-        ...line,
-        kind: line.kind ?? "dialogue",
-      })) ?? (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
-    parsed = segments.length ? readNarrationReply({ segments, keep: value.keep }, actorIds) : undefined;
-  if (
-    value.encounter &&
-    !soloEntry &&
-    !soloWish &&
-    !parsed!.segments.some((line) => line.kind === "narration" && line.actors?.length === 1) &&
-    new Set(parsed!.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size < 2
-  ) {
-    throw new UnsubstantiatedEncounter("Memory: encounter needs a visible deed or two actual speakers");
-  }
-  for (const line of parsed?.segments ?? [])
-    if (line.kind === "narration" && line.actors)
-      memoryRequire(
-        line.actors.every((id) => actorIds.includes(id)),
-        "encounter performer was absent",
-      );
+  const parsed = value.encounter
+    ? readEncounterTranscript(value.encounter, capture)
+    : value.reflection
+      ? readNarrationReply(
+          { segments: [{ id: "reflection", kind: "narration", text: value.reflection.text }] },
+          actorIds,
+        )
+      : undefined;
   const lines: VenueLine[] = (parsed?.segments ?? []).map((line, index) => ({
       id: episodeId + ":line:" + index,
       role: "assistant",
@@ -1003,16 +1034,12 @@ function prepareResidentNarration(
   const readings =
     value.encounter?.lines.flatMap((line, index) => {
       if (!line.read) return [];
-      memoryRequire(
-        line.kind === "narration" && line.actors?.length === 1 && !capture.historical,
-        "reading needs its local performer",
-      );
       const at = parsed!.segments[index].id;
       return [
         {
           id: "reading-" + index,
           type: "room.read",
-          who: line.actors[0],
+          who: line.actors![0],
           entry: line.read,
           at,
           source: [{ segment: at, perceive: { kind: "seen" } }],
