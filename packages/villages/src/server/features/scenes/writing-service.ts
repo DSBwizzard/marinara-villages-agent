@@ -977,7 +977,7 @@ export function createSceneWriting({
             ...(passage.meetLocal
               ? [
                   {
-                    text: "Use only speakers present here. A name in a memory or across a door is not a speaker. Only if Do actually meets a supporting local, start their first contribution with [meet Name | public role]. Include their greeting or reaction there. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
+                    text: "Only people here can speak. If Do meets a new or returning local, start their first paragraph with [meet Name | public role] before any reaction or speech. Reuse the supplied name for a returning local. Keep unlearned names out of prose. Omit for bystanders and people already here.",
                   },
                 ]
               : []),

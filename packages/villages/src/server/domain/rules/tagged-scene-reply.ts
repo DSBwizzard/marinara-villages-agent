@@ -4,6 +4,7 @@ import {
   proposalEffect,
   type ProposalAnswer,
 } from "./scene-pending-proposals.js";
+import { firstSceneQuote } from "./scene-quoted-passage.js";
 import { readScenePassage } from "./scene-passage.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
@@ -412,6 +413,18 @@ export function decodeTaggedSceneReply(
     const meet =
       readset.scenePassage.meetLocal &&
       /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\]:?[ \t]+([^\r\n]+)/u.exec(content);
+    // In an empty room a dialogue paragraph has no speaker until a local joins.
+    // Never turn a name in the story into evidence of attendance.
+    const unowned = { value: null, issue: "unknown_speaker" as const };
+    if (
+      readset.scenePassage.meetLocal &&
+      !readset.scenePassage.actors.length &&
+      content
+        .slice(0, meet ? meet.index : undefined)
+        .split(/\r?\n/u)
+        .some((line) => firstSceneQuote(line.trim().replace(/^[^:"“”\[\]]{1,100}:\s+/u, "")))
+    )
+      return unowned;
     const text = meet
       ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
       : content;
@@ -432,7 +445,8 @@ export function decodeTaggedSceneReply(
       !readset.source.scene.unawareOccupants?.length && !meet,
       readset.wishOutcomes,
     );
-    if (!meet || !answer.value || !readset.localNpcBeats) return answer;
+    if (!meet || !answer.value) return answer;
+    if (!readset.localNpcBeats) return unowned;
     const name = meet[1].trim(),
       label = meet[2].trim();
     const matches = readset.npcCandidates.filter(({ npc }) => npcNameKey(npc.name) === npcNameKey(name));
@@ -446,7 +460,7 @@ export function decodeTaggedSceneReply(
       matches.length > 1 ||
       readset.source.scene.participants.some((person) => npcNameKey(person.name) === npcNameKey(name))
     )
-      return answer;
+      return unowned;
     const existing = matches[0];
     const at = "segment-" + answer.value.segments.indexOf(visible[0]);
     const draft = sceneInputComposition(readset.source);

@@ -239,6 +239,21 @@ await runCase("npc-admission/tagged-turn", () => {
       npcSpeakerNames: {},
     };
     assert(captured.npcCandidates.some((row) => row.npc.id === id && row.met));
+    const ordinary = {
+      ...captured,
+      localNpcBeats: true as const,
+      scenePassage: { kind: "room" as const, actors: [], meetLocal: true as const },
+    };
+    const greeting = 'The host looks up.\n\n"Good morning." A quick wave.';
+    assert.equal(decodeTaggedSceneReply(greeting, ordinary).issue, "unknown_speaker");
+    const mention = "There is a note from " + f.existing.name + " on the door.";
+    assert(decodeTaggedSceneReply(mention, ordinary).value);
+    const reentry = decodeTaggedSceneReply("[meet " + f.existing.name + " | Host] " + greeting, ordinary);
+    assert(reentry.value, reentry.issue);
+    assert.deepEqual(
+      reentry.value.commands?.map((c) => [c.existingId, c.returning]),
+      [[id, true]],
+    );
     const entrance = { ...captured, groundedEntrance: true as const };
     const modern = {
       ...entrance,

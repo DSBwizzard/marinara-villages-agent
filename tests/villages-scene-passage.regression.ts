@@ -2927,6 +2927,14 @@ await runCase("scene-passage/meet-from-do", async () => {
     assert.equal(result.statusCode, 200, result.body.slice(0, 480));
     const admission = episode(empty, "meet-baker").e.commandReceipts.find((row) => row.admission)?.admission;
     assert.deepEqual(admission?.firstContact?.spoken, [1]);
+    let calls = 0;
+    empty.model.chatComplete = async () => {
+      calls++;
+      return { content: "The baker hands you a loaf.", finishReason: "stop" };
+    };
+    await send(empty, "ask-baker", "Any loaves left?");
+    assert.equal(calls, 1);
+    assert(episode(empty, "ask-baker").view(admission!.npc.id).length);
   } finally {
     await empty.stop();
   }
