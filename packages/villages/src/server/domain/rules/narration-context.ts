@@ -62,12 +62,14 @@ import { evaluateZoneAccess } from "./venue-access.js";
 import { narrationAccessScopes } from "./narration-access.js";
 import { sceneElapsed, capturedSceneCalendar } from "./scene-calendar.js";
 import {
+  positionedEpisodeLines,
   circumstanceRoomOrigins,
   episodeContextActors,
   episodeContextRooms,
   sceneEpisodeId,
 } from "./episode-sources.js";
 import { capturePlaceContext, npcProfile } from "./places.js";
+import { namedNpcIds } from "./npc-index.js";
 import { npcEncounterIndex } from "./npc-encounters.js";
 import { offerSceneNarrative } from "./scene-narrative.js";
 import { nativeCircumstanceRoots } from "./native-continuity.js";
@@ -278,6 +280,20 @@ export function narrationContinuityContext(
         : holders;
   const sharedRoom = localHistory && writerIds.length > 0 && historyHolders.length === audience.length;
   const searchShared = sharedRoom && dialogueOnlyHistory && passage?.kind === "room" && !passage.privateGuidance;
+  const localNames =
+    passage?.meetLocal &&
+    !writerIds.length &&
+    audience.length === 1 &&
+    !scene.unawareOccupants?.length &&
+    npcCandidates.length
+      ? namedNpcIds(state.worldPlaces, recallInput)
+      : undefined;
+  const returning =
+    localNames?.size === 1
+      ? npcCandidates.find(
+          ({ npc, met }) => met && localNames.has(npc.id) && npc.associations.some((a) => a.placeId === scene.placeId),
+        )
+      : undefined;
   const history = selectEpisodeHistory(
     state.episodes,
     state.continuity,
@@ -789,7 +805,7 @@ export function narrationContinuityContext(
         state,
         episode,
         view,
-        audience,
+        !transcript && returning ? ["player", returning.npc.id] : audience,
         transcript ? contextScopes : new Map(contextScopes),
         playerLabel,
         performerLabel,
@@ -907,15 +923,35 @@ export function narrationContinuityContext(
     return speakers.resolveAlias(name) || speakers.shortCaption(name) ? text.slice(comma + 1).trim() : text;
   };
   const contributions: WitnessedContribution[] = [];
-  if (searchShared && !opening) {
+  // An explicit approach to one familiar local can draw on what both heard.
+  // This never adds them to today's audience or the live transcript.
+  const priorAudience = returning ? ["player", returning.npc.id] : audience;
+  if ((searchShared || returning) && !opening) {
+    const sources = returning
+      ? selectEpisodeHistory(
+          state.episodes,
+          state.continuity,
+          [...historyHolders, returning.holder],
+          recallInput,
+          0,
+          scene.id,
+          undefined,
+          undefined,
+          new Set([returning.npc.id]),
+        ).sceneSources
+      : history.sceneSources;
     const visible = new Set(transcript.map((part) => part.episodeIds[0]));
-    for (const view of history.sceneSources?.values() ?? []) {
-      if (visible.has(view.id)) continue;
+    for (const view of sources?.values() ?? []) {
+      if (
+        visible.has(view.id) ||
+        (returning && !episodesById.get(view.id)?.actors.some((a) => a.id === returning.npc.id))
+      )
+        continue;
       sharedSceneExchange(
         state,
         episodesById.get(view.id)!,
         view,
-        audience,
+        priorAudience,
         new Map(contextScopes),
         playerLabel,
         performerLabel,
@@ -1073,7 +1109,7 @@ export function narrationContinuityContext(
     )
       return;
     const resident = scene.participants.find((p) => p.characterId === writerIds[0]);
-    if (!resident || !findCardCharacter(captured, resident.characterId)) return;
+    if (!resident || !continuityActor(state, resident.characterId)) return;
     const activity = [...activities][0] ?? resident.doing;
     if (!hit && !scene.submissions.length) {
       const related = activityRecall(contributions, activity, [playerLabel, resident.name], episodeOrder);
@@ -1094,7 +1130,59 @@ export function narrationContinuityContext(
     !passage?.meetLocal &&
     !scene.unawareOccupants?.length &&
     directCorrespondence(state, actors, history.correspondence ?? [], recallInput, !scene.submissions.length);
-  const historical: ReturnType<typeof recalledContributions> = reunion(conversation) ?? conversation;
+  // A solo return can recall one observation of this exact place. Reuse the
+  // filtered Scene sources and the ordinary recall allowance, never Room truth.
+  const placeMemory = () => {
+    if (!passage?.meetLocal || audience.length !== 1 || writerIds.length || scene.unawareOccupants?.length) return;
+    const rows: WitnessedContribution[] = [];
+    for (const view of history.sceneSources?.values() ?? []) {
+      const episode = episodesById.get(view.id)!;
+      if (episode.sceneId === scene.id || episode.room?.placeId !== scene.placeId || returning) continue;
+      const here = new Set<string>();
+      for (const { line, positions } of positionedEpisodeLines(episode))
+        if (line.zoneId === scene.zoneId && positions.get("player") === scene.zoneId) here.add(line.id);
+      for (const line of view.segments) {
+        if (
+          !here.has(line.id) ||
+          line.kind !== "narration" ||
+          line.perceivedBy.player !== "sight" ||
+          !("text" in line) ||
+          !line.text
+        )
+          continue;
+        rows.push({ view, input: false, id: line.id, text: line.text });
+      }
+    }
+    return recalledContributions(rows, recallInput, recallInput, episodeOrder, recall);
+  };
+  const completeExchange = (
+    hit: ReturnType<typeof recalledContributions>,
+  ): ReturnType<typeof recalledContributions> => {
+    const pair = reunion(hit);
+    if (pair || !hit || hit.companions) return pair ?? hit;
+    // A question in the recalled reply may be answered in the next turn.
+    // Preserve adjacent shared speech without asserting that it settled anything.
+    const first = hit.primary;
+    if (!first.segments.some((s) => "text" in s && s.text && /[?？]/u.test(s.text))) return hit;
+    const heard = contributions.filter(
+      (row) =>
+        row.input &&
+        row.view.sceneId === first.sceneId &&
+        episodeOrder.get(row.view.id) === episodeOrder.get(first.id)! + 1,
+    );
+    const next = heard[0]?.view;
+    // A fresh question can simply change the subject. Keep a tentative
+    // answer ("I'm guessing. Right hand?") without attaching unrelated queries.
+    if (!next || heard.every((row) => /^[^.!?。！？]*[?？]\s*$/u.test(row.text))) return hit;
+    const ids = new Set(heard.map((row) => row.id));
+    return {
+      primary: first,
+      companions: [
+        { ...next, groundedInput: next.groundedInput.filter((r) => ids.has(r.id)), segments: [], letters: [] },
+      ],
+    };
+  };
+  const historical = completeExchange(conversation) ?? placeMemory();
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
   for (const { npc, met } of npcCandidates)
@@ -1469,11 +1557,22 @@ export function narrationContinuityContext(
       const then = capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
       const name = episodesById.get(view.id)?.placeName;
       const place = name ? ", " + JSON.stringify(name) : "";
-      return `Earlier exchange (${then.weekday} ${then.date} ${then.time}${place})`;
+      const conditional = returning
+        ? "If you meet " + JSON.stringify(returning.npc.name) + ", both remember this. "
+        : "";
+      return conditional + `Earlier exchange (${then.weekday} ${then.date} ${then.time}${place})`;
     };
     const historicalPart = (view: (typeof recallCandidates)[number], compact = false) => {
       const part = historyPart(view, false, compact);
-      if (sharedRoom && part.block.text) part.block.text = earlierHeading(view) + "\n" + part.block.text;
+      if (part.block.text) {
+        if (sharedRoom || returning) part.block.text = earlierHeading(view) + "\n" + part.block.text;
+        else if (passage?.meetLocal && !writerIds.length)
+          part.block.text =
+            "Player saw this here on " +
+            capturedSceneCalendar({ startedAt: view.at }, state.timeZone).date +
+            ". Past observation only.\n" +
+            part.block.text;
+      }
       return part;
     };
     const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
@@ -1868,7 +1967,7 @@ export function narrationContinuityContext(
           !historical && similarity && query
             ? recalledContributions(contributions, topic(recallInput), query, episodeOrder, similarity)
             : undefined;
-        const older = historical ?? (retry && (reunion(retry) ?? retry));
+        const older = historical ?? (retry && completeExchange(retry));
         if (current && older) {
           const keep = (rows: Part[]) => selectParts(rows, false, undefined, true, older);
           const selected = keep(kept);

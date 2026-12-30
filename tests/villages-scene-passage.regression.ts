@@ -552,6 +552,19 @@ await runCase("scene-passage/unanswered", async () => {
         return { content: "The basket stays put.", finishReason: "stop" };
       };
       await send(cold, "alone-after", "I step back.", "do");
+      const mark = "A tiny green apple hangs beside the crooked branch.";
+      cold.model.chatComplete = async () => ({ content: mark, finishReason: "stop" });
+      await returnToMill(cold, await send(cold, "observe", "I look up.", "do"));
+      const prompts: string[] = [];
+      cold.model.chatComplete = async (messages) => {
+        prompts.push(messages.map((m) => m.content).join("\n"));
+        return { content: "The wind dies down.", finishReason: "stop" };
+      };
+      await send(cold, "elsewhere", "I try the door handle.", "do");
+      await send(cold, "remember", "I look for the green apple on the crooked branch.", "do");
+      assert(!prompts[0].includes(mark));
+      assert(prompts[1].includes(mark) && prompts[1].includes("Past observation only"));
+      assert(!prompts[1].includes(aside));
     } finally {
       await cold.stop();
     }
@@ -786,6 +799,15 @@ async function checkReunion() {
     assert(prompts[2].includes("[Heard by player and Mara before Kit joined]"));
     assert(!prompts[2].includes("Away"));
     assert(!episode(h, "without-kit").view("kit").length);
+    const state = fixtureVillageState(h.records.get("villages-village").data, h.records);
+    const letter = (id: string) =>
+      JSON.stringify(
+        captureContinuityContext(state, ["player", id], "window seat", new Date().toISOString(), "correspondence")
+          .prompt,
+      );
+    assert(letter("kit").includes("Let’s choose a table."));
+    assert(!letter("kit").includes("The window seat is free."));
+    assert(letter("mara").includes("The window seat is free."));
     mock.timers.tick(60 * 60000);
     await send(h, "after-pause", "Another cup?");
     assert(!prompts[3].includes("rejoinedPlayer"));
@@ -1833,6 +1855,7 @@ await runCase("scene-passage/return-evidence", async () => {
   await checkActivityRecall(false, "Walking around the orchard", false);
   await checkActivityRecall(true, "Packing the orchard picnic", false);
   await checkActivityRecall(false, "Packing the orchard picnic", false, true);
+  await checkAnsweredQuestion();
   await checkRepeatedQuestion(false);
   await checkRepeatedQuestion(true);
   await checkReturnTie();
@@ -2225,6 +2248,32 @@ async function checkActivityRecall(guest: boolean, activity: string, expectRecal
         await back.stop();
       }
     }
+  } finally {
+    await h.stop();
+  }
+}
+
+async function checkAnsweredQuestion() {
+  const h = await outsideVisit(false);
+  const question = "What do the initials on the brass winch mean?";
+  const answer = "Maybe right hand. I'm guessing.";
+  try {
+    const replies = ["Mara: “" + question + "”", "Mara: “Could be.”"];
+    h.model.chatComplete = async () => ({ content: replies.shift() ?? "Mara nods.", finishReason: "stop" });
+    await send(h, "question", "Any luck with the repairs?");
+    await send(h, "answer", answer);
+    for (const id of ["wind", "rain", "cold", "weather"]) await send(h, id, "Is it clearing up?");
+    await returnToMill(h, h.scene());
+    let calls = 0;
+    h.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(prompt.includes(question));
+      assert(prompt.indexOf(answer) > prompt.indexOf(question));
+      return { content: "Mara nods.", finishReason: "stop" };
+    };
+    await send(h, "remember", "Did you work out the initials on the brass winch?");
+    assert.equal(calls, 1);
   } finally {
     await h.stop();
   }
@@ -2935,6 +2984,27 @@ await runCase("scene-passage/meet-from-do", async () => {
     await send(empty, "ask-baker", "Any loaves left?");
     assert.equal(calls, 1);
     assert(episode(empty, "ask-baker").view(admission!.npc.id).length);
+    empty.model.chatComplete = async () => ({
+      content: "The baker frowns. “Who ordered these rosemary rolls?”",
+      finishReason: "stop",
+    });
+    await send(empty, "ask", "Any trouble?");
+    empty.model.chatComplete = async () => ({ content: "The baker nods.", finishReason: "stop" });
+    const back = await send(empty, "respond", "It was the old ferryman.");
+    await returnToMill(empty, back);
+    empty.model.chatComplete = async (messages) => {
+      const text = messages.map((m) => m.content).join("\n");
+      assert(
+        text.includes("Who ordered these rosemary rolls?") && text.includes("It was the old ferryman."),
+        text.slice(-2500),
+      );
+      return { content: "[meet Nola | Baker] The baker waves.", finishReason: "stop" };
+    };
+    await send(empty, "return-baker", "I look for Nola to collect the rosemary rolls.", "do");
+    assert.equal(
+      episode(empty, "return-baker").e.commandReceipts.find((c) => c.admission)?.targetId,
+      admission!.npc.id,
+    );
   } finally {
     await empty.stop();
   }

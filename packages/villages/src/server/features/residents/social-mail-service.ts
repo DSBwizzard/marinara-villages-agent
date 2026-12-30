@@ -146,7 +146,7 @@ export function createSocialMail(ports: SocialMailPorts) {
     const player = readPlayerIdentity(play);
     const at = now(state);
     const buildCapture = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
-      captureContinuityContext(state, ["player", resident.characterId], message.text, at, undefined, recall);
+      captureContinuityContext(state, ["player", resident.characterId], message.text, at, "correspondence", recall);
     const capture = ports.rankRecall ? await ports.rankRecall(message.text, buildCapture) : buildCapture();
     return readPersonalMailInput({
       seed: state.seed,

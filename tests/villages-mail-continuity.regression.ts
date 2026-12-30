@@ -50,6 +50,7 @@ import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zon
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 const at = "2026-11-09T12:00:00.000Z";
 const terms =
   "Visit the fair together on Saturday only if Delia comes and the north path is open. Nobody must cancel work. 🌿";
@@ -215,6 +216,11 @@ await runCase("mail-continuity/read-terms", () => {
   f.cold();
   assert.equal(f.rows()[0].version.text, terms);
   assert.equal(f.rows()[0].offer?.state, "offered");
+  const reply = captureContinuityContext(f.state, ["player", "mara"], terms, at, "correspondence");
+  assert.deepEqual(
+    reply.supplied.find((t) => t.id === root.id),
+    f.target(root.id),
+  );
   const source = f.rows()[0].offer!.contributions[0].sources[0];
   assert.equal(source.kind, "written");
   assert.equal(source.act, undefined, "reading old words does not forge a new canonical decision act");

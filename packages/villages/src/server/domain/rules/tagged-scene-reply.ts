@@ -4,7 +4,6 @@ import {
   proposalEffect,
   type ProposalAnswer,
 } from "./scene-pending-proposals.js";
-import { firstSceneQuote } from "./scene-quoted-passage.js";
 import { readScenePassage } from "./scene-passage.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
@@ -416,15 +415,22 @@ export function decodeTaggedSceneReply(
     // In an empty room a dialogue paragraph has no speaker until a local joins.
     // Never turn a name in the story into evidence of attendance.
     const unowned = { value: null, issue: "unknown_speaker" as const };
-    if (
-      readset.scenePassage.meetLocal &&
-      !readset.scenePassage.actors.length &&
-      content
-        .slice(0, meet ? meet.index : undefined)
-        .split(/\r?\n/u)
-        .some((line) => firstSceneQuote(line.trim().replace(/^[^:"“”\[\]]{1,100}:\s+/u, "")))
-    )
-      return unowned;
+    if (readset.scenePassage.meetLocal) {
+      const before = content.slice(0, meet ? meet.index : undefined);
+      for (const line of before.split(/\r?\n/u)) {
+        // Room controls may quote the complete stored detail. A quoted sign
+        // belongs in descriptive prose, never a captioned speaker turn.
+        if (/^\[(?:room|remove|repair) /u.test(line.trim()) || !/(?:"[^"\n]+"|“[^”\n]+”)/u.test(line)) continue;
+        const caption = /^\s*([^:"“”\[\]]{1,100}):\s*["“]/u.exec(line)?.[1];
+        if (
+          !readset.scenePassage.actors.length ||
+          (caption &&
+            !directory.resolveAlias(caption) &&
+            readset.npcCandidates.some(({ npc }) => npcNameKey(npc.name) === npcNameKey(caption)))
+        )
+          return unowned;
+      }
+    }
     const text = meet
       ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
       : content;

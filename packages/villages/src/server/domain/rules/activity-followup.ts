@@ -72,7 +72,7 @@ function sharedExchanges(
 
 export function activityMoments(state: VillageState, activity: Parameters<typeof sharedExchanges>[1]) {
   return sharedExchanges(state, activity)
-    .flatMap((row) => row.moments)
+    .flatMap(({ episode, moments }) => moments.map((moment) => ({ ...moment, at: episode.capturedAt })))
     .slice(-12);
 }
 

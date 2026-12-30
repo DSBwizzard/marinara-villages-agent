@@ -512,7 +512,7 @@ export function selectEpisodeHistory(
   collection: EpisodeCollection,
   continuity: ContinuityCollection,
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
-  query: string | InvitationRecall,
+  query: string | InvitationRecall | { at: string; correspondence: true },
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,

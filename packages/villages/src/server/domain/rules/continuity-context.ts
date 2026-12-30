@@ -146,7 +146,7 @@ export function captureContinuityContext(
   actorIds: string[],
   query: string,
   at: string,
-  scope?: { placeId: string; zoneId: string },
+  scope?: { placeId: string; zoneId: string } | "correspondence",
   recall?: RecallPriority,
   share?: number,
   compactMeetings: boolean | MeetingRecall = false,
@@ -158,14 +158,39 @@ export function captureContinuityContext(
   const actors = actorIds.map((id) => continuityActor(state, id));
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
+    // Both parties still belong to settlement and protection checks. Only the
+    // writer's projections are available when composing a personal reply.
+    witnesses = scope === "correspondence" ? holders.filter((h) => h.id !== "player") : holders,
     unavailable = unavailableEvidenceVersions(
       state.continuity,
       state.episodes,
       holders.filter((holder) => holder.id !== "player"),
     ),
     allViews = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs, unavailable),
-    views = compactMeetings ? meetingRecall(state, allViews) : allViews,
-    requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
+    // Reading a letter creates a distinct version of the same offer. Keep
+    // both settlement heads only while the eligible terms still agree.
+    writerViews =
+      scope === "correspondence"
+        ? new Map(allViews.filter((v) => v.holder.kind === "actor" && v.holder.id !== "player").map((v) => [v.id, v]))
+        : undefined,
+    views = writerViews
+      ? allViews.filter((v) => {
+          const own = writerViews.get(v.id);
+          return (
+            own &&
+            (own.version.id === v.version.id ||
+              (own.offer &&
+                v.offer?.state === own.offer.state &&
+                v.current === own.current &&
+                v.version.text === own.version.text &&
+                !v.repaired &&
+                !own.repaired))
+          );
+        })
+      : compactMeetings
+        ? meetingRecall(state, allViews)
+        : allViews,
+    requiredIds = [...nativeCircumstanceRoots(state, at, views, scope === "correspondence" ? undefined : scope)];
   if (typeof compactMeetings === "object" && compactMeetings.requiredWishId)
     requiredIds.push(compactMeetings.requiredWishId);
   const build = (optionalShare: number) => {
@@ -178,6 +203,7 @@ export function captureContinuityContext(
       at,
       recall,
       optionalShare,
+      witnesses,
       compactMeetings ? (compactMeetings === true ? {} : compactMeetings) : undefined,
     );
     if (
@@ -203,6 +229,7 @@ function assembleContinuityCapture(
   at: string,
   recall: RecallPriority | undefined,
   optionalShare: number,
+  witnesses: typeof holders,
   prioritizeWishes?: MeetingRecall,
 ): ContinuityCapture {
   const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
@@ -220,8 +247,8 @@ function assembleContinuityCapture(
     history = selectEpisodeHistory(
       state.episodes,
       state.continuity,
-      holders,
-      prioritizeWishes?.invitation ?? query,
+      witnesses,
+      witnesses.length < holders.length ? { at, correspondence: true } : (prioritizeWishes?.invitation ?? query),
       12000 * optionalShare,
       undefined,
       recall,
@@ -255,7 +282,7 @@ function assembleContinuityCapture(
   const contextScopes = new Map(holders.map((holder) => [holder.id, holder.incarnation])),
     interactions = history.episodes.map((view) => {
       const episode = state.episodes.records.find((episode) => episode.id === view.id)!,
-        recall = projectEpisodeRecall(state, episode, view, holders, holders, contextScopes, sourceAlias);
+        recall = projectEpisodeRecall(state, episode, view, witnesses, holders, contextScopes, sourceAlias);
       Object.assign(historical, recall.sources);
       for (const [key, units] of Object.entries(recall.provenance))
         provenance[key] = [...new Set([...(provenance[key] ?? []), ...units])];

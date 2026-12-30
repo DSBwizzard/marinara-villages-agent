@@ -773,7 +773,11 @@ export type ResidentPlanningContext = {
   recalledTerms?: string[];
   presentPlace?: { venue: string; zone: string; use?: string; setting?: string };
   inPassing?: true;
-  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string; unit?: string }[] };
+  activity?: {
+    purpose?: string;
+    recentKeepsake?: true;
+    moments: { id: string; text: string; unit?: string; at?: string }[];
+  };
   narration: ResidentNarrationCapture;
 };
 const id = z.string().min(1).max(160),
@@ -1816,7 +1820,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           player: context.playerPersonaName,
           resident: context.residents[0],
           ...context.activity,
-          moments: context.activity.moments.map(({ id, text }) => ({ id, text })),
+          writingNow: localRecall(context, context.moment.instant).local,
+          moments: context.activity.moments.map(({ id, text, at }) => ({
+            id,
+            text,
+            ...(at && { then: localRecall(context, at).local }),
+          })),
         }),
       },
     ];
@@ -3046,7 +3055,14 @@ const contextSchema = z
         recentKeepsake: z.literal(true).optional(),
         moments: z
           .array(
-            z.object({ id, text: z.string().min(1).max(1200), unit: z.string().min(1).max(700).optional() }).strict(),
+            z
+              .object({
+                id,
+                text: z.string().min(1).max(1200),
+                unit: z.string().min(1).max(700).optional(),
+                at: z.string().datetime().optional(),
+              })
+              .strict(),
           )
           .min(1)
           .max(12),

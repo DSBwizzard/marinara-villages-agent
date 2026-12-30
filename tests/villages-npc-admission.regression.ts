@@ -246,6 +246,14 @@ await runCase("npc-admission/tagged-turn", () => {
     };
     const greeting = 'The host looks up.\n\n"Good morning." A quick wave.';
     assert.equal(decodeTaggedSceneReply(greeting, ordinary).issue, "unknown_speaker");
+    assert.equal(decodeTaggedSceneReply("The keeper waves. “Hi.”", ordinary).issue, "unknown_speaker");
+    assert.equal(
+      decodeTaggedSceneReply(f.existing.name + ": “Hi.”", {
+        ...ordinary,
+        scenePassage: { ...ordinary.scenePassage, actors: ["host"] },
+      }).issue,
+      "unknown_speaker",
+    );
     const mention = "There is a note from " + f.existing.name + " on the door.";
     assert(decodeTaggedSceneReply(mention, ordinary).value);
     const reentry = decodeTaggedSceneReply("[meet " + f.existing.name + " | Host] " + greeting, ordinary);
