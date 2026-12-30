@@ -736,7 +736,7 @@ await runCase("mail-delivery/unfitted-head", () => {
       at,
     );
     const root = f.state.continuity.records[0].id,
-      capture = captureContinuityContext(f.state, ["player", "mara"], "blue kettle shelf", at),
+      capture = captureContinuityContext(f.state, ["player", "mara"], "blue kettle shelf", at, "correspondence"),
       privateMail = { id: "private-change", at, from: f.exchange.incoming.to, to: f.exchange.incoming.from };
     assert.equal(
       acceptMailContinuity(
@@ -765,7 +765,10 @@ await runCase("mail-delivery/unfitted-head", () => {
     );
     const current = f.state.continuity.records[0],
       key = continuityHolderKey(f.player),
-      next = captureContinuityContext(f.state, ["player", "mara"], "blue kettle shelf", at);
+      next = captureContinuityContext(f.state, ["player", "mara"], "blue kettle shelf", at, "correspondence");
+    assert(capture.supplied.find((row) => row.id === root)?.heads[key]);
+    assert(capture.prompt.entries.every((e) => e.for === "mara"));
+    assert(!next.supplied.find((row) => row.id === root)?.heads[key]);
     next.supplied = [{ id: root, recordRevision: current.revision, heads: { [key]: current.heads[key].revision } }];
     const exchange = {
         ...f.exchange,

@@ -167,8 +167,8 @@ export function captureContinuityContext(
       holders.filter((holder) => holder.id !== "player"),
     ),
     allViews = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs, unavailable),
-    // Reading a letter creates a distinct version of the same offer. Keep
-    // both settlement heads only while the eligible terms still agree.
+    // Writing and reading a letter produce distinct versions. Keep both
+    // settlement heads only while their eligible shared meaning still agrees.
     writerViews =
       scope === "correspondence"
         ? new Map(allViews.filter((v) => v.holder.kind === "actor" && v.holder.id !== "player").map((v) => [v.id, v]))
@@ -178,13 +178,19 @@ export function captureContinuityContext(
           const own = writerViews.get(v.id);
           return (
             own &&
-            (own.version.id === v.version.id ||
-              (own.offer &&
-                v.offer?.state === own.offer.state &&
+            (own === v ||
+              (v.offer?.state === own.offer?.state &&
                 v.current === own.current &&
+                v.version.class === own.version.class &&
                 v.version.text === own.version.text &&
                 !v.repaired &&
-                !own.repaired))
+                !own.repaired &&
+                (own.version.operationId === v.version.operationId ||
+                  v.version.sources.some(
+                    (source) =>
+                      source.kind === "written" &&
+                      own.version.sources.some((s) => s.kind === "written" && s.unitId === source.unitId),
+                  ))))
           );
         })
       : compactMeetings
@@ -266,19 +272,21 @@ function assembleContinuityCapture(
     return ref;
   };
 
-  const entries = selected.packet.entries.map((entry) => {
-    const holder = holders.find((holder) => holder.id === entry.for)!,
-      view = views.find(
-        (view) => view.id === entry.id && continuityHolderKey(view.holder) === continuityHolderKey(holder),
-      )!;
-    for (const source of view.version.sources) sourceEpisodes.add(source.episodeId);
-    const invitation = prioritizeWishes && invitationRoles(state, view);
-    return {
-      ...entry,
-      ...(invitation ? { invitation } : {}),
-      source: alias(continuityKnowledge(view, state.seed, "context-capture"), holder),
-    };
-  });
+  const entries = selected.packet.entries
+    .filter((entry) => witnesses.some((h) => h.id === entry.for))
+    .map((entry) => {
+      const holder = holders.find((holder) => holder.id === entry.for)!,
+        view = views.find(
+          (view) => view.id === entry.id && continuityHolderKey(view.holder) === continuityHolderKey(holder),
+        )!;
+      for (const source of view.version.sources) sourceEpisodes.add(source.episodeId);
+      const invitation = prioritizeWishes && invitationRoles(state, view);
+      return {
+        ...entry,
+        ...(invitation ? { invitation } : {}),
+        source: alias(continuityKnowledge(view, state.seed, "context-capture"), holder),
+      };
+    });
   const contextScopes = new Map(holders.map((holder) => [holder.id, holder.incarnation])),
     interactions = history.episodes.map((view) => {
       const episode = state.episodes.records.find((episode) => episode.id === view.id)!,
