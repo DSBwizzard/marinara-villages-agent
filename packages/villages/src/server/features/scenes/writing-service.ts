@@ -805,10 +805,10 @@ export function createSceneWriting({
         const outcome =
           "Show its outcome once. It can fail. Keep concealed details private." +
           (passage.meetLocal
-            ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
+            ? "\nWhat will someone see here on a later visit? Keep passing effects in the story. Start with one line per lasting change:" +
               "\n[room new] What is now here and where it is. Never assign a number to a new detail." +
               (Object.values(room).some((target) => !target.repair)
-                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true. Use each listed number at most once.\n[remove N] Only when the entire listed detail is gone, describe what left on this same line. Never write a bare tag."
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true. Use each listed number at most once.\n[remove N] When the entire detail leaves, say what left and where it went on this line. Never write a bare tag."
                 : "") +
               (Object.values(room).some((target) => target.repair)
                 ? "\n[repair N] Show the result of fixing or clearing damage. Use [room new] for separate objects left behind."
@@ -863,7 +863,8 @@ export function createSceneWriting({
         const pace =
           attempt && !speeches
             ? "For routine actions, show just the result. For a quiet pause, give one brief sensory detail without dialogue, then stop."
-            : "Match the player's pace. In casual talk, let one person answer in a line or two, then stop. No need to ask something back. Give a story or decision room.";
+            : (attempt ? "" : "Speech alone cannot move or transfer an object. ") +
+              "Match the player's pace. In casual talk, let one person answer in a line or two, then stop. No need to ask something back. Give a story or decision room.";
         // Submission-specific eligibility follows history, outside both cache boundaries.
         const subject = [
           ...(namedSubjects

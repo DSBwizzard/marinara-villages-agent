@@ -565,6 +565,52 @@ await runCase("scene-passage/unanswered", async () => {
       assert(!prompts[0].includes(mark));
       assert(prompts[1].includes(mark) && prompts[1].includes("Past observation only"));
       assert(!prompts[1].includes(aside));
+      const pickup = "You lift the wicker basket off the step and carry it away.";
+      cold.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        const number = /\[room (\d+)\] "A basket rests by the door\."/u.exec(prompt)?.[1];
+        assert(number);
+        assert(prompt.includes("Keep passing effects in the story."));
+        return { content: "[remove " + number + "] " + pickup, finishReason: "stop" };
+      };
+      const taken = await send(cold, "take-basket", "I pick up the wicker basket.", "do");
+      assert(
+        episode(cold, "take-basket")
+          .view("player")
+          .some((row) => row.text === pickup),
+      );
+      const end = await cold.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/end",
+        payload: { sessionId: taken.id, expectedSceneRevision: taken.sceneRevision },
+      });
+      assert.equal(end.statusCode, 200, end.body);
+      const outside = await packagedSceneServer({ records: structuredClone(cold.records), rawCompletion: true });
+      try {
+        const entry = await outside.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: { venueId: "mill", zoneId: "exterior" },
+        });
+        assert.equal(entry.statusCode, 200, entry.body);
+        const placed = "A wicker basket sits by the front gate.";
+        outside.model.chatComplete = async (messages) => {
+          const prompt = messages.map((m) => m.content).join("\n");
+          assert(prompt.includes(pickup), prompt.slice(-1500));
+          assert(!prompt.includes("A basket rests by the door.") && !prompt.includes(aside));
+          return { content: "[room new] " + placed, finishReason: "stop" };
+        };
+        await returnToMill(outside, await send(outside, "set-down", "I put the wicker basket beside the gate.", "do"));
+        const world = fixtureVillageState(outside.records.get("villages-village").data, outside.records);
+        const baskets = (zoneId: string) =>
+          currentRoomViews(world, { kind: "room", placeId: "mill", zoneId }, new Date().toISOString())
+            .filter((v) => v.version.text.includes("basket"))
+            .map((v) => v.version.text);
+        assert.deepEqual(baskets("common"), []);
+        assert.deepEqual(baskets("exterior"), [placed]);
+      } finally {
+        await outside.stop();
+      }
     } finally {
       await cold.stop();
     }

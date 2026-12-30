@@ -1134,13 +1134,34 @@ export function narrationContinuityContext(
   // filtered Scene sources and the ordinary recall allowance, never Room truth.
   const placeMemory = () => {
     if (!passage?.meetLocal || audience.length !== 1 || writerIds.length || scene.unawareOccupants?.length) return;
+    // Room versions own physical truth. Exclude their old descriptions from
+    // incidental scenery. A witnessed removal can explain a later action in
+    // another Zone, but never establishes the object's current owner.
+    const changes = new Map<string, boolean>();
+    for (const version of state.continuity.versions) {
+      if (!version.room) continue;
+      for (const source of version.sources) {
+        if (source.kind !== "observation") continue;
+        changes.set(
+          JSON.stringify([source.episodeId, source.unitId]),
+          version.closed?.reason === "ended" && version.room.visibility === "observable",
+        );
+      }
+    }
     const rows: WitnessedContribution[] = [];
     for (const view of history.sceneSources?.values() ?? []) {
       const episode = episodesById.get(view.id)!;
-      if (episode.sceneId === scene.id || episode.room?.placeId !== scene.placeId || returning) continue;
+      if (episode.sceneId === scene.id || !episode.room || returning) continue;
       const here = new Set<string>();
       for (const { line, positions } of positionedEpisodeLines(episode))
-        if (line.zoneId === scene.zoneId && positions.get("player") === scene.zoneId) here.add(line.id);
+        if (positions.get("player") === line.zoneId && line.zoneId) {
+          const removed = changes.get(JSON.stringify([episode.id, line.id]));
+          if (
+            (removed && line.performedBy === "player") ||
+            (removed === undefined && episode.room.placeId === scene.placeId && line.zoneId === scene.zoneId)
+          )
+            here.add(line.id);
+        }
       for (const line of view.segments) {
         if (
           !here.has(line.id) ||
@@ -1568,7 +1589,9 @@ export function narrationContinuityContext(
         if (sharedRoom || returning) part.block.text = earlierHeading(view) + "\n" + part.block.text;
         else if (passage?.meetLocal && !writerIds.length)
           part.block.text =
-            "Player saw this here on " +
+            "Player saw this at " +
+            JSON.stringify(episodesById.get(view.id)?.placeName ?? "an earlier stop") +
+            " on " +
             capturedSceneCalendar({ startedAt: view.at }, state.timeZone).date +
             ". Past observation only.\n" +
             part.block.text;
