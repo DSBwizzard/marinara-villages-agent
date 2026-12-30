@@ -258,6 +258,25 @@ await runCase("npc-admission/tagged-turn", () => {
     assert(decodeTaggedSceneReply(mention, ordinary).value);
     const reentry = decodeTaggedSceneReply("[meet " + f.existing.name + " | Host] " + greeting, ordinary);
     assert(reentry.value, reentry.issue);
+    const tag = "[meet " + f.existing.name + " | Host]";
+    for (const separator of ["\n", "\r\n\r\n"])
+      assert.deepEqual(decodeTaggedSceneReply(tag + separator + greeting, ordinary), reentry);
+    for (const bad of [
+      "“Earlier.”\n\n" + tag + "\n" + greeting,
+      tag + "\n\nAbsent guest: “Here.”",
+      tag.replace("|", "\n|") + "\n" + greeting,
+      tag + "\n[room change] Fresh paint.",
+      "A bell rings.\n\nYou hide the note.\n\n" + tag + "\nA bell rings.\nThe host enters.",
+      "A bell rings.\n\nYou hide the note.\n\n" + tag + " A bell rings.\nThe host enters.",
+      "The sign reads “BAY HOURS”.",
+      "You call out “Anybody home?”",
+    ]) {
+      assert(!decodeTaggedSceneReply(bad, ordinary).value, bad);
+    }
+    for (const prose of ["The sign reads *BAY HOURS*.", "Two passersby hurry past."]) {
+      const quiet = decodeTaggedSceneReply(prose, ordinary);
+      assert(quiet.value && !quiet.value.commands?.length, prose);
+    }
     assert.deepEqual(
       reentry.value.commands?.map((c) => [c.existingId, c.returning]),
       [[id, true]],

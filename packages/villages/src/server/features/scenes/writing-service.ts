@@ -982,7 +982,7 @@ export function createSceneWriting({
             ...(passage.meetLocal
               ? [
                   {
-                    text: "Reserve quotation marks for speech. Only people here can speak. If Do meets a new or returning local, start their first paragraph with [meet Name | public role] before any reaction or speech. Copy the supplied arrival tag for a listed local. Keep unlearned names out of prose. Omit for bystanders and people already here.",
+                    text: "Only people here can speak. Use plain text or italics for signs and writing. Quote only speech. To introduce or bring back a local, start a fresh paragraph like this: [meet Name | public role] They step in. Use their own action after the bracket. No speech from them before that paragraph. Copy a supplied arrival tag exactly. Keep unlearned names out of prose. Omit for bystanders and people already here.",
                   },
                 ]
               : []),

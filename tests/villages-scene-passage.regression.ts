@@ -3002,7 +3002,9 @@ await runCase("scene-passage/meet-from-do", async () => {
       const prompt = messages.map((m) => m.content).join("\n");
       assert.match(prompt, /oat bread/);
       assert.doesNotMatch(prompt, /Leave them alone/);
-      return { content: "[meet Nola Vale | Mill, Baker] The baker waves you over.", finishReason: "stop" };
+      assert.match(prompt, /Use plain text or italics for signs and writing/);
+      assert(prompt.includes("[meet Name | public role] They step in."));
+      return { content: "[meet Nola Vale | Mill, Baker]\n\nThe baker waves you over.", finishReason: "stop" };
     };
     const result = await empty.app.inject({
       method: "POST",
