@@ -533,14 +533,14 @@ await runCase("resident-narration/native-residence", () => {
 
 await runCase("resident-narration/shared-action", () => {
   for (const historical of [false, true]) {
-    for (const count of [8, 11]) {
+    for (const count of [8, 9, 11, 14, 15, 16, 24]) {
       const f = fixture(),
         capture = captureResidentNarration(f.state, f.opportunity, historical);
       const lines = Array.from({ length: count }, (_, index) => {
         const id = "line" + index;
-        return (count === 8 ? index === 4 : index % 5 === 0)
+        return (count === 8 ? index === 4 : count !== 9 && index % 5 === 0)
           ? { id, kind: "narration", actors: ["mara", "leo"], text: "They both reach for the blue cup." }
-          : { ...f.ordinary.encounter.lines[index % 2], id };
+          : { ...f.ordinary.encounter.lines[count === 9 ? Number(index === 1) : index % 2], id };
       });
       const reply = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
       const digest = memoryHash(reply);
@@ -576,7 +576,9 @@ await runCase("resident-narration/shared-action", () => {
     [mara, leo, { ...both, actors: ["mara", "mara"] }],
     [mara, leo, { ...both, actors: ["leo", "player"] }],
     [mara, leo, { ...both, actors: ["mara", "leo", "third"] }],
-    [leo, both, ...Array.from({ length: 7 }, (_, i) => ({ ...mara, id: "m" + i }))],
+    Array.from({ length: 25 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i })),
+    Array.from({ length: 9 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i, text: "s".repeat(534) })),
+    [leo, { ...mara, text: "s".repeat(601) }],
   ]) {
     const reply = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
     assert.throws(() => acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later));

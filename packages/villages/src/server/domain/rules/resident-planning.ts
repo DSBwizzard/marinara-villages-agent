@@ -1,4 +1,4 @@
-import { maxPeerLines } from "./resident-narration.js";
+import { maxPeerSources } from "./resident-narration.js";
 import { WISH_DIRECTION } from "./wish-writing.js";
 import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
@@ -1941,11 +1941,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           (review
             ? "Return one JSON object with lines, afterwards and optional keep."
             : "Return one flat JSON object with lines and an optional keep array.") +
-            " Aim for up to eight short lines total. Count each spoken line and each visible action. Never exceed " +
-            2 * maxPeerLines +
-            " lines or " +
-            maxPeerLines +
-            " per participant. Dialogue uses speakerId. Narration uses actors only. Use actual participant IDs. Let both speak in a conversation. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
+            " Keep the exchange short. Dialogue uses speakerId. Narration uses actors only. Use actual participant IDs. Let both speak in a conversation. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
             ...(review ? { afterwards: {} } : {}),
@@ -1971,7 +1967,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(offered.kind === "encounter" ? exchange : []),
           ...(context.conciseWishes ? [WISH_DIRECTION] : []),
           "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
-          "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
+          "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and a short exchange between two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
           `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use "source":["reflection"] for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
           "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
           PERSONAL_LETTER_INSTRUCTION,
@@ -2643,7 +2639,7 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               .map((l) => l.id);
             if (
               !source.length ||
-              source.length > 7 ||
+              source.length > maxPeerSources ||
               !source.every(
                 (id): id is string => typeof id === "string" && evidence.filter((l) => l.id === id).length === 1,
               )

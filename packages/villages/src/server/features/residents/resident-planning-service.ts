@@ -49,7 +49,6 @@ import {
   assertResidentNarrationCurrent,
   acceptResidentNarration,
   validateEncounterTranscript,
-  UnsubstantiatedEncounter,
 } from "../../domain/rules/resident-narration.js";
 import {
   answerIdentity,
@@ -1305,7 +1304,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               plan.status === "completed" &&
               !sceneMeeting(state, plan) &&
               !state.processedActionIds.includes(plan.id + "-encounter")
-            : plan.status === "planned") &&
+            : plan.status === "planned" && !state.processedActionIds.includes(plan.id + ":encounter")) &&
           plan.kind === "meeting" &&
           !plan.actors.some((actor) => conflicts.has(actor.id)) &&
           (plan.followThrough || socialContinuationValid(state, plan.id, plan, now)) &&
@@ -1579,8 +1578,18 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   }
   function readReply(payload: unknown, context: ResidentPlanningContext) {
     const proposal = readResidentPlanningProposal(payload, context);
-    // Historical encounters have their own rejection and settlement policy.
-    if (proposal.encounter !== undefined && !context.narration.historical && !context.catchup) {
+    if (
+      proposal.reflection &&
+      (!proposal.reflection.text.trim() ||
+        !context.narration.actors.some((actor) => actor.id === proposal.reflection?.actorId))
+    ) {
+      throw new WorkFailureError({
+        cause: "invalid_reply",
+        stage: "resident-planning",
+        message: "The reflection needs a captured resident and a private thought.",
+      });
+    }
+    if (proposal.encounter !== undefined) {
       try {
         validateEncounterTranscript(proposal.encounter, context.narration);
       } catch {
@@ -1873,25 +1882,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           requires: proposal.requires,
           commands: proposal.commands,
         };
-        let accepted;
-        try {
-          accepted = acceptResidentNarration(target, capture, fiction, saved.responseDigest, at);
-        } catch (error) {
-          // Reapplying a purchased transcript cannot supply the missing evidence. Settle only this
-          // opportunity with the worker's normal receipt, without publishing any part of the proposal.
-          if (!(error instanceof UnsubstantiatedEncounter) || !input.catchup || !capture.historical || replayed)
-            throw error;
-          const record = state.returnCatchup?.batch?.records?.find((row) => row.opportunityId === opportunity.id);
-          if (!record || (record.status !== "queued" && record.status !== "held") || record.outcome) throw error;
-          record.status = "rejected";
-          record.error = "The reply did not establish a meeting.";
-          state.processedActionIds = [...state.processedActionIds, opportunity.id].slice(-256);
-          return;
-        }
-        memoryRequire(
-          !accepted.held,
-          "Resident activity held: " + accepted.rejected.map((row) => row.id + ": " + row.reason).join("; "),
-        );
+        const accepted = acceptResidentNarration(target, capture, fiction, saved.responseDigest, at);
+        if (accepted.held)
+          throw new WorkFailureError({
+            cause: "unsupported_outcome",
+            stage: "resident-effects",
+            message: "Resident activity held: a required effect has no valid evidence.",
+            detail: accepted.rejected
+              .map((row) => row.id + ": " + row.reason)
+              .join("; ")
+              .slice(0, 2000),
+          });
         if (input.catchup && proposal.encounter && accepted.episode) {
           encounterOutcome = {
             encounter: structuredClone(proposal.encounter),

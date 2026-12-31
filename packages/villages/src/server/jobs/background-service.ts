@@ -371,11 +371,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             replacement: undefined,
             status: "obsolete",
           });
-          if (
-            recovery === "uncertain" ||
-            recovery === "recoverable" ||
-            (retained.closedReview && (retained.hasResult || exhaustedProviderFailure(retained)))
-          )
+          if (recovery === "uncertain" || recovery === "recoverable" || retained.closedReview)
             retention = { data: retained, uncertain: recovery === "uncertain" };
         }
       }
@@ -1568,6 +1564,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           : undefined,
       );
       let automaticallyRetried = false;
+      job = await retireExhaustedReview(job, documents);
       if (canAutomaticallyRetryBackgroundJob(job) && !pausedConnections.has(job.connectionId)) {
         try {
           const retryState = await readForJob(job);
@@ -1604,7 +1601,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           if (!(retryError instanceof Paused || retryError instanceof Obsolete)) throw retryError;
         }
       }
-      if (!automaticallyRetried) job = await retireExhaustedReview(job, documents);
       if (!automaticallyRetried)
         await handlers
           .get(job.kind)
@@ -1651,68 +1647,116 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       !residentAuthorityMatches(state, capture)
     );
   }
-  async function retireExhaustedReview(job: Job, documents: CapabilityDocumentStore) {
-    if (job.automaticDate && savedResidentApplication(job, "live")) {
-      return ports.withCurrentJobWrite(async () => {
-        const state = await readForJob(job);
-        if (!expiredEncounter(job, state)) return job;
-        return changeJob(
-          slotId(job),
-          (current) => {
-            if (
-              !current ||
-              current.instanceId !== job.instanceId ||
-              current.attempt !== job.attempt ||
-              current.id !== job.id ||
-              current.steps[0]?.responseRef?.digest !== job.steps[0].responseRef?.digest ||
-              running.has(slotId(job)) ||
-              !expiredEncounter(current, state)
-            )
-              return current!;
-            return { ...current, status: "obsolete", closedReview: true };
-          },
-          documents,
-        );
-      });
+  // Older versions stored some encounters before checking their transcript. Only
+  // the original, fully accounted response can prove this was a content failure.
+  function rejectedSavedEncounter(job: Job) {
+    if (
+      !savedResidentApplication(job, catchupBatchId(job) ? "catchup" : "live") ||
+      !asRecord(asRecord(job.result).proposal).encounter
+    )
+      return false;
+    try {
+      handlers.get(job.kind)?.recoverSavedResult?.(job.input, job.steps);
+    } catch (error) {
+      return error instanceof WorkFailureError && error.failure.cause === "invalid_reply";
     }
-    if (
-      !job.automaticDate ||
-      !["resident-planning", "world-development"].includes(job.kind) ||
-      !rejectedSimulationReply(job) ||
-      recoverSavedResult(job)
-    )
-      return job;
-    const state = await readForJob(job);
-    const batch = catchupBatchId(job);
-    if (batch && state.returnCatchup?.batch?.id !== batch) return job;
-    const exhaustedRetry =
-      batch &&
-      (state.villageLife || simulationAbsence(state, batch)) &&
-      job.automaticRetryUsed &&
-      canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined });
-    if (
-      !exhaustedRetry &&
-      (batch || activityDate(state, villageNow()) === job.automaticDate) &&
-      lifeRequestAvailable(state, batch, job.simulationStep, job.automaticDate, job.id)
-    )
-      return job;
-    // Preserve the rejected reply and its identity. A saved answer or uncertain send stays recoverable.
-    await (ports.mutateVillageAuthority ?? mutateVillageState)((live) => releaseReview(live, job));
-    return changeJob(
-      slotId(job),
-      (current) => {
-        if (
-          !current ||
-          current.instanceId !== job.instanceId ||
-          current.attempt !== job.attempt ||
-          !rejectedSimulationReply(current) ||
-          recoverSavedResult(current)
-        )
-          return current!;
-        return { ...current, status: "obsolete", closedReview: true };
-      },
-      documents,
+    return false;
+  }
+  function rejectedResidentEffects(job: Job) {
+    return (
+      job.kind === "resident-planning" &&
+      job.hasResult &&
+      !job.partialResult &&
+      !job.replacement &&
+      job.failure?.cause === "unsupported_outcome" &&
+      job.failure.stage === "resident-effects" &&
+      job.steps.length === 1 &&
+      job.steps[0].status === "completed" &&
+      job.steps[0].timing?.outcome === "complete" &&
+      !!job.steps[0].responseRef
     );
+  }
+  function closeableReview(job: Job, state: VillageState) {
+    const batch = catchupBatchId(job);
+    if (
+      state.seed !== job.seed ||
+      state.backgroundReceipts[slotId(job)] === job.id ||
+      (batch && state.returnCatchup?.batch?.id !== batch)
+    )
+      return false;
+    const simulation = job.simulationStep || simulationAbsence(state, batch);
+    if (rejectedResidentEffects(job)) return true;
+    if (!simulation && job.steps.length === 1 && !uncertainAttempt(job)) {
+      if (job.hasResult) return job.kind === "resident-planning" && rejectedSavedEncounter(job);
+      // A received invalid automatic reply cannot improve by waiting for the next day.
+      return rejectedSimulationReply(job) && !recoverSavedResult(job);
+    }
+    if (!rejectedSimulationReply(job) || recoverSavedResult(job)) return false;
+    return (
+      !!(
+        batch &&
+        (state.villageLife || simulation) &&
+        job.automaticRetryUsed &&
+        canAutomaticallyRetryBackgroundJob({ ...job, automaticRetryUsed: undefined })
+      ) ||
+      (!batch && activityDate(state, villageNow()) !== job.automaticDate) ||
+      !lifeRequestAvailable(state, batch, job.simulationStep, job.automaticDate, job.id)
+    );
+  }
+  async function retireExhaustedReview(job: Job, documents: CapabilityDocumentStore) {
+    if (
+      job.status !== "failed" ||
+      !job.automaticDate ||
+      job.skipPending ||
+      job.connectionPaused ||
+      !["resident-planning", "world-development"].includes(job.kind) ||
+      !(
+        rejectedSimulationReply(job) ||
+        rejectedResidentEffects(job) ||
+        savedResidentApplication(job, "live") ||
+        savedCatchupApplication(job)
+      )
+    )
+      return job;
+    const id = slotId(job);
+    return ports.withCurrentJobWrite(async () => {
+      const state = await readForJob(job);
+      const eligible = (current: Job) =>
+        current.id === job.id &&
+        current.instanceId === job.instanceId &&
+        current.attempt === job.attempt &&
+        current.status === "failed" &&
+        !current.skipPending &&
+        !current.connectionPaused &&
+        current.steps[0]?.responseRef?.digest === job.steps[0]?.responseRef?.digest &&
+        (closeableReview(current, state) || (!running.has(id) && expiredEncounter(current, state)));
+      const latest = await readJob(id, documents);
+      if (!latest || !eligible(latest)) return job;
+      if (closeableReview(latest, state))
+        await (ports.mutateVillageAuthority ?? mutateVillageState)((live) => {
+          if (!closeableReview(latest, live)) throw new Obsolete("Review ownership changed.");
+          releaseReview(live, latest);
+          if (latest.kind === "resident-planning") {
+            const { opportunity, actors } = readResidentPlanningInput(latest.input).context.narration;
+            const activity = live.residentPlans.activities?.[opportunity.id];
+            if (
+              opportunity.kind === "activity" &&
+              activity?.outcome === "pending" &&
+              actors.some(
+                (actor) => actor.id === activity.resident.id && actor.incarnation === activity.resident.incarnation,
+              )
+            )
+              activity.outcome = "quiet";
+            if (!live.processedActionIds.includes(opportunity.id))
+              live.processedActionIds = [...live.processedActionIds, opportunity.id].slice(-256);
+          }
+        });
+      return changeJob(
+        id,
+        (current) => (current && eligible(current) ? { ...current, status: "obsolete", closedReview: true } : current!),
+        documents,
+      );
+    });
   }
   function recoverSavedResult(job: Job): { result: unknown } | undefined {
     if (job.hasResult || !["failed", "interrupted", "paused"].includes(job.status)) return undefined;
@@ -2294,7 +2338,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         // Explicit Reset ends the prior world's ownership; a removed subject alone does not.
         const disposable =
           oldWorld ||
-          (!(job?.closedReview && job.hasResult) && ["completed", "failed", "abandoned"].includes(recovery));
+          (!(job?.closedReview && (job.hasResult || !job.usageComplete)) &&
+            ["completed", "failed", "abandoned"].includes(recovery));
         if (disposable && removed++ < 8 && !running.has(record.id))
           if (
             await ports.withCurrentJobWrite(

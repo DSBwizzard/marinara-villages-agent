@@ -289,18 +289,34 @@ export function createReturnCatchup(ports: Ports) {
         if (batch.status === "failed") {
           const record = batch.records?.find((row) => !["settled", "rejected"].includes(row.status));
           const opportunity = batch.opportunities?.find((row) => row.id === record?.opportunityId);
+          if (!record || !opportunity) return;
+          const subject = returnCatchupSubject(batch.id, opportunity.id);
+          const job = await ports.job(
+            opportunity.kind === "world" ? "world-development" : "resident-planning",
+            subject,
+          );
+          // The worker may have closed this reply while the batch was held or during startup.
           if (
-            !canProcess() ||
-            !lifeRequestAvailable(state, batch.id) ||
-            !record ||
-            !opportunity ||
-            record.automaticRetryUsed ||
-            (await ports.job(
-              opportunity.kind === "world" ? "world-development" : "resident-planning",
-              returnCatchupSubject(batch.id, opportunity.id),
-            ))
-          )
-            return;
+            job?.closedReview &&
+            job.status === "obsolete" &&
+            job.seed === state.seed &&
+            job.subjectId === subject &&
+            (record.status === "held" || record.status === "queued") &&
+            !record.outcome
+          ) {
+            await update(batch.id, (world) => {
+              const active = world.returnCatchup!.batch!;
+              const row = active.records?.find((item) => item.opportunityId === opportunity.id);
+              if (!row || row.status !== record.status || row.outcome || active.status !== "failed") return;
+              row.status = "rejected";
+              row.error = job.error;
+              active.status = "running";
+              if (world.narrative?.claims)
+                discardNarrativeClaims(world, (claim) => claim.attemptId === job.id && claim.batchId === batch.id);
+            });
+            continue;
+          }
+          if (job || !canProcess() || !lifeRequestAvailable(state, batch.id) || record.automaticRetryUsed) return;
           await update(batch.id, (world) => {
             const row = world.returnCatchup!.batch!.records!.find((item) => item.opportunityId === opportunity.id)!;
             row.automaticRetryUsed = true;
@@ -324,7 +340,7 @@ export function createReturnCatchup(ports: Ports) {
             await update(batch.id, (world) => {
               world.returnCatchup!.batch!.status = "failed";
             });
-            return;
+            continue;
           }
         }
         if (!record) {

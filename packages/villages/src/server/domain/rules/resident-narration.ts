@@ -41,6 +41,7 @@ import { assertContinuityRetention } from "./continuity-retention.js";
 import { appendEpisode, protectedGenerationSources, recallEpisodeSpeech } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
+  MAX_NARRATION_SEGMENTS,
   readContinuityProposal,
   readNarrationEffectHeader,
   readNarrationReply,
@@ -73,7 +74,8 @@ export class UnsubstantiatedEncounter extends Error {}
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
 // A private view can cite seven contributions plus the listener's own reaction.
-export const maxPeerLines = 7;
+export const maxPeerSources = 7;
+const encounterTextLimit = 4800;
 const encounter = z
   .object({
     opportunityId: id,
@@ -109,25 +111,8 @@ const encounter = z
           }),
       )
       .min(1)
-      .max(2 * maxPeerLines)
-      // A short exchange can split into more than eight turns. Preserve every
-      // line only within the original text budget and both listeners' evidence limits.
-      .refine((lines) => {
-        if (lines.length <= 8) return true;
-        const speakers = new Map<string, number>();
-        for (const l of lines) {
-          // A witnessed action counts against the same evidence and text
-          // limits as speech. Never promote a private update to playback.
-          const performers = l.kind === "narration" ? l.actors : l.speakerId && [l.speakerId];
-          if (!performers?.length || (l.kind === "narration" ? l.speakerId : l.actors)) return false;
-          for (const performer of performers) speakers.set(performer, (speakers.get(performer) ?? 0) + 1);
-        }
-        return (
-          speakers.size === 2 &&
-          [...speakers.values()].every((n) => n <= maxPeerLines) &&
-          lines.reduce((n, l) => n + l.text.length, 0) <= 8 * 600
-        );
-      }),
+      .max(MAX_NARRATION_SEGMENTS)
+      .refine((lines) => lines.reduce((n, line) => n + line.text.length, 0) <= encounterTextLimit),
   })
   .strict()
   .transform(({ opportunityId, lines }) => ({ opportunityId, lines }));
@@ -151,7 +136,7 @@ const witnessedReaction = privatePerspective
     for: singleResident,
     owner: id.optional(),
     about: singleResident,
-    source: z.union([z.array(label).min(1).max(maxPeerLines), label.transform((value) => [value])]),
+    source: z.union([z.array(label).min(1).max(maxPeerSources), label.transform((value) => [value])]),
     current: z.literal(true).optional(),
     independent: z.literal(true).optional(),
   })
@@ -210,12 +195,12 @@ const savedPrivatePerspective = z.union([
       source: z
         .array(z.object({ segment: label }).strict())
         .min(1)
-        .max(maxPeerLines),
+        .max(maxPeerSources),
     })
     .strict()
     .transform(({ for: owner, self: _self, ...row }) => ({ ...row, owner })),
   privatePerspective
-    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(maxPeerLines) })
+    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(maxPeerSources) })
     .strict()
     .transform(({ for: [owner], ...row }) => ({ ...row, owner })),
 ]);

@@ -997,26 +997,35 @@ await runCase("resident-planning/catchup", async () => {
   const greeting = {
     encounter: { opportunityId: opportunity.id, lines: [{ id: "hello", speakerId: "mara", text: "Anyone here?" }] },
   };
-  const savedGreeting = f.service.handler.recoverSavedResult(input, [savedStep(opportunity.id, greeting)]);
+  const beforeFailure = structuredClone(f.state);
+  const invalid = (error: any) => error.failure?.cause === "invalid_reply";
   f.payload(greeting);
-  const freshGreeting = await f.service.handler.generate(input);
-  assert.deepEqual(freshGreeting, savedGreeting);
-  const ungroundedRead = f.service.handler.recoverSavedResult(input, [
-    savedStep(opportunity.id, {
-      encounter: { opportunityId: opportunity.id, lines: [{ ...greeting.encounter.lines[0], read: "paper" }] },
-    }),
-  ]);
-  for (const response of [freshGreeting, savedGreeting, ungroundedRead]) {
-    const copy = structuredClone(f.state);
-    const expected = structuredClone(copy);
-    const record = expected.returnCatchup!.batch!.records![0];
-    record.status = "rejected";
-    record.error = "The reply did not establish a meeting.";
-    expected.processedActionIds.push(opportunity.id);
-    f.service.handler.apply(copy, input, response, { retrying: false });
-    assert.deepEqual(copy, expected, "Only the unusable opportunity settles. No fiction or effects publish.");
-    assert.equal(coerceVillageState(copy).returnCatchup!.batch!.records![0].status, "rejected");
+  await assert.rejects(f.service.handler.generate(input), invalid);
+  for (const lines of [
+    greeting.encounter.lines,
+    [{ ...greeting.encounter.lines[0], read: "paper" }],
+    Array.from({ length: 25 }, (_, i) => ({ id: "line" + i, speakerId: i % 2 ? "mara" : "leo", text: "Hello." })),
+  ]) {
+    const step = savedStep(opportunity.id, { encounter: { opportunityId: opportunity.id, lines } });
+    assert.throws(() => f.service.handler.recoverSavedResult(input, [step]), invalid);
   }
+  for (const reflection of [
+    { actorId: "player", text: "A false memory." },
+    { actorId: "mara", text: "  " },
+  ]) {
+    assert.throws(
+      () => f.service.handler.recoverSavedResult(input, [savedStep(opportunity.id, { reflection })]),
+      invalid,
+    );
+  }
+  const required = f.service.handler.recoverSavedResult(input, [
+    savedStep(opportunity.id, { ...reply, requires: ["missing"] }),
+  ]);
+  assert.throws(
+    () => f.service.handler.apply(f.state, input, required, { retrying: false }),
+    (error: any) => error.failure?.stage === "resident-effects" && error.failure.cause === "unsupported_outcome",
+  );
+  assert.deepEqual(f.state, beforeFailure, "An unusable historical reply cannot publish any part of the encounter.");
   f.service.handler.apply(f.state, input, result, { retrying: false });
   assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
   assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);
@@ -4392,9 +4401,17 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         assert.equal(playback.lines.length, lines.length);
         assert(playback.changes.some((c) => c.after === "I trust his answers."));
       }
+      const uneven = lines.map((l, i) => ({ ...l, speakerId: i ? "leo" : "mara" }));
+      f.payload({ lines: uneven });
+      const unevenWorld = structuredClone(f.state);
+      f.service.handler.apply(unevenWorld, due, await f.service.handler.generate(due), opts);
+      assert.deepEqual(
+        unevenWorld.episodes.records.at(-1)!.segments.map((s) => s.speakerId),
+        uneven.map((l) => l.speakerId),
+      );
       for (const invalid of [
         lines.map((l) => ({ ...l, text: "A".repeat(600) })),
-        lines.map((l, i) => ({ ...l, speakerId: i ? "leo" : "mara" })),
+        lines.map((l) => ({ ...l, speakerId: "leo" })),
         [...lines, { speakerId: "player", text: "Not here." }],
       ]) {
         f.payload({ lines: invalid });
@@ -4540,8 +4557,8 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         const lines = Array.from({ length: 8 }, (_, i) => ({ speakerId: i % 2 ? "leo" : "mara", text: "Detail " + i }));
         for (const invalid of [
           [...lines.map((l) => ({ ...l, text: "a".repeat(600) })), deed],
-          [...lines.map((l) => ({ ...l, speakerId: "mara" })), deed],
-          [...lines, { ...deed, actors: undefined }],
+          [...lines, { ...deed, actors: ["player"] }],
+          [...lines, { ...deed, actors: ["mara"], speakerId: "leo" }],
         ])
           assert.throws(() => {
             const response = f.service.handler.recoverSavedResult(input, [
@@ -4549,6 +4566,19 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
             ]);
             f.service.handler.apply(structuredClone(state), input, response, opts);
           }, /lines/);
+        for (const [extended, performer] of [
+          [[...lines.map((l) => ({ ...l, speakerId: "mara" })), deed], "mara"],
+          [[...lines, { ...deed, actors: undefined }], undefined],
+        ] as const) {
+          const copy = structuredClone(state);
+          const saved = f.service.handler.recoverSavedResult!(input, [
+            savedStep(input.context.narration.opportunity.id, { lines: extended }),
+          ]);
+          f.service.handler.apply(copy, input, saved, opts);
+          assert.equal(copy.episodes.records.at(-1)!.segments.length, extended.length);
+          assert.equal(copy.episodes.records.at(-1)!.segments.at(-1)!.performedBy, performer);
+          assert(!copy.continuity.versions.findLast((v) => v.rootId === project)?.closed);
+        }
         const hidden = structuredClone(state);
         const privateOnly = f.service.handler.recoverSavedResult!(input, [
           savedStep(input.context.narration.opportunity.id, {
