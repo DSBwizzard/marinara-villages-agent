@@ -1,8 +1,9 @@
+import { MAX_VENUES } from "../../../shared/helpers/founding-venues.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { conflict } from "./errors.js";
 
 export function villageVenueLimit(_state?: unknown): number {
-  return 16;
+  return MAX_VENUES;
 }
 export function assertVillageVenueCapacity(state: VillageState, venues = state.venues): void {
   const limit = villageVenueLimit(state);

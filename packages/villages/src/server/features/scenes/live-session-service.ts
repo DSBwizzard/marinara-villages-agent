@@ -1,3 +1,4 @@
+import { MAX_ZONE_VILLAGERS } from "../../domain/rules/venue-model.js";
 import { captureRoomObservation, zoneObservationKey } from "../../domain/rules/zone-observation.js";
 import { zonePictureContext } from "../../domain/rules/zone-picture.js";
 import { retainNativeFact } from "../../domain/rules/native-continuity.js";
@@ -460,8 +461,8 @@ export function createLiveScenes({
       });
     }
     const people = sceneZoneOccupants(session, venue, zoneId);
-    if (people.filter((person) => !person.characterId.startsWith("npc:")).length > 4)
-      throw conflict("Five residents occupy this Zone in the Scene. Choose another Zone.");
+    if (people.filter((person) => !person.characterId.startsWith("npc:")).length > MAX_ZONE_VILLAGERS)
+      throw conflict("This Zone is full. Move to another Zone.");
     const activeIds = people.map((person) => person.characterId);
     const projected = structuredClone(session);
     const participantsChanged = syncSceneParticipants(projected, people);
@@ -752,7 +753,7 @@ export function createLiveScenes({
       const people = sceneZoneOccupants(state, venue, requireSceneZoneId(state));
       if (
         people.filter((person) => village.villagers.some((resident) => resident.characterId === person.characterId))
-          .length > 4
+          .length > MAX_ZONE_VILLAGERS
       )
         throw conflict("This Zone is full. Move to another Zone.");
       const activeIds = people.map((row) => row.characterId);

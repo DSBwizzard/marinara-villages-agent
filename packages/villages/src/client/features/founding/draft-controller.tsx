@@ -1,3 +1,4 @@
+import { MAX_VILLAGERS, MAX_VENUES } from "../../../shared/helpers/founding-venues.js";
 import { FOUNDING_STEP, savedFoundingStep } from "./founding-steps.js";
 import { arrangeQuickStartVenues } from "./quick-start-placement.js";
 import { messageFrom } from "../../shared/api.js";
@@ -202,8 +203,8 @@ export function createFoundingRestoreSetupDraft(ports: {
       !Array.isArray(data.venues) ||
       (data.workspace.unusedHomes !== undefined && !Array.isArray(data.workspace.unusedHomes)) ||
       !Array.isArray(data.roster) ||
-      data.roster.length > 3 ||
-      data.venues.length > 16 ||
+      data.roster.length > MAX_VILLAGERS ||
+      data.venues.length > MAX_VENUES ||
       [...data.venues, ...(data.workspace.unusedHomes ?? [])].some(
         (row) =>
           !row?.id ||

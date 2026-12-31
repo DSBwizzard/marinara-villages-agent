@@ -1,3 +1,4 @@
+import { MAX_VENUES } from "../packages/villages/src/shared/helpers/founding-venues.js";
 import assert from "node:assert/strict";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
@@ -161,7 +162,7 @@ const full = await packagedSceneServer({
         artwork: { id: "map-art", ref: "global-gallery:map-art", url: "/api/global-gallery/file/map-art.png" },
       },
     ];
-    while (world.venues.length < 15)
+    while (world.venues.length < MAX_VENUES - 1)
       world.venues.push({
         ...structuredClone(world.venues[0]),
         id: "venue:" + world.venues.length,
@@ -207,7 +208,7 @@ try {
   );
   assert.deepEqual(responses.map((row) => row.statusCode).sort(), [200, 409]);
   const state = fixtureVillageState(full.records.get("villages-village").data, full.records);
-  assert.equal(state.venues.length, 16);
+  assert.equal(state.venues.length, MAX_VENUES);
   assert.equal(Object.keys(state.worldPlaces.places).length, 1, "Rejected concurrent admission retains its Place");
   const waiting = Object.values(state.worldPlaces.places)[0];
   const capped = await full.app.inject({

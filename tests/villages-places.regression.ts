@@ -1,3 +1,4 @@
+import { MAX_VENUES } from "../packages/villages/src/shared/helpers/founding-venues.js";
 import assert from "node:assert/strict";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { establishPlace, projectPlace } from "./helpers/places.fixture.js";
@@ -140,7 +141,10 @@ assert.equal(
   "Admission reveals no private room",
 );
 const full = defaultVillageState();
-full.venues = Array.from({ length: 16 }, (_, index) => ({ ...structuredClone(place.location), id: "venue:" + index }));
+full.venues = Array.from({ length: MAX_VENUES }, (_, index) => ({
+  ...structuredClone(place.location),
+  id: "venue:" + index,
+}));
 const waiting = establishPlace(
   full,
   { name: "Garden", description: "An existing garden." },

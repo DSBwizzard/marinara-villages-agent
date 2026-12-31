@@ -4,7 +4,12 @@ import { FoundingVenueReview } from "./FoundingVenueReview.js";
 import { FoundingArrangements } from "./FoundingArrangements.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { newSetupVenue } from "./FoundingPanels.js";
-import { FOUNDING_VENUE_LIMIT, foundingVenueShapeProblem } from "../../../shared/helpers/founding-venues.js";
+import {
+  MAX_VILLAGERS,
+  FOUNDING_ROSTER_PROBLEM,
+  MAX_VENUES,
+  foundingVenueShapeProblem,
+} from "../../../shared/helpers/founding-venues.js";
 import { simpleFoundingMap, starterMaps } from "./simple-map.js";
 import { selectFoundingHomes } from "./founding-homes.js";
 import { useConfirmation } from "../../shared/confirmation.js";
@@ -411,13 +416,13 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
   const villagersError =
     validatedFields.includes("villagers") &&
     (setupFoundingVillagerIds.length < 1 ||
-      setupFoundingVillagerIds.length > 3 ||
+      setupFoundingVillagerIds.length > MAX_VILLAGERS ||
       setupFoundingVillagerIds.some((id) => !catalog?.some((person) => person.id === id)));
   const inlineProblem =
     Object.values(PLACE_ERRORS).includes(setupProblem) ||
     !!backgroundError ||
     setupProblem === "Choose an available Persona." ||
-    setupProblem === "Choose one to three available founding villagers." ||
+    setupProblem === FOUNDING_ROSTER_PROBLEM ||
     Object.values(CONNECTION_SETUP_PROBLEMS).includes(setupProblem);
   useEffect(() => {
     if (focusedValidationAttempt.current === validationAttempt) return;
@@ -678,7 +683,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
     const chapterDisabled =
       busy || setupEditorOpen || setupSuggestionsBusy || setupVenueBusy || addVenuePending || !!draftSaveError;
     const venueDraftDisabled = chapterDisabled || !!setupMapRequest || !!setupWorkspace.venueReview;
-    const addVenueDisabled = venueDraftDisabled || suggestionPending || setupVenues.length >= FOUNDING_VENUE_LIMIT;
+    const addVenueDisabled = venueDraftDisabled || suggestionPending || setupVenues.length >= MAX_VENUES;
     const advanceDisabled =
       chapterDisabled ||
       ((setupStep === FOUNDING_STEP.Maps || setupStep === FOUNDING_STEP.Review) && (setupMapBusy || !!setupMapRequest));
@@ -740,12 +745,10 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           const missingPersona = !personaDraft || !personas?.some((person) => person.id === personaDraft);
           const missingVillagers =
             setupFoundingVillagerIds.length < 1 ||
-            setupFoundingVillagerIds.length > 3 ||
+            setupFoundingVillagerIds.length > MAX_VILLAGERS ||
             setupFoundingVillagerIds.some((id) => !catalog?.some((person) => person.id === id));
           if (missingPersona || missingVillagers) {
-            setSetupProblem(
-              missingPersona ? "Choose an available Persona." : "Choose one to three available founding villagers.",
-            );
+            setSetupProblem(missingPersona ? "Choose an available Persona." : FOUNDING_ROSTER_PROBLEM);
             return;
           }
           setSetupProblem("");
@@ -874,7 +877,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
         </h3>
         {villagersError ? (
           <p role="alert" data-founding-problem tabIndex={-1}>
-            Choose one to three available founding villagers.
+            {FOUNDING_ROSTER_PROBLEM}
           </p>
         ) : null}
         <FoundingVillagerPicker
@@ -1391,7 +1394,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
                   : "One last look at your people, setting, and Map."
               : [
                   "",
-                  "Choose who you’ll play and who lives here. I recommend making sure your Villagers have Sprites assigned to their Character Card, otherwise they’ll spend every Scene doing their best impression of a passport photo.",
+                  "Choose who you’ll play and who lives here. Preparing each Villager can cost credits. Give them Sprites on their Character Cards, or they’ll spend every Scene doing their best impression of a passport photo.",
                   desktopMap
                     ? "Let’s give our first Map a face. Upload an image you have, or generate one here."
                     : "Let’s give our first Map a face. Upload an image you have, or generate one here. Then we can put the places on it.",

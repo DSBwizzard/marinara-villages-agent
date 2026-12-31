@@ -41,6 +41,7 @@ const characters = [
   { id: "finn", name: "Finn", summary: "Patient and practical" },
   { id: "rosa", name: "Rosa", summary: "Thoughtful and direct" },
   { id: "lee", name: "Lee, Keeper of the Observatory’s Long Forgotten Archives", summary: "Curious and resourceful" },
+  ...Array.from({ length: 10 }, (_, i) => ({ id: "local-" + i, name: "River " + i, summary: "Gardener" })),
 ];
 const personas = [
   { id: "ada", name: "Ada", summary: "A patient observer", isActive: true, avatarPath: null, avatarCrop: null },
@@ -1794,6 +1795,22 @@ export async function verifyFoundingLayout(group) {
           await picker.getByRole("button", { name: "Confirm", exact: true }).click();
         }
         await expect(root.getByRole("region", { name: "Housing", exact: true })).toHaveCount(0);
+        if (view.width === 1366 || view.height === 844) {
+          await button("+ Add villager").click();
+          const picker = page.getByRole("dialog", { name: "Choose founding villagers", exact: true });
+          for (const person of characters.slice(view.count, 12))
+            await picker.getByRole("button", { name: new RegExp("^" + person.name + " .*Add$") }).click();
+          await expect(picker.getByRole("button", { name: /^River 9 .*Add$/ })).toBeDisabled();
+          await picker.getByRole("button", { name: "Confirm", exact: true }).click();
+          await expect(root.locator(".villages-selected-villager")).toHaveCount(12);
+          for (const person of characters.slice(view.count, 12).reverse())
+            await root
+              .locator(".villages-selected-villager")
+              .filter({ hasText: person.name })
+              .locator(".villages-remove-resident")
+              .click();
+          await expect(root.locator(".villages-selected-villager")).toHaveCount(view.count);
+        }
         const resident = root.locator(".villages-selected-villager").first();
         await button("Model Connections").click();
         const modelSettings = root.getByRole("dialog", { name: "Model Connections", exact: true });
@@ -2938,7 +2955,7 @@ export async function verifyFoundingLayout(group) {
           await overview.getByRole("button", { name: "Next", exact: true }).click();
           await expect(overview).toHaveAttribute("data-page", "people");
           await expect(overview.locator("[data-founding-problem]")).toContainText(
-            "Choose one to three available founding villagers.",
+            "Choose between 1 and 12 available Villagers.",
           );
           await page.evaluate((ids) => window.featureController.setSetupFoundingVillagerIds(ids), residentIds);
         }

@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } f
 import { FoundingDialog } from "./FoundingDialog.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
-import { FOUNDING_VENUE_LIMIT } from "../../../shared/helpers/founding-venues.js";
+import { MAX_VENUES } from "../../../shared/helpers/founding-venues.js";
 import type { SetupVenueDraft, Portrait } from "../../shared/types.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { addFoundingZone } from "./founding-template.js";
@@ -710,7 +710,7 @@ export function QuickStartVenues({
           <div className="villages-venue-drawer-title">
             <h2>Venues</h2>
             <span>
-              {venues.length} of {FOUNDING_VENUE_LIMIT}
+              {venues.length} of {MAX_VENUES}
             </span>
           </div>
           <div className="villages-venue-drawer-actions">{actions}</div>

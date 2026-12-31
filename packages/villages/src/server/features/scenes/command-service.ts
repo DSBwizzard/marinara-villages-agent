@@ -505,11 +505,7 @@ export function createSceneCommands({
       );
     const people = sceneZoneOccupants({ ...session, accompanying }, venue, zone.id);
     if (people.filter((person) => !person.characterId.startsWith("npc:")).length > MAX_ZONE_VILLAGERS)
-      throw conflict(
-        trespass
-          ? "That crossing is currently unavailable."
-          : "Five residents occupy this Zone in the Scene. Choose another Zone.",
-      );
+      throw conflict(trespass ? "That crossing is currently unavailable." : "This Zone is full. Move to another Zone.");
     const decision = evaluateZoneAccess(venue, zone, "player", {
       ...sceneAccessContext({ ...session, accompanying }, accessAt),
       accepting: true,
@@ -1043,9 +1039,9 @@ export function createSceneCommands({
       .map(({ characterId, name, doing }) => ({ characterId, name, doing }));
     if (
       participants.filter((person) => village.villagers.some((resident) => resident.characterId === person.characterId))
-        .length > 4
+        .length > MAX_ZONE_VILLAGERS
     )
-      throw conflict("Five residents occupy this Zone. Edit their agendas before starting a Scene.");
+      throw conflict("This Zone is full. Choose another Zone.");
     const visitEvent =
       !travel && !introduction && village.spontaneousEvents
         ? participants.some(({ characterId }) =>
