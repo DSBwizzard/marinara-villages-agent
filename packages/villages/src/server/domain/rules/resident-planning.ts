@@ -324,9 +324,8 @@ function initiativeTurn(
       id = initiativeIdentity(village.seed, date, actor);
     if (!r.agenda || privateConflicts.has(actor) || village.processedActionIds.includes(id)) return [];
     const windows = agendaBlocksFor(r.agenda, at).filter((b) => flexibleAgendaBlock(b) && !restingAgendaBlock(b));
-    const target = 480 + (order(actor) % 9) * 30;
-    const usable = windows.find((b) => b.endMinute > target && b.startMinute < 1320);
-    const start = usable ? Math.min(target, Math.max(0, usable.endMinute - 30)) : (windows[0]?.startMinute ?? 0);
+    // Use the first real opening. Stagger only days with no personal routine.
+    const start = windows.some((b) => b.purpose !== "unplanned") ? 0 : 480 + (order(actor) % 9) * 30;
     const window = windows.find((b) => b.endMinute > Math.max(start, minute));
     if (!window) return [];
     const from = Math.max(start, minute, window.startMinute);

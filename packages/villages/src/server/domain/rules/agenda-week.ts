@@ -257,11 +257,7 @@ export function ordinaryAgendaBlocksFor(
         })
       : undefined) ??
     agenda.week?.[weekday] ??
-    agenda.day.map((entry) => ({
-      ...block(entry.startMinute, entry.endMinute, entry.venueId, entry.activity),
-      ...(entry.purpose ? { purpose: entry.purpose } : {}),
-      zoneId: entry.zoneId,
-    }));
+    agenda.day;
   return agenda.calendarVersion === 1 && (agenda.activeDay ? key > agenda.activeDay.dateKey : activating)
     ? withRecurringRest(agenda, key, repeating ?? agenda.week?.[weekday] ?? [], blocks, 0)
     : blocks;

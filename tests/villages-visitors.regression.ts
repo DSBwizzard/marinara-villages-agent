@@ -1,3 +1,4 @@
+import { socialPlanCandidates, socialPlanValid } from "../packages/villages/src/server/domain/rules/social-rules.js";
 import assert from "node:assert/strict";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
@@ -5,6 +6,7 @@ import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import {
   applyVisitPreference,
+  visitFits,
   planningPeople,
   tripWindows,
   nextVisitorTransition,
@@ -32,7 +34,7 @@ const arrival = new Date("2026-10-31T18:00:00.000Z");
 const nightOne = new Date("2026-11-01T05:00:00.000Z");
 const firstMorning = new Date("2026-11-01T15:00:00.000Z");
 const nightTwo = new Date("2026-11-02T06:00:00.000Z");
-const departure = new Date("2026-11-03T01:00:00.000Z");
+const departure = new Date("2026-11-03T06:00:00.000Z");
 const guestZone = (venueClass: "other" | "residence") => ({
   ...defaultVenueSpace(venueClass),
   id: "guest",
@@ -246,7 +248,7 @@ assert.deepEqual(both[1]!.trip, invitedTrip);
 const mornings = visitorPositions(overlap, lateReturn, new Map());
 assert.equal(mornings.length, 2);
 assert.equal(planningPeople(overlap, lateReturn).length, overlap.villagers.length + 2);
-assert.equal(tripWindows(overlap, both[1]!, new Date(invitedTrip.arrivedAt)).length, 1);
+assert.equal(tripWindows(overlap, both[1]!, new Date(invitedTrip.arrivedAt)).length, 2);
 const venueId = mornings[0]!.venueId;
 const seats = captureSceneAttendance(overlap, venueId, lateReturn).occupants;
 for (const person of both) assert(seats.some((s) => s.characterId === person.characterId));
@@ -255,6 +257,68 @@ assert.deepEqual(
   visitingCharacters(coerceVillageState(overlap), lateReturn).map((p) => p.characterId),
   both.map((p) => p.characterId),
 );
+const together = structuredClone(overlap);
+for (const guest of together.visitors!) {
+  delete guest.trip;
+  guest.visitPreference = structuredClone(invited.visitPreference);
+}
+settleMissedInvitedVisit(together, inviteFrom, lateReturn);
+assert.equal(visitingCharacters(together, lateReturn).length, 2, "Both successful invitations settle before a reload.");
+const future = structuredClone(overlap);
+const third = { ...incumbent, characterId: "third", incarnation: "third", trip: undefined };
+assert.equal(visitFits(future, third, inviteFrom, departure.toISOString()), false);
+future.visitors![0]!.trip!.leavesAt = both[1]!.trip.arrivedAt;
+assert.equal(
+  visitFits(future, third, inviteFrom, departure.toISOString()),
+  true,
+  "Back-to-back visits can share one slot",
+);
+
+for (const hour of [20, 1]) {
+  const date = new Date(hour === 20 ? "2026-10-31T20:00:00-07:00" : "2026-11-01T01:00:00-07:00");
+  const test = structuredClone(noInvitation);
+  test.visitors![0]!.firstMetAt = undefined;
+  test.villagers[0]!.agenda = {
+    day: [{ startMinute: 0, endMinute: 1440, venueId: "", activity: "Night shift", purpose: "work" }],
+    generatedAt: inviteFrom,
+    routineSummary: "Shift",
+  };
+  for (let i = 0; i < 50 && !test.visitors![0]!.trip; i++) {
+    test.seed = "late-" + i;
+    settleVisitorTrip(test, date);
+  }
+  const who = visitingCharacters(test, date)[0]!;
+  assert(who);
+  assert(visitorPositions(test, date, new Map()).length);
+  if (hour === 1) {
+    assert.equal(nextVisitorTransition(test, date), firstMorning.getTime());
+    assert.equal(visitorPositions(test, firstMorning, new Map()).length, 0);
+    const evening = new Date("2026-11-01T18:00:00-08:00");
+    assert(visitorPositions(test, evening, new Map()).length);
+    assert.equal(sameVisitorPhase(test, who.characterId, date, evening), false);
+    assert.equal(tripWindows(test, who, evening).length, 2);
+    const booking = structuredClone(test);
+    booking.villageLife = { mode: "continuous", returnLimit: 4 };
+    booking.villagers[0]!.agenda!.day = [
+      { startMinute: 0, endMinute: 240, activity: "Reading", purpose: "ordinary", flexible: true, venueId: "" },
+    ];
+    const nextNight = new Date("2026-11-02T01:00:00-08:00");
+    for (const by of [who.characterId, booking.villagers[0]!.characterId]) {
+      const offers = socialPlanCandidates(booking, nextNight, [who.characterId, booking.villagers[0]!.characterId], by);
+      assert(
+        offers.some(
+          (plan) => plan.kind === "meeting" && plan.startMinute === 120 && socialPlanValid(booking, plan, nextNight),
+        ),
+        JSON.stringify(offers),
+      );
+    }
+    const sleeping = structuredClone(test);
+    delete sleeping.visitors![0]!.trip;
+    sleeping.villagers[0]!.agenda!.day[0]!.purpose = "rest";
+    settleVisitorTrip(sleeping, date);
+    assert.equal(visitingCharacters(sleeping, date).length, 0);
+  }
+}
 const first = { id: "message-1", at: elapsed(1) };
 applyVisitPreference(visitor, "invite", first, elapsed(1));
 const saved = structuredClone(visitor.visitPreference);

@@ -448,8 +448,6 @@ export function arrangeWeek(
   return out;
 }
 
-// Older saved choices marked naps only by their reserved activity title.
-
 export function weeklyChoiceBlock(
   choice: WeeklyAgendaChoice,
   startMinute: number,

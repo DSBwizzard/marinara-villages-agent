@@ -330,7 +330,10 @@ export function socialPlanCandidates(
         // A long flexible interval can support later plans, even when the review itself is early.
         const starts = initiator ? new Set([Math.ceil(earliest / 15) * 15, 600, 750, 960, 1080, 1200]) : [earliest];
         for (const startMinute of starts) {
-          if (startMinute < earliest || (initiator && startMinute < 420 && first.startMinute === 0 && !first.venueId))
+          if (
+            startMinute < earliest ||
+            (initiator && startMinute < 420 && (first.purpose === "unplanned" || second.purpose === "unplanned"))
+          )
             continue;
           const endMinute = Math.min(first.endMinute, second.endMinute, startMinute + 60);
           if (endMinute - startMinute < 30) continue;
@@ -429,7 +432,6 @@ export function socialPlanCandidates(
           ),
       );
     const rank = (p: SocialPlan) =>
-      (p.startMinute < 480 || p.startMinute >= 1320 ? 4 : 0) +
       (destinations.some(
         (b) =>
           b.venueId === p.venueId &&

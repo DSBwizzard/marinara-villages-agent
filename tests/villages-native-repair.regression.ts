@@ -1785,6 +1785,15 @@ await runCase("native-repair/visitor-controls", async () => {
           visitsRevision: "two",
           trip: { arrivedAt: "2026-11-22T10:00:00.000Z", leavesAt: "2026-11-23T10:00:00.000Z" },
         },
+        {
+          ...structuredClone(copy),
+          characterId: "guest-three",
+          cardSnapshot: { ...copy.cardSnapshot, id: "guest-three" },
+          incarnation: "guest-three",
+          visitsEnabled: true,
+          visitsRevision: "three",
+          trip: { arrivedAt: "2026-11-22T10:30:00.000Z", leavesAt: "2026-11-23T10:00:00.000Z" },
+        },
       ];
     },
     { memories: true },
@@ -1803,7 +1812,7 @@ await runCase("native-repair/visitor-controls", async () => {
         values: { leavesAt: local("2026-11-22T11:00:00.000Z", zone) },
         knowers: [],
       }),
-    /Another Visitor/,
+    /conflict with another visit/,
   );
   const review = await f.api.prepare({
     recordId: id,
