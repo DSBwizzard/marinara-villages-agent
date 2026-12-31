@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T18:07:53.470Z",
+  "generatedAt": "2026-12-31T20:21:00.194Z",
   "packages": [
     {
       "manifest": {
@@ -424,7 +424,7 @@
         "id": "cards",
         "name": "Marinara Cards",
         "description": "Mix First Message and Professor Mari cards in a 60-card deck and duel seven Maris.",
-        "version": "0.6.11",
+        "version": "0.6.12",
         "engine": {
           "min": "2.5.3",
           "maxExclusive": "4.0.0"
@@ -700,7 +700,8 @@
               "city-map-portrait.webp",
               "city-rooms-portrait.webp",
               "city-map-wide.webp",
-              "city-rooms-wide.webp"
+              "city-rooms-wide.webp",
+              "hosts.webp"
             ]
           }
         },
@@ -726,8 +727,8 @@
           },
           {
             "path": "client.js",
-            "sha256": "c82547b248f6f919aeeaf4ce808bb34f50ac00a1b2274a43bf5f19d16ee41b84",
-            "bytes": 1725778
+            "sha256": "3113a9dffa69f5e512b7ab4fe5cac136dcde221b9ef42341463c43ca6aa7ef4a",
+            "bytes": 1753637
           },
           {
             "path": "mari-golden.webp",
@@ -1991,8 +1992,8 @@
           },
           {
             "path": "city-rooms-portrait.webp",
-            "sha256": "e21208f918beebc0f23a579bd643ef520b237488e34d377c023b34d657a4b7db",
-            "bytes": 2256694
+            "sha256": "29b0d636c7e4c4bc2e242226c1a23f3c5f7d82c497d6f475e0f587017fe1b1fd",
+            "bytes": 1291614
           },
           {
             "path": "city-map-wide.webp",
@@ -2001,16 +2002,21 @@
           },
           {
             "path": "city-rooms-wide.webp",
-            "sha256": "aefdf7010bbbc22f86cb829c01f9510b3b4e987abb09efa3dca9acb96f816338",
-            "bytes": 2305672
+            "sha256": "f1660c469964208c94316c7f3a5109962e90004b34677e9a1e944dc9e14a8968",
+            "bytes": 1485674
+          },
+          {
+            "path": "hosts.webp",
+            "sha256": "1fe5366f631c64a7cfaa352b25f25c60b5c723f8287249d62525c99151b736f4",
+            "bytes": 2323642
           }
         ]
       },
       "category": "misc",
       "artifact": {
-        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-52299ef2dfca0bf2/cards-0.6.11-52299ef2dfca0bf2.zip",
-        "bytes": 95508148,
-        "sha256": "52299ef2dfca0bf27fd23db37626fc343103d33263cda2027d44966f6d5aca28"
+        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-9066e7e5acd5d509/cards-0.6.12-9066e7e5acd5d509.zip",
+        "bytes": 96052782,
+        "sha256": "9066e7e5acd5d509d3b9b3295798c64c1cb8e181841396c2d110395e6b31c775"
       }
     }
   ],
