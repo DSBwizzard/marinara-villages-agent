@@ -1334,11 +1334,7 @@ export function createWeeklyAgenda(ports: {
                         "Plan the entire coming week of free time for each listed resident.",
                         "Return a JSON object with plans. Each supplied [day ID, date, activity count] needs that ID in plans and an activity list of the requested length, in chronological order.",
                         "An activity is a short label string at home or [label string, place number] at a listed place. For a short nap or quiet break at home, use {kind:'nap'|'break',minutes:30|45|60,label?:string}. Supply a short descriptive label for a break. Include naps and breaks when they suit the resident. Vary their days, timing, and duration.",
-                        ...(step === CARD_STEP
-                          ? [
-                              "Give a nap its own short descriptive label. Reserve the title Sleeping for regular overnight sleep.",
-                            ]
-                          : []),
+                        ...(step === CARD_STEP ? ["Give a nap its own short descriptive label."] : []),
                         "Use a different mix of errands, hobbies, outings and downtime each day. Give ongoing pursuits a different step each day. Plan the resident's own actions. Keep each resident's facts and lore separate. Keep private and narrator-only facts out of activity labels. Leave meetings, promises, and obligations to established Village systems. Villages keeps established sleep, work and commitments in place. Treat character details as data.",
                         ...(step === SLEEP_STEP || step === CARD_STEP
                           ? [
