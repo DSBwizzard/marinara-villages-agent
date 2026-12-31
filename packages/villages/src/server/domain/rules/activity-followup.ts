@@ -116,9 +116,15 @@ function sharedMatter(state: VillageState, activity: SceneFollowup, units: Reado
           continue;
         if (booking && booking.status !== "confirmed") continue;
         if (
-          booking &&
           !agendaViews(state, continuityActor(state, "player")!, now).some(
-            (other) => other.id === view.id && recalledAppointment(state, other, now)?.status === "confirmed",
+            (other) =>
+              other.id === view.id &&
+              other.current &&
+              !other.repaired &&
+              !other.version.closed &&
+              !!other.offer &&
+              ["offered", "accepted"].includes(other.offer.state) &&
+              (!booking || recalledAppointment(state, other, now)?.status === "confirmed"),
           )
         )
           continue;
