@@ -413,6 +413,13 @@ try {
   );
   assert.deepEqual(readSleepingZoneArrangement({ quiet: true }, scope, true), { quiet: true });
   const reviewDetail = (line: string) => readSleepingZoneArrangement({ keep: [0, 1], details: [line] }, scope, true);
+  for (const detail of [
+    "A poster advertising a private concert.",
+    "A secret compartment in the desk.",
+    "An access panel.",
+    "A folded sleep mask.",
+  ])
+    assert(reviewDetail(detail));
   assert(reviewDetail("Wrenches rest in graded slots."));
   assert(!reviewDetail("Wrenches rest in their graded slots."));
   assert(!reviewDetail("She leaves wrenches in the graded slots."));

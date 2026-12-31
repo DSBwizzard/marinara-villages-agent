@@ -254,9 +254,9 @@ export function readSleepingZoneArrangement(
       detail.length > ROOM_DETAIL_LENGTH ||
       /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>{}]/u.test(detail) ||
       nameWords(detail).some((word) => excluded.includes(memoryHash(word))) ||
-      /\b(?:sleep(?:s|ing|er|ers)?|slept|lives? here|roommates?|owner|residents?|assigned|belongs? to|secret|private|password|permission|access|i|my|we|our|you|your|he|she|his|her|their|they)\b/iu.test(
-        detail,
-      )
+      // The arrangement is anonymous. Enforce its no-pronoun and no-occupancy
+      // wording rules separately from identity checks and actual access permissions.
+      /\b(?:(?:lives?|sleeps?) here|i|my|we|our|you|your|he|she|his|her|their|they)\b/iu.test(detail)
     )
       return;
     rendered.push(detail.trim());
