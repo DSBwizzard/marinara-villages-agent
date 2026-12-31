@@ -1,3 +1,4 @@
+import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
 import { continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -25,7 +26,8 @@ import {
 } from "../../domain/rules/compact-founding-rules.js";
 import { emptyEventAttempts } from "../../domain/rules/event-attempts.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { readModelJsonObject } from "../../domain/rules/json-reply.js";
+import { parseSceneObject } from "../../domain/rules/scene-json-syntax.js";
+import { modelJsonWithinBounds, readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { generatedIdentityDescription } from "../../domain/rules/resident-description.js";
 import { snapshotContent } from "../../domain/rules/resident-card-snapshot.js";
 import { fitVenueWritingMessages } from "../../domain/rules/venue-writing.js";
@@ -56,7 +58,7 @@ import {
   type WeeklyAgendaChoice,
   type WeeklyAgendaSlot,
 } from "../../domain/rules/weekly-agenda.js";
-import { personalPlaces, type PersonalPlace } from "../../domain/rules/life-opportunities.js";
+import { personalPlaces, roomRole, type PersonalPlace } from "../../domain/rules/life-opportunities.js";
 import type { backgroundJobSnapshot, queueBackgroundJob } from "../../jobs/background-work.js";
 import type { completeWithRoom } from "../generation/model-requests.js";
 import type { villagesConnectionIdFor } from "../settings/connections.js";
@@ -175,7 +177,7 @@ function openingPeriods(plan: Input["residents"][number], available?: number[], 
 function lifeInstructions(count: number) {
   return [
     "Plan about " +
-      Math.min(18, Math.max(6, Math.ceil(count * 0.65))) +
+      Math.min(12, Math.max(6, Math.ceil(count * 0.65))) +
       ' distinct activities. Return only JSON {"activities":[{"label":"brief recurring activity","place":0,"when":"morning","times":3},{"label":"first step","place":0,"when":"any","project":"short name"},{"label":"next step","place":0,"when":"any","project":"short name"}]}. Replace all examples. Use morning, afternoon, evening, overnight or any. Optional minutes 30 to 240. For a nap use kind nap and 30, 45 or 60 minutes.',
     "Choose a few routines that give this person a rhythm. Use an integer times (2 to 7) for each routine. Only if exact days matter use days as distinct calendar positions starting at 1 instead. Everything else happens once. Recent habits were planned, never proof of completion. Explore new interests this week. Leave room for downtime. Omit dates unless a particular day matters.",
     'To develop a project, give each distinct step the same short "project" name, in order on separate days. An interrupted plan can be reconsidered. Do not assume success, purchases, meetings or other people’s actions. No secrets or exact times in labels.',
@@ -698,6 +700,24 @@ function parseWeek(
   });
 }
 
+// Only a scheduled renewal has a safe local alternative. Founding, manual
+// requests and historical wire formats keep their original failure semantics.
+function automaticLifeWeek(input: Input) {
+  const plan = input.residents[0];
+  return (
+    input.coverage &&
+    input.dailyPlan &&
+    input.ideas &&
+    !input.atFounding &&
+    !input.bootstrap &&
+    !input.weekActionId &&
+    input.residents.length === 1 &&
+    !plan?.setup &&
+    plan?.life &&
+    !!plan.renewal
+  );
+}
+
 function readWeek(
   completion: { content: string | null; finishReason?: string },
   input: Input,
@@ -705,8 +725,18 @@ function readWeek(
   step: string,
 ) {
   const failed = completionFailure(completion, KIND, output);
-  if (failed) throw new WorkFailureError(failed);
-  const reply = readModelJsonObject(completion, renewed(step) ? new Set(["when", "kind"]) : undefined).value;
+  const optional = step === LIFE_STEP && automaticLifeWeek(input);
+  if (failed && !optional) throw new WorkFailureError(failed);
+  // A provider can stop at the exact closing brace. Never repair a clipped
+  // object or accept a prefix, ambiguous key, or an unrelated envelope.
+  const content = completion.content ?? "";
+  const reply = failed
+    ? failed.cause === "output_limit" && modelJsonWithinBounds(content)
+      ? parseSceneObject(content)
+      : null
+    : readModelJsonObject(completion, renewed(step) ? new Set(["when", "kind"]) : undefined).value;
+  if (failed && (!reply || Object.keys(reply).length !== 1 || !Array.isArray(reply.activities)))
+    throw new UnusableWeek(failed);
   const prepared = input.residents.map((resident, index) => {
     const setup = input.bootstrap ?? resident.setup;
     if (!setup) return undefined;
@@ -794,6 +824,74 @@ function starterResult(
       through,
     },
   };
+}
+
+// A failed renewal may reuse an established habit at the same place, or
+// leave room for a visit as a guest. Neither establishes a completed event.
+function ordinaryWeek(
+  state: VillageState,
+  resident: VillageState["villagers"][number],
+  plan: Input["residents"][number],
+) {
+  const ideas: ActivityIdea[] = [];
+  const agenda = resident.agenda!;
+  const visits: ActivityIdea[] = [];
+  for (const place of plan.places) {
+    const venue = state.venues.find((v) => v.id === place.id);
+    const zone = venue && venue.zones?.find((z) => z.id === place.zoneId);
+    if (
+      !zone ||
+      !venue ||
+      !place.role ||
+      roomRole(venue, zone, resident.characterId) !== place.role ||
+      place.role === "duty"
+    )
+      continue;
+    if (place.role === "public" && visits.length < 3) {
+      const activity = locatedActivity("Free time at " + place.name, 1, [place]);
+      if (activity)
+        visits.push({
+          choice: { ...activity, personal: true, maxMinutes: 45 },
+          rhythm: "sometimes",
+          available: place.slots,
+        });
+    }
+  }
+  for (const { label, days, last } of plan.renewal!.recent) {
+    const block = agenda.plannedDays?.[last]?.find(
+      (b) =>
+        b.activity === label &&
+        b.pursuit === "habit" &&
+        b.purpose === "ordinary" &&
+        !b.commitmentId &&
+        !b.project &&
+        !b.essential &&
+        !b.restKind,
+    );
+    if (
+      !block ||
+      agenda.reservations?.some(
+        (r) => r.dateKey === last && r.startMinute < block.endMinute && r.endMinute > block.startMinute,
+      )
+    )
+      continue;
+    const place = plan.places.find((p) => p.id === block.venueId && p.zoneId === block.zoneId && p.role !== "duty");
+    if (block.venueId && !place) continue;
+    ideas.push({
+      choice: {
+        activity: label,
+        venueId: block.venueId,
+        zoneId: block.zoneId,
+        personal: true,
+        pursuit: "habit",
+        maxMinutes: Math.min(maxActivityMinutes, block.endMinute - block.startMinute),
+      },
+      rhythm: "habit",
+      times: days,
+      available: place?.slots,
+    });
+  }
+  return arrangeWeek(plan.id, plan.slots, ideas.concat(visits), plan.recent, true);
 }
 
 function recordBasicAgenda(
@@ -1157,6 +1255,8 @@ export function createWeeklyAgenda(ports: {
   };
   const planner = {
     async generate(input: Input, onModelStart?: (name: string) => Promise<void>, subject = SUBJECT) {
+      const savedWeek = automaticLifeWeek(input) && readSavedBackgroundCheckpoint(LIFE_STEP);
+      if (savedWeek) return readWeek(savedWeek, input, 2048, LIFE_STEP);
       const saved =
         input.weekActionId || input.bootstrap
           ? await ports.job("agenda", input.residents[0]!.id)
@@ -1440,13 +1540,16 @@ export function createWeeklyAgenda(ports: {
             const preserveDate = (date: string) => agendaReadyOn(existing, date);
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
-            if (result !== "basic")
-              applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
+            const place = (choices: (WeeklyAgendaChoice | null)[]) =>
+              applyWeeklyAgenda(state, probe, now, plan.slots, choices, {
                 preserveDate,
                 renewing: !!plan.renewal,
                 todayAfter,
                 onPlaced: (date) => placed.add(date),
               });
+            if (result !== "basic") place(result[index]!);
+            const useLocal = !placed.size && automaticLifeWeek(input);
+            if (useLocal) place(ordinaryWeek(state, resident, plan));
             if (
               !input.ideas &&
               result !== "basic" &&
@@ -1470,7 +1573,7 @@ export function createWeeklyAgenda(ports: {
                   : first,
               weeklyThrough: (existing.weeklyThrough ?? "") > input.end ? existing.weeklyThrough : input.end,
             };
-            if (result === "basic" || (input.ideas && !placed.size)) {
+            if (result === "basic" || useLocal || (input.ideas && !placed.size)) {
               recordBasicAgenda(state, resident, now, input.start, job?.simulationId ?? input.historyRun);
             }
             continue;

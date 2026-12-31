@@ -357,6 +357,85 @@ await runCase("weekly-agenda/personal-renewal", () => {
     assert(result && result !== "basic");
     return result[0]!;
   };
+  const coverage = { ...input, dailyPlan: true, residents: [{ ...input.residents[0]!, life: true, places: openings }] };
+  const stopped = (content: string, finishReason = "length") =>
+    handler.recoverSavedResult!(coverage, [
+      { key: "agenda-ideas-v3", status: "completed", fingerprint: "stored", response: { content, finishReason } },
+    ]);
+  const full = '{"activities":[{"label":"Drawing","place":0,"times":2}]}';
+  for (const reason of ["length", "max_tokens"]) {
+    assert.deepEqual(stopped(full, reason), stopped(full, "stop"));
+    assert.notEqual(stopped(full, reason), "basic");
+  }
+  for (const text of [
+    "",
+    full.slice(0, -1),
+    full + " extra",
+    full + full,
+    full.replace('"place":0', '"place":0,"place":1'),
+    full.replace('"place":0', '"place":99'),
+  ])
+    assert.equal(stopped(text), "basic");
+  const local = createWeeklyAgenda({ now: () => when } as Parameters<typeof createWeeklyAgenda>[0]);
+  const copy = structuredClone(world),
+    target = copy.villagers.find((v) => v.characterId === id)!;
+  const safePlan = {
+    ...coverage,
+    residents: [
+      {
+        ...coverage.residents[0]!,
+        incarnation: target.incarnation,
+        renewal: renewalCalendar(target.agenda!, now, days, openings, true),
+      },
+    ],
+  };
+  // The sample shift is a slot exclusion, not a job assignment. Refresh rebuilds work from real assignments.
+  const reservations = target.agenda!.reservations!.filter((r) => r.source === "appointment");
+  const useBasic = () => local.handler.apply(copy, safePlan, "basic", {} as never);
+  useBasic();
+  const firstPass = structuredClone(target.agenda);
+  const guestDays = Object.entries(firstPass!.plannedDays ?? {})
+    .filter(([day]) => day >= date)
+    .flatMap(([, blocks]) => blocks.filter((b) => b.activity.startsWith("Free time at ")));
+  assert(guestDays.length > 0);
+  assert(
+    guestDays.every(
+      (b) => !b.pursuit && openings.some((p) => p.role === "public" && p.id === b.venueId && p.zoneId === b.zoneId),
+    ),
+  );
+  assert.deepEqual(firstPass!.reservations, reservations);
+  for (const b of firstPass!.plannedDays?.[date] ?? [])
+    if (b.activity.startsWith("Free time at "))
+      assert(b.endMinute <= 420 || (b.startMinute >= 660 && b.endMinute <= 780) || b.startMinute >= 900);
+  useBasic();
+  assert.deepEqual(target.agenda, firstPass);
+  const changed = structuredClone(world);
+  const stale = slots.map(() => ({ activity: "Closed venue", venueId: "missing", zoneId: "closed" }));
+  local.handler.apply(changed, safePlan, [stale], {} as never);
+  assert.deepEqual(changed.villagers.find((v) => v.characterId === id)!.agenda, firstPass);
+  const familiar = structuredClone(world),
+    actor = familiar.villagers.find((v) => v.characterId === id)!;
+  actor.agenda = structuredClone(habits);
+  for (const blocks of Object.values(actor.agenda.plannedDays!))
+    for (const b of blocks)
+      if (b.pursuit === "habit") {
+        b.purpose = "ordinary";
+        b.endMinute = 480;
+      }
+  local.handler.apply(
+    familiar,
+    {
+      ...safePlan,
+      residents: [{ ...safePlan.residents[0]!, renewal: renewalCalendar(actor.agenda, now, days, openings, true) }],
+    },
+    "basic",
+    {} as never,
+  );
+  const renewed = Object.entries(actor.agenda.plannedDays!)
+    .filter(([day]) => day >= date)
+    .flatMap(([, blocks]) => blocks);
+  assert(renewed.some((b) => b.activity === "Study the river"));
+  assert(!renewed.some((b) => b.activity === "Help at the mill"));
   const previousHours = room.access!.visitorHours;
   room.access!.visitorHours = [{ days: ["Thursday"], start: "07:00", end: "16:00" }];
   const guests = personalPlaces(world, "guest", agenda, now, slots);
