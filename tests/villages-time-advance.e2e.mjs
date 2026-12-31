@@ -216,11 +216,11 @@ await withBrowser(browser, async () => {
                   {
                     at: clock.instant,
                     lastRun: true,
-                    outcome: "conversation",
+                    outcome: basic ? "basicAgenda" : "conversation",
                     newWishes: 2,
                     people: "Mara",
-                    kind: "Free time",
-                    result: basic ? "Used basic Agenda" : "Considered a private intention",
+                    kind: basic ? "Agenda" : "Planned meeting",
+                    result: basic ? "Used basic Agenda" : "Shared an encounter",
                     updates: 1,
                   },
                 ]

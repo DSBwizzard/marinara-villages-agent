@@ -1,4 +1,4 @@
-import { decisionCode, decisionLabel } from "./resident-decisions.js";
+import { decisionLabel } from "./resident-decisions.js";
 import type { VillageState } from "../models/world.js";
 import type { PlannerWeek, PlannerEvent } from "../../../shared/contracts/weekly-planner.js";
 import { plannerDate, plannerMonday } from "../../../shared/contracts/weekly-planner.js";
@@ -53,7 +53,8 @@ export function plannerSource(
   };
 }
 const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
-  Invitation: ["invitation", "Invitation"],
+  invitation: ["invitation", "Invitation"],
+  residentActivity: ["plan", "Resident activity"],
   invite: ["invitation", "Invitation sent"],
   stopBy: ["thought", "Planned a visit"],
   outing: ["thought", "Personal outing"],
@@ -67,8 +68,8 @@ const outcomes: Record<string, [PlannerEvent["kind"], string]> = {
   conversation: ["meeting", "Encounter"],
   discovery: ["plan", "Discovery"],
   letter: ["letter", "Letter"],
-  "Used basic Agenda": ["plan", "Basic Agenda"],
-  "Skipped decision": ["quiet", "Skipped decision"],
+  basicAgenda: ["plan", "Basic Agenda"],
+  skipped: ["quiet", "Skipped decision"],
   quiet: ["quiet", "Quiet review"],
 };
 
@@ -92,12 +93,11 @@ export function weeklyPlanner(
   const today = stamp(clockAt).date;
   const log = (state.eventAttempts?.decisions ?? []).map((row) => ({
     ...row,
-    kind: decisionCode(row.kind),
     result:
-      decisionCode(row.result) === "outing" &&
+      row.result === "outing" &&
       state.residentPlans.plans.some((p) => p.id === row.source?.planId && p.continuation?.hold)
         ? "protectedTime"
-        : decisionCode(row.result),
+        : row.result,
   }));
   const records = state.episodes.records.filter((e) => !e.sceneId);
   const episodes = records.filter((e) => e.opportunity);
@@ -228,7 +228,7 @@ export function weeklyPlanner(
               " at this exact place and time."
           : "Villages offered no invitation for this exact outing.",
       );
-    if (row.result === "Used basic Agenda")
+    if (row.result === "basicAgenda")
       facts.push("Weekly personalization was unavailable. Villages kept the usual routine and existing commitments.");
     if (row.reducedRecall) facts.push("Villages shortened optional recall to fit this request.");
     if (kind === "letter" && id) {
@@ -338,12 +338,12 @@ export function weeklyPlanner(
         people: e.actors.map((a) => a.id),
         kind: e.opportunity!.kind,
         result: native.has(e.opportunity!.id + ":invitation")
-          ? "Invitation"
+          ? "invitation"
           : solo
             ? solo
             : e.segments.length
               ? "conversation"
-              : "Resident activity",
+              : "residentActivity",
         updates: 0,
         historical: false,
       },

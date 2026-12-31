@@ -913,8 +913,8 @@ function recordBasicAgenda(
     ...(ledger.decisions ?? []),
     {
       at: now.toISOString(),
-      kind: "Agenda",
-      result: "Used basic Agenda",
+      kind: "agenda",
+      result: "basicAgenda",
       people: [resident.characterId],
       historical: false,
       updates: 0,

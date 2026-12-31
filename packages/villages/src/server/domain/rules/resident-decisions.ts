@@ -1,5 +1,12 @@
-// New history stores stable codes. Older saves used these English labels.
-const previous = {
+// Format codes for the player only. Visible wording never drives the planner.
+const labels = {
+  agenda: "Agenda",
+  simulation: "Simulation",
+  activity: "Activity",
+  basicAgenda: "Used basic Agenda",
+  skipped: "Skipped decision",
+  invitation: "Invitation",
+  residentActivity: "Resident activity",
   freeTime: "Free time",
   reply: "Invitation reply",
   meeting: "Planned meeting",
@@ -18,13 +25,7 @@ const previous = {
   letter: "Wrote a letter",
   quiet: "No change",
 } as const;
-export type ResidentDecision = keyof typeof previous;
-const legacy = new Map<string, ResidentDecision>(
-  Object.entries(previous).map(([key, text]) => [text, key as ResidentDecision]),
-);
-export function decisionCode(value: string) {
-  return legacy.get(value) ?? value;
-}
+export type ResidentDecision = keyof typeof labels;
 export function decisionLabel(code: string) {
-  return Object.hasOwn(previous, code) ? previous[code as ResidentDecision] : code;
+  return Object.hasOwn(labels, code) ? labels[code as ResidentDecision] : code;
 }

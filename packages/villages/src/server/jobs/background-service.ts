@@ -1859,9 +1859,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         {
           ...(run ? { simulationId: run.id } : {}),
           at: new Date(live.clock?.simulationAt ?? villageNow().getTime()).toISOString(),
-          kind: run ? "Simulation" : "Activity",
+          kind: run ? "simulation" : "activity",
           people: [],
-          result: "Skipped decision",
+          result: "skipped",
           updates: 0,
           historical: false,
         },

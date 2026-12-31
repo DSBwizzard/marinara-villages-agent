@@ -66,9 +66,9 @@ export function verifyPlanningMenus(size: 3 | 6 | 12) {
     decisions: [
       {
         at: "2026-10-14T12:00:00Z",
-        kind: "Free time",
+        kind: "freeTime",
         people: ["mara"],
-        result: "Planned a personal outing",
+        result: "outing",
         invitationOffered: true,
         historical: false,
         updates: 0,
@@ -80,6 +80,9 @@ export function verifyPlanningMenus(size: 3 | 6 | 12) {
   const firstPeer = (rows: typeof again) =>
     rows.find((p) => p.kind === "meeting")!.actors.find((a) => a.id !== "mara")!.id;
   assert.notEqual(firstPeer(again), firstPeer(offered), "Equivalent opportunities rotate without changing the terms");
+  const displayText = structuredClone(rotated);
+  displayText.eventAttempts!.decisions![0]!.kind = "Free time";
+  assert.deepEqual(menu(displayText, 0), offered, "A display label cannot rotate the invitation menu.");
   const alone = offered.find((p) => p.personal)!;
   const groups = new Map([[JSON.stringify([alone.venueId, alone.zoneId]), ["mara", firstPeer(again)]]]);
   const start = new ZonedDate(alone.dateKey + "T00:00:00Z", "UTC");

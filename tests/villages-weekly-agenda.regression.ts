@@ -789,7 +789,7 @@ await runCase("weekly-agenda/restored-renewal", async () => {
   await service.reconcile(world, now);
   await service.reconcile(world, new Date("2026-11-18T19:00:00Z"), true);
   assert.deepEqual(resident.agenda, { ...before, weeklyFrom: "2026-11-14", weeklyThrough: "2026-11-17" });
-  assert.equal(world.eventAttempts?.decisions?.filter((d) => d.result === "Used basic Agenda").length, 1);
+  assert.equal(world.eventAttempts?.decisions?.filter((d) => d.result === "basicAgenda").length, 1);
   assert(!todayAgendasPending(coerceVillageState(world), now));
   assert(weeklyAgendaDue(prior, world.seed, "2026-11-18"));
 });
@@ -1291,7 +1291,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
         if (resident.cardSnapshot.name === "Mara") {
           assert(
             state.eventAttempts?.decisions?.some(
-              (d) => d.result === "Used basic Agenda" && d.people.includes(resident.characterId),
+              (d) => d.result === "basicAgenda" && d.people.includes(resident.characterId),
             ),
           );
           assert.equal(breakfasts.length, 0);

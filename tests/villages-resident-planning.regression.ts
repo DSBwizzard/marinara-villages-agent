@@ -1662,7 +1662,7 @@ await runCase("resident-planning/visit", async () => {
     assert.equal(chosen.length, 4);
     assert(chosen.includes("leo"));
     assert.deepEqual(cast([...order].reverse()), chosen);
-    const recent = { at: now.toISOString(), kind: "encounter", people: chosen, result: "Shared an encounter" };
+    const recent = { at: now.toISOString(), kind: "encounter", people: chosen, result: "conversation" };
     crowded.eventAttempts = { ...crowded.eventAttempts!, decisions: [recent] };
     const rotated = cast(order);
     assert(order.filter((id) => !chosen.includes(id)).every((id) => rotated.includes(id)));
@@ -2187,9 +2187,9 @@ await runCase("resident-planning/protected-initiative", async () => {
     highWaterDate: "",
     decisions: state.villagers.map((r) => ({
       at: "2026-10-14T12:00:00Z",
-      kind: "Free time",
+      kind: "freeTime",
       people: [r.characterId],
-      result: "Planned a personal outing",
+      result: "outing",
       invitationOffered: r !== third,
       historical: false,
       updates: 0,
@@ -3226,18 +3226,18 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
         }
         const decisions = next.state.eventAttempts!.decisions!;
         decisions.push({
-          kind: "Free time",
+          kind: "freeTime",
           people: [by!],
-          result: "No change",
+          result: "quiet",
           at: "2026-10-15T14:00:00.000Z",
           updates: 0,
           historical: false,
         });
         if (sent)
           decisions.push({
-            kind: "Free time",
+            kind: "freeTime",
             people: [by!, to],
-            result: "Sent an invitation",
+            result: "invite",
             at: "2026-10-15T15:00:00.000Z",
             updates: 0,
             historical: false,
@@ -3885,15 +3885,11 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
     const planner = weeklyPlanner(f.state, plan.dateKey);
     assert.equal(planner.activity?.[by!]!.opportunities, 1);
     assert.equal(planner.activity?.[to!]!.received, 1);
-    const legacy = structuredClone(f.state);
-    // Newly coded decisions and earlier English labels can coexist in one week.
-    const sentRow = legacy.eventAttempts!.decisions!.find((row) => row.result === "invite")!;
+    const withoutSource = structuredClone(f.state);
+    const sentRow = withoutSource.eventAttempts!.decisions!.find((row) => row.result === "invite")!;
     assert.equal(sentRow.kind, "freeTime");
-    Object.assign(sentRow, { kind: "Free time", result: "Sent an invitation" });
-    assert.deepEqual(weeklyPlanner(legacy, plan.dateKey), planner);
-    assert.deepEqual(freePlanningReviews(legacy, now), freePlanningReviews(f.state, now));
-    delete legacy.eventAttempts!.decisions![0].source;
-    const old = weeklyPlanner(legacy, plan.dateKey);
+    delete withoutSource.eventAttempts!.decisions![0].source;
+    const old = weeklyPlanner(withoutSource, plan.dateKey);
     assert.equal(old.events.length, 3);
     assert(
       old.events.some((e) => e.kind === "invitation" && e.facts.some((fact) => fact.includes("privately invited"))),
@@ -5468,7 +5464,7 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
       kind: "routine",
       at: new Date(Date.UTC(2026, 9, 12 + (i % 7), 0, i)).toISOString(),
       people: ["mara"],
-      result: "No change",
+      result: "quiet",
       historical: false,
       updates: 0,
     }));

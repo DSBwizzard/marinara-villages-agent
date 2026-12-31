@@ -1489,7 +1489,7 @@ async function main() {
           await run("skip");
           const after = await readVillageState();
           assert.equal(after.eventAttempts?.simulation?.used, 1);
-          assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "Skipped decision").length, 1);
+          assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "skipped").length, 1);
           assert.equal((await summary(subject)).status, "obsolete");
           assert.equal(
             backgroundRecoveryState(await backgroundJobSnapshot(kind, subject)),
@@ -1593,7 +1593,7 @@ async function main() {
       const exhausted = await readVillageState();
       assert.equal(exhausted.eventAttempts?.attempts[0]?.retries, 1);
       assert.equal(exhausted.eventAttempts?.simulation?.used, debug ? 1 : undefined);
-      assert.equal(exhausted.eventAttempts?.decisions?.at(-1)?.result, "Skipped decision");
+      assert.equal(exhausted.eventAttempts?.decisions?.at(-1)?.result, "skipped");
     }
     await mutateVillageState((state) => {
       delete state.villageLife;

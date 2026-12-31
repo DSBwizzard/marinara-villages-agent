@@ -1,4 +1,4 @@
-import { decisionCode, decisionLabel } from "../../domain/rules/resident-decisions.js";
+import { decisionLabel } from "../../domain/rules/resident-decisions.js";
 import type { VillageRoutes } from "../../adapters/http/routes.js";
 import type { Job } from "../../domain/models/background-model.js";
 import { isResidentSourceFailure, supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
@@ -389,7 +389,7 @@ export function registerBackgroundRoutes(
           requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
           events: (state.eventAttempts?.decisions ?? [])
             .map(({ simulationId, at, kind, people, result, updates, historical, source }) => ({
-              outcome: decisionCode(result),
+              outcome: result,
               newWishes: source?.newWishes ?? 0,
               at,
               kind: decisionLabel(kind),

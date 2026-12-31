@@ -2,7 +2,6 @@ import { maxPeerSources } from "./resident-narration.js";
 import { WISH_DIRECTION } from "./wish-writing.js";
 import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
-import { decisionCode } from "./resident-decisions.js";
 import { villageLifeReviews } from "../../../shared/helpers/activity-policy.js";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import { RecallCapacityError } from "./recall-capacity.js";
@@ -183,7 +182,7 @@ export function initiativeContacts(state: VillageState, actor: string, now: Zone
           ) &&
           !ledger?.decisions?.some(
             (e) =>
-              decisionCode(e.result) === "decline" &&
+              e.result === "decline" &&
               e.people[0] === actor &&
               e.people[1] === r.characterId &&
               localDateKey(new ZonedDate(e.at, now.zone)) === date,
@@ -289,9 +288,7 @@ export function personalPlans(
   const peers = [...people].filter((id): id is string => !!id).sort();
   if (peers.length < 2) return included;
   const prior =
-    ledger?.decisions?.filter(
-      (e) => decisionCode(e.kind) === "freeTime" && e.people[0] === actor && e.invitationOffered,
-    ).length ?? 0;
+    ledger?.decisions?.filter((e) => e.kind === "freeTime" && e.people[0] === actor && e.invitationOffered).length ?? 0;
   const offset = (hashString(state.seed + "/" + actor) + prior) % peers.length;
   const order = [...peers.slice(offset), ...peers.slice(0, offset)];
   return [
@@ -311,10 +308,10 @@ function initiativeTurn(
   const last = (id: string, social = false) =>
     history.findLastIndex(
       (e) =>
-        decisionCode(e.kind) === "freeTime" &&
+        e.kind === "freeTime" &&
         e.people[0] === id &&
         (!e.source?.incarnations[id] || e.source.incarnations[id] === findCardCharacter(village, id)?.incarnation) &&
-        (!social || e.invitationOffered || decisionCode(e.result) === "invite"),
+        (!social || e.invitationOffered || e.result === "invite"),
     );
   const order = (id: string) => hashString([village.seed, date, id].join("|"));
   const people = planningPeople(village, at);
@@ -403,8 +400,8 @@ function visitPriority(village: VillageState, at: ZonedDate, actors: string[]) {
     );
   const pair = recent.findLastIndex(
     (e) =>
-      (e.kind === "encounter" || decisionCode(e.kind) === "meeting") &&
-      decisionCode(e.result) === "conversation" &&
+      (e.kind === "encounter" || e.kind === "meeting") &&
+      e.result === "conversation" &&
       actors.every(
         (id) =>
           e.people.includes(id) &&
@@ -485,7 +482,7 @@ export function sharedVisits(village: VillageState, at: ZonedDate, groups: Map<s
           const incarnation = findCardCharacter(village, id)?.incarnation;
           const last = history.findLastIndex(
             (e) =>
-              decisionCode(e.result) === "conversation" &&
+              e.result === "conversation" &&
               e.people.includes(id) &&
               (!e.source?.incarnations[id] || e.source.incarnations[id] === incarnation),
           );
