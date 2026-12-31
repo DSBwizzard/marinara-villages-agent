@@ -1,3 +1,4 @@
+import { maxPeerLines } from "./resident-narration.js";
 import { WISH_DIRECTION } from "./wish-writing.js";
 import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
@@ -1940,7 +1941,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           (review
             ? "Return one JSON object with lines, afterwards and optional keep."
             : "Return one flat JSON object with lines and an optional keep array.") +
-            " Use up to eight short spoken lines with actual participant IDs. Let both speak in a conversation. A visible deed goes in lines alongside speech or on its own. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
+            " Aim for up to eight short lines total. Count each spoken line and each visible action. Never exceed " +
+            2 * maxPeerLines +
+            " lines or " +
+            maxPeerLines +
+            " per participant. Dialogue uses speakerId. Narration uses actors only. Use actual participant IDs. Let both speak in a conversation. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
             ...(review ? { afterwards: {} } : {}),

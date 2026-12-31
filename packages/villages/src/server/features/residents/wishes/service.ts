@@ -1,3 +1,4 @@
+import { readSavedBackgroundStep } from "../../../adapters/operations/background-context.js";
 import { z } from "zod";
 import { recordLoreUse } from "../../../adapters/observability/runtime-debug.js";
 import { bindActivationService, createActivationBinding } from "../../../adapters/engine/activation-scope.js";
@@ -127,9 +128,16 @@ export function createWishes(ports: Ports) {
   const handler: Handler = {
     recoverSavedResult: (input, steps) => {
       const saved = steps.find((step) => step.key === "founding-wish:" + input.revision && step.status === "completed");
-      return saved?.response ? parsed(saved.response, saved.timing?.requestedOutputTokens) : undefined;
+      return saved?.response
+        ? parsed(
+            saved.response,
+            saved.timing?.requestedOutputTokens ?? saved.responseDiagnostics?.requestedOutputTokens,
+          )
+        : undefined;
     },
     async generate(input) {
+      const stored = readSavedBackgroundStep("founding-wish:" + input.revision);
+      if (stored) return parsed(stored.response, stored.requestedOutputTokens);
       const model = await ports
         .villagesLanguageModels()
         .resolveForRequest({ connectionId: await ports.villagesConnectionIdFor("system") });

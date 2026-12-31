@@ -845,6 +845,11 @@ await runCase("weekly-agenda/founding-replies", () => {
   const extra = [...days, ["After this week"]];
   const orderedWeek = (rows: unknown[]) => read(rows, "agenda-days-v1");
   assert.deepEqual(orderedWeek(extra), orderedWeek(days));
+  const homeLabels = dates.map((date) => Array.from({ length: 9 }, (_, i) => "Knit " + date + " " + i));
+  const singletons = homeLabels.map((day) => day.map((label) => [label]));
+  assert.deepEqual(orderedWeek(singletons), orderedWeek(homeLabels));
+  assert.throws(() => orderedWeek(homeLabels.map((day) => day.map((label) => [label, 99]))));
+  assert.throws(() => orderedWeek(homeLabels.map((day) => day.map((label) => [label, 1, 2]))));
   assert.throws(() => orderedWeek([...extra, []]));
   assert.throws(() => orderedWeek([...days, { activities: days[0], date: dates[0] }]));
   assert.throws(() => orderedWeek([[], ...days]));
@@ -1261,23 +1266,12 @@ await runCase("weekly-agenda/return-refresh", async () => {
         },
       });
       assert.equal(enter.statusCode, 200, enter.body);
-      await eventually(async () => (await status())?.completed === 1);
-      const before = await status();
-      assert.equal(before?.failure?.name, "Mara");
-      assert.equal(before.failure.message, "The planner returned an empty reply.");
-      assert.equal(before.failure.diagnostic?.code, "WORK_REPLY_EMPTY");
-      assert.deepEqual([...requests].sort(), ["Fenn", "Mara"]);
-      const retry = await host.app.inject({
-        method: "POST",
-        url: "/api/villages/background/retry",
-        payload: {
-          ...before.failure,
-          actionId: "retry-mara",
-        },
-      });
-      assert.equal(retry.statusCode, 200, retry.body);
-      await eventually(async () => (await status()) === null);
-      assert.deepEqual([...requests].sort(), ["Fenn", "Mara", "Mara"]);
+      await eventually(async () => requests.length === 2 && (await status()) === null);
+      assert.deepEqual(
+        [...requests].sort(),
+        ["Fenn", "Mara"],
+        "An empty optional week must not require another purchase",
+      );
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
       assert.equal(state.backgroundPace, "balanced");
       for (const resident of state.villagers) {
@@ -1286,7 +1280,14 @@ await runCase("weekly-agenda/return-refresh", async () => {
         const breakfasts = Object.values(resident.agenda?.plannedDays ?? {}).filter((blocks) =>
           blocks.some((b) => b.activity === "Breakfast"),
         );
-        assert(breakfasts.length >= 2 && breakfasts.length <= 5, "A habit recurs without filling every day");
+        if (resident.cardSnapshot.name === "Mara") {
+          assert(
+            state.eventAttempts?.decisions?.some(
+              (d) => d.result === "Used basic Agenda" && d.people.includes(resident.characterId),
+            ),
+          );
+          assert.equal(breakfasts.length, 0);
+        } else assert(breakfasts.length >= 2 && breakfasts.length <= 5, "A habit recurs without filling every day");
       }
     } finally {
       await host.stop();

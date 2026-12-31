@@ -1,3 +1,4 @@
+import { readSavedBackgroundStep } from "../../adapters/operations/background-context.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import type { VillageState, ResidentPlanningOpportunity, ReturnCatchupCapture } from "../../domain/models/world.js";
 import type { Handler } from "../../domain/models/background-model.js";
@@ -39,13 +40,14 @@ import {
   roomReviewBasis,
   repeatRoomReview,
   ROOM_DIRECTION,
-  ROOM_DETAIL_LIMIT,
+  roomReviewFormat,
 } from "../../domain/rules/sleeping-zone-touches.js";
 
 import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import { liveSceneEncounterConflicts } from "../../domain/rules/scene-attendance.js";
 import { hadRoomTime } from "../../domain/rules/sleeping-zone-visits.js";
 
+// Show the exact legal counts for this captured room, including full rooms.
 type WorldInput = ReturnType<typeof readWorldNarrativeInput>;
 
 function sleepingScope(state: VillageState, residentId: string, at: string) {
@@ -132,7 +134,7 @@ export function createNarrative(ports: Ports) {
     });
     return { completion, maxTokens: fitted.maxTokens ?? allowance };
   }
-  function parseWorld(input: WorldInput, completion: Awaited<ReturnType<Ports["complete"]>>, maxTokens: number) {
+  function parseWorld(input: WorldInput, completion: Awaited<ReturnType<Ports["complete"]>>, maxTokens?: number) {
     const result = extractModelJsonObject(completion);
     const failure = completionFailure(completion, "world-development", maxTokens);
     if (failure) throw new WorkFailureError(failure);
@@ -374,12 +376,15 @@ export function createNarrative(ports: Ports) {
   const handler: Handler = {
     authority: "raw",
     async generate(input: WorldInput) {
+      if (input.sleepingZone) {
+        const stored = readSavedBackgroundStep(undefined);
+        if (stored) return parseWorld(input, stored.response, stored.requestedOutputTokens);
+      }
       const { completion, maxTokens } = input.sleepingZone
         ? await ask(
             ROOM_DIRECTION +
-              'Review the current arrangement. Recent lists the uses of public spaces actually visited, for inspiration only. Preserve what still fits. Over time, let familiar routines, interests and wear show through. A long-established space can be richly customized. Return {"quiet":true} for no change, or {"keep":[0,1],"details":["new description"]} using zero-based indices from arrangement. If empty, establish several coordinated details with keep:[] instead. Otherwise change at most two details. Retain three to ' +
-              ROOM_DETAIL_LIMIT +
-              " details in total.",
+              "Review the current arrangement. Recent lists the uses of public spaces actually visited, for inspiration only. Preserve what still fits. Over time, let familiar routines, interests and wear show through. A long-established space can be richly customized. " +
+              roomReviewFormat(input.sleepingZone.packet.arrangement.length),
             input.sleepingZone.packet,
             1200,
             async () => {
@@ -403,7 +408,11 @@ export function createNarrative(ports: Ports) {
       const step = steps[0];
       if (input.version !== 2 || steps.length !== 1 || step.status !== "completed" || !step.response || step.key)
         return;
-      return parseWorld(input, step.response, step.timing?.requestedOutputTokens ?? 3000);
+      return parseWorld(
+        input,
+        step.response,
+        step.timing?.requestedOutputTokens ?? step.responseDiagnostics?.requestedOutputTokens,
+      );
     },
     valid(state, input: WorldInput) {
       if (input.version !== 2) return false;

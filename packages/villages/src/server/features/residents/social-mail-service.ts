@@ -1,3 +1,5 @@
+import { readSavedBackgroundStep } from "../../adapters/operations/background-context.js";
+import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
 import { relationshipPlayView, PLAY_RELATIONSHIP_RULE } from "../../domain/rules/authored-relationships.js";
 import { z } from "zod";
 import { scenePlan } from "../../domain/decoding/agenda-codec.js";
@@ -78,7 +80,7 @@ const scopeId = z.string().regex(/^[a-f0-9]{64}$/),
     })
     .strict();
 const MAIL_DIRECTION =
-  "You are the GM of Villages correspondence. Portray the complete authored resident faithfully. Return ONE JSON object {incoming?:{keep?:[],requires?:[]},reply:{text,keep?:[],requires?:[]}}. A natural decision not to reply uses empty text. Letters establish what their authors wrote, never verified meetings, physical work, access grants or native operations. Preserve refusal and resident initiative. Private GM chronology and entries marked for Player or other people never become this resident's knowledge. Only explicit sources/individual perceptions establish knowledge; formerActors are earlier identities, never replacements. Omitted history never proves absence. " +
+  'You are the GM of Villages correspondence. Portray the complete authored resident faithfully. Return one JSON object. Start with {"reply":{"text":"the letter"}}. Optional keep and requires arrays belong inside reply or its sibling incoming. Only if an available proposal is accepted, put meet inside reply alongside text. A natural decision not to reply uses empty text. Letters establish what their authors wrote, never verified meetings, physical work, access grants or native operations. Preserve refusal and resident initiative. Private GM chronology and entries marked for Player or other people never become this resident\'s knowledge. Only explicit sources/individual perceptions establish knowledge; formerActors are earlier identities, never replacements. Omitted history never proves absence. ' +
   PERSONAL_LETTER_INSTRUCTION +
   ' Keep reply.text under 2,000 characters. A few lines usually suffice. For an ordinary reply use {"reply":{"text":"…"}}. Omit notes unless something lasting changed. Keep informal invitations tentative. Only an attached proposal can open appointment confirmation. Never accept an offer without a supplied replace ID. ' +
   RELATIONSHIP_DIRECTION +
@@ -89,11 +91,21 @@ const MAIL_DIRECTION =
   ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. When needed, text holds complete meaning and terms, max2400 UTF-8 bytes. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Residents may offer, accept, refuse or withdraw through their actual written words. Letters cannot commit the player. Include the deciding resident among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep. ' +
   OBSERVED_MEMORY_DIRECTION;
 
-function parseReply(answer: Parameters<typeof extractModelJsonObject>[0]): PersonalMailResult {
-  if (answer.finishReason === "length")
-    throw new Error("Personal reply reached its output limit. The saved response is retained.");
+function parseReply(
+  answer: Awaited<ReturnType<SocialMailPorts["completeWithRoom"]>>,
+  limit?: number,
+): PersonalMailResult {
+  const failure = completionFailure(answer, "personal-mail", limit);
+  if (failure) throw new WorkFailureError(failure);
   const decoded = extractModelJsonObject(answer);
-  const raw = replySchema.parse(decoded);
+  const parsed = replySchema.safeParse(decoded);
+  if (!parsed.success)
+    throw new WorkFailureError({
+      cause: decoded ? "invalid_reply" : "invalid_json",
+      stage: "personal-mail",
+      message: "The saved letter reply has an invalid format.",
+    });
+  const raw = parsed.data;
   return {
     replyText: raw.reply.text,
     ...(raw.reply.meet && raw.reply.text.trim() && { meet: true as const }),
@@ -184,7 +196,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         venueCardProfile(readEffectiveVillagerCard(findCardCharacter(play, resident.characterId)!), player.name) +
         (message.proposal
           ? canMeet
-            ? "\nThe attached time and place are available. Only if your reply agrees to those exact terms, set reply.meet to true. Leave booking to the player. No meeting note needed."
+            ? '\nThe attached time and place are available. Only if your reply agrees to those exact terms, set reply.meet inside the reply, as in {"reply":{"text":"your answer","meet":true}}. Leave booking to the player. No meeting note needed.'
             : "\nThe proposed slot is unavailable. Decline or suggest another time in words only."
           : "") +
         "\n\n" +
@@ -368,8 +380,11 @@ export function createSocialMail(ports: SocialMailPorts) {
   const handler: Handler = {
     authority: "raw",
     generate: async (raw) => {
-      const input = readPersonalMailInput(raw),
-        model = await ports
+      const input = readPersonalMailInput(raw);
+      const checkpointId = "personal-mail:gm:" + mailSourceHash(input.seed, input.incoming, input.incoming.text);
+      const stored = readSavedBackgroundStep(checkpointId);
+      if (stored) return parseReply(stored.response, stored.requestedOutputTokens);
+      const model = await ports
           .villagesLanguageModels()
           .resolveForRequest({ connectionId: await ports.villagesConnectionIdFor("narration") }),
         messages: CapabilityLanguageModelMessage[] = [
@@ -410,15 +425,16 @@ export function createSocialMail(ports: SocialMailPorts) {
           throw new Error("Required personal mail context does not fit. No request was made.");
         return Math.min(output, fitted.maxTokens ?? output);
       };
-      const answer = await ports.completeWithRoom(model, messages, fit(), {
+      const limit = fit();
+      const answer = await ports.completeWithRoom(model, messages, limit, {
         responseFormat: { type: "json_object" },
-        checkpointId: "personal-mail:gm:" + mailSourceHash(input.seed, input.incoming, input.incoming.text),
+        checkpointId,
         beforeBackgroundDispatch: async () => fit(),
         debugMode: false,
         temperature: 0.7,
         usagePurpose: "background",
       });
-      return parseReply(answer);
+      return parseReply(answer, limit);
     },
     valid: (state, raw) => {
       const input = readPersonalMailInput(raw);
@@ -479,7 +495,12 @@ export function createSocialMail(ports: SocialMailPorts) {
       const input = readPersonalMailInput(raw),
         key = "personal-mail:gm:" + mailSourceHash(input.seed, input.incoming, input.incoming.text),
         step = steps.find((step) => step.key === key && step.status === "completed" && step.response);
-      return step?.response ? parseReply(step.response) : undefined;
+      return step?.response
+        ? parseReply(
+            step.response,
+            step.timing?.requestedOutputTokens ?? step.responseDiagnostics?.requestedOutputTokens,
+          )
+        : undefined;
     },
   };
   const owned =

@@ -1,4 +1,4 @@
-import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
+import { readSavedBackgroundStep } from "../../adapters/operations/background-context.js";
 import type { ResidentDecision } from "../../domain/rules/resident-decisions.js";
 import { planningClock as clock, focusOverlap, proposalParties } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
@@ -1596,14 +1596,38 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   function readPurchased(
     completion: Awaited<ReturnType<typeof ports.completeWithRoom>>,
     context: ResidentPlanningContext,
+    maxTokens?: number,
+    model?: Parameters<typeof responseDiagnostics>[0],
   ) {
     const payload = extractModelJsonObject(completion),
-      failure = completionFailure(completion, "resident-planning", 4096);
-    memoryRequire(payload && !failure, "saved resident response is incomplete");
-    return {
-      proposal: readReply(payload, context),
-      responseDigest: memoryHash(completion.content),
-    };
+      failure = completionFailure(completion, "resident-planning", maxTokens);
+    if (!payload || failure)
+      throw new WorkFailureError({
+        ...failure,
+        cause: failure?.cause ?? "invalid_json",
+        stage: "resident-planning",
+        message: failure?.message ?? "Resident activity returned no usable result. Retry unfinished work explicitly.",
+        ...(model &&
+          maxTokens !== undefined && {
+            responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
+          }),
+      });
+    try {
+      return {
+        proposal: readReply(payload, context),
+        responseDigest: memoryHash(completion.content),
+      };
+    } catch (error) {
+      throw new WorkFailureError({
+        ...(error instanceof WorkFailureError
+          ? error.failure
+          : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) }),
+        ...(model &&
+          maxTokens !== undefined && {
+            responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
+          }),
+      });
+    }
   }
   const handler: Handler = {
     authority: "raw",
@@ -1666,8 +1690,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
       checkOffers(state);
       const checkpointId = "resident-planning:gm:" + input.context.narration.opportunity.id;
-      const stored = readSavedBackgroundCheckpoint(checkpointId);
-      if (stored) return readPurchased(stored, input.context);
+      const stored = readSavedBackgroundStep(checkpointId);
+      if (stored) return readPurchased(stored.response, input.context, stored.requestedOutputTokens);
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
         completion = await ports.completeWithRoom(model, messages, maxTokens, {
           responseFormat: { type: "json_object" },
@@ -1692,30 +1716,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           },
           usagePurpose: "background",
           temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
-        }),
-        payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", maxTokens);
-      if (!payload || failure)
-        throw new WorkFailureError({
-          ...failure,
-          cause: failure?.cause ?? "invalid_json",
-          stage: "resident-planning",
-          message: failure?.message ?? "Resident activity returned no usable result. Retry unfinished work explicitly.",
-          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
-      try {
-        return {
-          proposal: readReply(payload, input.context),
-          responseDigest: memoryHash(completion.content),
-        };
-      } catch (error) {
-        throw new WorkFailureError({
-          ...(error instanceof WorkFailureError
-            ? error.failure
-            : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) }),
-          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
-        });
-      }
+      return readPurchased(completion, input.context, maxTokens, model);
     },
     recoverSavedResult(raw, steps) {
       const input = readResidentPlanningInput(raw),
@@ -1725,7 +1727,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             step.key === "resident-planning:gm:" + input.context.narration.opportunity.id,
         );
       memoryRequire(saved.length === 1 && saved[0].response, "resident activity needs its exact saved GM response");
-      return readPurchased(saved[0].response, input.context);
+      return readPurchased(
+        saved[0].response,
+        input.context,
+        saved[0].timing?.requestedOutputTokens ?? saved[0].responseDiagnostics?.requestedOutputTokens,
+      );
     },
     valid(state, raw, admission) {
       const input = readResidentPlanningInput(raw),

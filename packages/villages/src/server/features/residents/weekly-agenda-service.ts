@@ -1,4 +1,4 @@
-import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
+import { readSavedBackgroundStep } from "../../adapters/operations/background-context.js";
 import { continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -640,8 +640,16 @@ function parseWeek(
         const seen = daily ? new Set<string>() : input.bootstrap ? new Set(previous) : previous;
         for (const row of suggestions) {
           if (nextSlot === slots.length) break;
+          // Founding permits bare home labels. A singleton label has no destination index.
+          const home =
+            input.atFounding &&
+            input.bootstrap &&
+            ordered &&
+            Array.isArray(row) &&
+            row.length === 1 &&
+            typeof row[0] === "string";
           const choice = flexible
-            ? dailyActivity(row, resident.places)
+            ? dailyActivity(home ? row[0] : row, resident.places)
             : agendaChoice(
                 typeof row === "string" ? [row, 0] : row,
                 resident.places,
@@ -721,7 +729,7 @@ function automaticLifeWeek(input: Input) {
 function readWeek(
   completion: { content: string | null; finishReason?: string },
   input: Input,
-  output: number,
+  output: number | undefined,
   step: string,
 ) {
   const failed = completionFailure(completion, KIND, output);
@@ -1255,8 +1263,8 @@ export function createWeeklyAgenda(ports: {
   };
   const planner = {
     async generate(input: Input, onModelStart?: (name: string) => Promise<void>, subject = SUBJECT) {
-      const savedWeek = automaticLifeWeek(input) && readSavedBackgroundCheckpoint(LIFE_STEP);
-      if (savedWeek) return readWeek(savedWeek, input, 2048, LIFE_STEP);
+      const savedWeek = automaticLifeWeek(input) && readSavedBackgroundStep(LIFE_STEP);
+      if (savedWeek) return readWeek(savedWeek.response, input, savedWeek.requestedOutputTokens, LIFE_STEP);
       const saved =
         input.weekActionId || input.bootstrap
           ? await ports.job("agenda", input.residents[0]!.id)
@@ -1471,7 +1479,12 @@ export function createWeeklyAgenda(ports: {
     recoverSavedResult(input: Input, steps: readonly Step[]) {
       const step = completedAgendaStep(steps);
       if (step?.response && step.key)
-        return readWeek(step.response, input, step.timing?.requestedOutputTokens ?? 0, step.key);
+        return readWeek(
+          step.response,
+          input,
+          step.timing?.requestedOutputTokens ?? step.responseDiagnostics?.requestedOutputTokens,
+          step.key,
+        );
     },
   };
   const handler: Handler = {

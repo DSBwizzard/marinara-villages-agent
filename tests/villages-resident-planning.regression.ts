@@ -1428,6 +1428,27 @@ await runCase("resident-planning/validate-before-saving", async () => {
   f.payload(valid);
   const result = await f.service.handler.generate(input);
   assert.deepEqual(f.service.handler.recoverSavedResult(input, [savedStep(opportunityId, valid)]), result);
+  for (const [content, finishReason, cause] of [
+    ["{", "length", "output_limit"],
+    ["{", "stop", "invalid_json"],
+    ['{"encounter":null}', "stop", "invalid_reply"],
+  ] as const) {
+    const step = savedStep(opportunityId, valid);
+    step.response = { content, finishReason };
+    const responseDiagnostics = {
+      model: "fixture",
+      connectionId: "fixture",
+      finishReason,
+      requestedOutputTokens: 1717,
+      responseLength: content.length,
+      parseStatus: "invalid" as const,
+    };
+    assert.throws(
+      () => f.service.handler.recoverSavedResult(input, [{ ...step, responseDiagnostics }]),
+      (error: any) =>
+        error.failure?.cause === cause && (cause !== "output_limit" || error.failure.requestedOutputTokens === 1717),
+    );
+  }
   assert.equal(f.calls.length, 1);
   for (const encounter of [
     { opportunityId: "wrong", lines },

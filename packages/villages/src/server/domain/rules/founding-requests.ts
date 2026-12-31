@@ -28,7 +28,7 @@ const priorWishInstructions =
   'Return JSON only: {wish:null} or {wish:"one complete personal desire, its grounded significance and any material conditions in natural prose"}. At most one current desire grounded in the full character and starting circumstances; none is valid. A passing preference or broad trait need not be a Wish. Preserve complete meaning once in at most 2400 UTF-8 bytes, without separate repeated fields.' +
   wishConstraints;
 export const WISH_INSTRUCTIONS =
-  'Return JSON only: {wish:null} or {wish:"one short personal goal"}. Choose one lasting desire grounded in the character and starting circumstances. If only a trait, routine or passing preference fits, return null. ' +
+  'Return JSON only: {"wish":null} or {"wish":"one short personal goal"}. Choose one lasting desire grounded in the character and starting circumstances. If only a trait, routine or passing preference fits, return {"wish":null}. ' +
   WISH_DIRECTION +
   " Write the goal as a short verb phrase within 2400 UTF-8 bytes." +
   wishConstraints;

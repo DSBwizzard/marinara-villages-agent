@@ -570,6 +570,8 @@ await runCase("resident-narration/shared-action", () => {
   const [mara, leo] = f.ordinary.encounter.lines;
   for (const lines of [
     [mara, both],
+    [mara, leo, { ...both, speakerId: "mara" }],
+    [mara, leo, { ...both, actors: ["mara"], speakerId: "leo" }],
     [mara, leo, { ...both, read: "paper" }],
     [mara, leo, { ...both, actors: ["mara", "mara"] }],
     [mara, leo, { ...both, actors: ["leo", "player"] }],
@@ -582,6 +584,25 @@ await runCase("resident-narration/shared-action", () => {
 });
 
 await runCase("resident-narration/ordinary", () => {
+  {
+    const f = fixture(),
+      capture = f.capture(),
+      reply = {
+        ...f.ordinary,
+        encounter: {
+          ...f.ordinary.encounter,
+          lines: [
+            ...f.ordinary.encounter.lines,
+            { kind: "narration", actors: ["mara"], speakerId: "mara", text: "Mara opens the window." },
+          ],
+        },
+      };
+    const one = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
+    assert(one.episode);
+    const action = one.episode.segments.at(-1)!;
+    assert.equal(action.kind, "narration");
+    assert.equal(action.performedBy, "mara");
+  }
   const f = fixture(),
     result = acceptResidentNarration(f.state, f.capture(), f.ordinary, memoryHash("one GM"), later);
   assert(!result.held && result.episode);

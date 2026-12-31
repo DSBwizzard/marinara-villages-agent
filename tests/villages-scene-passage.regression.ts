@@ -528,7 +528,7 @@ await runCase("scene-passage/unanswered", async () => {
       cold.model.chatComplete = async (messages) => {
         assert(messages.some((row) => row.content.includes("[room new]")));
         assert(!messages.at(-1)!.content.includes(aside));
-        return { content: "[room new] A basket rests by the door.", finishReason: "stop" };
+        return { content: "**[room new]** A basket rests by the door.", finishReason: "stop" };
       };
       const mixed = await cold.app.inject({
         method: "POST",
@@ -547,6 +547,8 @@ await runCase("scene-passage/unanswered", async () => {
       assert.equal(mixed.statusCode, 200, mixed.body);
       const local = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
       assert(local.continuity.versions.some((v) => v.room && v.text === "A basket rests by the door."));
+      assert(!JSON.stringify(local.episodes.records.at(-1)?.segments).includes("[room new]"));
+      assert(!mixed.body.includes("[room new]"));
       cold.model.chatComplete = async (messages) => {
         assert(!JSON.stringify(messages).includes(aside));
         return { content: "The basket stays put.", finishReason: "stop" };
@@ -3793,6 +3795,13 @@ await runCase("scene-passage/cup", async () => {
     const deed = { ...local, contributions: { attempt: true, words: 0 } };
     assert.deepEqual(readScenePassage("No room lines\n\n" + gone, deed), readScenePassage(gone, deed));
     const soloDo = { kind: "room" as const, room: {}, actors: [] };
+    const soloChange = { ...soloDo, room: local.room };
+    const decorated = "**[room new]** A basket rests here.\n**[room 1]** " + moved + "\n\nA breeze rises.";
+    const result = readScenePassage(decorated, soloChange);
+    assert(result.value);
+    assert.deepEqual(result, readScenePassage(decorated.replaceAll("**", ""), soloChange));
+    assert.doesNotMatch(JSON.stringify(readScenePassage("A sign reads\n" + decorated, soloChange)), /roomResult/);
+    assert.doesNotMatch(JSON.stringify(readScenePassage(decorated, deed)), /roomResult/);
     const quiet = readScenePassage("No room lines—nothing has moved.\n\nThe rosemary stirs.", soloDo);
     assert(quiet.value);
     assert.deepEqual(quiet, readScenePassage("Nothing has moved.\n\nThe rosemary stirs.", soloDo));

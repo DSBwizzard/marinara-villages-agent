@@ -394,7 +394,26 @@ export function readScenePassage(
     if (!label.includes(" ") || !resolveSpeaker || resolveSpeaker(label)) return invalid;
   }
   const suffix = movement || aside;
-  const body = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
+  const passageBody = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
+  // Markdown emphasis around the complete control token only. No prose,
+  // dialogue or player-authored text is searched for action words.
+  let body = passageBody;
+  if (
+    scope.kind === "room" &&
+    scope.room &&
+    !scope.actors.length &&
+    !scope.privateReply &&
+    !scope.privateGuidance &&
+    body.startsWith("**[room ")
+  ) {
+    const rows = body.split(/\r?\n/u);
+    for (const [i, line] of rows.entries()) {
+      const plain = line.replace(/^\*\*(\[room (?:new|[1-9]\d*)\])\*\*(?=[ \t]+\S)/u, "$1");
+      if (plain === line) break;
+      rows[i] = plain;
+    }
+    body = rows.join("\n");
+  }
   const captions =
     !scope.privateGuidance &&
     (scope.publicLines || scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));

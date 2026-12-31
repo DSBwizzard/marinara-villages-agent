@@ -75,7 +75,7 @@ export function supportWorkDiagnostic(failure?: WorkFailure): SupportDiagnostic 
 export function completionFailure(
   answer: { content: string | null; finishReason?: string },
   stage: string,
-  requestedOutputTokens: number,
+  requestedOutputTokens?: number,
 ): WorkFailure | undefined {
   const metadata = { stage, finishReason: answer.finishReason, requestedOutputTokens };
   if (["length", "max_tokens"].includes(answer.finishReason ?? ""))

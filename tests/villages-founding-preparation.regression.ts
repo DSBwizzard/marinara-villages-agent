@@ -337,7 +337,7 @@ const release = configureVillagesRuntime({
         const firstWeek = typeof packet.residents?.[0]?.characterCard === "object";
         assert.equal(options.reasoningEffort, packet.setup ? "none" : undefined);
         assert.equal(options.responseFormat.type, "json_object");
-        if (messages[0].content.includes("{wish:null}")) {
+        if (messages[0].content.includes('{"wish":null}')) {
           calls.push("wish");
           if (mode === "wish-invalid-clock" && JSON.parse(messages[1].content).identity.id === "feddy")
             return {

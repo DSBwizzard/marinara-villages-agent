@@ -73,7 +73,7 @@ export class UnsubstantiatedEncounter extends Error {}
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
 // A private view can cite seven contributions plus the listener's own reaction.
-const maxPeerLines = 7;
+export const maxPeerLines = 7;
 const encounter = z
   .object({
     opportunityId: id,
@@ -99,7 +99,14 @@ const encounter = z
             read: id.optional(),
             text: z.string().min(1).max(600),
           })
-          .strict(),
+          .strict()
+          .transform((line) => {
+            // Some replies repeat the sole performer's ID in both fields.
+            // Preserve every conflicting attribution for strict rejection.
+            if (line.kind === "narration" && line.actors?.length === 1 && line.speakerId === line.actors[0])
+              delete line.speakerId;
+            return line;
+          }),
       )
       .min(1)
       .max(2 * maxPeerLines)

@@ -117,7 +117,7 @@ const model = {
   chatComplete: async (messages: any[], options: any) => {
     calls++;
     assert.equal(options.responseFormat?.type, "json_object");
-    const wish = messages[0].content.includes("{wish:null}"),
+    const wish = messages[0].content.includes('{"wish":null}'),
       packet = JSON.parse(messages[1].content);
     assert.equal(options.reasoningEffort, wish ? undefined : "none");
     assert.equal(options.maxTokens, wish ? 1536 : 4096);

@@ -18,6 +18,7 @@ import {
   captureSleepingZoneTouches,
   discardNarrativeClaims,
   dueSleepingZoneReviews,
+  roomReviewFormat,
   readSleepingZoneArrangement,
   roomReviewBasis,
 } from "../packages/villages/src/server/domain/rules/sleeping-zone-touches.js";
@@ -393,6 +394,11 @@ try {
   assert(opportunityBetween("2026-11-09T06:30", "2026-11-09T07:15"), "Waking up counts.");
   assert(!opportunityBetween("2026-11-09T07:15", "2026-11-09T18:00"), "A full day elsewhere cannot change the room.");
   const scope = captureSleepingZoneTouches(reviewWorld, reviewWorld.villagers[0], until.toISOString())!;
+  for (let count = 0; count <= 8; count++) {
+    const example = JSON.parse(roomReviewFormat(count).match(/\{"keep".*?\}/u)![0]);
+    const arrangement = Array.from({ length: count }, (_, i) => "A painted box " + i);
+    assert(readSleepingZoneArrangement(example, { ...scope, packet: { ...scope.packet, arrangement } }, true));
+  }
   assert.equal(
     readSleepingZoneArrangement({ keep: [0, 1, 2], details: ["A scarf embroidered with Maren's name."] }, scope, true),
     undefined,

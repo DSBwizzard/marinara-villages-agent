@@ -198,6 +198,31 @@ export function captureSleepingZoneTouches(
 
 type ArrangementScope = NonNullable<ReturnType<typeof captureSleepingZoneTouches>>;
 
+export function roomReviewFormat(count: number) {
+  if (count < 3)
+    return (
+      "Establish three to " +
+      ROOM_DETAIL_LIMIT +
+      ' coordinated details. Return {"keep":[],"details":["first detail","second detail","third detail"]}.'
+    );
+  const example = JSON.stringify({
+    keep: Array.from({ length: count - 1 }, (_, i) => i),
+    details: ["new description"],
+  });
+  const counts = Array.from({ length: 3 }, (_, n) => {
+    const keep = count - n,
+      add = Math.min(2, ROOM_DETAIL_LIMIT - keep);
+    return add && keep + add >= 3 ? "keep " + keep + " and add " + (keep < 2 ? "2" : add === 1 ? "1" : "1 or 2") : "";
+  }).filter(Boolean);
+  return (
+    'Return {"quiet":true} for no change. To update, use zero-based indices from arrangement, for example ' +
+    example +
+    ". For this room, " +
+    counts.join(", or ") +
+    "."
+  );
+}
+
 export function readSleepingZoneArrangement(
   raw: Record<string, unknown>,
   scope: Pick<ArrangementScope, "packet" | "excluded">,

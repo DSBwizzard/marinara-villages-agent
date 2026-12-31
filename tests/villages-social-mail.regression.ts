@@ -555,6 +555,24 @@ await runCase("social-mail/saved-recovery", async () => {
     },
   ] as any);
   assert.deepEqual(recovered, result);
+  for (const [content, cause] of [
+    ['{"reply":{"text":"Yes"},"meet":true}', "invalid_reply"],
+    ['{"reply":{"text":"Yes"},"meet":true}}', "invalid_json"],
+  ]) {
+    assert.throws(
+      () =>
+        f.service.handler.recoverSavedResult!(input, [
+          {
+            key: options.checkpointId,
+            fingerprint: "exact",
+            status: "completed",
+            response: { content, finishReason: "stop" },
+          },
+        ] as any),
+      (err: any) => err.failure?.cause === cause,
+    );
+  }
+  assert.equal(f.requests, 1);
   assert.equal(
     f.service.handler.recoverSavedResult!(input, [
       { key: "unrelated", status: "completed", response: { content: "{}" } },

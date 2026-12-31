@@ -1420,12 +1420,18 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     };
     complete.signal = controller.signal;
     complete.readSavedCheckpoint = (key) => {
+      // World development owns one unnamed step for its captured grant.
+      if (key === undefined && (job!.kind !== "world-development" || job!.steps.length !== 1)) return;
       const index = job!.steps.findIndex((step) => step.key === key && step.status === "completed");
       const saved = job!.steps[index]?.response;
       if (!saved) return;
       lastIndex = index;
       replayed = true;
-      return saved;
+      const step = job!.steps[index]!;
+      return {
+        response: saved,
+        requestedOutputTokens: step.timing?.requestedOutputTokens ?? step.responseDiagnostics?.requestedOutputTokens,
+      };
     };
     complete.metadata = {
       id: job.id,
