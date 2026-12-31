@@ -245,6 +245,22 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           .find((c: any) => c.name === "leo")
           .invitations.find((c: any) => packet.soloOutings.some((o: any) => o.where === c.where && o.when === c.when));
         assert(joint);
+        const selectable = [...packet.soloOutings, ...packet.people.flatMap((p: any) => p.invitations)];
+        const offeredContinuation = selectable.some((p: any) => p.overlaps?.length);
+        assert.equal(
+          String(buildResidentPlanningMessages(input.context)[0].content).includes("from that option’s overlaps"),
+          offeredContinuation,
+        );
+        for (const outing of packet.soloOutings)
+          for (const code of outing.overlaps ?? []) {
+            assert(packet.personalPlans.focus.some((p: any) => p.code === code));
+            assert.doesNotThrow(() =>
+              readResidentPlanningProposal(
+                { next: { visit: outing.code, activity: "Read", continue: code } },
+                input.context,
+              ),
+            );
+          }
         const room = joint;
         const invite = { invite: "leo", when: joint.when, where: room.where, activity: "Compare maps" };
         const later = { later: "leo", why: "I intend to ask leo about the coastline." };
@@ -1654,6 +1670,12 @@ await runCase("resident-planning/visit", async () => {
     const history = recall.prompt.history as { episodes: Array<{ id: string; segments: any[] }> };
     const episode = history.episodes.find((e) => e.id === discussion.id)!;
     const previous = episode.segments.find((l) => l.speakerId === contact.id);
+    const privateLine = discussion.segments.find((l: any) => l.speakerId === contact.id);
+    assert.equal(privateLine.text, previous.text);
+    assert.equal(privateLine.id, previous.id);
+    assert.deepEqual(privateLine.perception, previous.perceivedBy[context.narration.opportunity.actorIds[0]!]);
+    assert(!("perceivedBy" in privateLine));
+    assert(previous.id, "Prompt projection must leave the authoritative capture untouched");
     const extra = structuredClone(Object.values(recall.historical).find((e) => e.unitId === previous.id)!);
     extra.unitId = previous.id + "-later";
     extra.id += "-later";

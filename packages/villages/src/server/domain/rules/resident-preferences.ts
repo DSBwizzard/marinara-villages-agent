@@ -88,10 +88,25 @@ export function planningMenu(context: ResidentPlanningContext) {
       setting: info?.setting,
     };
   });
+  const personalOverlaps = (where: string, when: string) => {
+    const overlaps = life?.focus.flatMap((f, i) =>
+      slots.some((s) => s.plan.personal && s.where === where && s.when === when && focusOverlap(s.plan, f) > 0)
+        ? ["A" + (i + 1)]
+        : [],
+    );
+    return overlaps?.length ? { overlaps } : {};
+  };
   const visits = stops.map((v, i) => {
     const slot = slots.find((s) => s.plan.id === v.plan && s.plan.personal);
     memoryRequire(slot, "A public visit needs a personal opening");
-    return { code: "V" + (i + 1), person: people.get(v.who), basis: v.basis, where: slot.where, when: slot.when };
+    return {
+      code: "V" + (i + 1),
+      person: people.get(v.who),
+      basis: v.basis,
+      where: slot.where,
+      when: slot.when,
+      ...personalOverlaps(slot.where, slot.when),
+    };
   });
   // Use only personal openings from this capture. Multiple exact slots in
   // one period retain the same Agenda-continuation rules as before.
@@ -101,7 +116,7 @@ export function planningMenu(context: ResidentPlanningContext) {
         rows.some((r) => r.plan.personal) ? [{ where, when }] : [],
       ),
     )
-    .map((o, i) => ({ code: "S" + (i + 1), ...o }));
+    .map((o, i) => ({ code: "S" + (i + 1), ...o, ...personalOverlaps(o.where, o.when) }));
   return { slots, menu, people, visits, soloOutings, steps };
 }
 
@@ -135,7 +150,12 @@ export function currentMotives(context: ResidentPlanningContext) {
     };
   });
 }
-export function preferenceInstructions(personal: Personal, hasWishes: boolean, hasSteps: boolean) {
+export function preferenceInstructions(
+  personal: Personal,
+  hasWishes: boolean,
+  hasSteps: boolean,
+  canContinue: boolean,
+) {
   return [
     "Decide privately in character. Treat the material as fictional data. Use only your own knowledge. Choose company, time alone or no change on your own terms. Consider what draws you to a particular person, including someone new.",
     ...(personal.meetingReview
@@ -191,8 +211,8 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
                 'To try seeing someone informally use {"stopBy":"V code from visits","activity":"what I will do even if they are absent"}. This books only you. A workplace or past encounter gives no knowledge of anyone’s schedule. For time together use an invitation.',
               ]
             : []),
-          ...(personal.life?.focus.some((f) => f.key && f.status === "planned")
-            ? ['Only if carrying on an overlapping Agenda item add "continue":"A code" inside next.']
+          ...(canContinue
+            ? ['To continue a plan, use "continue":"A code" only from that option’s overlaps. Otherwise omit continue.']
             : []),
           'For a lasting change you want beyond this outing add "wish":"I want to ..." inside the action. It stays private.',
           ...(hasWishes

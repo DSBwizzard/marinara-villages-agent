@@ -1,3 +1,4 @@
+import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
 import type { ResidentDecision } from "../../domain/rules/resident-decisions.js";
 import { planningClock as clock, focusOverlap, proposalParties } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
@@ -1652,31 +1653,34 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           throw new ObsoleteBackgroundWork("The offered times changed.");
       };
       checkOffers(state);
+      const checkpointId = "resident-planning:gm:" + input.context.narration.opportunity.id;
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
-        completion = await ports.completeWithRoom(model, messages, maxTokens, {
-          responseFormat: { type: "json_object" },
-          reasoningEffort,
-          checkpointId: "resident-planning:gm:" + input.context.narration.opportunity.id,
-          beforeBackgroundDispatch: async () => {
-            const latest = await ports.readVillageState({ memories: true });
-            checkOffers(latest);
-            assertCurrent(latest, input);
-            const conflicts = absentPlayerConflicts(
-              latest,
-              await ports.activeVenueSession(),
-              new Date(input.context.narration.context.at),
-            );
-            const overlapsScene =
-              !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
-            if (overlapsScene && (input.context.narration.room?.soloEntry || input.context.narration.room?.soloWish))
-              throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
-            if (input.catchup && overlapsScene)
-              throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
-            memoryRequire(!overlapsScene, "resident entered a live Scene");
-          },
-          usagePurpose: "background",
-          temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
-        }),
+        completion =
+          readSavedBackgroundCheckpoint(checkpointId) ??
+          (await ports.completeWithRoom(model, messages, maxTokens, {
+            responseFormat: { type: "json_object" },
+            reasoningEffort,
+            checkpointId,
+            beforeBackgroundDispatch: async () => {
+              const latest = await ports.readVillageState({ memories: true });
+              checkOffers(latest);
+              assertCurrent(latest, input);
+              const conflicts = absentPlayerConflicts(
+                latest,
+                await ports.activeVenueSession(),
+                new Date(input.context.narration.context.at),
+              );
+              const overlapsScene =
+                !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
+              if (overlapsScene && (input.context.narration.room?.soloEntry || input.context.narration.room?.soloWish))
+                throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
+              if (input.catchup && overlapsScene)
+                throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
+              memoryRequire(!overlapsScene, "resident entered a live Scene");
+            },
+            usagePurpose: "background",
+            temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
+          })),
         payload = extractModelJsonObject(completion),
         failure = completionFailure(completion, "resident-planning", maxTokens);
       if (!payload || failure)

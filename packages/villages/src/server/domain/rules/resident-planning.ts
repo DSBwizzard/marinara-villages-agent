@@ -1252,6 +1252,22 @@ function attributedHistory(context: ResidentPlanningContext, companions?: Readon
   };
 }
 
+// In a one-witness decision the reader is already known. Keep line IDs,
+// attribution, exact text, channels and every evidence reference.
+function privateRecallLine(raw: unknown, actor: string) {
+  const row = asRecord(raw);
+  const by = asRecord(row.perceivedBy);
+  if (
+    Object.keys(by).length !== 1 ||
+    !Object.hasOwn(by, actor) ||
+    !Array.isArray(row.projections) ||
+    row.projections.length
+  )
+    return raw;
+  const { perceivedBy: _by, projections: _empty, ...line } = row;
+  return { ...line, perception: by[actor] };
+}
+
 function localRecall(context: ResidentPlanningContext, at: string) {
   const then = new ZonedDate(at, context.moment.timeZone),
     today = new ZonedDate(context.moment.instant, context.moment.timeZone);
@@ -1582,7 +1598,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         role: "system",
         content: preferences
           ? [
-              ...preferenceInstructions(context.personal, wishes.length > 0, !!preferences?.steps.size),
+              ...preferenceInstructions(
+                context.personal,
+                wishes.length > 0,
+                !!preferences.steps.size,
+                preferences.soloOutings.some((o) => !!o.overlaps?.length) ||
+                  !!people?.some((p) => p.invitations.some((i) => i.overlaps?.length)),
+              ),
               ...(context.conciseWishes ? [WISH_DIRECTION] : []),
               "Check saidBy and daysAgo. A suggestion can inspire you, but it never promises participation. The player is absent. Only booked entries reserve time.",
               ...(introductions?.length
@@ -1727,7 +1749,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                     const e = asRecord(row);
                     if (typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) return row;
                     const { at, ...detail } = e;
-                    return { ...detail, ...localRecall(context, at as string) };
+                    return {
+                      ...detail,
+                      ...localRecall(context, at as string),
+                      ...(preferences && Array.isArray(e.segments)
+                        ? { segments: e.segments.map((line) => privateRecallLine(line, offered.actorIds[0]!)) }
+                        : {}),
+                    };
                   }),
                 },
               }
