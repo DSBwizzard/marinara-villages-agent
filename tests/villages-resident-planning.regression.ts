@@ -112,6 +112,7 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
       queued.push(input);
     },
     backgroundJobSnapshot: async () => prior,
+    prepareResidentPlanningSlot: async () => prior,
     villagesLanguageModels: () => ({ resolveForRequest: async () => model }) as any,
     villagesConnectionIdFor: async () => "fixture",
     completeWithRoom: async (_model, messages, _tokens, options) => {
@@ -498,6 +499,10 @@ await runCase("resident-planning/one-gm", async () => {
   assert.equal(f.calls.length, 0);
   const input = f.queued[0].input;
   assert.equal(input.context.narration.opportunity.kind, "encounter");
+  f.prior({ status: "obsolete", seed: f.state.seed, closedReview: true, input });
+  await f.service.reconcile(f.now);
+  assert.equal(f.queued.length, 1, "A stale snapshot cannot purchase a just-closed opportunity again");
+  f.prior(null);
   assert.match(String(buildResidentPlanningMessages(input.context)[0].content), /one specific outcome/);
   const earlier = new Date(Date.parse(input.context.moment.instant) - 2 * 86400000).toISOString();
   const letter = buildResidentPlanningMessages({

@@ -81,6 +81,9 @@ export function decidingAutomaticRetry(job: Parameters<BackgroundWorkService["de
 export function backgroundJobSnapshot(kind: BackgroundKind, subjectId: string) {
   return binding.get().backgroundJobSnapshot(kind, subjectId);
 }
+export function prepareResidentPlanningSlot(subjectId: string, date: string) {
+  return binding.get().prepareResidentPlanningSlot(subjectId, date);
+}
 export function pendingStartingHistoryInputs(seed: string) {
   return binding.get().pendingStartingHistoryInputs(seed);
 }

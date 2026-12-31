@@ -128,6 +128,7 @@ export type ResidentPlanningPorts = {
   readEffectiveVillagerCard: typeof import("../../adapters/engine/catalog.js").readEffectiveVillagerCard;
   queueBackgroundJob: typeof import("../../jobs/background-work.js").queueBackgroundJob;
   backgroundJobSnapshot: typeof import("../../jobs/background-work.js").backgroundJobSnapshot;
+  prepareResidentPlanningSlot: typeof import("../../jobs/background-work.js").prepareResidentPlanningSlot;
   villagesLanguageModels: typeof import("../../adapters/models/language-models.js").villagesLanguageModels;
   villagesConnectionIdFor: typeof import("../settings/connections.js").villagesConnectionIdFor;
   completeWithRoom: typeof import("../generation/model-requests.js").completeWithRoom;
@@ -1321,6 +1322,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const run = state.eventAttempts?.simulation;
     const remainingRequests = simulationStep ? (run ? run.limit - run.used : 0) : allowance;
     let queued = 0;
+    const planningSlot = (subjectId: string) =>
+      simulationStep
+        ? ports.backgroundJobSnapshot("resident-planning", subjectId)
+        : ports.prepareResidentPlanningSlot(subjectId, dateKey);
     for (const due of bookings.length ? bookings : [undefined]) {
       if (used + queued >= allowance || queued >= remainingRequests) break;
       if (
@@ -1357,7 +1362,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               !followupMoments(state, row, now.toISOString()).length
             )
               continue;
-            const work = await ports.backgroundJobSnapshot("resident-planning", "activity:" + row.id);
+            const work = await planningSlot("activity:" + row.id);
             if (
               work?.seed === state.seed &&
               ["queued", "running", "failed", "interrupted", "paused"].includes(work.status)
@@ -1369,7 +1374,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       }
       if (dueOnly && !due) return false;
       const subjectId = due ? "social:" + due.id : followup ? "activity:" + followup.id : "village",
-        prior = await ports.backgroundJobSnapshot("resident-planning", subjectId);
+        prior = await planningSlot(subjectId);
       if (prior?.seed === state.seed && ["queued", "running", "failed", "interrupted", "paused"].includes(prior.status))
         continue;
       const sources = due ? sharedPurpose(state, due, now) : [];
@@ -1400,6 +1405,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : (independent ??
             residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending, turn));
       if (!opportunity || state.processedActionIds.includes(opportunity.id)) continue;
+      // The slot can close after this tick read its Village snapshot.
+      if (
+        prior?.seed === state.seed &&
+        prior.closedReview &&
+        readResidentPlanningInput(prior.input).context.narration.opportunity.id === opportunity.id
+      )
+        continue;
       // A shared Zone can become visible just before attendance settles.
       // Only the booking path may admit a conversation for a reserved meeting.
       if (!due && opportunity.id.startsWith("social-plan-")) continue;

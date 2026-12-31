@@ -19,6 +19,7 @@ import { createResidentPlanning } from "../packages/villages/src/server/features
 import {
   backgroundWorkSummaries,
   backgroundJobSnapshot,
+  prepareResidentPlanningSlot,
   queueBackgroundJob,
   recoverBackgroundWork,
   registerBackgroundHandler,
@@ -121,6 +122,7 @@ async function main() {
     readVillageState: async () => state,
     readEffectiveVillagerCard,
     queueBackgroundJob,
+    prepareResidentPlanningSlot,
     backgroundJobSnapshot,
     villagesLanguageModels: () => ({ resolveForRequest: async () => model }) as any,
     villagesConnectionIdFor: async () => "fixture",

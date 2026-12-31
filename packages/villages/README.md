@@ -346,6 +346,8 @@ Use **Remove** below a sprite to remove its assignment. Reopen the picker to add
 
 Time, schedules, construction, approved moves and expiry can advance without model requests. Villages uses separate AI requests to prepare weekly Agendas while Marinara runs. These requests can cost money at every Activity level and do not use the daily Activity allowance.
 
+If a resident planning request times out without a reply and the situation changes, Villages can close the outdated request after the day ends. Villagers can then make new plans. Villages keeps the request record because the provider may have charged for it.
+
 New Villages start with Activity **Off** and automatic Zone pictures disabled. **Off** keeps weekly Agendas and existing commitments running. It stops new automatic resident and world updates and their automatic retries. Requests in progress can finish. Admitted catch-up, saved results and required preparation continue. Control pictures and spontaneous events separately. Retained Wishes do not expire.
 
 Open **Settings → Simulation** and select **Off**, **Quiet**, **Average** or **Busy**. Your choice takes effect immediately. With Activity enabled, villagers can make plans and meet while Marinara runs, even with Villages closed. Villages checks for missed time when Marinara restarts. Older saves keep their existing permissions until you choose an option.

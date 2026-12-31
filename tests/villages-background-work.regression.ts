@@ -8,9 +8,13 @@ import type { BackgroundInput } from "../packages/villages/src/server/domain/mod
 import { connectionFailureKind } from "../packages/villages/src/server/domain/rules/connection-failure.js";
 import {
   buildResidentPlanningMessages,
+  readResidentPlanningInput,
   localDateKey,
 } from "../packages/villages/src/server/domain/rules/resident-planning.js";
-import { captureResidentNarration } from "../packages/villages/src/server/domain/rules/resident-narration.js";
+import {
+  assertResidentNarrationCurrent,
+  captureResidentNarration,
+} from "../packages/villages/src/server/domain/rules/resident-narration.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { returnCaptureRevision } from "../packages/villages/src/server/domain/rules/return-capture-revision.js";
@@ -26,6 +30,7 @@ import {
 } from "../packages/villages/src/server/features/world/village-store.js";
 import {
   backgroundJobSnapshot,
+  prepareResidentPlanningSlot,
   backgroundWorkSummaries,
   decidingAutomaticRetry,
   cancelReturnCatchup,
@@ -2073,12 +2078,16 @@ async function main() {
         });
         return { proposal: { encounter: { opportunityId: id } }, responseDigest: memoryHash(response.content) };
       },
-      valid: () => true,
+      valid(state, raw) {
+        const { narration } = readResidentPlanningInput(raw).context;
+        if (narration.opportunity.id === "lost-retry") assertResidentNarrationCurrent(state, narration);
+        return true;
+      },
       apply() {
         throw new Error("Cannot write the Episode");
       },
     });
-    const liveReview = async (id: string) => {
+    const liveReview = async (id: string, subjectId = "live") => {
       const state = await readVillageState({ memories: true });
       const input = residentPlanningInput(state, "a", villageNow().toISOString(), id);
       input.context.residents.push(
@@ -2093,7 +2102,7 @@ async function main() {
       });
       await queueBackgroundJob({
         kind: "resident-planning",
-        subjectId: "live",
+        subjectId,
         seed: state.seed,
         revision: id,
         finite: false,
@@ -2148,6 +2157,89 @@ async function main() {
       assert.deepEqual(retainedLive?.data.steps[0].responseRef, receipt);
       assert.equal(calls.filter((step) => step === "first-live").length, 1);
       assert.equal(calls.filter((step) => step === "next-live").length, 1);
+
+      // A host timeout leaves a claim, but no reply. Retry can fail the authority
+      // check before sending, leaving an empty attempt in the only planning slot.
+      instant = new Date(instant.getTime() + 3600000);
+      await mutateVillageState((state) => {
+        state.villageLife = { mode: "continuous", returnLimit: 8 };
+      });
+      const timeout = "lost-plan";
+      failStep = timeout;
+      failure = "Provider request exceeded 30 seconds.";
+      await liveReview(timeout, "village");
+      const lost = await summary("village");
+      assert.equal(lost.status, "failed");
+      assert.equal(lost.requests, 1, rows.get(lost.id)!.data.error);
+      const claimed = rows.get(lost.id)!.data.steps[0].responseClaim;
+      assert(claimed);
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      await recoverBackgroundWork();
+      assert.equal((await summary("village")).status, "failed", "Same-day recovery remains available");
+      stop();
+      stop = startBackgroundWork({ now: () => now });
+      await recoverBackgroundWork();
+      await settleBackgroundWork();
+      assert.equal((await summary("village")).status, "interrupted");
+      instant = new Date(instant.getTime() + 86400000);
+      await recoverBackgroundWork();
+      const expired = rows.get(lost.id)!.data;
+      assert.equal(expired.status, "obsolete", "Yesterday's stale planning request cannot hold the village");
+      assert.deepEqual(expired.steps[0].responseClaim, claimed);
+      assert.equal(backgroundRecoveryState(expired), "uncertain");
+      assert((await readVillageState()).processedActionIds.includes(timeout));
+      assert.equal(calls.filter((step) => step === timeout).length, 1);
+      failStep = "";
+      await liveReview("after-timeout", "village");
+      assert.equal(calls.filter((step) => step === "after-timeout").length, 1);
+      assert(
+        [...rows.values()].some(
+          (row) => row.kind === "background-history" && row.data.steps[0]?.responseClaim?.id === claimed.id,
+        ),
+      );
+
+      instant = new Date(instant.getTime() + 3600000);
+      failStep = "lost-retry";
+      await liveReview(failStep, "retry");
+      const interrupted = await summary("retry");
+      const originalClaim = rows.get(interrupted.id)!.data.steps[0].responseClaim;
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      await retryBackgroundJob(interrupted.id, interrupted.attempt, "try-once", interrupted.instanceId);
+      await settleBackgroundWork();
+      const retried = rows.get(interrupted.id)!.data;
+      assert.equal(retried.status, "failed");
+      assert.equal(retried.failure.cause, "storage_application");
+      assert.equal(retried.steps.length, 0);
+      assert.equal(calls.filter((step) => step === "lost-retry").length, 1);
+      assert(
+        [...rows.values()].some(
+          (row) => row.kind === "background-history" && row.data.steps[0]?.responseClaim?.id === originalClaim.id,
+        ),
+      );
+      instant = new Date(instant.getTime() + 86400000);
+      const attempts = structuredClone((await readVillageState()).eventAttempts);
+      assert.equal((await prepareResidentPlanningSlot("retry", localDateKey(instant)))?.status, "obsolete");
+      assert.deepEqual((await readVillageState()).eventAttempts, attempts, "Retirement cannot refund an admission");
+      assert.equal(calls.filter((step) => step === "lost-retry").length, 1);
+
+      failStep = "late-plan";
+      await liveReview(failStep, "late");
+      const late = await summary("late");
+      const raw = rows.get(late.id)!.data;
+      const { ref, data } = prepareBackgroundResponse(raw, 0, { content: "late receipt", finishReason: "stop" });
+      await documents.create({ id: ref.id, packageId: "villages", kind: "generation-response", data });
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      instant = new Date(instant.getTime() + 86400000);
+      const adopted = await prepareResidentPlanningSlot("late", localDateKey(instant));
+      assert.equal(adopted?.status, "failed", "An unvalidated late reply remains available");
+      assert.deepEqual(adopted?.steps[0].responseRef, ref);
+      assert.equal(calls.filter((step) => step === "late-plan").length, 1);
     } finally {
       restoreClock();
     }
