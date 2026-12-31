@@ -1891,7 +1891,8 @@ await runCase("scene-travel/final-crossing-recovery", async () => {
       if (variant === "mixed-dialogue") {
         const heard = episode.segments.find((line) => line.speakerId === "eve");
         assert(heard?.heardBy.includes("player"));
-        assert.match(heard.content, /I heard you\. I could not see the millstones\./u);
+        assert.match(heard.content, /I heard you\./u);
+        assert(!episode.segments.some((line) => line.content.includes("I could not see the millstones.")));
         assert(episode.segments.some((line) => line.content.includes("sign that reads [mara]: Stop.")));
         assert(episode.segments.some((line) => line.content.includes("Public lead-in.")));
         assert(

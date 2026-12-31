@@ -381,23 +381,19 @@ export function readOrdinaryScene(
       }
     }
     if (finalCrossings && who && !performer && !channel) {
-      const passage = sceneQuotedPassage(text, !remote);
+      const passage = sceneQuotedPassage(text);
       if (passage) {
-        const { parts, remainder } = passage;
+        const { quotes, remainder } = passage;
         // Splitting a beat changes numeric references. Keep independently addressed memories.
         removedProse = true;
         if (!remote && remainder) omit("invalid_dialogue_tag");
         if (remote) {
-          const words = parts.filter((part) => part.kind === "speech").map((part) => part.text.slice(1, -1));
+          const words = quotes.map((quote) => quote.slice(1, -1));
           if (!add({ kind: "speech", who, text: words.join(" ") })) break;
           omit("missing_entrance_viewpoint");
           continue;
         }
-        for (const part of parts) {
-          if (part.kind === "speech") {
-            if (!add({ ...part, who })) break;
-          } else if (!add({ ...part, performedBy: who })) break;
-        }
+        for (const quote of quotes) if (!add({ kind: "speech", who, text: quote })) break;
         continue;
       }
     }

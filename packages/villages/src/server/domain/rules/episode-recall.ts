@@ -41,14 +41,7 @@ export function projectEpisodeRecall(
     if (line.role !== "assistant" || line.kind !== "dialogue" || (line.delivery && line.delivery !== "ordinary"))
       continue;
     const passage = sceneQuotedPassage(line.content);
-    if (passage)
-      clippedSpeech.set(
-        line.id,
-        passage.parts
-          .filter((part) => part.kind === "speech")
-          .map((part) => part.text)
-          .join(" "),
-      );
+    if (passage) clippedSpeech.set(line.id, passage.quotes.join(" "));
   }
   for (const holder of holders) {
     const own = actorEpisodeView(episode, state.continuity, holder, state.episodes);
