@@ -10,6 +10,7 @@ import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-21T12:00:00Z") });
 try {
   for (const action of ["move-in", "renew", "fallback", "regenerate"] as const) {
+    const automatic = action === "renew" || action === "fallback";
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world, now) {
@@ -32,7 +33,7 @@ try {
             generatedAt: now,
             calendarVersion: 1,
             starterWeekFrom: "2026-12-14",
-            starterWeekThrough: action === "renew" || action === "fallback" ? "2026-12-20" : "2026-12-27",
+            starterWeekThrough: automatic ? "2026-12-20" : "2026-12-27",
             plannedDays: {
               "2026-12-22": [
                 { startMinute: 0, endMinute: 1440, venueId: "", activity: "Polish the table", flexible: true },
@@ -57,7 +58,7 @@ try {
       const packet = JSON.parse(messages.at(-1).content);
       assert.equal(packet.residents.length, 1);
       assert.equal(typeof packet.residents[0].characterCard, "object");
-      if (action === "renew" || action === "fallback") {
+      if (automatic) {
         assert.equal(packet.residents[0].week.length, 2);
         assert.equal(packet.residents[0].days, undefined);
       } else assert.equal(packet.residents[0].days[0].length, 2);
@@ -75,13 +76,15 @@ try {
         [...host.records.values()].some(
           (row) =>
             row.kind === "background-work" &&
-            row.data.kind === (action === "renew" || action === "fallback" ? "weekly-agenda" : "agenda") &&
-            row.data.status === (action === "fallback" ? "completed" : "failed"),
+            row.data.kind === (automatic ? "weekly-agenda" : "agenda") &&
+            row.data.status === (automatic ? "completed" : "failed"),
         );
       for (let i = 0; i < 150 && (!settled() || saved().villagers.some((p) => p.agenda?.personalizationPending)); i++)
         await new Promise((resolve) => setTimeout(resolve, 20));
       assert.ok(settled(), action);
-      if (action === "fallback") {
+      if (automatic) {
+        assert.equal(saved().villagers[0]!.agenda?.weeklyThrough, "2026-12-27");
+        assert.equal((await request("background/catchup")).agenda, null);
         const page = await request("debug/weekly-planner?date=2026-12-21");
         const events = page.events.filter((e: any) => e.title === "Basic Agenda");
         assert.equal(events.length, 1);
