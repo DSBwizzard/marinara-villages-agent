@@ -291,6 +291,7 @@ await withBrowser(browser, async () => {
       }
       await back.click();
       await expect(map).toBeVisible();
+      await page.getByRole("button", { name: /^Village menu/ }).click();
       await page.getByRole("button", { name: "Mailbox", exact: true }).click();
       const mailbox = page.getByRole("dialog", { name: "Mailbox", exact: true });
       const desk = page.locator('[data-desk="mailbox"]');

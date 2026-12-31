@@ -1751,6 +1751,7 @@ await withBrowser(browser, async () => {
       const mapButton = page.getByRole("button", { name: /Return to village|← Village/, exact: true });
       if (await mapButton.isVisible()) await mapButton.click();
       await expect(page.locator(`[data-desk]`)).toHaveAttribute("data-desk", "none");
+      await page.getByRole("button", { name: /^Village menu/ }).click();
       await page.getByRole("button", { name: /^Mailbox(?:, unread mail)?$/, exact: true }).click();
       await expect(paperPages.locator("span")).toHaveText(position);
       reopenProfileAfterMail = true;

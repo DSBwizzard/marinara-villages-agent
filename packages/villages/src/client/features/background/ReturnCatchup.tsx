@@ -106,7 +106,7 @@ function positionOverlay(overlay: HTMLDivElement, venue: boolean, mobile: boolea
   overlay.toggleAttribute("data-phone-settings", phoneSettings);
   const selectors = desk
     ? `.villages-mailbox-dialog > header, .villages-letter-list-head, .${ELEMENT_TAG}-sectioned-menu > header, .${ELEMENT_TAG}-locations-phone-header`
-    : `.repair-chrome, .repair-area-tabs, .repair-mobile-area, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-tools, .${ELEMENT_TAG}-map-scene-return, .${ELEMENT_TAG}-chat-head`;
+    : `.repair-chrome, .repair-area-tabs, .repair-mobile-area, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-scene-return, .${ELEMENT_TAG}-chat-head`;
   const headers = [
     ...(desk ?? frame).querySelectorAll<HTMLElement>(
       selectors +

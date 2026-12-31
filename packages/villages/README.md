@@ -188,7 +188,7 @@ On returning, earlier replies remain saved and your draft stays unsent. A small 
 
 Saved and interrupted supported requests keep their admitted time, evidence, allowance and recovery controls.
 
-Open **Agenda** on the map for seven Village days. Choose **Everyone**, **With me** or a Villager. **Earlier** and **Later** turn the pages of a busy day. **Work** identifies a shift you manage or the Villager shared. Select an entry to read the full details. You can confirm an invitation or cancel a meeting there. When a meeting falls beyond the week, use the arrow beside the dates to reach it. A red dot on the envelope means you have unread mail.
+Open the three-line menu in the map header and choose **Agenda** for seven Village days. Gold highlights your booked meetings. Choose **Everyone**, **With me** or a Villager. **Earlier** and **Later** turn the pages of a busy day. **Work** identifies a shift you manage or the Villager shared. Select an entry to read the full details. You can confirm an invitation or cancel a meeting there. When a meeting falls beyond the week, use the arrow beside the dates to reach it. A red dot on the menu means you have unread mail. Open **Mailbox** there to read it.
 
 ## Get to know the residents
 
@@ -326,7 +326,7 @@ The Wishes notebook retains only what your Persona learned, with timestamps for 
 
 ## Maps, artwork, and sprites
 
-**World Configuration** manages map names, artwork, framing, and marker placements. The compact map selector switches between maps without moving anyone. **Map options → Move markers** lets you correct Venue positions directly; select a Venue and tap the map, or use the arrow keys on the map or a marker, then save. These corrections do not move residents. **Locations → Explore** opens exploration. The envelope in Village navigation opens the Mailbox; its dot indicates delivered, unread mail addressed to the player. Additional maps need artwork and begin empty; creating a map does not create its Venues. Existing Venues cannot currently be moved between maps, and maps cannot be deleted.
+**World Configuration** manages map names, artwork, framing, and marker placements. Choose **Maps** in the map header menu to switch maps without moving anyone. The outlined map is the one you’re viewing. On desktop, choose **Move markers** beside **Manage maps** to edit that map. Select a Venue and tap the map, or use the arrow keys on the map or a marker, then save. These corrections do not move residents. **Locations → Explore** opens exploration. Additional maps need artwork and begin empty; creating a map does not create its Venues. Existing Venues cannot currently be moved between maps, and maps cannot be deleted.
 
 During a Scene, open **Locations**, choose a map if needed, then select **Map**. **Return to Scene** sits in the map’s upper-left corner and restores your draft. The map selector and marker tools are available outside a Scene. Conclude the current Scene before starting another.
 
