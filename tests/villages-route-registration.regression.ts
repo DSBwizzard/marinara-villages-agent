@@ -360,6 +360,8 @@ async function currentSceneAndWritingHttp() {
         assert.equal((await app.inject({ method: "PATCH", url: "/settings", payload: [] })).statusCode, 409);
         assert.equal((await settings({ backgroundPace: "quiet", name: "Changed" })).statusCode, 409);
         assert.equal((await settings({ name: "Changed" })).statusCode, 409);
+        const mail = () => app.inject({ method: "POST", url: "/mailbox/threads", payload: {} });
+        assert.equal((await mail()).statusCode, 409);
         const turn = await app.inject({ method: "POST", url: "/rooms/turn", payload: {} });
         assert.equal(turn.statusCode, 409);
         assert.match(turn.json().error, /catch-up must finish/u);
@@ -386,6 +388,12 @@ async function currentSceneAndWritingHttp() {
         });
         assert.equal((await settings({ backgroundPace: "lively" })).statusCode, 409);
         assert.equal((await settings({ backgroundPace: "off" })).statusCode, 409);
+        await mutateVillageState((state) => {
+          state.returnCatchup!.batch!.status = "completed";
+        });
+        assert.equal((await mail()).statusCode, 400, "A finished return lets mail reach input validation.");
+        const stale = await app.inject({ method: "GET", url: "/mailbox/planning?scope=old&actorId=a" });
+        assert.equal(stale.statusCode, 400, "Meeting places from another Village stay private.");
       }
     } finally {
       await app.close();

@@ -237,7 +237,7 @@ export function createSocialMail(ports: SocialMailPorts) {
     }
   }
   async function send(value: unknown, threadId?: string) {
-    const input = z
+    const parsed = z
       .object({
         scope: scopeId,
         residentId: z.string().min(1).max(160),
@@ -247,7 +247,9 @@ export function createSocialMail(ports: SocialMailPorts) {
         plan: scenePlan.optional(),
       })
       .strict()
-      .parse(value);
+      .safeParse(value);
+    if (!parsed.success) throw badRequest("Villages couldn't read this letter.");
+    const input = parsed.data;
     const messageId = mailboxThreadId(input.residentId) + ":" + input.requestId;
     if (threadId && threadId !== mailboxThreadId(input.residentId))
       throw badRequest("The recipient does not match this thread.");
