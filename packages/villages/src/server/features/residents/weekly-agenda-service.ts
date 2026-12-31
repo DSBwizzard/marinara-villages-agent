@@ -54,7 +54,6 @@ import {
   weeklyAgendaDue,
   weeklyAgendaSlots,
   weeklyAgendaVenues,
-  weeklyChoiceIsNap,
   type WeeklyAgendaChoice,
   type WeeklyAgendaSlot,
 } from "../../domain/rules/weekly-agenda.js";
@@ -660,7 +659,7 @@ function parseWeek(
           if (!choice) continue;
           usableToday++;
           const key = clean(choice.activity);
-          if (weeklyChoiceIsNap(choice)) {
+          if (choice.nap) {
             if (napPlanned) continue;
             napPlanned = true;
           } else {

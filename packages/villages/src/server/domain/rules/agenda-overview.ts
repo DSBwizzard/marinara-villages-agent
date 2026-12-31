@@ -945,7 +945,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
             endMinute,
             activity,
             ...(label ? { label } : {}),
-            ...(restingAgendaBlock({ activity, purpose, restKind }) ? { resting: true as const } : {}),
+            ...(restingAgendaBlock({ purpose, restKind }) ? { resting: true as const } : {}),
             ...(venue ? { place: zone && (inspect || zone.seen || source === "agreed") ? zone.name : venue.name } : {}),
             ...(source ? { source } : {}),
           };

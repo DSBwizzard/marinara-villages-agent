@@ -111,7 +111,7 @@ function fixture({ oldCompactCapture = false, composed = false } = {}) {
     wishes: [],
     agenda: agendaFixture({
       day: [
-        { startMinute: 0, endMinute: 360, venueId: "", activity: "Sleep", essential: true },
+        { startMinute: 0, endMinute: 360, venueId: "", activity: "Sleep", restKind: "sleep" as const, essential: true },
         { startMinute: 540, endMinute: 660, venueId: venue.id, zoneId: "exterior", activity: "Sort maps" },
       ],
     }),
@@ -1049,7 +1049,14 @@ await runCase("weekly-agenda/founding-replies", () => {
 
 await runCase("weekly-agenda/pending-dates", () => {
   const { world, resident } = fixture();
-  const bedtime = { startMinute: 0, endMinute: 420, activity: "Sleeping", venueId: "", essential: true };
+  const bedtime = {
+    startMinute: 0,
+    endMinute: 420,
+    activity: "Sleeping",
+    restKind: "sleep" as const,
+    venueId: "",
+    essential: true,
+  };
   const copied = { startMinute: 420, endMinute: 1440, activity: "Sketch the mill", venueId: "", flexible: true };
   resident.agenda = agendaFixture({
     calendarVersion: 1,
@@ -1471,8 +1478,22 @@ await runCase("weekly-agenda/visibility", () => {
   const ordinary = agendaFixture({
     calendarVersion: 1,
     day: [
-      { startMinute: 0, endMinute: 360, venueId: "", activity: "Sleeping", essential: true },
-      { startMinute: 1290, endMinute: 1440, venueId: "", activity: "Sleeping", essential: true },
+      {
+        startMinute: 0,
+        endMinute: 360,
+        venueId: "",
+        activity: "Sleeping",
+        restKind: "sleep" as const,
+        essential: true,
+      },
+      {
+        startMinute: 1290,
+        endMinute: 1440,
+        venueId: "",
+        activity: "Sleeping",
+        restKind: "sleep" as const,
+        essential: true,
+      },
     ],
     activeDay: { dateKey: "2026-11-10", weekday: "Tuesday", blocks: [], scheduleInformed: false },
     plannedDays: {
@@ -1522,6 +1543,8 @@ await runCase("weekly-agenda/visibility", () => {
   ordinary.activeDay!.blocks = [
     { startMinute: 0, endMinute: 1440, venueId: "", activity: "Taking care of their own affairs", flexible: true },
   ];
+  assert.equal(activeAgendaSleep(ordinary, when), undefined, "An exact title is still an authored activity.");
+  ordinary.activeDay!.blocks[0]!.purpose = "unplanned";
   assert.equal(activeAgendaSleep(ordinary, when)?.at(-1)?.activity, "Sleeping");
   const view = (inspect = false) => agendaWeek(world, "mara", when, inspect);
   assert.deepEqual(playerAgenda(world, when).days[0]!.entries, [], "Private routines stay off the map");
@@ -2087,7 +2110,16 @@ await runCase("weekly-agenda/compact-context", () => {
   assert(readsetVenues.find((v) => v.id === "market-11")?.zones.includes("exterior"));
   assert(!JSON.stringify(agendaWeek(world, "mara", when, true)).includes("recentChanges"));
 
-  for (const activity of ["Studying sleep patterns", "Dormant trees", "Estudiar el sueño", "Settling down to sleep"]) {
+  for (const activity of [
+    "Sleep",
+    "Sleeping",
+    "Napping",
+    "Sleeping (nap)",
+    "Studying sleep patterns",
+    "Dormant trees",
+    "Estudiar el sueño",
+    "Settling down to sleep",
+  ]) {
     agenda.plannedDays[tomorrow] = [day[0]!, { ...day[1]!, activity }, day[2]!];
     assert.deepEqual(sceneAgendaContext(world, cast, when, "mill", knownPlaces).available?.mara?.[tomorrow], [
       [720, 900],

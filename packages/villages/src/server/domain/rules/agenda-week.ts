@@ -1,9 +1,8 @@
 import type { VillageAgenda, VillageAgendaBlock, VillageVenue } from "../models/world.js";
-import { activityIdentity, composeAgenda, type CapturedAgendaShape } from "./agenda-composition.js";
+import { activityIdentity, composeAgenda } from "./agenda-composition.js";
 import {
   fixedRestAgendaBlock,
   flexibleAgendaBlock,
-  normalizeAgendaNap,
   readAgendaPurpose,
   restingAgendaBlock,
   scheduledAgendaActivity,
@@ -99,7 +98,7 @@ export function completeAgendaWeek(
               : "";
           return [
             {
-              ...block(start as number, end as number, venueId, normalizeAgendaNap(activity)),
+              ...block(start as number, end as number, venueId, activity),
               ...(row.pursuit === "habit" || row.pursuit === "interest" || row.pursuit === "volunteer"
                 ? { pursuit: row.pursuit }
                 : {}),
@@ -340,11 +339,7 @@ export function projectInterrupted(agenda: VillageAgenda, date: string, block: V
   return previous.size !== project.step - 1;
 }
 
-export function agendaBlocksFor(
-  agenda: VillageAgenda,
-  at: Date,
-  capturedShape?: CapturedAgendaShape,
-): VillageAgendaBlock[] {
+export function agendaBlocksFor(agenda: VillageAgenda, at: Date): VillageAgendaBlock[] {
   const ordinary = ordinaryAgendaBlocksFor(agenda, at);
   const key = agendaDateKey(at);
   const empty =
@@ -355,12 +350,7 @@ export function agendaBlocksFor(
     flexibleAgendaBlock(ordinary[0]!);
   // A failed starter routine can be an all-day placeholder. Preserve authored nights,
   // work and prior reservations, even if they cross our default rest window.
-  const basic =
-    !capturedShape &&
-    empty &&
-    !!agenda.personalizationFailure &&
-    !agenda.generatedAt &&
-    !agenda.repairedDays?.includes(key);
+  const basic = empty && !!agenda.personalizationFailure && !agenda.generatedAt && !agenda.repairedDays?.includes(key);
   const fallback = (startMinute: number, endMinute: number, activity: string): VillageAgendaBlock => ({
     startMinute,
     endMinute,
@@ -389,7 +379,6 @@ export function agendaBlocksFor(
             : b,
         ),
     (agenda.reservations ?? []).filter((reservation) => reservation.dateKey === agendaDateKey(at)),
-    capturedShape,
   );
   // Overlay prior commitments first. Only unreserved night fragments become sleep.
   if (basic)
@@ -405,8 +394,5 @@ export function agendaBlocksFor(
           }
         : block,
     );
-  if (capturedShape !== "untyped-joined") return blocks;
-  return blocks.map(({ purpose, ...row }) =>
-    purpose === "unplanned" && row.activity === "Taking care of their own affairs" ? row : { ...row, purpose },
-  );
+  return blocks;
 }

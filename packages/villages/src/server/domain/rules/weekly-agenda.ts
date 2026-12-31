@@ -3,7 +3,7 @@ import { foundingReadyForPlay } from "./founding-tasks.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
-import { AGENDA_NAP_ACTIVITY, fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
+import { fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { agendaDateKey, agendaReadyOn, agendaTracksDatedPlans, ordinaryAgendaBlocksFor } from "./agenda-week.js";
 import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
 import { validateRoutineDay } from "./owned-routine.js";
@@ -449,14 +449,13 @@ export function arrangeWeek(
 }
 
 // Older saved choices marked naps only by their reserved activity title.
-export const weeklyChoiceIsNap = (choice: WeeklyAgendaChoice) => choice.nap ?? choice.activity === AGENDA_NAP_ACTIVITY;
 
 export function weeklyChoiceBlock(
   choice: WeeklyAgendaChoice,
   startMinute: number,
   endMinute: number,
 ): VillageAgendaBlock {
-  const nap = weeklyChoiceIsNap(choice);
+  const nap = choice.nap === true;
   return {
     activity: choice.activity,
     ...(choice.zoneId ? { zoneId: choice.zoneId } : {}),
@@ -616,7 +615,7 @@ export function applyWeeklyAgenda(
               applied.add(index);
               placed++;
               used.add(target);
-              if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break slots;
+              if (choice.maxMinutes !== undefined || choice.nap) break slots;
               break;
             }
             if (!choice.pursuit || choice.extra || choice.nap || used.has(target)) break;

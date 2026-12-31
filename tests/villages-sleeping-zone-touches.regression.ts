@@ -376,6 +376,7 @@ try {
     purpose: "rest" as const,
     restKind: "sleep" as const,
     activity: "Sleeping",
+    restKind: "sleep" as const,
     venueId: "loft",
     zoneId: "common",
   };

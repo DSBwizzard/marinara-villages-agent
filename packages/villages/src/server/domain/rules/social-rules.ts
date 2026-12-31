@@ -159,9 +159,6 @@ export function socialPlanValid(
             ?.agenda?.reservations?.filter((reservation) => reservation.id !== plan.id),
         },
         now,
-        village.residentPlans.plans.some((p) => p.id === plan.id && p.status === "planned")
-          ? "original-starter"
-          : undefined,
       );
       if (
         plan.continuation?.hold &&

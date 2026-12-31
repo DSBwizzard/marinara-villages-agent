@@ -2933,7 +2933,6 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
       [120, 420, "rest"],
     ],
   );
-  assert.equal(agendaBlocksFor(starter, source, "original-starter")[0]!.purpose, "unplanned");
   if (simulation) {
     f.state.backgroundPace = "off";
     f.state.residentPlans.selectedDate = "2026-10-15";

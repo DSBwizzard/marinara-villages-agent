@@ -59,7 +59,6 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
 import { agendaBlocksFor, agendaTerms } from "./agenda-week.js";
 import { assertCurrentOfferDecision } from "./agenda-overview.js";
-import type { CapturedAgendaShape } from "./agenda-composition.js";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
 import { residentTrip } from "./resident-trip.js";
 import { narrationAccessScopes, applyNarrationAccess, assertNarrationDecision } from "./narration-access.js";
@@ -216,11 +215,7 @@ const output = z
 const localDate = (state: VillageState, at: string) =>
   new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
 
-function nativeFingerprint(
-  state: VillageState,
-  opportunity: ResidentPlanningOpportunity,
-  capturedShape?: CapturedAgendaShape,
-) {
+function nativeFingerprint(state: VillageState, opportunity: ResidentPlanningOpportunity) {
   if (
     opportunity.kind === "activity" ||
     (opportunity.kind === "routine" &&
@@ -254,9 +249,7 @@ function nativeFingerprint(
               week: actor.agenda.week,
               profile: actor.agenda.routineProfile,
               influence: actor.agenda.scheduleInfluenceSnapshot,
-              sourceDay: agendaTerms(
-                agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt), capturedShape),
-              ),
+              sourceDay: agendaTerms(agendaBlocksFor(actor.agenda, localDate(state, opportunity.endsAt))),
             },
         }
       );
@@ -637,12 +630,7 @@ export function captureResidentNarration(
 }
 
 export function residentAuthorityMatches(state: VillageState, capture: ResidentNarrationCapture) {
-  return (
-    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity) ||
-    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "original-starter") ||
-    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "typed-fragments") ||
-    capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined")
-  );
+  return capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity);
 }
 
 export function assertResidentNarrationCurrent(
