@@ -1593,6 +1593,18 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     }
     return proposal;
   }
+  function readPurchased(
+    completion: Awaited<ReturnType<typeof ports.completeWithRoom>>,
+    context: ResidentPlanningContext,
+  ) {
+    const payload = extractModelJsonObject(completion),
+      failure = completionFailure(completion, "resident-planning", 4096);
+    memoryRequire(payload && !failure, "saved resident response is incomplete");
+    return {
+      proposal: readReply(payload, context),
+      responseDigest: memoryHash(completion.content),
+    };
+  }
   const handler: Handler = {
     authority: "raw",
     reserve(state, raw) {
@@ -1654,33 +1666,33 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
       checkOffers(state);
       const checkpointId = "resident-planning:gm:" + input.context.narration.opportunity.id;
+      const stored = readSavedBackgroundCheckpoint(checkpointId);
+      if (stored) return readPurchased(stored, input.context);
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
-        completion =
-          readSavedBackgroundCheckpoint(checkpointId) ??
-          (await ports.completeWithRoom(model, messages, maxTokens, {
-            responseFormat: { type: "json_object" },
-            reasoningEffort,
-            checkpointId,
-            beforeBackgroundDispatch: async () => {
-              const latest = await ports.readVillageState({ memories: true });
-              checkOffers(latest);
-              assertCurrent(latest, input);
-              const conflicts = absentPlayerConflicts(
-                latest,
-                await ports.activeVenueSession(),
-                new Date(input.context.narration.context.at),
-              );
-              const overlapsScene =
-                !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
-              if (overlapsScene && (input.context.narration.room?.soloEntry || input.context.narration.room?.soloWish))
-                throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
-              if (input.catchup && overlapsScene)
-                throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
-              memoryRequire(!overlapsScene, "resident entered a live Scene");
-            },
-            usagePurpose: "background",
-            temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
-          })),
+        completion = await ports.completeWithRoom(model, messages, maxTokens, {
+          responseFormat: { type: "json_object" },
+          reasoningEffort,
+          checkpointId,
+          beforeBackgroundDispatch: async () => {
+            const latest = await ports.readVillageState({ memories: true });
+            checkOffers(latest);
+            assertCurrent(latest, input);
+            const conflicts = absentPlayerConflicts(
+              latest,
+              await ports.activeVenueSession(),
+              new Date(input.context.narration.context.at),
+            );
+            const overlapsScene =
+              !input.context.personal && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
+            if (overlapsScene && (input.context.narration.room?.soloEntry || input.context.narration.room?.soloWish))
+              throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
+            if (input.catchup && overlapsScene)
+              throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
+            memoryRequire(!overlapsScene, "resident entered a live Scene");
+          },
+          usagePurpose: "background",
+          temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
+        }),
         payload = extractModelJsonObject(completion),
         failure = completionFailure(completion, "resident-planning", maxTokens);
       if (!payload || failure)
@@ -1713,14 +1725,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             step.key === "resident-planning:gm:" + input.context.narration.opportunity.id,
         );
       memoryRequire(saved.length === 1 && saved[0].response, "resident activity needs its exact saved GM response");
-      const completion = saved[0].response,
-        payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", 4096);
-      memoryRequire(payload && !failure, "saved resident response is incomplete");
-      return {
-        proposal: readReply(payload, input.context),
-        responseDigest: memoryHash(completion.content),
-      };
+      return readPurchased(saved[0].response, input.context);
     },
     valid(state, raw, admission) {
       const input = readResidentPlanningInput(raw),

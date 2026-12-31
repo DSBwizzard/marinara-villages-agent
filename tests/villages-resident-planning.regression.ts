@@ -359,6 +359,14 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           const v = packet.visits?.find((v: any) => v.person === "leo" && v.basis === "workplace");
           assert(v, "Public workplace can be visited while the worker is elsewhere");
           const stop = { stopBy: v.code, activity: "I will bring my sketches." };
+          const samePeriod = structuredClone(input.context);
+          const exact = samePeriod.personal!.initiative!.visits[Number(v.code.slice(1)) - 1]!;
+          const pos = samePeriod.plans.findIndex((p) => p.id === exact.plan);
+          const alternative = structuredClone(samePeriod.plans[pos]!);
+          alternative.id += "-another";
+          samePeriod.plans.unshift(alternative);
+          samePeriod.personal!.choices.unshift({ ...samePeriod.personal!.choices[pos]!, option: "different" });
+          assert.doesNotThrow(() => readResidentPlanningProposal({ next: stop }, samePeriod));
           for (const extra of [{ company: "private" }, { stopBy: "V404" }, { invite: choice.code }, { when: v.when }])
             assert.throws(() => readResidentPlanningProposal({ next: { ...stop, ...extra } }, input.context));
           assert.throws(() => readResidentPlanningProposal({ next: { ...visit, follow: "I1" } }, input.context));

@@ -88,11 +88,9 @@ export function planningMenu(context: ResidentPlanningContext) {
       setting: info?.setting,
     };
   });
-  const personalOverlaps = (where: string, when: string) => {
+  const personalOverlaps = (options: typeof slots) => {
     const overlaps = life?.focus.flatMap((f, i) =>
-      slots.some((s) => s.plan.personal && s.where === where && s.when === when && focusOverlap(s.plan, f) > 0)
-        ? ["A" + (i + 1)]
-        : [],
+      options.some((s) => s.plan.personal && focusOverlap(s.plan, f) > 0) ? ["A" + (i + 1)] : [],
     );
     return overlaps?.length ? { overlaps } : {};
   };
@@ -105,7 +103,7 @@ export function planningMenu(context: ResidentPlanningContext) {
       basis: v.basis,
       where: slot.where,
       when: slot.when,
-      ...personalOverlaps(slot.where, slot.when),
+      ...personalOverlaps([slot]),
     };
   });
   // Use only personal openings from this capture. Multiple exact slots in
@@ -113,10 +111,10 @@ export function planningMenu(context: ResidentPlanningContext) {
   const soloOutings = rooms
     .flatMap(([where, room]) =>
       [...Map.groupBy(room, (s) => s.when)].flatMap(([when, rows]) =>
-        rows.some((r) => r.plan.personal) ? [{ where, when }] : [],
+        rows.some((r) => r.plan.personal) ? [{ where, when, ...personalOverlaps(rows) }] : [],
       ),
     )
-    .map((o, i) => ({ code: "S" + (i + 1), ...o, ...personalOverlaps(o.where, o.when) }));
+    .map((o, i) => ({ code: "S" + (i + 1), ...o }));
   return { slots, menu, people, visits, soloOutings, steps };
 }
 
@@ -284,6 +282,7 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     memoryRequire(!("why" in action), "Supply one private reason");
     action.why = why;
   }
+  let visitSlot: (typeof slots)[number] | undefined;
   if ("stopBy" in action) {
     const stop = context.personal?.initiative?.visits.find((_, i) => action.stopBy === "V" + (i + 1));
     const slot = slots.find((s) => s.plan.id === stop?.plan && s.plan.personal);
@@ -291,6 +290,7 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
       slot && !("when" in action || "where" in action || "visit" in action || "invite" in action),
       "Choose a single public visit",
     );
+    visitSlot = slot;
     action.visit = slot.where;
     action.when = slot.when;
   } else if ("visit" in action && context.personal?.initiative?.soloCodes) {
@@ -345,9 +345,10 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
       "Select one outing",
     );
     const direct =
-      joint && context.personal?.initiative && !("where" in action || "when" in action)
+      visitSlot ??
+      (joint && context.personal?.initiative && !("where" in action || "when" in action)
         ? slots.find((s) => s.code === action.invite && s.plan.kind === "meeting")
-        : undefined;
+        : undefined);
     const target = joint && !direct ? person(action.invite) : undefined;
     const room = joint ? action.where : action.visit;
     const eligible = direct
