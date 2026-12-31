@@ -1,3 +1,4 @@
+import { MAX_ACTIVE_VISITS } from "../rules/visitors.js";
 import {
   DEFAULT_VILLAGE_BACKGROUND_PACE,
   isVillageBackgroundPace,
@@ -976,18 +977,20 @@ export function decodeReturnCatchup(
         throw new Error("The saved Village departure belongs to a different Village.");
       if (world.visitors !== undefined) {
         memoryRequire(
-          Array.isArray(world.visitors) && world.visitors.length <= 1 && Array.isArray(world.villagers),
+          Array.isArray(world.visitors) && world.visitors.length <= MAX_ACTIVE_VISITS && Array.isArray(world.villagers),
           "Invalid captured visit",
         );
-        const [guest] = coerceVisitors(world.visitors, new Set(world.villagers.map((v) => v.characterId)), false);
+        const guests = coerceVisitors(world.visitors, new Set(world.villagers.map((v) => v.characterId)), false);
         memoryRequire(
-          !guest ||
-            !!(
-              guest.visitsEnabled &&
-              guest.trip &&
-              guest.trip.arrivedAt <= String(capture.at) &&
-              guest.trip.leavesAt > String(capture.at)
-            ),
+          guests.every(
+            (guest) =>
+              !!(
+                guest.visitsEnabled &&
+                guest.trip &&
+                guest.trip.arrivedAt <= String(capture.at) &&
+                guest.trip.leavesAt > String(capture.at)
+              ),
+          ),
           "Invalid captured trip",
         );
       }

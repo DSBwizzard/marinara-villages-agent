@@ -5,13 +5,15 @@ import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import {
   applyVisitPreference,
+  planningPeople,
+  tripWindows,
   nextVisitorTransition,
   offerVisitorLodging,
   sameVisitorPhase,
   settleMissedInvitedVisit,
   settleVisitorTrip,
-  visitingCharacter,
-  visitorPosition,
+  visitingCharacters,
+  visitorPositions,
   visitorLodging,
 } from "../packages/villages/src/server/domain/rules/visitors.js";
 import { elapsed, socialWorldFixture } from "./fixtures/social-world.fixture.js";
@@ -42,24 +44,24 @@ const guestZone = (venueClass: "other" | "residence") => ({
 const inn = venueFixture({ id: "inn", name: "Willowbank Inn", zones: [guestZone("other")] });
 world.venues.push(inn);
 
-for (let i = 0; !visitingCharacter(world, arrival) && i < 100; i++) {
+for (let i = 0; !visitingCharacters(world, arrival)[0] && i < 100; i++) {
   world.seed = "visit-" + i;
   settleVisitorTrip(world, arrival);
 }
-const visitor = visitingCharacter(world, arrival);
+const visitor = visitingCharacters(world, arrival)[0];
 assert(visitor);
 assert.deepEqual(visitor.trip, {
   arrivedAt: arrival.toISOString(),
   leavesAt: departure.toISOString(),
 });
-assert.equal(visitingCharacter(coerceVillageState(world), firstMorning)?.trip?.lodging, undefined);
+assert.equal(visitingCharacters(coerceVillageState(world), firstMorning)[0]?.trip?.lodging, undefined);
 assert.equal(nextVisitorTransition(world, arrival), nightOne.getTime());
 assert.equal(nextVisitorTransition(world, nightOne), firstMorning.getTime());
-assert.equal(visitorPosition(world, nightOne, new Map()), undefined);
-assert.equal(visitorPosition(world, nightTwo, new Map()), undefined);
-assert.equal(visitorPosition(world, firstMorning, new Map())?.venueId, world.venues[0].id);
+assert.equal(visitorPositions(world, nightOne, new Map())[0], undefined);
+assert.equal(visitorPositions(world, nightTwo, new Map())[0], undefined);
+assert.equal(visitorPositions(world, firstMorning, new Map())[0]?.venueId, world.venues[0].id);
 assert.equal(
-  visitingCharacter(world, departure),
+  visitingCharacters(world, departure)[0],
   undefined,
   "Departure is after the second local night, including DST.",
 );
@@ -70,7 +72,7 @@ assert.equal(
   undefined,
 );
 settleVisitorTrip(world, firstMorning);
-assert.equal(visitingCharacter(world, firstMorning)?.trip.arrivedAt, arrival.toISOString());
+assert.equal(visitingCharacters(world, firstMorning)[0]?.trip.arrivedAt, arrival.toISOString());
 
 const home = venueFixture({
   id: "player-home",
@@ -111,7 +113,7 @@ assert.deepEqual(
   legacyVisitor.trip!.lodging,
 );
 assert(visitorLodging(legacy, legacyVisitor, nightOne), "Saved native permission survives renaming");
-assert.equal(visitorPosition(legacy, nightOne, new Map())?.venueId, home.id);
+assert.equal(visitorPositions(legacy, nightOne, new Map())[0]?.venueId, home.id);
 offerVisitorLodging(legacy, visitor.characterId, visitor.trip.arrivedAt, arrival);
 assert.equal(legacyHome.access!.permissions.length, 1, "Acknowledging an old grant does not duplicate it");
 assert.equal(evaluateZoneAccess(home, zone, visitor.characterId, { at: departure }).allowed, false);
@@ -145,16 +147,16 @@ replay.eventAttempts = {
     advancedAt: nightTwo.getTime(),
   },
 };
-assert.equal(visitingCharacter(replay, nightTwo)?.characterId, visitor.characterId);
+assert.equal(visitingCharacters(replay, nightTwo)[0]?.characterId, visitor.characterId);
 replay.eventAttempts.simulation!.step = 0;
 const heldGrants = structuredClone(replay.venues.find((v) => v.id === home.id)?.access?.permissions);
 assert.ok(heldGrants?.length);
 settleVisitorTrip(replay, nightTwo);
 assert.deepEqual(replay.venues.find((v) => v.id === home.id)?.access?.permissions, heldGrants);
 delete replay.clock.simulationAt;
-assert.equal(visitingCharacter(replay, nightTwo), undefined);
+assert.equal(visitingCharacters(replay, nightTwo)[0], undefined);
 settleVisitorTrip(afterCheckout, nightTwo);
-assert.equal(visitingCharacter(afterCheckout, nightTwo), undefined);
+assert.equal(visitingCharacters(afterCheckout, nightTwo)[0], undefined);
 assert.equal(afterCheckout.venues.find((venue) => venue.id === home.id)?.access?.permissions.length, 0);
 
 legacyHome.access!.permissions[0].revoked = true;
@@ -164,9 +166,9 @@ assert.equal(
   "Revoked rooms cannot be displayed as lodging",
 );
 settleVisitorTrip(legacy, nightOne);
-assert.equal(visitingCharacter(legacy, nightOne)?.trip.lodging, undefined);
-assert.equal(visitorPosition(legacy, nightOne, new Map()), undefined, "A revoked room stays off the map.");
-assert.equal(visitorPosition(world, firstMorning, new Map())?.venueId, world.venues[0].id);
+assert.equal(visitingCharacters(legacy, nightOne)[0]?.trip.lodging, undefined);
+assert.equal(visitorPositions(legacy, nightOne, new Map())[0], undefined, "A revoked room stays off the map.");
+assert.equal(visitorPositions(world, firstMorning, new Map())[0]?.venueId, world.venues[0].id);
 
 const host = venueFixture({
   id: "friend-home",
@@ -192,18 +194,18 @@ const residentHostWorld = structuredClone(world);
 residentHostWorld.venues.push(host);
 settleVisitorTrip(residentHostWorld, firstMorning);
 assert.equal(
-  visitingCharacter(residentHostWorld, firstMorning)?.trip.lodging,
+  visitingCharacters(residentHostWorld, firstMorning)[0]?.trip.lodging,
   undefined,
   "Standing access does not select lodging",
 );
-assert.equal(visitorPosition(residentHostWorld, nightTwo, new Map()), undefined);
+assert.equal(visitorPositions(residentHostWorld, nightTwo, new Map())[0], undefined);
 const namedPublicRoom = structuredClone(world);
 namedPublicRoom.venues = [structuredClone(inn)];
-const beforeRename = visitorPosition(namedPublicRoom, firstMorning, new Map());
+const beforeRename = visitorPositions(namedPublicRoom, firstMorning, new Map())[0];
 namedPublicRoom.venues[0].name = "Market";
 namedPublicRoom.venues[0].zones!.find((entry) => entry.id === "guest")!.name = "Arcade";
 assert.deepEqual(
-  visitorPosition(namedPublicRoom, firstMorning, new Map())?.zoneId,
+  visitorPositions(namedPublicRoom, firstMorning, new Map())[0]?.zoneId,
   beforeRename?.zoneId,
   "Room names do not decide daytime entry",
 );
@@ -212,12 +214,12 @@ const invitationWorld = structuredClone(world);
 invitationWorld.visitors = [{ ...invitationWorld.visitors![0]!, trip: undefined, visitsEnabled: true }];
 const inviteFrom = "2026-10-31T12:00:00.000Z";
 const lateReturn = new Date("2026-11-03T04:00:00.000Z");
-for (let index = 0; index < 128 && !visitingCharacter(invitationWorld, lateReturn); index++) {
+for (let index = 0; index < 128 && !visitingCharacters(invitationWorld, lateReturn)[0]; index++) {
   invitationWorld.seed = "invited-return-" + index;
   applyVisitPreference(invitationWorld.visitors[0]!, "invite", { id: "invite-return", at: inviteFrom }, inviteFrom);
   settleMissedInvitedVisit(invitationWorld, inviteFrom, lateReturn);
 }
-const invited = visitingCharacter(invitationWorld, lateReturn);
+const invited = visitingCharacters(invitationWorld, lateReturn)[0];
 assert.ok(invited, "A saved invitation can still arrive after the daytime window while its stay is current.");
 assert.ok(Date.parse(invited.trip.arrivedAt) < lateReturn.getTime());
 const invitedTrip = structuredClone(invited.trip);
@@ -227,8 +229,32 @@ const noInvitation = structuredClone(invitationWorld);
 delete noInvitation.visitors![0]!.trip;
 delete noInvitation.visitors![0]!.visitPreference;
 settleMissedInvitedVisit(noInvitation, inviteFrom, lateReturn);
-assert.equal(visitingCharacter(noInvitation, lateReturn), undefined, "Catch-up cannot backfill random visitors.");
+assert.equal(visitingCharacters(noInvitation, lateReturn)[0], undefined, "Catch-up cannot backfill random visitors.");
 
+// A committed stay cannot be displaced by another arrival. An invitation may overlap it.
+const overlap = structuredClone(noInvitation);
+const incumbent = { ...world.visitors![1]!, trip: { arrivedAt: inviteFrom, leavesAt: "2026-11-03T08:00:00.000Z" } };
+overlap.visitors!.unshift(incumbent);
+settleMissedInvitedVisit(overlap, inviteFrom, lateReturn);
+assert.equal(visitingCharacters(overlap, lateReturn).length, 1);
+overlap.visitors![1]!.visitPreference = structuredClone(invited.visitPreference);
+settleMissedInvitedVisit(overlap, inviteFrom, lateReturn);
+const both = visitingCharacters(overlap, lateReturn);
+assert.equal(both.length, 2);
+assert.equal(incumbent.trip.arrivedAt, inviteFrom);
+assert.deepEqual(both[1]!.trip, invitedTrip);
+const mornings = visitorPositions(overlap, lateReturn, new Map());
+assert.equal(mornings.length, 2);
+assert.equal(planningPeople(overlap, lateReturn).length, overlap.villagers.length + 2);
+assert.equal(tripWindows(overlap, both[1]!, new Date(invitedTrip.arrivedAt)).length, 1);
+const venueId = mornings[0]!.venueId;
+const seats = captureSceneAttendance(overlap, venueId, lateReturn).occupants;
+for (const person of both) assert(seats.some((s) => s.characterId === person.characterId));
+settleVisitorTrip(overlap, lateReturn);
+assert.deepEqual(
+  visitingCharacters(coerceVillageState(overlap), lateReturn).map((p) => p.characterId),
+  both.map((p) => p.characterId),
+);
 const first = { id: "message-1", at: elapsed(1) };
 applyVisitPreference(visitor, "invite", first, elapsed(1));
 const saved = structuredClone(visitor.visitPreference);
@@ -245,6 +271,6 @@ spacing.visitors = spacing.visitors!.filter((person) => person.characterId === v
 delete spacing.visitors![0].trip;
 const duringSpace = new Date("2026-09-06T18:00:00.000Z");
 settleVisitorTrip(spacing, duringSpace);
-assert.equal(visitingCharacter(spacing, duringSpace), undefined);
+assert.equal(visitingCharacters(spacing, duringSpace)[0], undefined);
 visitor.visitsEnabled = false;
-assert.equal(visitingCharacter(world, firstMorning), undefined);
+assert.equal(visitingCharacters(world, firstMorning)[0], undefined);

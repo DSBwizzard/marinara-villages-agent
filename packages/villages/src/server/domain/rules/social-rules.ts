@@ -2,7 +2,7 @@ import {
   cardCharacters,
   findCardCharacter,
   planningPeople,
-  tripParticipant,
+  tripParticipants,
   tripRevision,
   tripWindows,
   withVisitorPresence,
@@ -112,7 +112,7 @@ export function socialPlanValid(
       agenda: resident.agenda ? { ...resident.agenda } : null,
     })),
   };
-  const visitor = tripParticipant(village, now);
+  const visitors = tripParticipants(village, now);
   if (future) now = nextPlanningDay(now);
   refreshAgendaReservations(projected);
   return (
@@ -138,7 +138,8 @@ export function socialPlanValid(
         )
           return false;
       }
-      if (!actor && visitor?.characterId === actorId) {
+      const visitor = visitors.find((v) => v.characterId === actorId);
+      if (!actor && visitor) {
         const zone = venueZones(venue).find((z) => z.id === plan.zoneId);
         return !!(
           plan.followThrough &&
@@ -394,7 +395,7 @@ export function socialPlanCandidates(
     const rotation = [...pools.keys()]
       .filter((k) => k !== initiator)
       .sort((a, b) => (visits.get(a) ?? 0) - (visits.get(b) ?? 0) || tie(a) - tie(b));
-    const guest = tripParticipant(village, now)?.characterId;
+    const guests = tripParticipants(village, now).map((p) => p.characterId);
     const own = residents.find((r) => r.characterId === initiator);
     const destinations = own?.agenda
       ? agendaBlocksFor(own.agenda, day).filter(
@@ -458,7 +459,7 @@ export function socialPlanCandidates(
     const overlap = rotation.find((id) => crossing(id) && viable(id));
     const contacts = [
       ...new Set(
-        [guest, pendingPeer, returning, overlap, ...rotation].filter(
+        [...guests, pendingPeer, returning, overlap, ...rotation].filter(
           (id): id is string => !!id && id !== initiator && pools.has(id),
         ),
       ),

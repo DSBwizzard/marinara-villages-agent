@@ -1,6 +1,6 @@
 import type { RepairRecord, RepairField, RepairRequest } from "../../../shared/contracts/repair.js";
 import type { VillageState } from "../models/world.js";
-import { clearVisitorLodging, setVisitorVisits, visitorLodging } from "./visitors.js";
+import { MAX_ACTIVE_VISITS, clearVisitorLodging, setVisitorVisits, visitorLodging } from "./visitors.js";
 import { repairInstant, repairLocalTime } from "./repair-time.js";
 import { findLocation } from "./places.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
@@ -118,16 +118,16 @@ export function applyVisitorRepair(
             leavesAt = instant("leavesAt", person.trip.leavesAt);
           if (!arrivedAt || !leavesAt || arrivedAt >= leavesAt) throw badRequest("Choose a departure after arrival.");
           if (
-            state.visitors?.some(
+            (state.visitors ?? []).filter(
               (other) =>
                 other !== person &&
                 other.visitsEnabled &&
                 other.trip &&
                 other.trip.arrivedAt < leavesAt &&
                 other.trip.leavesAt > arrivedAt,
-            )
+            ).length >= MAX_ACTIVE_VISITS
           )
-            throw conflict("Another Visitor has a stay during these dates.");
+            throw conflict("Two Visitors already have stays during these dates.");
           person.trip.arrivedAt = arrivedAt;
           person.trip.leavesAt = leavesAt;
           if (values.venueId && !state.venues.some((v) => v.id === values.venueId))

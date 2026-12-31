@@ -27,7 +27,7 @@ import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules
 import { sceneAccessContext } from "../packages/villages/src/server/domain/rules/venue-contact.js";
 import { capturedSceneCalendar } from "../packages/villages/src/server/domain/rules/scene-calendar.js";
 import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
-import { settleVisitorTrip, visitingCharacter } from "../packages/villages/src/server/domain/rules/visitors.js";
+import { settleVisitorTrip, visitingCharacters } from "../packages/villages/src/server/domain/rules/visitors.js";
 import { automaticVisitorSprites } from "../packages/villages/src/server/domain/rules/visitor-sprites.js";
 
 let now = new Date("2026-11-02T09:50:00Z");
@@ -478,7 +478,7 @@ try {
   const nextVisit = Array.from({ length: 24 }, (_, day) => new Date(Date.UTC(2026, 10, 3 + day, 9))).find((at) => {
     const probe = structuredClone(visitorScene.world);
     settleVisitorTrip(probe, at);
-    return visitingCharacter(probe, at);
+    return visitingCharacters(probe, at)[0];
   });
   assert(nextVisit);
   now = nextVisit;

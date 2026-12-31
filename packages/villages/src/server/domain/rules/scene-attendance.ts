@@ -23,7 +23,7 @@ import { venueResidentIds } from "./venue-model.js";
 import { chooseAgendaZone, resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
-import { findCardCharacter, sameVisitorPhase, visitorPosition } from "./visitors.js";
+import { findCardCharacter, sameVisitorPhase, visitorPositions } from "./visitors.js";
 
 export function sameSceneRoutine(village: VillageState, scene: VenueScene, actorId: string, now: Date): boolean {
   const resident = village.villagers.find((row) => row.characterId === actorId);
@@ -72,7 +72,7 @@ export function liveSceneEncounterConflicts(village: VillageState, scene: VenueS
   if (!scene || scene.status === "closed" || scene.villageSeed !== village.seed) return new Set();
   const at = new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const scheduled = villagePresence(village, at.getHours() * 60 + at.getMinutes(), at);
-  const guest = visitorPosition(village, at, scheduled);
+  const guests = visitorPositions(village, at, scheduled);
   const positions = sceneAccessContext(scene).positions ?? {};
   const moved = village.villagers
     .filter((row) => {
@@ -85,7 +85,7 @@ export function liveSceneEncounterConflicts(village: VillageState, scene: VenueS
       );
     })
     .map((row) => row.characterId);
-  if (guest) {
+  for (const guest of guests) {
     const id = guest.person.characterId;
     if (Object.hasOwn(positions, id) || scene.sceneAttendance?.occupants.some((o) => o.characterId === id)) {
       scheduled.set(id, { id: guest.venueId, zoneId: guest.zoneId, name: guest.name, kind: "venue", image: null });
@@ -116,7 +116,7 @@ export function captureSceneAttendance(
     now,
   });
   const presence = villagePresence(village, moment.minuteOfDay, now, positions);
-  const visitor = visitorPosition(village, now, presence, positions);
+  const visitors = visitorPositions(village, now, presence, positions);
   const foundersReady = foundingHistoryReady(village);
   return {
     layout: captureSceneLayout(venue),
@@ -144,16 +144,18 @@ export function captureSceneAttendance(
           },
         ];
       }),
-      ...(visitor?.venueId === placeId && historyReviewed(village.startingHistory, visitor.person)
-        ? [
-            {
-              characterId: visitor.person.characterId,
-              name: visitor.person.cardSnapshot.name,
-              doing: visitor.sleeping ? "Turning in for the night" : "Visiting",
-              zoneId: visitor.zoneId,
-            },
-          ]
-        : []),
+      ...visitors.flatMap((visitor) =>
+        visitor.venueId === placeId && historyReviewed(village.startingHistory, visitor.person)
+          ? [
+              {
+                characterId: visitor.person.characterId,
+                name: visitor.person.cardSnapshot.name,
+                doing: visitor.sleeping ? "Turning in for the night" : "Visiting",
+                zoneId: visitor.zoneId,
+              },
+            ]
+          : [],
+      ),
     ],
   };
 }

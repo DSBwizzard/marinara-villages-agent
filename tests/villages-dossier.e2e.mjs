@@ -63,6 +63,7 @@ await withBrowser(browser, async () => {
           firstMetAt: "2026-11-09T12:00:00.000Z",
           visitsEnabled: true,
           visit: {
+            venueId: village.settings.venues[0].id,
             arrivedAt: "2026-11-09T12:00:00.000Z",
             leavesAt: "2026-11-11T17:00:00.000Z",
             offerHome: false,

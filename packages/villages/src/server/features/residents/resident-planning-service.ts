@@ -3,7 +3,7 @@ import type { ResidentDecision } from "../../domain/rules/resident-decisions.js"
 import { planningClock as clock, focusOverlap, proposalParties } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
-import { cardCharacters, findCardCharacter, tripParticipant } from "../../domain/rules/visitors.js";
+import { cardCharacters, findCardCharacter, tripParticipants } from "../../domain/rules/visitors.js";
 import { measureAutomaticInput, AUTOMATIC_INPUT_TARGET } from "../../domain/rules/automatic-input.js";
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
@@ -1127,7 +1127,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               guest.visitsRevision === current.visitsRevision &&
               memoryHash(guest.cardSnapshot) === memoryHash(current.cardSnapshot) &&
               current.visitsEnabled &&
-              tripParticipant(historical, at)?.characterId === id
+              tripParticipants(historical, at).some((person) => person.characterId === id)
             );
           }
           const old = historical.villagers.find((row) => row.characterId === id),
@@ -1683,7 +1683,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           input.context.narration.actors.some(
             (a) =>
               current.visitors?.some((v) => v.characterId === a.id) &&
-              tripParticipant(current, villageNow())?.characterId !== a.id,
+              !tripParticipants(current, villageNow()).some((person) => person.characterId === a.id),
           )
         )
           throw new ObsoleteBackgroundWork("The Visitor left.");

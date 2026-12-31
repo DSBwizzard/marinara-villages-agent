@@ -53,7 +53,7 @@ import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication
 import { findLocation } from "./places.js";
 import { structuralShape } from "./venue-structure.js";
 import { selectSceneEffects, resolveNarrationEffects, type SceneEffectResult } from "./scene-acceptance.js";
-import { findCardCharacter, planningPeople, tripParticipant, tripRevision, withVisitorPresence } from "./visitors.js";
+import { findCardCharacter, planningPeople, tripParticipants, tripRevision, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
@@ -456,7 +456,8 @@ export function captureResidentNarration(
       const actor = continuityActor(state, id);
       memoryRequire(
         actor &&
-          (state.villagers.some((row) => row.characterId === id) || tripParticipant(state, date)?.characterId === id),
+          (state.villagers.some((row) => row.characterId === id) ||
+            tripParticipants(state, date).some((person) => person.characterId === id)),
         "resident opportunity actor is unavailable",
       );
       return { id: actor.id, incarnation: actor.incarnation, zoneId: opportunity.zoneId || "native" };
@@ -663,7 +664,7 @@ export function assertResidentNarrationCurrent(
   for (const actor of capture.actors) {
     if (state.visitors?.some((v) => v.characterId === actor.id))
       requireCurrent(
-        tripParticipant(state, new Date(capture.context.at))?.characterId === actor.id,
+        tripParticipants(state, new Date(capture.context.at)).some((person) => person.characterId === actor.id),
         "Visitor trip changed",
       );
   }

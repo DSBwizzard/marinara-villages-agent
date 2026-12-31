@@ -49,7 +49,7 @@ import { PERSONAL_LETTER_INSTRUCTION } from "./personal-letter.js";
 import { renderPlayerBackgroundContext } from "./player-background.js";
 import type { VillageMoment } from "./village-clock.js";
 import { hashString } from "./village-clock.js";
-import { findCardCharacter, planningPeople, tripParticipant, withVisitorPresence } from "./visitors.js";
+import { findCardCharacter, planningPeople, tripParticipants, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { unreadRoomWriting } from "./continuity-retrieval.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
@@ -380,11 +380,12 @@ function groupsAt(village: VillageState, at: ZonedDate, conflicts: ReadonlySet<s
     groups.set(key, [...(groups.get(key) ?? []), resident.characterId]);
   }
   if (village.villageLife) {
-    const guest = tripParticipant(village, at),
-      pos = guest && presence.get(guest.characterId);
-    if (guest && pos?.zoneId && !conflicts.has(guest.characterId)) {
-      const key = JSON.stringify([pos.id, pos.zoneId]);
-      groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+    for (const guest of tripParticipants(village, at)) {
+      const pos = presence.get(guest.characterId);
+      if (pos?.zoneId && !conflicts.has(guest.characterId)) {
+        const key = JSON.stringify([pos.id, pos.zoneId]);
+        groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+      }
     }
   }
   return { groups, presence };
@@ -479,7 +480,7 @@ export function sharedVisits(village: VillageState, at: ZonedDate, groups: Map<s
       // the cast. Use the same selection for live and historical encounters.
       let others = eligible;
       if (eligible.length > 4) {
-        const guest = tripParticipant(village, at);
+        const guests = tripParticipants(village, at);
         const history = village.eventAttempts?.decisions ?? [];
         const rank = eligible.map((id) => {
           const incarnation = findCardCharacter(village, id)?.incarnation;
@@ -489,7 +490,9 @@ export function sharedVisits(village: VillageState, at: ZonedDate, groups: Map<s
               e.people.includes(id) &&
               (!e.source?.incarnations[id] || e.source.incarnations[id] === incarnation),
           );
-          const firstVisit = guest?.characterId === id && (last < 0 || history[last].at < guest.trip!.arrivedAt);
+          const firstVisit = guests.some(
+            (guest) => guest.characterId === id && (last < 0 || history[last].at < guest.trip.arrivedAt),
+          );
           return { id, last: firstVisit ? -2 : last, tie: hashString(JSON.stringify([village.seed, date, key, id])) };
         });
         others = rank
@@ -542,8 +545,7 @@ export function nextSharedVisit(village: VillageState, at: ZonedDate, conflicts:
       if (b.endMinute > minute && b.endMinute < 1440) times.add(b.endMinute);
     }
   }
-  const guest = tripParticipant(village, at);
-  if (guest)
+  for (const guest of tripParticipants(village, at))
     for (const m of [
       420,
       720,
@@ -567,7 +569,7 @@ export function nextSharedVisit(village: VillageState, at: ZonedDate, conflicts:
 }
 
 function visitReserve(village: VillageState, at: ZonedDate, conflicts: ReadonlySet<string>, free: number) {
-  if (free <= 0 || (village.villagers.length < 2 && !tripParticipant(village, at))) return 0;
+  if (free <= 0 || (village.villagers.length < 2 && !tripParticipants(village, at).length)) return 0;
   const minutes = nextSharedVisit(village, at, conflicts);
   // Even a cheap decision triggers the minimum spacing before the next review.
   if (minutes * 60000 < VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs) return free;

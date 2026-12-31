@@ -56,7 +56,14 @@ export type VillageVisitorView = VillageVillagerView & {
   met: boolean;
   firstMetAt?: string;
   visitsEnabled: boolean;
-  visit?: { arrivedAt: string; leavesAt: string; offerHome: boolean; stayingWithPlayer: boolean; introductory?: true };
+  visit?: {
+    venueId?: string;
+    arrivedAt: string;
+    leavesAt: string;
+    offerHome: boolean;
+    stayingWithPlayer: boolean;
+    introductory?: true;
+  };
 };
 
 export type VillageNpcView = {

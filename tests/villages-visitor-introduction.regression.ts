@@ -16,8 +16,8 @@ import {
 import {
   introductoryVisitorStay,
   settleVisitorTrip,
-  visitingCharacter,
-  visitorPosition,
+  visitingCharacters,
+  visitorPositions,
 } from "../packages/villages/src/server/domain/rules/visitors.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import {
@@ -394,14 +394,14 @@ assert.equal(state.visitors[0]!.trip!.leavesAt, new Date(Date.parse(scene.endedA
 assert.equal(state.visitors[0]!.trip!.venueId, venue.id);
 assert(introductoryVisitorStay(state, state.visitors[0]!));
 assert.equal(coerceVillageState(state).visitors![0]!.trip!.venueId, venue.id, "Preferred visit Venue survives saving");
-assert.equal(visitorPosition(state, new Date(scene.endedAt), new Map())?.venueId, venue.id);
+assert.equal(visitorPositions(state, new Date(scene.endedAt), new Map())[0]?.venueId, venue.id);
 const leavesAt = Date.parse(state.visitors[0]!.trip!.leavesAt);
-assert.equal(visitingCharacter(state, new Date(leavesAt - 1))?.characterId, PROFESSOR_MARI_ID);
-assert.equal(visitingCharacter(state, new Date(leavesAt)), undefined);
+assert.equal(visitingCharacters(state, new Date(leavesAt - 1))[0]?.characterId, PROFESSOR_MARI_ID);
+assert.equal(visitingCharacters(state, new Date(leavesAt))[0], undefined);
 const night = new Date(scene.endedAt);
 night.setUTCHours(23, 0, 0, 0);
 assert.equal(
-  visitorPosition({ ...state, timeZone: "UTC" }, night, new Map()),
+  visitorPositions({ ...state, timeZone: "UTC" }, night, new Map())[0],
   undefined,
   "Mari stays off-map overnight",
 );

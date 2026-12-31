@@ -17,7 +17,7 @@ import { canOccupyZone, resolveVenueZone, zoneClosed } from "../../domain/rules/
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity, villagePresence } from "../../domain/rules/village-projections.js";
 import { activeOuting } from "../../domain/rules/outing-presence.js";
-import { cardCharacters, visitorLodging, visitingCharacter, visitorPosition } from "../../domain/rules/visitors.js";
+import { cardCharacters, visitorLodging, visitorPositions } from "../../domain/rules/visitors.js";
 import { settleTripsForAttendance } from "./visitor-trips.js";
 import {
   exactSnapshotTransition,
@@ -167,25 +167,25 @@ export function createVillageSnapshot({
                   ?.incarnation,
           )
         : undefined;
-    const position = introductionVisitor
-      ? {
-          person: introductionVisitor,
-          venueId: residenceAccess!.placeId,
-          zoneId: residenceAccess!.zoneId!,
-          name: capturedVenue!.name,
-          sleeping: false,
-        }
-      : visitorPosition(village, now, presence);
-    const visit = position?.sleeping ? undefined : position;
-    const ordinaryVisitor = visitingCharacter(village, now);
-    const visiting = introductionVisitor ?? ordinaryVisitor;
-    const trip = visiting?.trip;
+    const positions = introductionVisitor
+      ? [
+          {
+            person: introductionVisitor,
+            venueId: residenceAccess!.placeId,
+            zoneId: residenceAccess!.zoneId!,
+            name: capturedVenue!.name,
+            sleeping: false,
+          },
+        ]
+      : visitorPositions(village, now, presence);
+    const awake = positions.filter((position) => !position.sleeping);
+    const visit = awake.find((position) => !position.person.firstMetAt) ?? awake[0];
     const visitors = village.visitors?.map((visitor) => {
       const card = cardsById.get(visitor.characterId);
-      const stayingWithPlayer =
-        visiting === visitor && trip?.lodging?.hostId === "player" && !!visitorLodging(village, visitor, now);
-      const canSeeTrip =
-        trip && visiting === visitor && visitor.firstMetAt && (visit?.person === visitor || stayingWithPlayer);
+      const trip = visitor.trip;
+      const position = awake.find((pos) => pos.person === visitor);
+      const stayingWithPlayer = trip?.lodging?.hostId === "player" && !!visitorLodging(village, visitor, now);
+      const canSeeTrip = trip && visitor.firstMetAt && (position || stayingWithPlayer);
       return {
         ...projectVillager(
           visitor,
@@ -202,6 +202,7 @@ export function createVillageSnapshot({
         ...(canSeeTrip
           ? {
               visit: {
+                ...(position ? { venueId: position.venueId } : {}),
                 arrivedAt: trip.arrivedAt,
                 leavesAt: trip.leavesAt,
                 stayingWithPlayer,

@@ -161,14 +161,12 @@ export function ResidentsScreen({
           visitorActions={
             visitor?.met ? (
               <>
-                {visitor.visit && snapshot?.visitorNotice ? (
+                {visitor.visit?.venueId && snapshot ? (
                   <button
                     type="button"
                     onClick={async () => {
                       if (!(await canLeaveDocument())) return;
-                      const venue = snapshot.settings.venues.find(
-                        (entry) => entry.id === snapshot.visitorNotice?.venueId,
-                      );
+                      const venue = snapshot.settings.venues.find((entry) => entry.id === visitor.visit?.venueId);
                       if (venue) openVenue(venue);
                     }}
                   >
