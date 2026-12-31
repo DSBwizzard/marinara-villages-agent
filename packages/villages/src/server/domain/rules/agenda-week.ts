@@ -5,6 +5,7 @@ import {
   flexibleAgendaBlock,
   normalizeAgendaNap,
   readAgendaPurpose,
+  restingAgendaBlock,
   scheduledAgendaActivity,
 } from "./agenda-flexibility.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
@@ -168,9 +169,7 @@ function withRecurringRest(
   blocks: VillageAgendaBlock[],
   restoreAfter: number,
 ) {
-  const windows = base.filter(
-    (block) => (block.restKind || block.activity === "Sleeping") && !flexibleAgendaBlock(block),
-  );
+  const windows = base.filter((block) => restingAgendaBlock(block) && !flexibleAgendaBlock(block));
   if (!windows.length || agenda.repairedDays?.includes(key)) return blocks;
   let result = blocks;
   // Existing commitments keep their times when composing a dated plan with recurring sleep.
@@ -236,8 +235,7 @@ export function ordinaryAgendaBlocksFor(
     const sleep = (agenda.week?.[weekday] ?? []).filter(
       (row) =>
         (includeRecurringRest && fixedRestAgendaBlock(row)) ||
-        row.restKind === "sleep" ||
-        (row.activity === "Sleeping" && !flexibleAgendaBlock(row)),
+        (restingAgendaBlock(row) && (row.restKind === "sleep" || !flexibleAgendaBlock(row))),
     );
     return withRecurringRest(agenda, key, sleep, openDay(), 0);
   }

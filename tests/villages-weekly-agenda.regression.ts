@@ -2087,7 +2087,13 @@ await runCase("weekly-agenda/compact-context", () => {
   assert(readsetVenues.find((v) => v.id === "market-11")?.zones.includes("exterior"));
   assert(!JSON.stringify(agendaWeek(world, "mara", when, true)).includes("recentChanges"));
 
-  const storedRest = { ...day[1]!, activity: "Settling down to sleep" };
+  for (const activity of ["Studying sleep patterns", "Dormant trees", "Estudiar el sueño", "Settling down to sleep"]) {
+    agenda.plannedDays[tomorrow] = [day[0]!, { ...day[1]!, activity }, day[2]!];
+    assert.deepEqual(sceneAgendaContext(world, cast, when, "mill", knownPlaces).available?.mara?.[tomorrow], [
+      [720, 900],
+    ]);
+  }
+  const storedRest = { ...day[1]!, activity: "Settling down to sleep", restKind: "sleep" as const };
   agenda.plannedDays[tomorrow] = [day[0]!, storedRest, day[2]!];
   assert.deepEqual(sceneAgendaContext(world, cast, when, "mill", knownPlaces).available?.mara?.[tomorrow], []);
   agenda.plannedDays[tomorrow] = [day[0]!, { ...storedRest, purpose: "ordinary" as const }, day[2]!];
