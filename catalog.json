@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T03:11:51.266Z",
+  "generatedAt": "2026-12-31T17:08:30.095Z",
   "packages": [
     {
       "manifest": {
@@ -424,7 +424,7 @@
         "id": "cards",
         "name": "Marinara Cards",
         "description": "Mix First Message and Professor Mari cards in a 60-card deck and duel seven Maris.",
-        "version": "0.6.9",
+        "version": "0.6.10",
         "engine": {
           "min": "2.5.3",
           "maxExclusive": "4.0.0"
@@ -446,8 +446,6 @@
           },
           "assets": {
             "paths": [
-              "people.png",
-              "objects.png",
               "mari-golden.webp",
               "fm-s6.webp",
               "fm-s7.webp",
@@ -462,7 +460,7 @@
               "fm-d1.webp",
               "fm-d2.webp",
               "fm-d3.webp",
-              "fm-d4.webp",
+              "art-d4.webp",
               "fm-d5.webp",
               "fm-d6.webp",
               "fm-d7.webp",
@@ -473,7 +471,7 @@
               "fm-c2.webp",
               "fm-c3.webp",
               "fm-c4.webp",
-              "fm-c5.webp",
+              "art-c5.webp",
               "fm-c6.webp",
               "fm-c7.webp",
               "fm-c8.webp",
@@ -698,6 +696,7 @@
               "art-sc.webp",
               "art-sd.webp",
               "art-tn.webp",
+              "art-dl.webp",
               "city-map-portrait.webp",
               "city-rooms-portrait.webp",
               "city-map-wide.webp",
@@ -727,18 +726,8 @@
           },
           {
             "path": "client.js",
-            "sha256": "d53b34e5f71fa6a6b38a99e0655f8f67b7b987dc20d163ec769583885171ee02",
-            "bytes": 1691814
-          },
-          {
-            "path": "people.png",
-            "sha256": "bab659ac3dbaf0395c88a45bb9992f763c649550c478f7c230bf3f1ad59f178e",
-            "bytes": 3838264
-          },
-          {
-            "path": "objects.png",
-            "sha256": "bd9dc9787fb7f46ad4670b94ea4a0a59b627647a0950230d10d79abea643d16a",
-            "bytes": 2987722
+            "sha256": "2fe449d1ca2a7dd2823d00934ad5ed35814f8289c91e205af030fca611e88ef8",
+            "bytes": 1717749
           },
           {
             "path": "mari-golden.webp",
@@ -811,9 +800,9 @@
             "bytes": 152532
           },
           {
-            "path": "fm-d4.webp",
-            "sha256": "2b8f5142168a44850fdf2702b09123691c9bb8009734e058d712a8f7edfbaa81",
-            "bytes": 109640
+            "path": "art-d4.webp",
+            "sha256": "4e098037b36751138208dba07b1ee852920ab2fe088bf109949e55aeba056d44",
+            "bytes": 510588
           },
           {
             "path": "fm-d5.webp",
@@ -866,9 +855,9 @@
             "bytes": 168990
           },
           {
-            "path": "fm-c5.webp",
-            "sha256": "917cc47915b53c0b9cd7979dadbf1a4113ec308adc0852dd820760ff190e97da",
-            "bytes": 195116
+            "path": "art-c5.webp",
+            "sha256": "fea9de92352e56b0df4ec3e8e5cd39b433692a5bdd7a0aea5571dd9881c8c8e4",
+            "bytes": 557524
           },
           {
             "path": "fm-c6.webp",
@@ -1107,8 +1096,8 @@
           },
           {
             "path": "fm-rq.webp",
-            "sha256": "b06c641136d4819a67a9fa6de2d43af10a4b855a08927f38a28305b97c763739",
-            "bytes": 178752
+            "sha256": "375476188f3be405e36ef257b40cddffa71934db4de2ad222a72f0669c624b37",
+            "bytes": 1202316
           },
           {
             "path": "fm-px.webp",
@@ -1332,8 +1321,8 @@
           },
           {
             "path": "art-f10.webp",
-            "sha256": "a330ac2144c5a937e5da4d749fbfb8c0e2f9886323565f5ae9d0820db8e0c08b",
-            "bytes": 191880
+            "sha256": "43c84652f0ba1afa7252feec0cacb09c8aad05f0a8492fadc503cb79ee368dc7",
+            "bytes": 573358
           },
           {
             "path": "art-f11.webp",
@@ -1342,13 +1331,13 @@
           },
           {
             "path": "art-f12.webp",
-            "sha256": "e8c19c084674084c00fb7f90f4dcc1f0518351c906e09d0b7d901a73896ae8a8",
-            "bytes": 598058
+            "sha256": "3a97107de43382d8c1891eca7a056fd42feb10dc24f2e2d174171aa9d1b6f849",
+            "bytes": 610302
           },
           {
             "path": "art-f13.webp",
-            "sha256": "ebf633da2f00e4e69560cdce9041fbf461e67e10f273fbb8a37114bbf165ad53",
-            "bytes": 508256
+            "sha256": "b5e3327ef66f920646129d38edbbf30e32e0e51796b3ef0b9059d49a17ef8a8f",
+            "bytes": 546682
           },
           {
             "path": "art-f14.webp",
@@ -1357,8 +1346,8 @@
           },
           {
             "path": "art-f15.webp",
-            "sha256": "b37d8a6d20a9dd51dc1484604a04111ac9c235ed3734319760bb0e0bdc2438f3",
-            "bytes": 457858
+            "sha256": "60dd19dde84b4440447005e7a898e9e1c36374e8ccbe95c16f0a11ef4741157c",
+            "bytes": 511276
           },
           {
             "path": "art-f16.webp",
@@ -1991,6 +1980,11 @@
             "bytes": 394028
           },
           {
+            "path": "art-dl.webp",
+            "sha256": "872cdfccc10c2225305c57c005e3303dc63e86374ba6fdb6bc94b0bd6493eb54",
+            "bytes": 517692
+          },
+          {
             "path": "city-map-portrait.webp",
             "sha256": "6d1c22d699c414367bbe4c978a663e00774465522e3387cc5fced3f67b62b07e",
             "bytes": 628944
@@ -2014,9 +2008,9 @@
       },
       "category": "misc",
       "artifact": {
-        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-c8998d42d9664418/cards-0.6.9-c8998d42d9664418.zip",
-        "bytes": 99394908,
-        "sha256": "c8998d42d966441829dcb95d19cd9588c51abf3d673d6daf5633da807e9cebf2"
+        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-179f200c255ff33f/cards-0.6.10-179f200c255ff33f.zip",
+        "bytes": 95506618,
+        "sha256": "179f200c255ff33fa7bb633d3c6a006d19f249c10c3194e24c2c4b8fecd3957c"
       }
     }
   ],
