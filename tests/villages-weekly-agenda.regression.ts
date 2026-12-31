@@ -35,6 +35,7 @@ import { arrangementRepairRecords } from "../packages/villages/src/server/domain
 import { agendaRepairRecords, applyAgendaRepair } from "../packages/villages/src/server/domain/rules/repair-agenda.js";
 import {
   activityMoments,
+  followupInWindow,
   followupMoments,
   keepsakeAvailable,
   recordSceneFollowup,
@@ -1805,6 +1806,34 @@ await runCase("weekly-agenda/agreement", () => {
     resident: { id: "mara", incarnation: state.villagers[0].incarnation },
     playerIncarnation: continuityActor(state, "player")!.incarnation,
   };
+  const decided = structuredClone(state);
+  recordSceneFollowup(decided, {
+    ...scene,
+    status: "closed",
+    endReason: "player",
+    endedAt: planning.endedAt,
+    submissions: [
+      {
+        id: "agreement",
+        at: planning.endedAt,
+        message: propose,
+        mode: "chat",
+        targetId: "",
+        requestFingerprint: "",
+        acceptance: { status: "applied", rejected: [] },
+        episodeId: result.episode!.id,
+      },
+    ],
+  });
+  const [single] = Object.values(
+    coerceVillageState(JSON.parse(JSON.stringify(decided))).residentPlans.activities ?? {},
+  );
+  assert(single?.basisVersion, "One shared agreement can matter.");
+  assert(followupInWindow(single, due));
+  assert(!followupInWindow(planning, due));
+  assert(followupMoments(decided, single, due.toISOString()).length);
+  assert.deepEqual(followupMoments(cancelledBooking, single, due.toISOString()), []);
+  assert.deepEqual(followupMoments(decided, single, afterMeeting), []);
   assert(followupMoments(state, planning, planning.endedAt).length);
   // A booking alone can't prove attendance. Supply the receipt produced
   // by ordinary Send (covered in scene-scheduling) on an independent copy.
@@ -2289,6 +2318,20 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         [["Look through maps", "agreed"]],
       );
       const bookedWorld = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      const agreed = structuredClone(bookedWorld);
+      const oneTurn = coerceSession({
+        ...host.scene(),
+        status: "closed",
+        endReason: "player",
+        endedAt: new Date().toISOString(),
+      });
+      oneTurn.submissions = oneTurn.submissions.slice(-1);
+      recordSceneFollowup(agreed, oneTurn);
+      const [followup] = Object.values(agreed.residentPlans.activities ?? {});
+      assert(followup?.basisVersion, "The editor's appointment receipt preserves the witnessed offer.");
+      assert(followupMoments(agreed, followup, tomorrow + "T11:00:00.000Z").length);
+      agreed.residentPlans.appointments![0]!.cancelled = true;
+      assert.deepEqual(followupMoments(agreed, followup, tomorrow + "T11:00:00.000Z"), []);
       const present = captureSceneAttendance(bookedWorld, "mill", new Date(tomorrow + "T12:30:00Z")).occupants.find(
         (row) => row.characterId === "mara",
       );

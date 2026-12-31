@@ -348,7 +348,7 @@ export function sceneAgendaContext(
     ...(latest ? { recentChange } : {}),
   };
 }
-function agendaViews(world: VillageState, holder: NonNullable<ReturnType<typeof continuityActor>>, now: Date) {
+export function agendaViews(world: VillageState, holder: NonNullable<ReturnType<typeof continuityActor>>, now: Date) {
   return continuityViews(
     world.continuity,
     holder,
@@ -625,6 +625,10 @@ export function meetingHere(world: VillageState, scene: VenueScene, now: Date) {
   return { actorId: eligible.resident.id, booking: eligible.id };
 }
 
+export function appointmentTerms(world: VillageState, id: string) {
+  const termsId = world.continuity.records.find((row) => row.id === id)?.offer?.termsVersionId;
+  return world.continuity.versions.find((row) => row.id === termsId);
+}
 export function recalledAppointment(world: VillageState, view: ContinuityView, now: ZonedDate) {
   const holder = view.holder;
   if (
@@ -635,8 +639,9 @@ export function recalledAppointment(world: VillageState, view: ContinuityView, n
     !view.offer?.participants.some((person) => person.id === holder.id && person.incarnation === holder.incarnation)
   )
     return;
-  const termsId = world.continuity.records.find((row) => row.id === view.id)?.offer?.termsVersionId;
-  const terms = world.continuity.versions.find((row) => row.id === termsId)?.agenda;
+  const version = appointmentTerms(world, view.id);
+  const terms = version?.agenda,
+    termsId = version?.id;
   if (terms?.kind !== "offer" || (holder.id !== "player" && holder.id !== terms.actorId)) return;
   const booking = world.residentPlans.appointments?.find((row) => row.id === view.id);
   const repaired = world.residentPlans.appointmentRepairs?.[view.id];

@@ -25,7 +25,12 @@ import { continuityContextScopeKey } from "../../domain/rules/continuity-context
 import { protectedGenerationSources } from "../../domain/rules/episodes.js";
 import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
-import { activityMoments, followupMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
+import {
+  activityMoments,
+  followupMoments,
+  followupInWindow,
+  keepsakeAvailable,
+} from "../../domain/rules/activity-followup.js";
 import {
   activityDate,
   emptyEventAttempts,
@@ -1347,7 +1352,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           for (const row of Object.values(state.residentPlans.activities ?? {}).toReversed()) {
             if (
               row.outcome !== "pending" ||
-              now.getTime() - Date.parse(row.endedAt) > 86_400_000 ||
+              !followupInWindow(row, now) ||
               conflicts.has(row.resident.id) ||
               !followupMoments(state, row, now.toISOString()).length
             )
@@ -1708,6 +1713,18 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           checkpointId,
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });
+            if (input.context.activity) {
+              const activity = latest.residentPlans.activities?.[input.context.narration.opportunity.id];
+              const at = villageNow();
+              if (
+                !activity ||
+                !followupInWindow(activity, at) ||
+                !followupMoments(latest, activity, at.toISOString()).length
+              ) {
+                if (input.catchup) throw new ReturnOpportunityUnavailable("The reason for following up changed.");
+                throw new ObsoleteBackgroundWork("The reason for following up changed.");
+              }
+            }
             checkOffers(latest);
             assertCurrent(latest, input);
             const conflicts = absentPlayerConflicts(

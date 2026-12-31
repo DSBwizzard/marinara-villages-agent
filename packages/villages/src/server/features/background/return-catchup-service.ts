@@ -1,3 +1,4 @@
+import { followupInWindow } from "../../domain/rules/activity-followup.js";
 import { discardNarrativeClaims } from "../../domain/rules/sleeping-zone-touches.js";
 import { continuousLife } from "../../../shared/helpers/activity-policy.js";
 import { lifeRequestAvailable, simulationAbsence, simulationRunsHidden } from "../../domain/rules/event-attempts.js";
@@ -63,8 +64,7 @@ export async function existingReturnActivities(
     (row) =>
       row.outcome === "pending" &&
       state.residentPlans.activities?.[row.id]?.outcome === "pending" &&
-      Date.parse(row.endedAt) <= at.getTime() &&
-      at.getTime() - Date.parse(row.endedAt) <= 86_400_000,
+      followupInWindow(row, at),
   );
   for (const row of candidates) {
     if ((await job("resident-planning", "activity:" + row.id))?.seed === state.seed) queued.add(row.id);

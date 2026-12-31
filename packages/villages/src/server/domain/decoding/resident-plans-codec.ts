@@ -111,6 +111,7 @@ export const pendingInvitation = z
   );
 export type PendingInvitation = z.infer<typeof pendingInvitation>;
 const activityResult = {
+  basisVersion: id.optional(),
   sceneId: id,
   endedAt: z.iso.datetime(),
   outcome: z.enum(["pending", "quiet", "letter"]),

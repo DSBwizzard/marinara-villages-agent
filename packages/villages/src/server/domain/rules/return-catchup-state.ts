@@ -10,7 +10,7 @@ import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
 import { activityUsed, localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
-import { followupMoments } from "./activity-followup.js";
+import { followupMoments, followupInWindow } from "./activity-followup.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { settleElapsedMeetups } from "./social-rules.js";
 import { settleMissedInvitedVisit } from "./visitors.js";
@@ -119,7 +119,6 @@ export function discoverReturnBatch(
         .toReversed()
         .find((saved) => {
           const live = state.residentPlans.activities?.[saved.id];
-          const ended = Date.parse(saved.endedAt);
           return (
             historical.villagers.some(
               (person) => person.characterId === saved.resident.id && person.incarnation === saved.resident.incarnation,
@@ -127,8 +126,7 @@ export function discoverReturnBatch(
             !alreadyQueued.has(saved.id) &&
             live?.outcome === "pending" &&
             saved.outcome === "pending" &&
-            ended <= now.getTime() &&
-            now.getTime() - ended <= 86_400_000 &&
+            followupInWindow(saved, now) &&
             followupMoments(state, live, now.toISOString()).length
           );
         });
