@@ -1124,12 +1124,29 @@ export function narrationContinuityContext(
       hit?.primary,
     );
   };
-  const letters =
-    privateVisit &&
+  // Someone elsewhere in the venue is not a listener. Keep the actual
+  // two-person audience for both the letter lookup and its provenance.
+  const aloneTogether =
+    searchShared &&
     !opening &&
-    !passage?.meetLocal &&
+    !focusedActorId &&
+    !passage.meetLocal &&
     !scene.unawareOccupants?.length &&
-    directCorrespondence(state, actors, history.correspondence ?? [], recallInput, !scene.submissions.length);
+    writerIds.length === 1 &&
+    audience.length === 2 &&
+    audience.includes(writerIds[0]) &&
+    actorIds.every((id) => audience.includes(id) || !!contactPosition(scene, id));
+  const firstExchange = aloneTogether && !transcript.some((p) => p.block.sharedExchange?.player);
+  const letters =
+    aloneTogether &&
+    directCorrespondence(
+      state,
+      historyHolders,
+      history.correspondence ?? [],
+      recallInput,
+      privateVisit && !scene.submissions.length,
+      firstExchange ? local : undefined,
+    );
   // A solo return can recall one observation of this exact place. Reuse the
   // filtered Scene sources and the ordinary recall allowance, never Room truth.
   const placeMemory = () => {
@@ -1219,7 +1236,23 @@ export function narrationContinuityContext(
       ],
     };
   };
-  const historical = completeExchange(conversation) ?? placeMemory();
+  // A local can have answered entirely in prose. An intact witnessed
+  // passage preserves the exchange without turning narration into speech.
+  const priorLocalExchange = (): ReturnType<typeof recalledContributions> => {
+    const id = writerIds[0];
+    if (!firstExchange || !metNpcs?.has(id)) return;
+    const last = contributions.findLast(({ view, intactNarration }) => {
+      if (!intactNarration || view.sceneId === scene.id || view.at >= at) return false;
+      const episode = episodesById.get(view.id)!;
+      return (
+        episode.segments.every((line) => line.heardBy.every((listener) => audience.includes(listener))) &&
+        historyHolders.every((h) => episode.actors.some((a) => a.id === h.id && a.incarnation === h.incarnation)) &&
+        episode.segments.some((line) => line.contributorId === id)
+      );
+    });
+    return last && { primary: last.view };
+  };
+  const historical = completeExchange(conversation) ?? priorLocalExchange() ?? placeMemory();
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
   for (const { npc, met } of npcCandidates)

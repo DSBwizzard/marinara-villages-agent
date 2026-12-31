@@ -2984,6 +2984,7 @@ await runCase("scene-passage/visitor", async () => {
   }
 });
 await runCase("scene-passage/meet-from-do", async () => {
+  const clockStart = Date.now();
   const empty = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
@@ -3045,8 +3046,9 @@ await runCase("scene-passage/meet-from-do", async () => {
       finishReason: "stop",
     });
     await send(empty, "ask", "Any trouble?");
-    empty.model.chatComplete = async () => ({ content: "The baker nods.", finishReason: "stop" });
+    empty.model.chatComplete = async () => ({ content: "Nola Vale: The baker nods.", finishReason: "stop" });
     const back = await send(empty, "respond", "It was the old ferryman.");
+    assert(episode(empty, "respond").e.segments.some((line) => line.contributorId === admission!.npc.id));
     await returnToMill(empty, back);
     let returns = 0;
     empty.model.chatComplete = async (messages) => {
@@ -3059,6 +3061,7 @@ await runCase("scene-passage/meet-from-do", async () => {
       );
       return { content: "[meet Nola | Baker] The baker waves.", finishReason: "stop" };
     };
+    mock.timers.tick(60000);
     const returned = await send(empty, "return-baker", "I look for Nola to collect the rosemary rolls.", "do");
     assert.equal(returns, 1);
     assert(!JSON.stringify(returned.lines).includes("[meet "));
@@ -3078,15 +3081,23 @@ await runCase("scene-passage/meet-from-do", async () => {
       cold.model.chatComplete = async (messages) => {
         returns++;
         assert(messages.some((m) => m.content.includes("The baker waves.")));
+        const prompt = messages.map((m) => m.content).join("\n");
+        assert(
+          prompt.includes("Earlier exchange") &&
+            prompt.includes("It was the old ferryman.") &&
+            prompt.includes("The baker nods."),
+          prompt.slice(-1400),
+        );
         return { content: "The baker sets down the rolls.", finishReason: "stop" };
       };
-      await send(cold, "after-return", "Is the bag ready?");
+      await send(cold, "after-return", "¿Qué tal?");
       assert.equal(returns, 2);
       assert(episode(cold, "after-return").view(original).length);
     } finally {
       await cold.stop();
     }
   } finally {
+    mock.timers.setTime(clockStart);
     await empty.stop();
   }
   const home = await packagedSceneServer({

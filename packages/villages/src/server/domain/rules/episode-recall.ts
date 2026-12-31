@@ -246,6 +246,7 @@ export type WitnessedContribution = {
   id?: string;
   text: string;
   formerSpeaker?: string;
+  intactNarration?: true;
   suggestsPlan?: true;
 };
 
@@ -491,7 +492,7 @@ export function sharedSceneExchange(
     reply.length &&
     episode.segments.every((line) => line.kind === "narration" && !line.contactReport && !line.soundOnly)
   ) {
-    contributions.push({ view, input: false, text: reply.join("\n\n") });
+    contributions.push({ view, input: false, text: reply.join("\n\n"), intactNarration: true });
   }
   return {
     splitAudience,
@@ -826,6 +827,7 @@ export function directCorrespondence(
   rows: NonNullable<ReturnType<typeof selectEpisodeHistory>["correspondence"]>,
   query: string,
   recent: boolean,
+  firstExchangeAt?: Date,
 ) {
   const writing = new Map<string, (typeof rows)[number]>(),
     reading = new Map<string, (typeof rows)[number]>();
@@ -868,6 +870,7 @@ export function directCorrespondence(
     return [
       {
         parts: [sent, read, reply, ...(opened ? [opened] : [])],
+        openedAt: opened?.view.at,
         exchange: {
           at: sent.view.at,
           playerWrote: read.view.letters![0].text,
@@ -880,13 +883,28 @@ export function directCorrespondence(
   const match = rankRecallText(pairs, query, ({ exchange }) =>
     [exchange.playerWrote, exchange.residentReplied].join("\n"),
   )[0];
-  if (!match || (!match.score && !recent)) return;
+  if (!match) return;
+  // An unread reply must not hide the last exchange both people know.
+  // Limit an unprompted reminder on a resumed visit to the last 24 hours.
+  let pair = match.row;
+  if (!match.score && !recent) {
+    if (!firstExchangeAt) return;
+    const now = firstExchangeAt.getTime();
+    const opened = pairs
+      .filter(({ openedAt }) => {
+        const elapsed = now - Date.parse(openedAt ?? "");
+        return elapsed >= 0 && elapsed <= 86_400_000;
+      })
+      .sort((a, b) => b.openedAt!.localeCompare(a.openedAt!))[0];
+    if (!opened) return;
+    pair = opened;
+  }
   const provenance: Record<string, string[]> = {};
-  for (const { episode, view } of match.row.parts) {
+  for (const { episode, view } of pair.parts) {
     const projection = projectEpisodeRecall(state, episode, view, actors, actors, new Map(), () => "");
     for (const [key, units] of Object.entries(projection.provenance)) (provenance[key] ??= []).push(...units);
   }
-  return { provenance, episodeIds: match.row.parts.map((r) => r.episode.id), exchange: match.row.exchange };
+  return { provenance, episodeIds: pair.parts.map((r) => r.episode.id), exchange: pair.exchange };
 }
 
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
