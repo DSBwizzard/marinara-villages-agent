@@ -1,4 +1,4 @@
-// Test cases: scene-proposals/gesture-before-cue, scene-proposals/planning, scene-proposals/continued-invitation, scene-proposals/room-offer, scene-proposals/counter
+// Test cases: scene-proposals/sharing, scene-proposals/gesture-before-cue, scene-proposals/planning, scene-proposals/continued-invitation, scene-proposals/room-offer, scene-proposals/counter
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -34,11 +34,57 @@ const terms = {
   startMinute: 540,
   endMinute: 600,
 };
-async function fixture() {
+import { agendaFixture } from "./helpers/agenda.fixture.js";
+async function fixture(outings = false) {
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
       world.spontaneousEvents = false;
+      if (outings) {
+        const mill = world.venues[0]!;
+        mill.category = "Grain mill";
+        mill.zones!.find((z) => z.id === "common")!.access!.mode = "public";
+        world.villagers[0]!.agenda = agendaFixture({
+          generatedAt: new Date().toISOString(),
+          day: [
+            {
+              startMinute: 0,
+              endMinute: 720,
+              activity: "At the mill",
+              venueId: "mill",
+              zoneId: "common",
+              flexible: true,
+              purpose: "ordinary",
+            },
+            {
+              startMinute: 720,
+              endMinute: 780,
+              activity: "Hidden household errand",
+              venueId: "",
+              purpose: "ordinary",
+              flexible: true,
+            },
+            {
+              startMinute: 780,
+              endMinute: 900,
+              activity: "Carve a weather vane",
+              venueId: "mill",
+              zoneId: "common",
+              flexible: true,
+              purpose: "ordinary",
+            },
+            {
+              startMinute: 900,
+              endMinute: 1440,
+              activity: "Sleeping",
+              venueId: "",
+              restKind: "sleep",
+              purpose: "rest",
+              essential: true,
+            },
+          ],
+        });
+      }
       world.venues[0].access!.managerIds = ["player"];
       const home = residence("guesthouse", "residence");
       for (const zone of home.zones!) zone.description ||= "A clean place to rest.";
@@ -147,6 +193,62 @@ await runCase("scene-proposals/room-offer", async () => {
     assert(!state.residences.some((move) => move.agreement));
   } finally {
     await host.stop();
+  }
+});
+await runCase("scene-proposals/sharing", async () => {
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T10:00:00.000Z") });
+  const { host, world, send } = await fixture(true);
+  try {
+    const entries = async () => playerAgenda(await world(), new Date()).days[0]!.entries;
+    const restricted = await world();
+    const room = restricted.venues[0]!.zones!.find((z) => z.id === "common")!;
+    room.kind = "personal";
+    assert.ok(
+      scenePlanningContext(restricted, host.scene(), ["mara"], new Date())[0]!.shares.every((s) => s.available),
+    );
+    room.kind = "public";
+    room.ownerId = "mara";
+    assert.ok(
+      scenePlanningContext(restricted, host.scene(), ["mara"], new Date())[0]!.shares.every((s) => s.available),
+    );
+    await send(
+      "What are you up to?",
+      "Mara: “I might carve something later.”",
+      ["[share number]", "Carve a weather vane"],
+      ["Hidden household errand"],
+    );
+    assert.equal((await entries()).length, 0);
+    await send("This afternoon?", "Mara: [share 2] “I’ll be at the mill carving a weather vane from one to three.”", [
+      "13:00–15:00",
+    ]);
+    const entry = (await entries()).find((e) => e.source === "told")!;
+    assert.deepEqual(
+      [entry.actorId, entry.startMinute, entry.endMinute, entry.activity],
+      ["mara", 780, 900, "Carve a weather vane"],
+    );
+    const line = host.scene().lines.at(-1)!;
+    assert(!line.content.includes("[share"));
+    assert.equal(line.suggestsPlan, undefined);
+    const saved = await world();
+    assert.equal(saved.residentPlans.appointments?.length ?? 0, 0);
+    repairSceneLine(
+      saved,
+      saved.episodes.records.at(-1)!.id + ":" + line.id,
+      "Mara never gave an hour.",
+      "correct-share",
+      new Date().toISOString(),
+    );
+    assert.equal(playerAgenda(saved, new Date()).days[0]!.entries.length, 0);
+    await send("Could I stop by?", "Mara: [share 1] “I’m free from now until three.”", ["Free time"]);
+    const free = (await entries()).find((e) => e.source === "free")!;
+    assert.deepEqual([free.startMinute, free.endMinute], [601, 900]);
+    assert.equal((await entries()).length, 2);
+    await send("And later?", "Mara: [share 99] “I haven’t decided.”", []);
+    assert.equal((await entries()).length, 2);
+    assert(!host.scene().lines.some((l) => l.content.includes("[share")));
+  } finally {
+    await host.stop();
+    mock.timers.reset();
   }
 });
 await runCase("scene-proposals/gesture-before-cue", async () => {

@@ -34,6 +34,7 @@ import {
 } from "./venue-access.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
+import { roomRole } from "./life-opportunities.js";
 import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { villageWorldScope } from "./village-identity.js";
@@ -164,6 +165,14 @@ function planningDays(
     return {
       date: agendaDateKey(day),
       weekday: VILLAGE_WEEKDAYS[(day.getDay() + 6) % 7]!,
+      outings: blocks.filter(
+        (b) =>
+          b.venueId &&
+          b.purpose === "ordinary" &&
+          flexibleAgendaBlock(b) &&
+          !restingAgendaBlock(b) &&
+          (offset || b.startMinute > local.getHours() * 60 + local.getMinutes()),
+      ),
       shifts: blocks.filter((block) => block.purpose === "work"),
       free: agendaPersonalPlansPending(agenda, agendaDateKey(day))
         ? []
@@ -220,7 +229,49 @@ export function scenePlanningContext(world: VillageState, scene: VenueScene, act
         : "";
     const text = hours + "." + status;
     hoursHere = null;
-    return [{ id, name: resident.cardSnapshot.name, opening, text }];
+    const free = days.find((d) => d.free.length);
+    const shares: NonNullable<NarrationReadset["agendaOptions"]> = [];
+    if (free) {
+      const [startMinute, endMinute] = free.free[0]!;
+      shares.push({
+        actorId: id,
+        activity: "Free time",
+        available: true,
+        time: { date: free.date, startMinute, endMinute, venueId: "" },
+      });
+    }
+    // Offer only a personal activity in an already known public room. An
+    // appointment, a private room or somebody else's plan is never a choice.
+    outing: for (const day of days) {
+      if (agendaPersonalPlansPending(resident.agenda, day.date)) continue;
+      for (const block of day.outings) {
+        const place = findLocation(world, block.venueId);
+        const room = place && resolveVenueZone(place, block.zoneId ?? "exterior");
+        const known = world.worldPlaces.places[block.venueId]?.knownBy;
+        if (
+          !place ||
+          !room ||
+          roomRole(place, room, id) !== "public" ||
+          room.ownerId ||
+          room.access?.accompanied ||
+          (known && (!known.includes("player") || !known.includes(id))) ||
+          !(room.seen || (place.id === scene.placeId && room.id === scene.zoneId)) ||
+          !evaluateZoneAccess(place, room, "player", {
+            at: calendarAt(dateAt(world, now), day.date, block.startMinute),
+            environment: world.narrative,
+          }).allowed
+        )
+          continue;
+        const { startMinute, endMinute, venueId, zoneId, activity } = block;
+        shares.push({
+          actorId: id,
+          activity,
+          time: { date: day.date, startMinute, endMinute, venueId, ...(zoneId && { zoneId }) },
+        });
+        break outing;
+      }
+    }
+    return [{ id, name: resident.cardSnapshot.name, opening, text, shares }];
   });
 }
 

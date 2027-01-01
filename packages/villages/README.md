@@ -288,6 +288,8 @@ Over time, arrangements can grow, shift or wear with use. A recent visit to a pu
 
 When a resident invites you to meet later, **Plan with** and their name can appear after you finish reading. This shortcut lasts until the next reply. Pick a suggested time and place or enter your own. The game checks the options against both calendars and access. An invitation leaves your calendar open.
 
+During ordinary conversation, a resident can share an exact free interval or a personal outing in a known public place. The Agenda records what you heard. A suggestion alone leaves the time open.
+
 You can also select **Plan a time** on a portrait. Choose **Ask about availability** for a particular day or propose an activity, date, time and place. Continue in Say and write your own question. A resident can decline. Confirm an agreed time from the Scene or the Agenda. **Cancel appointment** releases the reservation.
 
 Open a letter to reveal any attached Keepsake. **Mailbox → Keepsakes** collects the gifts you’ve opened. **Generate illustration** uses your configured image connection for that gift. The letter and caption are saved independently.

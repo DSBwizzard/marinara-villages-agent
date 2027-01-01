@@ -524,6 +524,7 @@ export function createSceneWriting({
       reaction: boolean | "named" = false,
       wishSpeakers: string[] = [],
       room?: SceneRoomTargets,
+      agendaOptions?: NarrationReadset["agendaOptions"],
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -539,6 +540,18 @@ export function createSceneWriting({
       );
       return {
         ...readset,
+        ...(agendaOptions?.length &&
+          evidenceIds.includes("spoken-hours") && {
+            agendaOptions,
+            agendaAvailability: Object.fromEntries(
+              agendaOptions
+                .filter((row) => row.available)
+                .map(({ actorId, time }) => [
+                  actorId,
+                  { [time.date]: [[time.startMinute, time.endMinute] as [number, number]] },
+                ]),
+            ),
+          }),
         source: { ...readset.source, ...sceneCompositionFields(inputComposition!) },
         scenePassage: passage && {
           ...passage,
@@ -822,6 +835,10 @@ export function createSceneWriting({
                 ? " Room lines describe results. Use [action player]: only on the witnessed deed itself when credit matters. Never repeat the result."
                 : "")
             : "");
+        const shares =
+          passage.kind === "room" && !passage.privateReply && labels.length
+            ? planning.flatMap((person) => person.shares).slice(0, 23)
+            : [];
         const cue = planning.length
           ? "If " +
             (planning.length === 1 ? planning[0].name : "a resident with listed hours") +
@@ -963,6 +980,35 @@ export function createSceneWriting({
                 : "",
             },
             { text: exchange ? subject : peers ? "" : changes },
+            ...(shares.length
+              ? [
+                  {
+                    evidenceId: "spoken-hours",
+                    optional: "memory" as const,
+                    text: [
+                      "Only when volunteering an exact entry below, put [share number] before that resident’s opening quote. Omit for vague times or invitations.",
+                      ...shares.map(({ actorId, activity, time }, index) => {
+                        const place = time.venueId && findLocation(authority, time.venueId);
+                        return (
+                          index +
+                          1 +
+                          " " +
+                          labels[named.indexOf(actorId)] +
+                          " " +
+                          time.date +
+                          " " +
+                          workTime(time.startMinute) +
+                          "–" +
+                          workTime(time.endMinute) +
+                          " " +
+                          JSON.stringify(activity) +
+                          (place ? " at " + JSON.stringify(place.name) : "")
+                        );
+                      }),
+                    ].join("\n"),
+                  },
+                ]
+              : []),
             ...(wishSpeakers.length
               ? [
                   {
@@ -1028,6 +1074,7 @@ export function createSceneWriting({
                   ),
                 )
               : undefined,
+            shares,
           ),
         };
       }

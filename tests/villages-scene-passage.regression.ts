@@ -4324,6 +4324,32 @@ await runCase("scene-passage/voice", async () => {
   }
   const current = { ...scope, publicLines: true as const };
   const invited = { ...current, kind: "room" as const, planners: ["mara"] };
+  const free = {
+    actorId: "mara",
+    activity: "Free time",
+    available: true as const,
+    time: { date: "2026-11-13", startMinute: 780, endMinute: 840, venueId: "" },
+  };
+  const shared = (index: number, aware = true, options = [free]) =>
+    readScenePassage(
+      "Mara: [share " + index + "] “At one.”",
+      invited,
+      identify,
+      false,
+      undefined,
+      aware,
+      undefined,
+      options,
+    ).value;
+  const ordinary = readScenePassage("Mara: “At one.”", invited, identify).value;
+  assert.deepEqual(shared(0), ordinary);
+  assert.deepEqual(shared(1, false), ordinary);
+  assert.deepEqual(shared(1, true, []), ordinary);
+  assert.deepEqual(shared(1, true, [{ ...free, actorId: "kit" }]), ordinary);
+  assert.ok(shared(1)?.keep?.length);
+  assert(
+    !readScenePassage("Mara: [share 1] “…”", invited, identify, false, undefined, true, undefined, [free]).value?.keep,
+  );
   const ask = "Mara: [plan] “Tomorrow?”";
   const entrance = { ...invited, boundedNotes: true as const };
   const noon =

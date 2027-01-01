@@ -131,7 +131,8 @@ export function narrationSceneNotices(
     ({ version, repaired }) =>
       !repaired &&
       accepted.has(version.id) &&
-      version.agenda?.actorId === turn?.targetId &&
+      (version.agenda?.actorId === turn?.targetId ||
+        (!action && !turn?.plan && turn?.narration?.readset.scenePassage)) &&
       version.agenda?.kind === (turn?.plan ? "offer" : "told"),
   );
   const result = (kind: VenueRecordEvent["kind"], text: string) => {
@@ -140,7 +141,7 @@ export function narrationSceneNotices(
   };
   if (action?.kind === "whisper" && action.proposal) {
     result("memory", episode.personalDecision ? personalOutcomes[episode.personalDecision.choice] : "No new agreement");
-  } else if (action?.kind === "availability") {
+  } else if (action?.kind === "availability" || (!action && !turn?.plan && schedule)) {
     if (schedule) result("memory", schedule.version.agenda?.available ? "Shared availability" : "Shared schedule");
   } else if (turn?.plan) {
     result("request", schedule ? "Confirm the appointment to book it" : "No appointment to confirm. Nothing booked.");

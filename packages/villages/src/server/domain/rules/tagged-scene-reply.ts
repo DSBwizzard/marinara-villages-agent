@@ -466,6 +466,7 @@ export function decodeTaggedSceneReply(
         : undefined,
       !readset.source.scene.unawareOccupants?.length && !meet,
       readset.wishOutcomes,
+      readset.agendaOptions,
     );
     if (!meet || !answer.value) return answer;
     if (!readset.localNpcBeats) return unowned;

@@ -167,6 +167,7 @@ export function readScenePassage(
   player?: { name: string; unique: boolean },
   everyoneAware = true,
   wishOutcomes?: Record<string, string>,
+  agendaOptions?: import("../models/narration-model.js").NarrationReadset["agendaOptions"],
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -427,12 +428,14 @@ export function readScenePassage(
     contributorId?: string;
     readingBeat?: string;
     suggestsPlan?: true;
+    shareAgenda?: true;
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
     requires?: string[];
   }[] = [];
   const results: { line: (typeof segments)[number]; entries: string[]; remove: boolean; repair?: string }[] = [];
+  const sharedHours = new Map<(typeof segments)[number], NonNullable<typeof agendaOptions>[number]>();
   const markedWishes = new Map<string, { line: (typeof segments)[number]; ref: string; goal?: string } | null>();
   const openings: number[] = [];
   for (const [index, original] of paragraphs.entries()) {
@@ -660,6 +663,8 @@ export function readScenePassage(
         rawLine = wish[1] + ": " + speech;
       }
       if (scope.inlineWishes && /\[\s*wish\b/iu.test(rawLine.normalize("NFKC"))) return invalid;
+      const share = maySpeak && publicRoom && /^([^:\r\n]+):[ \t]*\[share (\d+)\][ \t]+(.+)$/u.exec(rawLine.trim());
+      if (share) rawLine = share[1] + ": " + share[3];
       const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
       const invitation = markedLine && passageSpeakerLabel(markedLine[1]) && markedLine;
       const inviter = invitation && resolveSpeaker?.(invitation[1]);
@@ -739,6 +744,20 @@ export function readScenePassage(
         text: words,
         ...((suggestsPlan || inside) && { suggestsPlan: true as const }),
       });
+      if (
+        share &&
+        /[\p{L}\p{N}]/u.test(words) &&
+        everyoneAware &&
+        !share[2].startsWith("0") &&
+        !wish &&
+        !inside &&
+        !invitation &&
+        resolveSpeaker?.(share[1], true) === speakerId &&
+        scope.planners?.includes(speakerId)
+      ) {
+        const option = agendaOptions?.[Number(share[2]) - 1];
+        if (option?.actorId === speakerId) sharedHours.set(segments.at(-1)!, option);
+      }
       if (
         wish &&
         /[\p{L}\p{N}]/u.test(words) &&
@@ -859,6 +878,25 @@ export function readScenePassage(
   // New requests offer a line per part. Older grouped results stay atomic.
   function passage(keep: unknown[]) {
     const commands: unknown[] = [];
+    for (const [line, option] of sharedHours) {
+      const at = (line.id ??= "hours-" + segments.indexOf(line));
+      const id = "decision-" + at;
+      line.shareAgenda = true;
+      line.requires = [id];
+      keep.push({
+        id,
+        for: ["player"],
+        about: [option.actorId],
+        class: "information",
+        agenda: {
+          actorId: option.actorId,
+          kind: "told",
+          time: option.time,
+          ...(option.available && { available: true }),
+        },
+        source: [{ segment: at }],
+      });
+    }
     for (const { line, entries, remove, repair } of results) {
       const at = (line.id ??= "result-" + segments.indexOf(line));
       const source = [{ segment: at, perceive: { kind: "seen", by: ["player"] } }];
