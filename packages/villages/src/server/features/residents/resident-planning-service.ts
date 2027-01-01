@@ -1634,7 +1634,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     }
     if (proposal.encounter !== undefined) {
       try {
-        validateEncounterTranscript(proposal.encounter, context.narration);
+        validateEncounterTranscript(proposal.encounter, context.narration, proposal.commands.length);
       } catch {
         throw new WorkFailureError({
           cause: "invalid_reply",

@@ -41,11 +41,12 @@ import { assertContinuityRetention } from "./continuity-retention.js";
 import { appendEpisode, protectedGenerationSources, recallEpisodeSpeech } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
-  MAX_NARRATION_SEGMENTS,
+  MAX_PASSAGE_SEGMENTS,
   readContinuityProposal,
   readNarrationEffectHeader,
   readNarrationReply,
   narrationSourceSchema,
+  MAX_NARRATION_COMMANDS,
   residentReflectionSchema,
 } from "./narration-contract.js";
 import { prepareContinuityKeep } from "./narration-keep.js";
@@ -110,7 +111,8 @@ const encounter = z
           }),
       )
       .min(1)
-      .max(MAX_NARRATION_SEGMENTS)
+      // A transcript uses the same storage budget as other Episode prose.
+      .max(MAX_PASSAGE_SEGMENTS)
       .refine((lines) => lines.reduce((n, line) => n + line.text.length, 0) <= encounterTextLimit),
   })
   .strict()
@@ -209,7 +211,7 @@ const output = z
     reflection: residentReflectionSchema.optional(),
     keep: z.array(z.unknown()).max(32),
     requires: z.array(label).max(48),
-    commands: z.array(z.unknown()).max(16).default([]),
+    commands: z.array(z.unknown()).max(MAX_NARRATION_COMMANDS).default([]),
   })
   .strict();
 const localDate = (state: VillageState, at: string) =>
@@ -784,11 +786,20 @@ function recoverPrivatePerspective(
 
 // Check the same transcript before a live reply becomes reusable and again when applying it.
 // A shared moment is visible, but cannot stand in for either resident's individual deed.
-export function validateEncounterTranscript(raw: unknown, capture: ResidentNarrationCapture) {
-  readEncounterTranscript(encounter.parse(raw), capture);
+export function validateEncounterTranscript(raw: unknown, capture: ResidentNarrationCapture, commandCount: number) {
+  readEncounterTranscript(encounter.parse(raw), capture, commandCount);
 }
 
-function readEncounterTranscript(value: z.infer<typeof encounter>, capture: ResidentNarrationCapture) {
+function readEncounterTranscript(
+  value: z.infer<typeof encounter>,
+  capture: ResidentNarrationCapture,
+  commandCount: number,
+) {
+  // Each read becomes a command and needs room for its own receipt.
+  memoryRequire(
+    commandCount + value.lines.filter((line) => line.read).length <= MAX_NARRATION_COMMANDS,
+    "Encounter commands and readings exceed the Episode receipt limit",
+  );
   const actorIds = capture.actors.map((actor) => actor.id);
   const { soloEntry, soloWish } = capture.room ?? {};
   memoryRequire(
@@ -900,7 +911,7 @@ function prepareResidentNarration(
     RESIDENT_SOURCE_REQUIRED,
   );
   const parsed = value.encounter
-    ? readEncounterTranscript(value.encounter, capture)
+    ? readEncounterTranscript(value.encounter, capture, value.commands.length)
     : value.reflection
       ? readNarrationReply(
           { segments: [{ id: "reflection", kind: "narration", text: value.reflection.text }] },

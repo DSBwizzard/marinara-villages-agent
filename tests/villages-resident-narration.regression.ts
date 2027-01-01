@@ -1,5 +1,10 @@
-// Test cases: resident-narration/history-capacity, resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
+// Test cases: resident-narration/history-capacity, resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/shared-action, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
 import assert from "node:assert/strict";
+import { validateEncounterTranscript } from "../packages/villages/src/server/domain/rules/resident-narration.js";
+import {
+  MAX_PASSAGE_SEGMENTS,
+  MAX_NARRATION_COMMANDS,
+} from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
   defaultVillageState,
@@ -533,7 +538,7 @@ await runCase("resident-narration/native-residence", () => {
 
 await runCase("resident-narration/shared-action", () => {
   for (const historical of [false, true]) {
-    for (const count of [8, 9, 11, 14, 15, 16, 24]) {
+    for (const count of [8, 9, 11, 14, 15, 16, 24, 25, MAX_PASSAGE_SEGMENTS]) {
       const f = fixture(),
         capture = captureResidentNarration(f.state, f.opportunity, historical);
       const lines = Array.from({ length: count }, (_, index) => {
@@ -567,6 +572,21 @@ await runCase("resident-narration/shared-action", () => {
   const f = fixture(),
     capture = f.capture();
   const both = { kind: "narration", actors: ["mara", "leo"], text: "They lift the table." };
+  const readings = Array.from({ length: MAX_NARRATION_COMMANDS }, (_, i) => ({
+    id: "read" + i,
+    kind: "narration",
+    actors: ["mara"],
+    read: "paper" + i,
+    text: "She reads the notice.",
+  }));
+  const full = { ...f.ordinary.encounter, lines: readings };
+  validateEncounterTranscript(full, capture, 0);
+  assert.throws(() => validateEncounterTranscript(full, capture, 1), /receipt limit/);
+  const overflow = { ...f.ordinary, encounter: { ...full, lines: [...readings, { ...readings[0], id: "extra" }] } };
+  assert.throws(
+    () => acceptResidentNarration(f.state, capture, overflow, memoryHash(overflow), later),
+    /receipt limit/,
+  );
   const [mara, leo] = f.ordinary.encounter.lines;
   for (const lines of [
     [mara, both],
@@ -576,7 +596,7 @@ await runCase("resident-narration/shared-action", () => {
     [mara, leo, { ...both, actors: ["mara", "mara"] }],
     [mara, leo, { ...both, actors: ["leo", "player"] }],
     [mara, leo, { ...both, actors: ["mara", "leo", "third"] }],
-    Array.from({ length: 25 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i })),
+    Array.from({ length: MAX_PASSAGE_SEGMENTS + 1 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i })),
     Array.from({ length: 9 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i, text: "s".repeat(534) })),
     [leo, { ...mara, text: "s".repeat(601) }],
   ]) {

@@ -263,7 +263,7 @@ export function preferenceInstructions(
 // settlement. A missing joint option must never become an outing on its own.
 export function resolvePreference(context: ResidentPlanningContext, raw: Record<string, unknown>) {
   const { slots, people, soloOutings } = planningMenu(context);
-  const { next, review, intention, type, why, continue: reference, ...extra } = raw;
+  const { next, review, intention: separate, type, why, continue: reference, ...extra } = raw;
   // Extra commentary attached to an explicit decision to rest cannot create a Wish.
   if (next === "rest" && extra.wish === false && typeof extra.thought === "string") {
     delete extra.wish;
@@ -278,7 +278,23 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     "Choose an action or rest",
   );
   const action: Record<string, unknown> = next === "rest" ? {} : { ...(next as Record<string, unknown>) };
-  memoryRequire(!("outcome" in action || "intention" in action), "Keep past and future choices separate");
+  memoryRequire(!("outcome" in action), "Keep past and future choices separate");
+  // A new note can travel with the step. Never merge competing choices
+  // or reinterpret a nested instruction to drop or replace a saved aim.
+  let intention = separate;
+  if ("intention" in action) {
+    const note = action.intention;
+    memoryRequire(
+      !("intention" in raw) &&
+        note &&
+        typeof note === "object" &&
+        "text" in note &&
+        Object.keys(note).every((key) => key === "text" || key === "about"),
+      "Choose a single future intention",
+    );
+    intention = note;
+    delete action.intention;
+  }
   // Explaining a quiet day is not a new ongoing motivation.
   if (why !== undefined && !(next === "rest" && typeof why === "string")) {
     memoryRequire(!("why" in action), "Supply one private reason");

@@ -2,6 +2,7 @@ import { residentPlanningFixture } from "./helpers/resident-planning.fixture.js"
 import { selectEpisodeHistory } from "../packages/villages/src/server/domain/rules/episodes.js";
 // Test cases: resident-planning/public-arrival, resident-planning/meet-again, resident-planning/private-continuity, resident-planning/protected-initiative, resident-planning/initiative/follow-through, resident-planning/terms, resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery, resident-planning/visit, resident-planning/parallel-meetings
 import assert from "node:assert/strict";
+import { MAX_PASSAGE_SEGMENTS } from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
@@ -346,7 +347,17 @@ async function intentionCase(mode: "private" | "shared" | "revised" | "conflict"
           assert.throws(() =>
             readResidentPlanningProposal({ next, intention: { ...unknown, replace: "I99" } }, input.context),
           );
-          const kept = readResidentPlanningProposal({ next, intention: { ...unknown, about: "leo" } }, input.context);
+          const note = { ...unknown, about: "leo" };
+          const kept = readResidentPlanningProposal({ next, intention: note }, input.context);
+          const nested = { ...next, intention: note };
+          assert.deepEqual(readResidentPlanningProposal({ next: nested }, input.context), kept);
+          assert.deepEqual(
+            readResidentPlanningProposal({ next: { ...next, intention: unknown } }, input.context),
+            valid,
+          );
+          assert.throws(() => readResidentPlanningProposal({ next: nested, intention: note }, input.context));
+          for (const intention of [{ drop: "I1" }, { take: "I1" }, { ...note, replace: "I1" }])
+            assert.throws(() => readResidentPlanningProposal({ next: { ...next, intention } }, input.context));
           assert(kept.keep?.some((entry) => entry.text === unknown.text && entry.current === false));
         }
         assert.equal(
@@ -1009,7 +1020,11 @@ await runCase("resident-planning/catchup", async () => {
   for (const lines of [
     greeting.encounter.lines,
     [{ ...greeting.encounter.lines[0], read: "paper" }],
-    Array.from({ length: 25 }, (_, i) => ({ id: "line" + i, speakerId: i % 2 ? "mara" : "leo", text: "Hello." })),
+    Array.from({ length: MAX_PASSAGE_SEGMENTS + 1 }, (_, i) => ({
+      id: "line" + i,
+      speakerId: i % 2 ? "mara" : "leo",
+      text: "Hello.",
+    })),
   ]) {
     const step = savedStep(opportunity.id, { encounter: { opportunityId: opportunity.id, lines } });
     assert.throws(() => f.service.handler.recoverSavedResult(input, [step]), invalid);
@@ -1825,6 +1840,71 @@ await runCase("resident-planning/meet-again", async () => {
       readResidentPlanningProposal({ lines, planId: plan.id, planAgreement: ["hello", "answer"] }, input.context),
     );
     const raw = readResidentPlanningProposal({ lines, meetAgain: { offer: "hello", accept: "answer" } }, input.context);
+    const recover = (lines: unknown[]) =>
+      f.service.handler.recoverSavedResult(input, [
+        savedStep(input.context.narration.opportunity.id, { lines, meetAgain: { offer: "hello", accept: "answer" } }),
+      ]);
+    const action = { id: "move", kind: "narration", text: "A chair slides closer." };
+    const normal = recover([...lines, { ...action, actors: ["mara"] }]);
+    const invalidReading = (error: any) => error.failure?.cause === "invalid_reply";
+    for (const reader of [{ actors: ["mara"] }, { actorId: "mara" }])
+      assert.throws(() => recover([...lines, { ...action, ...reader, read: "paper" }]), invalidReading);
+    assert.throws(
+      () =>
+        readResidentPlanningProposal(
+          {
+            ...raw,
+            encounter: {
+              opportunityId: input.context.narration.opportunity.id,
+              lines: [...lines, { ...action, actors: ["mara"], read: "paper" }],
+            },
+          },
+          input.context,
+          "saved-intent",
+        ),
+      invalidReading,
+    );
+    for (const variant of [{ actorId: "mara" }, { actorIds: ["mara"] }]) {
+      const labelled = [
+        { ...lines[0], actors: [lines[0].speakerId] },
+        { ...lines[1], actorId: null },
+        { ...action, ...variant },
+      ];
+      const alternate = recover(labelled);
+      assert.deepEqual(alternate.proposal, normal.proposal);
+      const saved = {
+        ...alternate,
+        proposal: {
+          ...alternate.proposal,
+          encounter: { opportunityId: input.context.narration.opportunity.id, lines: labelled },
+        },
+      };
+      const retried = structuredClone(state);
+      f.service.handler.apply(retried, input, saved, { retrying: true });
+      const copy = structuredClone(state);
+      f.service.handler.apply(copy, input, alternate, { retrying: false });
+      assert.deepEqual(retried.episodes, copy.episodes);
+      const episode = coerceVillageState(JSON.parse(JSON.stringify(copy))).episodes.records.at(-1)!;
+      assert.deepEqual(
+        episode.segments.map((s) => s.performedBy),
+        [undefined, undefined, "mara"],
+      );
+      assert.equal(copy.residentPlans.plans[0]?.id, plan.id);
+    }
+    for (const bad of [
+      {},
+      { actorId: "leo", text: "Who knows?" },
+      { ...action, actorId: "player" },
+      { ...action, actorIds: ["absent"] },
+      { ...action, actorId: "leo", actors: ["mara"] },
+      { ...action, actorIds: ["leo"], actorId: "mara" },
+      { ...action, actorId: "mara", speakerId: "leo" },
+      { speakerId: "mara", actors: ["leo"], text: "No." },
+      { speakerId: "mara", actors: ["mara", "leo"], text: "No." },
+      { speakerId: "mara", actors: ["mara"], commands: [], text: "Hello." },
+    ])
+      assert.throws(() => recover([...lines, bad]));
+    assert.equal(f.calls.length, 0);
     assert.throws(() =>
       readResidentPlanningProposal({ ...raw, planAgreement: ["answer", "hello"] }, input.context, "saved-intent"),
     );

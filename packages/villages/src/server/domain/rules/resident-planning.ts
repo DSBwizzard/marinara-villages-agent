@@ -27,6 +27,7 @@ import {
   NARRATION_SEGMENT_CHARACTERS,
   RELATIONSHIP_DIRECTION,
   RELATIONSHIP_KEEP,
+  MAX_NARRATION_COMMANDS,
   residentReflectionSchema,
 } from "./narration-contract.js";
 import { memoryRequire } from "./memory-integrity.js";
@@ -1127,7 +1128,7 @@ const proposal = z
       .optional(),
     keep: z.array(z.unknown()).max(32).default([]),
     requires: z.array(effectId).max(48).default([]),
-    commands: z.array(z.unknown()).max(16).default([]),
+    commands: z.array(z.unknown()).max(MAX_NARRATION_COMMANDS).default([]),
     invitation: z
       .object({
         by: id,
@@ -1944,7 +1945,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           (review
             ? "Return one JSON object with lines, afterwards and optional keep."
             : "Return one flat JSON object with lines and an optional keep array.") +
-            " Keep the exchange short. Dialogue uses speakerId. Narration uses actors only. Use actual participant IDs. Let both speak in a conversation. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
+            " Keep it short. Use speakerId for speech or actors for a narrated deed, never both. Use participant IDs. Let both speak in a conversation. Keep reactions outside dialogue. Omit summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
             ...(review ? { afterwards: {} } : {}),
@@ -2526,6 +2527,28 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   if ("thought" in intent) return proposal.parse({ intent: {} });
   return proposal.parse({ intent });
 }
+// Resolve redundant labels before binding reactions, agreements or Wishes.
+// Leave conflicting fields intact for strict validation. An actor ID alone
+// cannot decide whether someone spoke or acted.
+function meetingLine(value: unknown) {
+  const line = asRecord(value);
+  const { actorId, actorIds, actors, ...rest } = line;
+  if (line.kind === "narration" && !("actors" in line) && !("speakerId" in line)) {
+    if (typeof actorId === "string" && !("actorIds" in line)) return { ...rest, actors: [actorId] };
+    if (Array.isArray(actorIds) && !("actorId" in line)) return { ...rest, actors: actorIds };
+  }
+  if (
+    (line.kind === undefined || line.kind === "dialogue") &&
+    typeof line.speakerId === "string" &&
+    !("actorIds" in line)
+  ) {
+    if (actorId === null && !("actors" in line)) return rest;
+    if (!("actorId" in line) && Array.isArray(actors) && actors.length === 1 && actors[0] === line.speakerId)
+      return rest;
+  }
+  return value;
+}
+
 // The server already holds the exact appointment. Reuse the same validator
 // for a flat meeting reply and an earlier saved encounter envelope.
 function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
@@ -2538,7 +2561,8 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
       memoryRequire(!("encounter" in payload), "Return dialogue as lines");
     return payload;
   }
-  const { lines: transcript, ...rest } = payload;
+  const { lines: rawLines, ...rest } = payload;
+  const transcript = Array.isArray(rawLines) ? rawLines.map(meetingLine) : rawLines;
   // A speaker may supply a complete, labelled action alongside their words.
   // Flatten before binding any citations. Never shift positional references,
   // infer a performer, or move a private reaction into the transcript.
@@ -2893,7 +2917,19 @@ export function readResidentPlanningProposal(
       return typeof row.owner === "string" && actors.includes(row.owner) && holder === row.owner;
     });
   memoryRequire(!value.intent && !value.resolvedOffer, "This review has no private decision");
-  if (context.bookedMeeting || context.inPassing)
+  if (context.bookedMeeting || context.inPassing) {
+    // A line-level read would grant private knowledge like a native command.
+    const encounter = asRecord(value.encounter);
+    const lines = encounter.lines;
+    if (Array.isArray(lines)) {
+      if (lines.some((line) => "read" in asRecord(line)))
+        throw new WorkFailureError({
+          cause: "invalid_reply",
+          stage: "resident-planning",
+          message: "This meeting did not offer a reading action.",
+        });
+      if (source === "saved-intent") value.encounter = { ...encounter, lines: lines.map(meetingLine) };
+    }
     memoryRequire(
       !value.mail &&
         !value.invitation &&
@@ -2907,6 +2943,7 @@ export function readResidentPlanningProposal(
         (value.encounter || (!value.keep.length && !value.requires.length)),
       "Only an encounter and its memories are available for this meeting",
     );
+  }
   memoryRequire(!value.invitation, "An invitation requires a captured private decision");
   if (context.narration.room?.soloEntry || context.narration.room?.soloWish) {
     memoryRequire(
