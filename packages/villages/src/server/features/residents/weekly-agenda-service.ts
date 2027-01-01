@@ -26,8 +26,7 @@ import {
 } from "../../domain/rules/compact-founding-rules.js";
 import { emptyEventAttempts } from "../../domain/rules/event-attempts.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { parseSceneObject } from "../../domain/rules/scene-json-syntax.js";
-import { modelJsonWithinBounds, readModelJsonObject } from "../../domain/rules/json-reply.js";
+import { completeModelObject, readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { generatedIdentityDescription } from "../../domain/rules/resident-description.js";
 import { snapshotContent } from "../../domain/rules/resident-card-snapshot.js";
 import { fitVenueWritingMessages } from "../../domain/rules/venue-writing.js";
@@ -738,8 +737,8 @@ function readWeek(
   // object or accept a prefix, ambiguous key, or an unrelated envelope.
   const content = completion.content ?? "";
   const reply = failed
-    ? failed.cause === "output_limit" && modelJsonWithinBounds(content)
-      ? parseSceneObject(content)
+    ? failed.cause === "output_limit"
+      ? completeModelObject(content)
       : null
     : readModelJsonObject(completion, renewed(step) ? new Set(["when", "kind"]) : undefined).value;
   if (failed && (!reply || Object.keys(reply).length !== 1 || !Array.isArray(reply.activities)))

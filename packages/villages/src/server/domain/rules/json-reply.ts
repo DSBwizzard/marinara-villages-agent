@@ -131,6 +131,11 @@ export function readModelJsonObject(
     return failed(issue);
   }
 }
+// A length stop can land on the closing brace. A complete document here
+// must stand on its own, with no envelope, duplicate keys or syntax repairs.
+export function completeModelObject(content: string | null) {
+  return content && modelJsonWithinBounds(content) ? parseSceneObject(content) : null;
+}
 export function extractModelJsonObject(completion: ModelJsonCompletion): Record<string, unknown> | null {
   return readModelJsonObject(completion).value;
 }

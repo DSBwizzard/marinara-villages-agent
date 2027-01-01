@@ -1198,7 +1198,7 @@ async function main() {
         const reply = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
-        if (planningStep(input).startsWith("simulation-")) {
+        if (planningStep(input).startsWith("simulation-") || planningStep(input) === "initiative-capped-private") {
           const failure = completionFailure(reply, "resident-planning", 100);
           if (failure) throw new WorkFailureError(failure);
         }
@@ -1252,6 +1252,43 @@ async function main() {
     assert.equal(resumed.instanceId, parked.instanceId, "Departure recovery keeps the saved request identity.");
     assert.equal(resumed.requests, 1);
 
+    await reset();
+    await mutateVillageState((state) => {
+      state.backgroundPace = "balanced";
+      delete state.returnCatchup;
+    });
+    await villageBackgroundPresence("bad-review", true);
+    {
+      const state = await readVillageState({ memories: true });
+      const id = "initiative-capped-private";
+      const input = residentPlanningInput(state, "a", villageNow().toISOString(), id);
+      const reviewAttempt = "reflection-" + memoryHash(id);
+      input.context.personal = { choices: [], intentions: [], reviewAttempt };
+      responsePlans.set(id, [{ content: "", finishReason: "length" }]);
+      await queueBackgroundJob({
+        kind: "resident-planning",
+        subjectId: id,
+        seed: state.seed,
+        revision: id,
+        finite: false,
+        label: "Planning",
+        automaticDate: input.dateKey,
+        input,
+      });
+      await settleBackgroundWork();
+      const capped = await backgroundJobSnapshot("resident-planning", id);
+      assert.equal(capped?.failure?.cause, "output_limit");
+      assert.equal(capped?.closedReview, true);
+      assert(capped?.steps[0].responseRef);
+      await recoverBackgroundWork();
+      const after = await readVillageState();
+      assert.deepEqual(
+        after.processedActionIds.filter((key) => key === id || key === reviewAttempt),
+        [reviewAttempt, id],
+      );
+      assert.equal(calls.filter((call) => call === id).length, 1);
+      assert(!effects.includes(id));
+    }
     await reset();
     await mutateVillageState((state) => {
       state.backgroundPace = "balanced";

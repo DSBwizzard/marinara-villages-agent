@@ -1775,7 +1775,18 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           if (!closeableReview(latest, live)) throw new Obsolete("Review ownership changed.");
           releaseReview(live, latest);
           if (latest.kind === "resident-planning") {
-            const { opportunity, actors } = readResidentPlanningInput(latest.input).context.narration;
+            const { context, catchup } = readResidentPlanningInput(latest.input);
+            const { opportunity, actors } = context.narration;
+            // A capped, fully received automatic attempt bought no decision.
+            // Deduplicate that optional question without inventing a review or
+            // consuming another resident's turn, a revised Wish or new evidence.
+            const attempt =
+              !catchup &&
+              !latest.simulationStep &&
+              latest.failure?.cause === "output_limit" &&
+              rejectedSimulationReply(latest) &&
+              context.personal?.reviewAttempt;
+            if (attempt && !live.processedActionIds.includes(attempt)) live.processedActionIds.push(attempt);
             const activity = live.residentPlans.activities?.[opportunity.id];
             if (
               opportunity.kind === "activity" &&

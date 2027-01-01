@@ -785,6 +785,11 @@ const purpose = z.string().trim().min(1).max(180);
 const personalContext = z
   .object({
     exact: z.literal(true).optional(),
+    // Server-only identity of the single optional reflection in this decision.
+    reviewAttempt: z
+      .string()
+      .regex(/^reflection-[a-f0-9]{64}$/)
+      .optional(),
     // Older jobs keep the choice format and sampling settings they captured.
     intentions: z.array(id).max(3).optional(),
     meetingReview: z
@@ -1608,7 +1613,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
               "Check saidBy and daysAgo. A suggestion can inspire you, but it never promises participation. The player is absent. Only booked entries reserve time.",
               ...(introductions?.length
                 ? [
-                    "Consider what you could do with each person in considerTogether before returning to familiar company. Use your own interests or an introduction you heard. A gap in recall says nothing about their character, availability or willingness. These examples do not limit your choices.",
+                    "considerTogether suggests openings with less familiar people. Missing history implies nothing about willingness or availability.",
                   ]
                 : []),
               ...(context.personal.player && !capture.context.protectedRoots.length

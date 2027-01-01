@@ -5046,7 +5046,41 @@ async function verifyInitiative(simulation: boolean, repeat = false) {
       const peer = plan.actors.find((a) => a.id !== owner)!.id;
       const menu = JSON.parse(String(buildResidentPlanningMessages(c)[1].content));
       const target = menu.activeWishes.find((w: any) => w.bookedForThis);
-      assert(c.personal?.recent?.some((v) => v.review));
+      assert(!c.personal?.recent?.some((v) => v.review), "A meeting and a solo review never compete in one decision");
+      const key = c.personal?.reviewAttempt;
+      assert(key && !JSON.stringify(menu).includes(key));
+      assert(String(buildResidentPlanningMessages(c)[0].content).includes('{"review":null,"next":"rest"}'));
+      const boundary = savedStep(c.narration.opportunity.id, { next: "rest", review: null });
+      boundary.response.finishReason = "length";
+      assert(later.service.handler.recoverSavedResult!(follow, [boundary]));
+      for (const content of [
+        '{"next":{}}',
+        '{"next":"rest"',
+        '{"next":"rest",}',
+        '{"next":"rest","next":"rest"}',
+        '{"next":"rest"}...',
+      ]) {
+        boundary.response.content = content;
+        assert.throws(
+          () => later.service.handler.recoverSavedResult!(follow, [boundary]),
+          (e: any) => e.failure?.cause === "output_limit",
+        );
+      }
+      const afterCap = fixture(now);
+      Object.assign(afterCap.state, structuredClone(later.state));
+      afterCap.state.processedActionIds.push(key);
+      await afterCap.service.reconcile(now);
+      const fresh = readResidentPlanningInput(
+        afterCap.queued.find((q) => q.input.context.narration.opportunity.actorIds[0] === owner)?.input,
+      );
+      assert(!fresh.context.personal?.meetingReview);
+      assert(
+        fresh.context.personal?.recent?.some((v) => v.review),
+        "A deferred solo visit remains available",
+      );
+      assert.notEqual(fresh.context.personal?.reviewAttempt, key);
+      assert(afterCap.service.handler.valid(afterCap.state, fresh));
+      assert.equal(afterCap.state.residentPlans.plans.find((p) => p.id === plan.id)?.meetingReviews, undefined);
       assert.deepEqual(c.personal?.recent?.find((v) => v.with)?.agreement, {
         invitedBy: by,
         acceptedBy: to,

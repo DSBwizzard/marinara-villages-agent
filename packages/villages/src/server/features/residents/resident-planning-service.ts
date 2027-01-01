@@ -38,7 +38,7 @@ import {
   planningView,
   stepPace,
 } from "../../domain/rules/event-attempts.js";
-import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
+import { completeModelObject, extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
@@ -454,7 +454,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const lines = contributions.filter(
         (basis) => capture.historical[basis]?.actorId === peer.id || proofs?.some((p) => p.basis === basis),
       );
-      if (!lines.length) continue;
+      if (!lines.length || (offered?.meetings && !lines.some((line) => offered.lines.includes(line)))) continue;
       const meetings = eligible.flatMap(({ rootId: wish }) => {
         const allowed = lines.filter(
           (basis) =>
@@ -480,6 +480,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : []),
       ]);
       if (plan.meetingReviews?.some((r) => r.by === actor && r.evidence === evidence)) continue;
+      const attempt = "reflection-" + memoryHash([plan.id, owner, evidence]);
+      if (!offered && state.processedActionIds.includes(attempt)) continue;
       const linked = eligible.some(
         (v) => v.rootId === booked && (!v.wishDeed || proofs?.some((p) => p.wish === booked)),
       )
@@ -492,6 +494,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             .map((v) => v.rootId)
         : [];
       matches.push({
+        attempt,
         planId: plan.id,
         evidence,
         meetings,
@@ -511,7 +514,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       matches.find((r) => r.menu.personal) ??
       matches[0];
     if (!first) return;
-    const covered = scoped ? matches : [first];
+    // Focus a new decision on one meeting. Revalidate exactly the meetings in a
+    // captured request, even if it offered more than one before dispatch.
+    const covered = offered?.meetings ? matches : [first];
     const personal = [...new Set(covered.flatMap((m) => m.menu.personal ?? []))];
     return {
       ...first,
@@ -810,6 +815,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ...(otherConversation ? { separateConversation: true as const } : {}),
       };
     };
+    const meeting = !reply ? meetingReview(state, capture, actor) : undefined;
     const completed = ownPlans
       .filter((p) => !p.continuation?.hold && p.status === "completed" && planEvidence(state, p, eligible, actor, true))
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.startMinute - b.startMinute)
@@ -817,6 +823,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const venue = state.venues.find((v) => v.id === p.venueId);
         if (!venue) return [];
         const attendance =
+          !meeting &&
           !reply &&
           p.personal &&
           !p.reviewed &&
@@ -830,17 +837,36 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   s.kind === "native" && s.committedReceiptId === p.id + ":attendance" && s.excerpt === v.version.text,
               ),
           );
+        const visit = details(p);
+        const observations = attendance && visitEvidence(p);
+        const aim =
+          visit.wish && capture.prompt.entries.find((e) => e.id === visit.wish && e.for === actor)?.wishUpdatedAt;
+        const attempt =
+          attendance &&
+          observations &&
+          "reflection-" +
+            memoryHash([
+              p.id,
+              p.actors,
+              attendance.version.id,
+              aim ?? null,
+              observations.witnessed.map((code) => capture.historical[code]!.fingerprint).sort(),
+              !!observations.separateConversation,
+            ]);
         const review =
           attendance &&
+          attempt &&
+          !state.processedActionIds.includes(attempt) &&
           evidence.find(
             ([, s]) => s.kind === "knowledge" && s.unitId === attendance.version.id && s.actorId === actor,
           )?.[0];
         return [
           {
             plan: p,
+            attempt: (review && attempt) || undefined,
             row: {
-              ...details(p),
-              ...(review ? { review, ...visitEvidence(p) } : {}),
+              ...visit,
+              ...(review ? { review, ...observations } : {}),
               place: [venue.name, venue.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / "),
             },
           },
@@ -882,7 +908,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
-        ...(!reply ? { meetingReview: meetingReview(state, capture, actor)?.menu } : {}),
+        ...(!reply ? { meetingReview: meeting?.menu, reviewAttempt: meeting?.attempt ?? pending?.attempt } : {}),
         ...(!reply
           ? {
               initiative: {
@@ -1625,9 +1651,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     maxTokens?: number,
     model?: Parameters<typeof responseDiagnostics>[0],
   ) {
-    const payload = extractModelJsonObject(completion),
-      failure = completionFailure(completion, "resident-planning", maxTokens);
-    if (!payload || failure)
+    const failure = completionFailure(completion, "resident-planning", maxTokens);
+    const payload = failure
+      ? failure.cause === "output_limit" && context.personal?.intentions && !context.personal.reply && !context.catchup
+        ? completeModelObject(completion.content)
+        : null
+      : extractModelJsonObject(completion);
+    if (!payload)
       throw new WorkFailureError({
         ...failure,
         cause: failure?.cause ?? "invalid_json",
@@ -1645,9 +1675,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       };
     } catch (error) {
       throw new WorkFailureError({
-        ...(error instanceof WorkFailureError
-          ? error.failure
-          : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) }),
+        ...(failure ??
+          (error instanceof WorkFailureError
+            ? error.failure
+            : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) })),
         ...(model &&
           maxTokens !== undefined && {
             responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),

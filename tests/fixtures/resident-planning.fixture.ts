@@ -17,12 +17,13 @@ export function residentPlanningInput(
   opportunityId: string,
   catchup?: ResidentPlanningInput["catchup"],
 ): ResidentPlanningInput {
-  const now = new ZonedDate(at, state.timeZone || "UTC"),
+  const timeZone = state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    now = new ZonedDate(at, timeZone),
     moment = deriveVillageMoment({
       foundedAt: state.foundedAt,
       environment: state.narrative,
       seed: state.seed,
-      timeZone: state.timeZone || "UTC",
+      timeZone,
       now,
     }),
     card = readEffectiveVillagerCard(state.villagers.find((resident) => resident.characterId === characterId)!);
