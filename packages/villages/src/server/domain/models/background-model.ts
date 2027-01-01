@@ -38,8 +38,8 @@ export type BackgroundSummary = {
   updatedAt?: string;
   failedAt?: string;
 };
-// First answer's actual slot assignments. Empty cells have no usable opening.
-export type AgendaSlots = (number | "free" | null)[];
+// First answer's actual placements. Keep time ranges only for partially free slots.
+export type AgendaSlots = (number | "free" | [number, number][] | null)[];
 export type Step = {
   agendaSlots?: AgendaSlots;
   /** Raw late evidence has been adopted but not yet validated by its generator. */

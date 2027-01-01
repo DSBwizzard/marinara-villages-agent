@@ -378,13 +378,41 @@ const release = configureVillagesRuntime({
         if (mode === "json-unsupported") throw new Error("response_format json_object is not supported");
         assert.equal(options.maxTokens, Math.min(limit, firstWeek ? 4096 : packet.residents ? 8192 : 2048));
         if (mode === "broken-once" && actorId === "aqua") {
-          mode = "valid";
+          assert.doesNotMatch(messages[0].content, /previous answer/);
+          mode = "retry-broken";
           return { content: '{"activities":[', finishReason: "length" };
+        }
+        if (mode === "retry-broken" && actorId === "aqua") {
+          assert.match(messages[0].content, /previous answer/);
+          assert.match(messages[0].content, /"setup".*"rest"/);
+          assert.doesNotMatch(messages[0].content, /"rhythm"|"when"|project/);
+          mode = "valid";
+        }
+        if (mode === "spread") {
+          const [start, end] = packet.residents[0].week;
+          return {
+            content: JSON.stringify({
+              setup: personalStarterReply().setup,
+              activities: [
+                ...Array.from({ length: 6 }, (_, i) => ({
+                  label: "Paint " + i,
+                  date: new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),
+                })),
+                { label: "Rest", kind: "nap", minutes: 30, date: end },
+                { label: "Fold the letter", rhythm: "once" },
+              ],
+            }),
+            finishReason: "stop",
+          };
         }
         if (mode === "thin-week" && actorId === "feddy") {
           // The only proposed activity conflicts with recurring sleep.
           if (packet.existing) {
             assert.deepEqual(packet.existing, []);
+            const tomorrow = packet.residents[0].calendar[1];
+            assert.ok(tomorrow.free.length);
+            assert.match(tomorrow.free[0], /^08:00-/);
+            assert.match(tomorrow.free.at(-1), /-22:00$/);
             return { content: '{"activities":[', finishReason: "length" };
           }
           return {
@@ -397,7 +425,17 @@ const release = configureVillagesRuntime({
         }
         if (mode === "thin-week" && actorId !== "feddy") {
           if (packet.existing) {
-            assert.deepEqual(packet.existing, ["Weave a basket"]);
+            const calendar = packet.residents[0].calendar;
+            assert.doesNotMatch(messages[0].content, /"setup"|"rhythm"|"when"|previous answer/);
+            if (actorId === "aqua") {
+              assert.equal(calendar.filter((day: any) => day.free.length).length, 1);
+              assert.match(messages[0].content, /one new personal activity/);
+            } else {
+              assert.deepEqual(packet.existing, ["Weave a basket"]);
+              assert.match(messages[0].content, /dates with openings/);
+            }
+            assert.deepEqual(calendar[1].free, []);
+            assert.ok(calendar.at(-1).free.length);
             return actorId === "aqua"
               ? { content: '{"activities":[', finishReason: "length" }
               : {
@@ -414,7 +452,13 @@ const release = configureVillagesRuntime({
           return {
             content: JSON.stringify({
               setup: personalStarterReply().setup,
-              activities: [{ label: "Weave a basket", rhythm: "once", date: day }],
+              activities:
+                actorId === "aqua"
+                  ? Array.from({ length: 6 }, (_, i) => ({
+                      label: i === 1 ? "Weave a basket" : "Sketch pattern " + i,
+                      date: new Date(Date.parse(packet.residents[0].week[0]) + i * 86400000).toISOString().slice(0, 10),
+                    }))
+                  : [{ label: "Weave a basket", rhythm: "once", date: day }],
             }),
             finishReason: "stop",
           };
@@ -902,6 +946,27 @@ async function main() {
       JSON.stringify((await readVillageState({ memories: true })).foundingPreparation),
     );
 
+    install();
+    mode = "spread";
+    await prepareFoundedVillage();
+    const spread = await readVillageState();
+    assert.equal(spread.foundingPreparation?.status, "ready");
+    assert.equal(
+      calls.filter((c) => c === "routine").length,
+      3,
+      "Coverage from the original activities costs no second request",
+    );
+    for (const { agenda } of spread.villagers) {
+      const last = agenda!.plannedDays![agenda!.starterWeekThrough!]!;
+      assert(last.some((b) => b.restKind === "nap"));
+      assert(last.some((b) => b.activity === "Fold the letter"));
+      assert.equal(
+        Object.values(agenda!.plannedDays!)
+          .flat()
+          .filter((b) => b.activity === "Fold the letter").length,
+        1,
+      );
+    }
     install();
     mode = "thin-week";
     await prepareFoundedVillage();

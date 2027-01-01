@@ -1,4 +1,10 @@
 // Test cases: weekly-agenda/restored-renewal, weekly-agenda/personal-renewal, weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
+import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
+import {
+  configureBackgroundContext,
+  backgroundCalls,
+} from "../packages/villages/src/server/adapters/operations/background-context.js";
+import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { personalPlaces, personalFocus } from "../packages/villages/src/server/domain/rules/life-opportunities.js";
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -507,6 +513,74 @@ await runCase("weekly-agenda/personal-renewal", () => {
     merged.map((c) => c?.activity),
     ["Fold a map", "A warm drink"],
   );
+  const split = personalWeekFit();
+  const booked = {
+    ...structuredClone(resident),
+    characterId: "guest",
+    agenda: agendaFixture({ calendarVersion: 1 }),
+  };
+  booked.agenda.reservations = [
+    {
+      source: "work",
+      dateKey: second!,
+      replaces: "flexible",
+      startMinute: 645,
+      endMinute: 705,
+      activity: "Shift",
+      venueId: "mill",
+      zoneId: room.id,
+      id: "shift",
+    },
+  ];
+  applyWeeklyAgenda(world, booked, now, [{ date: second!, startMinute: 600, endMinute: 750 }], [null], {
+    renewing: true,
+    fit: split,
+  });
+  assert.deepEqual(
+    split.slots,
+    [
+      [
+        [600, 645],
+        [705, 750],
+      ],
+    ],
+    "A new booking splits the slot before the follow-up",
+  );
+  for (const renewing of [false, true]) {
+    // A new booking can shorten a gap after the GM has chosen an activity.
+    // Losing the original on a failed move would be worse than leaving a gap.
+    for (const minutes of [30, 60]) {
+      const person = structuredClone(booked);
+      const audit = personalWeekFit();
+      const offered = [
+        { date, startMinute: 480, endMinute: 600, part: 1 },
+        { date, startMinute: 660, endMinute: 780, part: 1 },
+        { date: second!, startMinute: 600, endMinute: 750, part: 1 },
+      ];
+      const choices = [
+        { activity: "Dated lesson", venueId: "", personal: true, maxMinutes: 45 },
+        { activity: "Fold paper", venueId: "", personal: true, maxMinutes: minutes, otherSlots: [2] },
+        null,
+      ];
+      const count = applyWeeklyAgenda(world, person, now, offered, choices, { renewing, fit: audit });
+      assert.equal(count, 2);
+      const moved = minutes === 30;
+      const placed = person.agenda!.plannedDays!;
+      assert(placed[date]!.some((b) => b.activity === "Dated lesson"));
+      assert.equal(
+        placed[date]!.some((b) => b.activity === "Fold paper"),
+        !moved,
+      );
+      assert.equal(!!placed[second!]?.some((b) => b.activity === "Fold paper"), moved);
+      assert.equal(!!audit.missing(), !moved);
+      if (moved) {
+        assert.deepEqual(audit.slots, [0, null, 1]);
+        const replay = arrangeWeek("guest", offered, [], [], true, { choices, slots: audit.slots });
+        assert.equal(replay[2]?.activity, "Fold paper");
+        assert.equal(replay[1], null);
+      }
+    }
+  }
   const only = personalWeekFit();
   const visitor = { ...structuredClone(resident), characterId: "guest", agenda: agendaFixture({ calendarVersion: 1 }) };
   applyWeeklyAgenda(
@@ -850,7 +924,7 @@ await runCase("weekly-agenda/restored-renewal", async () => {
   assert(weeklyAgendaDue(prior, world.seed, "2026-11-18"));
 });
 
-await runCase("weekly-agenda/founding-replies", () => {
+await runCase("weekly-agenda/founding-replies", async () => {
   const { planner, handler } = createWeeklyAgenda(
     new Proxy({} as Parameters<typeof createWeeklyAgenda>[0], {
       get() {
@@ -898,6 +972,91 @@ await runCase("weekly-agenda/founding-replies", () => {
         response: { content: JSON.stringify({ setup, plans }), finishReason: "stop" },
       },
     ])!.starter!.starterWeek!;
+  // An interruption after saving the automatic replacement must not prompt
+  // again with the original request or discard the purchased reply.
+  const scope = createActivationScope();
+  const release = scope.run(() => configureBackgroundContext(createBackgroundContext()));
+  try {
+    const response = {
+      content: JSON.stringify({ setup, activities: [{ label: "Repair the loom", place: 0 }] }),
+      finishReason: "stop" as const,
+    };
+    const restored = createWeeklyAgenda({
+      job: async () => ({
+        requests: 2,
+        automaticRetryUsed: true,
+        steps: [{ key: "agenda-ideas-v1", status: "completed", response }],
+      }),
+    } as unknown as Parameters<typeof createWeeklyAgenda>[0]);
+    const completion = Object.assign(async () => assert.fail("Already paid"), {
+      readSavedCheckpoint: (key?: string) => (key === "agenda-ideas-v1" ? { response } : undefined),
+    });
+    const result = await scope.run(() =>
+      backgroundCalls.run(completion, () =>
+        restored.planner.generate({ ...input, atFounding: undefined, ideas: true, checkCoverage: "spread" }),
+      ),
+    );
+    assert(result.starter!.starterWeek!.choices.some((c) => c?.activity === "Repair the loom"));
+  } finally {
+    scope.run(release);
+    scope.dispose();
+  }
+  const captured = {
+    ...input,
+    ideas: true,
+    checkCoverage: "spread" as const,
+    residents: [
+      {
+        ...input.residents[0]!,
+        places: [
+          { id: "mill", name: "Mill", zoneId: "reading", slots: [2], access: { 2: [[600, 660] as [number, number]] } },
+        ],
+      },
+    ],
+  };
+  const original = {
+    key: "agenda-ideas-v1",
+    status: "completed" as const,
+    fingerprint: "founder",
+    response: {
+      content: JSON.stringify({
+        setup,
+        activities: [
+          { label: "Fold a kite", rhythm: "once" },
+          { label: "Read at the mill", place: 1, when: "morning", minutes: 30 },
+          { label: "Dinner at the mill", place: 1, when: "evening" },
+        ],
+      }),
+      finishReason: "stop" as const,
+    },
+  };
+  const fitted = planner.recoverSavedResult(captured, [original])!.starter!.starterWeek!;
+  const source = fitted.choices.findIndex((c) => c?.activity === "Fold a kite");
+  const reading = fitted.choices.findIndex((c) => c?.activity === "Read at the mill");
+  assert.equal(fitted.slots[reading]!.date, dates[2]);
+  assert.equal(fitted.choices[reading]!.period, 1);
+  assert(!fitted.choices.some((c) => c?.activity === "Dinner at the mill"));
+  const target = fitted.choices[source]!.otherSlots!.find(
+    (i) => fitted.slots[i]!.date !== fitted.slots[source]!.date && fitted.slots[i]!.date !== dates[2],
+  )!;
+  const agendaSlots = fitted.slots.map((_, i) => (i === target ? source : i === reading ? reading : ("free" as const)));
+  for (const extra of [
+    [],
+    [
+      {
+        key: "additional-activities",
+        status: "completed" as const,
+        fingerprint: "cut",
+        response: { content: '{"activities":[', finishReason: "length" as const },
+      },
+    ],
+  ]) {
+    const replay = planner.recoverSavedResult(captured, [{ ...original, agendaSlots }, ...extra])!.starter!
+      .starterWeek!;
+    assert.equal(replay.choices[target]?.activity, "Fold a kite");
+    assert.equal(replay.choices[source], null);
+    assert.equal(replay.choices[reading]?.activity, "Read at the mill");
+  }
   const week = read(days);
   const extra = [...days, ["After this week"]];
   const orderedWeek = (rows: unknown[]) => read(rows, "agenda-days-v1");
@@ -1223,9 +1382,8 @@ await runCase("weekly-agenda/return-refresh", async () => {
       const resident = residents[0];
       assert.equal(resident.characterCard.name, resident.name);
       assert.equal(resident.days, undefined);
-      if (resident.name === "Fenn") {
+      if (resident.name === "Fenn" && !requests.includes("Fenn"))
         assert.deepEqual(resident.calendar[1].rest, ["00:00-07:00", "23:00-24:00"]);
-      }
       requests.push(resident.name);
       if (resident.name === "Fenn") {
         if (requests.filter((name) => name === "Fenn").length === 1)
@@ -1240,6 +1398,10 @@ await runCase("weekly-agenda/return-refresh", async () => {
             finishReason: "stop",
           };
         assert.deepEqual(JSON.parse(messages.at(-1)!.content).existing, ["Pack the telescope"]);
+        assert.deepEqual(resident.calendar[2], { date: "2026-11-12", free: [] });
+        assert.match(resident.calendar[0].free[0], /^15:01-/);
+        for (const [, , room] of resident.places)
+          for (const days of Object.values(room.openings) as number[][]) assert(!days.includes(3));
       }
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };

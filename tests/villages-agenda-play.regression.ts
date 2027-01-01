@@ -64,6 +64,11 @@ try {
       } else assert.equal(packet.residents[0].days[0].length, 2);
       assert.equal(options.reasoningEffort, "none");
       plans++;
+      if (plans === 2) {
+        assert.match(messages[0].content, /previous answer/);
+        assert.doesNotMatch(messages[0].content, /"times"|"when"|project/);
+        assert.equal(messages[0].content.includes('"setup"'), action === "move-in");
+      }
       if (action === "fallback") return { content: '{"plans":[}', finishReason: "stop" };
       return { content: "", finishReason: "length" };
     };
@@ -125,12 +130,15 @@ try {
 
   // The same completed answer can meet a busy resident's needs, or leave an
   // open week nearly empty. Exercise the packaged worker, including restart.
-  for (const mode of ["busy", "repeat", "sparse", "clipped", "fit", "empty-first"] as const) {
+  for (const mode of ["busy", "repeat", "sparse", "clipped", "fit", "empty-first", "one-gap", "spread"] as const) {
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world, now) {
         world.backgroundPace = "off";
-        const fixed = mode === "busy" ? Array.from({ length: 6 }, (_, d) => "2026-12-" + (21 + d)) : [];
+        const fixed =
+          mode === "busy" || mode === "one-gap"
+            ? Array.from({ length: mode === "busy" ? 6 : 5 }, (_, d) => "2026-12-" + (21 + d))
+            : [];
         world.villagers[0]!.agenda = agendaFixture({
           calendarVersion: 1,
           generatedAt: now,
@@ -183,9 +191,40 @@ try {
     host.model.chatComplete = async (messages) => {
       const packet = JSON.parse(messages.at(-1)!.content);
       calls++;
-      if (mode === "empty-first" && calls === 1) return { content: "", finishReason: "stop" };
+      if (mode === "spread")
+        return {
+          content: JSON.stringify({
+            activities: [
+              ...Array.from({ length: 6 }, (_, i) => ({
+                label: i === 0 ? "Tend the violets" : "Paint " + i,
+                date: "2026-12-" + (21 + i),
+              })),
+              { label: "Rest", kind: "nap", minutes: 30, date: "2026-12-27" },
+              { label: "Fold the letter" },
+            ],
+          }),
+          finishReason: "stop",
+        };
+      if (mode === "empty-first") {
+        if (calls === 1) return { content: "", finishReason: "stop" };
+        assert.match(messages[0]!.content, /previous answer/);
+        assert.equal(packet.existing, undefined);
+      }
       if (calls === 2 && mode !== "empty-first") {
         assert.deepEqual(packet.existing, ["Tend the violets"]);
+        assert.doesNotMatch(messages[0]!.content, /"times"|"when"|project|previous answer/);
+        if (mode === "one-gap") {
+          assert.match(messages[0]!.content, /one new personal activity/);
+          assert.deepEqual(
+            packet.residents[0].calendar.filter((day: any) => day.free.length).map((day: any) => day.date),
+            ["2026-12-26"],
+          );
+          return {
+            content: JSON.stringify({ activities: [{ label: "Pick a ribbon", place: 0 }] }),
+            finishReason: "stop",
+          };
+        }
+        if (mode === "sparse") assert.match(messages[0]!.content, /6 dates with openings/);
         if (mode === "clipped") return { content: '{"activities":[', finishReason: "length" };
         return {
           content: JSON.stringify({ activities: [{ label: "Choose a pot", date: "2026-12-25" }] }),
@@ -207,15 +246,23 @@ try {
       });
       assert.equal(start.statusCode, 200);
       await waitFor(host.records);
-      assert.equal(calls, mode === "busy" || mode === "fit" ? 1 : 2, mode);
+      assert.equal(calls, mode === "busy" || mode === "spread" || mode === "fit" ? 1 : 2, mode);
       assert.equal(jobFor(host.records).requests, calls, mode);
-      assert.equal(!!jobFor(host.records).automaticRetryUsed, mode !== "busy", mode);
+      assert.equal(!!jobFor(host.records).automaticRetryUsed, mode !== "busy" && mode !== "spread", mode);
+      if (mode === "spread") {
+        const last = saved(host.records).plannedDays!["2026-12-27"]!;
+        assert(last.some((b) => b.restKind === "nap"));
+        assert(last.some((b) => b.activity === "Fold the letter"));
+        assert.equal(labels(host.records).filter((l) => l === "Fold the letter").length, 1);
+      }
       assert.equal(
         labels(host.records).filter((label) => label === "Tend the violets").length,
         mode === "repeat" ? 7 : 1,
         mode,
       );
       assert.equal(labels(host.records).includes("Choose a pot"), mode === "repeat" || mode === "sparse", mode);
+      if (mode === "one-gap")
+        assert(saved(host.records).plannedDays!["2026-12-26"]!.some((b) => b.activity === "Pick a ribbon"));
       assert.equal(saved(host.records).weeklyThrough, "2026-12-27");
       await host.app.inject("/api/villages/background/catchup");
       assert.equal(jobFor(host.records).requests, calls);
