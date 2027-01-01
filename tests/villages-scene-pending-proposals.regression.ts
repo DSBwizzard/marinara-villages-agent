@@ -222,6 +222,15 @@ await runCase("scene-proposals/sharing", async () => {
       "13:00–15:00",
     ]);
     const entry = (await entries()).find((e) => e.source === "told")!;
+    assert.equal(entry.venueId, "mill");
+    const changed = await world();
+    const changedRoom = changed.venues[0]!.zones!.find((z) => z.id === "common")!;
+    changedRoom.kind = "restricted";
+    const unavailable = playerAgenda(changed, new Date()).days[0]!.entries[0]!;
+    assert.ok(unavailable.place && !unavailable.venueId);
+    changedRoom.kind = "public";
+    changedRoom.seen = false;
+    assert.equal(playerAgenda(changed, new Date()).days[0]!.entries[0]!.venueId, undefined);
     assert.deepEqual(
       [entry.actorId, entry.startMinute, entry.endMinute, entry.activity],
       ["mara", 780, 900, "Carve a weather vane"],
@@ -242,6 +251,7 @@ await runCase("scene-proposals/sharing", async () => {
     await send("Could I stop by?", "Mara: [share 1] “I’m free from now until three.”", ["Free time"]);
     const free = (await entries()).find((e) => e.source === "free")!;
     assert.deepEqual([free.startMinute, free.endMinute], [601, 900]);
+    assert(!free.venueId && !free.place);
     assert.equal((await entries()).length, 2);
     await send("And later?", "Mara: [share 99] “I haven’t decided.”", []);
     assert.equal((await entries()).length, 2);

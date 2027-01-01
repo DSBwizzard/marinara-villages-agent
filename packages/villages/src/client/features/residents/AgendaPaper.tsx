@@ -253,7 +253,9 @@ export function MeetingCard({
   onRefresh,
   today,
   status,
+  openPlace,
 }: {
+  openPlace?(): void;
   meeting: Meeting;
   portrait?: Portrait;
   action?: { id: string; token: string };
@@ -335,8 +337,33 @@ export function MeetingCard({
         )}
         {place && (
           <div>
-            {pin}
-            <span>{place}</span>
+            {openPlace && !cancel ? (
+              <button
+                type="button"
+                className="visit-site"
+                aria-label={"Open " + place}
+                disabled={busy}
+                onClick={openPlace}
+              >
+                {pin}
+                <span>{place}</span>
+                <svg viewBox="0 0 16 16" width="16" height="16" className="tail" aria-hidden="true">
+                  <path
+                    d="M6 3l5 5-5 5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+              </button>
+            ) : (
+              <>
+                {pin}
+                <span>{place}</span>
+              </>
+            )}
           </div>
         )}
         {error && (

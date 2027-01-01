@@ -5,6 +5,7 @@ import { ExplorationScreen } from "../features/exploration/ExplorationScreen.js"
 import { ExplorationNavigation } from "../features/exploration/villages-exploration.js";
 import { FoundingScreen } from "../features/founding/FoundingScreen.js";
 import { PreparationScreen } from "../features/founding/PreparationScreen.js";
+import { PlayerAgenda, type AgendaLocation, type AgendaBookmark } from "../features/residents/PlayerAgenda.js";
 import { Mailbox } from "../features/residents/Mailbox.js";
 import { ResidentsScreen } from "../features/residents/ResidentsScreen.js";
 import { RosterScreen } from "../features/residents/RosterScreen.js";
@@ -50,8 +51,9 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   const [mailRecipient, setMailRecipient] = useState("");
   const [phase, setPhase] = useState<"open" | "preparing" | "opening" | "closing">("open");
   const [artworkError, setArtworkError] = useState("");
-  const [mapArrival, setMapArrival] = useState<string | null>(null);
-  const arriving = controller.screen === "venue" && mapArrival === controller.venueId;
+  const [mapArrival, setMapArrival] = useState<{ id: string; agenda?: AgendaBookmark; mailbox?: boolean } | null>(null);
+  const [resumeAgenda, resume] = useState<AgendaBookmark>();
+  const arriving = controller.screen === "venue" && mapArrival?.id === controller.venueId;
   const bookVisible =
     controller.screen === "person" || (controller.screen === "menu" && controller.menuPage === "villagers");
   const destination = (screen: Controller["screen"], page = controller.menuPage): DeskDestination | null => {
@@ -80,6 +82,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     peopleOrigin.current = null;
     returnFocus.current = null;
     setMapArrival(null);
+    resume(undefined);
     setMailRecipient("");
     setArtworkError("");
     return () => {
@@ -90,6 +93,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   }, [controller.snapshot?.worldScope]);
   useLayoutEffect(() => {
     if (controller.screen === "home" || controller.screen === "room") peopleOrigin.current = null;
+    if (controller.screen !== "venue") setMapArrival(null);
   }, [controller.screen, controller.exploreSheet?.tab, arriving]);
   useLayoutEffect(() => {
     if (!active || !documentRef.current) {
@@ -360,8 +364,37 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     });
     return true;
   };
+  const openMapVenue = (place: Parameters<AgendaLocation>[0], agenda?: AgendaBookmark) => {
+    setMapArrival({ id: place.id, agenda, mailbox: controller.mailboxOpen });
+    controller.explorationReturnTab.current = "map";
+    controller.openPlace(place);
+    controller.setVenueSection("about");
+  };
+  const openAgendaPlace: AgendaLocation = async (place, bookmark, close) => {
+    const ticket = lifetime.current.epoch;
+    if (!(await canLeave()) || ticket !== lifetime.current.epoch) return;
+    await move(null, () => {
+      close();
+      setMailRecipient("");
+      controller.setMailboxOpen(false);
+      openMapVenue(place, bookmark);
+    });
+  };
+  const backToAgenda =
+    arriving && mapArrival?.agenda
+      ? () => {
+          controller.leaveVenue();
+          controller.setMailboxOpen(!!mapArrival.mailbox);
+          resume(mapArrival.agenda);
+          setMapArrival(null);
+        }
+      : undefined;
   return (
-    <VillagesFrame controller={navigation}>
+    <VillagesFrame
+      controller={navigation}
+      openAgendaPlace={controller.screen === "venue" ? undefined : openAgendaPlace}
+    >
+      {resumeAgenda && <PlayerAgenda bookmark={resumeAgenda} onClose={() => resume(undefined)} />}
       <DeskLeaveGuard value={guardRegistration}>
         <DeskWorkspace
           active={fullWidthVenue ? null : active}
@@ -441,12 +474,8 @@ function VillagesContent({ element }: { element: HTMLElement }) {
               controller={navigation}
               daylight={daylight}
               onExitMenu={exitMenu}
-              openMapVenue={(place) => {
-                setMapArrival(place.id);
-                controller.explorationReturnTab.current = "map";
-                controller.openPlace(place);
-                controller.setVenueSection("about");
-              }}
+              openMapVenue={openMapVenue}
+              backToAgenda={backToAgenda}
               arriving={arriving}
               people={
                 <div hidden={!bookVisible} inert={!bookVisible} className={`${ELEMENT_TAG}-people-session`}>
@@ -474,6 +503,7 @@ type VillageScreenProps = {
   people: import("react").ReactNode;
   openMapVenue: (place: import("../../shared/contracts/village.js").VillageVenue) => void;
   arriving: boolean;
+  backToAgenda?: () => void;
 };
 
 function VillageScreen(props: VillageScreenProps) {
@@ -564,7 +594,15 @@ function PeoplePages({
 }
 
 /** One map, one Venue, and the fixed menu pages; never a history of resident/world data. */
-function VillageDestinations({ controller, daylight, people, openMapVenue, arriving, onExitMenu }: VillageScreenProps) {
+function VillageDestinations({
+  controller,
+  daylight,
+  people,
+  openMapVenue,
+  arriving,
+  onExitMenu,
+  backToAgenda,
+}: VillageScreenProps) {
   const { screen, menuPage, room, venueId } = controller;
   const [home, setHome] = useState(false);
   const [venue, setVenue] = useState<string | null>(null);
@@ -575,11 +613,17 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
   if (screen === "menu" && page !== "villagers" && !menus.includes(page)) setMenus([...menus, page]);
   const arrival =
     arriving && venueId ? (
-      <VenueScreen key={venueId} controller={controller} fromMap storybookDaylight={daylight} />
+      <VenueScreen
+        key={venueId}
+        controller={controller}
+        backToAgenda={backToAgenda}
+        fromMap
+        storybookDaylight={daylight}
+      />
     ) : undefined;
   return (
     <>
-      {home ? (
+      {home || arrival ? (
         <RetainedView active={screen === "home" || !!arrival}>
           <ExplorationScreen
             controller={controller}

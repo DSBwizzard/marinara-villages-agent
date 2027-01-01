@@ -54,6 +54,7 @@ export type PlayerPlan = {
   endMinute: number;
   activity: string;
   place?: string;
+  venueId?: string;
   source: "agreed" | "told" | "work" | "free" | "invitation" | "cancelled";
   action?: { id: string; token: string };
 };

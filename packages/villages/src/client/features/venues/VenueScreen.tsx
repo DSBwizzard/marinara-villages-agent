@@ -228,10 +228,12 @@ function ZoneArtwork({
 export function VenueScreen({
   controller,
   fromMap = false,
+  backToAgenda,
   storybookDaylight,
 }: {
   controller: VenueScreenController;
   fromMap?: boolean;
+  backToAgenda?: () => void;
   storybookDaylight?: boolean;
 }) {
   const confirmVillages = useConfirmation();
@@ -355,7 +357,8 @@ export function VenueScreen({
   const activeScene = !!room && room.status !== "closed";
   const back = async () => {
     if (!(await canLeave())) return;
-    if (activeScene) setScreen("room");
+    if (backToAgenda) backToAgenda();
+    else if (activeScene) setScreen("room");
     else leaveVenue();
   };
   if (!place || !snapshot)
@@ -510,9 +513,11 @@ export function VenueScreen({
               ref={zoneDetailsOpen ? subpageBack : undefined}
               aria-label={
                 !arrangementPage && !zoneDetailsOpen && fromMap
-                  ? activeScene
-                    ? "Return to Scene"
-                    : "Back to map"
+                  ? backToAgenda
+                    ? "Back to Agenda"
+                    : activeScene
+                      ? "Return to Scene"
+                      : "Back to map"
                   : undefined
               }
               disabled={arrangementBusy}
@@ -533,9 +538,11 @@ export function VenueScreen({
                 : zoneDetailsOpen
                   ? `← ${place.name}`
                   : fromMap
-                    ? activeScene
-                      ? "← Scene"
-                      : "← Map"
+                    ? backToAgenda
+                      ? "← Agenda"
+                      : activeScene
+                        ? "← Scene"
+                        : "← Map"
                     : "← Locations"}
             </button>
             {mobile && connections}

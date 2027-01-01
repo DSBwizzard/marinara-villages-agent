@@ -802,13 +802,32 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
   if (!player) return week;
   const visible = agendaViews(world, player, now);
   const bookings = currentAppointments(world, at);
+  // Only an existing map destination can open About. A remembered name is
+  // still useful after access changes, but does not grant a route or a Zone.
+  const destination = ({ venueId, zoneId }: Pick<AgendaTime, "venueId" | "zoneId">) => {
+    const venue = world.venues.find((v) => v.id === venueId);
+    const zone = venue && resolveVenueZone(venue, zoneId ?? "exterior");
+    const known = world.worldPlaces.places[venueId]?.knownBy;
+    if (
+      !venue ||
+      (known && !known.includes("player")) ||
+      !zone ||
+      zoneClosed(zone) ||
+      zone.ownerId ||
+      (zone.kind !== "exterior" && (zone.kind !== "public" || !zone.seen)) ||
+      (zone.access && (zone.access.mode !== "public" || zone.access.accompanied))
+    )
+      return;
+    const access = evaluateZoneAccess(venue, zone, "player", { at, environment: world.narrative });
+    if (access.allowed || access.reason === "outside-hours") return { venueId };
+  };
   const shifts = world.venues.flatMap((venue) =>
     (projectVenueAccess(venue, "player")?.work ?? []).map((work) => ({ venue, work })),
   );
   for (const { id: actorId, name } of residents) {
     const { known, pending, disclosures } = knownAgenda(world, actorId, now, true, visible);
     const add = (
-      time: Pick<AgendaTime, "date" | "startMinute" | "endMinute">,
+      time: Omit<AgendaTime, "venueId"> & { venueId?: string },
       activity: string,
       source: PlayerPlan["source"],
       place?: string,
@@ -823,7 +842,7 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
         endMinute: time.endMinute,
         activity,
         source,
-        ...(place ? { place } : {}),
+        ...(place ? { place, ...(time.venueId && destination({ venueId: time.venueId, zoneId: time.zoneId })) } : {}),
         ...(action ? { action } : {}),
       });
     };
@@ -833,7 +852,7 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
       for (const day of days) {
         if (!work.days.some((weekday) => weekday === day.weekday)) continue;
         add(
-          { ...work, date: day.date },
+          { ...work, venueId: venue.id, date: day.date },
           work.activity,
           "work",
           zone?.seen ? venue.name + ", " + zone.name : venue.name,
@@ -886,7 +905,9 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
         : { source: "cancelled" as const }),
       startMinute: booking.time.startMinute,
       endMinute: booking.time.endMinute,
-      ...(venue && zone ? { place: zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name } : {}),
+      ...(venue && zone
+        ? { ...destination(booking.time), place: zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name }
+        : {}),
     });
   }
   days.push(...[...later.values()].sort((a, b) => a.date.localeCompare(b.date)));
@@ -899,6 +920,7 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
         row.endMinute,
         row.activity,
         row.place,
+        row.venueId,
         row.action?.id,
         row.source === "work" ? "told" : row.source,
       ]);

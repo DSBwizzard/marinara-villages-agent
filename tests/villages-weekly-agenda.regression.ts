@@ -1577,6 +1577,7 @@ await runCase("weekly-agenda/visibility", () => {
   );
   access.managerIds = ["player"];
   const week = playerAgenda(shifts, when);
+  assert(week.days.flatMap((d) => d.entries).every((e) => e.venueId === shifts.venues[0]!.id));
   assert.equal(week.days.length, 7);
   assert.deepEqual(
     week.days.flatMap((d) => d.entries.map((e) => [d.weekday, d.date, e.source, e.activity])),

@@ -29,7 +29,8 @@ await withBrowser(browser, async () => {
         actorId: "aqua",
         name: "Aqua",
         activity: "Start the shift",
-        place: "The Mill",
+        place: "Lobby",
+        venueId: state.settings.venues[0].id,
         source: "work",
         startMinute: 360,
         endMinute: 900,
@@ -41,7 +42,8 @@ await withBrowser(browser, async () => {
         activity: "Open the chart room",
         startMinute: 360,
         endMinute: 390,
-        place: "Pier",
+        place: "Corner Café, Terrace",
+        venueId: state.settings.venues[1].id,
         source: "agreed",
       },
       {
@@ -56,6 +58,7 @@ await withBrowser(browser, async () => {
     ];
     for (let i = 0; i < 9; i++)
       plans.push({ ...plans[2], activity: "Afternoon " + (i + 1), startMinute: 720 + i * 30, endMinute: 750 + i * 30 });
+    Object.assign(plans.at(-1), { place: "Corner Café, Terrace", venueId: state.settings.venues[1].id });
     const week = {
       worldScope: state.worldScope,
       residents: plans.slice(0, 3).map(({ actorId, name }) => ({ id: actorId, name })),
@@ -125,7 +128,15 @@ await withBrowser(browser, async () => {
       if (path.endsWith("/mailbox")) {
         await fulfill(route, {
           status: 200,
-          json: { scope: state.worldScope, folder: "inbox", letters: [], total: 0, recovery: [], recoveryTotal: 0 },
+          json: {
+            scope: state.worldScope,
+            folder: "inbox",
+            letters: [],
+            pendingCorrespondents: [],
+            total: 0,
+            recovery: [],
+            recoveryTotal: 0,
+          },
         });
         return;
       }
@@ -332,8 +343,32 @@ await withBrowser(browser, async () => {
         );
       }),
     );
+    const follow = async (name, place, kind) => {
+      const link = page.getByRole("button", { name: "Open " + name, exact: true });
+      await expect(link).toBeInViewport({ ratio: 1 });
+      assert((await link.boundingBox()).height >= 44);
+      await page.screenshot({ path: resolve(".build-tmp/multiple-maps/agenda-" + kind + "-" + width + ".png") });
+      const before = writes.length;
+      await link.click();
+      const arrival = page.locator("[data-arrival]");
+      await expect(arrival.getByRole("heading", { name: place, exact: true })).toBeVisible();
+      await expect(agenda).toBeHidden();
+      await page.screenshot({ path: resolve(".build-tmp/multiple-maps/about-" + width + ".png") });
+      await arrival.getByRole("button", { name: "Back to Agenda" }).click();
+      await expect(agenda).toBeVisible();
+      assert.equal(writes.length, before, "About has no side effects");
+    };
+    await agenda.getByRole("button", { name: /Start the shift/ }).click();
+    await follow("Lobby", "Lobby", "work");
+    await agenda.getByRole("button", { name: /Repair the motor/ }).click();
+    await expect(page.locator(".inv-list").getByText("Workshop")).toBeVisible();
+    await expect(page.locator(".inv-list .visit-site")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await agenda.getByRole("button", { name: "Later", exact: true }).click();
     await expect(agenda.getByText("Afternoon 9")).toBeVisible();
+    await agenda.getByRole("button", { name: /Afternoon 9/ }).click();
+    await follow("Corner Café, Terrace", "Corner Café", "outing");
+    await expect(agenda.getByText("Page 2 of 2")).toBeVisible();
     await agenda.getByRole("button", { name: "Earlier", exact: true }).click();
     await agenda.getByRole("button", { name: "Everyone" }).click();
     await agenda.getByRole("button", { name: "With me" }).click();
@@ -351,6 +386,9 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Cancel meeting", exact: true }).click();
     await expect(agenda.getByText("Cancelled")).toBeVisible();
     await agenda.getByRole("button", { name: "Later meeting dates" }).click();
+    await expect(agenda.getByText("A later meeting")).toBeVisible();
+    await agenda.getByRole("button", { name: /A later meeting/ }).click();
+    await follow("Corner Café, Terrace", "Corner Café", "meeting");
     await expect(agenda.getByText("A later meeting")).toBeVisible();
     await agenda.getByRole("button", { name: "With me" }).click();
     await agenda.getByRole("button", { name: "Next names" }).click();

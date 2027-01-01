@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import type { VillageVenue } from "../../../shared/contracts/village.js";
+import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from "react";
 import type { PlayerWeek, PlayerPlan } from "../../../shared/contracts/agenda.js";
 import { request, messageFrom, VILLAGE_ACCESS_DENIED, villageAccessRevision } from "../../shared/api.js";
 import { useVillageActivity, useFocusRevision } from "../../shared/activity.js";
@@ -91,18 +92,29 @@ function layout() {
     : Math.max(1, Math.min(6, Math.floor((height - (phone ? 226 : 292)) / (phone ? 82 : 91))));
   return { wide, phone, height, capacity: rows * (wide ? 2 : 1) };
 }
-type Props = { actorId?: string; onClose: () => void; initialDate?: string; onDate?: (date: string) => void };
-export function PlayerAgenda({ actorId, onClose, initialDate, onDate }: Props) {
+export type AgendaBookmark = { date: string; filter: string; page: number };
+export type AgendaLocation = (place: VillageVenue, bookmark: AgendaBookmark, close: () => void) => void;
+export const AgendaPlaces = createContext<{ venues: VillageVenue[]; open: AgendaLocation } | null>(null);
+type Props = {
+  bookmark?: AgendaBookmark;
+  actorId?: string;
+  onClose: () => void;
+  initialDate?: string;
+  onDate?: (date: string) => void;
+};
+export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }: Props) {
+  // The embedded picker belongs to an unfinished proposal. Keep its draft in place.
+  const locations = useContext(AgendaPlaces);
   const { visible, backgroundRevision, worldScope, viewing } = useVillageActivity();
   const focus = useFocusRevision(visible);
   const [refresh, reload] = useState(0);
   const [loaded, setLoaded] = useState<PlayerWeek>();
   const week = loaded && (!worldScope || loaded.worldScope === worldScope) ? loaded : undefined;
   const [error, setError] = useState("");
-  const [date, chooseDate] = useState(initialDate);
-  const [filter, chooseFilter] = useState(actorId ? "actor:" + actorId : "all");
+  const [date, chooseDate] = useState(bookmark?.date ?? initialDate);
+  const [filter, chooseFilter] = useState(bookmark?.filter ?? (actorId ? "actor:" + actorId : "all"));
   const [menu, setMenu] = useState<number>();
-  const [page, turn] = useState(0);
+  const [page, turn] = useState(bookmark?.page ?? 0);
   const [portraits, setPortraits] = useState<PortraitMap>({});
   const [detail, select] = useState<{ entry: PlayerPlan; date: string }>();
   const [size, setSize] = useState(layout);
@@ -219,6 +231,7 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate }: Props) {
   );
   const total = Math.max(1, Math.ceil(entries.length / capacity));
   const current = Math.min(total - 1, page);
+  const site = !onDate && detail?.entry.venueId && locations?.venues.find((v) => v.id === detail.entry.venueId);
   const pageSize = Math.ceil(entries.length / total);
   const items = entries.slice(current * pageSize, (current + 1) * pageSize);
   const two = wide && pageSize > 1;
@@ -414,6 +427,11 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate }: Props) {
           today={week.days[0]!.date}
           portrait={portraits[detail.entry.actorId]}
           booked={detail.entry.source === "agreed"}
+          openPlace={
+            site && locations
+              ? () => locations.open(site, { date: day.date, filter: active.key, page: current }, onClose)
+              : undefined
+          }
           action={detail.entry.action}
           status={!detail.entry.action ? mark[detail.entry.source] : undefined}
           onClose={() => select(undefined)}

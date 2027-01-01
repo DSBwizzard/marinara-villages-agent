@@ -3,7 +3,8 @@ import { mockEngineLookups, fulfill } from "./fixtures/browser-diagnostics.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { snapshot, mapImage } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { createBrowserMailbox } from "./fixtures/mailbox-browser.fixture.mjs";
+import { snapshot as base, mapImage } from "./fixtures/villages-scene-browser.fixture.mjs";
 
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
@@ -13,6 +14,36 @@ await withBrowser(browser, async () => {
     page.on("pageerror", (error) => errors.push(error.message));
     await mockEngineLookups(page);
     let paid = 0;
+    const snapshot = structuredClone(base);
+    snapshot.visitors = [
+      {
+        ...snapshot.villagers[0],
+        characterId: "river",
+        name: "River",
+        met: true,
+        firstMetAt: "2026-11-09T12:00:00Z",
+        visitsEnabled: true,
+      },
+    ];
+    snapshot.villagers[0].letterFontId = "lora";
+    const mailbox = createBrowserMailbox(snapshot, {
+      threads: [
+        {
+          residentId: "mara",
+          messages: [
+            {
+              id: "note",
+              fromId: "mara",
+              at: "2026-11-10T12:00:00Z",
+              status: "delivered",
+              read: true,
+              text: "Meet me by the iron doors.",
+            },
+          ],
+        },
+      ],
+    });
+    snapshot.worldScope = mailbox.scope;
     const block = {
       startMinute: 360,
       endMinute: 480,
@@ -28,6 +59,8 @@ await withBrowser(browser, async () => {
       startMinute: 1200,
       endMinute: 1260,
       activity: "Walk together at the iron doors",
+      place: snapshot.settings.venues[0].name,
+      venueId: snapshot.settings.venues[0].id,
       source: "told",
     };
     const failedAgenda = {
@@ -91,6 +124,8 @@ await withBrowser(browser, async () => {
           })),
         };
       } else if (path.endsWith("/agendas")) value = { villagers: [resident] };
+      else if (path.endsWith("/mailbox")) value = mailbox.page(Object.fromEntries(url.searchParams));
+      else if (path.endsWith("/messages/note")) value = mailbox.detail("personal:mara", "note");
       else if (path.endsWith("/relationships")) value = { profiles: [{ characterId: "mara", entries: [] }] };
       else if (path.endsWith("/usage/preview")) value = { requests: 1, residents: [], dollars: null, unknownCosts: 1 };
       else if (path.endsWith("/usage"))
@@ -124,7 +159,7 @@ await withBrowser(browser, async () => {
       } else if (/generate|regenerate|remap/u.test(path)) paid++;
       await fulfill(route, { contentType: "application/json", body: JSON.stringify(value) });
     });
-    const openProfile = async () => {
+    const openProfile = async (visitor = false) => {
       await page.goto("http://villages.test/");
       await page.addScriptTag({ path: resolve("packages/villages/client.js") });
       await page.getByRole("button", { name: /^(Open settings menu|More)$/, exact: true }).click();
@@ -132,7 +167,8 @@ await withBrowser(browser, async () => {
         .getByRole("navigation", { name: "Village navigation" })
         .getByRole("button", { name: "People", exact: true })
         .click();
-      await page.getByRole("button", { name: "Open Mara profile" }).click();
+      if (visitor) await page.getByRole("button", { name: "Visitors", exact: true }).click();
+      await page.getByRole("button", { name: visitor ? "Open River profile" : "Open Mara profile" }).click();
     };
     await openProfile();
     const agendaLink = page.getByRole("button", { name: "View in Agenda" });
@@ -140,9 +176,35 @@ await withBrowser(browser, async () => {
     const planner = page.getByRole("dialog", { name: "Agenda", exact: true });
     const known = planner.getByRole("button", { name: /Walk together at the iron doors/ });
     await expect(known).toBeVisible();
+    await known.click();
+    await page.getByRole("button", { name: "Open " + disclosed.place, exact: true }).click();
+    const venue = page.locator("[data-arrival]");
+    await expect(venue.getByRole("heading", { name: disclosed.place, exact: true })).toBeVisible();
+    await venue.getByRole("button", { name: "Back to Agenda" }).click();
+    await expect(known).toBeVisible();
+    await expect(planner.getByRole("button", { name: "Mara", exact: true })).toBeVisible();
     const label = page.getByText(block.label, { exact: true });
     await expect(label).toHaveCount(0);
     await planner.getByRole("button", { name: "Close Agenda" }).click();
+    // Returning to mail must not replay the original Write a letter shortcut.
+    await openProfile(true);
+    await page.getByRole("button", { name: "Write a letter", exact: true }).click();
+    const inbox = page.getByRole("dialog", { name: "Mailbox", exact: true });
+    await expect(inbox.getByRole("combobox", { name: "Recipient" })).toHaveValue("river");
+    const back = inbox.getByRole("button", { name: /Back to letters/ });
+    if (await back.isVisible()) await back.click();
+    else await inbox.getByRole("button", { name: "Inbox", exact: true }).click();
+    await inbox.getByRole("button", { name: /Mara/ }).click();
+    const fromLetter = inbox.getByRole("button", { name: "View in Agenda" });
+    await fromLetter.click();
+    await known.click();
+    await page.getByRole("button", { name: "Open " + disclosed.place, exact: true }).click();
+    await venue.getByRole("button", { name: "Back to Agenda" }).click();
+    await expect(known).toBeVisible();
+    await planner.getByRole("button", { name: "Close Agenda" }).click();
+    await expect(fromLetter).toBeVisible();
+    await expect(inbox.getByRole("combobox", { name: "Recipient" })).toHaveCount(0);
+    await openProfile();
     await clickCharacterTool(page, "Inspect Agenda");
     await expect(label).toBeVisible();
     assert.ok(

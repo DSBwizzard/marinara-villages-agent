@@ -22,6 +22,10 @@ dialog.villages-agenda-paper.villages-founding-dialog[data-headerless]{
 & .inv-list{border-top:1px solid #b0b49a;margin:23px 0 24px;padding-top:17px;display:grid;gap:12px}
 & .inv-list div{display:flex;align-items:center;gap:13px;line-height:1.4;font-size:17px}
 & .inv-list svg{color:#53735b}
+& .inv-list .visit-site{display:flex;gap:inherit;align-items:center;color:var(--pine);font:inherit;min-height:44px;margin:-9px -5px;padding:0 5px;border-radius:7px;text-align:left}
+& .visit-site span{text-decoration:underline;text-decoration-color:#82977d;text-underline-offset:4px;text-decoration-thickness:1px;overflow-wrap:anywhere}
+& .visit-site:is(:hover,:focus-visible){background:#e9ebd7}
+& .visit-site .tail{margin-left:-7px}
 & .inv-options{display:flex;align-items:center;gap:12px}
 & .inv-options button{min-height:46px;flex:1;border-radius:9px;background:transparent;border:1px solid #8b9d83;font-size:16px;padding:8px 7px;white-space:nowrap}
 & .inv-options button:last-child{color:#fffdf4;background:#375f4a;border-color:#375f4a;font-weight:600}

@@ -1,11 +1,16 @@
 import type { ReactNode } from "react";
+import { AgendaPlaces, type AgendaLocation } from "../features/residents/PlayerAgenda.js";
 import { VillageActivity } from "../shared/activity.js";
 import type { useVillageController } from "./useVillageController.js";
 import { ReturnCatchup } from "../features/background/ReturnCatchup.js";
 import { LoreActivity } from "../shared/LoreActivity.js";
 import { useMenuDaylight } from "../shared/useVillageLighting.js";
-type FrameProps = { controller: ReturnType<typeof useVillageController>; children: ReactNode };
-export function VillagesFrame({ controller, children }: FrameProps) {
+type FrameProps = {
+  openAgendaPlace?: AgendaLocation;
+  controller: ReturnType<typeof useVillageController>;
+  children: ReactNode;
+};
+export function VillagesFrame({ controller, children, openAgendaPlace }: FrameProps) {
   const daylight = useMenuDaylight(controller.snapshot);
   return (
     <VillageActivity
@@ -54,7 +59,17 @@ export function VillagesFrame({ controller, children }: FrameProps) {
             enabled={controller.snapshot?.settings.lorebookChipsEnabled !== false}
             daylight={daylight}
           >
-            <VillageContent key={controller.snapshot?.worldScope ?? ""}>{children}</VillageContent>
+            <VillageContent key={controller.snapshot?.worldScope ?? ""}>
+              <AgendaPlaces
+                value={
+                  controller.snapshot && openAgendaPlace
+                    ? { venues: controller.snapshot.settings.venues, open: openAgendaPlace }
+                    : null
+                }
+              >
+                {children}
+              </AgendaPlaces>
+            </VillageContent>
           </LoreActivity>
         </ReturnCatchup>
       </div>
