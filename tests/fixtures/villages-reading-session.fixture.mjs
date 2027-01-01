@@ -85,10 +85,33 @@ export async function checkReadingSessionLifecycle(browser) {
     await expect(previous).toHaveCount(0);
     await next.click();
     await expect(reply).toHaveText("Welcome to the Workshop.");
+    const reopen = async () => {
+      await page.reload();
+      await page.addScriptTag({ content: built.outputFiles[0].text });
+    };
+    await reopen();
+    await expect(reply).toHaveText("Welcome to the Workshop.");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeHidden();
     await next.click();
     await expect(reply).toHaveText("The workbench is covered in tools.");
     await expect(next).toBeHidden();
     await expect(reply).not.toContainText("Old Entrance");
+    const saved = await page.evaluate(() => localStorage.getItem("villages-scene-position"));
+    assert(saved && !/workbench|Unsent draft|Mara sets/u.test(saved));
+    await reopen();
+    await expect(reply).toHaveText("The workbench is covered in tools.");
+    await expect(next).toBeHidden();
+    await page.evaluate(
+      (saved) => localStorage.setItem("villages-scene-position", saved.replace("a".repeat(64), "b".repeat(64))),
+      saved,
+    );
+    await reopen();
+    await expect(reply).toContainText("Mara sets her cup down.");
+    await page.evaluate(() => localStorage.setItem("villages-scene-position", "{"));
+    await reopen();
+    await expect(reply).toContainText("Mara sets her cup down.");
+    await next.click();
+    await next.click();
     const cast = page.locator('[class$="-chat-cast-person"]');
     await expect(cast).toHaveCount(2);
     const initialCast = await cast.evaluateAll((nodes) => nodes.map((node) => node.outerHTML));

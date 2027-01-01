@@ -80,6 +80,16 @@ await withBrowser(browser, async () => {
             { date: "2026-11-10", weekday: "Tuesday", blocks: inspect ? [block, longBlock, disclosed] : [disclosed] },
           ],
         };
+      } else if (path.endsWith("/agendas") && url.searchParams.has("player")) {
+        value = {
+          worldScope: snapshot.worldScope,
+          residents: [{ id: "mara", name: "Mara" }],
+          days: ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Monday"].map((weekday, i) => ({
+            weekday,
+            date: "2026-11-" + (10 + i),
+            entries: i ? [] : [{ ...disclosed, actorId: "mara", name: "Mara" }],
+          })),
+        };
       } else if (path.endsWith("/agendas")) value = { villagers: [resident] };
       else if (path.endsWith("/relationships")) value = { profiles: [{ characterId: "mara", entries: [] }] };
       else if (path.endsWith("/usage/preview")) value = { requests: 1, residents: [], dollars: null, unknownCosts: 1 };
@@ -125,10 +135,14 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Open Mara profile" }).click();
     };
     await openProfile();
-    const known = page.getByText(disclosed.activity, { exact: true });
+    const agendaLink = page.getByRole("button", { name: "View in Agenda" });
+    await agendaLink.click();
+    const planner = page.getByRole("dialog", { name: "Agenda", exact: true });
+    const known = planner.getByRole("button", { name: /Walk together at the iron doors/ });
     await expect(known).toBeVisible();
     const label = page.getByText(block.label, { exact: true });
     await expect(label).toHaveCount(0);
+    await planner.getByRole("button", { name: "Close Agenda" }).click();
     await clickCharacterTool(page, "Inspect Agenda");
     await expect(label).toBeVisible();
     assert.ok(
@@ -176,7 +190,10 @@ await withBrowser(browser, async () => {
     await label.click();
     await expect(page.getByRole("status").filter({ hasText: block.activity })).toBeVisible();
     await clickCharacterTool(page, "Leave Inspect");
+    await expect(agendaLink).toBeVisible();
+    await agendaLink.click();
     await expect(known).toBeVisible();
+    await planner.getByRole("button", { name: "Close Agenda" }).click();
     await expect(label).toHaveCount(0);
     agendaJob = { ...failedAgenda, foundingTask: true };
     resident.agenda = { personalizationFailure: "Using the basic schedule." };
@@ -194,7 +211,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("heading", { name: "Updating the Agenda" })).toBeVisible();
       pending = false;
       // Remount the normal profile without exposing the private inspection view.
-      await expect(known).toBeVisible({ timeout: 8000 });
+      await expect(agendaLink).toBeVisible({ timeout: 8000 });
       await expect(label).toHaveCount(0);
       await clickCharacterTool(page, "Inspect Agenda");
     }
@@ -205,5 +222,5 @@ await withBrowser(browser, async () => {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log("The profile Agenda uses one calendar for known and inspected views on desktop and phones.");
+  console.log("Profiles open the player Agenda and keep private inspection separate on desktop and phones.");
 });

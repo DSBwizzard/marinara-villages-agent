@@ -42,6 +42,10 @@ await withBrowser(browser, async () => {
       Object.assign(viewport, { height: innerHeight, width: innerWidth, offsetTop: 0, scale: 1 });
       Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
       window.sceneViewport = viewport;
+      window.addEventListener("resize", () => {
+        Object.assign(viewport, { height: innerHeight, width: innerWidth });
+        viewport.dispatchEvent(new Event("resize"));
+      });
     });
     const session = {
       version: 2,
@@ -272,9 +276,37 @@ await withBrowser(browser, async () => {
       await expect(draft).toBeHidden();
       await next.press("Enter");
       if (await next.isVisible()) await expect(next).toBeFocused();
+      if (pageCount === 1) {
+        const inside = await text.textContent();
+        await page.reload();
+        await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+        await expect(text).toHaveText(inside);
+      }
     } while (pageCount < 100);
     assert(pageCount > 1 && pageCount < 100, "long replies advance in small chunks on desktop and phones");
     assert.equal(combined, expected, "every character appears exactly once");
+    await expect(draft).toBeEnabled();
+    const finished = await text.textContent();
+    if (width === 1440) {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await expect(page.locator('[data-mobile="true"]').first()).toBeVisible();
+      await expect.poll(async () => (await text.textContent()).length).toBeLessThan(finished.length);
+      await expect(draft).toBeEnabled();
+      await expect(next).toBeHidden();
+      const tail = await text.textContent();
+      assert(expected.endsWith(tail));
+      await page.reload();
+      await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+      await expect(text).toHaveText(tail);
+      await expect(draft).toBeEnabled();
+      await page.setViewportSize({ width, height });
+      await expect(page.locator('[data-mobile="false"]').first()).toBeVisible();
+      await expect(draft).toBeEnabled();
+      await expect(text).toHaveText(finished);
+    }
+    await page.reload();
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    await expect(text).toHaveText(finished);
     await expect(draft).toBeEnabled();
     const readyDock = await dock.boundingBox();
     assert(
