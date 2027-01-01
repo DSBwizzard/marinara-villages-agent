@@ -58,7 +58,7 @@ try {
       const packet = JSON.parse(messages.at(-1).content);
       assert.equal(packet.residents.length, 1);
       assert.equal(typeof packet.residents[0].characterCard, "object");
-      if (automatic) {
+      if (automatic || action === "move-in") {
         assert.equal(packet.residents[0].week.length, 2);
         assert.equal(packet.residents[0].days, undefined);
       } else assert.equal(packet.residents[0].days[0].length, 2);
@@ -92,9 +92,13 @@ try {
         assert.match(events[0].facts.join(" "), /existing commitments/);
         assert.equal(page.activity.mara.decisions, 0);
       }
-      assert.equal(plans, 1, action);
-      if (action === "move-in")
-        assert.equal(saved().villagers.find((p) => p.characterId === "guest")?.agenda?.personalizationPending, false);
+      const expected = action === "regenerate" ? 1 : 2;
+      assert.equal(plans, expected, action);
+      if (action === "move-in") {
+        const agenda = saved().villagers.find((p) => p.characterId === "guest")?.agenda;
+        assert.equal(agenda?.personalizationPending, false);
+        assert.equal(agenda?.starterWeekThrough, "2026-12-27");
+      }
       const { worldId, revision } = await request("clock");
       await request("clock/advance", { worldId, revision, actionId: randomUUID(), milliseconds: 1800000 });
       const { session } = await request("rooms/active");
@@ -111,7 +115,7 @@ try {
         action,
       );
       assert.equal(turns, 1);
-      assert.equal(plans, 1, "Playing never repurchases the failed week");
+      assert.equal(plans, expected, "Playing never repurchases the failed week");
       if (action === "regenerate")
         assert.equal(saved().villagers[0]!.agenda?.plannedDays?.["2026-12-22"]?.[0]?.activity, "Polish the table");
     } finally {
