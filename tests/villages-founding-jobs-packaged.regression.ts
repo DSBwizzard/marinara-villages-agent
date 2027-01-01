@@ -121,6 +121,20 @@ const model = {
       packet = JSON.parse(messages[1].content);
     assert.equal(options.reasoningEffort, wish ? undefined : "none");
     assert.equal(options.maxTokens, wish ? 1536 : 4096);
+    if (!wish && packet.existing) {
+      assert.deepEqual(packet.existing, ["Press a fern"]);
+      assert.equal(packet.setup, undefined);
+      return {
+        finishReason: "stop",
+        content: JSON.stringify({
+          setup: { routine: "Discarded rewrite", rest: [] },
+          activities: [
+            { label: "Press a fern", rhythm: "habit" },
+            ...personalStarterReply("Botanical study").activities,
+          ],
+        }),
+      };
+    }
     if (!wish && packet.setup) {
       assert.ok(packet.residents[0].week);
       assert.equal(packet.residents[0].days, undefined);
@@ -132,11 +146,18 @@ const model = {
             ...personal.setup,
             identityDescription: "A patient resident with a lasting interest in local history.",
           },
-          activities: [
-            { label: "Visit an unavailable venue", place: 999 },
-            { kind: "nap", minutes: 45, label: "Courtyard doze", date: "2026-11-27" },
-            ...personal.activities,
-          ],
+          activities:
+            packet.residents[0].name === "b"
+              ? [
+                  { label: "Press a fern", date: "2026-11-27", rhythm: "once" },
+                  { label: "Press a fern", rhythm: "habit" },
+                  { label: "Enter an inaccessible room", place: 999 },
+                ]
+              : [
+                  { label: "Visit an unavailable venue", place: 999 },
+                  { kind: "nap", minutes: 45, label: "Courtyard doze", date: "2026-11-27" },
+                  ...personal.activities,
+                ],
         }),
       };
     }
@@ -242,12 +263,26 @@ try {
     "missing_result",
     "a complete saved malformed reply has a known parser failure, not an unknown provider outcome",
   );
-  assert.equal(calls, 5, "Founding requests one Agenda per resident and retries the failed Wish once.");
+  assert.equal(calls, 6, "One retry each for a sparse Agenda and an invalid Wish.");
   assert.equal(marker.status, "failed");
   assert.equal((await enter()).statusCode, 409, "An unfinished Wish still blocks entry");
   assert.equal(marker.tasks.a.routine.status, "completed", marker.tasks.a.routine.error);
   const starterAgenda = records.get("villages-village").data.villagers[0].agenda;
   const bookedAgenda = records.get("villages-village").data.villagers[1].agenda;
+  const starterJob = [...records.values()].find(
+    (row) => row.kind === "background-work" && row.data.kind === "agenda" && row.data.subjectId === "b",
+  )!.data;
+  assert.equal(starterJob.requests, 2);
+  assert.equal(starterJob.automaticRetryUsed, true);
+  assert.equal(starterJob.attemptHistory[0].failure.stage, "agenda-coverage");
+  assert.equal(bookedAgenda.routineSummary, personalStarterReply().setup.routine);
+  const filled = Object.values(bookedAgenda.plannedDays) as { activity: string }[][];
+  assert.equal(filled.length, 7);
+  assert.ok(
+    filled.every((day) => day.some((b) => b.activity.startsWith("Botanical study") || b.activity === "Press a fern")),
+  );
+  assert.equal(filled.flat().filter((b) => b.activity === "Press a fern").length, 1);
+  assert.ok(bookedAgenda.plannedDays["2026-11-27"].some((b: { activity: string }) => b.activity === "Press a fern"));
   assert.ok(
     agendaBlocksFor(bookedAgenda, new Date(now)).some(
       (block) =>
@@ -336,7 +371,7 @@ try {
     },
   });
   assert.equal(oversizedDescription.statusCode, 400);
-  assert.equal(calls, 5, "Editing uses no model request.");
+  assert.equal(calls, 6, "Editing uses no model request.");
   const before = calls;
   const generic = await app.inject({
     method: "POST",

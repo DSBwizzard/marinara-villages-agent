@@ -1,7 +1,7 @@
 import type { BackgroundInput, Job } from "../models/background-model.js";
 import { isBackgroundInstance } from "./background-revision.js";
 import { memoryHash } from "./memory-integrity.js";
-import { isResidentSourceFailure } from "./work-failure.js";
+import { AGENDA_COVERAGE_STAGE, isResidentSourceFailure } from "./work-failure.js";
 
 export type WorkRecoveryState = "pending" | "recoverable" | "uncertain" | "completed" | "failed" | "abandoned";
 
@@ -278,8 +278,7 @@ export function rejectedSimulationReply(job: Job): boolean {
   );
 }
 
-export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
-  const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+export function canSupplementAgenda(job: Job): boolean {
   const starter =
     job.kind === "agenda" &&
     record(job.input) &&
@@ -293,7 +292,26 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
     record(job.input) &&
     job.input.coverage === true &&
     job.input.retryUnusable === true;
-  const personalAgenda = (starter || renewal) && job.requests === 1 && !job.retrying;
+  return !!(
+    (starter || renewal) &&
+    job.requests === 1 &&
+    !job.retrying &&
+    !job.automaticRetryUsed &&
+    !job.replacement &&
+    !job.connectionPaused
+  );
+}
+
+export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
+  const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  const personalAgenda = canSupplementAgenda(job);
+  // The coverage check runs against live reservations before the week is committed.
+  const supplement =
+    personalAgenda &&
+    job.failure?.stage === AGENDA_COVERAGE_STAGE &&
+    job.failure.cause === "missing_result" &&
+    job.partialResult &&
+    job.hasResult;
   const guardedCatchupRetry =
     job.kind === "resident-planning" &&
     job.retrying &&
@@ -317,8 +335,7 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
     !job.automaticRetryUsed &&
     !job.connectionPaused &&
     !job.replacement &&
-    !job.hasResult &&
-    !job.partialResult &&
+    (!!supplement || (!job.hasResult && !job.partialResult)) &&
     (["empty_output", "invalid_json", "missing_result", "duplicate_result"].includes(job.failure?.cause ?? "") ||
       (personalAgenda && job.failure?.cause === "output_limit")) &&
     backgroundRecoveryState(job) !== "uncertain" &&

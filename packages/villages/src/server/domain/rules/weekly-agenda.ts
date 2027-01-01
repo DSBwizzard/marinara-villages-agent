@@ -1,7 +1,8 @@
+import { AGENDA_COVERAGE_STAGE, type WorkFailure } from "./work-failure.js";
 import { WORK_DAYS, workTime } from "../../../shared/helpers/venue-work.js";
 import { foundingReadyForPlay } from "./founding-tasks.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import type { Job } from "../models/background-model.js";
+import type { AgendaSlots, Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
 import { fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
 import {
@@ -327,6 +328,11 @@ export function fitsAgendaOpening(slot: WeeklyAgendaSlot, minutes: number, part?
   });
 }
 
+// Project IDs use the position in the answer. Use disjoint ranges for the
+// two allowed replies, even when the second continues the same interest.
+export const maxAgendaIdeas = 32;
+export type FittedWeek = { choices: readonly (WeeklyAgendaChoice | null)[]; slots: AgendaSlots };
+
 // A dated activity stays on its date. A favourite may recur, but not at every
 // opening. Place scarce ideas first and spread the remainder across days.
 export function arrangeWeek(
@@ -335,8 +341,19 @@ export function arrangeWeek(
   ideas: ActivityIdea[],
   recent: string[],
   fitOpenings = false,
+  kept?: FittedWeek,
 ) {
-  const out = slots.map<WeeklyAgendaChoice | null>(() => null);
+  const out = slots.map<WeeklyAgendaChoice | null>((_, i) => {
+    const from = kept?.slots[i];
+    if (!kept || typeof from !== "number") return null;
+    const choice = kept.choices[from];
+    if (!choice || slots[from]?.date !== slots[i]?.date) throw new Error("The saved Agenda placement changed.");
+    return choice.afterSlot === undefined ? choice : { ...choice, afterSlot: kept.slots.indexOf(choice.afterSlot) };
+  });
+  if (kept) {
+    const existing = new Set(out.flatMap((choice) => (choice ? [agendaActivityKey(choice.activity)] : [])));
+    ideas = ideas.filter((idea) => !existing.has(agendaActivityKey(idea.choice.activity)));
+  }
   const used = new Map<string, number[]>();
   const previous = new Set(recent.map(agendaActivityKey));
   const key = (idea: ActivityIdea) => agendaActivityKey(idea.choice.activity);
@@ -358,6 +375,7 @@ export function arrangeWeek(
   const feasible = fitOpenings
     ? ideas.map((idea) =>
         slots.flatMap((slot, j) => {
+          if (kept && kept.slots[j] !== "free") return [];
           if ((idea.available && !idea.available.includes(j)) || (idea.date && slot.date !== idea.date)) return [];
           if (!fitsAgendaOpening(slot, idea.choice.maxMinutes ?? minActivityMinutes, idea.part)) return [];
           return [j];
@@ -387,7 +405,7 @@ export function arrangeWeek(
       if (afterSlot === -1) continue;
       const series = idea.project ? sequences.get(idea.project) : undefined;
       const step = series ? series.indexOf(i) + 1 : 0;
-      const project = series ? { key: dates[0] + ":" + series[0], step } : undefined;
+      const project = series ? { key: dates[0] + ":" + (series[0]! + (kept ? maxAgendaIdeas : 0)), step } : undefined;
       // Give flexible projects a different start across renewals, reserving
       // enough days for the remaining steps and any explicitly dated step.
       let latest = dates.length - 1;
@@ -508,6 +526,36 @@ function venueFits(state: VillageState, residentId: string, date: Date, block: V
   );
 }
 
+// A date needs personal plans only if the resident can actually fit an activity.
+// A single ritual repeated all week leaves room for other interests unless the
+// commitments and the ritual already account for every available opportunity.
+export function personalWeekFit(slots: AgendaSlots = []) {
+  const open = new Set<string>();
+  const personal = new Set<string>();
+  const labels = new Set<string>();
+  return {
+    slots,
+    opening(date: string, index: number) {
+      open.add(date);
+      slots[index] = "free";
+    },
+    placed(date: string, choice: WeeklyAgendaChoice, source: number, target: number) {
+      slots[target] = source;
+      if (choice.nap || choice.extra) return;
+      personal.add(date);
+      labels.add(agendaActivityKey(choice.activity));
+    },
+    missing(): WorkFailure | undefined {
+      if ([...open].some((date) => !personal.has(date)) || (personal.size > 1 && labels.size === 1 && open.size > 0))
+        return {
+          cause: "missing_result",
+          stage: AGENDA_COVERAGE_STAGE,
+          message: "The resident has free time without personal plans.",
+        };
+    },
+  };
+}
+
 /** Recheck free time against live reservations and compose into the owner’s dated Agenda. */
 export function applyWeeklyAgenda(
   state: VillageState,
@@ -519,6 +567,7 @@ export function applyWeeklyAgenda(
     preserveThrough = "",
     todayAfter,
     onPlaced,
+    fit,
     preserveDate,
     renewing = false,
   }: {
@@ -526,12 +575,17 @@ export function applyWeeklyAgenda(
     preserveThrough?: string;
     todayAfter?: number;
     onPlaced?: (date: string) => void;
+    fit?: ReturnType<typeof personalWeekFit>;
     preserveDate?: (date: string) => boolean;
   } = {},
 ): number {
   const agenda = resident.agenda;
   if (!agenda) return 0;
   const today = agendaDateKey(now);
+  if (fit) {
+    fit.slots.length = offered.length;
+    fit.slots.fill(null);
+  }
   let placed = 0;
   const applied = new Set<number>();
   for (const key of new Set(offered.map(({ date }) => date))) {
@@ -624,6 +678,7 @@ export function applyWeeklyAgenda(
               );
               blocks.push(plan);
               applied.add(index);
+              fit?.placed(key, choice, index, target);
               placed++;
               used.add(target);
               if (choice.maxMinutes !== undefined || choice.nap) break slots;
@@ -634,6 +689,19 @@ export function applyWeeklyAgenda(
         }
       }
     }
+    if (fit)
+      for (const [i, slot] of offered.entries()) {
+        if (slot.date !== key || used.has(i)) continue;
+        if (
+          livePeriods.some(
+            (span) =>
+              Math.min(span.endMinute, slot.endMinute) -
+                Math.max(span.startMinute, slot.startMinute, planToday ? todayAfter : 0) >=
+              minActivityMinutes,
+          )
+        )
+          fit.opening(key, i);
+      }
     if (placed > before) {
       (agenda.plannedDays ??= {})[key] = blocks.sort((a, b) => a.startMinute - b.startMinute);
       if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;

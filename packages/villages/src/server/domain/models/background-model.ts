@@ -38,7 +38,10 @@ export type BackgroundSummary = {
   updatedAt?: string;
   failedAt?: string;
 };
+// First answer's actual slot assignments. Empty cells have no usable opening.
+export type AgendaSlots = (number | "free" | null)[];
 export type Step = {
+  agendaSlots?: AgendaSlots;
   /** Raw late evidence has been adopted but not yet validated by its generator. */
   lateResponse?: boolean;
   key?: string;
@@ -127,7 +130,7 @@ export type Handler = {
     state: VillageState,
     input: any,
     result: any,
-    context: { retrying: boolean; simulation?: boolean; simulationId?: string },
+    context: { retrying: boolean; agendaSlots?: AgendaSlots; simulation?: boolean; simulationId?: string },
   ): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
   recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;

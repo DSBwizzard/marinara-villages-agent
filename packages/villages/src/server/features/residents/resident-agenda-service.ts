@@ -11,7 +11,7 @@ import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { inspectedLoreUse } from "../../domain/rules/lore-context.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
-import type { Handler } from "../../domain/models/background-model.js";
+import type { AgendaSlots, Handler } from "../../domain/models/background-model.js";
 import type { VillageAgenda, VillageAgendaView, VillageState } from "../../domain/models/world.js";
 import { scheduledAgendaActivity, unwrittenVillageAgenda } from "../../domain/rules/agenda-plan.js";
 import { agendaRevision } from "../../domain/rules/agenda-revision.js";
@@ -53,6 +53,7 @@ import {
   agendaCalendar,
   applyWeeklyAgenda,
   hasUnfilledAgendaDate,
+  personalWeekFit,
   shiftAgendaDate,
 } from "../../domain/rules/weekly-agenda.js";
 import { refreshWorkReservations } from "../../domain/rules/venue-work.js";
@@ -307,7 +308,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         input.seed,
         input.characterId,
         // A format upgrade does not change the facts used to generate a saved week.
-        { ...input.weekPlan, dailyPlan: undefined, ideas: undefined },
+        { ...input.weekPlan, dailyPlan: undefined, ideas: undefined, checkCoverage: undefined },
         input.context?.identityDescriptionRevision,
         input.context?.continuity?.protectionFingerprint,
         input.context?.circumstances,
@@ -373,7 +374,10 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
             : agendaRevision(state, input.characterId) === input.revision),
     apply: (state, input, result, context) => {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.apply(state, input, result, context);
-      const failure = applyAgenda(state, input.characterId, result.agenda, result.starterWeek);
+      const failure = applyAgenda(state, input.characterId, result.agenda, result.starterWeek, {
+        checkCoverage: input.weekPlan?.checkCoverage,
+        agendaSlots: context?.agendaSlots,
+      });
       if (failure) return failure;
       const task = state.foundingPreparation?.tasks?.[input.characterId]?.routine;
       if (input.foundingContract === 1 && task?.revision === input.revision) task.lore = input.context.loreUse;
@@ -593,7 +597,9 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       };
       for (const [index, { id, revision, descriptionRevision, lore }] of (input as StartingBatch).members.entries()) {
         const starter = (result as CompactFoundingResult[])[index]!;
-        const failure = applyAgenda(staged, id, starter.agenda, starter.starterWeek, input.rebuildActionId);
+        const failure = applyAgenda(staged, id, starter.agenda, starter.starterWeek, {
+          rebuildActionId: input.rebuildActionId,
+        });
         if (failure) return failure;
         if (input.rebuildActionId) {
           continue;
@@ -623,7 +629,11 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     characterId: string,
     agenda: VillageAgenda,
     starter?: CompactFoundingResult["starterWeek"],
-    rebuildActionId?: string,
+    {
+      rebuildActionId,
+      checkCoverage,
+      agendaSlots,
+    }: { rebuildActionId?: string; checkCoverage?: boolean; agendaSlots?: AgendaSlots } = {},
   ): WorkFailure | undefined {
     const villager = state.villagers.find((entry) => entry.characterId === characterId);
     if (!villager) return;
@@ -704,16 +714,23 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       refreshAgendaReservations(state);
       refreshWorkReservations(state, now);
       const placed = new Set<string>();
+      const fit = checkCoverage && agendaSlots ? personalWeekFit(agendaSlots) : undefined;
       applyWeeklyAgenda(state, villager, now, starter.slots, starter.choices, {
+        fit,
         preserveDate: keepRenewal,
         todayAfter,
         onPlaced: (date) => placed.add(date),
       });
+      const gap = fit?.missing();
+      if (gap) {
+        villager.agenda = previous;
+        return gap;
+      }
       const first = shiftAgendaDate(calendarAt(now, starter.through, 720), 1 - AGENDA_WEEK_DAYS);
-      // Keep each valid personal plan even if another day was lost to a closure or booking.
-      // A deliberate full rebuild still needs to replace all eligible days.
+      // After the supplement, keep a valid rest profile even if no outing fit.
+      // Replaying the same suggestions cannot reopen a closed room.
       if (
-        (rebuildActionId || !placed.size) &&
+        (rebuildActionId || (!checkCoverage && !placed.size)) &&
         hasUnfilledAgendaDate(villager, now, agendaDateKey(first), placed, todayAfter, keepRenewal)
       ) {
         villager.agenda = previous;

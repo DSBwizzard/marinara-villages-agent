@@ -10,6 +10,7 @@ import {
 /** The captured opportunity ended. Background work can retire without retrying. */
 export class ObsoleteBackgroundWork extends Error {}
 
+export const AGENDA_COVERAGE_STAGE = "agenda-coverage";
 export const RESIDENT_SOURCE_REQUIRED = "lasting resident meaning needs its actual encounter or reflection";
 export const RESIDENT_SOURCE_STAGE = "resident-planning-source";
 

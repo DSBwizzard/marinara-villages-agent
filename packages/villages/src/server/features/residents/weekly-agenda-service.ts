@@ -6,7 +6,7 @@ import type { villagesLanguageModels } from "../../adapters/models/language-mode
 import type { readVillageLore } from "../../adapters/engine/lorebooks.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
-import type { BackgroundInput, Handler, Job, Step } from "../../domain/models/background-model.js";
+import type { AgendaSlots, BackgroundInput, Handler, Job, Step } from "../../domain/models/background-model.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import {
@@ -25,7 +25,7 @@ import {
   type CompactFoundingResult,
 } from "../../domain/rules/compact-founding-rules.js";
 import { emptyEventAttempts } from "../../domain/rules/event-attempts.js";
-import { conflict } from "../../domain/rules/errors.js";
+import { conflict, VillagesRequestError } from "../../domain/rules/errors.js";
 import { completeModelObject, readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { generatedIdentityDescription } from "../../domain/rules/resident-description.js";
 import { snapshotContent } from "../../domain/rules/resident-card-snapshot.js";
@@ -39,8 +39,11 @@ import {
   agendaCoverage,
   agendaReadyOn,
   hasUnfilledAgendaDate,
+  personalWeekFit,
   legacyWeeklyAgendaOwnsResident,
   matchesWeeklyAgendaResident as sameResident,
+  type FittedWeek,
+  maxAgendaIdeas,
   maxActivityMinutes,
   minActivityMinutes,
   arrangeWeek,
@@ -75,6 +78,7 @@ const CARD_STEP = "weekly-agenda-v8";
 const IDEAS_STEP = "agenda-ideas-v1";
 const RENEWAL_STEP = "agenda-ideas-v2";
 const LIFE_STEP = "agenda-ideas-v3";
+const SUPPLEMENT = "additional-activities";
 const renewed = (step: string) => step === RENEWAL_STEP || step === LIFE_STEP;
 const usesIdeas = (step: string) => step === IDEAS_STEP || renewed(step);
 const DAILY_STEP = "agenda-days-v1";
@@ -111,6 +115,7 @@ type Input = {
   ideas?: true;
   fitOpenings?: true;
   retryUnusable?: true;
+  checkCoverage?: true;
   historyRun?: string;
   residents: Array<{
     id: string;
@@ -185,13 +190,13 @@ function lifeInstructions(count: number) {
   ].join("\n");
 }
 
-function renewalIdeas(rows: unknown, resident: Input["residents"][number], fitOpenings = false) {
+function renewalIdeas(rows: unknown, resident: Input["residents"][number], fitOpenings = false, kept?: FittedWeek) {
   const { calendar, recent } = resident.renewal!;
   const jobs = new Set(calendar.flatMap((day) => day.shifts.map((s) => s.place).filter(Boolean)));
   const ideas: ActivityIdea[] = [];
   const seen = new Set<string>(),
     blocked = new Set<string>();
-  for (const row of Array.isArray(rows) ? rows.slice(0, 32) : []) {
+  for (const row of Array.isArray(rows) ? rows.slice(0, maxAgendaIdeas) : []) {
     const {
       when = "any",
       rhythm,
@@ -295,7 +300,7 @@ function renewalIdeas(rows: unknown, resident: Input["residents"][number], fitOp
     });
   }
   if (!ideas.length) throw new UnusableWeek({ cause: "missing_result", stage: KIND, message: "No usable activities." });
-  return [arrangeWeek(resident.id, resident.slots, ideas, resident.recent, fitOpenings)];
+  return [arrangeWeek(resident.id, resident.slots, ideas, resident.recent, fitOpenings, kept)];
 }
 
 function ideaInstructions(count: number, setup?: Input["bootstrap"]) {
@@ -320,11 +325,11 @@ function ideaInstructions(count: number, setup?: Input["bootstrap"]) {
   ].join("\n");
 }
 
-function ideaWeek(rows: unknown, input: Input, slots?: WeeklyAgendaSlot[]) {
+function ideaWeek(rows: unknown, input: Input, slots?: WeeklyAgendaSlot[], kept?: FittedWeek) {
   const resident = input.residents[0]!;
   const ideas: ActivityIdea[] = [];
   const seen = new Set<string>();
-  for (const row of Array.isArray(rows) ? rows.slice(0, 32) : []) {
+  for (const row of Array.isArray(rows) ? rows.slice(0, maxAgendaIdeas) : []) {
     const { when = "any", rhythm = "sometimes", date, ...fields } = asRecord(row);
     const part = typeof when === "string" ? DAY_PARTS.indexOf(when) : -1;
     if (when !== "any" && part < 0) continue;
@@ -341,7 +346,7 @@ function ideaWeek(rows: unknown, input: Input, slots?: WeeklyAgendaSlot[]) {
     ideas.push({ choice, rhythm, ...(typeof date === "string" ? { date } : {}), ...(part >= 0 ? { part } : {}) });
   }
   if (!ideas.length) throw new UnusableWeek({ cause: "missing_result", stage: KIND, message: "No usable activities." });
-  return [arrangeWeek(resident.id, slots ?? resident.slots, ideas, resident.recent, !!slots)];
+  return [arrangeWeek(resident.id, slots ?? resident.slots, ideas, resident.recent, !!slots, kept)];
 }
 
 function dailyInstructions(input: Input) {
@@ -735,7 +740,7 @@ function automaticLifeWeek(input: Input) {
   );
 }
 
-function readWeek(
+function weekReply(
   completion: { content: string | null; finishReason?: string },
   input: Input,
   output: number | undefined,
@@ -760,6 +765,16 @@ function readWeek(
       !Array.isArray(reply.activities))
   )
     throw new UnusableWeek(failed);
+  return reply;
+}
+
+function readWeek(
+  completion: { content: string | null; finishReason?: string },
+  input: Input,
+  output: number | undefined,
+  step: string,
+) {
+  const reply = weekReply(completion, input, output, step);
   const prepared = input.residents.map((resident, index) => {
     const setup = input.bootstrap ?? resident.setup;
     if (!setup) return undefined;
@@ -789,6 +804,31 @@ function readWeek(
         );
   const starters = prepared.map((starter, index) => starter && starterResult(starter, choices[index]!, input.end));
   return { choices, starter: input.bootstrap ? starters[0] : undefined, starters };
+}
+
+// The second answer can add activities. The first owns the routine, rest,
+// identity and previously chosen plans, even if the follow-up is malformed.
+function addActivities(
+  first: ReturnType<typeof readWeek>,
+  input: Input,
+  step: string,
+  slots: AgendaSlots,
+  completion: { content: string | null; finishReason?: string },
+  output?: number,
+) {
+  try {
+    const rows = weekReply(completion, input, output, step)?.activities;
+    const kept = { choices: first.choices[0]!, slots };
+    const [combined] =
+      step === LIFE_STEP
+        ? renewalIdeas(rows, input.residents[0]!, input.fitOpenings, kept)
+        : ideaWeek(rows, input, first.starter!.starterWeek!.slots, kept);
+    first.choices[0] = combined!;
+    if (first.starter?.starterWeek) first.starter.starterWeek.choices = combined!;
+  } catch (error) {
+    if (!(error instanceof UnusableWeek)) throw error;
+  }
+  return first;
 }
 
 // A recurring sleep interval is explicit when every dated list gives the
@@ -855,6 +895,7 @@ function ordinaryWeek(
   state: VillageState,
   resident: VillageState["villagers"][number],
   plan: Input["residents"][number],
+  kept?: FittedWeek,
 ) {
   const ideas: ActivityIdea[] = [];
   const agenda = resident.agenda!;
@@ -914,7 +955,7 @@ function ordinaryWeek(
       available: place?.slots,
     });
   }
-  return arrangeWeek(plan.id, plan.slots, ideas.concat(visits), plan.recent, true);
+  return arrangeWeek(plan.id, plan.slots, kept ? ideas : ideas.concat(visits), plan.recent, true, kept);
 }
 
 function recordBasicAgenda(
@@ -979,7 +1020,7 @@ export function createWeeklyAgenda(ports: {
     );
     if (!input.residents.length) throw conflict("There is no flexible time to plan this Agenda.");
     input.residents[0]!.lore = lore;
-    return { ...input, ideas: true, bootstrap: { describe } };
+    return { ...input, ideas: true, checkCoverage: true, bootstrap: { describe } };
   }
 
   async function captureLore(state: VillageState, input: Input) {
@@ -1176,6 +1217,7 @@ export function createWeeklyAgenda(ports: {
       ...captureWeek({ ...authority, villagers: [resident] }, today, start, { renew: true, fullVillage: authority }),
       coverage: true,
       retryUnusable: true,
+      checkCoverage: true,
       ...(run?.id ? { historyRun: run.id } : {}),
       ideas: true,
       fitOpenings: true,
@@ -1221,6 +1263,7 @@ export function createWeeklyAgenda(ports: {
           ...(input.historyRun ? { historyRun: input.historyRun } : {}),
           dailyPlan: input.dailyPlan,
           ideas: input.ideas,
+          ...(input.checkCoverage ? { checkCoverage: true as const } : {}),
           ...(input.retryUnusable ? { retryUnusable: true as const } : {}),
           ...(input.fitOpenings ? { fitOpenings: true as const } : {}),
           coverage: true as const,
@@ -1281,7 +1324,8 @@ export function createWeeklyAgenda(ports: {
   const planner = {
     async generate(input: Input, onModelStart?: (name: string) => Promise<void>, subject = SUBJECT) {
       const savedWeek = automaticLifeWeek(input) && readSavedBackgroundStep(LIFE_STEP);
-      if (savedWeek) return readWeek(savedWeek.response, input, savedWeek.requestedOutputTokens, LIFE_STEP);
+      if (savedWeek && !input.checkCoverage)
+        return readWeek(savedWeek.response, input, savedWeek.requestedOutputTokens, LIFE_STEP);
       const saved =
         input.weekActionId || input.bootstrap
           ? await ports.job("agenda", input.residents[0]!.id)
@@ -1306,8 +1350,21 @@ export function createWeeklyAgenda(ports: {
               : input.residents.every((resident) => resident.characterText !== undefined)
                 ? CARD_STEP
                 : SLEEP_STEP);
+      const supplement = input.checkCoverage ? legacy?.agendaSlots : undefined;
+      const first =
+        supplement && legacy?.response
+          ? readWeek(legacy.response, input, legacy.timing?.requestedOutputTokens, step)
+          : undefined;
+      if (supplement && !first) throw new Error("The original Agenda reply is unavailable.");
+      if (first && supplement) {
+        const extra = readSavedBackgroundStep(SUPPLEMENT);
+        if (extra) return addActivities(first, input, step, supplement, extra.response, extra.requestedOutputTokens);
+        if (!saved?.automaticRetryUsed || saved.requests !== 1 || saved.retrying) return first;
+      } else if (savedWeek) return readWeek(savedWeek.response, input, savedWeek.requestedOutputTokens, step);
       const model = await ports.models().resolveForRequest({ connectionId: await ports.connection("system") });
-      const count = input.residents.reduce((sum, resident) => sum + resident.slots.length, 0);
+      const count =
+        supplement?.filter((value) => value === "free").length ??
+        input.residents.reduce((sum, resident) => sum + resident.slots.length, 0);
       const output = Math.min(
         model.maxOutputTokens ?? Infinity,
         usesIdeas(step)
@@ -1327,7 +1384,7 @@ export function createWeeklyAgenda(ports: {
           : step === RENEWAL_STEP
             ? renewalInstructions(count)
             : step === IDEAS_STEP
-              ? ideaInstructions(count, input.bootstrap)
+              ? ideaInstructions(count, first ? undefined : input.bootstrap)
               : step === DAILY_STEP
                 ? dailyInstructions(input)
                 : firstWeek(step)
@@ -1403,103 +1460,136 @@ export function createWeeklyAgenda(ports: {
                                     "The recent list includes plans already on the calendar. Replace the repeated pursuits with specific new ones. Give every day a distinct mix and show different sides of the person, including ordinary errands and leisure. Use each flexible activity at most once per day. When a pursuit carries across days, plan a different step each time.",
                                   ]),
                             ].join("\n");
-      const fitted = fitVenueWritingMessages(
-        model,
-        [{ text: instruction }],
-        JSON.stringify({
-          ...(inclusiveRest(step) && input.setting ? { setting: input.setting } : {}),
-          ...(input.bootstrap ? { setup: { describe: input.bootstrap.describe } } : {}),
-          residents: input.residents.map((plan, resident) => ({
-            name: plan.name,
-            ...(usesIdeas(step) || step === DAILY_STEP || firstWeek(step)
-              ? { characterCard: JSON.parse(plan.characterText!) }
-              : step === CARD_STEP
-                ? { characterCard: plan.characterText }
-                : step === PROFILE_STEP || keyedWeek(step)
-                  ? { brief: plan.brief }
-                  : {
-                      interests: step === DAY_STEP ? plan.interests?.slice(0, 4) : plan.interests,
-                      recent: step === DAY_STEP ? plan.recent.slice(0, 4) : plan.recent,
-                    }),
-            ...(plan.relationships?.length ? { relationships: plan.relationships } : {}),
-            ...(inclusiveRest(step) && plan.facts?.length ? { facts: plan.facts } : {}),
-            ...(inclusiveRest(step) && plan.lore?.length ? { lore: plan.lore } : {}),
-            ...(plan.setup ? { setup: { id: String(resident + 1), describe: plan.setup.describe } } : {}),
-            places: plan.places.map(({ name, role, use, setting, slots, access }, index) =>
-              step === LIFE_STEP
-                ? [
-                    index + 1,
-                    name,
-                    {
-                      role: role === "public" ? "guest" : role,
-                      use,
-                      setting,
-                      openings: openingPeriods(plan, slots, access),
-                    },
-                  ]
-                : [index + 1, name],
-            ),
-            ...(usesIdeas(step)
-              ? {
-                  week: [input.start, input.end],
-                  ...(step === LIFE_STEP
-                    ? {
-                        calendar: plan.renewal!.calendar,
-                        recent: plan.renewal!.recent.filter((r) => r.days > 1).slice(0, 4),
-                      }
-                    : step === RENEWAL_STEP
-                      ? plan.renewal
-                      : {}),
-                }
-              : step !== SLOT_STEP
-                ? {
-                    days: agendaDays(plan.slots).map(([date, slots], day) =>
-                      keyedWeek(step) && step !== FIRST_WEEK_ORDERED_STEP && !(step === DAILY_STEP && !plan.setup)
-                        ? [agendaDayId(resident, day), date, slots.length]
-                        : [date, slots.length],
-                    ),
-                  }
+      const packet = JSON.stringify({
+        ...(inclusiveRest(step) && input.setting ? { setting: input.setting } : {}),
+        ...(input.bootstrap && !first ? { setup: { describe: input.bootstrap.describe } } : {}),
+        ...(first && supplement
+          ? {
+              existing: [
+                ...new Set(supplement.flatMap((i) => (typeof i === "number" ? [first.choices[0]![i]!.activity] : []))),
+              ],
+            }
+          : {}),
+        residents: input.residents.map((plan, resident) => ({
+          name: plan.name,
+          ...(usesIdeas(step) || step === DAILY_STEP || firstWeek(step)
+            ? { characterCard: JSON.parse(plan.characterText!) }
+            : step === CARD_STEP
+              ? { characterCard: plan.characterText }
+              : step === PROFILE_STEP || keyedWeek(step)
+                ? { brief: plan.brief }
                 : {
-                    slots: plan.slots.map(({ date, part, startMinute, endMinute }) => [
-                      date,
-                      DAY_PARTS[part],
-                      endMinute - startMinute,
-                    ]),
+                    interests: step === DAY_STEP ? plan.interests?.slice(0, 4) : plan.interests,
+                    recent: step === DAY_STEP ? plan.recent.slice(0, 4) : plan.recent,
                   }),
-          })),
-        }),
-        output,
-        "System",
-      );
+          ...(plan.relationships?.length ? { relationships: plan.relationships } : {}),
+          ...(inclusiveRest(step) && plan.facts?.length ? { facts: plan.facts } : {}),
+          ...(inclusiveRest(step) && plan.lore?.length ? { lore: plan.lore } : {}),
+          ...(plan.setup ? { setup: { id: String(resident + 1), describe: plan.setup.describe } } : {}),
+          places: plan.places.map(({ name, role, use, setting, slots, access }, index) =>
+            step === LIFE_STEP
+              ? [
+                  index + 1,
+                  name,
+                  {
+                    role: role === "public" ? "guest" : role,
+                    use,
+                    setting,
+                    openings: openingPeriods(plan, slots, access),
+                  },
+                ]
+              : [index + 1, name],
+          ),
+          ...(usesIdeas(step)
+            ? {
+                week: [input.start, input.end],
+                ...(step === LIFE_STEP
+                  ? {
+                      calendar: plan.renewal!.calendar,
+                      recent: plan.renewal!.recent.filter((r) => r.days > 1).slice(0, 4),
+                    }
+                  : step === RENEWAL_STEP
+                    ? plan.renewal
+                    : {}),
+              }
+            : step !== SLOT_STEP
+              ? {
+                  days: agendaDays(plan.slots).map(([date, slots], day) =>
+                    keyedWeek(step) && step !== FIRST_WEEK_ORDERED_STEP && !(step === DAILY_STEP && !plan.setup)
+                      ? [agendaDayId(resident, day), date, slots.length]
+                      : [date, slots.length],
+                  ),
+                }
+              : {
+                  slots: plan.slots.map(({ date, part, startMinute, endMinute }) => [
+                    date,
+                    DAY_PARTS[part],
+                    endMinute - startMinute,
+                  ]),
+                }),
+        })),
+      });
+      const text = first
+        ? instruction +
+          "\nSuggest different activities for the remaining free time. Avoid repeating existing activities."
+        : instruction;
+      let fitted;
+      try {
+        fitted = fitVenueWritingMessages(model, [{ text }], packet, output, "System");
+      } catch (error) {
+        if (first && error instanceof VillagesRequestError && error.statusCode === 400) return first;
+        throw error;
+      }
       const maxTokens = fitted.maxTokens ?? output;
-      if (maxTokens < 32 + (usesIdeas(step) ? Math.min(18, count) : count) * 12)
+      if (maxTokens < 32 + (usesIdeas(step) ? Math.min(18, count) : count) * 12) {
+        if (first) return first;
         throw new WorkFailureError({
           cause: "insufficient_budget",
           stage: KIND,
           message: "The System connection needs more output room for a full week of Village Agendas.",
         });
+      }
       await onModelStart?.(model.name);
-      const completion = await ports.complete(model, fitted.messages, maxTokens, {
-        responseFormat: { type: "json_object" },
-        checkpointId: step,
-        // Use the output budget for plans. Keep admitted requests and saved replies on their original contract.
-        ...((usesIdeas(step) || step === DAILY_STEP || input.bootstrap) && !legacy
-          ? { reasoningEffort: "none" as const }
-          : {}),
-        usagePurpose: "background",
-        temperature: null,
-      });
-      return readWeek(completion, input, maxTokens, step);
+      const completion = await ports
+        .complete(model, fitted.messages, maxTokens, {
+          responseFormat: { type: "json_object" },
+          checkpointId: first ? SUPPLEMENT : step,
+          // Use the output budget for plans. Keep admitted requests and saved replies on their original contract.
+          ...((usesIdeas(step) || step === DAILY_STEP || input.bootstrap) && (!legacy || first)
+            ? { reasoningEffort: "none" as const }
+            : {}),
+          usagePurpose: "background",
+          temperature: null,
+        })
+        .catch((error: unknown) => {
+          if (
+            first &&
+            error instanceof WorkFailureError &&
+            error.failure.cause === "insufficient_budget" &&
+            error.failure.stage === "automatic-input"
+          )
+            return null;
+          throw error;
+        });
+      if (!completion) return first!;
+      return first && supplement
+        ? addActivities(first, input, step, supplement, completion, maxTokens)
+        : readWeek(completion, input, maxTokens, step);
     },
     recoverSavedResult(input: Input, steps: readonly Step[]) {
       const step = completedAgendaStep(steps);
-      if (step?.response && step.key)
-        return readWeek(
+      if (step?.response && step.key) {
+        const first = readWeek(
           step.response,
           input,
           step.timing?.requestedOutputTokens ?? step.responseDiagnostics?.requestedOutputTokens,
           step.key,
         );
+        const extra = steps.find((s) => s.key === SUPPLEMENT && s.status === "completed");
+        return extra?.response && step.agendaSlots
+          ? addActivities(first, input, step.key, step.agendaSlots, extra.response, extra.timing?.requestedOutputTokens)
+          : first;
+      }
     },
   };
   const handler: Handler = {
@@ -1575,16 +1665,28 @@ export function createWeeklyAgenda(ports: {
             const preserveDate = (date: string) => agendaReadyOn(existing, date);
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
+            const fit = input.checkCoverage && result !== "basic" ? personalWeekFit(job?.agendaSlots) : undefined;
             const place = (choices: (WeeklyAgendaChoice | null)[]) =>
               applyWeeklyAgenda(state, probe, now, plan.slots, choices, {
+                fit,
                 preserveDate,
                 renewing: !!plan.renewal,
                 todayAfter,
                 onPlaced: (date) => placed.add(date),
               });
             if (result !== "basic") place(result[index]!);
-            const useLocal = !placed.size && automaticLifeWeek(input);
-            if (useLocal) place(ordinaryWeek(state, resident, plan));
+            const gap = fit?.missing();
+            if (gap && job?.agendaSlots) return gap;
+            const useLocal = (!placed.size || !!gap) && automaticLifeWeek(input);
+            if (useLocal)
+              place(
+                ordinaryWeek(
+                  state,
+                  resident,
+                  plan,
+                  placed.size && result !== "basic" && fit ? { choices: result[index]!, slots: fit.slots } : undefined,
+                ),
+              );
             if (
               !input.ideas &&
               result !== "basic" &&

@@ -122,6 +122,127 @@ try {
       await host.stop();
     }
   }
+
+  // The same completed answer can meet a busy resident's needs, or leave an
+  // open week nearly empty. Exercise the packaged worker, including restart.
+  for (const mode of ["busy", "repeat", "sparse", "clipped", "fit", "empty-first"] as const) {
+    const host = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world, now) {
+        world.backgroundPace = "off";
+        const fixed = mode === "busy" ? Array.from({ length: 6 }, (_, d) => "2026-12-" + (21 + d)) : [];
+        world.villagers[0]!.agenda = agendaFixture({
+          calendarVersion: 1,
+          generatedAt: now,
+          starterWeekFrom: "2026-12-14",
+          starterWeekThrough: "2026-12-20",
+          repairedDays: fixed,
+          plannedDays: Object.fromEntries(
+            fixed.map((date) => [
+              date,
+              [
+                {
+                  startMinute: 0,
+                  endMinute: 1440,
+                  venueId: "",
+                  purpose: "repair",
+                  activity: "Keep the light burning",
+                  essential: true,
+                },
+              ],
+            ]),
+          ),
+        });
+      },
+    });
+    const jobFor = (rows: typeof host.records) =>
+      [...rows.values()].find((r) => r.kind === "background-work" && r.data.kind === "weekly-agenda")?.data;
+    const saved = (rows: typeof host.records) =>
+      fixtureVillageState(rows.get("villages-village").data, rows).villagers[0]!.agenda!;
+    const labels = (rows: typeof host.records) =>
+      Object.values(saved(rows).plannedDays ?? {})
+        .flat()
+        .map((b) => b.activity);
+    const waitFor = async (rows: typeof host.records) => {
+      for (let i = 0; i < 150 && jobFor(rows)?.status !== "completed"; i++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(jobFor(rows)?.status, "completed", mode + " " + jobFor(rows)?.error);
+    };
+    let checkpoint: typeof host.records | undefined;
+    const update = host.documents.update;
+    host.documents.update = async (input: any) => {
+      const next = await update(input);
+      if (mode === "sparse" && next?.data?.status === "failed" && next.data.failure?.stage === "agenda-coverage")
+        checkpoint = structuredClone(host.records);
+      return next;
+    };
+    let calls = 0;
+    const fit = host.model.fitContext;
+    host.model.fitContext = (messages, options) =>
+      fit(mode === "fit" && calls === 1 ? messages.slice(1) : messages, options);
+    host.model.chatComplete = async (messages) => {
+      const packet = JSON.parse(messages.at(-1)!.content);
+      calls++;
+      if (mode === "empty-first" && calls === 1) return { content: "", finishReason: "stop" };
+      if (calls === 2 && mode !== "empty-first") {
+        assert.deepEqual(packet.existing, ["Tend the violets"]);
+        if (mode === "clipped") return { content: '{"activities":[', finishReason: "length" };
+        return {
+          content: JSON.stringify({ activities: [{ label: "Choose a pot", date: "2026-12-25" }] }),
+          finishReason: "stop",
+        };
+      }
+      return {
+        content: JSON.stringify({
+          activities: [{ label: "Tend the violets", ...(mode === "repeat" ? { times: 7 } : { date: "2026-12-27" }) }],
+        }),
+        finishReason: "stop",
+      };
+    };
+    try {
+      const start = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/background/presence",
+        payload: { sessionId: "plan-" + mode, visible: true },
+      });
+      assert.equal(start.statusCode, 200);
+      await waitFor(host.records);
+      assert.equal(calls, mode === "busy" || mode === "fit" ? 1 : 2, mode);
+      assert.equal(jobFor(host.records).requests, calls, mode);
+      assert.equal(!!jobFor(host.records).automaticRetryUsed, mode !== "busy", mode);
+      assert.equal(
+        labels(host.records).filter((label) => label === "Tend the violets").length,
+        mode === "repeat" ? 7 : 1,
+        mode,
+      );
+      assert.equal(labels(host.records).includes("Choose a pot"), mode === "repeat" || mode === "sparse", mode);
+      assert.equal(saved(host.records).weeklyThrough, "2026-12-27");
+      await host.app.inject("/api/villages/background/catchup");
+      assert.equal(jobFor(host.records).requests, calls);
+    } finally {
+      await host.stop();
+    }
+    if (mode === "sparse") {
+      assert(checkpoint);
+      const restarted = await packagedSceneServer({ records: checkpoint });
+      try {
+        const retry = await restarted.app.inject({
+          method: "POST",
+          url: "/api/villages/background/retry",
+          payload: {
+            ...(await restarted.app.inject("/api/villages/background/catchup")).json().agenda.failure,
+            actionId: randomUUID(),
+          },
+        });
+        assert.equal(retry.statusCode, 200, retry.body);
+        await waitFor(restarted.records);
+        assert.equal(restarted.calls(), 0);
+        assert(labels(restarted.records).includes("Tend the violets"));
+      } finally {
+        await restarted.stop();
+      }
+    }
+  }
 } finally {
   mock.timers.reset();
 }

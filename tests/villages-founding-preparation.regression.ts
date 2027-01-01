@@ -340,7 +340,7 @@ const release = configureVillagesRuntime({
         assert.doesNotMatch(messages[1].content, /UNSCOPED-OLD-ROOM-PROSE/);
         const packet = JSON.parse(messages[1].content);
         const firstWeek = typeof packet.residents?.[0]?.characterCard === "object";
-        assert.equal(options.reasoningEffort, packet.setup ? "none" : undefined);
+        assert.equal(options.reasoningEffort, packet.setup || packet.existing ? "none" : undefined);
         assert.equal(options.responseFormat.type, "json_object");
         if (messages[0].content.includes('{"wish":null}')) {
           calls.push("wish");
@@ -380,6 +380,44 @@ const release = configureVillagesRuntime({
         if (mode === "broken-once" && actorId === "aqua") {
           mode = "valid";
           return { content: '{"activities":[', finishReason: "length" };
+        }
+        if (mode === "thin-week" && actorId === "feddy") {
+          // The only proposed activity conflicts with recurring sleep.
+          if (packet.existing) {
+            assert.deepEqual(packet.existing, []);
+            return { content: '{"activities":[', finishReason: "length" };
+          }
+          return {
+            content: JSON.stringify({
+              setup: personalStarterReply().setup,
+              activities: [{ label: "Stargaze", when: "overnight", place: 0 }],
+            }),
+            finishReason: "stop",
+          };
+        }
+        if (mode === "thin-week" && actorId !== "feddy") {
+          if (packet.existing) {
+            assert.deepEqual(packet.existing, ["Weave a basket"]);
+            return actorId === "aqua"
+              ? { content: '{"activities":[', finishReason: "length" }
+              : {
+                  content: JSON.stringify({
+                    activities: [
+                      { label: "Weave a basket" },
+                      { label: "Float the basket", rhythm: "once", date: packet.residents[0].week[1] },
+                    ],
+                  }),
+                  finishReason: "stop",
+                };
+          }
+          const day = new Date(Date.parse(packet.residents[0].week[0]) + 86400000).toISOString().slice(0, 10);
+          return {
+            content: JSON.stringify({
+              setup: personalStarterReply().setup,
+              activities: [{ label: "Weave a basket", rhythm: "once", date: day }],
+            }),
+            finishReason: "stop",
+          };
         }
         if (mode === "routine-recovery-malformed" && actorId === "aqua") return { content: "{}", finishReason: "stop" };
         if (mode === "routine-recovery-truncated" && actorId === "aqua")
@@ -864,6 +902,33 @@ async function main() {
       JSON.stringify((await readVillageState({ memories: true })).foundingPreparation),
     );
 
+    install();
+    mode = "thin-week";
+    await prepareFoundedVillage();
+    const thin = await readVillageState();
+    assert.equal(thin.foundingPreparation?.status, "ready");
+    assert.equal(calls.filter((c) => c === "routine").length, 6, "Each sparse founder gets one extra request");
+    for (const person of thin.villagers.filter((p) => p.characterId !== "feddy")) {
+      const plans = Object.values(person.agenda!.plannedDays!).flat();
+      assert.equal(plans.filter((b) => b.activity === "Weave a basket").length, 1);
+      assert.equal(
+        plans.some((b) => b.activity === "Float the basket"),
+        person.characterId === "sneak",
+      );
+      assert(person.agenda!.week!.Monday.some((b) => b.restKind === "sleep"));
+    }
+    const blocked = thin.villagers.find((p) => p.characterId === "feddy")!.agenda!;
+    assert.equal(thin.foundingPreparation?.tasks?.feddy?.routine?.status, "completed");
+    assert(blocked.week!.Monday.some((b) => b.restKind === "sleep"));
+    assert(blocked.starterWeekThrough && !blocked.personalizationPending);
+    assert(
+      !Object.values(blocked.plannedDays ?? {})
+        .flat()
+        .some((b) => b.activity === "Stargaze"),
+    );
+    const spent = calls.length;
+    await prepareFoundedVillage();
+    assert.equal(calls.length, spent, "No third purchase after partial or clipped supplements");
     install();
     mode = "optional-profile";
     await prepareFoundedVillage();

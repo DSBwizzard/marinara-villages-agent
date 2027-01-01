@@ -29,6 +29,7 @@ import type {
   BackgroundStatus,
   BackgroundSummary,
   Handler,
+  AgendaSlots,
   Job,
   Ticket,
 } from "../domain/models/background-model.js";
@@ -62,6 +63,7 @@ import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
 import { VILLAGE_WEEKDAYS } from "../domain/rules/village-clock.js";
 import { weeklyAgendaDue } from "../domain/rules/weekly-agenda.js";
 import {
+  AGENDA_COVERAGE_STAGE,
   ObsoleteBackgroundWork as Obsolete,
   supportWorkDiagnostic,
   type WorkFailure,
@@ -71,6 +73,7 @@ import {
   backgroundRecoveryState,
   canChooseCurrentWeek,
   canAutomaticallyRetryBackgroundJob,
+  canSupplementAgenda,
   exhaustedProviderFailure,
   isBackgroundInput,
   isBackgroundRecoveryRecord,
@@ -492,7 +495,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       previous.kind === work.kind &&
       previous.subjectId === work.subjectId &&
       ["failed", "interrupted", "paused"].includes(previous.status) &&
-      !previous.partialResult &&
+      (!previous.partialResult || !!previous.steps[0]?.agendaSlots) &&
       !uncertainAttempt(previous) &&
       handlers.get(work.kind)?.canReuseSavedReply?.(previous.input, work.input)
         ? previous.hasResult
@@ -1228,7 +1231,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           }
           throw new WorkFailureError({
             cause: "insufficient_budget",
-            stage: empty ? "automatic-input" : job!.kind,
+            stage: empty || job!.steps[0]?.agendaSlots ? "automatic-input" : job!.kind,
             message: INPUT_TOO_LARGE,
           });
         }
@@ -1452,13 +1455,16 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         await clearConnectionPause(job.connectionId, documents);
       stage = "application";
       let partialFailure: WorkFailure | undefined;
+      let agendaSlots: AgendaSlots | undefined;
       await mutateForJob(job!, (state) => {
         if (stopped || owner !== runOwner) throw new Paused("Background generation stopped.");
         if (state.backgroundReceipts[id] === job!.id) return;
         checkCurrent(job!, state);
+        agendaSlots = canSupplementAgenda(job!) && !pausedConnections.has(job!.connectionId) ? [] : undefined;
         partialFailure =
           handlers.get(job!.kind)!.apply(state, job!.input, job!.result, {
             retrying: job!.retrying,
+            agendaSlots,
             simulation: !!job!.simulationStep || !!simulationAbsence(state, catchupBatchId(job!)),
             simulationId: job!.simulationStep
               ? state.eventAttempts?.simulation?.actionId === job!.simulationStep
@@ -1473,11 +1479,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       });
       if (partialFailure) {
         const consumed = lastIndex >= 0 ? lastIndex : job.steps.findLastIndex((step) => step.status === "completed");
-        job = await updateJob((current) => ({
-          ...current!,
-          partialResult: true,
-          failedStep: consumed >= 0 ? consumed : null,
-        }));
+        job = await updateJob((current) => {
+          if (partialFailure?.stage === AGENDA_COVERAGE_STAGE && agendaSlots && consumed >= 0)
+            current!.steps[consumed]!.agendaSlots = agendaSlots;
+          return { ...current!, partialResult: true, failedStep: consumed >= 0 ? consumed : null };
+        });
         throw new WorkFailureError(partialFailure);
       }
       stage = "acknowledgement";
@@ -1836,8 +1842,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (recovered) {
       job.result = recovered.result;
       job.hasResult = true;
-    } else if (job.failedStep !== null) job.steps.splice(job.failedStep);
-    else if (job.steps.at(-1)?.status === "running") job.steps.pop();
+    } else if (job.failedStep !== null) {
+      // A coverage retry keeps the original paid step. A deliberate retry after
+      // interrupted settlement can also recover it without buying another reply.
+      if (!job.steps[job.failedStep]?.agendaSlots) job.steps.splice(job.failedStep);
+    } else if (job.steps.at(-1)?.status === "running") job.steps.pop();
     job.failedStep = null;
     if (job.partialResult) {
       job.hasResult = false;

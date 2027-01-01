@@ -75,6 +75,7 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
 import {
   arrangeWeek,
+  personalWeekFit,
   fitsAgendaOpening,
   renewalCalendar,
   weeklyAgendaSlots,
@@ -438,6 +439,31 @@ await runCase("weekly-agenda/personal-renewal", () => {
     .flatMap(([, blocks]) => blocks);
   assert(renewed.some((b) => b.activity === "Study the river"));
   assert(!renewed.some((b) => b.activity === "Help at the mill"));
+  const supplemented = structuredClone(world);
+  const returning = supplemented.villagers.find((v) => v.characterId === id)!;
+  returning.agenda = structuredClone(habits);
+  for (const blocks of Object.values(returning.agenda!.plannedDays!))
+    for (const b of blocks)
+      if (b.pursuit === "habit") {
+        b.purpose = "ordinary";
+        b.endMinute = 480;
+      }
+  const thinChoices = life([{ label: "Polish the lens", date: second }]);
+  local.handler.apply(
+    supplemented,
+    {
+      ...safePlan,
+      checkCoverage: true,
+      residents: [{ ...safePlan.residents[0]!, renewal: renewalCalendar(returning.agenda, now, days, openings, true) }],
+    },
+    [thinChoices],
+    { retrying: false },
+  );
+  const combined = Object.entries(returning.agenda!.plannedDays!)
+    .filter(([day]) => day >= date)
+    .flatMap(([, blocks]) => blocks.map((b) => b.activity));
+  assert(combined.includes("Study the river") && combined.includes("Polish the lens"));
+  assert(!combined.includes("Help at the mill"));
   const previousHours = room.access!.visitorHours;
   room.access!.visitorHours = [{ days: ["Thursday"], start: "07:00", end: "16:00" }];
   const guests = personalPlaces(world, "guest", agenda, now, slots);
@@ -460,10 +486,39 @@ await runCase("weekly-agenda/personal-renewal", () => {
   };
   function fit(choice: typeof coffee & { flexibleDuration?: true; fallbackSlots?: number[] }) {
     const visitor = { ...structuredClone(resident), characterId: "guest" };
-    const count = applyWeeklyAgenda(world, visitor, now, window, [choice, null], { renewing: true });
-    return { count, placed: visitor.agenda!.plannedDays?.[second]?.find((b) => b.activity === coffee.activity) };
+    const audit = personalWeekFit();
+    const count = applyWeeklyAgenda(world, visitor, now, window, [choice, null], { renewing: true, fit: audit });
+    return { count, audit, placed: visitor.agenda!.plannedDays?.[second]?.find((b) => b.activity === coffee.activity) };
   }
   assert.equal(fit(coffee).count, 0, "Explicit durations cannot shrink to fit closing");
+  assert.equal(fit(coffee).audit.missing()?.stage, "agenda-coverage");
+  const moved = fit({ ...coffee, fallbackSlots: [1] });
+  assert.deepEqual(moved.audit.slots, ["free", 0], "Placement follows the room opening, not the proposed slot");
+  assert.equal(moved.audit.missing(), undefined);
+  const merged = arrangeWeek(
+    "guest",
+    window,
+    [{ choice: { activity: "Fold a map", venueId: "", maxMinutes: 30 }, rhythm: "once" }],
+    [],
+    true,
+    { choices: [coffee, null], slots: moved.audit.slots },
+  );
+  assert.deepEqual(
+    merged.map((c) => c?.activity),
+    ["Fold a map", "A warm drink"],
+  );
+  const only = personalWeekFit();
+  const visitor = { ...structuredClone(resident), characterId: "guest", agenda: agendaFixture({ calendarVersion: 1 }) };
+  applyWeeklyAgenda(
+    world,
+    visitor,
+    now,
+    [{ date: second, startMinute: 600, endMinute: 645 }],
+    [{ activity: "Rest", venueId: "", nap: true, maxMinutes: 45 }],
+    { renewing: true, fit: only },
+  );
+  assert.deepEqual(only.slots, [0]);
+  assert.equal(only.missing(), undefined, "Do not request an activity that cannot be placed alongside a nap");
   const short = fit({ ...coffee, flexibleDuration: true });
   assert.equal(short.count, 1);
   assert.equal(short.placed?.startMinute, 930);
@@ -1172,13 +1227,27 @@ await runCase("weekly-agenda/return-refresh", async () => {
         assert.deepEqual(resident.calendar[1].rest, ["00:00-07:00", "23:00-24:00"]);
       }
       requests.push(resident.name);
+      if (resident.name === "Fenn") {
+        if (requests.filter((name) => name === "Fenn").length === 1)
+          return {
+            content: JSON.stringify({
+              activities: [
+                { label: "Pack the telescope", date: "2026-11-12" },
+                { label: "Pack the telescope" },
+                { label: "Hidden place", place: 999 },
+              ],
+            }),
+            finishReason: "stop",
+          };
+        assert.deepEqual(JSON.parse(messages.at(-1)!.content).existing, ["Pack the telescope"]);
+      }
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };
       return {
         content: JSON.stringify({
           activities: [
-            "Check the shutters",
-            { label: "Breakfast", rhythm: "habit", when: "morning" },
+            { label: "Check the shutters", times: 4 },
+            { label: "Breakfast", times: 4, when: "morning" },
             "Water the garden",
             "Repair a tray",
             "Weed the beds",
@@ -1281,14 +1350,20 @@ await runCase("weekly-agenda/return-refresh", async () => {
         },
       });
       assert.equal(enter.statusCode, 200, enter.body);
-      await eventually(async () => requests.length === 3 && (await status()) === null);
-      assert.deepEqual([...requests].sort(), ["Fenn", "Mara", "Mara"], "Only the resident with an empty reply retries");
+      await eventually(async () => requests.length >= 4 && (await status()) === null);
+      assert.deepEqual(
+        [...requests].sort(),
+        ["Fenn", "Fenn", "Mara", "Mara"],
+        "One retry each for a sparse and an empty reply",
+      );
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
       assert.equal(state.backgroundPace, "balanced");
       for (const resident of state.villagers) {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
         if (resident.characterId === "fenn") {
+          assert.equal(Object.keys(resident.agenda!.plannedDays!).length, 7);
+          assert(resident.agenda!.plannedDays!["2026-11-12"]!.some((b) => b.activity === "Pack the telescope"));
           for (const date of Object.keys(resident.agenda!.plannedDays!)) {
             const blocks = agendaBlocksFor(resident.agenda!, new Date(date + "T12:00:00Z"));
             assert.equal(blocks[0]!.restKind, "sleep");
