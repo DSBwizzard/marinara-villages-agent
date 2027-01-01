@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2027-01-01T02:29:20.591Z",
+  "generatedAt": "2027-01-01T04:06:09.690Z",
   "packages": [
     {
       "manifest": {
@@ -424,7 +424,7 @@
         "id": "cards",
         "name": "Marinara Cards",
         "description": "Mix First Message and Professor Mari cards in a 60-card deck and duel seven Maris.",
-        "version": "0.6.13",
+        "version": "0.6.15",
         "engine": {
           "min": "2.5.3",
           "maxExclusive": "4.0.0"
@@ -727,8 +727,8 @@
           },
           {
             "path": "client.js",
-            "sha256": "367aaf6d17fb3b6fc8f391c031c557aa51eaf0b58b868a33e417070a30fdbffe",
-            "bytes": 1819901
+            "sha256": "fec95a912d770569226d6e829f08f7c7f66e0e117b224b9e5dd4ffd8e52a720b",
+            "bytes": 1909294
           },
           {
             "path": "mari-golden.webp",
@@ -2014,9 +2014,9 @@
       },
       "category": "misc",
       "artifact": {
-        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-cadec9b647d4c3a1/cards-0.6.13-cadec9b647d4c3a1.zip",
-        "bytes": 96074939,
-        "sha256": "cadec9b647d4c3a1f68c2333cb5a09c04ff074df6f2f2576b248c9c002d801f4"
+        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-5cc68ab328444dea/cards-0.6.15-5cc68ab328444dea.zip",
+        "bytes": 96104493,
+        "sha256": "5cc68ab328444dea747d71e7612fca1f8ec60ce9984e29ceccdea3822893e6d8"
       }
     }
   ],
