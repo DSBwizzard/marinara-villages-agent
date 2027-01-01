@@ -280,6 +280,20 @@ export function rejectedSimulationReply(job: Job): boolean {
 
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  const starter =
+    job.kind === "agenda" &&
+    record(job.input) &&
+    record(job.input.weekPlan) &&
+    job.input.weekPlan.ideas === true &&
+    record(job.input.weekPlan.bootstrap) &&
+    !job.input.weekActionId;
+  const renewal =
+    job.kind === "weekly-agenda" &&
+    !!job.automaticDate &&
+    record(job.input) &&
+    job.input.coverage === true &&
+    job.input.retryUnusable === true;
+  const personalAgenda = (starter || renewal) && job.requests === 1 && !job.retrying;
   const guardedCatchupRetry =
     job.kind === "resident-planning" &&
     job.retrying &&
@@ -289,10 +303,11 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
     record(job.input.catchup);
   return (
     job.kind !== "personal-mail" &&
-    job.kind !== "weekly-agenda" &&
+    (job.kind !== "weekly-agenda" || personalAgenda) &&
     job.kind !== "starting-ties" &&
     !(
       job.kind === "agenda" &&
+      !personalAgenda &&
       record(job.input) &&
       (typeof job.input.weekActionId === "string" || record(job.input.weekPlan))
     ) &&
@@ -304,7 +319,8 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
     !job.replacement &&
     !job.hasResult &&
     !job.partialResult &&
-    ["empty_output", "invalid_json", "missing_result", "duplicate_result"].includes(job.failure?.cause ?? "") &&
+    (["empty_output", "invalid_json", "missing_result", "duplicate_result"].includes(job.failure?.cause ?? "") ||
+      (personalAgenda && job.failure?.cause === "output_limit")) &&
     backgroundRecoveryState(job) !== "uncertain" &&
     failed?.status === "completed" &&
     failed.timing?.outcome === "complete" &&

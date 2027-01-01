@@ -4,7 +4,13 @@ import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zon
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
 import { fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { agendaDateKey, agendaReadyOn, agendaTracksDatedPlans, ordinaryAgendaBlocksFor } from "./agenda-week.js";
+import {
+  agendaBlocksFor,
+  agendaDateKey,
+  agendaReadyOn,
+  agendaTracksDatedPlans,
+  ordinaryAgendaBlocksFor,
+} from "./agenda-week.js";
 import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
 import { validateRoutineDay } from "./owned-routine.js";
 import { routineVenues } from "./prompt-preset.js";
@@ -120,11 +126,18 @@ export function legacyWeeklyAgendaOwnsResident(
   );
 }
 
+// Ask for the same free hours a resident actually has, including default rest
+// after a failed first routine. Never copy the composed bookings into a plan.
+function planningDay(agenda: VillageAgenda, date: Date, renewing: boolean) {
+  return agenda.personalizationFailure && !agenda.generatedAt
+    ? agendaBlocksFor(agenda, date)
+    : ordinaryAgendaBlocksFor(agenda, date, false, false, renewing);
+}
 function freeAgendaPeriods(agenda: VillageAgenda, date: Date, renewing = false) {
   const key = agendaDateKey(date);
   if (agenda.repairedDays?.includes(key)) return [];
   const reservations = (agenda.reservations ?? []).filter((entry) => entry.dateKey === key);
-  const spans = ordinaryAgendaBlocksFor(agenda, date, false, false, renewing)
+  const spans = planningDay(agenda, date, renewing)
     .filter(openBlock)
     .flatMap(({ startMinute, endMinute }) => {
       let free = [{ startMinute, endMinute }];
@@ -196,7 +209,7 @@ export function renewalCalendar(
         place: places.findIndex((p) => p.id === r.venueId && (!p.zoneId || p.zoneId === r.zoneId)) + 1 || undefined,
       }));
     const booked = holds.filter((r) => r.source !== "work").map((r) => local(r.startMinute, r.endMinute));
-    const rest = ordinaryAgendaBlocksFor(agenda, day, false, false, true)
+    const rest = planningDay(agenda, day, true)
       .filter(fixedRestAgendaBlock)
       .map((b) => local(b.startMinute, b.endMinute));
     const free = agendaReadyOn(agenda, date)

@@ -12,6 +12,17 @@ export function starterAgendaReply(label = "Starter activity", place: number | s
   };
 }
 
+export function personalStarterReply(label = "Starter activity", place: number | string = 0) {
+  return {
+    setup: { routine: "Ordinary varied days", rest: starterAgendaReply().rest },
+    activities: Array.from({ length: 18 }, (_, i) => ({
+      label: label + " " + (i + 1),
+      place,
+      rhythm: i < 3 ? "habit" : "sometimes",
+    })),
+  };
+}
+
 export function keyedStarterReply(
   request: { residents: { days: ([string, string, number] | [string, number])[] }[] },
   label = "Starter activity",

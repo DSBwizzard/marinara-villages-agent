@@ -338,48 +338,50 @@ export function projectInterrupted(agenda: VillageAgenda, date: string, block: V
 export function agendaBlocksFor(agenda: VillageAgenda, at: Date): VillageAgendaBlock[] {
   const ordinary = ordinaryAgendaBlocksFor(agenda, at);
   const key = agendaDateKey(at);
-  const empty =
-    ordinary.length === 1 &&
-    ordinary[0]!.startMinute === 0 &&
-    ordinary[0]!.endMinute === 1440 &&
-    !scheduledAgendaActivity(ordinary[0]!) &&
-    flexibleAgendaBlock(ordinary[0]!);
-  // A failed starter routine can be an all-day placeholder. Preserve authored nights,
-  // work and prior reservations, even if they cross our default rest window.
-  const basic = empty && !!agenda.personalizationFailure && !agenda.generatedAt && !agenda.repairedDays?.includes(key);
+  // An unwritten routine keeps its default nights between dated activities.
+  // Only fill open time. Work, bookings and authored schedules take precedence.
+  const basic =
+    !!agenda.personalizationFailure &&
+    !agenda.generatedAt &&
+    !agenda.repairedDays?.includes(key) &&
+    !agenda.repairedWeek?.[VILLAGE_WEEKDAYS[(at.getDay() + 6) % 7]!] &&
+    ordinary.some((b) => !scheduledAgendaActivity(b) && flexibleAgendaBlock(b));
   const fallback = (startMinute: number, endMinute: number, activity: string): VillageAgendaBlock => ({
     startMinute,
     endMinute,
     venueId: "",
     activity,
     flexible: true,
-    purpose: "ordinary",
+    purpose: startMinute === 0 || endMinute === 1440 ? "unplanned" : "ordinary",
   });
+  const basicDay = basic
+    ? [
+        fallback(0, 420, "Quiet time"),
+        fallback(420, 600, "Starting the day"),
+        fallback(600, 930, "Personal time"),
+        fallback(930, 1200, "Free time"),
+        fallback(1200, 1380, "Winding down"),
+        fallback(1380, 1440, "Quiet time"),
+      ]
+    : undefined;
   const blocks = composeAgenda(
-    basic
-      ? [
-          fallback(0, 420, "Quiet time"),
-          fallback(420, 600, "Starting the day"),
-          fallback(600, 930, "Personal time"),
-          fallback(930, 1200, "Free time"),
-          fallback(1200, 1380, "Winding down"),
-          fallback(1380, 1440, "Quiet time"),
-        ]
-      : ordinary.map((b) =>
-          projectInterrupted(agenda, key, b)
-            ? {
-                ...block(b.startMinute, b.endMinute, "", "Taking care of their own affairs"),
-                purpose: "unplanned" as const,
-                flexible: true,
-              }
-            : b,
-        ),
+    ordinary.flatMap((b) =>
+      basicDay && !scheduledAgendaActivity(b) && flexibleAgendaBlock(b)
+        ? fillFromFallback(basicDay, b.startMinute, b.endMinute)
+        : projectInterrupted(agenda, key, b)
+          ? {
+              ...block(b.startMinute, b.endMinute, "", "Taking care of their own affairs"),
+              purpose: "unplanned" as const,
+              flexible: true,
+            }
+          : b,
+    ),
     (agenda.reservations ?? []).filter((reservation) => reservation.dateKey === agendaDateKey(at)),
   );
   // Overlay prior commitments first. Only unreserved night fragments become sleep.
   if (basic)
     return blocks.map((block) =>
-      block.flexible && (block.endMinute <= 420 || block.startMinute >= 1380)
+      block.flexible && !scheduledAgendaActivity(block) && (block.endMinute <= 420 || block.startMinute >= 1380)
         ? {
             startMinute: block.startMinute,
             endMinute: block.endMinute,

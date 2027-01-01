@@ -13,6 +13,7 @@ import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaVenues as archiveAgendaVenues } from "../packages/villages/src/server/domain/decoding/agenda-codec.js";
+import { useBasicAgenda } from "../packages/villages/src/server/domain/rules/founding-tasks.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { createWeeklyAgenda } from "../packages/villages/src/server/features/residents/weekly-agenda-service.js";
@@ -1152,6 +1153,9 @@ await runCase("weekly-agenda/return-refresh", async () => {
         second.characterId = second.cardSnapshot.id = "fenn";
         second.incarnation = "fenn:packaged";
         second.cardSnapshot.name = "Fenn";
+        second.agenda = agendaFixture({ calendarVersion: 1, personalizationPending: true });
+        useBasicAgenda(second.agenda, "2026-11-03");
+        assert.equal(second.agenda.starterWeekThrough, "2026-11-09");
         world.villagers.push(second);
       },
     });
@@ -1164,6 +1168,9 @@ await runCase("weekly-agenda/return-refresh", async () => {
       const resident = residents[0];
       assert.equal(resident.characterCard.name, resident.name);
       assert.equal(resident.days, undefined);
+      if (resident.name === "Fenn") {
+        assert.deepEqual(resident.calendar[1].rest, ["00:00-07:00", "23:00-24:00"]);
+      }
       requests.push(resident.name);
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };
@@ -1274,28 +1281,29 @@ await runCase("weekly-agenda/return-refresh", async () => {
         },
       });
       assert.equal(enter.statusCode, 200, enter.body);
-      await eventually(async () => requests.length === 2 && (await status()) === null);
-      assert.deepEqual(
-        [...requests].sort(),
-        ["Fenn", "Mara"],
-        "An empty optional week must not require another purchase",
-      );
+      await eventually(async () => requests.length === 3 && (await status()) === null);
+      assert.deepEqual([...requests].sort(), ["Fenn", "Mara", "Mara"], "Only the resident with an empty reply retries");
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
       assert.equal(state.backgroundPace, "balanced");
       for (const resident of state.villagers) {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
+        if (resident.characterId === "fenn") {
+          for (const date of Object.keys(resident.agenda!.plannedDays!)) {
+            const blocks = agendaBlocksFor(resident.agenda!, new Date(date + "T12:00:00Z"));
+            assert.equal(blocks[0]!.restKind, "sleep");
+            assert.equal(blocks.at(-1)!.restKind, "sleep");
+          }
+        }
         const breakfasts = Object.values(resident.agenda?.plannedDays ?? {}).filter((blocks) =>
           blocks.some((b) => b.activity === "Breakfast"),
         );
-        if (resident.cardSnapshot.name === "Mara") {
-          assert(
-            state.eventAttempts?.decisions?.some(
-              (d) => d.result === "basicAgenda" && d.people.includes(resident.characterId),
-            ),
-          );
-          assert.equal(breakfasts.length, 0);
-        } else assert(breakfasts.length >= 2 && breakfasts.length <= 5, "A habit recurs without filling every day");
+        assert(
+          !state.eventAttempts?.decisions?.some(
+            (d) => d.result === "basicAgenda" && d.people.includes(resident.characterId),
+          ),
+        );
+        assert(breakfasts.length >= 2 && breakfasts.length <= 5, "A habit recurs without filling every day");
       }
     } finally {
       await host.stop();

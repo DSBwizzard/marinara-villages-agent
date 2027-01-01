@@ -1,7 +1,12 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { sharedVenuesFixture, venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
-import { keyedFoundingSetup, keyedStarterReply, starterAgendaReply } from "./helpers/agenda.fixture.js";
+import {
+  personalStarterReply,
+  keyedFoundingSetup,
+  keyedStarterReply,
+  starterAgendaReply,
+} from "./helpers/agenda.fixture.js";
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import {
@@ -372,11 +377,27 @@ const release = configureVillagesRuntime({
           throw new Error("Provider request exceeded 30 seconds.");
         if (mode === "json-unsupported") throw new Error("response_format json_object is not supported");
         assert.equal(options.maxTokens, Math.min(limit, firstWeek ? 4096 : packet.residents ? 8192 : 2048));
+        if (mode === "broken-once" && actorId === "aqua") {
+          mode = "valid";
+          return { content: '{"activities":[', finishReason: "length" };
+        }
         if (mode === "routine-recovery-malformed" && actorId === "aqua") return { content: "{}", finishReason: "stop" };
+        if (mode === "routine-recovery-truncated" && actorId === "aqua")
+          return { content: '{"activities":[', finishReason: "length" };
         const invalid = mode === "routine-invalid" || (mode === "routine-one-fail" && actorId === "aqua");
         if (packet.residents) {
           if (packet.setup) assert.equal(packet.residents.length, 1, "Founding sends one character card at a time");
-          const planned = keyedStarterReply(packet, "Station activity", invalid ? "unlisted" : 0);
+          const personal = packet.residents[0].week;
+          if (personal) {
+            assert.equal(packet.residents[0].days, undefined);
+            assert.match(messages[0].content, /No day lists/);
+          }
+          const planned = personal
+            ? {
+                ...personalStarterReply("Station activity", invalid ? "unlisted" : 0),
+                plans: {} as Record<string, unknown[]>,
+              }
+            : keyedStarterReply(packet, "Station activity", invalid ? "unlisted" : 0);
           if (mode === "routine-recovery-current" && actorId === "aqua")
             planned.setup.rest = [
               { kind: "sleep", startMinute: 0, endMinute: 360 },
@@ -386,15 +407,17 @@ const release = configureVillagesRuntime({
             content: JSON.stringify({
               ...planned,
               plans:
-                mode === "daily-sleep"
-                  ? Object.values(planned.plans).map((day, i) => [
-                      { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
-                      "Read chapter " + (i + 1),
-                      ...Object.values(planned.plans)[0]!.slice(1),
-                    ])
-                  : firstWeek
-                    ? Object.values(planned.plans)
-                    : planned.plans,
+                personal && mode !== "daily-sleep"
+                  ? undefined
+                  : mode === "daily-sleep"
+                    ? Array.from({ length: 7 }, (_, i) => [
+                        { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
+                        "Read chapter " + (i + 1),
+                        ...starterAgendaReply().starterDays[i]!.slice(1),
+                      ])
+                    : firstWeek
+                      ? Object.values(planned.plans)
+                      : planned.plans,
               setup:
                 mode === "daily-sleep"
                   ? {}
@@ -760,8 +783,8 @@ async function main() {
       );
       assert.equal(
         calls.filter((call) => call === "routine").length,
-        3,
-        "Each Agenda has one independent request before deliberate retries",
+        failure === "routine-one-fail" ? 4 : 3,
+        "Only a confirmed unusable Agenda gets a second request",
       );
       assert.equal(
         calls.filter((call) => call === "wish").length,
@@ -772,6 +795,25 @@ async function main() {
         kind = failure === "wish-one-fail" ? "wish" : "routine";
       const task = state.foundingPreparation!.tasks![failedId]![kind]!;
       const other = JSON.stringify(state.foundingPreparation!.tasks![failedId]![kind === "wish" ? "routine" : "wish"]);
+      const laterDate = (offset: number) => new Date(Date.parse(stamp) + offset * 86400000).toISOString().slice(0, 10);
+      if (failure === "routine-one-fail")
+        await mutateVillageState((live) => {
+          const agenda = live.villagers.find((row) => row.characterId === failedId)!.agenda!;
+          agenda.weeklyFrom = laterDate(7);
+          agenda.weeklyThrough = laterDate(13);
+          agenda.plannedDays = {
+            [laterDate(8)]: [
+              {
+                startMinute: 0,
+                endMinute: 1440,
+                activity: "Newer plan",
+                purpose: "ordinary",
+                venueId: "",
+                flexible: true,
+              },
+            ],
+          };
+        });
       const before = calls.length;
       await foundingPreparationSnapshot();
       await recoverBackgroundWork();
@@ -790,6 +832,11 @@ async function main() {
       state = await readVillageState({ memories: true });
       assert.equal(state.foundingPreparation?.status, "ready");
       assert.equal(calls.length, before + 1, "targeted retry uses exactly one replacement request");
+      if (failure === "routine-one-fail") {
+        const agenda = state.villagers.find((row) => row.characterId === failedId)!.agenda!;
+        assert.equal(agenda.weeklyThrough, laterDate(13));
+        assert.ok(agenda.plannedDays?.[laterDate(8)]?.some((b) => b.activity === "Newer plan"));
+      }
       assert.equal(
         JSON.stringify(state.foundingPreparation!.tasks![failedId]![kind === "wish" ? "routine" : "wish"]),
         other,
@@ -886,11 +933,11 @@ async function main() {
         recovery !== "new-wish",
       );
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "agenda-days-v1");
+      assert.equal(checkpoint.data.steps[0].key, "agenda-ideas-v1");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
-        assert.ok(JSON.parse(saved.content!).plans);
+        assert.ok(JSON.parse(saved.content!).activities);
       } else assert.equal(checkpoint.data.hasResult, false);
       if (recovery === "new-wish") {
         checkpoint.data.status = "interrupted";
@@ -995,6 +1042,22 @@ async function main() {
     assert.equal(rows.get(retainedWish.id).data.status, "completed");
     retainedWishProof = undefined;
 
+    install();
+    mode = "broken-once";
+    await prepareFoundedVillage();
+    const restoredStarter = [...rows.values()].find(
+      (row) => row.kind === "background-work" && row.data.kind === "agenda" && row.data.subjectId === "aqua",
+    )!.data;
+    assert.equal(restoredStarter.status, "completed");
+    assert.equal(restoredStarter.requests, 2);
+    assert.equal(restoredStarter.attemptHistory[0].failure.cause, "output_limit");
+    const restoredAgenda = (await readVillageState()).villagers.find((row) => row.characterId === "aqua")!.agenda!;
+    assert.ok(restoredAgenda.generatedAt && !restoredAgenda.personalizationFailure);
+    assert.ok(
+      Object.values(restoredAgenda.plannedDays!).some((day) =>
+        day.some((b) => b.activity.startsWith("Station activity")),
+      ),
+    );
     // Recover the write gap between a terminal arrival job and releasing its basic schedule.
     for (const stopped of ["failed", "interrupted"]) {
       install();

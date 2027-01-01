@@ -289,7 +289,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
           agendaRevision(state, input.characterId) !== input.revision
         )
           return false;
-        useBasicAgenda(resident.agenda);
+        useBasicAgenda(resident.agenda, input.weekPlan?.start);
       });
     },
     canReuseSavedReply(previous, next) {
@@ -307,7 +307,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         input.seed,
         input.characterId,
         // A format upgrade does not change the facts used to generate a saved week.
-        { ...input.weekPlan, dailyPlan: undefined },
+        { ...input.weekPlan, dailyPlan: undefined, ideas: undefined },
         input.context?.identityDescriptionRevision,
         input.context?.continuity?.protectionFingerprint,
         input.context?.circumstances,
@@ -637,8 +637,16 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     const rebuildToday = !!rebuildActionId && starter?.slots[0]?.date === today;
     const dayHasRolled = rebuildToday || previous?.activeDay?.dateKey !== today;
     const booked = previous ? bookedAgendaDays(previous, now) : {};
+    // A late starter repair may restore personal rest, but it cannot buy back
+    // dates that a newer weekly job has already prepared.
+    const renewed =
+      !rebuildActionId && previous?.weeklyFrom && previous.weeklyThrough
+        ? { weeklyFrom: previous.weeklyFrom, weeklyThrough: previous.weeklyThrough }
+        : undefined;
+    const keepRenewal = (key: string) => !!renewed && key >= renewed.weeklyFrom && key <= renewed.weeklyThrough;
     villager.agenda = {
       ...agenda,
+      ...renewed,
       calendarVersion: 1,
       recentChanges: previous?.recentChanges,
       plannedDays: rebuildActionId
@@ -653,6 +661,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
             ...Object.fromEntries(
               Object.entries(previous?.plannedDays ?? {}).filter(
                 ([key]) =>
+                  keepRenewal(key) ||
                   previous?.repairedDays?.includes(key) ||
                   previous?.reservations?.some((entry) => entry.dateKey === key),
               ),
@@ -670,6 +679,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       let todayAfter = rebuildToday ? 0 : undefined;
       if (
         !rebuildToday &&
+        !keepRenewal(today) &&
         starter.slots.some(({ date }) => date === today) &&
         !villager.agenda.repairedDays?.includes(today)
       ) {
@@ -695,11 +705,17 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       refreshWorkReservations(state, now);
       const placed = new Set<string>();
       applyWeeklyAgenda(state, villager, now, starter.slots, starter.choices, {
+        preserveDate: keepRenewal,
         todayAfter,
         onPlaced: (date) => placed.add(date),
       });
       const first = shiftAgendaDate(calendarAt(now, starter.through, 720), 1 - AGENDA_WEEK_DAYS);
-      if (hasUnfilledAgendaDate(villager, now, agendaDateKey(first), placed, todayAfter)) {
+      // Keep each valid personal plan even if another day was lost to a closure or booking.
+      // A deliberate full rebuild still needs to replace all eligible days.
+      if (
+        (rebuildActionId || !placed.size) &&
+        hasUnfilledAgendaDate(villager, now, agendaDateKey(first), placed, todayAfter, keepRenewal)
+      ) {
         villager.agenda = previous;
         return {
           cause: "missing_result",

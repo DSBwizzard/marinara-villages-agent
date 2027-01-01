@@ -2,7 +2,7 @@ import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.f
 import AdmZip from "adm-zip";
 import Fastify from "fastify";
 import assert from "node:assert/strict";
-import { keyedFoundingSetup, keyedStarterReply } from "./helpers/agenda.fixture.js";
+import { personalStarterReply, keyedFoundingSetup, keyedStarterReply } from "./helpers/agenda.fixture.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -121,6 +121,25 @@ const model = {
       packet = JSON.parse(messages[1].content);
     assert.equal(options.reasoningEffort, wish ? undefined : "none");
     assert.equal(options.maxTokens, wish ? 1536 : 4096);
+    if (!wish && packet.setup) {
+      assert.ok(packet.residents[0].week);
+      assert.equal(packet.residents[0].days, undefined);
+      const personal = personalStarterReply();
+      return {
+        finishReason: "stop",
+        content: JSON.stringify({
+          setup: {
+            ...personal.setup,
+            identityDescription: "A patient resident with a lasting interest in local history.",
+          },
+          activities: [
+            { label: "Visit an unavailable venue", place: 999 },
+            { kind: "nap", minutes: 45, label: "Courtyard doze", date: "2026-11-27" },
+            ...personal.activities,
+          ],
+        }),
+      };
+    }
     const plan = wish ? undefined : keyedStarterReply(packet);
     const setup = {
       ...plan?.setup,
@@ -261,7 +280,7 @@ try {
   assert.ok(
     starterAgenda.activeDay.blocks.some(
       (block: { activity: string; startMinute: number }) =>
-        block.startMinute === 720 && block.activity.startsWith("Starter activity 1/"),
+        block.startMinute >= 720 && block.activity.startsWith("Starter activity "),
     ),
     "Afternoon plans are active today",
   );
@@ -276,8 +295,9 @@ try {
   const pending = ordinaryAgendaBlocksFor(starterAgenda, afterStarter);
   assert.ok(pending.some((block) => block.activity === "Sleeping"));
   assert.ok(pending.every((block) => !block.activity.startsWith("Starter activity")));
-  for (const [index, [, blocks]] of planned.entries()) {
-    assert.ok(blocks.filter(({ activity }) => activity.startsWith(`Starter activity ${index + 1}/`)).length >= 3);
+  for (const [, blocks] of planned) {
+    assert.ok(blocks.some(({ activity }) => activity.startsWith("Starter activity ")));
+    assert.ok(!blocks.some(({ activity }) => activity === "Visit an unavailable venue"));
     assert.ok(blocks.some((block) => block.activity === "Sleeping" && block.essential));
   }
   assert.equal(
