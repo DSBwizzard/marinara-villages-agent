@@ -50,8 +50,8 @@ function privateReaction(row: Record<string, unknown>, mail: MailIdentity) {
     row.about.length === 1 &&
     row.about[0] === mail.to.id &&
     Array.isArray(row.source) &&
-    row.source.length === 1 &&
-    row.source[0] === "letter" &&
+    row.source.includes("letter") &&
+    (row.source.length === 1 || (row.source.length === 2 && row.source.includes("self"))) &&
     (row.requires === undefined || (Array.isArray(row.requires) && !row.requires.length)) &&
     Object.keys(row).every((key) =>
       ["id", "class", "relationship", "current", "owner", "for", "about", "source", "text", "requires"].includes(key),

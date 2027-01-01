@@ -404,6 +404,7 @@ export function Mailbox({
         next.scope === scope
       ) {
         setView({ ...next, queryKey });
+        setPending("");
         setLoadError("");
       }
     },
@@ -585,6 +586,7 @@ export function Mailbox({
   const meeting = selected?.meeting;
   const proposal = selected?.proposal;
   const pendingLetter = view?.recovery.find((r) => r.threadId === "personal:" + recipient);
+  const waiting = pending === draftKey || view?.pendingCorrespondents.includes(recipient);
   const write = (id = "") => {
     setJournal(false);
     choose(null);
@@ -594,6 +596,7 @@ export function Mailbox({
   const send = async () => {
     const epoch = uiEpoch.current,
       navigation = navigationEpoch.current;
+    if (waiting || !view) return;
     const key = JSON.stringify([scope, recipient, draft, visitRequest || null, attachment?.plan]);
     setPending("");
     const requestId = sendIdentities.current.get(key) ?? createVillagesClientId();
@@ -633,14 +636,14 @@ export function Mailbox({
         setComposing(false);
         choose({ threadId: next.threadId, messageId: next.messageId, token: next.token });
         if (folder === "sent" && !cursor) await refreshLatest.current();
-      }
+      } else await refreshLatest.current();
     } catch (cause) {
       if (epoch === uiEpoch.current) {
         if (
           !stored &&
           cause instanceof VillageApiError &&
           cause.status === 409 &&
-          navigation === navigationEpoch.current
+          (navigation === navigationEpoch.current || cause.code === "MAIL_PENDING")
         ) {
           if (cause.code === "MAIL_STOPPED" && sendIdentities.current.get(key) === requestId)
             sendIdentities.current.delete(key);
@@ -1036,9 +1039,9 @@ export function Mailbox({
                   </label>
                 </div>
                 {attachment && <p>{attachment.label} (proposed)</p>}
-                {pending === draftKey && (
+                {waiting && (
                   <div role="alert">
-                    You already have a pending letter for this resident. Your draft is here when you return.
+                    Your last letter is still pending.
                     <button
                       type="button"
                       onClick={() => {
@@ -1062,7 +1065,7 @@ export function Mailbox({
                 )}
                 <div className="villages-letter-actions">
                   {mayPlan(recipient) && (
-                    <button type="button" disabled={busy} onClick={() => setPlanner(recipient)}>
+                    <button type="button" disabled={busy || waiting || !view} onClick={() => setPlanner(recipient)}>
                       {attachment ? "Edit time" : "Plan a time"}
                     </button>
                   )}
@@ -1075,7 +1078,11 @@ export function Mailbox({
                       Remove plan
                     </button>
                   )}
-                  <button type="button" disabled={busy || !recipient || !draft.trim()} onClick={() => void send()}>
+                  <button
+                    type="button"
+                    disabled={busy || waiting || !view || !recipient || !draft.trim()}
+                    onClick={() => void send()}
+                  >
                     Send letter
                   </button>
                 </div>
@@ -1169,6 +1176,7 @@ export function Mailbox({
                             <button
                               type="button"
                               aria-haspopup="dialog"
+                              disabled={!view || view.pendingCorrespondents.includes(selected.thread.residentId)}
                               onClick={() => setPlanner(selected.thread.residentId)}
                             >
                               Plan a time

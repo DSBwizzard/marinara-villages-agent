@@ -261,7 +261,8 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         64 * 1024,
         (message): PersonalLetterSummary => ({ thread: threadInfo(message), message: summary(message) }),
       ),
-      pending = Object.values(state.messages).filter(canRecover),
+      outgoing = Object.values(state.messages).filter((row) => row.from.id === "player" && row.status === "pending"),
+      pending = outgoing.filter(canRecover),
       recovery = page(
         pending.map((message) => ({ key: key(message), value: message })),
         query.recoveryCursor,
@@ -285,6 +286,7 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       scope: villageWorldScope(village),
       folder,
       letters: selected.rows,
+      pendingCorrespondents: [...new Set(outgoing.map((row) => row.to.id))],
       total: letters.length,
       nextCursor: selected.next,
       recovery: recovery.rows,

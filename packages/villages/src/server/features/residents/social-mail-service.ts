@@ -30,7 +30,7 @@ import { venueCardProfile } from "../../domain/rules/venue-writing.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { PERSONAL_LETTER_INSTRUCTION } from "../../domain/rules/personal-letter.js";
-import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
+import { readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { badRequest, conflict } from "../../domain/rules/errors.js";
 import {
   OBSERVED_MEMORY_DIRECTION,
@@ -91,13 +91,27 @@ const MAIL_DIRECTION =
   ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. When needed, text holds complete meaning and terms, max2400 UTF-8 bytes. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Residents may offer, accept, refuse or withdraw through their actual written words. Letters cannot commit the player. Include the deciding resident among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep. ' +
   OBSERVED_MEMORY_DIRECTION;
 
+// A quoted phrase inside a letter can arrive without its two escapes. Only touch
+// prose in the leading reply.text string. Never cross a JSON member boundary,
+// change another field, or combine this repair with any other syntax repair.
+function letterObject(answer: Awaited<ReturnType<SocialMailPorts["completeWithRoom"]>>) {
+  const parsed = readModelJsonObject(answer);
+  if (parsed.jsonIssue !== "invalid_syntax" || !["stop", "end_turn"].includes(answer.finishReason ?? ""))
+    return parsed.value;
+  const content = answer.content ?? "";
+  const quoted =
+    /^(\s*\{\s*"reply"\s*:\s*\{\s*"text"\s*:\s*"(?:[^"\\]|\\.)*\s)"([^"\\{}\[\]:,]+)"(?=\s[^\s,}\]:](?:[^"\\]|\\.)*"\s*[,}])/u;
+  const repaired = content.replace(quoted, '$1\\"$2\\"');
+  return repaired === content ? null : readModelJsonObject({ content: repaired }).value;
+}
+
 function parseReply(
   answer: Awaited<ReturnType<SocialMailPorts["completeWithRoom"]>>,
   limit?: number,
 ): PersonalMailResult {
   const failure = completionFailure(answer, "personal-mail", limit);
   if (failure) throw new WorkFailureError(failure);
-  const decoded = extractModelJsonObject(answer);
+  const decoded = letterObject(answer);
   const parsed = replySchema.safeParse(decoded);
   if (!parsed.success)
     throw new WorkFailureError({

@@ -618,6 +618,50 @@ await runCase("social-mail/one-request", async () => {
   assert.equal(f.requests, 1);
 });
 
+await runCase("social-mail/independent-reply-and-quoted-words", async () => {
+  const f = await fixture();
+  await f.send();
+  assert.deepEqual((await f.service.readMailbox()).pendingCorrespondents, ["ada"]);
+  const text = 'I called it "dusk" once. I want to walk at dusk.';
+  const raw = JSON.stringify({
+    reply: {
+      text,
+      keep: [
+        {
+          id: "feeling",
+          class: "perspective",
+          owner: "ada",
+          for: ["ada"],
+          about: ["player"],
+          relationship: true,
+          current: true,
+          source: ["self", "letter"],
+          text: "I trust the player.",
+        },
+        {
+          class: "desire",
+          owner: "ada",
+          for: ["ada"],
+          about: ["player"],
+          source: ["letter"],
+          text: "I want to walk at dusk.",
+        },
+      ],
+    },
+  });
+  const content = raw.replace(JSON.stringify(text), '"' + text + '"');
+  f.answer({ content, finishReason: "stop" });
+  const input = f.input();
+  const result = await f.service.handler.generate(input);
+  const saved = await f.apply(input, result);
+  assert.equal((await f.service.readMailbox()).letters.length, 1);
+  assert.deepEqual((await f.service.readMailbox()).pendingCorrespondents, []);
+  assert.equal(saved.mailbox.messages[input.incoming.id + ":reply"].text, text);
+  assert(saved.episodes.records.some((e: any) => e.rejectedEffects?.some((r: any) => r.id === "feeling")));
+  assert(saved.continuity.versions.some((v) => v.class === "desire" && v.text.includes("I want to walk at dusk.")));
+  assert.equal(f.requests, 1);
+});
+
 await runCase("social-mail/saved-recovery", async () => {
   const f = await fixture();
   await f.send();
@@ -644,6 +688,9 @@ await runCase("social-mail/saved-recovery", async () => {
   ] as any);
   assert.deepEqual(recovered, result);
   for (const [content, cause] of [
+    ['{"reply":{"text":"A "phrase" here.","meet":true,"meet":false}}', "invalid_json"],
+    ['{"reply":{"text":"A "phrase" here.","keep":[{"text":"A "phrase" here."}]}}', "invalid_json"],
+    ['{"reply":{"text":"A "phrase" here.",}}', "invalid_json"],
     ['{"reply":{"text":"Yes"},"meet":true}', "invalid_reply"],
     ['{"reply":{"text":"Yes"},"meet":true}}', "invalid_json"],
   ]) {

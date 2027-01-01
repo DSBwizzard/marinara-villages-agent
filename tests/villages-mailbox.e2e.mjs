@@ -90,7 +90,10 @@ await withBrowser(browser, async () => {
       const missedHold = name === "desktop";
       const time = { venueId: "garden", zoneId: "gate", date: "2027-05-06", startMinute: 720, endMinute: 750 };
       const plan = { actorId: "mara", activity: "Share lunch", time };
-      let invitation = false,
+      const sending = Promise.withResolvers(),
+        ack = Promise.withResolvers();
+      let blocked = false,
+        invitation = false,
         booked = false;
       let readCommands = 0;
       const page = await browser.newPage({ viewport: { width, height } });
@@ -156,6 +159,15 @@ await withBrowser(browser, async () => {
             },
           });
         if (url.pathname.endsWith("/mailbox/threads")) {
+          if (name === "desktop") {
+            sending.resolve();
+            await ack.promise;
+            blocked = true;
+            return fulfill(route, {
+              json: { scope: snapshot.worldScope, threadId: "personal:mara", messageId: "outgoing", token: "stored" },
+            });
+          }
+          blocked = true;
           assert.deepEqual(body.plan, plan);
           assert.equal(body.text, "Lunch tomorrow?");
           return fulfill(route, { status: 409, json: { error: "Finish the pending letter.", code: "MAIL_PENDING" } });
@@ -174,7 +186,12 @@ await withBrowser(browser, async () => {
         if (url.pathname.endsWith("/keepsakes")) return fulfill(route, { json: { keepsakes: readKeepsakes(state) } });
         if (url.pathname.endsWith("/illustration")) return fulfill(route, { json: { image: "" } });
         assert(url.pathname.endsWith("/mailbox"));
-        return fulfill(route, { json: presentation.mailbox(Object.fromEntries(url.searchParams)) });
+        return fulfill(route, {
+          json: {
+            ...presentation.mailbox(Object.fromEntries(url.searchParams)),
+            pendingCorrespondents: blocked ? ["mara"] : [],
+          },
+        });
       });
       await page.goto("http://mailbox.test/");
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
@@ -222,8 +239,24 @@ await withBrowser(browser, async () => {
       await picker.getByRole("button", { name: "Attach to letter" }).click();
       await mail.getByLabel("Personal message").fill("Lunch tomorrow?");
       await mail.getByRole("button", { name: "Send letter" }).click();
+      if (name === "desktop") {
+        await sending.promise;
+        await mail.getByLabel("Personal message").fill("Another thought.");
+        ack.resolve();
+      }
       await expect(mail.getByRole("button", { name: "Open Sent" })).toBeVisible();
-      await expect(mail.getByLabel("Personal message")).toHaveValue("Lunch tomorrow?");
+      await expect(mail.getByLabel("Personal message")).toHaveValue(
+        name === "desktop" ? "Another thought." : "Lunch tomorrow?",
+      );
+      await expect(mail.getByRole("button", { name: "Send letter" })).toBeDisabled();
+      await show();
+      await mail.locator(".villages-letter-row").first().click();
+      await expect(mail.getByRole("button", { name: "Plan a time" })).toBeDisabled();
+      await mail.getByRole("button", { name: "Write back" }).click();
+      await expect(mail.getByText("Your last letter is still pending.")).toBeVisible();
+      await mail.getByLabel("Personal message").fill("Keep this draft.");
+      await expect(mail.getByRole("button", { name: "Send letter" })).toBeDisabled();
+      blocked = false;
       invitation = true;
       await show();
       await mail.locator(".villages-letter-row").first().click();

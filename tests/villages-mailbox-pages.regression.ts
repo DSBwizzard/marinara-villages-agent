@@ -54,6 +54,9 @@ await runCase("mailbox-pages/growth", () => {
   assert.equal(hasUnreadMail(unread.state), true);
   unread.first().status = "pending";
   assert.equal(hasUnreadMail(unread.state), false, "unpublished incoming mail has no notification");
+  unread.first().admissionFailed = true;
+  assert.deepEqual(unread.present().mailbox({}).pendingCorrespondents, []);
+  assert.equal(unread.present().mailbox({}).recoveryTotal, 0);
   unread.first().status = "delivered";
   unread.first().to.id = "bea";
   assert.equal(hasUnreadMail(unread.state), false, "other residents' correspondence stays private");

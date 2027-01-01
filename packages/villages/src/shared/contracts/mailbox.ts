@@ -40,6 +40,7 @@ export type MailboxView = {
   scope: string;
   folder: MailboxFolder;
   letters: PersonalLetterSummary[];
+  pendingCorrespondents: string[];
   total: number;
   nextCursor?: string;
   recovery: {
