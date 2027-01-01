@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2027-01-01T05:23:59.561Z",
+  "generatedAt": "2027-01-01T06:06:20.340Z",
   "packages": [
     {
       "manifest": {
@@ -422,9 +422,9 @@
           "engineCommit": "e32cae975be3434abd780ccdb7746ea4b658db1c"
         },
         "id": "cards",
-        "name": "Marinara Cards",
+        "name": "Aces High",
         "description": "Mix First Message and Professor Mari cards in a 60-card deck and duel seven Maris.",
-        "version": "0.6.16",
+        "version": "0.6.17",
         "engine": {
           "min": "2.5.3",
           "maxExclusive": "4.0.0"
@@ -441,8 +441,11 @@
             "home-browser-tab"
           ],
           "homeBrowserTab": {
-            "label": "Cards",
-            "ariaLabel": "Open Marinara Cards"
+            "label": "Aces High",
+            "ariaLabel": "Open Aces High",
+            "iconPaths": [
+              "ace-of-spades.png"
+            ]
           },
           "assets": {
             "paths": [
@@ -707,11 +710,11 @@
         },
         "localizations": {
           "es": {
-            "name": "Cartas de Marinara",
+            "name": "Aces High",
             "description": "Combina cartas de First Message y Professor Mari en un mazo de 60 cartas y desafía a las siete Maris.",
             "homeBrowserTab": {
-              "label": "Cartas",
-              "ariaLabel": "Abrir Cartas de Marinara"
+              "label": "Aces High",
+              "ariaLabel": "Abrir Aces High"
             }
           }
         },
@@ -721,14 +724,19 @@
         "restartRequired": false,
         "files": [
           {
+            "path": "ace-of-spades.png",
+            "sha256": "af01420d7dc9528617e1e43bd867e562c80591c2dbccf8d7624de926ba382fb2",
+            "bytes": 24688
+          },
+          {
             "path": "agents.json",
-            "sha256": "71fee9f9e78f6d00eec2ef5be37732436dee7ddb3d1e84deb17dd6f8fbb397d6",
-            "bytes": 396
+            "sha256": "113af3af059fa633df17177b2c846a9d5f2a25ae416e517e3130aece4280cb3c",
+            "bytes": 391
           },
           {
             "path": "client.js",
-            "sha256": "7854a06cd9f1e7984c305eb2ac5253dced9e74c333797926d69548a6c3112f9a",
-            "bytes": 1936440
+            "sha256": "5df17336716d8f48b5b36f0ee682ff9573d2a53104d3e8cc56cd141b87737d5a",
+            "bytes": 1933940
           },
           {
             "path": "mari-golden.webp",
@@ -2014,9 +2022,9 @@
       },
       "category": "misc",
       "artifact": {
-        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-c6eccc012c15ee43/cards-0.6.16-c6eccc012c15ee43.zip",
-        "bytes": 96113889,
-        "sha256": "c6eccc012c15ee43867cecfed64d3b3addb27bd0ed5edaca1a7b291556fb0cb2"
+        "url": "https://github.com/DSBwizzard/marinara-card-game-agent/releases/download/agent-catalog-artifacts-ae8aad50e50c13c4/aces-high-0.6.17-ae8aad50e50c13c4.zip",
+        "bytes": 96137860,
+        "sha256": "ae8aad50e50c13c4205237e73113f89cfbded58821fe6fc172f63e5461495568"
       }
     }
   ],
