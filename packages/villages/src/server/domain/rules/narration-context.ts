@@ -1147,16 +1147,11 @@ export function narrationContinuityContext(
       privateVisit && !scene.submissions.length,
       firstExchange ? local : undefined,
     );
-  // A solo return can recall one observation of this exact place. Reuse the
-  // filtered Scene sources and the ordinary recall allowance, never Room truth.
-  const placeMemory = () => {
-    if (returning || !passage?.meetLocal || audience.length !== 1 || writerIds.length || scene.unawareOccupants?.length)
-      return;
-    const visible = new Set(transcript.map((part) => part.episodeIds[0]));
-    // Room versions own physical truth. Exclude their old descriptions from
-    // incidental scenery. A witnessed removal can explain a later action in
-    // another Zone, but never establishes the object's current owner.
-    const changes = new Map<string, boolean>();
+  // Room versions own physical truth. Exclude their old descriptions from
+  // incidental scenery. A witnessed removal can explain a later action in
+  // another Zone, but never establishes the object's current owner.
+  const changes = new Map<string, boolean>();
+  if (passage?.meetLocal && !returning && !scene.unawareOccupants?.length)
     for (const version of state.continuity.versions) {
       if (!version.room) continue;
       for (const source of version.sources) {
@@ -1167,6 +1162,58 @@ export function narrationContinuityContext(
         );
       }
     }
+  // A room revision links the present description to an event. Recall a
+  // witnessed passage from that event, never the attempted input or an old
+  // state as current truth. Corrections and hidden versions end the trail.
+  const roomHistory = () => {
+    if (!changes.size || !currentRoomVersions.size || !history.sceneSources) return [];
+    const active = new Set<string>();
+    const rows = [];
+    for (let i = state.continuity.versions.length - 1; i >= 0; i--) {
+      const version = state.continuity.versions[i]!;
+      if (currentRoomVersions.has(version.id)) active.add(version.rootId);
+      if (!active.has(version.rootId)) continue;
+      if (version.closed || version.administrative || version.room?.visibility !== "observable") {
+        active.delete(version.rootId);
+        continue;
+      }
+      for (const source of version.sources) {
+        if (source.kind !== "observation" || source.unitId === "input" || source.excerpt !== version.text) continue;
+        const view = history.sceneSources.get(source.episodeId);
+        const episode = episodesById.get(source.episodeId);
+        if (!view || !episode || episode.room?.placeId !== room.placeId || episode.room.zoneId !== room.zoneId)
+          continue;
+        const seen = view.segments.filter(
+          (s) => s.kind === "narration" && "text" in s && audience.every((id) => s.perceivedBy[id] === "sight"),
+        );
+        if (!seen.some((s) => s.id === source.unitId)) continue;
+        // Keep at most one passage per root. With multiple results in
+        // one turn we cannot tell which event belongs with this entry.
+        if (
+          episode.segments.some((line) => line.id !== source.unitId && changes.has(JSON.stringify([view.id, line.id])))
+        )
+          continue;
+        const lines = episode.segments.filter(
+          (line) => line.id !== source.unitId && line.zoneId === room.zoneId && seen.some((s) => s.id === line.id),
+        );
+        const performed = lines.filter((line) => line.performedBy);
+        if (performed.length > 1) continue;
+        const action = seen.find((s) => s.id === (performed[0] ?? lines[0])?.id);
+        if (!action) continue;
+        rows.push({ root: version.rootId, view: { ...view, groundedInput: [], letters: [], segments: [action] } });
+        active.delete(version.rootId);
+        break;
+      }
+    }
+    return rows;
+  };
+  const changesSeen = roomHistory();
+  // A solo return can recall one observation of this exact place. Reuse the
+  // filtered Scene sources and the ordinary recall allowance, never Room truth.
+  const placeMemory = () => {
+    if (returning || !passage?.meetLocal || audience.length !== 1 || writerIds.length || scene.unawareOccupants?.length)
+      return;
+    const visible = new Set(transcript.map((part) => part.episodeIds[0]));
     const rows: WitnessedContribution[] = [];
     for (const view of history.sceneSources?.values() ?? []) {
       const episode = episodesById.get(view.id)!;
@@ -1176,7 +1223,7 @@ export function narrationContinuityContext(
         if (positions.get("player") === line.zoneId && line.zoneId) {
           const removed = changes.get(JSON.stringify([episode.id, line.id]));
           if (
-            (removed && line.performedBy === "player") ||
+            removed ||
             (removed === undefined &&
               episode.sceneId !== scene.id &&
               episode.room.placeId === scene.placeId &&
@@ -1252,7 +1299,14 @@ export function narrationContinuityContext(
     });
     return last && { primary: last.view };
   };
-  const historical = completeExchange(conversation) ?? priorLocalExchange() ?? placeMemory();
+  const exchange = completeExchange(conversation) ?? priorLocalExchange();
+  const incidental = exchange ? undefined : placeMemory();
+  // An explicit match within a linked Episode beats its generic excerpt.
+  const historical =
+    exchange ??
+    (!changesSeen.length || changesSeen.some(({ view }) => view.id === incidental?.primary.id)
+      ? incidental
+      : undefined);
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
   for (const { npc, met } of npcCandidates)
@@ -1820,6 +1874,17 @@ export function narrationContinuityContext(
     }
     const earlyRecall = bookedAdded || topicalAdded || (opening && tryOlder());
     for (const part of optional.filter((part) => !actorFact(part) && !corrections.includes(part))) takeRecall(part);
+    // Prefer the history of retained Room facts to incidental matches.
+    for (const { root, view } of changesSeen) {
+      const id = "room-context:" + root;
+      if (earlierIds.has(view.id) || !sceneParts.some((p) => p.block.evidenceId === id && retained.has(p))) continue;
+      const part = historicalPart(view);
+      if (!part.block.text || !takeRecall(part)) continue;
+      part.block.requiresEvidence = [[id]];
+      sceneParts.push(part);
+      earlierIds.add(view.id);
+    }
+    if (!topical && !earlier && incidental) tryOlder([incidental.primary], recallBudget, 1);
     let factsAdded = 0;
     for (const part of facts) {
       if (!takeRecall(part) || opening) continue;

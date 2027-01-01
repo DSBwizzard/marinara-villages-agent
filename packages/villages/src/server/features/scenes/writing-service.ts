@@ -819,7 +819,7 @@ export function createSceneWriting({
                 : "") +
               "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. If nothing changed, give only the story. Never restore old details from memory." +
               (reaction
-                ? " A Room line is the deed. Use [action player]: only for a different witnessed deed. Never add an action summary."
+                ? " Room lines describe results. Use [action player]: only on the witnessed deed itself when credit matters. Never repeat the result."
                 : "")
             : "");
         const cue = planning.length

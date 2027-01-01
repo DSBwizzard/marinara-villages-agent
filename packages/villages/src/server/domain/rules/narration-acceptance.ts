@@ -1419,7 +1419,8 @@ export function acceptNarrationContinuity(
       if (line.narratorOnly) continue;
       const grounded =
         !part.requires?.length ||
-        (readset.writerBeats && part.requires.every((id) => selection.acceptedIds.includes(id)));
+        ((readset.writerBeats || readset.scenePassage?.room) &&
+          part.requires.every((id) => selection.acceptedIds.includes(id)));
       const visible = readset.witnessedSceneNarration && !part.sound && grounded && !line.presenceChange;
       if (!line.performedBy && !visible && !(readset.orderedSceneBeats === 2 && part.afterSpeech)) continue;
       const segment = part.id;

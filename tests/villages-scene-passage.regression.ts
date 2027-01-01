@@ -1,4 +1,4 @@
-// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/player-name, scene-passage/placeholder, scene-passage/return-evidence
+// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/room-history, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/player-name, scene-passage/placeholder, scene-passage/return-evidence
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import {
   personalOutcomes,
@@ -442,6 +442,86 @@ await runCase("scene-passage/repair-reply", async () => {
     }
   } finally {
     await host.stop();
+  }
+});
+
+await runCase("scene-passage/room-history", async () => {
+  const shared = await packagedSceneServer({ rawCompletion: true });
+  try {
+    const beforeWind = viewNow(shared);
+    shared.model.chatComplete = async () => ({
+      content:
+        '[room new] The wind blows the shutter open.\n\nMara: “Cold.”\n[memories]: [{"owner":"mara","about":"player","perspective":"I blame them."}]',
+      finishReason: "stop",
+    });
+    await send(shared, "wind-only", "I try to open the shutter.", "do");
+    assert.equal(viewNow(shared), beforeWind);
+    const wind = episode(shared, "wind-only");
+    assert(!wind.e.segments.some((line) => line.performedBy));
+    assert(wind.view("mara").some((row) => row.text === "The wind blows the shutter open."));
+    shared.model.chatComplete = async () => ({
+      content:
+        '[room new] A dry coat hangs by the fire.\n\n[action player]: You hang your coat within Mara’s reach.\n\nShe takes it. “Thanks.”\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
+      finishReason: "stop",
+    });
+    await send(shared, "dry-coat", "I offer my coat.", "do");
+    assert.equal(viewNow(shared), "I trust them.");
+    assert.equal(episode(shared, "dry-coat").e.segments.filter((line) => line.performedBy === "player").length, 1);
+  } finally {
+    await shared.stop();
+  }
+  const h = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      world.villagers = [];
+      world.spontaneousEvents = false;
+    },
+    configureScene(scene) {
+      scene.activeIds = [];
+      scene.participants = [];
+      scene.sceneAttendance!.occupants = [];
+      scene.accompanying = [];
+    },
+  });
+  const attempt = "I try to make a fleet of twelve.";
+  const action = "You crease a single square of linen into a boat.";
+  const first = "A white boat rests on the windowsill.";
+  const current = "The wind has blown the white boat onto the floor.";
+  try {
+    const mark = "A tiny green apple hangs beside the crooked branch.";
+    h.model.chatComplete = async () => ({
+      content: [action, mark, "[room new] " + first].join("\n\n"),
+      finishReason: "stop",
+    });
+    await returnToMill(h, await send(h, "fold", attempt, "do"));
+    h.model.chatComplete = async (messages) => {
+      const prompt = messages.map((m) => m.content).join("\n");
+      const number = /\[room (\d+)\] "A white boat rests/u.exec(prompt)?.[1];
+      assert(number);
+      return { content: "[room " + number + "] " + current, finishReason: "stop" };
+    };
+    await returnToMill(h, await send(h, "wind", "I listen.", "do"));
+    const cold = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+    try {
+      const wind = episode(cold, "wind");
+      assert(wind.view("player").some((line) => line.text === current));
+      assert(!wind.e.segments.some((line) => line.performedBy));
+      let prompt = "";
+      cold.model.chatComplete = async (messages) => {
+        prompt = messages.map((m) => m.content).join("\n");
+        return { content: "A floorboard creaks.", finishReason: "stop" };
+      };
+      await send(cold, "return", "I look around.", "do");
+      assert(prompt.includes(current));
+      assert(prompt.includes(action) && prompt.includes("Past observation only"));
+      assert(!prompt.includes(first) && !prompt.includes(attempt));
+      await send(cold, "find-apple", "I look for the green apple on the crooked branch.", "do");
+      assert(prompt.includes(mark));
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await h.stop();
   }
 });
 

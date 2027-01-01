@@ -467,7 +467,9 @@ export function readScenePassage(
       if (target?.repair && results.some((other) => other.repair === target.repair && other.line.text === state))
         return invalid;
       const changed = !target?.prior.includes(memoryHash(state));
-      const line = { kind: "narration" as const, text: state, ...(changed && { actors: ["player"] }) };
+      // A changed room describes a result. Only an actual action line can
+      // identify who performed it (including when the player only looked).
+      const line = { kind: "narration" as const, text: state };
       segments.push(line);
       // An exact restatement is scenery. It cannot evidence a deed or create a version.
       if (changed)
