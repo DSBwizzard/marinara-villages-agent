@@ -1,9 +1,11 @@
 import { agendaDateKey } from "../../../shared/helpers/calendar-day.js";
-import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { flexibleAgendaBlock, restingAgendaBlock } from "./agenda-flexibility.js";
-import type { VillagePlaceView, VillageState, VillageVillager } from "../models/world.js";
+import type { VillageVenue, VillagePlaceView, VillageState, VillageVillager } from "../models/world.js";
 import { findLocation } from "./places.js";
 import { agendaAt } from "./agenda-plan.js";
+import { appointmentEntry } from "./venue-access.js";
+import { continuityActor } from "./continuity-actors.js";
 import { activeOuting } from "./outing-presence.js";
 import { badRequest, conflict } from "./errors.js";
 import { homeBuildingOptions } from "./prompt-preset.js";
@@ -12,6 +14,37 @@ import { canOccupyZone, chooseAgendaZone, venueZones, zoneClosed } from "./venue
 import { deriveVillageMoment } from "./village-clock.js";
 
 export { readPlayerIdentity } from "./player-identity.js";
+
+/** A confirmed appointment supplies presence, never a general entry grant. */
+export function appointmentGuestRoom(village: VillageState, venue: VillageVenue, actor: string, at: Date) {
+  if (!venue.occupancy.playerHome || !village.residentPlans.appointments?.length) return;
+  const resident = village.villagers.find((r) => r.characterId === actor);
+  if (!resident?.agenda) return;
+  const local = new ZonedDate(at, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const minute = local.getHours() * 60 + local.getMinutes();
+  const block = agendaAt(resident.agenda, minute, local);
+  if (
+    !block?.commitmentId ||
+    block.venueId !== venue.id ||
+    !village.residentPlans.appointments.some(
+      (row) =>
+        !row.cancelled &&
+        row.id === block.commitmentId &&
+        row.resident.id === actor &&
+        row.resident.incarnation === resident.incarnation &&
+        row.playerIncarnation === continuityActor(village, "player")?.incarnation &&
+        row.time.venueId === venue.id &&
+        row.time.zoneId === block.zoneId &&
+        row.time.date === agendaDateKey(local) &&
+        local >= calendarAt(local, row.time.date, row.time.startMinute) &&
+        local < calendarAt(local, row.time.date, row.time.endMinute),
+    )
+  )
+    return;
+  return venueZones(venue).find(
+    (room) => room.id === block.zoneId && !zoneClosed(room) && appointmentEntry(venue, room, actor, local),
+  );
+}
 
 function preferredVillagerPlace(
   village: VillageState,
@@ -39,9 +72,8 @@ function preferredVillagerPlace(
   // Resolve the saved location against current Places, then fall back if it was removed.
   const venue = venueId.length > 0 ? findLocation(village, venueId) : undefined;
   if (venue) {
-    const zone = chooseAgendaZone(venue, villager.characterId, agenda, agenda?.zoneId, village, {
-      at,
-    });
+    const guestRoom = agenda?.commitmentId && appointmentGuestRoom(village, venue, villager.characterId, at);
+    const zone = guestRoom || chooseAgendaZone(venue, villager.characterId, agenda, agenda?.zoneId, village, { at });
     return {
       id: venue.id,
       name: venue.name,

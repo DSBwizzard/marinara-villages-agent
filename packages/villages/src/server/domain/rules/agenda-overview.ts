@@ -25,7 +25,13 @@ import { continuityProtectionUnits, continuityViews, sceneAppointmentOffer } fro
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
-import { evaluateZoneAccess, effectiveHours, projectVenueAccess } from "./venue-access.js";
+import {
+  appointmentEntry,
+  canHostAppointment,
+  evaluateZoneAccess,
+  effectiveHours,
+  projectVenueAccess,
+} from "./venue-access.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { refreshAgendaReservations } from "./agenda-reservations.js";
@@ -79,6 +85,7 @@ export function sceneAgendaPlaces(
         const access = evaluateZoneAccess(venue, zone, actor, { at, environment: world.narrative });
         return (
           access.allowed ||
+          (actor !== "player" && access.reason === "permission-required" && canHostAppointment(venue, zone)) ||
           (zone.access?.mode === "public" && !zone.access.accompanied && access.reason === "outside-hours")
         );
       };
@@ -96,11 +103,11 @@ export function sceneAgendaPlaces(
 export function mailPlanningOptions(world: VillageState, actorId: string, now: Date): ScenePlanningOptions {
   const resident = world.villagers.find((r) => r.characterId === actorId && r.agenda);
   if (!resident) throw conflict("Only residents with an Agenda can plan a time.");
-  const places = sceneAgendaPlaces(world, undefined, ["player"], Object.values(world.worldPlaces.places), now)
+  const places = sceneAgendaPlaces(world, undefined, [actorId], Object.values(world.worldPlaces.places), now)
     .map(({ id, name, zones }) => ({
       id,
       name,
-      zones: zones.filter((z) => z.speakers.includes("player")).map(({ id, name }) => ({ id, name })),
+      zones: zones.filter((z) => z.speakers.includes(actorId)).map(({ id, name }) => ({ id, name })),
     }))
     .filter((p) => p.zones.length);
   return {
@@ -976,7 +983,7 @@ function visitFits(world: VillageState, actor: string, time: AgendaTime, at: Dat
   if (!venue || !zone || zoneClosed(zone)) return false;
   return Array.from({ length: time.endMinute - time.startMinute }, (_, offset) => {
     const when = calendarAt(at, time.date, time.startMinute + offset);
-    return evaluateZoneAccess(venue, zone, actor, { at: when }).allowed;
+    return appointmentEntry(venue, zone, actor, when);
   }).every(Boolean);
 }
 

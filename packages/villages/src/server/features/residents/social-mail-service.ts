@@ -197,7 +197,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         (message.proposal
           ? canMeet
             ? '\nThe attached time and place are available. Only if your reply agrees to those exact terms, set reply.meet inside the reply, as in {"reply":{"text":"your answer","meet":true}}. Leave booking to the player. No meeting note needed.'
-            : "\nThe proposed slot is unavailable. Decline or suggest another time in words only."
+            : "\nYou cannot meet as proposed. Decline in your own voice. Do not invent a conflict or promise another slot."
           : "") +
         "\n\n" +
         JSON.stringify({ setting: villageCurrentSetting(play), player }) +

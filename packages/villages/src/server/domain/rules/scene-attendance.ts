@@ -22,7 +22,7 @@ import { conflict } from "./errors.js";
 import { venueResidentIds } from "./venue-model.js";
 import { chooseAgendaZone, resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";
-import { villagePresence } from "./village-projections.js";
+import { appointmentGuestRoom, villagePresence } from "./village-projections.js";
 import { findCardCharacter, sameVisitorPhase, visitorPositions } from "./visitors.js";
 
 export function sameSceneRoutine(village: VillageState, scene: VenueScene, actorId: string, now: Date): boolean {
@@ -392,6 +392,9 @@ export function accessExits(session: VenueScene, village: VillageState, venue: V
         actor === "player" ? session.trespass : session.actorTrespasses?.find((row) => row.actorId === actor);
       if (
         decision?.allowed ||
+        (decision?.reason === "permission-required" &&
+          context.at &&
+          appointmentGuestRoom(village, venue, actor, context.at)?.id === from) ||
         (trespass?.zoneId === from && zone && trespass.reason === decision?.reason && physicallyUsableZone(zone))
       )
         continue;
