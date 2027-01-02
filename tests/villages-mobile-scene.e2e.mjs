@@ -292,6 +292,11 @@ await withBrowser(browser, async () => {
       assert.ok(await composer.evaluate((el) => el.scrollHeight > el.clientHeight));
       if (mobile && count === 1 && mode === "sprites") {
         await expect(page.getByLabel("Whisper a reminder", { exact: true })).toHaveCount(0);
+        await composer.fill("Hello!");
+        await expect(page.getByText("Only the GM sees this.", { exact: false })).toBeVisible();
+        await page.getByRole("button", { name: "Quote as speech" }).click();
+        await expect(page.getByText("Spoken “Hello!”", { exact: true })).toBeVisible();
+        await expect(composer).toHaveText('"Hello!"');
         await composer.fill('"Hello!" I hope nobody saw the key.');
         await expect(page.getByText("Spoken “Hello!”", { exact: true })).toBeVisible();
       }

@@ -1,8 +1,9 @@
+import { readSavedBackgroundStep } from "../../adapters/operations/background-context.js";
 import type { ResidentDecision } from "../../domain/rules/resident-decisions.js";
 import { planningClock as clock, focusOverlap, proposalParties } from "../../domain/rules/resident-preferences.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
-import { cardCharacters, findCardCharacter, tripParticipant } from "../../domain/rules/visitors.js";
+import { cardCharacters, findCardCharacter, tripParticipants } from "../../domain/rules/visitors.js";
 import { measureAutomaticInput, AUTOMATIC_INPUT_TARGET } from "../../domain/rules/automatic-input.js";
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
@@ -24,7 +25,12 @@ import { continuityContextScopeKey } from "../../domain/rules/continuity-context
 import { protectedGenerationSources } from "../../domain/rules/episodes.js";
 import { episodeContextRooms, witnessedMeetingRoom } from "../../domain/rules/episode-sources.js";
 import { sceneAppointmentFacts } from "../../domain/rules/agenda-overview.js";
-import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
+import {
+  activityMoments,
+  followupMoments,
+  followupInWindow,
+  keepsakeAvailable,
+} from "../../domain/rules/activity-followup.js";
 import {
   activityDate,
   emptyEventAttempts,
@@ -32,7 +38,7 @@ import {
   planningView,
   stepPace,
 } from "../../domain/rules/event-attempts.js";
-import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
+import { completeModelObject, extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
@@ -47,6 +53,7 @@ import {
   meetingProof,
   assertResidentNarrationCurrent,
   acceptResidentNarration,
+  validateEncounterTranscript,
 } from "../../domain/rules/resident-narration.js";
 import {
   answerIdentity,
@@ -121,6 +128,7 @@ export type ResidentPlanningPorts = {
   readEffectiveVillagerCard: typeof import("../../adapters/engine/catalog.js").readEffectiveVillagerCard;
   queueBackgroundJob: typeof import("../../jobs/background-work.js").queueBackgroundJob;
   backgroundJobSnapshot: typeof import("../../jobs/background-work.js").backgroundJobSnapshot;
+  prepareResidentPlanningSlot: typeof import("../../jobs/background-work.js").prepareResidentPlanningSlot;
   villagesLanguageModels: typeof import("../../adapters/models/language-models.js").villagesLanguageModels;
   villagesConnectionIdFor: typeof import("../settings/connections.js").villagesConnectionIdFor;
   completeWithRoom: typeof import("../generation/model-requests.js").completeWithRoom;
@@ -446,7 +454,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const lines = contributions.filter(
         (basis) => capture.historical[basis]?.actorId === peer.id || proofs?.some((p) => p.basis === basis),
       );
-      if (!lines.length) continue;
+      if (!lines.length || (offered?.meetings && !lines.some((line) => offered.lines.includes(line)))) continue;
       const meetings = eligible.flatMap(({ rootId: wish }) => {
         const allowed = lines.filter(
           (basis) =>
@@ -472,6 +480,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : []),
       ]);
       if (plan.meetingReviews?.some((r) => r.by === actor && r.evidence === evidence)) continue;
+      const attempt = "reflection-" + memoryHash([plan.id, owner, evidence]);
+      if (!offered && state.processedActionIds.includes(attempt)) continue;
       const linked = eligible.some(
         (v) => v.rootId === booked && (!v.wishDeed || proofs?.some((p) => p.wish === booked)),
       )
@@ -484,6 +494,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             .map((v) => v.rootId)
         : [];
       matches.push({
+        attempt,
         planId: plan.id,
         evidence,
         meetings,
@@ -503,7 +514,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       matches.find((r) => r.menu.personal) ??
       matches[0];
     if (!first) return;
-    const covered = scoped ? matches : [first];
+    // Focus a new decision on one meeting. Revalidate exactly the meetings in a
+    // captured request, even if it offered more than one before dispatch.
+    const covered = offered?.meetings ? matches : [first];
     const personal = [...new Set(covered.flatMap((m) => m.menu.personal ?? []))];
     return {
       ...first,
@@ -802,6 +815,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ...(otherConversation ? { separateConversation: true as const } : {}),
       };
     };
+    const meeting = !reply ? meetingReview(state, capture, actor) : undefined;
     const completed = ownPlans
       .filter((p) => !p.continuation?.hold && p.status === "completed" && planEvidence(state, p, eligible, actor, true))
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.startMinute - b.startMinute)
@@ -809,6 +823,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const venue = state.venues.find((v) => v.id === p.venueId);
         if (!venue) return [];
         const attendance =
+          !meeting &&
           !reply &&
           p.personal &&
           !p.reviewed &&
@@ -822,17 +837,36 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
                   s.kind === "native" && s.committedReceiptId === p.id + ":attendance" && s.excerpt === v.version.text,
               ),
           );
+        const visit = details(p);
+        const observations = attendance && visitEvidence(p);
+        const aim =
+          visit.wish && capture.prompt.entries.find((e) => e.id === visit.wish && e.for === actor)?.wishUpdatedAt;
+        const attempt =
+          attendance &&
+          observations &&
+          "reflection-" +
+            memoryHash([
+              p.id,
+              p.actors,
+              attendance.version.id,
+              aim ?? null,
+              observations.witnessed.map((code) => capture.historical[code]!.fingerprint).sort(),
+              !!observations.separateConversation,
+            ]);
         const review =
           attendance &&
+          attempt &&
+          !state.processedActionIds.includes(attempt) &&
           evidence.find(
             ([, s]) => s.kind === "knowledge" && s.unitId === attendance.version.id && s.actorId === actor,
           )?.[0];
         return [
           {
             plan: p,
+            attempt: (review && attempt) || undefined,
             row: {
-              ...details(p),
-              ...(review ? { review, ...visitEvidence(p) } : {}),
+              ...visit,
+              ...(review ? { review, ...observations } : {}),
               place: [venue.name, venue.zones?.find((z) => z.id === p.zoneId)?.name].filter(Boolean).join(" / "),
             },
           },
@@ -874,7 +908,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         choices,
         exact: true,
         intentions: motives.map((m) => m.id),
-        ...(!reply ? { meetingReview: meetingReview(state, capture, actor)?.menu } : {}),
+        ...(!reply ? { meetingReview: meeting?.menu, reviewAttempt: meeting?.attempt ?? pending?.attempt } : {}),
         ...(!reply
           ? {
               initiative: {
@@ -1125,7 +1159,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               guest.visitsRevision === current.visitsRevision &&
               memoryHash(guest.cardSnapshot) === memoryHash(current.cardSnapshot) &&
               current.visitsEnabled &&
-              tripParticipant(historical, at)?.characterId === id
+              tripParticipants(historical, at).some((person) => person.characterId === id)
             );
           }
           const old = historical.villagers.find((row) => row.characterId === id),
@@ -1302,7 +1336,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               plan.status === "completed" &&
               !sceneMeeting(state, plan) &&
               !state.processedActionIds.includes(plan.id + "-encounter")
-            : plan.status === "planned") &&
+            : plan.status === "planned" && !state.processedActionIds.includes(plan.id + ":encounter")) &&
           plan.kind === "meeting" &&
           !plan.actors.some((actor) => conflicts.has(actor.id)) &&
           (plan.followThrough || socialContinuationValid(state, plan.id, plan, now)) &&
@@ -1314,6 +1348,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const run = state.eventAttempts?.simulation;
     const remainingRequests = simulationStep ? (run ? run.limit - run.used : 0) : allowance;
     let queued = 0;
+    const planningSlot = (subjectId: string) =>
+      simulationStep
+        ? ports.backgroundJobSnapshot("resident-planning", subjectId)
+        : ports.prepareResidentPlanningSlot(subjectId, dateKey);
     for (const due of bookings.length ? bookings : [undefined]) {
       if (used + queued >= allowance || queued >= remainingRequests) break;
       if (
@@ -1345,12 +1383,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           for (const row of Object.values(state.residentPlans.activities ?? {}).toReversed()) {
             if (
               row.outcome !== "pending" ||
-              now.getTime() - Date.parse(row.endedAt) > 86_400_000 ||
+              !followupInWindow(row, now) ||
               conflicts.has(row.resident.id) ||
-              !activityMoments(state, row).length
+              !followupMoments(state, row, now.toISOString()).length
             )
               continue;
-            const work = await ports.backgroundJobSnapshot("resident-planning", "activity:" + row.id);
+            const work = await planningSlot("activity:" + row.id);
             if (
               work?.seed === state.seed &&
               ["queued", "running", "failed", "interrupted", "paused"].includes(work.status)
@@ -1362,7 +1400,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       }
       if (dueOnly && !due) return false;
       const subjectId = due ? "social:" + due.id : followup ? "activity:" + followup.id : "village",
-        prior = await ports.backgroundJobSnapshot("resident-planning", subjectId);
+        prior = await planningSlot(subjectId);
       if (prior?.seed === state.seed && ["queued", "running", "failed", "interrupted", "paused"].includes(prior.status))
         continue;
       const sources = due ? sharedPurpose(state, due, now) : [];
@@ -1393,6 +1431,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           : (independent ??
             residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts, pending, turn));
       if (!opportunity || state.processedActionIds.includes(opportunity.id)) continue;
+      // The slot can close after this tick read its Village snapshot.
+      if (
+        prior?.seed === state.seed &&
+        prior.closedReview &&
+        readResidentPlanningInput(prior.input).context.narration.opportunity.id === opportunity.id
+      )
+        continue;
       // A shared Zone can become visible just before attendance settles.
       // Only the booking path may admit a conversation for a reserved meeting.
       if (!due && opportunity.id.startsWith("social-plan-")) continue;
@@ -1477,7 +1522,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     if (followup) {
       const activity = state.residentPlans.activities?.[opportunity.id];
       const prior = await ports.backgroundJobSnapshot("resident-planning", "activity:" + opportunity.id);
-      const moments = activity && activityMoments(state, activity);
+      const moments = activity && followupMoments(state, activity, opportunity.endsAt);
       if (prior?.seed === state.seed)
         throw new ReturnOpportunityUnavailable("This follow-up already has its own saved request.");
       if (!activity || activity.outcome !== "pending" || !moments?.length)
@@ -1574,6 +1619,73 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       });
     return { model, messages: fitted.messages, maxTokens, reasoningEffort };
   }
+  function readReply(payload: unknown, context: ResidentPlanningContext) {
+    const proposal = readResidentPlanningProposal(payload, context);
+    if (
+      proposal.reflection &&
+      (!proposal.reflection.text.trim() ||
+        !context.narration.actors.some((actor) => actor.id === proposal.reflection?.actorId))
+    ) {
+      throw new WorkFailureError({
+        cause: "invalid_reply",
+        stage: "resident-planning",
+        message: "The reflection needs a captured resident and a private thought.",
+      });
+    }
+    if (proposal.encounter !== undefined) {
+      try {
+        validateEncounterTranscript(proposal.encounter, context.narration, proposal.commands.length);
+      } catch {
+        throw new WorkFailureError({
+          cause: "invalid_reply",
+          stage: "resident-planning",
+          message: "Villages couldn't verify the lines in this encounter.",
+        });
+      }
+    }
+    return proposal;
+  }
+  function readPurchased(
+    completion: Awaited<ReturnType<typeof ports.completeWithRoom>>,
+    context: ResidentPlanningContext,
+    maxTokens?: number,
+    model?: Parameters<typeof responseDiagnostics>[0],
+  ) {
+    const failure = completionFailure(completion, "resident-planning", maxTokens);
+    const payload = failure
+      ? failure.cause === "output_limit" && context.personal?.intentions && !context.personal.reply && !context.catchup
+        ? completeModelObject(completion.content)
+        : null
+      : extractModelJsonObject(completion);
+    if (!payload)
+      throw new WorkFailureError({
+        ...failure,
+        cause: failure?.cause ?? "invalid_json",
+        stage: "resident-planning",
+        message: failure?.message ?? "Resident activity returned no usable result. Retry unfinished work explicitly.",
+        ...(model &&
+          maxTokens !== undefined && {
+            responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
+          }),
+      });
+    try {
+      return {
+        proposal: readReply(payload, context),
+        responseDigest: memoryHash(completion.content),
+      };
+    } catch (error) {
+      throw new WorkFailureError({
+        ...(failure ??
+          (error instanceof WorkFailureError
+            ? error.failure
+            : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) })),
+        ...(model &&
+          maxTokens !== undefined && {
+            responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
+          }),
+      });
+    }
+  }
   const handler: Handler = {
     authority: "raw",
     reserve(state, raw) {
@@ -1619,7 +1731,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           input.context.narration.actors.some(
             (a) =>
               current.visitors?.some((v) => v.characterId === a.id) &&
-              tripParticipant(current, villageNow())?.characterId !== a.id,
+              !tripParticipants(current, villageNow()).some((person) => person.characterId === a.id),
           )
         )
           throw new ObsoleteBackgroundWork("The Visitor left.");
@@ -1634,13 +1746,28 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           throw new ObsoleteBackgroundWork("The offered times changed.");
       };
       checkOffers(state);
+      const checkpointId = "resident-planning:gm:" + input.context.narration.opportunity.id;
+      const stored = readSavedBackgroundStep(checkpointId);
+      if (stored) return readPurchased(stored.response, input.context, stored.requestedOutputTokens);
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
         completion = await ports.completeWithRoom(model, messages, maxTokens, {
           responseFormat: { type: "json_object" },
           reasoningEffort,
-          checkpointId: "resident-planning:gm:" + input.context.narration.opportunity.id,
+          checkpointId,
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });
+            if (input.context.activity) {
+              const activity = latest.residentPlans.activities?.[input.context.narration.opportunity.id];
+              const at = villageNow();
+              if (
+                !activity ||
+                !followupInWindow(activity, at) ||
+                !followupMoments(latest, activity, at.toISOString()).length
+              ) {
+                if (input.catchup) throw new ReturnOpportunityUnavailable("The reason for following up changed.");
+                throw new ObsoleteBackgroundWork("The reason for following up changed.");
+              }
+            }
             checkOffers(latest);
             assertCurrent(latest, input);
             const conflicts = absentPlayerConflicts(
@@ -1658,30 +1785,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           },
           usagePurpose: "background",
           temperature: input.context.personal?.intentions && !input.context.personal.reply ? 0.2 : 0.85,
-        }),
-        payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", maxTokens);
-      if (!payload || failure)
-        throw new WorkFailureError({
-          ...failure,
-          cause: failure?.cause ?? "invalid_json",
-          stage: "resident-planning",
-          message: failure?.message ?? "Resident activity returned no usable result. Retry unfinished work explicitly.",
-          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
-      try {
-        return {
-          proposal: readResidentPlanningProposal(payload, input.context),
-          responseDigest: memoryHash(completion.content),
-        };
-      } catch (error) {
-        throw new WorkFailureError({
-          ...(error instanceof WorkFailureError
-            ? error.failure
-            : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) }),
-          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
-        });
-      }
+      return readPurchased(completion, input.context, maxTokens, model);
     },
     recoverSavedResult(raw, steps) {
       const input = readResidentPlanningInput(raw),
@@ -1691,14 +1796,11 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             step.key === "resident-planning:gm:" + input.context.narration.opportunity.id,
         );
       memoryRequire(saved.length === 1 && saved[0].response, "resident activity needs its exact saved GM response");
-      const completion = saved[0].response,
-        payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", 4096);
-      memoryRequire(payload && !failure, "saved resident response is incomplete");
-      return {
-        proposal: readResidentPlanningProposal(payload, input.context),
-        responseDigest: memoryHash(completion.content),
-      };
+      return readPurchased(
+        saved[0].response,
+        input.context,
+        saved[0].timing?.requestedOutputTokens ?? saved[0].responseDiagnostics?.requestedOutputTokens,
+      );
     },
     valid(state, raw, admission) {
       const input = readResidentPlanningInput(raw),
@@ -1833,18 +1935,24 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               )
             : next;
         const fiction = {
-            ...(proposal.discovery ? { discovery: proposal.discovery } : {}),
-            ...(proposal.encounter ? { encounter: proposal.encounter } : {}),
-            ...(proposal.reflection ? { reflection: proposal.reflection } : {}),
-            keep: proposal.keep,
-            requires: proposal.requires,
-            commands: proposal.commands,
-          },
-          accepted = acceptResidentNarration(target, capture, fiction, saved.responseDigest, at);
-        memoryRequire(
-          !accepted.held,
-          "Resident activity held: " + accepted.rejected.map((row) => row.id + ": " + row.reason).join("; "),
-        );
+          ...(proposal.discovery ? { discovery: proposal.discovery } : {}),
+          ...(proposal.encounter ? { encounter: proposal.encounter } : {}),
+          ...(proposal.reflection ? { reflection: proposal.reflection } : {}),
+          keep: proposal.keep,
+          requires: proposal.requires,
+          commands: proposal.commands,
+        };
+        const accepted = acceptResidentNarration(target, capture, fiction, saved.responseDigest, at);
+        if (accepted.held)
+          throw new WorkFailureError({
+            cause: "unsupported_outcome",
+            stage: "resident-effects",
+            message: "Resident activity held: a required effect has no valid evidence.",
+            detail: accepted.rejected
+              .map((row) => row.id + ": " + row.reason)
+              .join("; ")
+              .slice(0, 2000),
+          });
         if (input.catchup && proposal.encounter && accepted.episode) {
           encounterOutcome = {
             encounter: structuredClone(proposal.encounter),

@@ -114,6 +114,16 @@ await withBrowser(browser, async () => {
         value = { agenda };
       } else if (path.endsWith("/background/catchup/retry") || path.endsWith("/background/retry")) {
         retryWrites++;
+        if (path.endsWith("/background/retry") && agenda?.failure) {
+          const body = route.request().postDataJSON();
+          assert.equal(body.id, agenda.failure.id);
+          assert.equal(body.expectedInstanceId, "held-week");
+          assert.equal(body.expectedAttempt, 2);
+          assert.equal(body.weekChoice, mobile ? "routine" : "renew");
+          agenda = { expired: false, completed: 2, total: 3, basic: ["Fenn"] };
+          await fulfill(route, { status: 200, json: fixture });
+          return;
+        }
         if (path.endsWith("/background/catchup/retry") && batch?.retryPreparation) {
           const { batchId, opportunityId, actionId, instanceId, attempt } = route.request().postDataJSON();
           assert.equal(batchId, batch.id);
@@ -159,7 +169,14 @@ await withBrowser(browser, async () => {
       else if (path.endsWith("/town-map")) value = { image: mapImage };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
       else if (path.endsWith("/mailbox"))
-        value = { scope: letter.scope, letters: [letter], total: 1, recovery: [], recoveryTotal: 0 };
+        value = {
+          scope: letter.scope,
+          letters: [letter],
+          total: 1,
+          pendingCorrespondents: [],
+          recovery: [],
+          recoveryTotal: 0,
+        };
       else if (path.endsWith("/messages/letter")) value = letter;
       else if (path.endsWith("/mailbox/threads/personal%3Amara/read")) {
         readWrites++;
@@ -281,6 +298,7 @@ await withBrowser(browser, async () => {
       }
       await back.click();
       await expect(map).toBeVisible();
+      await page.getByRole("button", { name: /^Village menu/ }).click();
       await page.getByRole("button", { name: "Mailbox", exact: true }).click();
       const mailbox = page.getByRole("dialog", { name: "Mailbox", exact: true });
       const desk = page.locator('[data-desk="mailbox"]');
@@ -437,9 +455,27 @@ await withBrowser(browser, async () => {
     await expect(chip).toHaveAccessibleName("Preparing Agendas", { timeout: 8000 });
     await showDetails();
     await expect(details).toContainText("Preparing next week’s Agendas");
-    agenda = null;
-    await expect(chip).toHaveCount(0, { timeout: 8000 });
+    agenda = {
+      expired: true,
+      completed: 1,
+      total: 3,
+      basic: ["Fenn"],
+      failure: {
+        name: "Mara",
+        message: "The previous request may have been billed.",
+        id: "weekly",
+        expectedAttempt: 2,
+        expectedInstanceId: "held-week",
+        currentWeek: true,
+      },
+    };
+    await expect(details).toContainText("regular routine this week", { timeout: 8000 });
+    await expect(details).toContainText("Fenn follows a basic routine.");
+    await expect(details).toContainText("model credits");
     assert.equal(retryWrites, 3);
+    await details.getByRole("button", { name: mobile ? "Use regular routine" : "Retry Mara’s Agenda" }).click();
+    await expect(chip).toHaveCount(0, { timeout: 8000 });
+    assert.equal(retryWrites, 4);
     await page.close();
   }
 });

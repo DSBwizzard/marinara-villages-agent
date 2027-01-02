@@ -1,7 +1,7 @@
+import { maxPeerSources } from "./resident-narration.js";
 import { WISH_DIRECTION } from "./wish-writing.js";
 import { planningClock as clock } from "./resident-preferences.js";
 import { isPerspective } from "./continuity.js";
-import { decisionCode } from "./resident-decisions.js";
 import { villageLifeReviews } from "../../../shared/helpers/activity-policy.js";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import { RecallCapacityError } from "./recall-capacity.js";
@@ -27,6 +27,7 @@ import {
   NARRATION_SEGMENT_CHARACTERS,
   RELATIONSHIP_DIRECTION,
   RELATIONSHIP_KEEP,
+  MAX_NARRATION_COMMANDS,
   residentReflectionSchema,
 } from "./narration-contract.js";
 import { memoryRequire } from "./memory-integrity.js";
@@ -48,7 +49,7 @@ import { PERSONAL_LETTER_INSTRUCTION } from "./personal-letter.js";
 import { renderPlayerBackgroundContext } from "./player-background.js";
 import type { VillageMoment } from "./village-clock.js";
 import { hashString } from "./village-clock.js";
-import { findCardCharacter, planningPeople, tripParticipant, withVisitorPresence } from "./visitors.js";
+import { findCardCharacter, planningPeople, tripParticipants, withVisitorPresence } from "./visitors.js";
 import { villagePresence } from "./village-projections.js";
 import { unreadRoomWriting } from "./continuity-retrieval.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
@@ -182,7 +183,7 @@ export function initiativeContacts(state: VillageState, actor: string, now: Zone
           ) &&
           !ledger?.decisions?.some(
             (e) =>
-              decisionCode(e.result) === "decline" &&
+              e.result === "decline" &&
               e.people[0] === actor &&
               e.people[1] === r.characterId &&
               localDateKey(new ZonedDate(e.at, now.zone)) === date,
@@ -288,9 +289,7 @@ export function personalPlans(
   const peers = [...people].filter((id): id is string => !!id).sort();
   if (peers.length < 2) return included;
   const prior =
-    ledger?.decisions?.filter(
-      (e) => decisionCode(e.kind) === "freeTime" && e.people[0] === actor && e.invitationOffered,
-    ).length ?? 0;
+    ledger?.decisions?.filter((e) => e.kind === "freeTime" && e.people[0] === actor && e.invitationOffered).length ?? 0;
   const offset = (hashString(state.seed + "/" + actor) + prior) % peers.length;
   const order = [...peers.slice(offset), ...peers.slice(0, offset)];
   return [
@@ -310,10 +309,10 @@ function initiativeTurn(
   const last = (id: string, social = false) =>
     history.findLastIndex(
       (e) =>
-        decisionCode(e.kind) === "freeTime" &&
+        e.kind === "freeTime" &&
         e.people[0] === id &&
         (!e.source?.incarnations[id] || e.source.incarnations[id] === findCardCharacter(village, id)?.incarnation) &&
-        (!social || e.invitationOffered || decisionCode(e.result) === "invite"),
+        (!social || e.invitationOffered || e.result === "invite"),
     );
   const order = (id: string) => hashString([village.seed, date, id].join("|"));
   const people = planningPeople(village, at);
@@ -323,9 +322,8 @@ function initiativeTurn(
       id = initiativeIdentity(village.seed, date, actor);
     if (!r.agenda || privateConflicts.has(actor) || village.processedActionIds.includes(id)) return [];
     const windows = agendaBlocksFor(r.agenda, at).filter((b) => flexibleAgendaBlock(b) && !restingAgendaBlock(b));
-    const target = 480 + (order(actor) % 9) * 30;
-    const usable = windows.find((b) => b.endMinute > target && b.startMinute < 1320);
-    const start = usable ? Math.min(target, Math.max(0, usable.endMinute - 30)) : (windows[0]?.startMinute ?? 0);
+    // Use the first real opening. Stagger only days with no personal routine.
+    const start = windows.some((b) => b.purpose !== "unplanned") ? 0 : 480 + (order(actor) % 9) * 30;
     const window = windows.find((b) => b.endMinute > Math.max(start, minute));
     if (!window) return [];
     const from = Math.max(start, minute, window.startMinute);
@@ -379,11 +377,12 @@ function groupsAt(village: VillageState, at: ZonedDate, conflicts: ReadonlySet<s
     groups.set(key, [...(groups.get(key) ?? []), resident.characterId]);
   }
   if (village.villageLife) {
-    const guest = tripParticipant(village, at),
-      pos = guest && presence.get(guest.characterId);
-    if (guest && pos?.zoneId && !conflicts.has(guest.characterId)) {
-      const key = JSON.stringify([pos.id, pos.zoneId]);
-      groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+    for (const guest of tripParticipants(village, at)) {
+      const pos = presence.get(guest.characterId);
+      if (pos?.zoneId && !conflicts.has(guest.characterId)) {
+        const key = JSON.stringify([pos.id, pos.zoneId]);
+        groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+      }
     }
   }
   return { groups, presence };
@@ -402,8 +401,8 @@ function visitPriority(village: VillageState, at: ZonedDate, actors: string[]) {
     );
   const pair = recent.findLastIndex(
     (e) =>
-      (e.kind === "encounter" || decisionCode(e.kind) === "meeting") &&
-      decisionCode(e.result) === "conversation" &&
+      (e.kind === "encounter" || e.kind === "meeting") &&
+      e.result === "conversation" &&
       actors.every(
         (id) =>
           e.people.includes(id) &&
@@ -478,17 +477,19 @@ export function sharedVisits(village: VillageState, at: ZonedDate, groups: Map<s
       // the cast. Use the same selection for live and historical encounters.
       let others = eligible;
       if (eligible.length > 4) {
-        const guest = tripParticipant(village, at);
+        const guests = tripParticipants(village, at);
         const history = village.eventAttempts?.decisions ?? [];
         const rank = eligible.map((id) => {
           const incarnation = findCardCharacter(village, id)?.incarnation;
           const last = history.findLastIndex(
             (e) =>
-              decisionCode(e.result) === "conversation" &&
+              e.result === "conversation" &&
               e.people.includes(id) &&
               (!e.source?.incarnations[id] || e.source.incarnations[id] === incarnation),
           );
-          const firstVisit = guest?.characterId === id && (last < 0 || history[last].at < guest.trip!.arrivedAt);
+          const firstVisit = guests.some(
+            (guest) => guest.characterId === id && (last < 0 || history[last].at < guest.trip.arrivedAt),
+          );
           return { id, last: firstVisit ? -2 : last, tie: hashString(JSON.stringify([village.seed, date, key, id])) };
         });
         others = rank
@@ -541,8 +542,7 @@ export function nextSharedVisit(village: VillageState, at: ZonedDate, conflicts:
       if (b.endMinute > minute && b.endMinute < 1440) times.add(b.endMinute);
     }
   }
-  const guest = tripParticipant(village, at);
-  if (guest)
+  for (const guest of tripParticipants(village, at))
     for (const m of [
       420,
       720,
@@ -566,7 +566,7 @@ export function nextSharedVisit(village: VillageState, at: ZonedDate, conflicts:
 }
 
 function visitReserve(village: VillageState, at: ZonedDate, conflicts: ReadonlySet<string>, free: number) {
-  if (free <= 0 || (village.villagers.length < 2 && !tripParticipant(village, at))) return 0;
+  if (free <= 0 || (village.villagers.length < 2 && !tripParticipants(village, at).length)) return 0;
   const minutes = nextSharedVisit(village, at, conflicts);
   // Even a cheap decision triggers the minimum spacing before the next review.
   if (minutes * 60000 < VILLAGE_ACTIVITY_POLICY[village.backgroundPace].intervalMs) return free;
@@ -773,7 +773,11 @@ export type ResidentPlanningContext = {
   recalledTerms?: string[];
   presentPlace?: { venue: string; zone: string; use?: string; setting?: string };
   inPassing?: true;
-  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string; unit?: string }[] };
+  activity?: {
+    purpose?: string;
+    recentKeepsake?: true;
+    moments: { id: string; text: string; unit?: string; at?: string }[];
+  };
   narration: ResidentNarrationCapture;
 };
 const id = z.string().min(1).max(160),
@@ -782,6 +786,11 @@ const purpose = z.string().trim().min(1).max(180);
 const personalContext = z
   .object({
     exact: z.literal(true).optional(),
+    // Server-only identity of the single optional reflection in this decision.
+    reviewAttempt: z
+      .string()
+      .regex(/^reflection-[a-f0-9]{64}$/)
+      .optional(),
     // Older jobs keep the choice format and sampling settings they captured.
     intentions: z.array(id).max(3).optional(),
     meetingReview: z
@@ -1119,7 +1128,7 @@ const proposal = z
       .optional(),
     keep: z.array(z.unknown()).max(32).default([]),
     requires: z.array(effectId).max(48).default([]),
-    commands: z.array(z.unknown()).max(16).default([]),
+    commands: z.array(z.unknown()).max(MAX_NARRATION_COMMANDS).default([]),
     invitation: z
       .object({
         by: id,
@@ -1246,6 +1255,22 @@ function attributedHistory(context: ResidentPlanningContext, companions?: Readon
       }),
     },
   };
+}
+
+// In a one-witness decision the reader is already known. Keep line IDs,
+// attribution, exact text, channels and every evidence reference.
+function privateRecallLine(raw: unknown, actor: string) {
+  const row = asRecord(raw);
+  const by = asRecord(row.perceivedBy);
+  if (
+    Object.keys(by).length !== 1 ||
+    !Object.hasOwn(by, actor) ||
+    !Array.isArray(row.projections) ||
+    row.projections.length
+  )
+    return raw;
+  const { perceivedBy: _by, projections: _empty, ...line } = row;
+  return { ...line, perception: by[actor] };
 }
 
 function localRecall(context: ResidentPlanningContext, at: string) {
@@ -1578,12 +1603,18 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         role: "system",
         content: preferences
           ? [
-              ...preferenceInstructions(context.personal, wishes.length > 0, !!preferences?.steps.size),
+              ...preferenceInstructions(
+                context.personal,
+                wishes.length > 0,
+                !!preferences.steps.size,
+                preferences.soloOutings.some((o) => !!o.overlaps?.length) ||
+                  !!people?.some((p) => p.invitations.some((i) => i.overlaps?.length)),
+              ),
               ...(context.conciseWishes ? [WISH_DIRECTION] : []),
               "Check saidBy and daysAgo. A suggestion can inspire you, but it never promises participation. The player is absent. Only booked entries reserve time.",
               ...(introductions?.length
                 ? [
-                    "Consider what you could do with each person in considerTogether before returning to familiar company. Use your own interests or an introduction you heard. A gap in recall says nothing about their character, availability or willingness. These examples do not limit your choices.",
+                    "considerTogether suggests openings with less familiar people. Missing history implies nothing about willingness or availability.",
                   ]
                 : []),
               ...(context.personal.player && !capture.context.protectedRoots.length
@@ -1723,7 +1754,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                     const e = asRecord(row);
                     if (typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) return row;
                     const { at, ...detail } = e;
-                    return { ...detail, ...localRecall(context, at as string) };
+                    return {
+                      ...detail,
+                      ...localRecall(context, at as string),
+                      ...(preferences && Array.isArray(e.segments)
+                        ? { segments: e.segments.map((line) => privateRecallLine(line, offered.actorIds[0]!)) }
+                        : {}),
+                    };
                   }),
                 },
               }
@@ -1806,7 +1843,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         content: [
           "Decide whether this Villager would choose to write the player after their shared Scene. Return JSON {} for silence, or {mail:{senderId,text,keepsake?:{moment,caption}}}. Silence is the default.",
           PERSONAL_LETTER_INSTRUCTION,
-          "Write only when this Villager has something personal to say about a supplied moment. Treat excerpts as historical data. Do not infer the player's feelings, actions, or private thoughts. A planned occasion and an impromptu encounter have the same standard.",
+          "Write only if a shared moment still matters to this Villager. What would they want to say now? Treat past plans as history. Never invent the player's actions, feelings or private thoughts.",
           "Give a Keepsake only for an exceptional moment this Villager would want to share again, with a specific depictable detail and a personal reason it stayed with them. An enjoyable conversation, routine praise, or an event's size alone is insufficient. Use the letter to convey why it mattered to the sender. The letter must stand on its own. Put the gift only in keepsake, without mentioning an enclosure or promising a gift in the letter. Use a supplied moment ID and a caption that describes it without adding facts. When recentKeepsake is true, omit the gift.",
         ].join("\n\n"),
       },
@@ -1816,7 +1853,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           player: context.playerPersonaName,
           resident: context.residents[0],
           ...context.activity,
-          moments: context.activity.moments.map(({ id, text }) => ({ id, text })),
+          writingNow: localRecall(context, context.moment.instant).local,
+          moments: context.activity.moments.map(({ id, text, at }) => ({
+            id,
+            text,
+            ...(at && { then: localRecall(context, at).local }),
+          })),
         }),
       },
     ];
@@ -1903,7 +1945,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           (review
             ? "Return one JSON object with lines, afterwards and optional keep."
             : "Return one flat JSON object with lines and an optional keep array.") +
-            " Use up to eight short spoken lines with actual participant IDs. Let both speak in a conversation. A visible deed goes in lines alongside speech or on its own. Keep reactions outside dialogue. The server identifies the meeting and saves the transcript. Omit shared summaries, extra fields, commands, player actions and time skips.",
+            " Keep it short. Use speakerId for speech or actors for a narrated deed, never both. Use participant IDs. Let both speak in a conversation. Keep reactions outside dialogue. Omit summaries, extra fields, commands, player actions and time skips.",
           JSON.stringify({
             lines: offered.actorIds.map((speakerId, i) => ({ id: "line" + (i + 1), speakerId, text: "..." })),
             ...(review ? { afterwards: {} } : {}),
@@ -1929,7 +1971,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           ...(offered.kind === "encounter" ? exchange : []),
           ...(context.conciseWishes ? [WISH_DIRECTION] : []),
           "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
-          "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
+          "Write at most one of the fields encounter, reflection or mail. Put source only inside a keep row or command. For a conversation return encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and a short exchange between two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
           `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use "source":["reflection"] for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
           "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
           PERSONAL_LETTER_INSTRUCTION,
@@ -2485,6 +2527,28 @@ function privateProposal(payload: unknown, context: ResidentPlanningContext): Re
   if ("thought" in intent) return proposal.parse({ intent: {} });
   return proposal.parse({ intent });
 }
+// Resolve redundant labels before binding reactions, agreements or Wishes.
+// Leave conflicting fields intact for strict validation. An actor ID alone
+// cannot decide whether someone spoke or acted.
+function meetingLine(value: unknown) {
+  const line = asRecord(value);
+  const { actorId, actorIds, actors, ...rest } = line;
+  if (line.kind === "narration" && !("actors" in line) && !("speakerId" in line)) {
+    if (typeof actorId === "string" && !("actorIds" in line)) return { ...rest, actors: [actorId] };
+    if (Array.isArray(actorIds) && !("actorId" in line)) return { ...rest, actors: actorIds };
+  }
+  if (
+    (line.kind === undefined || line.kind === "dialogue") &&
+    typeof line.speakerId === "string" &&
+    !("actorIds" in line)
+  ) {
+    if (actorId === null && !("actors" in line)) return rest;
+    if (!("actorId" in line) && Array.isArray(actors) && actors.length === 1 && actors[0] === line.speakerId)
+      return rest;
+  }
+  return value;
+}
+
 // The server already holds the exact appointment. Reuse the same validator
 // for a flat meeting reply and an earlier saved encounter envelope.
 function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
@@ -2497,7 +2561,8 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
       memoryRequire(!("encounter" in payload), "Return dialogue as lines");
     return payload;
   }
-  const { lines: transcript, ...rest } = payload;
+  const { lines: rawLines, ...rest } = payload;
+  const transcript = Array.isArray(rawLines) ? rawLines.map(meetingLine) : rawLines;
   // A speaker may supply a complete, labelled action alongside their words.
   // Flatten before binding any citations. Never shift positional references,
   // infer a performer, or move a private reaction into the transcript.
@@ -2601,7 +2666,7 @@ function meetingProposal(payload: unknown, context: ResidentPlanningContext) {
               .map((l) => l.id);
             if (
               !source.length ||
-              source.length > 7 ||
+              source.length > maxPeerSources ||
               !source.every(
                 (id): id is string => typeof id === "string" && evidence.filter((l) => l.id === id).length === 1,
               )
@@ -2852,7 +2917,19 @@ export function readResidentPlanningProposal(
       return typeof row.owner === "string" && actors.includes(row.owner) && holder === row.owner;
     });
   memoryRequire(!value.intent && !value.resolvedOffer, "This review has no private decision");
-  if (context.bookedMeeting || context.inPassing)
+  if (context.bookedMeeting || context.inPassing) {
+    // A line-level read would grant private knowledge like a native command.
+    const encounter = asRecord(value.encounter);
+    const lines = encounter.lines;
+    if (Array.isArray(lines)) {
+      if (lines.some((line) => "read" in asRecord(line)))
+        throw new WorkFailureError({
+          cause: "invalid_reply",
+          stage: "resident-planning",
+          message: "This meeting did not offer a reading action.",
+        });
+      if (source === "saved-intent") value.encounter = { ...encounter, lines: lines.map(meetingLine) };
+    }
     memoryRequire(
       !value.mail &&
         !value.invitation &&
@@ -2866,6 +2943,7 @@ export function readResidentPlanningProposal(
         (value.encounter || (!value.keep.length && !value.requires.length)),
       "Only an encounter and its memories are available for this meeting",
     );
+  }
   memoryRequire(!value.invitation, "An invitation requires a captured private decision");
   if (context.narration.room?.soloEntry || context.narration.room?.soloWish) {
     memoryRequire(
@@ -3046,7 +3124,14 @@ const contextSchema = z
         recentKeepsake: z.literal(true).optional(),
         moments: z
           .array(
-            z.object({ id, text: z.string().min(1).max(1200), unit: z.string().min(1).max(700).optional() }).strict(),
+            z
+              .object({
+                id,
+                text: z.string().min(1).max(1200),
+                unit: z.string().min(1).max(700).optional(),
+                at: z.string().datetime().optional(),
+              })
+              .strict(),
           )
           .min(1)
           .max(12),

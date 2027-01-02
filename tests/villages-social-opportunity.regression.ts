@@ -494,6 +494,8 @@ assert.ok(
 assert.match(returnCatchupOpportunities(inaccessible, now, afterTwoHours, 3).reason, /Zones could not be verified/);
 const sleeping = structuredClone(capture);
 for (const resident of sleeping.villagers) resident.agenda!.activeDay!.blocks[0]!.activity = "Sleeping";
+assert.equal(residentPlanningOpportunity(sleeping, moment, now.toISOString())?.kind, "encounter");
+for (const resident of sleeping.villagers) resident.agenda!.activeDay!.blocks[0]!.purpose = "rest";
 assert.equal(residentPlanningOpportunity(sleeping, moment, now.toISOString()), null);
 assert.deepEqual(returnCatchupOpportunities(sleeping, now, afterTwoHours, 3).opportunities, []);
 assert.match(returnCatchupOpportunities(sleeping, now, afterTwoHours, 3).reason, /Sleeping intervals/);
@@ -501,11 +503,13 @@ const longAbsence = structuredClone(capture);
 for (const resident of longAbsence.villagers) {
   delete resident.agenda!.routineProfile;
   for (const weekday of Object.keys(resident.agenda!.week))
-    resident.agenda!.week[weekday] = [{ startMinute: 0, endMinute: 1440, activity: "Sleeping", venueId: "" }];
+    resident.agenda!.week[weekday] = [
+      { startMinute: 0, endMinute: 1440, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
+    ];
   resident.agenda!.week.Monday = [
-    { startMinute: 0, endMinute: 555, activity: "Sleeping", venueId: "" },
+    { startMinute: 0, endMinute: 555, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
     { startMinute: 555, endMinute: 560, activity: "Visiting", venueId: venue.id },
-    { startMinute: 560, endMinute: 1440, activity: "Sleeping", venueId: "" },
+    { startMinute: 560, endMinute: 1440, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
   ];
 }
 assert.ok(
@@ -549,11 +553,34 @@ for (const resident of noInfluence.villagers) {
         day,
         day === "Monday"
           ? [
-              { startMinute: 0, endMinute: 540, activity: "Sleeping", venueId: "", flexible: false },
+              {
+                startMinute: 0,
+                endMinute: 540,
+                activity: "Sleeping",
+                restKind: "sleep" as const,
+                venueId: "",
+                flexible: false,
+              },
               { startMinute: 540, endMinute: 600, activity: "Visiting", venueId: venue.id, flexible: true },
-              { startMinute: 600, endMinute: 1440, activity: "Sleeping", venueId: "", flexible: false },
+              {
+                startMinute: 600,
+                endMinute: 1440,
+                activity: "Sleeping",
+                restKind: "sleep" as const,
+                venueId: "",
+                flexible: false,
+              },
             ]
-          : [{ startMinute: 0, endMinute: 1440, activity: "Sleeping", venueId: "", flexible: false }],
+          : [
+              {
+                startMinute: 0,
+                endMinute: 1440,
+                activity: "Sleeping",
+                restKind: "sleep" as const,
+                venueId: "",
+                flexible: false,
+              },
+            ],
       ]),
     ),
   };
@@ -572,9 +599,9 @@ dst.timeZone = "America/Los_Angeles";
 for (const resident of dst.villagers) {
   resident.agenda!.activeDay!.dateKey = "2026-11-01";
   resident.agenda!.activeDay!.blocks = [
-    { startMinute: 0, endMinute: 70, activity: "Sleeping", venueId: "" },
+    { startMinute: 0, endMinute: 70, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
     { startMinute: 70, endMinute: 80, activity: "Visiting", venueId: venue.id },
-    { startMinute: 80, endMinute: 1440, activity: "Sleeping", venueId: "" },
+    { startMinute: 80, endMinute: 1440, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
   ];
 }
 const repeated = returnCatchupOpportunities(dst, new Date("2026-11-01T09:00:00Z"), new Date("2026-11-01T10:05:00Z"), 3);
@@ -582,9 +609,9 @@ assert.ok(repeated.opportunities.some((row) => row.kind === "encounter" && row.s
 for (const resident of dst.villagers) {
   resident.agenda!.activeDay!.dateKey = "2027-03-14";
   resident.agenda!.activeDay!.blocks = [
-    { startMinute: 0, endMinute: 130, activity: "Sleeping", venueId: "" },
+    { startMinute: 0, endMinute: 130, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
     { startMinute: 130, endMinute: 140, activity: "Visiting", venueId: venue.id },
-    { startMinute: 140, endMinute: 1440, activity: "Sleeping", venueId: "" },
+    { startMinute: 140, endMinute: 1440, activity: "Sleeping", restKind: "sleep" as const, venueId: "" },
   ];
 }
 assert.deepEqual(

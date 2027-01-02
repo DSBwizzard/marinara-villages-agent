@@ -30,6 +30,7 @@ export type BackgroundSummary = {
   arrivalIds?: string[];
   savedHistoryDigest?: string;
   savedWork?: true;
+  canStopMail?: true;
   simulation?: true;
   canSkip?: true;
   supportDiagnostic?: import("../../../shared/contracts/support-diagnostic.js").SupportDiagnostic;
@@ -37,7 +38,10 @@ export type BackgroundSummary = {
   updatedAt?: string;
   failedAt?: string;
 };
+// First answer's actual placements. Keep time ranges only for partially free slots.
+export type AgendaSlots = (number | "free" | [number, number][] | null)[];
 export type Step = {
+  agendaSlots?: AgendaSlots;
   /** Raw late evidence has been adopted but not yet validated by its generator. */
   lateResponse?: boolean;
   key?: string;
@@ -126,12 +130,14 @@ export type Handler = {
     state: VillageState,
     input: any,
     result: any,
-    context: { retrying: boolean; simulation?: boolean; simulationId?: string },
+    context: { retrying: boolean; agendaSlots?: AgendaSlots; simulation?: boolean; simulationId?: string },
   ): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
   recoverSavedResult?(input: any, steps: readonly Step[], review?: unknown): unknown;
   /** A new revision may accept a paid reply only when its captured generation evidence still matches. */
   canReuseSavedReply?(previous: any, next: any): boolean;
+  /** Rebuild a stalled resident's dated week only on a deliberate recovery action. */
+  currentWeek?(prior: Job, routine: boolean, commit: (week: BackgroundInput) => Promise<void>): Promise<void>;
   /** Fill in missing capture data for an explicit retry that will start a new request. */
   refreshRetryInput?(
     input: any,

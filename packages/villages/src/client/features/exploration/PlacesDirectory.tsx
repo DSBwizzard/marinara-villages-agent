@@ -33,6 +33,7 @@ const phoneTabs = [
 ] as const;
 
 export function PlacesDirectory({
+  discover,
   snapshot,
   mapId,
   search,
@@ -45,6 +46,7 @@ export function PlacesDirectory({
   onLocation,
 }: {
   snapshot: VillageSnapshot;
+  discover?: string;
   mapId: string;
   search: string;
   onSearch(value: string): void;
@@ -77,6 +79,13 @@ export function PlacesDirectory({
   const exploreAction = useRef<HTMLButtonElement>(null);
   const [phoneView, setPhoneView] = useState<"venues" | "other" | "explore">("venues");
   const [venuePage, setVenuePage] = useState({ mapId, offset: 0 });
+  useEffect(() => {
+    if (!discover) return;
+    setFilterMap(discover);
+    setPhoneView("explore");
+    setDiscoverOpen(true);
+    scroll.current?.scrollTo({ top: 0 });
+  }, [discover]);
   const view = mobile ? phoneView : "desktop";
   const query = view === "desktop" ? search : "";
   const scope = view === "desktop" ? filterMap : view === "venues" ? mapId : "";
@@ -274,6 +283,10 @@ export function PlacesDirectory({
       }}
     >
       <label htmlFor={P + "-location-intent"}>{mobile ? "New location" : "Discover somewhere new"}</label>
+      <small>
+        {snapshot.settings.maps.find((map) => map.id === (scope || mapId))?.name} — Exploring can use a model request.
+        Visit and verify a location to make it a Venue.
+      </small>
       <div>
         <input
           id={P + "-location-intent"}

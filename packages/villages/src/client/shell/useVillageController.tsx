@@ -227,12 +227,14 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   );
 
   const foundingBlocked = snapshot?.foundingPreparation?.canPlay === false;
+  const retryingRoutine = snapshot?.foundingPreparation?.retryingOptionalRoutines;
   const screen = foundingBlocked
     ? "preparing"
     : sceneNavigationScreen(requestedScreen, !!room && room.status !== "closed");
   useLayoutEffect(() => {
-    if (requestedScreen !== screen) setScreen(screen);
-  }, [requestedScreen, screen]);
+    // An optional Agenda retry pauses play, then returns to the same screen.
+    if (requestedScreen !== screen && !retryingRoutine) setScreen(screen);
+  }, [requestedScreen, screen, retryingRoutine]);
 
   useSceneViewport(element, screen === "room");
   const {
@@ -569,6 +571,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const rewriteAgenda = useRewriteAgenda({
     currentSnapshotRef,
     retryWork,
+    loadAgendas,
     loadSnapshot,
     setAgendas,
     setBusy,

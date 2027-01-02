@@ -1,3 +1,4 @@
+import { MAX_VILLAGERS } from "../../../shared/helpers/founding-venues.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { FoundingHelp } from "./FoundingField.js";
 import { FoundingDialog } from "./FoundingDialog.js";
@@ -21,8 +22,6 @@ import { useId, useRef, useState, type ReactNode } from "react";
  */
 
 export const SETUP_MIN_VILLAGER_COUNT = 1;
-
-export const SETUP_MAX_VILLAGER_COUNT = 3;
 
 export function newSetupVenue(id: string, x: number, y: number, playerHome = false, _index = 1): SetupVenueDraft {
   const venue: SetupVenueDraft = {
@@ -312,7 +311,7 @@ export function FoundingVillagerPicker({
           </div>
         ))}
       </div>
-      {selectedIds.length < 3 ? (
+      {selectedIds.length < MAX_VILLAGERS && (
         <button
           type="button"
           disabled={disabled || catalog === null}
@@ -323,7 +322,7 @@ export function FoundingVillagerPicker({
         >
           + Add villager
         </button>
-      ) : null}
+      )}
       {catalog === null ? (
         <p role="status">Reading character cards…</p>
       ) : !catalog?.length ? (
@@ -353,7 +352,7 @@ export function FoundingVillagerPicker({
                 summary={person.summary}
                 portrait={portraits[person.id]}
                 selected={selectedIds.includes(person.id)}
-                disabled={disabled || (!selectedIds.includes(person.id) && selectedIds.length >= 3)}
+                disabled={disabled || (!selectedIds.includes(person.id) && selectedIds.length >= MAX_VILLAGERS)}
                 action={selectedIds.includes(person.id) ? "✓" : "Add"}
                 actionButton
                 onClick={() => toggle(person.id)}
@@ -362,6 +361,9 @@ export function FoundingVillagerPicker({
             {!choices.length ? <p>No character cards match your search.</p> : null}
           </div>
           <footer>
+            <span aria-live="polite">
+              {selectedIds.length} / {MAX_VILLAGERS}
+            </span>
             <button type="button" className="villages-forging-primary" onClick={() => setOpen(false)}>
               Confirm
             </button>

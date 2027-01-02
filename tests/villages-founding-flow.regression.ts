@@ -212,8 +212,9 @@ async function main() {
   }
   const available = new Set(["a", "b", "c", "outsider"]);
   assert.doesNotThrow(() => validateFoundingRoster(["a", "b"], new Set(["a", "b"]), available));
-  for (const ids of [[], ["a", "a"], ["gone"], ["a", "b", "c", "outsider"], [42], null])
-    assert.throws(() => validateFoundingRoster(ids, new Set(["a"]), available), /available founding villagers/);
+  assert.doesNotThrow(() => validateFoundingRoster([...available], available, available));
+  for (const ids of [[], ["a", "a"], ["gone"], [42], null])
+    assert.throws(() => validateFoundingRoster(ids, new Set(["a"]), available), /available Villagers/);
   for (const homes of [new Set(["a"]), new Set(["a", "outsider"]), new Set(["a", "b", "c"])])
     assert.throws(() => validateFoundingRoster(["a", "b"], homes, available), /chosen on People/);
   const persona = readPersona({

@@ -247,6 +247,7 @@ import { configureWorldCoordination, reconcileVillage } from "../features/world/
 import { createBackgroundWork } from "../jobs/background-service.js";
 import {
   backgroundJobSnapshot,
+  prepareResidentPlanningSlot,
   backgroundWorkSummaries,
   configureBackgroundWork,
   decidingAutomaticRetry,
@@ -908,6 +909,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     attendanceScene: async () => readReturnScene(),
     readEffectiveVillagerCard,
     queueBackgroundJob,
+    prepareResidentPlanningSlot,
     backgroundJobSnapshot,
     villagesLanguageModels,
     villagesConnectionIdFor,

@@ -1,4 +1,5 @@
 import type { VillageState } from "../models/world.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import type { MailContinuityPlan, MailRoomContext } from "../models/social-mail.js";
 import type { ContinuityCapture } from "../models/continuity-model.js";
 import { continuityActor } from "./continuity-actors.js";
@@ -10,6 +11,7 @@ import { episodeContextRooms } from "./episode-sources.js";
 import { continuityHolderKey, continuityProtectionFingerprint, continuitySourceUnit } from "./continuity.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import { mailEvidence, mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
+import { scenePlanDestination } from "./agenda-overview.js";
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
@@ -32,7 +34,32 @@ const plan = ({
   reading: _reading,
   ...value
 }: MailPublication): MailContinuityPlan => value;
-function mailRows(meaning: MailMeaning, mail: MailIdentity) {
+// A reply is evidence of the writer's words, not a new action by the recipient.
+// A private first impression cannot change what the letter promises or teaches.
+function privateReaction(row: Record<string, unknown>, mail: MailIdentity) {
+  return (
+    mail.from.id !== "player" &&
+    mail.to.id === "player" &&
+    row.class === "perspective" &&
+    row.relationship === true &&
+    row.owner === mail.from.id &&
+    Array.isArray(row.for) &&
+    row.for.length === 1 &&
+    row.for[0] === mail.from.id &&
+    Array.isArray(row.about) &&
+    row.about.length === 1 &&
+    row.about[0] === mail.to.id &&
+    Array.isArray(row.source) &&
+    row.source.includes("letter") &&
+    (row.source.length === 1 || (row.source.length === 2 && row.source.includes("self"))) &&
+    (row.requires === undefined || (Array.isArray(row.requires) && !row.requires.length)) &&
+    Object.keys(row).every((key) =>
+      ["id", "class", "relationship", "current", "owner", "for", "about", "source", "text", "requires"].includes(key),
+    )
+  );
+}
+
+function mailRows(meaning: MailMeaning, mail: MailIdentity, reply = false) {
   const rows: (Record<string, unknown> & { id: string })[] = meaning.keep.map((raw, index) => ({
       ...asRecord(raw),
       id: readNarrationEffectHeader(raw, "keep-" + index).id,
@@ -49,7 +76,20 @@ function mailRows(meaning: MailMeaning, mail: MailIdentity) {
     labels.size === rows.length && meaning.requires.every((id) => labels.has(id)),
     "mail effect identity or required meaning is missing",
   );
-  return { writer: writer.map((row) => (valid(row) ? { ...row, for: [mail.from.id] } : row)), reader };
+  // Decide before splitting writer and reader. A shared claim must never look private.
+  return {
+    writer: writer.map((row) => {
+      if (
+        reply &&
+        privateReaction(row, mail) &&
+        !meaning.requires.includes(row.id) &&
+        !rows.some((other) => Array.isArray(other.requires) && other.requires.includes(row.id))
+      )
+        return { ...row, independent: true };
+      return valid(row) ? { ...row, for: [mail.from.id] } : row;
+    }),
+    reader,
+  };
 }
 
 /** Rebase only writes already validated inside this same, still unpublished correspondence candidate. */
@@ -103,12 +143,18 @@ function deliverLetter(
   meaning: MailMeaning,
   digest: string,
   at: string,
-  options: { readNow: boolean; replyTo?: string; baseline?: VillageState; roomContext?: MailRoomContext },
+  options: {
+    readNow: boolean;
+    replyTo?: string;
+    baseline?: VillageState;
+    roomContext?: MailRoomContext;
+    meetingId?: string;
+  },
 ) {
   const { readNow, replyTo, roomContext } = options,
     baseline = options.baseline ?? { ...state };
   const before = { ...state },
-    { writer, reader } = mailRows(meaning, mail);
+    { writer, reader } = mailRows(meaning, mail, !!replyTo);
   const writing = mailStagePublication(
       capture,
       mail,
@@ -121,8 +167,9 @@ function deliverLetter(
       replyTo,
       roomContext,
     ),
-    candidate = { ...state },
-    written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
+    candidate = { ...state };
+  if (options.meetingId) writing.meetingId = options.meetingId;
+  const written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
     roots = written.repeatedWishes;
   for (const id of written.acceptedIds) {
     const receipt = candidate.continuity.receipts[writing.admission.operationId + ":" + id];
@@ -192,6 +239,7 @@ export type MailExchange = {
   capture: ContinuityCapture;
   incoming: MailIdentity & { text: string; requestId: string };
   incomingMeaning: MailMeaning;
+  meet?: true;
   replyText: string;
   replyMeaning: MailMeaning;
   responseDigest: string;
@@ -255,16 +303,47 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
       ...replyCapture.provenance,
       [writerKey]: [...new Set([...(replyCapture.provenance[writerKey] ?? []), ancestry])],
     };
+    // Only the server can attach an Agenda offer. A letter becomes known
+    // to the player at reading and still needs their separate confirmation.
+    const proposal = state.mailbox.messages[incoming.id]?.proposal;
+    let meetingId: string | undefined;
+    if (
+      exchange.meet &&
+      proposal &&
+      exchange.replyText.trim() &&
+      scenePlanDestination(state, undefined, proposal.plan, new Date(at))
+    ) {
+      const {
+        plan: { actorId, activity, time },
+        place,
+      } = proposal;
+      memoryRequire(actorId === reply.from.id && reply.to.id === "player", "Wrong meeting correspondent");
+      meetingId = "mail-meeting-" + memoryHash(incoming.id).slice(0, 16);
+      keep.push({
+        id: meetingId,
+        // Exact player-supplied terms only. No generated text or recalled facts.
+        protection: { roots: [], disposition: "clear" },
+        class: "commitment",
+        for: [actorId, "player"],
+        source: ["letter"],
+        text: [activity, place, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute)].join(" — "),
+        offer: { proposer: actorId, participants: [actorId, "player"] },
+      });
+    }
     const replyDelivery = deliverLetter(
       candidate,
       replyCapture,
       reply,
       exchange.replyText,
       "reply-" + mailSourceHash(capture.seed, incoming, incoming.text).slice(0, 32),
-      { ...exchange.replyMeaning, keep },
+      {
+        ...exchange.replyMeaning,
+        keep,
+        ...(meetingId && { requires: [...new Set([...exchange.replyMeaning.requires, meetingId])] }),
+      },
       digest,
       at,
-      { readNow: false, replyTo: incoming.id, baseline: before },
+      { readNow: false, replyTo: incoming.id, baseline: before, meetingId },
     );
     delivered.rejected = [...delivered.rejected, ...replyDelivery.rejected];
   } else

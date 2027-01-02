@@ -1141,7 +1141,14 @@ await runCase("repair-familiar/work-booking", async () => {
     for (const person of state.villagers)
       person.agenda = agendaFixture({
         day: [
-          { startMinute: 0, endMinute: 420, activity: "Sleep", venueId: "", essential: true },
+          {
+            startMinute: 0,
+            endMinute: 420,
+            activity: "Sleep",
+            restKind: "sleep" as const,
+            venueId: "",
+            essential: true,
+          },
           {
             startMinute: 420,
             endMinute: 600,
@@ -1166,7 +1173,14 @@ await runCase("repair-familiar/work-booking", async () => {
             zoneId: "public",
             flexible: true,
           },
-          { startMinute: 1320, endMinute: 1440, activity: "Sleep", venueId: "", essential: true },
+          {
+            startMinute: 1320,
+            endMinute: 1440,
+            activity: "Sleep",
+            restKind: "sleep" as const,
+            venueId: "",
+            essential: true,
+          },
         ],
       });
   });
@@ -1496,7 +1510,14 @@ await runCase("native-repair/weekly-correction", async () => {
       state.villagers[0].agenda = agendaFixture({
         ...(modern ? { calendarVersion: 1 as const } : {}),
         day: [
-          { startMinute: 0, endMinute: 420, venueId: "", activity: "Sleep", essential: true },
+          {
+            startMinute: 0,
+            endMinute: 420,
+            venueId: "",
+            activity: "Sleep",
+            restKind: "sleep" as const,
+            essential: true,
+          },
           { startMinute: 420, endMinute: 480, venueId: venue.id, zoneId: zone.id, activity: "Reading maps" },
           { startMinute: 480, endMinute: 600, venueId: venue.id, zoneId: zone.id, activity: "Walking" },
         ],
@@ -1764,6 +1785,15 @@ await runCase("native-repair/visitor-controls", async () => {
           visitsRevision: "two",
           trip: { arrivedAt: "2026-11-22T10:00:00.000Z", leavesAt: "2026-11-23T10:00:00.000Z" },
         },
+        {
+          ...structuredClone(copy),
+          characterId: "guest-three",
+          cardSnapshot: { ...copy.cardSnapshot, id: "guest-three" },
+          incarnation: "guest-three",
+          visitsEnabled: true,
+          visitsRevision: "three",
+          trip: { arrivedAt: "2026-11-22T10:30:00.000Z", leavesAt: "2026-11-23T10:00:00.000Z" },
+        },
       ];
     },
     { memories: true },
@@ -1782,7 +1812,7 @@ await runCase("native-repair/visitor-controls", async () => {
         values: { leavesAt: local("2026-11-22T11:00:00.000Z", zone) },
         knowers: [],
       }),
-    /Another Visitor/,
+    /conflict with another visit/,
   );
   const review = await f.api.prepare({
     recordId: id,

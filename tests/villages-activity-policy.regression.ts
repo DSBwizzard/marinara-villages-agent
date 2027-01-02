@@ -135,6 +135,7 @@ for (const evidence of [
   "limit",
   "limit-retry",
   "held-limit",
+  "held-closed",
   "held-uncertain",
 ] as const) {
   const state = defaultVillageState();
@@ -270,6 +271,10 @@ for (const evidence of [
         : [{ fingerprint: "test", status: "completed", timing: { outcome: "complete" }, response: { content: "bad" } }],
     });
   }
+  if (evidence === "held-closed") {
+    state.returnCatchup.batch!.status = "failed";
+    Object.assign(job, { status: "obsolete", closedReview: true, subjectId: "return:return:" + opportunity.id });
+  }
   const service = createReturnCatchup({
     readSnapshot: async () => structuredClone(state),
     mutate: async (change: any) => {
@@ -293,7 +298,7 @@ for (const evidence of [
     assert.equal(lifeRequestAvailable(state, "return"), false);
     assert.equal(lifeRequestAvailable(state, "return", undefined, state.returnCatchup.batch!.budgetDate, job.id), true);
     assert.equal(state.returnCatchup.batch!.status, "failed", "A retry can still recover the last paid update.");
-  } else if (evidence === "limit-retry" || evidence === "held-limit") {
+  } else if (evidence === "limit-retry" || evidence === "held-limit" || evidence === "held-closed") {
     assert.equal(queued, 0);
     assert.equal(state.returnCatchup.batch!.records![0]!.status, "rejected");
     assert.equal(state.returnCatchup.batch!.status, "completed");
@@ -455,22 +460,23 @@ try {
   instant = new Date("2026-11-02T10:00:00Z");
   scenario = "last";
   assert.equal((await send("final-slot"))?.status, "obsolete");
-  assert.equal(calls, 3, "The last Quiet update includes one retry.");
-  assert.equal(world.eventAttempts?.attempts.find((row) => row.date === "2026-11-02")?.retries, 1);
-  assert.equal(world.eventAttempts?.requests?.length, 3, "Both provider calls remain in diagnostics.");
+  assert.equal(calls, 2, "A received rejection cannot purchase another Quiet update.");
+  assert.equal(world.eventAttempts?.attempts.find((row) => row.date === "2026-11-02")?.retries ?? 0, 0);
+  assert.equal(world.eventAttempts?.requests?.length, 2, "Both original calls remain in diagnostics.");
+  assert(world.processedActionIds.includes("final-slot"));
   world = coerceVillageState(structuredClone(world));
   assert.equal((await send("lost-race"))?.status, "obsolete");
-  assert.equal(calls, 3, "Losing the final slot does not park or send a queued request");
+  assert.equal(calls, 2, "Losing the final slot does not park or send a queued request");
   scenario = "midnight";
   world.backgroundPace = "balanced";
   instant = new Date("2026-11-03T23:59:00Z");
   assert.equal((await send("final-slot"))?.status, "obsolete");
-  assert.equal(calls, 4, "A retry cannot use yesterday's allowance after midnight");
+  assert.equal(calls, 3, "A retry cannot use yesterday's allowance after midnight");
   instant = new Date("2026-11-04T00:31:00Z");
   scenario = "success";
   const nextDay = await send("final-slot");
   assert.equal(nextDay?.status, "completed", nextDay?.error);
-  assert.equal(calls, 5, "An unusable last answer does not block the next day");
+  assert.equal(calls, 4, "An unusable last answer does not block the next day");
 } finally {
   stop();
   releaseClock();

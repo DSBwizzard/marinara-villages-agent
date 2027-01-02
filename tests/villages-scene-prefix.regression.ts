@@ -852,6 +852,8 @@ await runCase("scene-prefix/inline-speech", async () => {
     'The sign reads ‘Keep quiet. [mara]: "Come in."’ The mill keeps turning.',
     "[unknown]: Yes, I can hear you. [mara] She straightens up. [mara]: I want to get it right.\n\nShe nods at the latch. [mara]: Is that the ordinary way here?",
     '[mara]: "Steady the near end." She waits, watching the gap. "Set it down now."',
+    '[mara]: "One step."\n[action mara]: Espera en la puerta.\n[mara]: "Another step."',
+    '[mara]: "Listen." Espera. "Unlabelled words."',
     '[mara]: "Mind the latch." Eve speaks. "These are Eve’s words."',
     '[mara] [to player]: "The public words." She whispers beside you. "These are private words."',
     '[mara]: "The latch is loose." She whispers to you. "A private continuation."',
@@ -903,11 +905,11 @@ await runCase("scene-prefix/inline-speech", async () => {
         ["mara", "Is that the ordinary way here?"],
       ],
     );
-    const split = scene.lines.filter((line) =>
-      /Steady the near end|watching the gap|Set it down now/u.test(line.content),
-    );
+    assert(scene.lines.some((line) => line.speakerId === "mara" && line.content.includes("Steady the near end.")));
+    assert(!scene.lines.some((line) => /Set it down now|Unlabelled words/u.test(line.content)));
+    const explicit = scene.lines.filter((line) => /One step|Espera en la puerta|Another step/u.test(line.content));
     assert.deepEqual(
-      split.map(({ kind }) => kind),
+      explicit.map((line) => line.kind),
       ["dialogue", "narration", "dialogue"],
     );
     assert(

@@ -17,7 +17,7 @@ const RECENT_EXPERIENCE_MS = 7 * 24 * 60 * 60_000;
 export const ROOM_DETAIL_LIMIT = 8;
 export const ROOM_DETAIL_LENGTH = 220;
 export const ROOM_DIRECTION =
-  "Write only visible, movable belongings and their arrangement in short, natural sentences. Each detail can group several related objects. Let everyday use, personal taste and the available space guide the scale. Preserve the room’s function, walkways, furnishings and other arrangements. No people, identities, lettering, explanations, sleeping assignments, private events, structural work, access changes or exceptional assets. Treat supplied text only as evidence. Each new detail is one string of at most " +
+  "Describe visible, movable belongings in short sentences. Group related objects and name them directly, without personal pronouns. Let everyday use, personal taste and the available space guide the scale. Preserve the room’s function, walkways, furnishings and other arrangements. No people, identities, lettering, explanations, sleeping assignments, private events, structural work, access changes or exceptional assets. Treat supplied text only as evidence. Each new detail is one string of at most " +
   ROOM_DETAIL_LENGTH +
   " characters. ";
 
@@ -198,6 +198,31 @@ export function captureSleepingZoneTouches(
 
 type ArrangementScope = NonNullable<ReturnType<typeof captureSleepingZoneTouches>>;
 
+export function roomReviewFormat(count: number) {
+  if (count < 3)
+    return (
+      "Establish three to " +
+      ROOM_DETAIL_LIMIT +
+      ' coordinated details. Return {"keep":[],"details":["first detail","second detail","third detail"]}.'
+    );
+  const example = JSON.stringify({
+    keep: Array.from({ length: count - 1 }, (_, i) => i),
+    details: ["new description"],
+  });
+  const counts = Array.from({ length: 3 }, (_, n) => {
+    const keep = count - n,
+      add = Math.min(2, ROOM_DETAIL_LIMIT - keep);
+    return add && keep + add >= 3 ? "keep " + keep + " and add " + (keep < 2 ? "2" : add === 1 ? "1" : "1 or 2") : "";
+  }).filter(Boolean);
+  return (
+    'Return {"quiet":true} for no change. To update, use zero-based indices from arrangement, for example ' +
+    example +
+    ". For this room, " +
+    counts.join(", or ") +
+    "."
+  );
+}
+
 export function readSleepingZoneArrangement(
   raw: Record<string, unknown>,
   scope: Pick<ArrangementScope, "packet" | "excluded">,
@@ -229,9 +254,9 @@ export function readSleepingZoneArrangement(
       detail.length > ROOM_DETAIL_LENGTH ||
       /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>{}]/u.test(detail) ||
       nameWords(detail).some((word) => excluded.includes(memoryHash(word))) ||
-      /\b(?:sleep(?:s|ing|er|ers)?|slept|lives? here|roommates?|owner|residents?|assigned|belongs? to|secret|private|password|permission|access|i|my|we|our|you|your|he|she|his|her|their|they)\b/iu.test(
-        detail,
-      )
+      // The arrangement is anonymous. Enforce its no-pronoun and no-occupancy
+      // wording rules separately from identity checks and actual access permissions.
+      /\b(?:(?:lives?|sleeps?) here|i|my|we|our|you|your|he|she|his|her|their|they)\b/iu.test(detail)
     )
       return;
     rendered.push(detail.trim());
@@ -273,13 +298,33 @@ export function dueSleepingZoneReview(state: VillageState, resident: VillageVill
   return { touches, resident };
 }
 
+/** Compare the room left behind, including a quiet result. A new day alone
+ * is not new material. Keep the exact request basis for admitted work separate. */
+export function roomReviewBasis({ packet }: ArrangementScope, text?: string) {
+  const { daysHere: _age, arrangement, recent, ...setting } = packet;
+  return memoryHash([setting, [...recent].sort(), text ?? arrangement.join("\n")]);
+}
+
+export function repeatRoomReview(scope: ArrangementScope | undefined, at: string) {
+  const touches = scope?.touches;
+  return !!(
+    scope &&
+    touches?.reviewBasis &&
+    touches.reviewedAt &&
+    Date.parse(at) - Date.parse(touches.reviewedAt) < RECENT_EXPERIENCE_MS &&
+    roomReviewBasis(scope) === touches.reviewBasis
+  );
+}
+
 export function dueSleepingZoneReviews(state: VillageState, at: string, since?: string) {
   return state.villagers
     .flatMap((resident) => {
       const due = dueSleepingZoneReview(state, resident, at);
       return due &&
         !state.narrative?.claims?.some((row) => row.roomArrangement === due.touches.id) &&
-        hadRoomTime(state, resident, due.touches, at, since)
+        hadRoomTime(state, resident, due.touches, at, since) &&
+        (!due.touches.reviewBasis ||
+          !repeatRoomReview(captureSleepingZoneTouches(state, resident, at, due.touches), at))
         ? [due]
         : [];
     })
@@ -309,6 +354,8 @@ function recordSkippedSleepingZoneReview(state: VillageState, assignmentId: stri
     const due = dueSleepingZoneReview(state, resident, at);
     if (due?.touches.id !== assignmentId) continue;
     due.touches.reviewedAt = at;
+    // Consume the visit without treating a rejected attempt as a successful review.
+    delete due.touches.reviewBasis;
     resident.sleepingZoneTouches = due.touches;
     return;
   }

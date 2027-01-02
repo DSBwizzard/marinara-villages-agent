@@ -8,14 +8,19 @@ import type { BackgroundInput } from "../packages/villages/src/server/domain/mod
 import { connectionFailureKind } from "../packages/villages/src/server/domain/rules/connection-failure.js";
 import {
   buildResidentPlanningMessages,
+  readResidentPlanningInput,
   localDateKey,
 } from "../packages/villages/src/server/domain/rules/resident-planning.js";
+import {
+  assertResidentNarrationCurrent,
+  captureResidentNarration,
+} from "../packages/villages/src/server/domain/rules/resident-narration.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { returnCaptureRevision } from "../packages/villages/src/server/domain/rules/return-capture-revision.js";
 import { ReturnOpportunityUnavailable } from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
 import { admitNarrative, ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
-import { villageNow } from "../packages/villages/src/server/adapters/time/clock-gate.js";
+import { configureVillageClock, villageNow } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import { completeWithRoom } from "../packages/villages/src/server/features/generation/model-requests.js";
 import {
@@ -25,6 +30,7 @@ import {
 } from "../packages/villages/src/server/features/world/village-store.js";
 import {
   backgroundJobSnapshot,
+  prepareResidentPlanningSlot,
   backgroundWorkSummaries,
   decidingAutomaticRetry,
   cancelReturnCatchup,
@@ -155,7 +161,7 @@ let failStep = "";
 let failure = "401 Invalid API key";
 let providerGate: (() => void) | null = null;
 let blockStep = "";
-const responsePlans = new Map<string, { content: string; finishReason: string; hold?: boolean }[]>();
+const responsePlans = new Map<string, { content: string; finishReason: string; hold?: boolean; noUsage?: boolean }[]>();
 const failedEffects: string[] = [];
 const model = {
   connectionId: "fixture",
@@ -181,7 +187,11 @@ const model = {
       if (plan) {
         const response = plan.shift();
         assert.ok(response, "No unplanned provider request is allowed.");
-        return { content: response.content, finishReason: response.finishReason, usage: { totalTokens: 11 } };
+        return {
+          content: response.content,
+          finishReason: response.finishReason,
+          usage: response.noUsage ? undefined : { totalTokens: 11 },
+        };
       }
       await new Promise<void>((resolve) => setImmediate(resolve));
       return { content: text, finishReason: "stop", usage: { totalTokens: 11 } };
@@ -257,10 +267,25 @@ const work = (subject: string, steps: string[], finite = true): BackgroundInput 
 });
 const capturedAt = "2026-09-01T00:00:00.000Z";
 const planningStep = (input: ReturnType<typeof residentPlanningInput>) => input.context.narration.opportunity.id;
-async function queueCatchupWork(subjectId: string) {
+async function queueCatchupWork(subjectId: string, followup = false) {
   const state = await readVillageState({ memories: true });
   const at = villageNow().toISOString();
   const capture = captureReturnContext(state, new Date(at));
+  const input = residentPlanningInput(state, "a", at, subjectId, {
+    batchId: "return-batch",
+    captureRevision: returnCaptureRevision(capture),
+    until: at,
+    world: capture.world,
+  });
+  if (followup) {
+    input.context.activity = { moments: [{ id: "note", text: "An earlier visit." }] };
+    input.context.narration = captureResidentNarration(
+      state,
+      { ...input.context.narration.opportunity, kind: "activity" },
+      false,
+    );
+    delete input.context.catchup;
+  }
   await queueBackgroundJob({
     kind: "resident-planning",
     subjectId,
@@ -269,15 +294,10 @@ async function queueCatchupWork(subjectId: string) {
     finite: false,
     label: "Catch-up",
     automaticDate: localDateKey(villageNow()),
-    input: residentPlanningInput(state, "a", at, subjectId, {
-      batchId: "return-batch",
-      captureRevision: returnCaptureRevision(capture),
-      until: at,
-      world: capture.world,
-    }),
+    input,
   });
 }
-async function queueWorldWork(subjectId: string, catchup = false, simulationStep?: string) {
+async function queueWorldWork(subjectId: string, catchup = false, simulationStep?: string, revision = subjectId) {
   const state = await readVillageState({ memories: true });
   const at = villageNow().toISOString(),
     dateKey = localDateKey(villageNow());
@@ -290,7 +310,7 @@ async function queueWorldWork(subjectId: string, catchup = false, simulationStep
     kind: "world-development",
     subjectId,
     seed: state.seed,
-    revision: subjectId,
+    revision,
     finite: false,
     label: "World activity",
     automaticDate: dateKey,
@@ -1178,7 +1198,7 @@ async function main() {
         const reply = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
-        if (planningStep(input).startsWith("simulation-")) {
+        if (planningStep(input).startsWith("simulation-") || planningStep(input) === "initiative-capped-private") {
           const failure = completionFailure(reply, "resident-planning", 100);
           if (failure) throw new WorkFailureError(failure);
         }
@@ -1195,6 +1215,12 @@ async function main() {
         const reply = await completeWithRoom(model as any, [{ role: "user", content: "world-gm" }], 100, {});
         const failure = completionFailure(reply, "world-development", 100);
         if (failure) throw new WorkFailureError(failure);
+        if (reply.content === "malformed-room")
+          throw new WorkFailureError({
+            cause: "invalid_reply",
+            stage: "world-development",
+            message: "Invalid arrangement.",
+          });
         if (input.grant.id === "principal-cap")
           await completeWithRoom(model as any, [{ role: "user", content: "extra-world-request" }], 100, {});
         return {};
@@ -1226,63 +1252,112 @@ async function main() {
     assert.equal(resumed.instanceId, parked.instanceId, "Departure recovery keeps the saved request identity.");
     assert.equal(resumed.requests, 1);
 
-    for (const failedStep of ["world-gm"]) {
+    await reset();
+    await mutateVillageState((state) => {
+      state.backgroundPace = "balanced";
+      delete state.returnCatchup;
+    });
+    await villageBackgroundPresence("bad-review", true);
+    {
+      const state = await readVillageState({ memories: true });
+      const id = "initiative-capped-private";
+      const input = residentPlanningInput(state, "a", villageNow().toISOString(), id);
+      const reviewAttempt = "reflection-" + memoryHash(id);
+      input.context.personal = { choices: [], intentions: [], reviewAttempt };
+      responsePlans.set(id, [{ content: "", finishReason: "length" }]);
+      await queueBackgroundJob({
+        kind: "resident-planning",
+        subjectId: id,
+        seed: state.seed,
+        revision: id,
+        finite: false,
+        label: "Planning",
+        automaticDate: input.dateKey,
+        input,
+      });
+      await settleBackgroundWork();
+      const capped = await backgroundJobSnapshot("resident-planning", id);
+      assert.equal(capped?.failure?.cause, "output_limit");
+      assert.equal(capped?.closedReview, true);
+      assert(capped?.steps[0].responseRef);
+      await recoverBackgroundWork();
+      const after = await readVillageState();
+      assert.deepEqual(
+        after.processedActionIds.filter((key) => key === id || key === reviewAttempt),
+        [reviewAttempt, id],
+      );
+      assert.equal(calls.filter((call) => call === id).length, 1);
+      assert(!effects.includes(id));
+    }
+    await reset();
+    await mutateVillageState((state) => {
+      state.backgroundPace = "balanced";
+      delete state.returnCatchup;
+    });
+    await villageBackgroundPresence("bad-review", true);
+    responsePlans.set("world-gm", [
+      { content: "malformed-room", finishReason: "stop" },
+      { content: "ready", finishReason: "stop" },
+    ]);
+    await queueWorldWork("ordinary-review");
+    await settleBackgroundWork();
+    const rejectedRoom = await backgroundJobSnapshot("world-development", "ordinary-review");
+    assert.equal(rejectedRoom?.status, "obsolete");
+    assert.equal(rejectedRoom?.closedReview, true);
+    assert.equal(rejectedRoom?.tokens, 11);
+    assert.ok(rejectedRoom?.steps[0]?.responseRef);
+    assert.deepEqual(calls, ["world-gm"]);
+    const restoreReviewTime = configureVillageClock({
+      now: () => new Date(Date.now() + 3600000),
+      observe: async () => null,
+    });
+    try {
+      await queueWorldWork("ordinary-review", false, undefined, "next-review");
+      await settleBackgroundWork();
+      const following = await summary("ordinary-review");
+      assert.equal(following.status, "completed", JSON.stringify(following));
+      assert.equal(calls.length, 2);
+      const history = [...rows.values()].find(
+        (row) => row.kind === "background-history" && row.data.instanceId === rejectedRoom!.instanceId,
+      );
+      assert.equal(history?.data.failure.cause, "invalid_reply");
+      assert.equal(history?.data.tokens, 11);
+      assert.equal(history?.data.steps[0].responseRef.id, rejectedRoom!.steps[0].responseRef!.id);
+    } finally {
+      restoreReviewTime();
+    }
+    for (const response of [
+      { content: "", finishReason: "stop" },
+      { content: "clipped", finishReason: "length" },
+      { content: "malformed-room", finishReason: "stop", noUsage: true },
+    ]) {
       await reset();
       await mutateVillageMemoryState((state) => {
         state.backgroundPace = "balanced";
         state.returnCatchup = {
           capture: captureReturnContext(state, villageNow()),
-          batch: {
-            budgetDate: localDateKey(villageNow()),
-            opportunityLimit: 6,
-            id: "return-batch",
-            status: "running",
-          },
+          batch: { budgetDate: localDateKey(villageNow()), opportunityLimit: 6, id: "return-batch", status: "running" },
         };
       });
-      await villageBackgroundPresence("retry-world", true);
-      responsePlans.set(failedStep, [
-        { content: "", finishReason: "stop" },
-        { content: "ready", finishReason: "stop" },
-      ]);
-      await queueWorldWork(failedStep, true);
+      await villageBackgroundPresence("world-rejection", true);
+      responsePlans.set("world-gm", [response]);
+      await queueWorldWork("world-rejection", true);
       await settleBackgroundWork();
-      assert.equal((await summary(failedStep)).status, "completed");
-      assert.equal((await summary(failedStep)).requests, 2, "One extra principal request is accounted for.");
-      assert.deepEqual(calls, [failedStep, failedStep], "Completed steps are reused.");
-      assert.equal(
-        (await readVillageState()).eventAttempts!.attempts.length,
-        1,
-        "A retry retains the original opportunity reservation.",
+      const rejected = await backgroundJobSnapshot("world-development", "world-rejection");
+      assert.equal(rejected?.status, "obsolete");
+      assert.equal(rejected?.usageComplete, !response.noUsage);
+      assert.ok(rejected?.steps[0].responseRef);
+      assert.equal((await readVillageState()).eventAttempts!.attempts.length, 1);
+      stop();
+      stop = startBackgroundWork({ now: () => now });
+      await recoverBackgroundWork();
+      await settleBackgroundWork();
+      assert.deepEqual(
+        calls,
+        ["world-gm"],
+        "A rejected optional review cannot purchase a replacement, even on restart.",
       );
     }
-    await reset();
-    await mutateVillageMemoryState((state) => {
-      state.backgroundPace = "balanced";
-      state.returnCatchup = {
-        capture: captureReturnContext(state, villageNow()),
-        batch: {
-          budgetDate: localDateKey(villageNow()),
-          opportunityLimit: 6,
-          id: "return-batch",
-          status: "running",
-        },
-      };
-    });
-    await villageBackgroundPresence("retry-world-exhausted", true);
-    responsePlans.set("world-gm", [
-      { content: "", finishReason: "stop" },
-      { content: "", finishReason: "stop" },
-    ]);
-    await queueWorldWork("world-exhausted", true);
-    await settleBackgroundWork();
-    assert.equal((await summary("world-exhausted")).status, "obsolete");
-    assert.equal(calls.length, 2);
-    stop();
-    stop = startBackgroundWork({ now: () => now });
-    await recoverBackgroundWork();
-    await settleBackgroundWork();
-    assert.equal(calls.length, 2, "Restart cannot grant another automatic model request.");
     await reset();
     await mutateVillageState((state) => {
       state.backgroundPace = "balanced";
@@ -1456,7 +1531,7 @@ async function main() {
           await run("skip");
           const after = await readVillageState();
           assert.equal(after.eventAttempts?.simulation?.used, 1);
-          assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "Skipped decision").length, 1);
+          assert.equal(after.eventAttempts?.decisions?.filter((row) => row.result === "skipped").length, 1);
           assert.equal((await summary(subject)).status, "obsolete");
           assert.equal(
             backgroundRecoveryState(await backgroundJobSnapshot(kind, subject)),
@@ -1560,7 +1635,7 @@ async function main() {
       const exhausted = await readVillageState();
       assert.equal(exhausted.eventAttempts?.attempts[0]?.retries, 1);
       assert.equal(exhausted.eventAttempts?.simulation?.used, debug ? 1 : undefined);
-      assert.equal(exhausted.eventAttempts?.decisions?.at(-1)?.result, "Skipped decision");
+      assert.equal(exhausted.eventAttempts?.decisions?.at(-1)?.result, "skipped");
     }
     await mutateVillageState((state) => {
       delete state.villageLife;
@@ -1947,6 +2022,264 @@ async function main() {
     assert.equal(calls.filter((step) => step === "local-reflection").length, 1);
     assert.equal(effects.filter((step) => step === "local-reflection").length, 1);
     assert.equal((await readVillageState()).eventAttempts?.simulation?.used, 1);
+    await reset();
+    await mutateVillageMemoryState((state) => {
+      state.backgroundPace = "balanced";
+      const actor = state.villagers.find((v) => v.characterId === "a")!;
+      state.residentPlans.activities = {
+        followup: {
+          id: "followup",
+          sceneId: "visit",
+          endedAt: villageNow().toISOString(),
+          resident: { id: "a", incarnation: actor.incarnation },
+          playerIncarnation: "persona",
+          outcome: "pending",
+        },
+      };
+      state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
+        batch: {
+          budgetDate: localDateKey(villageNow()),
+          opportunityLimit: 6,
+          id: "return-batch",
+          status: "running",
+        },
+      };
+    });
+    let currentParser = false;
+    registerBackgroundHandler("resident-planning", {
+      async generate(input) {
+        const subject = planningStep(input);
+        const response = await completeWithRoom(model as any, [{ role: "user", content: subject }], 100, {
+          debugMode: false,
+        });
+        if (subject === "followup")
+          throw new WorkFailureError({
+            cause: "invalid_reply",
+            stage: "resident-planning",
+            message: "Invalid follow-up.",
+          });
+        return readActivity(response.content);
+      },
+      recoverSavedResult(_input, steps) {
+        const content = steps[0].response!.content;
+        if (currentParser || content === "followup")
+          throw new WorkFailureError({
+            cause: "invalid_reply",
+            stage: "resident-planning",
+            message: "Invalid transcript.",
+          });
+        return readActivity(content);
+      },
+      valid: () => true,
+      apply() {
+        throw new Error("Cannot apply legacy transcript");
+      },
+    });
+    await villageBackgroundPresence("review-upgrade", true);
+    await queueCatchupWork("legacy");
+    await settleBackgroundWork();
+    assert.equal((await summary("legacy")).status, "failed", "An ordinary apply failure must remain recoverable.");
+    currentParser = true;
+    await recoverBackgroundWork();
+    assert.equal(
+      (await summary("legacy")).status,
+      "obsolete",
+      "The same paid reply now fails deterministic validation.",
+    );
+    await queueCatchupWork("followup", true);
+    await settleBackgroundWork();
+    const afterFollowup = await readVillageState();
+    assert.equal(afterFollowup.residentPlans.activities?.followup?.outcome, "quiet");
+    assert(afterFollowup.processedActionIds.includes("followup"));
+    await recoverBackgroundWork();
+    assert.deepEqual(calls, ["legacy", "followup"]);
+    await reset();
+    await mutateVillageState((state) => {
+      state.backgroundPace = "lively";
+      const venueId = state.venues[0].id;
+      const zoneId = state.venues[0].zones!.find((zone) => zone.kind === "public")!.id;
+      for (const resident of state.villagers.filter((v) => ["a", "b"].includes(v.characterId))) {
+        resident.agenda = agendaFixture({
+          day: [{ startMinute: 0, endMinute: 1440, venueId, zoneId, activity: "Free time", flexible: true }],
+        });
+      }
+    });
+    await villageBackgroundPresence("live-encounter", true);
+    registerBackgroundHandler("resident-planning", {
+      async generate(input) {
+        const id = planningStep(input);
+        const response = await completeWithRoom(model as any, [{ role: "user", content: id }], 100, {
+          debugMode: false,
+          checkpointId: "resident-planning:gm:" + id,
+        });
+        return { proposal: { encounter: { opportunityId: id } }, responseDigest: memoryHash(response.content) };
+      },
+      valid(state, raw) {
+        const { narration } = readResidentPlanningInput(raw).context;
+        if (narration.opportunity.id === "lost-retry") assertResidentNarrationCurrent(state, narration);
+        return true;
+      },
+      apply() {
+        throw new Error("Cannot write the Episode");
+      },
+    });
+    const liveReview = async (id: string, subjectId = "live") => {
+      const state = await readVillageState({ memories: true });
+      const input = residentPlanningInput(state, "a", villageNow().toISOString(), id);
+      input.context.residents.push(
+        ...residentPlanningInput(state, "b", villageNow().toISOString(), id).context.residents,
+      );
+      input.context.narration = captureResidentNarration(state, {
+        ...input.context.narration.opportunity,
+        kind: "encounter",
+        actorIds: ["a", "b"],
+        venueId: state.venues[0].id,
+        zoneId: state.venues[0].zones!.find((zone) => zone.kind === "public")!.id,
+      });
+      await queueBackgroundJob({
+        kind: "resident-planning",
+        subjectId,
+        seed: state.seed,
+        revision: id,
+        finite: false,
+        label: "Meeting",
+        automaticDate: input.dateKey,
+        input,
+      });
+      await settleBackgroundWork();
+    };
+    await liveReview("first-live");
+    const liveSlot = (await summary("live")).id;
+    const liveRecord = rows.get(liveSlot)!;
+    assert.equal(liveRecord.data.status, "failed");
+    const receipt = structuredClone(liveRecord.data.steps[0].responseRef);
+    assert(receipt);
+    const today = villageNow();
+    let instant = new Date(today.getTime() + 2 * 86400000);
+    const restoreClock = configureVillageClock({ now: () => instant, observe: async () => null });
+    try {
+      await recoverBackgroundWork();
+      assert.equal((await summary("live")).status, "failed", "An older applicable reply remains usable");
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      instant = today;
+      await recoverBackgroundWork();
+      assert.equal((await summary("live")).status, "failed", "Same-day failure stays open");
+      instant = new Date(today.getTime() + 2 * 86400000);
+      for (const override of [
+        { automaticDate: "2000-01-01" },
+        { usageComplete: false },
+        { failedStep: 0 },
+        { result: { ...liveRecord.data.result, responseDigest: "0".repeat(64) } },
+      ]) {
+        const original = liveRecord.data;
+        liveRecord.data = { ...original, ...override };
+        liveRecord.revision++;
+        await recoverBackgroundWork();
+        assert.equal((await summary("live")).status, "failed");
+        liveRecord.data = original;
+        liveRecord.revision++;
+      }
+      await recoverBackgroundWork();
+      assert.equal((await summary("live")).status, "obsolete");
+      rows.get(liveSlot)!.updatedAt = "2000-01-01T00:00:00.000Z";
+      await backgroundWorkSummaries();
+      assert(rows.has(liveSlot), "Cleanup preserves the only response claim");
+      await liveReview("next-live");
+      const retainedLive = [...rows.values()].find(
+        (row) => row.kind === "background-history" && row.data.subjectId === "live",
+      );
+      assert.deepEqual(retainedLive?.data.steps[0].responseRef, receipt);
+      assert.equal(calls.filter((step) => step === "first-live").length, 1);
+      assert.equal(calls.filter((step) => step === "next-live").length, 1);
+
+      // A host timeout leaves a claim, but no reply. Retry can fail the authority
+      // check before sending, leaving an empty attempt in the only planning slot.
+      instant = new Date(instant.getTime() + 3600000);
+      await mutateVillageState((state) => {
+        state.villageLife = { mode: "continuous", returnLimit: 8 };
+      });
+      const timeout = "lost-plan";
+      failStep = timeout;
+      failure = "Provider request exceeded 30 seconds.";
+      await liveReview(timeout, "village");
+      const lost = await summary("village");
+      assert.equal(lost.status, "failed");
+      assert.equal(lost.requests, 1, rows.get(lost.id)!.data.error);
+      const claimed = rows.get(lost.id)!.data.steps[0].responseClaim;
+      assert(claimed);
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      await recoverBackgroundWork();
+      assert.equal((await summary("village")).status, "failed", "Same-day recovery remains available");
+      stop();
+      stop = startBackgroundWork({ now: () => now });
+      await recoverBackgroundWork();
+      await settleBackgroundWork();
+      assert.equal((await summary("village")).status, "interrupted");
+      instant = new Date(instant.getTime() + 86400000);
+      await recoverBackgroundWork();
+      const expired = rows.get(lost.id)!.data;
+      assert.equal(expired.status, "obsolete", "Yesterday's stale planning request cannot hold the village");
+      assert.deepEqual(expired.steps[0].responseClaim, claimed);
+      assert.equal(backgroundRecoveryState(expired), "uncertain");
+      assert((await readVillageState()).processedActionIds.includes(timeout));
+      assert.equal(calls.filter((step) => step === timeout).length, 1);
+      failStep = "";
+      await liveReview("after-timeout", "village");
+      assert.equal(calls.filter((step) => step === "after-timeout").length, 1);
+      assert(
+        [...rows.values()].some(
+          (row) => row.kind === "background-history" && row.data.steps[0]?.responseClaim?.id === claimed.id,
+        ),
+      );
+
+      instant = new Date(instant.getTime() + 3600000);
+      failStep = "lost-retry";
+      await liveReview(failStep, "retry");
+      const interrupted = await summary("retry");
+      const originalClaim = rows.get(interrupted.id)!.data.steps[0].responseClaim;
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      await retryBackgroundJob(interrupted.id, interrupted.attempt, "try-once", interrupted.instanceId);
+      await settleBackgroundWork();
+      const retried = rows.get(interrupted.id)!.data;
+      assert.equal(retried.status, "failed");
+      assert.equal(retried.failure.cause, "storage_application");
+      assert.equal(retried.steps.length, 0);
+      assert.equal(calls.filter((step) => step === "lost-retry").length, 1);
+      assert(
+        [...rows.values()].some(
+          (row) => row.kind === "background-history" && row.data.steps[0]?.responseClaim?.id === originalClaim.id,
+        ),
+      );
+      instant = new Date(instant.getTime() + 86400000);
+      const attempts = structuredClone((await readVillageState()).eventAttempts);
+      assert.equal((await prepareResidentPlanningSlot("retry", localDateKey(instant)))?.status, "obsolete");
+      assert.deepEqual((await readVillageState()).eventAttempts, attempts, "Retirement cannot refund an admission");
+      assert.equal(calls.filter((step) => step === "lost-retry").length, 1);
+
+      failStep = "late-plan";
+      await liveReview(failStep, "late");
+      const late = await summary("late");
+      const raw = rows.get(late.id)!.data;
+      const { ref, data } = prepareBackgroundResponse(raw, 0, { content: "late receipt", finishReason: "stop" });
+      await documents.create({ id: ref.id, packageId: "villages", kind: "generation-response", data });
+      await mutateVillageState((state) => {
+        state.villagers.find((v) => v.characterId === "a")!.cardSnapshot!.revision++;
+      });
+      instant = new Date(instant.getTime() + 86400000);
+      const adopted = await prepareResidentPlanningSlot("late", localDateKey(instant));
+      assert.equal(adopted?.status, "failed", "An unvalidated late reply remains available");
+      assert.deepEqual(adopted?.steps[0].responseRef, ref);
+      assert.equal(calls.filter((step) => step === "late-plan").length, 1);
+    } finally {
+      restoreClock();
+    }
     await reset();
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";

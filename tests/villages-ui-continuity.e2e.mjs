@@ -239,7 +239,7 @@ await withBrowser(browser, async () => {
         ? page.getByRole("combobox", { name: "Section" })
         : tabs.getByRole("button", { name: "Relationships", exact: true });
     const overview = page.getByRole("region", { name: "Overview content" });
-    await expect(overview.getByRole("group", { name: "Day planner" })).toBeVisible();
+    await expect(overview.getByRole("button", { name: "View in Agenda" })).toBeVisible();
 
     const scroller = page.locator(
       panelWidth <= 700 ? ".marinara-capability-villages-dossier-root" : ".marinara-capability-villages-dossier-book",

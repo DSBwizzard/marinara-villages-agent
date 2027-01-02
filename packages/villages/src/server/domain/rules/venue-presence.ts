@@ -1,4 +1,4 @@
-import { tripBooking, visitingCharacter } from "./visitors.js";
+import { tripBooking, visitingCharacters } from "./visitors.js";
 import type { VillageState } from "../models/world.js";
 import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
@@ -70,9 +70,10 @@ export function zoneActivityFits(
     const others = [...villagePresence(state, minute, at)].filter(
       ([id, position]) => !actorIds.includes(id) && position.id === venueId && position.zoneId === zoneId,
     );
-    const guest = visitingCharacter(state, at);
-    const booked = guest && !actorIds.includes(guest.characterId) && tripBooking(state, guest, at);
-    const held = booked && booked.venueId === venueId && booked.zoneId === zoneId ? 1 : 0;
+    const held = visitingCharacters(state, at).filter((guest) => {
+      const booked = !actorIds.includes(guest.characterId) && tripBooking(state, guest, at);
+      return booked && booked.venueId === venueId && booked.zoneId === zoneId;
+    }).length;
     if (others.length + actorIds.length + held > MAX_ZONE_VILLAGERS) return false;
   }
   return true;

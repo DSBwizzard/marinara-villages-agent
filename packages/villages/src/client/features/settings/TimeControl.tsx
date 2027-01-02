@@ -1142,7 +1142,7 @@ export function VillageTimeControl({
             Missing today’s Agendas for {history.missingAgendas}{" "}
             {history.missingAgendas === 1 ? "villager" : "villagers"}. Check Agendas before continuing.
           </p>
-        ) : events.some((e) => e.result === "Used basic Agenda") ? (
+        ) : events.some((e) => e.outcome === "basicAgenda") ? (
           <p>Some villagers used basic routines. See History for details.</p>
         ) : null}
         <p>{span(run?.startedAt, timeZone, (run?.steps === 1 ? 336 : (run?.steps ?? 0)) * 1800000)}</p>

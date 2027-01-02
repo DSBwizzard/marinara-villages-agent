@@ -1,4 +1,8 @@
-import { foundingVenueShapeProblem } from "../../../shared/helpers/founding-venues.js";
+import {
+  foundingVenueShapeProblem,
+  MAX_VILLAGERS,
+  FOUNDING_ROSTER_PROBLEM,
+} from "../../../shared/helpers/founding-venues.js";
 import { activeFoundingCircumstances } from "./draft-model.js";
 import { FOUNDING_CIRCUMSTANCE_MAX_LENGTH } from "../../../shared/helpers/founding-circumstance.js";
 import type { AreaDraftCache } from "./villages-founding-editor.js";
@@ -9,12 +13,7 @@ import { messageFrom, request } from "../../shared/api.js";
 import { useFocusRevision } from "../../shared/activity.js";
 import { measureImage } from "../../shared/presentation.js";
 import type { SetupVenueDraft } from "../../shared/types.js";
-import {
-  foundingMapFailure,
-  requestSetupMapReceipt,
-  SETUP_MAX_VILLAGER_COUNT,
-  SETUP_MIN_VILLAGER_COUNT,
-} from "./FoundingPanels.js";
+import { foundingMapFailure, requestSetupMapReceipt, SETUP_MIN_VILLAGER_COUNT } from "./FoundingPanels.js";
 import { foundingZoneProblem } from "./villages-founding-zones";
 import { playerBackgroundProblem } from "./villages-player-background.js";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -444,9 +443,9 @@ export function useFoundingSetupBlocker(ports: {
       const villagerHomes = residences;
       if (
         setupFoundingVillagerIds.length < SETUP_MIN_VILLAGER_COUNT ||
-        setupFoundingVillagerIds.length > SETUP_MAX_VILLAGER_COUNT
+        setupFoundingVillagerIds.length > MAX_VILLAGERS
       ) {
-        return "Place one to three homes for initial villagers.";
+        return FOUNDING_ROSTER_PROBLEM;
       }
       if (!residences.some((venue) => venue.occupancy.playerHome)) return "Assign your Home on Venues.";
       if (
@@ -484,7 +483,6 @@ export function useFoundingSetupBlocker(ports: {
         return "Give each Private Space a name, purpose, and controller on Venues.";
       if (!snapshot?.isFounded && setupFoundingVillagerIds.some((id) => !catalog?.some((entry) => entry.id === id)))
         return "A chosen villager is no longer in your character cards. Choose another villager on People.";
-      if (!snapshot?.isFounded && setupVenues.length > 6) return "Keep at most six starting Venues.";
       return "";
     },
     [

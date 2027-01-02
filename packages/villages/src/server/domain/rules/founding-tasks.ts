@@ -1,3 +1,4 @@
+import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
 import type {
   FoundingResidentTasks,
   FoundingTask,
@@ -71,9 +72,22 @@ export function retainWorkingAgendas(state: VillageState) {
   }
 }
 
-export function useBasicAgenda(agenda: NonNullable<VillageState["villagers"][number]["agenda"]>) {
+export function useBasicAgenda(
+  agenda: NonNullable<VillageState["villagers"][number]["agenda"]>,
+  start = agenda.activeDay?.dateKey,
+) {
+  // A failed initial purchase covers only its own interval. Keep the original
+  // receipt and retry separate from the next ordinary weekly purchase.
+  if (start && !agenda.generatedAt && !agenda.weeklyThrough && !agenda.starterWeekThrough && !agenda.manualWeek) {
+    const end = new Date(start);
+    if (Number.isFinite(end.getTime())) {
+      end.setUTCDate(end.getUTCDate() + AGENDA_WEEK_DAYS - 1);
+      agenda.starterWeekFrom = start;
+      agenda.starterWeekThrough = end.toISOString().slice(0, 10);
+    }
+  }
   agenda.personalizationPending = false;
-  agenda.personalizationFailure = "Using the basic schedule. Retry personalization in Repair.";
+  agenda.personalizationFailure = "The initial routine failed. Retry personalization in Repair.";
 }
 export function optionalRoutines(state: VillageState) {
   return state.villagers

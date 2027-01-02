@@ -1,3 +1,4 @@
+import { MAX_VENUES } from "../../../shared/helpers/founding-venues.js";
 import { FOUNDING_CIRCUMSTANCE_MAX_LENGTH } from "../../../shared/helpers/founding-circumstance.js";
 import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import { asTrimmedString } from "./coerce.js";
@@ -155,8 +156,8 @@ export function record(value: unknown): Record<string, unknown> {
 }
 
 export function rowsOf(value: unknown): DraftRow[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 16)
-    throw badRequest("Choose one to sixteen founding Venues.");
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_VENUES)
+    throw badRequest("Choose between 1 and " + MAX_VENUES + " starting Venues.");
   return value.map((raw) => {
     const row = record(raw);
     const id = asTrimmedString(row.id).slice(0, 100);

@@ -10,7 +10,7 @@ import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
 import { activityUsed, localDateKey, planningAllowance, optionalPlanningReviews } from "./resident-planning.js";
-import { activityMoments } from "./activity-followup.js";
+import { followupMoments, followupInWindow } from "./activity-followup.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { settleElapsedMeetups } from "./social-rules.js";
 import { settleMissedInvitedVisit } from "./visitors.js";
@@ -119,7 +119,6 @@ export function discoverReturnBatch(
         .toReversed()
         .find((saved) => {
           const live = state.residentPlans.activities?.[saved.id];
-          const ended = Date.parse(saved.endedAt);
           return (
             historical.villagers.some(
               (person) => person.characterId === saved.resident.id && person.incarnation === saved.resident.incarnation,
@@ -127,9 +126,8 @@ export function discoverReturnBatch(
             !alreadyQueued.has(saved.id) &&
             live?.outcome === "pending" &&
             saved.outcome === "pending" &&
-            ended <= now.getTime() &&
-            now.getTime() - ended <= 86_400_000 &&
-            activityMoments(state, live).length
+            followupInWindow(saved, now) &&
+            followupMoments(state, live, now.toISOString()).length
           );
         });
       if (activity)
@@ -146,7 +144,10 @@ export function discoverReturnBatch(
     // A room may use a spare return update only after existing opportunities and follow-ups.
     if (opportunities.length < opportunityLimit && (residentEligible || capture.evidence)) {
       const at = now.toISOString();
-      for (const { resident, touches } of dueSleepingZoneReviews(historical, at, capture.at)) {
+      // Unrelated changes can leave historical without memories. Compare real room
+      // contents, then require the resident and room evidence before admission.
+      const rooms = { ...historical, continuity: state.continuity, episodes: state.episodes };
+      for (const { resident, touches } of dueSleepingZoneReviews(rooms, at, capture.at)) {
         if (!(resident.addedAt <= capture.at && resident.cardSnapshot.capturedAt <= capture.at)) continue;
         const room = { venueId: touches.placeId, zoneId: touches.zoneId };
         const opportunity = {

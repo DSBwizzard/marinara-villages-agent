@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { letterAppointment } from "./agenda-overview.js";
+import { mailSourceHash } from "./mail-evidence.js";
 import type {
   MailboxQuery,
   MailboxView,
@@ -62,6 +64,7 @@ export function mailboxLetterIdentity(
     message.to,
     message.text,
     message.reading ?? null,
+    ...(message.proposal ? [message.proposal] : []),
   ]);
 }
 export function hasUnreadMail(state: MailboxState | undefined) {
@@ -141,6 +144,13 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
     );
   }
   function summary(message: MailboxMessage) {
+    const reply = state.messages[message.id + ":reply"];
+    const received =
+      reply?.replyTo === message.id &&
+      reply.status === "delivered" &&
+      reply.to.id === "player" &&
+      reply.from.id === message.to.id &&
+      reply.from.incarnation === message.to.incarnation;
     const job = jobByMessage.get(message.id),
       retryAvailable = canRecover(message),
       known = message.from.id === "player" || !!message.readAt;
@@ -153,6 +163,15 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       at: message.at,
       status: message.status,
       read: !!message.readAt,
+      ...(message.from.id === "player" && message.status === "delivered" && !message.withheld
+        ? {
+            replyStatus: !received
+              ? ("none" as const)
+              : reply.withheld
+                ? ("unavailable" as const)
+                : ("received" as const),
+          }
+        : {}),
       ...(message.withheld ? { withheld: message.withheld } : {}),
       replyPending:
         message.from.id === "player" &&
@@ -174,7 +193,9 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         : message.status === "undeliverable"
           ? message.error
           : retryAvailable
-            ? "Couldn’t process the letter. Open Mailbox → Recovery."
+            ? job?.savedWork && job.failure?.stage === "application"
+              ? "Villages saved your letter in Sent but couldn’t apply the reply."
+              : "Villages saved your letter in Sent. Retrying may use model credits."
             : undefined,
     };
   }
@@ -240,19 +261,22 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         64 * 1024,
         (message): PersonalLetterSummary => ({ thread: threadInfo(message), message: summary(message) }),
       ),
-      pending = Object.values(state.messages).filter(canRecover),
+      outgoing = Object.values(state.messages).filter((row) => row.from.id === "player" && row.status === "pending"),
+      pending = outgoing.filter(canRecover),
       recovery = page(
         pending.map((message) => ({ key: key(message), value: message })),
         query.recoveryCursor,
         "recovery",
         16 * 1024,
         (message) => {
-          const { token, processingDiagnostic } = summary(message);
+          const { token, processingDiagnostic, error } = summary(message);
           return {
             token,
             threadId: mailboxThreadId(peer(message).id),
             messageId: message.id,
-            label: "Couldn’t confirm letter processing.",
+            recipient: threadInfo(message).residentName,
+            at: message.at,
+            label: error ?? "Couldn’t confirm letter processing.",
             reinterpretRequired: false,
             processingDiagnostic,
           };
@@ -262,6 +286,7 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       scope: villageWorldScope(village),
       folder,
       letters: selected.rows,
+      pendingCorrespondents: [...new Set(outgoing.map((row) => row.to.id))],
       total: letters.length,
       nextCursor: selected.next,
       recovery: recovery.rows,
@@ -269,7 +294,7 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       recoveryNextCursor: recovery.next,
     };
   }
-  function letter(threadId: string, messageId: string): PersonalLetter {
+  function letter(threadId: string, messageId: string, now?: Date): PersonalLetter {
     const message = Object.hasOwn(state.messages, messageId) ? state.messages[messageId] : undefined;
     if (!message || mailboxThreadId(peer(message).id) !== threadId || !visible(message))
       throw badRequest("That letter is unavailable.");
@@ -277,11 +302,35 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       (row) => row.keepsake?.letterId === messageId,
     );
     const keepsake = attachment && readKeepsakes(village).find((row) => row.id === attachment.id);
+    const failed = jobByMessage.get(messageId);
+    const stopToken =
+      canRecover(message) && message.from.id === "player" && (!failed || failed.canStopMail)
+        ? memoryHash([
+            mailboxLetterIdentity(village, state, threadId, message),
+            failed?.instanceId,
+            failed?.attempt,
+            failed?.status,
+          ])
+        : undefined;
+    const sent = message.replyTo ? state.messages[message.replyTo] : undefined;
+    const proposal =
+      message.from.id === "player"
+        ? message.proposal
+        : message.readAt && !message.withheld
+          ? sent?.proposal
+          : undefined;
+    const meeting =
+      proposal && sent && now && !threadInfo(message).former
+        ? letterAppointment(village, message.from.id, mailSourceHash(village.seed, message, message.text), now)
+        : undefined;
     return {
       scope: villageWorldScope(village),
       thread: threadInfo(message),
       message: { ...summary(message), text: message.from.id === "player" || message.readAt ? message.text : "" },
       ...(keepsake ? { keepsake } : {}),
+      ...(proposal && { proposal }),
+      ...(stopToken && { stopToken }),
+      ...(meeting && { meeting }),
     };
   }
   return { mailbox, letter };

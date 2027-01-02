@@ -401,6 +401,8 @@ await runCase("narration-circumstance/room-damage", () => {
     };
     const result = "A new pane fills the frame. The floor is clear of glass.";
     for (const bad of [
+      'The keeper looks up.\n\n"Good morning." She smiles.',
+      "Keeper: “Good morning.”",
       "[repair 1] The window is fixed.",
       "[repair 1] A new pane fits snugly. | Glass shards litter the floor.",
       "[remove 1] Gone.",

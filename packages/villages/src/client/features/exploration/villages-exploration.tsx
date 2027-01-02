@@ -7,7 +7,7 @@ const P = "marinara-capability-villages";
 
 export type ExplorationTab = "map" | "places" | "people" | "more";
 
-export type ExplorationSheet = { tab: "places" | "people" };
+export type ExplorationSheet = { tab: "places" | "people"; discover?: string };
 
 export type ExplorationPin = {
   id: string;
@@ -56,7 +56,7 @@ export function useExplorationViewport(host: HTMLElement, active: boolean): void
   }, [host, active]);
 }
 
-export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) {
+export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" | "menu" }) {
   if (name === "people" || name === "places") return <VillageIcon name={name} />;
   const paths: Record<typeof name, ReactNode> = {
     map: (
@@ -65,6 +65,7 @@ export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) 
         <path d="M9 3v16M15 5v16" />
       </>
     ),
+    menu: <path d="M3 6h18M3 12h18M3 18h18" />,
     more: (
       <>
         <circle cx="5" cy="12" r="1" />

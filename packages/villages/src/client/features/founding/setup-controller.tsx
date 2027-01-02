@@ -11,7 +11,7 @@ import type { FoundingState } from "./useFoundingState.js";
 import { removeDeviceDraft } from "../../shared/device-drafts.js";
 import { playerBackgroundProblem } from "./villages-player-background.js";
 import { appendFoundingVenue, arrangeQuickStartVenues } from "./quick-start-placement.js";
-import { FOUNDING_VENUE_LIMIT } from "../../../shared/helpers/founding-venues.js";
+import { MAX_VILLAGERS, FOUNDING_ROSTER_PROBLEM, MAX_VENUES } from "../../../shared/helpers/founding-venues.js";
 import {
   clearFoundingAssignments,
   quickStartIdentity,
@@ -171,7 +171,7 @@ export function createFoundingSuggestSetupVenues(ports: {
 
     if (setupSuggestionsClaim.current || (!pending && !setupSetting.trim())) return;
     const added = options.addVenue && options.venueId ? emptyFoundingVenue(options.venueId) : undefined;
-    if (added && !pending && setupVenues.length >= FOUNDING_VENUE_LIMIT) return;
+    if (added && !pending && setupVenues.length >= MAX_VENUES) return;
     setupSuggestionsClaim.current = true;
     const replacing = !!options.plan || !!options.quickStart || !options.venueId;
     const identity = quickStartIdentity(setupVenues);
@@ -254,7 +254,7 @@ export function createFoundingSuggestSetupVenues(ports: {
         const [proposal] = physical;
         if (physical.length !== 1 || proposal?.id !== added.id)
           throw new Error("The new Venue draft doesn’t match this request.");
-        if (current.length >= FOUNDING_VENUE_LIMIT || current.some((venue) => venue.id === added.id))
+        if (current.length >= MAX_VENUES || current.some((venue) => venue.id === added.id))
           throw new Error("Founding Venues changed. Add the Venue again when ready.");
         const venue = clearFoundingAssignments(applyFoundingVenueDraft(added, proposal));
         // Autosave records the added Venue and the cleared receipt in one draft snapshot.
@@ -396,9 +396,9 @@ export function createFoundingGotoSetupStep(ports: {
             (!snapshot?.isFounded ? playerBackgroundProblem(setupPlayerBackground) : "") ||
             (!snapshot?.isFounded &&
             (setupHomeCount < 1 ||
-              setupHomeCount > 3 ||
+              setupHomeCount > MAX_VILLAGERS ||
               setupFoundingVillagerIds.some((id) => !catalog?.some((person) => person.id === id)))
-              ? "Choose one to three available founding villagers."
+              ? FOUNDING_ROSTER_PROBLEM
               : "");
       const placeProblem = !setupName.trim()
         ? "Give the village a name."

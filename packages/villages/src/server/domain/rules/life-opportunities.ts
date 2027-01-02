@@ -6,7 +6,7 @@ import {
   ordinaryAgendaBlocksFor,
   projectInterrupted,
 } from "./agenda-week.js";
-import { flexibleAgendaBlock } from "./agenda-flexibility.js";
+import { flexibleAgendaBlock, restingAgendaBlock } from "./agenda-flexibility.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarDate, calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { accessibleVenueRoute } from "./venue-path.js";
@@ -144,7 +144,7 @@ export function personalFocus(
           !flexibleAgendaBlock(source) ||
           source.purpose === "unplanned" ||
           source.purpose === "work" ||
-          source.restKind
+          restingAgendaBlock(source)
         )
           return [];
         const key = activityIdentity(date, source);

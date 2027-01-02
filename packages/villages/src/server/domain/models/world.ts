@@ -109,6 +109,8 @@ export type VillageVillager = VillageCardCharacter & {
     basis?: string;
     assignedAt?: string;
     reviewedAt?: string;
+    /** Room inputs after the last successful spare review, independent of preparation and retry identity. */
+    reviewBasis?: string;
     appearanceRevision?: number;
   };
   agendaGeneration?: string;

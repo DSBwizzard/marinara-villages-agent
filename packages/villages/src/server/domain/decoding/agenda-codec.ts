@@ -65,11 +65,18 @@ export const agendaEvidence = z
   .strict();
 
 export const savedAgendaEvidence = agendaEvidence
-  .extend({ confirmable: z.literal(true).optional() })
+  .extend({ confirmable: z.literal(true).optional(), work: z.literal(true).optional() })
   .strict()
+  .refine(({ work, kind, available }) => !work || (kind === "told" && !available))
   .refine(({ kind, time, available }) => (time.venueId ? !available : kind === "told" && !time.zoneId));
 
-export const agendaOptions = z.array(agendaEvidence.omit({ kind: true })).max(23);
+export const agendaOptions = z
+  .array(
+    agendaEvidence
+      .omit({ kind: true })
+      .extend({ work: z.literal(true).optional(), spoken: z.string().min(1).max(700).optional() }),
+  )
+  .max(23);
 export const agendaVenues = z
   .array(
     z
@@ -91,6 +98,7 @@ export const playerAppointment = z
     playerIncarnation: id,
     termsVersionId: id.optional(),
     cancelled: z.literal(true).optional(),
+    cancelledByPlayer: z.literal(true).optional(),
     time: agendaTime,
     activity: z.string().trim().min(1).max(240),
   })

@@ -4,8 +4,7 @@ import { actorEpisodeViews } from "./episodes.js";
 import { continuityActor } from "./continuity-actors.js";
 import { positionedEpisodeLines, witnessedNpcArrivals } from "./episode-sources.js";
 import { memoryHash } from "./memory-integrity.js";
-import { npcNameKey } from "./npc-index.js";
-import { DEFAULT_NPC_LABEL } from "./npc-participation.js";
+import { usefulNpcRole } from "./npc-participation.js";
 import { villageWorldScope } from "./village-identity.js";
 import { badRequest, conflict } from "./errors.js";
 
@@ -61,9 +60,7 @@ export function npcEncounterIndex(
     for (const id of met) {
       const npc = state.worldPlaces.npcs[id];
       if (!npc || (people.get(id)?.at ?? "") > episode.capturedAt) continue;
-      const usefulRole = (role: string) =>
-        !!role.trim() &&
-        ![npcNameKey(npc.name), npcNameKey(DEFAULT_NPC_LABEL), "encountered here"].includes(npcNameKey(role));
+      const usefulRole = (role: string) => usefulNpcRole(npc.name, role);
       const role = usefulRole(npc.label)
         ? npc.label
         : (npc.associations.find((row) => row.placeId === episode.room?.placeId && usefulRole(row.role))?.role ?? "");

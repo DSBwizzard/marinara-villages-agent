@@ -218,7 +218,7 @@ import {ConfirmationProvider} from './packages/villages/src/client/shared/confir
     guardRead;
   await page.route("**/api/villages**", (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/agendas") && url.searchParams.has("characterId"))
+    if (url.pathname.endsWith("/agendas") && url.searchParams.has("player"))
       return fulfill(route, { json: { villagers: [] } });
     if (route.request().url().endsWith("/rooms/active") && holdGuardRead) {
       guardRead = route;
@@ -253,7 +253,10 @@ import {ConfirmationProvider} from './packages/villages/src/client/shared/confir
     window.navigation.setScreen("person");
   });
   await expect(page.locator("#screen")).toHaveText("person");
-  await expect(page.getByText("Could not read the Agenda.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "View in Agenda" }).click();
+  const planner = page.getByRole("dialog", { name: "Agenda", exact: true });
+  await expect(planner.getByText("Couldn’t read the Agenda.", { exact: true })).toBeVisible();
+  await planner.getByRole("button", { name: "Close Agenda" }).click();
   await openCharacterTools(page);
   await expect(page.getByRole("button", { name: "REPAIR", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Generate signature", exact: true })).toBeEnabled();

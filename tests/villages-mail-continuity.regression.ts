@@ -50,6 +50,7 @@ import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zon
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 const at = "2026-11-09T12:00:00.000Z";
 const terms =
   "Visit the fair together on Saturday only if Delia comes and the north path is open. Nobody must cancel work. 🌿";
@@ -215,6 +216,11 @@ await runCase("mail-continuity/read-terms", () => {
   f.cold();
   assert.equal(f.rows()[0].version.text, terms);
   assert.equal(f.rows()[0].offer?.state, "offered");
+  const reply = captureContinuityContext(f.state, ["player", "mara"], terms, at, "correspondence");
+  assert.deepEqual(
+    reply.supplied.find((t) => t.id === root.id),
+    f.target(root.id),
+  );
   const source = f.rows()[0].offer!.contributions[0].sources[0];
   assert.equal(source.kind, "written");
   assert.equal(source.act, undefined, "reading old words does not forge a new canonical decision act");
@@ -928,14 +934,19 @@ await runCase("mail-continuity/scene-context", () => {
     "Robin — Noon works. I'll meet you at the shed and we'll see whether that wheel's worth the trouble. If it's buckled, I'll say so plainly; better to find out now than on the quay road.";
   const original = { id: "wheel", at, from: f.identity.to, to: f.identity.from };
   const reply = { ...f.identity, id: "noon" };
-  const recall = (actors = ["mara"]) =>
+  const recall = (
+    actors = ["mara"],
+    visit = scene,
+    question = "Did you get my note? Where did I say the wheel was?",
+    when = at,
+  ) =>
     narrationContinuityContext(
       f.state,
-      scene,
+      visit,
       venue,
       "visit",
-      "Did you get my note? Where did I say the wheel was?",
-      at,
+      question,
+      when,
       false,
       false,
       undefined,
@@ -976,11 +987,41 @@ await runCase("mail-continuity/scene-context", () => {
     original.id,
   );
   assert(recall()!.block.text.includes('"playerReadReply":true'));
+  const later = structuredClone(scene);
+  later.submissions = [{ at } as (typeof scene.submissions)[number]];
+  const other = { ...later.sceneAttendance!.occupants[0], characterId: "kit", name: "Kit", zoneId: "exterior" };
+  f.state.villagers.push({
+    ...f.state.villagers[0],
+    characterId: "kit",
+    incarnation: "two",
+    cardSnapshot: { ...f.state.villagers[0].cardSnapshot, name: "Kit" },
+  });
+  later.sceneAttendance!.occupants.push(other);
+  const first = () => recall(["mara"], later, "¿Qué tal?", "2026-11-10T10:00:00.000Z");
+  const beforeUnread = structuredClone(f.state);
+  const next = { ...original, id: "evening" };
+  f.stage(next, "Blueberries", "written");
+  f.stage(next, "Blueberries", "read");
+  f.stage({ ...reply, id: "unopened" }, "Pancakes", "written", [], [], undefined, [], next.id);
+  assert(first()?.block.text.includes(answer), "New unread mail cannot displace the last pair both read");
+  Object.assign(f.state, beforeUnread);
+  const shared = first()!;
+  assert(shared.block.text.includes(answer) && shared.block.text.includes(note));
+  assert(!JSON.stringify(shared.provenance).includes("kit"));
+  assert(!recall(["mara"], later, "¿Qué tal?", "2026-11-12T10:00:00.000Z"));
+  other.zoneId = zoneId;
+  assert(!first(), "A listener prevents private recall even without a speaking role");
+  other.zoneId = "exterior";
+  f.state.mailbox = structuredClone(f.state.mailbox);
+  f.state.mailbox.messages.noon.withheld = "protection-changed";
+  assert(!first());
+  delete f.state.mailbox.messages.noon.withheld;
   const saved = f.state.continuity;
   f.state.continuity = protectContinuity(saved, f.target(saved.records.at(-1)!.id), [f.player], "forget-reply", at, {
     forget: true,
   });
   assert(!recall(), "protecting the reading also removes the paired writing from private context");
+  assert(!first());
   f.state.continuity = saved;
   f.state.villagers[0].incarnation = "replacement";
   assert(!recall(), "a new resident cannot inherit a predecessor's mail");

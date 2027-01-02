@@ -1,10 +1,11 @@
 // Test cases: mailbox/desktop, mailbox/phone
+import { playerWeek } from "./fixtures/villages-scene-browser.fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { build } from "../scripts/esbuild.mjs";
 import { runCase } from "../scripts/test-cases.mjs";
-import { chromium, expect, fulfill, withBrowser } from "./fixtures/browser-diagnostics.mjs";
+import { chromium, expect, fulfill, withBrowser, mockEngineLookups } from "./fixtures/browser-diagnostics.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import {
@@ -88,8 +89,16 @@ await withBrowser(browser, async () => {
       ];
       const portraits = { mara: { url: image("#996655"), crop: null } };
       const missedHold = name === "desktop";
+      const time = { venueId: "garden", zoneId: "gate", date: "2027-05-06", startMinute: 720, endMinute: 750 };
+      const plan = { actorId: "mara", activity: "Share lunch", time };
+      const sending = Promise.withResolvers(),
+        ack = Promise.withResolvers();
+      let blocked = false,
+        invitation = false,
+        booked = false;
       let readCommands = 0;
       const page = await browser.newPage({ viewport: { width, height } });
+      await mockEngineLookups(page);
       await page.route("http://mailbox.test/", (route) =>
         fulfill(route, {
           contentType: "text/html",
@@ -113,6 +122,15 @@ await withBrowser(browser, async () => {
         const request = route.request(),
           url = new URL(request.url()),
           body = request.method() === "POST" ? request.postDataJSON() : null;
+        if (url.pathname.endsWith("/agendas/mara/appointments")) {
+          assert.deepEqual(body, { token: "e".repeat(64) });
+          booked = true;
+          return fulfill(route, { json: { days: [], confirmed: [{ id: "meeting" }] } });
+        }
+        if (url.pathname.endsWith("/agendas")) {
+          assert.equal(url.searchParams.get("player"), "true");
+          return fulfill(route, { json: playerWeek(snapshot.worldScope, time.date) });
+        }
         const presentation = createMailboxPresentation(state, state.mailbox, []);
         assert.equal(body?.scope ?? url.searchParams.get("scope"), snapshot.worldScope);
         if (url.pathname.endsWith("/read")) {
@@ -138,12 +156,48 @@ await withBrowser(browser, async () => {
             },
           });
         }
-        if (url.pathname.endsWith("/messages/letter"))
-          return fulfill(route, { json: presentation.letter("personal:mara", "letter") });
+        if (url.pathname.endsWith("/mailbox/planning"))
+          return fulfill(route, {
+            json: {
+              today: time.date,
+              residents: [{ id: "mara", name: "Mara" }],
+              places: [{ id: "garden", name: "Garden", zones: [{ id: "gate", name: "Gate" }] }],
+            },
+          });
+        if (url.pathname.endsWith("/mailbox/threads")) {
+          if (name === "desktop") {
+            sending.resolve();
+            await ack.promise;
+            blocked = true;
+            return fulfill(route, {
+              json: { scope: snapshot.worldScope, threadId: "personal:mara", messageId: "outgoing", token: "stored" },
+            });
+          }
+          blocked = true;
+          assert.deepEqual(body.plan, plan);
+          assert.equal(body.text, "Lunch tomorrow?");
+          return fulfill(route, { status: 409, json: { error: "Finish the pending letter.", code: "MAIL_PENDING" } });
+        }
+        if (url.pathname.endsWith("/messages/letter")) {
+          const detail = presentation.letter("personal:mara", "letter");
+          if (invitation)
+            Object.assign(detail, {
+              proposal: { plan, place: "Garden, Gate" },
+              ...(!booked && {
+                meeting: { id: "meeting", token: "e".repeat(64), activity: plan.activity, time, place: "Garden, Gate" },
+              }),
+            });
+          return fulfill(route, { json: detail });
+        }
         if (url.pathname.endsWith("/keepsakes")) return fulfill(route, { json: { keepsakes: readKeepsakes(state) } });
         if (url.pathname.endsWith("/illustration")) return fulfill(route, { json: { image: "" } });
         assert(url.pathname.endsWith("/mailbox"));
-        return fulfill(route, { json: presentation.mailbox(Object.fromEntries(url.searchParams)) });
+        return fulfill(route, {
+          json: {
+            ...presentation.mailbox(Object.fromEntries(url.searchParams)),
+            pendingCorrespondents: blocked ? ["mara"] : [],
+          },
+        });
       });
       await page.goto("http://mailbox.test/");
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
@@ -182,6 +236,64 @@ await withBrowser(browser, async () => {
         "Mailbox fits its viewport",
       );
       await page.screenshot({ path: resolve(output, name + ".png") });
+      await mail.getByRole("button", { name: "Plan a time" }).click();
+      const book = page.getByRole("dialog", { name: "Agenda", exact: true });
+      const propose = book.getByRole("button", { name: "Propose a time" });
+      await expect(propose).toBeEnabled();
+      await expect(book.getByRole("button", { name: "Ask when free" })).toHaveCount(0);
+      await propose.click();
+      const picker = page.getByRole("dialog", { name: "Propose a time with Mara" });
+      await picker.getByLabel("Village date").fill("2027-05-19");
+      await picker.getByLabel("Activity").fill(plan.activity);
+      await picker.getByLabel("Place").selectOption("0");
+      await picker.getByLabel("From").fill("12:00");
+      await picker.getByLabel("Until").fill("12:30");
+      await picker.getByRole("button", { name: "Attach to letter" }).click();
+      await mail.getByLabel("Personal message").fill("Lunch tomorrow?");
+      await mail.getByRole("button", { name: "Edit time" }).click();
+      await expect(picker.getByLabel("Activity")).toHaveValue(plan.activity);
+      await expect(picker.getByLabel("Place")).toHaveValue("0");
+      await expect(picker.getByLabel("From")).toHaveValue("12:00");
+      await expect(picker.getByLabel("Village date")).toHaveValue("2027-05-19");
+      await picker.getByLabel("Village date").fill(time.date);
+      await picker.getByRole("button", { name: "Attach to letter" }).click();
+      await mail.getByRole("button", { name: "Edit time" }).click();
+      await expect(picker.getByLabel("Village date")).toHaveValue(time.date);
+      await picker.getByRole("button", { name: "Back" }).click();
+      await book.getByRole("button", { name: "Close Agenda" }).click();
+      await expect(mail.getByLabel("Personal message")).toHaveValue("Lunch tomorrow?");
+      await mail.getByRole("button", { name: "Send letter" }).click();
+      if (name === "desktop") {
+        await sending.promise;
+        await mail.getByLabel("Personal message").fill("Another thought.");
+        ack.resolve();
+      }
+      await expect(mail.getByRole("button", { name: "Open Sent" })).toBeVisible();
+      await expect(mail.getByLabel("Personal message")).toHaveValue(
+        name === "desktop" ? "Another thought." : "Lunch tomorrow?",
+      );
+      await expect(mail.getByRole("button", { name: "Send letter" })).toBeDisabled();
+      await show();
+      await mail.locator(".villages-letter-row").first().click();
+      await expect(mail.getByRole("button", { name: "Plan a time" })).toBeDisabled();
+      await mail.getByRole("button", { name: "Write back" }).click();
+      await expect(mail.getByText("Your last letter is still pending.")).toBeVisible();
+      await mail.getByLabel("Personal message").fill("Keep this draft.");
+      await expect(mail.getByRole("button", { name: "Send letter" })).toBeDisabled();
+      blocked = false;
+      invitation = true;
+      await show();
+      await mail.locator(".villages-letter-row").first().click();
+      await mail.getByRole("button", { name: "Review invitation" }).click();
+      const card = page.getByRole("dialog", { name: "Meet Mara?" });
+      await expect(card).toContainText("Share lunch");
+      await card.getByRole("button", { name: "Not now" }).click();
+      assert(!booked);
+      await mail.getByRole("button", { name: "Review invitation" }).click();
+      await card.getByRole("button", { name: "Confirm", exact: true }).click();
+      await expect(mail.getByText(/Share lunch.*You confirmed/)).toBeVisible();
+      assert(booked);
+      invitation = false;
       state.villagers[0].incarnation = "replacement";
       state.formerLetterFonts = { mara: "great-vibes" };
       snapshot.villagers[0].name = "Replacement Mara";

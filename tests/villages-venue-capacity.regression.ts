@@ -20,12 +20,12 @@ async function main() {
   const venue = (index: number) => ({ ...currentVenue("venue-" + index, "residence"), residentIds: [] });
   const fresh = defaultVillageState();
   fresh.setupAt = fresh.foundedAt = "2026-10-23T12:00:00.000Z";
-  assert.equal(villageVenueLimit(fresh), 16);
-  fresh.venues = Array.from({ length: 15 }, (_, i) => venue(i));
+  assert.equal(villageVenueLimit(fresh), 21);
+  fresh.venues = Array.from({ length: 20 }, (_, i) => venue(i));
   assert.doesNotThrow(() => assertCanAddVillageVenue(fresh));
-  fresh.venues.push(venue(15));
-  assert.throws(() => assertCanAddVillageVenue(fresh), /maximum 16 total/);
-  assert.throws(() => assertVillageVenueCapacity(fresh, [...fresh.venues, venue(16)]), /maximum 16/);
+  fresh.venues.push(venue(20));
+  assert.throws(() => assertCanAddVillageVenue(fresh), /maximum 21 total/);
+  assert.throws(() => assertVillageVenueCapacity(fresh, [...fresh.venues, venue(21)]), /maximum 21/);
   for (const incompatible of [0, 1, 2, 3, 17, undefined])
     assert.throws(
       () => coerceVillageState({ ...defaultVillageState(), ...fresh, version: incompatible }),
@@ -102,7 +102,7 @@ async function main() {
     );
     assert.ok((await readVillageState({ memories: true })).returnCatchup?.capture);
     const reset = await resetVillage();
-    assert.equal(reset.settings.maxPlaces, 16);
+    assert.equal(reset.settings.maxPlaces, 21);
     await mutateVillageState(
       (state) => {
         state.setupAt = state.foundedAt;

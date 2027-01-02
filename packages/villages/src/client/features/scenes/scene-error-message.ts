@@ -36,7 +36,7 @@ export function sceneErrorCategory(message: string): string | undefined {
     [/^A line can be at most 4000 characters\.$/u, "A line can be at most 4000 characters."],
     [/^This (?:Venue )?zone is closed for Renovation\./iu, "The destination Zone is closed for renovation."],
     [/^There is no permitted connection route to that space;/u, "There is no permitted route to the destination Zone."],
-    [/^Five residents occupy this Zone/u, "The destination Zone is at capacity."],
+    [/^This Zone is full\./u, "This Zone is full."],
     [/^Invalid request details/iu, "The request contains invalid details."],
     [/History temporarily unavailable|Could not load Scene history/iu, "The game couldn’t load the Scene history."],
     [/^Interrupted$|^Request interrupted$/iu, "The request stopped before it finished."],

@@ -1,5 +1,10 @@
-// Test cases: resident-narration/history-capacity, resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
+// Test cases: resident-narration/history-capacity, resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/shared-action, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
 import assert from "node:assert/strict";
+import { validateEncounterTranscript } from "../packages/villages/src/server/domain/rules/resident-narration.js";
+import {
+  MAX_PASSAGE_SEGMENTS,
+  MAX_NARRATION_COMMANDS,
+} from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
   defaultVillageState,
@@ -9,6 +14,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../packages/vill
 import {
   captureResidentNarration,
   acceptResidentNarration,
+  UnsubstantiatedEncounter,
 } from "../packages/villages/src/server/domain/rules/resident-narration.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
@@ -530,7 +536,95 @@ await runCase("resident-narration/native-residence", () => {
   }
 });
 
+await runCase("resident-narration/shared-action", () => {
+  for (const historical of [false, true]) {
+    for (const count of [8, 9, 11, 14, 15, 16, 24, 25, MAX_PASSAGE_SEGMENTS]) {
+      const f = fixture(),
+        capture = captureResidentNarration(f.state, f.opportunity, historical);
+      const lines = Array.from({ length: count }, (_, index) => {
+        const id = "line" + index;
+        return (count === 8 ? index === 4 : count !== 9 && index % 5 === 0)
+          ? { id, kind: "narration", actors: ["mara", "leo"], text: "They both reach for the blue cup." }
+          : { ...f.ordinary.encounter.lines[count === 9 ? Number(index === 1) : index % 2], id };
+      });
+      const reply = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
+      const digest = memoryHash(reply);
+      const result = acceptResidentNarration(f.state, capture, reply, digest, later);
+      assert(!result.held && result.episode);
+      assert.deepEqual(
+        result.episode.segments.map((s) => s.content),
+        lines.map((s) => s.text),
+      );
+      for (const segment of result.episode.segments) {
+        assert.deepEqual(segment.heardBy, ["mara", "leo"]);
+        assert.equal(segment.performedBy, undefined);
+      }
+      assert.equal(
+        actorEpisodeView(result.episode, f.state.continuity, continuityActor(f.state, "player")!, f.state.episodes),
+        null,
+      );
+      f.cold();
+      const before = structuredClone(f.state);
+      assert(acceptResidentNarration(f.state, capture, reply, digest, later).replayed);
+      assert.deepEqual(f.state, before);
+    }
+  }
+  const f = fixture(),
+    capture = f.capture();
+  const both = { kind: "narration", actors: ["mara", "leo"], text: "They lift the table." };
+  const readings = Array.from({ length: MAX_NARRATION_COMMANDS }, (_, i) => ({
+    id: "read" + i,
+    kind: "narration",
+    actors: ["mara"],
+    read: "paper" + i,
+    text: "She reads the notice.",
+  }));
+  const full = { ...f.ordinary.encounter, lines: readings };
+  validateEncounterTranscript(full, capture, 0);
+  assert.throws(() => validateEncounterTranscript(full, capture, 1), /receipt limit/);
+  const overflow = { ...f.ordinary, encounter: { ...full, lines: [...readings, { ...readings[0], id: "extra" }] } };
+  assert.throws(
+    () => acceptResidentNarration(f.state, capture, overflow, memoryHash(overflow), later),
+    /receipt limit/,
+  );
+  const [mara, leo] = f.ordinary.encounter.lines;
+  for (const lines of [
+    [mara, both],
+    [mara, leo, { ...both, speakerId: "mara" }],
+    [mara, leo, { ...both, actors: ["mara"], speakerId: "leo" }],
+    [mara, leo, { ...both, read: "paper" }],
+    [mara, leo, { ...both, actors: ["mara", "mara"] }],
+    [mara, leo, { ...both, actors: ["leo", "player"] }],
+    [mara, leo, { ...both, actors: ["mara", "leo", "third"] }],
+    Array.from({ length: MAX_PASSAGE_SEGMENTS + 1 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i })),
+    Array.from({ length: 9 }, (_, i) => ({ ...(i % 2 ? leo : mara), id: "s" + i, text: "s".repeat(534) })),
+    [leo, { ...mara, text: "s".repeat(601) }],
+  ]) {
+    const reply = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
+    assert.throws(() => acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later));
+  }
+});
+
 await runCase("resident-narration/ordinary", () => {
+  {
+    const f = fixture(),
+      capture = f.capture(),
+      reply = {
+        ...f.ordinary,
+        encounter: {
+          ...f.ordinary.encounter,
+          lines: [
+            ...f.ordinary.encounter.lines,
+            { kind: "narration", actors: ["mara"], speakerId: "mara", text: "Mara opens the window." },
+          ],
+        },
+      };
+    const one = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
+    assert(one.episode);
+    const action = one.episode.segments.at(-1)!;
+    assert.equal(action.kind, "narration");
+    assert.equal(action.performedBy, "mara");
+  }
   const f = fixture(),
     result = acceptResidentNarration(f.state, f.capture(), f.ordinary, memoryHash("one GM"), later);
   assert(!result.held && result.episode);
@@ -1363,6 +1457,25 @@ await runCase("resident-narration/catchup-private-replay", () => {
 await runCase("resident-narration/catchup-dialogue-perspectives", () => {
   const f = fixture();
   const capture = captureResidentNarration(f.state, f.opportunity, true);
+  const before = structuredClone(f.state);
+  const first = f.ordinary.encounter.lines[0]!;
+  for (const lines of [[first], [first, { ...first, id: "again", text: "Still there?" }]]) {
+    const oneVoice = { ...f.ordinary, encounter: { ...f.ordinary.encounter, lines } };
+    const accept = (source: typeof capture) =>
+      acceptResidentNarration(f.state, source, oneVoice, memoryHash(oneVoice), later);
+    assert.throws(() => accept(capture), UnsubstantiatedEncounter);
+    assert.throws(() => accept(f.capture()), /encounter needs a visible deed or two actual speakers/);
+    assert.deepEqual(f.state, before, "A rejected greeting cannot create a meeting or a witness memory.");
+  }
+  const deed = {
+    ...f.ordinary,
+    encounter: {
+      ...f.ordinary.encounter,
+      lines: [{ id: "wave", kind: "narration", actors: ["leo"], text: "Leo waves to Mara." }],
+    },
+  };
+  const seen = acceptResidentNarration(structuredClone(f.state), capture, deed, memoryHash(deed), later);
+  assert(!seen.held && seen.episode, "One visible action can stand alone.");
   const reply = {
     ...f.ordinary,
     keep: [

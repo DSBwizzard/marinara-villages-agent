@@ -42,16 +42,25 @@ export function SimulationSettingsPage({ snapshot, busy, saveBackgroundPace, set
       <style>{SIMULATION_STYLES}</style>
       <div className={`${ELEMENT_TAG}-simulation-settings`}>
         <p className="sim-intro">
-          Villages simulates Villagers' life while Marinara runs, and catches up after being offline.
+          Choose a pace to allow paid updates while Marinara runs. Each update can use one call and one paid retry.{" "}
+          {saved?.returnLimit === 0 ? "Offline catch-up is disabled." : "Catch-up shares the daily limit."} Off keeps
+          Agendas running. Agenda requests can still cost money.
+          {current !== "off" && saved?.mode !== "continuous" && (
+            <>
+              {" "}
+              Your current pace allows{" "}
+              {saved
+                ? villageLifeReviews(current, snapshot.villagers.length)
+                : VILLAGE_ACTIVITY_POLICY[current]?.reviews}{" "}
+              updates per day while playing. Choose a pace below to enable continuous activity.
+            </>
+          )}
         </p>
         <div className="sim-group" role="group" aria-labelledby={ELEMENT_TAG + "-activity"}>
           <h2 id={ELEMENT_TAG + "-activity"}>Activity</h2>
           <div className="sim-choices">
             {snapshot.settings.backgroundPaces.map((key) => {
-              const count =
-                !saved && key === current && !pending
-                  ? VILLAGE_ACTIVITY_POLICY[key].reviews
-                  : villageLifeReviews(key, snapshot.villagers.length);
+              const count = villageLifeReviews(key, snapshot.villagers.length);
               return (
                 <button
                   key={key}

@@ -132,14 +132,7 @@ export function isGlobalGalleryRef(value: unknown): value is string {
   );
 }
 
-/**
- * How many places the founding flow asks the player to place. Four is a starting
- * shape rather than a limit: one for the player and three for the villagers
- * who move in, with `MAX_PLACES` leaving room for a village to grow past its
- * founding.
- */
 export const SETUP_MIN_VILLAGER_COUNT = 1;
-export const SETUP_MAX_VILLAGER_COUNT = 3;
 
 /**
  * What a building on the map IS.

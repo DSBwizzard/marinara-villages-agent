@@ -1,3 +1,4 @@
+import { MAX_VILLAGERS } from "../../../shared/helpers/founding-venues.js";
 import type { readZonePictureReference } from "../../adapters/engine/zone-picture-reference.js";
 import type { resolveVillageImageEditing } from "../media/image-generation.js";
 import { foundingImage } from "../../domain/rules/founding-record.js";
@@ -202,7 +203,7 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
     const residents = input.foundingCharacterIds ?? Object.keys(record(input.foundingResidentAdmissions));
     if (
       !Array.isArray(residents) ||
-      residents.length > 3 ||
+      residents.length > MAX_VILLAGERS ||
       residents.some((id) => typeof id !== "string" || !id.trim()) ||
       new Set(residents).size !== residents.length
     )

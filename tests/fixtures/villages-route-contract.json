@@ -23,6 +23,10 @@
     },
     {
       "method": "get",
+      "path": "/mailbox/planning"
+    },
+    {
+      "method": "get",
       "path": "/mailbox"
     },
     {

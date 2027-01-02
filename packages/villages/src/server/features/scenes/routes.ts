@@ -43,12 +43,7 @@ import { sceneAccessRequest } from "../../domain/decoding/narration-submission.j
 import { contactPosition } from "../../domain/rules/venue-contact.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import {
-  sceneAgendaPlaces,
-  sceneAppointmentChoices,
-  suggestedPlanning,
-  suggestedMeetingTimes,
-} from "../../domain/rules/agenda-overview.js";
+import { sceneAgendaPlaces, sceneAppointmentChoices, suggestedPlanning } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { VillageRoutes } from "../../adapters/http/routes.js";
@@ -94,8 +89,6 @@ export function registerSceneEntryRoutes(engine: VillageRoutes) {
         return {
           residents,
           places,
-          ...(actorId &&
-            residents.length && { suggestions: suggestedMeetingTimes(world, scene, actorId, now, places) }),
           today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
         };
       } catch (error) {

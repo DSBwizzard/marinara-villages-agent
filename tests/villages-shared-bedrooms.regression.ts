@@ -295,6 +295,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
           venueId: home.id,
           zoneId: shared.destinations![actor.characterId].sleep,
           activity: "Sleeping",
+          restKind: "sleep" as const,
           startMinute: 0,
           endMinute: 1440,
           flexible: true,

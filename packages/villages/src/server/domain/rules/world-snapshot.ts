@@ -1,3 +1,4 @@
+import { MAX_VILLAGERS, MAX_VENUES } from "../../../shared/helpers/founding-venues.js";
 import { VILLAGE_BACKGROUND_PACES } from "../../../shared/helpers/activity-policy.js";
 import { observedZone } from "./zone-observation.js";
 import { sleepingZoneTouchesRetryToken } from "./sleeping-zone-touches.js";
@@ -49,7 +50,6 @@ import {
   MAX_VENUE_NAME_LENGTH,
   MAX_VENUE_NOTE_LENGTH,
   MAX_VILLAGE_NAME_LENGTH,
-  SETUP_MAX_VILLAGER_COUNT,
   SETUP_MIN_VILLAGER_COUNT,
   TOWN_MAP_EXPECTED_HEIGHT,
   TOWN_MAP_EXPECTED_WIDTH,
@@ -506,10 +506,10 @@ export function villageSettings(
     villageGalleryFolderName: VILLAGES_GALLERY_FOLDER_NAME,
     homeBuildings: homeBuildingOptions(),
     defaultHomeBuilding: DEFAULT_HOME_BUILDING,
-    setupHomeCount: 1 + SETUP_MAX_VILLAGER_COUNT,
-    setupPlaceCount: 2 + SETUP_MAX_VILLAGER_COUNT,
+    setupHomeCount: 1 + MAX_VILLAGERS,
+    setupPlaceCount: MAX_VENUES,
     setupMinVillagerCount: SETUP_MIN_VILLAGER_COUNT,
-    setupMaxVillagerCount: SETUP_MAX_VILLAGER_COUNT,
+    setupMaxVillagerCount: MAX_VILLAGERS,
     maps: village.maps,
     townMapImageMaxLength: MAX_TOWN_MAP_IMAGE_LENGTH,
     townMapExpectedWidth: TOWN_MAP_EXPECTED_WIDTH,

@@ -313,6 +313,9 @@ export function HomeDateWeather({
     return (
       <details
         className={ELEMENT_TAG + "-map-weather"}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !event.currentTarget.open) return;
           event.stopPropagation();

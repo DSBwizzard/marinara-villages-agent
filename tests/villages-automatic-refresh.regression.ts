@@ -1,6 +1,6 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-import { agendaFixture, keyedStarterReply } from "./helpers/agenda.fixture.js";
+import { agendaFixture, personalStarterReply } from "./helpers/agenda.fixture.js";
 import {
   routineProfileFromWeek,
   influenceSettings,
@@ -190,12 +190,12 @@ async function main() {
             if (agendaMode) {
               agendaRequests.push("Write routine profile.");
               if (failWednesday) throw new Error("Profile unavailable");
-              const input = JSON.parse(String(messages.at(-1).content));
-              return { content: JSON.stringify(keyedStarterReply(input, "Astronomy activity")), finishReason: "stop" };
+              assert.ok(JSON.parse(String(messages.at(-1).content)).residents[0].week);
+              return { content: JSON.stringify(personalStarterReply("Astronomy activity")), finishReason: "stop" };
             }
             if (JSON.parse(String(messages.at(-1)?.content)).residents) {
               weeklyResponses++;
-              if (weeklyResponses === 9) {
+              if (weeklyResponses === 11) {
                 renewalStarted.resolve();
                 await finishRenewal.promise;
               }
@@ -658,6 +658,7 @@ async function main() {
                 endMinute: 480,
                 venueId: "",
                 activity: "Sleeping",
+                restKind: "sleep" as const,
                 essential: true,
               },
               { startMinute: 480, endMinute: 1320, venueId: "", activity: "Reading", flexible: true },
@@ -666,6 +667,7 @@ async function main() {
                 endMinute: 1440,
                 venueId: "",
                 activity: "Sleeping",
+                restKind: "sleep" as const,
                 essential: true,
               },
             ],
@@ -809,12 +811,12 @@ async function main() {
     setToday(21);
     await reconcileVillage({ now: date(21) });
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 6, "An incomplete reply spends only one automatic request per resident.");
+    assert.equal(weeklyResponses, 8, "A later week can retry once per resident.");
     const incomplete = (await backgroundWorkSummaries()).filter((job) => job.kind === "weekly-agenda");
     assert.equal(incomplete.length, 2);
     for (const job of incomplete) {
       assert.equal(job.status, "completed", "Unusable optional day lists must not stall the simulation.");
-      assert.equal(job.requests, 1);
+      assert.equal(job.requests, 2);
     }
     for (const resident of (await readVillageState()).villagers) {
       assert.equal(resident.agenda?.weeklyThrough, agendaDateKey(date(28)));
@@ -822,7 +824,7 @@ async function main() {
     }
     await reconcileVillage({ now: date(21) });
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 6, "Ordinary coverage prevents a second automatic charge for the same week.");
+    assert.equal(weeklyResponses, 8, "Ordinary coverage prevents a third charge for the same week.");
     assert.ok(
       !(await readVillageState()).villagers.some((resident) =>
         agendaBlocksFor(resident.agenda!, date(22)).some(({ activity }) => activity.includes("pursuit 3/")),
@@ -839,7 +841,7 @@ async function main() {
     });
     await clearVillagerAgenda("Ari", "personal-week");
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 7);
+    assert.equal(weeklyResponses, 9);
     const personal = (await readVillageState()).villagers.find((row) => row.characterId === "Ari")?.agenda;
     assert.deepEqual(personal?.manualWeek, {
       actionId: "personal-week",
@@ -862,7 +864,7 @@ async function main() {
     setToday(29);
     await reconcileVillage({ now: date(29) });
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 8, "The next scheduled request prepares Mara's week.");
+    assert.equal(weeklyResponses, 10, "The next scheduled request prepares Mara's week.");
     const refreshed = await readVillageState();
     for (let day = 29; day <= 35; day++) {
       assert.deepEqual(
@@ -871,7 +873,7 @@ async function main() {
       );
       assert.ok(
         agendaBlocksFor(refreshed.villagers[1]!.agenda!, date(day)).some(({ activity }) =>
-          activity.startsWith("Mara pursuit 4/"),
+          activity.startsWith("Mara pursuit 5/"),
         ),
       );
     }
@@ -923,7 +925,7 @@ async function main() {
     });
     await reconcileVillage({ now: date(35) });
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 9, "Agendas only renews without browser presence even at the request limit.");
+    assert.equal(weeklyResponses, 11, "Agendas only renews without browser presence even at the request limit.");
     const hidden = await readVillageState();
     assert.equal(hidden.villagers[0]!.agenda!.weeklyThrough, agendaDateKey(date(42)));
     assert.deepEqual(
@@ -934,16 +936,16 @@ async function main() {
     await reconcileVillage({ now: date(35) });
     await villageBackgroundPresence("visible-story-fixture", true);
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 9, "Neither another wake nor a return buys the same week twice.");
+    assert.equal(weeklyResponses, 11, "Neither another wake nor a return buys the same week twice.");
 
     setToday(42);
     recentSuggestion = agendaBlocksFor((await readVillageState()).villagers[0]!.agenda!, date(42)).find(
-      ({ activity }) => activity.startsWith("Ari pursuit 5/"),
+      ({ activity }) => activity.startsWith("Ari pursuit 6/"),
     )!.activity;
     repeatSameDay = true;
     await reconcileVillage({ now: date(42) });
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 10, "Same-day repetition uses only the scheduled request.");
+    assert.equal(weeklyResponses, 12, "Same-day repetition uses only the scheduled request.");
     const repeated = (await backgroundWorkSummaries()).find(
       (job) => job.kind === "weekly-agenda" && job.subjectId === "Ari-1",
     )!;
@@ -954,22 +956,22 @@ async function main() {
       agendaBlocksFor(recoveredWeek, date(43 + i)).map((b) => b.activity),
     );
     for (const rows of layouts) {
-      const labels = rows.filter((l) => l.startsWith("Ari pursuit 6/"));
+      const labels = rows.filter((l) => l.startsWith("Ari pursuit 7/"));
       assert.equal(new Set(labels).size, labels.length);
       assert(!rows.includes("Try an unavailable venue"));
     }
     assert.equal(new Set(layouts.map((rows) => rows.join("/"))).size, 7);
-    const visits = layouts.filter((rows) => rows.includes("Ari pursuit 6/1")).length;
+    const visits = layouts.filter((rows) => rows.includes("Ari pursuit 7/1")).length;
     assert(visits >= 2 && visits <= 5);
     assert(layouts[1]!.includes(recentSuggestion), "A habit can carry over from last week");
-    assert.ok(agendaBlocksFor(recoveredWeek, date(49)).some(({ activity }) => activity.startsWith("Ari pursuit 6/")));
+    assert.ok(agendaBlocksFor(recoveredWeek, date(49)).some(({ activity }) => activity.startsWith("Ari pursuit 7/")));
 
     setToday(43);
     repeatSameDay = false;
     weeklyOutputLimit = 1_040;
     await clearVillagerAgenda("Ari", "limited-week");
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 11, "A truncated manual week uses one request.");
+    assert.equal(weeklyResponses, 13, "A truncated manual week uses one request.");
     const truncated = (await backgroundWorkSummaries()).find(
       (job) => job.kind === "agenda" && job.subjectId === "Ari",
     )!;
@@ -977,7 +979,7 @@ async function main() {
     assert.equal(truncated.failure?.requestedOutputTokens, 1_040);
     assert.ok(
       agendaBlocksFor((await readVillageState()).villagers[0]!.agenda!, date(44)).some(({ activity }) =>
-        activity.startsWith("Ari pursuit 6/"),
+        activity.startsWith("Ari pursuit 7/"),
       ),
     );
 
@@ -989,16 +991,16 @@ async function main() {
       retryBackgroundJob(truncated.id, truncated.attempt, "retry-with-room", truncated.instanceId),
     ]);
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 12, "One retry with sufficient room saves the entire week.");
+    assert.equal(weeklyResponses, 14, "One retry with sufficient room saves the entire week.");
     const complete = (await readVillageState()).villagers[0]!.agenda!;
     for (let day = 44; day <= 50; day++)
-      assert.ok(agendaBlocksFor(complete, date(day)).some(({ activity }) => activity.startsWith("Ari pursuit 7/")));
+      assert.ok(agendaBlocksFor(complete, date(day)).some(({ activity }) => activity.startsWith("Ari pursuit 8/")));
 
     setToday(44);
     repetitiveWeek = true;
     await clearVillagerAgenda("Ari", "repetitive-week");
     await settleBackgroundWork();
-    assert.equal(weeklyResponses, 13, "A repetitive reply spends only one request.");
+    assert.equal(weeklyResponses, 15, "A repetitive reply spends only one request.");
     const repetitive = (await backgroundWorkSummaries()).find(
       (job) => job.kind === "agenda" && job.subjectId === "Ari",
     );

@@ -1,3 +1,4 @@
+import { playerWeek } from "./fixtures/villages-scene-browser.fixture.mjs";
 import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
@@ -179,6 +180,8 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = fixtureSnapshot;
+      if (path.endsWith("/agendas"))
+        return fulfill(route, { json: playerWeek(fixtureSnapshot.worldScope, "2026-12-08") });
       if (path.endsWith("/planning"))
         return fulfill(route, {
           json: {
@@ -510,9 +513,17 @@ await withBrowser(browser, async () => {
     await expect(menu.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
     await actions.click();
     const maraPortrait = page.getByRole("button", { name: "Mara actions" });
-    await maraPortrait.click();
+    // Aim for the face. On a short tablet the dialogue covers the sprite's lower half.
+    const tapMara = async () => {
+      const { width, height } = await maraPortrait.boundingBox();
+      await maraPortrait.click({ position: { x: width / 2, y: height / 3 } });
+    };
+    await tapMara();
     await page.getByRole("button", { name: "Plan a time with Mara" }).click();
-    const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
+    const book = page.getByRole("dialog", { name: "Agenda", exact: true });
+    const startPlan = book.getByRole("button", { name: "Propose a time" });
+    await startPlan.click();
+    const planning = page.getByRole("dialog", { name: "Propose a time with Mara" });
     await expect(planning.getByLabel("Resident")).toHaveCount(0);
     await expect(composer).toHaveText("My response.");
     await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
@@ -521,7 +532,8 @@ await withBrowser(browser, async () => {
     await planning.getByLabel("Until", { exact: true }).fill("10:30");
     await planning.getByRole("button", { name: "Continue in Say" }).click();
     await expect(planning.getByRole("alert")).toContainText("end time");
-    await planning.getByRole("button", { name: "Close Plan a time with Mara", exact: true }).click();
+    await planning.getByRole("button", { name: "Back" }).click();
+    await book.getByRole("button", { name: "Close Agenda" }).click();
     await expect(menu).toHaveCount(0);
     await actions.click();
     await page.keyboard.press("Escape");
@@ -596,8 +608,9 @@ await withBrowser(browser, async () => {
       });
     }
     if (width === 390 || width === 1440) {
-      await maraPortrait.click();
+      await tapMara();
       await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+      await startPlan.click();
       await planning.getByRole("combobox", { name: "Place" }).selectOption({ index: 1 });
       await planning.getByLabel("Activity").fill("Walk by the mill");
       await planning.getByLabel("From", { exact: true }).fill("14:00");

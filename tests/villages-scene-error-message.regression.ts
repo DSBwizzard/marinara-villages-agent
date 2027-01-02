@@ -11,6 +11,7 @@ import {
 import { VillageApiError } from "../packages/villages/src/client/shared/api.js";
 
 const cases = [
+  ["This Zone is full. Move to another Zone.", "This Zone is full."],
   ["Invalid request details", "The request contains invalid details."],
   ["History temporarily unavailable", "The game couldn’t load the Scene history."],
   [

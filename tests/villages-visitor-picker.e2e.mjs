@@ -53,6 +53,12 @@ await withBrowser(browser, async () => {
             : { json: { characters: cards } },
         );
       }
+      if (path.endsWith("/villagers")) {
+        assert.equal(request.method(), "POST");
+        assert.deepEqual(request.postDataJSON(), { scope: village.worldScope, characterId: "no-portrait" });
+        village.villagers.push({ ...village.villagers[0], characterId: "no-portrait", name: "No Portrait" });
+        return fulfill(route, { json: village });
+      }
       if (path.endsWith("/visitors/feddy")) {
         assert.equal(request.method(), "PUT");
         assert.deepEqual(request.postDataJSON(), { scope: village.worldScope, enabled: true });
@@ -210,6 +216,15 @@ await withBrowser(browser, async () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Add Visitor", exact: true })).toBeFocused();
+    await page.getByRole("button", { name: "Villagers", exact: true }).click();
+    await page.getByRole("button", { name: "Add Villager", exact: true }).click();
+    const add = page.getByRole("dialog", { name: "Add Villager" });
+    await add.getByRole("searchbox").fill("No Portrait");
+    await add.getByRole("button", { name: /No Portrait/ }).click();
+    await add.getByRole("button", { name: "Add Villager", exact: true }).click();
+    await page.getByRole("button", { name: "Add resident", exact: true }).click();
+    await expect(add).toHaveCount(0);
+    await expect(page.getByText("No Portrait", { exact: true })).toBeVisible();
     await page.close();
   }
 });

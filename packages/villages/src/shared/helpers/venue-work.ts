@@ -67,3 +67,13 @@ export function workOverlap(a: VenueWork, b: VenueWork): boolean {
 export function workTime(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 }
+
+export function clockText(minute: number) {
+  return (
+    (Math.floor(minute / 60) % 12 || 12) +
+    ":" +
+    String(minute % 60).padStart(2, "0") +
+    " " +
+    (minute % 1440 < 720 ? "AM" : "PM")
+  );
+}

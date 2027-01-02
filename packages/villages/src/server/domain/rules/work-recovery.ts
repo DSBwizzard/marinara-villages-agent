@@ -1,7 +1,7 @@
 import type { BackgroundInput, Job } from "../models/background-model.js";
 import { isBackgroundInstance } from "./background-revision.js";
 import { memoryHash } from "./memory-integrity.js";
-import { isResidentSourceFailure } from "./work-failure.js";
+import { AGENDA_COVERAGE_STAGE, isResidentSourceFailure } from "./work-failure.js";
 
 export type WorkRecoveryState = "pending" | "recoverable" | "uncertain" | "completed" | "failed" | "abandoned";
 
@@ -146,6 +146,20 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   });
 }
 
+export function canChooseCurrentWeek(job: Job): boolean {
+  return (
+    job.kind === "weekly-agenda" &&
+    !!job.automaticDate &&
+    !job.simulationStep &&
+    record(job.input) &&
+    job.input.coverage === true &&
+    ["failed", "interrupted", "paused"].includes(job.status) &&
+    !job.hasResult &&
+    !job.partialResult &&
+    !job.steps.some((step) => step.response || step.responseRef)
+  );
+}
+
 export function rejectedResidentSourceStep(job: Job): number | undefined {
   const input = record(job.input) ? job.input : undefined;
   const result = record(job.result) ? job.result : undefined;
@@ -181,14 +195,18 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
 
 /** A finished encounter or reflection may be applied again from its purchased reply, without calling the provider. */
 export function savedCatchupApplication(job: Job | null) {
+  if (job && record(job.input) && record(job.input.catchup)) return savedResidentApplication(job, "catchup");
+}
+
+export function savedResidentApplication(job: Job | null, mode: "catchup" | "live") {
   if (
     !job ||
     job.kind !== "resident-planning" ||
     job.status !== "failed" ||
     job.failure?.cause !== "storage_application" ||
-    job.failure.stage !== "application" ||
+    (job.failure.stage !== "application" && !(mode === "live" && job.failure.stage === "generation")) ||
     !record(job.input) ||
-    !record(job.input.catchup) ||
+    (mode === "live" && !!job.input.catchup) ||
     !job.hasResult ||
     job.failedStep !== null ||
     job.partialResult ||
@@ -206,7 +224,8 @@ export function savedCatchupApplication(job: Job | null) {
     step.timing?.outcome !== "complete" ||
     !step.responseRef ||
     step.responseClaim?.instanceId !== job.instanceId ||
-    step.responseClaim.attempt !== job.attempt ||
+    // A local retry can reuse the same instance's earlier paid response.
+    (mode === "live" ? step.responseClaim.attempt > job.attempt : step.responseClaim.attempt !== job.attempt) ||
     step.responseClaim.id !== step.responseRef.id ||
     typeof step.response?.content !== "string" ||
     memoryHash(step.response.content) !== job.result.responseDigest
@@ -259,8 +278,40 @@ export function rejectedSimulationReply(job: Job): boolean {
   );
 }
 
+export function canSupplementAgenda(job: Job): boolean {
+  const starter =
+    job.kind === "agenda" &&
+    record(job.input) &&
+    record(job.input.weekPlan) &&
+    job.input.weekPlan.ideas === true &&
+    record(job.input.weekPlan.bootstrap) &&
+    !job.input.weekActionId;
+  const renewal =
+    job.kind === "weekly-agenda" &&
+    !!job.automaticDate &&
+    record(job.input) &&
+    job.input.coverage === true &&
+    job.input.retryUnusable === true;
+  return !!(
+    (starter || renewal) &&
+    job.requests === 1 &&
+    !job.retrying &&
+    !job.automaticRetryUsed &&
+    !job.replacement &&
+    !job.connectionPaused
+  );
+}
+
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  const personalAgenda = canSupplementAgenda(job);
+  // The coverage check runs against live reservations before the week is committed.
+  const supplement =
+    personalAgenda &&
+    job.failure?.stage === AGENDA_COVERAGE_STAGE &&
+    job.failure.cause === "missing_result" &&
+    job.partialResult &&
+    job.hasResult;
   const guardedCatchupRetry =
     job.kind === "resident-planning" &&
     job.retrying &&
@@ -270,10 +321,11 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
     record(job.input.catchup);
   return (
     job.kind !== "personal-mail" &&
-    job.kind !== "weekly-agenda" &&
+    (job.kind !== "weekly-agenda" || personalAgenda) &&
     job.kind !== "starting-ties" &&
     !(
       job.kind === "agenda" &&
+      !personalAgenda &&
       record(job.input) &&
       (typeof job.input.weekActionId === "string" || record(job.input.weekPlan))
     ) &&
@@ -283,9 +335,9 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
     !job.automaticRetryUsed &&
     !job.connectionPaused &&
     !job.replacement &&
-    !job.hasResult &&
-    !job.partialResult &&
-    ["empty_output", "invalid_json", "missing_result", "duplicate_result"].includes(job.failure?.cause ?? "") &&
+    (!!supplement || (!job.hasResult && !job.partialResult)) &&
+    (["empty_output", "invalid_json", "missing_result", "duplicate_result"].includes(job.failure?.cause ?? "") ||
+      (personalAgenda && job.failure?.cause === "output_limit")) &&
     backgroundRecoveryState(job) !== "uncertain" &&
     failed?.status === "completed" &&
     failed.timing?.outcome === "complete" &&

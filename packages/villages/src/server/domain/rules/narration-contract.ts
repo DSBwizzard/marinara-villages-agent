@@ -56,6 +56,7 @@ const sources = z.array(narrationSourceSchema).min(1).max(8);
 export type NarrationSource = z.infer<typeof narrationSourceSchema>;
 export const NARRATION_SEGMENT_CHARACTERS = 2000;
 export const MAX_NARRATION_SEGMENTS = 24;
+export const MAX_NARRATION_COMMANDS = 16;
 // Public prose can use many short paragraphs without expanding the menu of structured decisions.
 export const MAX_PASSAGE_SEGMENTS = 64;
 const segmentText = z.string().min(1).max(NARRATION_SEGMENT_CHARACTERS);
@@ -131,7 +132,7 @@ const reply = z
   .object({
     segments: z.array(segment).min(1).max(MAX_PASSAGE_SEGMENTS),
     keep: z.array(z.unknown()).max(32).optional(),
-    commands: z.array(z.unknown()).max(16).optional(),
+    commands: z.array(z.unknown()).max(MAX_NARRATION_COMMANDS).optional(),
   })
   .strict();
 

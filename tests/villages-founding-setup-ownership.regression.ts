@@ -1,3 +1,6 @@
+import { manualHomesFixture } from "./helpers/founding-homes.fixture.js";
+import { arrangeQuickStartVenues } from "../packages/villages/src/client/features/founding/quick-start-placement.js";
+import { mapsFixture, image } from "./fixtures/maps.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { EMPTY_RESIDENT_ADMISSION } from "../packages/villages/src/shared/helpers/resident-admission.js";
 import assert from "node:assert/strict";
@@ -75,7 +78,7 @@ function input(name: string) {
     }),
   };
 }
-function fixture(name: string) {
+function fixture(name: string, ids = ["same"]) {
   const state = defaultVillageState();
   const card = readVillagerCard({ id: "same", comment: "", data: { name, description: `Private card ${name}` } });
   const calls: string[] = [],
@@ -156,7 +159,9 @@ function fixture(name: string) {
     },
     async listVillagerCards() {
       note("cards");
-      return [structuredClone(card)];
+      return ids.map((id) =>
+        id === "same" ? structuredClone(card) : { ...structuredClone(card), id, name: "Person " + id },
+      );
     },
     async preparedSpriteManager(id, revision) {
       note("sprites:" + id);
@@ -178,7 +183,7 @@ function fixture(name: string) {
     },
     async prepareFoundedVillage() {
       note("prepare");
-      assert.equal(state.villagers.length, 1);
+      assert.equal(state.villagers.length, ids.length);
       assert(state.setupAt);
     },
     queueMicrotask(work) {
@@ -340,6 +345,43 @@ for (const invalid of ["missing-purpose", "layout-mismatch"]) {
   }
 }
 
+for (const count of [3, 7, 12]) {
+  const ids = Array.from({ length: count }, (_, i) => "resident-" + i);
+  const api = fixture("Harbour", ids);
+  const server = Fastify();
+  const dispose = configureFoundingSetup(api.service);
+  registerFoundingRoutes(server);
+  try {
+    const homes = manualHomesFixture(
+      [],
+      ["player", ...ids].map((id) => ({ id, name: id })),
+      ids,
+      "hall",
+    );
+    const payload = {
+      ...input("Harbour"),
+      foundingCharacterIds: ids,
+      foundingResidentAdmissions: Object.fromEntries(ids.map((id) => [id, EMPTY_RESIDENT_ADMISSION])),
+      venues: arrangeQuickStartVenues(homes),
+    };
+    const response = await server.inject({ method: "POST", url: "/setup", payload });
+    assert.equal(response.statusCode, 200, response.body.slice(0, 400));
+    assert.equal(api.state.villagers.length, count);
+    assert.equal(api.calls.filter((call) => call === "prepare").length, 1);
+    assert.equal(api.state.maps.length, 1);
+    const maps = mapsFixture();
+    Object.assign(maps.state, structuredClone(api.state));
+    for (const number of [2, 3, 4]) {
+      const id = "map-harbour-" + number;
+      await maps.service.createVillageMap({ id, name: "Harbour " + number, image: image(id) });
+      assert.equal(maps.state.maps.length, number);
+      assert(maps.state.venues.every((venue) => venue.presentation.mapId === api.state.maps[0]!.id));
+    }
+  } finally {
+    dispose();
+    await server.close();
+  }
+}
 const direct = fixture("Direct");
 {
   const automatic = fixture("Ordinary start");

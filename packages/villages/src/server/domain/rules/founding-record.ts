@@ -1,5 +1,10 @@
 import { assertWorkSchedules, validateVenueWork } from "./venue-work.js";
-import { foundingVenueShapeProblem } from "../../../shared/helpers/founding-venues.js";
+import {
+  foundingVenueShapeProblem,
+  MAX_VENUES,
+  MAX_VILLAGERS,
+  FOUNDING_ROSTER_PROBLEM,
+} from "../../../shared/helpers/founding-venues.js";
 import type { VillageVenue, VillageVenueImage } from "../models/world.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest } from "./errors.js";
@@ -133,14 +138,15 @@ export function parsePlaces(
   at = new Date(),
 ): VillageVenue[] {
   if (!founding) throw badRequest("Establish starting Venues through Founding.");
-  if (!Array.isArray(value) || value.length > 6) throw badRequest("Founding supports at most six Venues.");
-  const venues = value.map(parsePlace),
-    assigned = new Set<string>(),
+  if (!Array.isArray(value)) throw badRequest("Choose starting Venues.");
+  if (value.length > MAX_VENUES) throw badRequest(foundingVenueShapeProblem(value));
+  const venues = value.map(parsePlace);
+  const shapeProblem = foundingVenueShapeProblem(venues);
+  if (shapeProblem) throw badRequest(shapeProblem);
+  const assigned = new Set<string>(),
     seen = new Set<string>(),
     names = new Set<string>();
   let playerHomes = 0;
-  const shapeProblem = foundingVenueShapeProblem(venues);
-  if (shapeProblem) throw badRequest(shapeProblem);
   for (const venue of venues) {
     if (seen.has(venue.id) || names.has(venue.name.toLowerCase()))
       throw badRequest("Every Venue needs a distinct name and ID.");
@@ -156,8 +162,8 @@ export function parsePlaces(
       assigned.add(id);
     }
   }
-  if (playerHomes !== 1 || assigned.size < 1 || assigned.size > 3)
-    throw badRequest("Founding needs one to three residents and exactly one home assignment for each person.");
+  if (playerHomes !== 1 || assigned.size < 1 || assigned.size > MAX_VILLAGERS)
+    throw badRequest("Assign one home to the player and each starting Villager.");
   for (const venue of venues) {
     if (
       venue.workerIds?.some((id) => !assigned.has(id)) ||
@@ -193,11 +199,11 @@ export function validateFoundingRoster(
   if (
     !Array.isArray(value) ||
     value.length < 1 ||
-    value.length > 3 ||
+    value.length > MAX_VILLAGERS ||
     value.some((id) => typeof id !== "string" || !available.has(id)) ||
     new Set(value).size !== value.length
   )
-    throw badRequest("Choose one to three available founding villagers.");
+    throw badRequest(FOUNDING_ROSTER_PROBLEM);
   if (assigned.size !== value.length || value.some((id) => !assigned.has(id)))
     throw badRequest("Assign every villager chosen on People to one Residence.");
 }

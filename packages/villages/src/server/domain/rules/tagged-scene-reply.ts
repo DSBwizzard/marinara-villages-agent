@@ -411,9 +411,44 @@ export function decodeTaggedSceneReply(
     );
     const meet =
       readset.scenePassage.meetLocal &&
-      /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})\s*\|\s*([^\[\]|\r\n]{1,100})\]:?[ \t]+([^\r\n]+)/u.exec(content);
+      /(?:^|\n\s*\n)\[meet ([^\[\]|\r\n]{1,100})[ \t]*\|[ \t]*([^\[\]|\r\n]{1,100})\]:?([ \t]*(?:\r?\n[ \t]*){1,2}|[ \t]+)([^\r\n]+)/u.exec(
+        content,
+      );
+    // In an empty room a dialogue paragraph has no speaker until a local joins.
+    // Never turn a name in the story into evidence of attendance.
+    const unowned = { value: null, issue: "unknown_speaker" as const };
+    // A separate arrival line can introduce only the next uncaptioned paragraph
+    // of a solo action. Never join across another control or attribute a named turn.
+    if (
+      meet &&
+      meet[3].includes("\n") &&
+      (readset.scenePassage.actors.length ||
+        /^\s*(?:\[|[^:"“”\n]{1,100}:)/u.test(meet[4]) ||
+        !meet[4].trim() ||
+        !/^(?:\s*$|\r?\n[ \t]*\r?\n)/u.test(content.slice(meet.index + meet[0].length)))
+    )
+      return unowned;
+    if (readset.scenePassage.meetLocal) {
+      const before = content.slice(0, meet ? meet.index : undefined);
+      // A wrapped line can merge with its continuation during parsing. Do not
+      // match it to an earlier sentence and grant a witness retroactively.
+      if (meet && before.includes(meet[4].trim())) return unowned;
+      for (const line of before.split(/\r?\n/u)) {
+        // Room controls may quote the complete stored detail. A quoted sign
+        // belongs in descriptive prose, never a captioned speaker turn.
+        if (/^\[(?:room|remove|repair) /u.test(line.trim()) || !/(?:"[^"\n]+"|“[^”\n]+”)/u.test(line)) continue;
+        const caption = /^\s*([^:"“”\[\]]{1,100}):\s*["“]/u.exec(line)?.[1];
+        if (
+          !readset.scenePassage.actors.length ||
+          (caption &&
+            !directory.resolveAlias(caption) &&
+            readset.npcCandidates.some(({ npc }) => npcNameKey(npc.name) === npcNameKey(caption)))
+        )
+          return unowned;
+      }
+    }
     const text = meet
-      ? content.slice(0, meet.index) + "\n\n" + meet[3] + content.slice(meet.index + meet[0].length)
+      ? content.slice(0, meet.index) + "\n\n" + meet[4] + content.slice(meet.index + meet[0].length)
       : content;
     const playerName = readset.prosePlayerName;
     const key = npcNameKey(playerName ?? "");
@@ -431,13 +466,15 @@ export function decodeTaggedSceneReply(
         : undefined,
       !readset.source.scene.unawareOccupants?.length && !meet,
       readset.wishOutcomes,
+      readset.agendaOptions,
     );
-    if (!meet || !answer.value || !readset.localNpcBeats) return answer;
+    if (!meet || !answer.value) return answer;
+    if (!readset.localNpcBeats) return unowned;
     const name = meet[1].trim(),
       label = meet[2].trim();
     const matches = readset.npcCandidates.filter(({ npc }) => npcNameKey(npc.name) === npcNameKey(name));
     const visible = answer.value.segments.filter(
-      (line) => line.kind === "narration" && !line.narratorOnly && line.text === meet[3].trim(),
+      (line) => line.kind === "narration" && !line.narratorOnly && line.text === meet[4].trim(),
     );
     if (
       !name ||
@@ -446,7 +483,7 @@ export function decodeTaggedSceneReply(
       matches.length > 1 ||
       readset.source.scene.participants.some((person) => npcNameKey(person.name) === npcNameKey(name))
     )
-      return answer;
+      return unowned;
     const existing = matches[0];
     const at = "segment-" + answer.value.segments.indexOf(visible[0]);
     const draft = sceneInputComposition(readset.source);

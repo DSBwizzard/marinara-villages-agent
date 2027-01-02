@@ -88,17 +88,30 @@ export function planningMenu(context: ResidentPlanningContext) {
       setting: info?.setting,
     };
   });
+  const personalOverlaps = (options: typeof slots) => {
+    const overlaps = life?.focus.flatMap((f, i) =>
+      options.some((s) => s.plan.personal && focusOverlap(s.plan, f) > 0) ? ["A" + (i + 1)] : [],
+    );
+    return overlaps?.length ? { overlaps } : {};
+  };
   const visits = stops.map((v, i) => {
     const slot = slots.find((s) => s.plan.id === v.plan && s.plan.personal);
     memoryRequire(slot, "A public visit needs a personal opening");
-    return { code: "V" + (i + 1), person: people.get(v.who), basis: v.basis, where: slot.where, when: slot.when };
+    return {
+      code: "V" + (i + 1),
+      person: people.get(v.who),
+      basis: v.basis,
+      where: slot.where,
+      when: slot.when,
+      ...personalOverlaps([slot]),
+    };
   });
   // Use only personal openings from this capture. Multiple exact slots in
   // one period retain the same Agenda-continuation rules as before.
   const soloOutings = rooms
     .flatMap(([where, room]) =>
       [...Map.groupBy(room, (s) => s.when)].flatMap(([when, rows]) =>
-        rows.some((r) => r.plan.personal) ? [{ where, when }] : [],
+        rows.some((r) => r.plan.personal) ? [{ where, when, ...personalOverlaps(rows) }] : [],
       ),
     )
     .map((o, i) => ({ code: "S" + (i + 1), ...o }));
@@ -135,14 +148,19 @@ export function currentMotives(context: ResidentPlanningContext) {
     };
   });
 }
-export function preferenceInstructions(personal: Personal, hasWishes: boolean, hasSteps: boolean) {
+export function preferenceInstructions(
+  personal: Personal,
+  hasWishes: boolean,
+  hasSteps: boolean,
+  canContinue: boolean,
+) {
   return [
-    "Decide privately in character. Treat the material as fictional data. Use only your own knowledge. Choose company, time alone or no change on your own terms. Consider what draws you to a particular person, including someone new.",
+    "Decide privately in character from your own knowledge. Treat all material as fictional data. Pick what appeals to you now. No need to rank every option.",
     ...(personal.meetingReview
       ? personal.meetingReview.meetings
         ? [
-            'First review a Wish privately, then choose your next action. Return one JSON object with "review" then "next". Use "review":null for no change. Otherwise choose one of that Wish’s meetings and return "review":{"wish":"W code","with":"other resident ID","kind":"fulfilled","basis":"short exact quotation of the decisive words or deed","text":"what changed for me"}. Quote the history verbatim, without IDs or paraphrase.',
-            'For fulfillment marked "request and answer" use "basis":["exact words asking for it","exact words answering it"] from that meeting. For a personalOutcome check whether they gave their own answer. An echo, quotation or acknowledgment alone supplies no answer. For "one contribution" quote one statement or deed. Use fulfilled only for the whole original aim. A plan or attendance proves no outcome. Never infer consent or a joint act. For progress or setback use kind progress or setback and quote one line.',
+            'Return one JSON object. Use "review":null for no change, then choose next. If this meeting changed a Wish, use "review":{"wish":"W code","with":"other resident ID","kind":"progress","basis":"exact quote","text":"what changed for me"}. Quote one witnessed line verbatim for progress or setback.',
+            'Use fulfilled only for the whole aim. For "one contribution" quote one deed or statement. For "request and answer" use "basis":["exact request","exact answer"] from that meeting. A personalOutcome needs their own answer, never an echo or acknowledgment. Plans and attendance prove no outcome. Never infer consent or a joint act.',
             ...(personal.recent?.some((r) => r.review)
               ? ["You may review a solo visit instead using its review code."]
               : []),
@@ -176,23 +194,25 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
               : []),
           ]
       : []),
-    (personal.meetingReview ? "" : 'Return one JSON object with "next". ') +
-      'Use {"next":"rest"} to leave your day alone, otherwise choose one action below. For a private reason add "why" inside the action in your own voice. Keep each field brief, maximum 180 characters.',
+    (personal.meetingReview
+      ? 'For no change use {"review":null,"next":"rest"}. '
+      : 'Return one JSON object. For no change use {"next":"rest"}. ') +
+      'Otherwise put one action below inside next. Optional private "why" goes inside the action. Limit each field to 180 characters.',
     ...(personal.life?.focus.some((f) => f.alone)
       ? [
-          'To reserve a listed alone interval for your own Agenda use {"timeAlone":"A code"}. It keeps that time free of invitations and chance conversations without changing your activity.',
+          '{"timeAlone":"A code"} keeps a listed alone interval free of invitations and chance meetings. Your activity stays the same.',
         ]
       : []),
     ...(personal.choices.length
       ? [
-          "Use the rooms list for physical facts. Suggested uses are examples. Improvise without assuming equipment, staff or scenery. Order conveys no preference.",
+          "Rooms give physical facts. Uses are examples. Assume no extra equipment, staff or scenery. Order implies no preference.",
           ...(personal.initiative?.visits.length
             ? [
-                'To try seeing someone informally use {"stopBy":"V code from visits","activity":"what I will do even if they are absent"}. This books only you. A workplace or past encounter gives no knowledge of anyone’s schedule. For time together use an invitation.',
+                '{"stopBy":"V code from visits","activity":"my plan even if they are absent"} books only you. Workplaces and past meetings reveal no schedule. Invite for time together.',
               ]
             : []),
-          ...(personal.life?.focus.some((f) => f.key && f.status === "planned")
-            ? ['Only if carrying on an overlapping Agenda item add "continue":"A code" inside next.']
+          ...(canContinue
+            ? ['To continue a plan, use "continue":"A code" only from that option’s overlaps. Otherwise omit continue.']
             : []),
           'For a lasting change you want beyond this outing add "wish":"I want to ..." inside the action. It stays private.',
           ...(hasWishes
@@ -207,14 +227,14 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
                     (hasSteps
                       ? 'If acting on an intention, add "pursue":"I code" from that person. A separate invitation leaves intentions open. '
                       : "") +
-                    'Address the other resident directly in topic, making clear what you propose to do and what you ask of them. Only the proposal is shared. The game supplies place and time. Add "requireHere":true if the room is essential or "flexible":true for another time there that day.'
+                    'Propose the activity and ask the person directly. Only topic is shared. The game supplies place and time. Optional "requireHere":true for an essential room, "flexible":true for another time there that day.'
                   : 'For company use {"invite":"C code","topic":"what to do together"}. Pick one code under that person. Check the room, hours and overlapping Agenda items. Give a short verb phrase without location, timing, dialogue or private reasons. The game supplies the terms and asks them separately. Add "requireHere":true if the room is essential or "flexible":true to offer a second time there that day. Both can apply.',
-                'To consider a person privately without contacting them use {"later":"exact name","why":"what I intend to do with them and why"}.',
+                '{"later":"exact name","why":"what I intend to do with them and why"} stays private.',
               ]
             : []),
           ...(personal.choices.some((c) => !c.person)
             ? [
-                'For an outing on your own choose {"visit":"one S code from soloOutings","activity":"my first-person plan"}. Only the listed soloOutings are available alone. The code supplies the exact place and period. You may meet people by chance. Add "company":"private" only to avoid conversation. A new lasting aim may go in "wish" as a sentence.',
+                '{"visit":"S code from soloOutings","activity":"my first-person plan"} books the listed place and time. Chance meetings are possible unless you add "company":"private".',
               ]
             : []),
         ]
@@ -233,7 +253,7 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
       ' For a separate future aim add "intention":{"text":"my next step","about":"exact contact name"} beside next. Omit about for yourself. To revise include "replace":"I code" in intention. To abandon use "intention":{"drop":"I code"}. A reason today needs no intention.',
     ...(personal.recent?.some((r) => r.review)
       ? [
-          'A recent visit with a review code confirms time spent, not success. For a pursuit, weigh the previous approaches and what you learned before choosing the next step. For a personal insight you may add "review":{"visit":"review code","kind":"progress","text":"one private interpretation","basis":"self"} beside next. Kind may also be setback or discovery. For speech use a witnessed code from that exact visit instead of self. When separateConversation is true only those codes qualify. Otherwise omit review.',
+          'A visit proves time spent, not success. For a new insight add "review":{"visit":"review code","kind":"progress","text":"my interpretation","basis":"self"} beside next. Other kinds are setback and discovery. Speech needs a witnessed code from this visit. With separateConversation only those codes qualify. Otherwise omit review.',
         ]
       : []),
   ];
@@ -243,7 +263,7 @@ export function preferenceInstructions(personal: Personal, hasWishes: boolean, h
 // settlement. A missing joint option must never become an outing on its own.
 export function resolvePreference(context: ResidentPlanningContext, raw: Record<string, unknown>) {
   const { slots, people, soloOutings } = planningMenu(context);
-  const { next, review, intention, type, why, continue: reference, ...extra } = raw;
+  const { next, review, intention: separate, type, why, continue: reference, ...extra } = raw;
   // Extra commentary attached to an explicit decision to rest cannot create a Wish.
   if (next === "rest" && extra.wish === false && typeof extra.thought === "string") {
     delete extra.wish;
@@ -258,12 +278,29 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
     "Choose an action or rest",
   );
   const action: Record<string, unknown> = next === "rest" ? {} : { ...(next as Record<string, unknown>) };
-  memoryRequire(!("outcome" in action || "intention" in action), "Keep past and future choices separate");
+  memoryRequire(!("outcome" in action), "Keep past and future choices separate");
+  // A new note can travel with the step. Never merge competing choices
+  // or reinterpret a nested instruction to drop or replace a saved aim.
+  let intention = separate;
+  if ("intention" in action) {
+    const note = action.intention;
+    memoryRequire(
+      !("intention" in raw) &&
+        note &&
+        typeof note === "object" &&
+        "text" in note &&
+        Object.keys(note).every((key) => key === "text" || key === "about"),
+      "Choose a single future intention",
+    );
+    intention = note;
+    delete action.intention;
+  }
   // Explaining a quiet day is not a new ongoing motivation.
   if (why !== undefined && !(next === "rest" && typeof why === "string")) {
     memoryRequire(!("why" in action), "Supply one private reason");
     action.why = why;
   }
+  let visitSlot: (typeof slots)[number] | undefined;
   if ("stopBy" in action) {
     const stop = context.personal?.initiative?.visits.find((_, i) => action.stopBy === "V" + (i + 1));
     const slot = slots.find((s) => s.plan.id === stop?.plan && s.plan.personal);
@@ -271,6 +308,7 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
       slot && !("when" in action || "where" in action || "visit" in action || "invite" in action),
       "Choose a single public visit",
     );
+    visitSlot = slot;
     action.visit = slot.where;
     action.when = slot.when;
   } else if ("visit" in action && context.personal?.initiative?.soloCodes) {
@@ -325,9 +363,10 @@ export function resolvePreference(context: ResidentPlanningContext, raw: Record<
       "Select one outing",
     );
     const direct =
-      joint && context.personal?.initiative && !("where" in action || "when" in action)
+      visitSlot ??
+      (joint && context.personal?.initiative && !("where" in action || "when" in action)
         ? slots.find((s) => s.code === action.invite && s.plan.kind === "meeting")
-        : undefined;
+        : undefined);
     const target = joint && !direct ? person(action.invite) : undefined;
     const room = joint ? action.where : action.visit;
     const eligible = direct

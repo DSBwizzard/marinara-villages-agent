@@ -498,7 +498,7 @@ async function main() {
     availability: "online",
     zoneId: "community",
   }));
-  await assert.rejects(crowded.service.refreshZoneParticipants(crowded.saved, true), /Five residents/);
+  await assert.rejects(crowded.service.refreshZoneParticipants(crowded.saved, true), /This Zone is full\./);
   assert(!crowded.calls.includes("change:same"));
   const claim = fixture("claim"),
     venue = claim.world.venues[0]!,

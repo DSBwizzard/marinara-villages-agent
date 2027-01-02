@@ -99,6 +99,9 @@ export function ResidentsScreen({
     });
     const wishInspection = <VillagerWishJournal request={request} characterId={personProfile.actorId} inspect />;
     const agendaStatus = selectedAgendas[0]?.agenda;
+    const basic = snapshot?.foundingPreparation?.basicAgendas?.find(
+      (entry) => entry.characterId === personProfile.actorId,
+    );
     const agendaJob = snapshot?.backgroundWork?.find(
       ({ kind, subjectId }) => kind === "agenda" && subjectId === personProfile.actorId,
     );
@@ -107,7 +110,7 @@ export function ResidentsScreen({
     const preparingAgenda = agendaJob
       ? ["queued", "running"].includes(agendaJob.status)
       : agendaStatus?.personalizationPending && !agendaFailure;
-    const canRetryAgenda = !preparingAgenda && (failedAgendaJob || !!agendaFailure);
+    const canRetryAgenda = !preparingAgenda && (!!basic || failedAgendaJob || !!agendaFailure);
     const failureDetail =
       agendaJob?.failure?.cause === "output_limit" || agendaFailure?.startsWith("Response reached the output limit")
         ? "The model’s reply was cut short."
@@ -116,7 +119,9 @@ export function ResidentsScreen({
           : agendaFailure;
     const agendaInspection = (
       <div className={`${ELEMENT_TAG}-agenda-actions${canRetryAgenda ? ` ${ELEMENT_TAG}-dossier-warning` : ""}`}>
-        {canRetryAgenda ? (
+        {basic && !preparingAgenda ? (
+          <p>{basic.name} follows a basic routine. Retrying pauses play and may use model credits.</p>
+        ) : canRetryAgenda ? (
           <div className={`${ELEMENT_TAG}-agenda-warning-copy`}>
             <ErrorNotice
               action="agenda"
@@ -156,14 +161,12 @@ export function ResidentsScreen({
           visitorActions={
             visitor?.met ? (
               <>
-                {visitor.visit && snapshot?.visitorNotice ? (
+                {visitor.visit?.venueId && snapshot ? (
                   <button
                     type="button"
                     onClick={async () => {
                       if (!(await canLeaveDocument())) return;
-                      const venue = snapshot.settings.venues.find(
-                        (entry) => entry.id === snapshot.visitorNotice?.venueId,
-                      );
+                      const venue = snapshot.settings.venues.find((entry) => entry.id === visitor.visit?.venueId);
                       if (venue) openVenue(venue);
                     }}
                   >

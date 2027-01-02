@@ -213,7 +213,14 @@ export function useReadingPages(
     sliceReadingNodes(nodes, page.start, page.end),
     reveal && index === 0 ? readingKey : undefined,
   );
-  return { ...passage, index, count: pages.length, move, visibleEnd: page.start + readingText(passage.nodes).length };
+  return {
+    ...passage,
+    measured: layout.key === readingKey && layout.pages.length > 0,
+    index,
+    count: pages.length,
+    move,
+    visibleEnd: page.start + readingText(passage.nodes).length,
+  };
 }
 
 /** Reveal the opening passage of a retried reply at Game mode's default pace. */

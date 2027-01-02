@@ -1,9 +1,10 @@
-import { decisionCode, decisionLabel } from "../../domain/rules/resident-decisions.js";
+import { decisionLabel } from "../../domain/rules/resident-decisions.js";
 import type { VillageRoutes } from "../../adapters/http/routes.js";
 import type { Job } from "../../domain/models/background-model.js";
 import { isResidentSourceFailure, supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
 import {
   backgroundRecoveryState,
+  canChooseCurrentWeek,
   catchupGenerationRetry,
   savedCatchupApplication,
 } from "../../domain/rules/work-recovery.js";
@@ -82,12 +83,16 @@ export function registerBackgroundRoutes(
   async function agendaView(): Promise<AgendaCatchupView | null> {
     const state = await readVillageSnapshot();
     const { residents, ready, prepared, start, today } = agendaCoverage(state, villageNow());
-    if (prepared.length === residents.length) return null;
+    // A failed first Agenda still has a usable routine, but no dated plans.
+    const missingInitial = state.villagers.filter(
+      (resident) => resident.agenda?.personalizationFailure && !residents.includes(resident),
+    );
+    if (prepared.length === residents.length && !missingInitial.length) return null;
     const expired = ready.length !== residents.length;
     const finished = expired ? ready : prepared;
     const jobs = await backgroundWorkSummaries();
     const retryable = ["failed", "interrupted", "paused"];
-    const relevant = residents
+    const relevant = (prepared.length === residents.length ? missingInitial : residents)
       .filter((resident) => !finished.includes(resident))
       .flatMap((resident) => {
         const weeklyId = backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation });
@@ -104,7 +109,7 @@ export function registerBackgroundRoutes(
       state.returnCatchup?.batch && ["queued", "running", "failed"].includes(state.returnCatchup.batch.status);
     const needsAttention = (job: Pick<(typeof jobs)[number], "status" | "connectionPaused">) =>
       retryable.includes(job.status) && (job.status !== "paused" || job.connectionPaused || !reviewing);
-    const failed = relevant.find(({ job }) => needsAttention(job));
+    const failed = relevant.find(({ job }) => !job.foundingTask && needsAttention(job));
     let retryReason: string | undefined;
     for (const { job: candidate } of relevant) {
       if (candidate.kind !== "agenda" || candidate.attempt < 2 || !["queued", "running"].includes(candidate.status))
@@ -127,6 +132,17 @@ export function registerBackgroundRoutes(
           )
         : undefined;
     const job = failed?.job ?? (legacySummary && needsAttention(legacySummary) ? legacySummary : undefined);
+    const weekly =
+      failed?.job.kind === "weekly-agenda"
+        ? await backgroundJobSnapshot("weekly-agenda", failed.resident.incarnation)
+        : null;
+    const currentWeek =
+      weekly &&
+      weekly.instanceId === job?.instanceId &&
+      weekly.seed === state.seed &&
+      !reviewing &&
+      !calendarReplay(state, today) &&
+      canChooseCurrentWeek(weekly);
     const reason = job?.failure;
     let admissionPending = false;
     if (expired && !job && !reviewing && !calendarReplay(state, today)) {
@@ -153,7 +169,8 @@ export function registerBackgroundRoutes(
     return {
       expired,
       completed: finished.length,
-      total: residents.length,
+      total: residents.length + missingInitial.length,
+      ...(missingInitial.length ? { basic: missingInitial.map((resident) => resident.cardSnapshot.name) } : {}),
       ...(legacySummary?.status === "running" ||
       relevant.some(({ job }) => job.status === "running" || job.status === "queued")
         ? { working: true as const }
@@ -164,11 +181,16 @@ export function registerBackgroundRoutes(
         ? {
             failure: {
               name: failed?.resident.cardSnapshot.name ?? "",
+              ...(currentWeek ? { currentWeek: true as const } : {}),
               message:
-                reason?.message.startsWith("Not enough variety") ||
-                reason?.message.startsWith("The model returned too few")
-                  ? reason.message
-                  : (catchupFailureMessage(reason?.cause, true) ?? "The Agenda couldn’t be prepared."),
+                reason?.cause === "unknown_request" ||
+                job.status === "interrupted" ||
+                reason?.cause === "provider_exception"
+                  ? "The previous Agenda request may have used model credits."
+                  : reason?.message.startsWith("Not enough variety") ||
+                      reason?.message.startsWith("The model returned too few")
+                    ? reason.message
+                    : (catchupFailureMessage(reason?.cause, true) ?? "The Agenda couldn’t be prepared."),
               id: job.id,
               expectedAttempt: job.attempt,
               expectedInstanceId: job.instanceId,
@@ -367,7 +389,7 @@ export function registerBackgroundRoutes(
           requests: state.eventAttempts?.requests?.filter((row) => row.wallTime > Date.now() - 86_400_000).length ?? 0,
           events: (state.eventAttempts?.decisions ?? [])
             .map(({ simulationId, at, kind, people, result, updates, historical, source }) => ({
-              outcome: decisionCode(result),
+              outcome: result,
               newWishes: source?.newWishes ?? 0,
               at,
               kind: decisionLabel(kind),
@@ -498,6 +520,7 @@ export function registerBackgroundRoutes(
       actionId?: unknown;
       expectedInstanceId?: unknown;
       simulationAction?: "skip" | "recover" | "retry";
+      weekChoice?: "routine" | "renew";
       startingHistoryReview?: unknown;
     };
   }>("/background/retry", async (request, reply) => {
@@ -514,6 +537,8 @@ export function registerBackgroundRoutes(
         !["skip", "recover", "retry"].includes(request.body.simulationAction)
       )
         throw badRequest("Choose a simulation action.");
+      if (request.body.weekChoice !== undefined && !["routine", "renew"].includes(request.body.weekChoice))
+        throw badRequest("Choose how to prepare this week.");
       if (Object.hasOwn(request.body, "startingHistoryReview"))
         throw badRequest("Use the saved starting-history review action.");
       const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
@@ -538,6 +563,7 @@ export function registerBackgroundRoutes(
         undefined,
         undefined,
         request.body.simulationAction,
+        request.body.weekChoice,
       );
       return await buildVillageSnapshot();
     } catch (error) {

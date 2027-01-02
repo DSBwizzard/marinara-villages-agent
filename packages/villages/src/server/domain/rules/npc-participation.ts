@@ -50,6 +50,8 @@ export const npcAdmissionFields = {
 };
 export type NpcAdmissionRequest = z.infer<z.ZodObject<typeof npcAdmissionFields>>;
 export const DEFAULT_NPC_LABEL = "Stranger";
+export const usefulNpcRole = (name: string, role: string) =>
+  !!role.trim() && ![npcNameKey(name), npcNameKey(DEFAULT_NPC_LABEL), "encountered here"].includes(npcNameKey(role));
 export const unfamiliarNpcLabel = (npc: Pick<NpcIdentity, "name" | "label">) =>
   npc.label && npcNameKey(npc.label) !== npcNameKey(npc.name) ? npc.label : DEFAULT_NPC_LABEL;
 const escapeNpcName = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

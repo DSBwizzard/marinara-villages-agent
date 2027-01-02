@@ -5,6 +5,7 @@ import { MapStage } from "./MapStage.js";
 import { ExplorationNavigation, MapIcon } from "./villages-exploration.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
+import { VillageIcon } from "../../shared/VillageIcon.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { HomeDateWeather, placeSpot } from "../../shared/presentation.js";
 import { RetainedView } from "../../shared/RetainedView.js";
@@ -13,6 +14,7 @@ import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PlacesDirectory } from "./PlacesDirectory.js";
+import { PlayerAgenda } from "../residents/PlayerAgenda.js";
 
 type MarkerDraft = {
   mapId: string;
@@ -72,14 +74,33 @@ export function ExplorationScreen({
   } = controller;
   useLetterFont("lora");
   const inScene = !!room && room.status !== "closed";
-  const showAllMaps = overviewRequested && !inScene && !mobile;
+  const [agendaOpen, setAgendaOpen] = useState(false);
+  const showAllMaps = overviewRequested && !inScene;
   const directoryVenue = useRef<string | null>(null);
-  const mapChoice = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRoot = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  function closeHeaderMenu() {
+    setMenuOpen(false);
+    menuButton.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => {
+    if (!menuOpen) return;
+    const dismiss = (event: Event) => {
+      if (menuRoot.current && !event.composedPath().includes(menuRoot.current)) setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss, true);
+    };
+  }, [menuOpen]);
   const mapHeading = useRef<HTMLHeadingElement>(null);
   const choosingMap = useRef(showAllMaps);
   useEffect(() => {
     if (showAllMaps) mapHeading.current?.focus({ preventScroll: true });
-    else if (choosingMap.current) mapChoice.current?.focus({ preventScroll: true });
+    else if (choosingMap.current) menuButton.current?.focus({ preventScroll: true });
     choosingMap.current = showAllMaps;
   }, [showAllMaps]);
   const [markerDraft, setMarkerDraft] = useState<MarkerDraft | null>(null);
@@ -211,9 +232,9 @@ export function ExplorationScreen({
       onChoose={(tab, button) => {
         explorationOrigin.current = button;
         explorationReturnTab.current = tab;
+        setShowAllMaps(false);
         if (tab === "map") {
           closeExploration();
-          setShowAllMaps(false);
         } else if (tab === "places") {
           setExploreSheet({ tab: "places" });
         } else {
@@ -248,23 +269,78 @@ export function ExplorationScreen({
           )}
         </span>
         {!mobile && !markerDraft ? navigation : null}
-        <span className={`${ELEMENT_TAG}-home-bar-actions`}>
+        <div
+          className={ELEMENT_TAG + "-home-bar-actions"}
+          ref={menuRoot}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && menuOpen) {
+              event.preventDefault();
+              event.stopPropagation();
+              closeHeaderMenu();
+            }
+          }}
+        >
           <button
             type="button"
-            className={ELEMENT_TAG + "-mailbox-launch"}
-            aria-label={snapshot?.mailboxUnread ? "Mailbox, unread mail" : "Mailbox"}
-            title="Mailbox"
+            ref={menuButton}
+            className={ELEMENT_TAG + "-menu-launch"}
+            aria-label={snapshot?.mailboxUnread ? "Village menu, unread mail" : "Village menu"}
+            title="Village menu"
+            aria-expanded={menuOpen}
             disabled={!!markerDraft}
-            onClick={() => controller.setMailboxOpen(true)}
+            onClick={() => setMenuOpen(!menuOpen)}
           >
-            <svg className="mari-rgb-static-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="3" y="5" width="18" height="14" rx="2" />
-              <path d="m3 6 9 7 9-7" />
-            </svg>
-            {snapshot?.mailboxUnread ? <span className={ELEMENT_TAG + "-mailbox-dot"} aria-hidden="true" /> : null}
+            <MapIcon name="menu" />
+            {snapshot?.mailboxUnread && !menuOpen ? (
+              <span className={ELEMENT_TAG + "-mailbox-dot"} aria-hidden="true" />
+            ) : null}
           </button>
-        </span>
+          {menuOpen && (
+            <nav className={ELEMENT_TAG + "-header-menu"} aria-label="Village menu">
+              <button
+                type="button"
+                disabled={busy || !snapshot}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  closeHeaderMenu();
+                  setAgendaOpen(true);
+                }}
+              >
+                <VillageIcon name="calendar" />
+                Agenda
+              </button>
+              <button
+                type="button"
+                aria-label={snapshot?.mailboxUnread ? "Mailbox, unread mail" : "Mailbox"}
+                onClick={() => {
+                  closeHeaderMenu();
+                  controller.setMailboxOpen(true);
+                }}
+              >
+                <VillageIcon name="mailbox" />
+                Mailbox
+                {snapshot?.mailboxUnread ? <span className={ELEMENT_TAG + "-mailbox-dot"} aria-hidden="true" /> : null}
+              </button>
+              {!inScene && (
+                <button
+                  type="button"
+                  disabled={busy || !snapshot}
+                  onClick={() => {
+                    closeHeaderMenu();
+                    setOpenPlaceId(null);
+                    setExploreSheet(null);
+                    setShowAllMaps(true);
+                  }}
+                >
+                  <MapIcon name="map" />
+                  Maps
+                </button>
+              )}
+            </nav>
+          )}
+        </div>
       </div>
+      {agendaOpen && snapshot ? <PlayerAgenda onClose={() => setAgendaOpen(false)} /> : null}
       {placingPlace || markerDraft ? (
         <div className={ELEMENT_TAG + "-maps-toolbar"}>
           {placingPlace ? (
@@ -325,6 +401,7 @@ export function ExplorationScreen({
           {snapshot ? (
             <PlacesDirectory
               key={snapshot.worldScope}
+              discover={exploreSheet?.discover}
               snapshot={snapshot}
               mapId={selectedMap?.id ?? ""}
               mobile={mobile}
@@ -375,20 +452,40 @@ export function ExplorationScreen({
               <h2 tabIndex={-1} ref={mapHeading}>
                 Maps
               </h2>
+              {!mobile && selectedMap && !placingPlace ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setShowAllMaps(false);
+                    startMarkers();
+                  }}
+                >
+                  {hasSavedMarkers ? "Resume marker edits" : "Move markers"}
+                </button>
+              ) : null}
               <button type="button" onClick={() => openMenu("village")}>
                 Manage maps
               </button>
             </div>
             <div className={ELEMENT_TAG + "-maps-grid"}>
-              {(snapshot?.settings.maps ?? []).map((map) => (
-                <button type="button" key={map.id} onClick={() => setSelectedMapId(map.id)}>
-                  <ArtworkImage src={map.artwork.url} alt="" tile />
-                  <strong>{map.name}</strong>
-                  <small>
-                    {snapshot.settings.venues.filter((venue) => venue.presentation.mapId === map.id).length} Venues
-                  </small>
-                </button>
-              ))}
+              {snapshot?.settings.maps.map((map) => {
+                const count = snapshot.settings.venues.filter((venue) => venue.presentation.mapId === map.id).length;
+                return (
+                  <button
+                    type="button"
+                    key={map.id}
+                    aria-current={map.id === selectedMap?.id ? "true" : undefined}
+                    onClick={() => setSelectedMapId(map.id)}
+                  >
+                    <ArtworkImage src={map.artwork.url} alt="" tile />
+                    <strong>{map.name}</strong>
+                    <small>
+                      {count} {count === 1 ? "Venue" : "Venues"}
+                    </small>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
@@ -398,46 +495,6 @@ export function ExplorationScreen({
                 <button type="button" className={`${ELEMENT_TAG}-map-scene-return`} onClick={returnToScene}>
                   <span aria-hidden="true">←</span> Return to Scene
                 </button>
-              ) : !mobile && !markerDraft && !arrival ? (
-                <div className={`${ELEMENT_TAG}-map-tools`}>
-                  <button
-                    type="button"
-                    aria-label={selectedMap ? `Switch map, ${selectedMap.name}` : "Switch map"}
-                    ref={mapChoice}
-                    disabled={busy}
-                    onClick={() => setShowAllMaps(true)}
-                  >
-                    <MapIcon name="map" />
-                    <span>
-                      <strong>Switch map</strong>
-                      {selectedMap ? <small>{selectedMap.name}</small> : null}
-                    </span>
-                  </button>
-                  <details
-                    onClick={(event) => {
-                      if (event.target instanceof Element && event.target.closest("button"))
-                        event.currentTarget.open = false;
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.currentTarget.open = false;
-                        event.currentTarget.querySelector("summary")?.focus();
-                      }
-                    }}
-                  >
-                    <summary role="button" aria-label="Map options">
-                      <MapIcon name="more" />
-                    </summary>
-                    <div className={`${ELEMENT_TAG}-map-options`}>
-                      {selectedMap ? (
-                        <button type="button" disabled={busy} onClick={startMarkers}>
-                          {hasSavedMarkers ? "Resume marker edits" : "Move markers"}
-                        </button>
-                      ) : null}
-                    </div>
-                  </details>
-                </div>
               ) : null}
               <div className={`${ELEMENT_TAG}-home-map-viewport`}>
                 <MapStage
@@ -519,7 +576,25 @@ export function ExplorationScreen({
                       {lastSceneEnding ? <p className={`${ELEMENT_TAG}-status`}>{lastSceneEnding}</p> : null}
                     </div>
                   ) : null}
-                  {!places.length ? <div className={ELEMENT_TAG + "-maps-empty"}>No Venues on this map.</div> : null}
+                  {!places.length && !markerDraft && !placingPlace ? (
+                    <div className={ELEMENT_TAG + "-maps-empty"}>
+                      No Venues on this map.{" "}
+                      {selectedMap && !inScene ? (
+                        <button
+                          type="button"
+                          className={ELEMENT_TAG + "-button"}
+                          disabled={busy}
+                          onClick={(event) => {
+                            explorationOrigin.current = event.currentTarget;
+                            explorationReturnTab.current = "places";
+                            setExploreSheet({ tab: "places", discover: selectedMap.id });
+                          }}
+                        >
+                          Explore
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </MapStage>
               </div>
             </div>

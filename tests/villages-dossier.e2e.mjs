@@ -63,6 +63,7 @@ await withBrowser(browser, async () => {
           firstMetAt: "2026-11-09T12:00:00.000Z",
           visitsEnabled: true,
           visit: {
+            venueId: village.settings.venues[0].id,
             arrivedAt: "2026-11-09T12:00:00.000Z",
             leavesAt: "2026-11-11T17:00:00.000Z",
             offerHome: false,
@@ -330,7 +331,10 @@ await withBrowser(browser, async () => {
         path = requestUrl.pathname;
       if (request.method() === "GET")
         reads.push(
-          path.endsWith("/agendas") && requestUrl.searchParams.has("characterId") ? path + requestUrl.search : path,
+          path.endsWith("/agendas") &&
+            (requestUrl.searchParams.has("characterId") || requestUrl.searchParams.has("player"))
+            ? path + requestUrl.search
+            : path,
         );
       else if (!path.endsWith("/background/presence") && !path.endsWith("/reconcile"))
         writes.push({ path, method: request.method(), body: request.postDataJSON() });
@@ -367,7 +371,7 @@ await withBrowser(browser, async () => {
               fromId: "player",
               text: body.text,
               at: now,
-              status: "pending",
+              status: "delivered",
               read: false,
               replyPending: false,
             });
@@ -394,6 +398,7 @@ await withBrowser(browser, async () => {
             const source = mailbox.threads
               .find((thread) => thread.id === threadId)
               .messages.find((message) => message.id === messageId);
+            source.status = "delivered";
             source.retryAvailable = false;
             delete source.error;
           }
@@ -455,7 +460,10 @@ await withBrowser(browser, async () => {
         };
       } else if (path.endsWith("/rooms/active")) value = { session: null };
       else if (path.endsWith("/catalog")) value = { characters: [] };
-      else if (path.endsWith("/agendas") && requestUrl.searchParams.has("characterId"))
+      else if (
+        path.endsWith("/agendas") &&
+        (requestUrl.searchParams.has("characterId") || requestUrl.searchParams.has("player"))
+      ) {
         value = {
           visibility: requestUrl.searchParams.get("inspect") === "true" ? "inspect" : "known",
           days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map(
@@ -485,7 +493,16 @@ await withBrowser(browser, async () => {
             }),
           ),
         };
-      else if (path.endsWith("/relationships/inspect"))
+        if (requestUrl.searchParams.has("player"))
+          value = {
+            worldScope: village.worldScope,
+            residents: [{ id: "mara", name: "Mara" }],
+            days: value.days.map(({ blocks, ...d }) => ({
+              ...d,
+              entries: blocks.map((e) => ({ ...e, name: "Mara", actorId: "mara" })),
+            })),
+          };
+      } else if (path.endsWith("/relationships/inspect"))
         value = {
           processing: [
             {
@@ -947,33 +964,29 @@ await withBrowser(browser, async () => {
     await expect(overview.getByText("Mara and Eli are friends")).toHaveCount(0);
     await expect(overview.getByText("Learn to swim")).toHaveCount(0);
     await expect(overview.getByText("Often reads at the Mill")).toHaveCount(0);
-    if (exerciseActions) {
-      const planner = overview.getByRole("group", { name: "Day planner", exact: true });
+    const agendaLink = overview.getByRole("button", { name: "View in Agenda" });
+    await expect(overview.getByRole("group", { name: "Day planner" })).toHaveCount(0);
+    if (exerciseActions || width === 1440) {
+      await agendaLink.click();
+      const planner = page.getByRole("dialog", { name: "Agenda", exact: true });
+      await expect(planner.getByRole("button", { name: "Mara", exact: true })).toBeVisible();
+      await expect(planner.getByRole("button", { name: /Review maps/ })).toBeVisible();
+      await expect(planner).not.toContainText("PRIVATE");
       await planner.getByRole("button", { name: "Tuesday, Nov 17" }).click();
-      const pm = planner.getByRole("group", { name: "PM", exact: true });
-      await expect(pm.getByRole("button")).toHaveCount(1);
-      const disclosed = pm.getByRole("button", { name: "4:00–5:00 PM, Sort maps, The Mill", exact: true });
-      await expect(disclosed).toBeVisible();
+      await expect(planner.getByRole("button", { name: /Review maps/ })).toHaveCount(0);
       await planner.screenshot({ path: resolve(output, `agenda-discoveries-${width}-${height}.png`) });
-      await disclosed.click();
-      await expect(overview.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill");
-      await planner.getByRole("button", { name: "Monday, Nov 16" }).click();
+      await planner.getByRole("button", { name: /Sort maps/ }).click();
+      const detail = page.getByRole("dialog", { name: "Mara", exact: true });
+      await expect(detail).toContainText("4:00–5:00 PM");
+      await detail.getByRole("button", { name: "Close", exact: true }).click();
+      await planner.getByRole("button", { name: "Close Agenda" }).click();
+      await expect(agendaLink).toBeVisible();
     }
     if (width === 1440) {
+      await clickCharacterTool(page, "Inspect");
       const planner = overview.getByRole("group", { name: "Day planner", exact: true });
       const maps = planner.getByRole("button", { name: /Review maps/ });
-      const monday = planner.getByRole("button", { name: "Monday, Nov 16" });
-      const tuesday = planner.getByRole("button", { name: "Tuesday, Nov 17" });
-      await expect(monday).toHaveAttribute("aria-pressed", "true");
-      await maps.click();
-      await expect(overview.getByRole("status")).toContainText("Review maps");
-      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
-      await tuesday.click();
-      await expect(maps).toHaveCount(0);
-      await expect(overview.getByRole("status")).toHaveCount(0);
-      await clickCharacterTool(page, "Inspect");
-      await expect(tuesday).toHaveAttribute("aria-pressed", "true");
-      await monday.click();
+      await planner.getByRole("button", { name: "Monday, Nov 16" }).click();
       await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toBeVisible();
       const am = planner.getByRole("group", { name: "AM", exact: true });
       const pm = planner.getByRole("group", { name: "PM", exact: true });
@@ -999,7 +1012,7 @@ await withBrowser(browser, async () => {
       assert.equal(new Set(tints).size, 3, "Sleep, routine, and agreed plans are distinct");
       await clickCharacterTool(page, "Leave Inspect");
       await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
-      await expect(overview.getByRole("button", { name: /Review maps/ })).toBeVisible();
+      await expect(agendaLink).toBeVisible();
     }
     await expect(overview.getByText("Sleeps in Loft — The Mill", { exact: true })).toBeVisible();
     await expect(overview.getByText("Works in Counter — The Harbour", { exact: true })).toBeVisible();
@@ -1393,6 +1406,7 @@ await withBrowser(browser, async () => {
     await expect(mail.getByText("pending", { exact: true })).toHaveCount(0);
     if (width === 390) {
       const outgoing = mailbox.threads[0].messages.findLast((message) => message.fromId === "player");
+      outgoing.status = "pending";
       outgoing.retryAvailable = true;
       outgoing.error = "Letter processing needs attention.";
       await reopenLetter("Sent");
@@ -1740,6 +1754,7 @@ await withBrowser(browser, async () => {
       const mapButton = page.getByRole("button", { name: /Return to village|← Village/, exact: true });
       if (await mapButton.isVisible()) await mapButton.click();
       await expect(page.locator(`[data-desk]`)).toHaveAttribute("data-desk", "none");
+      await page.getByRole("button", { name: /^Village menu/ }).click();
       await page.getByRole("button", { name: /^Mailbox(?:, unread mail)?$/, exact: true }).click();
       await expect(paperPages.locator("span")).toHaveText(position);
       reopenProfileAfterMail = true;
@@ -1887,7 +1902,12 @@ await withBrowser(browser, async () => {
     await expect(directory.getByRole("button", { name: "Open Mara profile" })).toBeFocused();
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
     await directory.getByRole("button", { name: `Open ${secondName} profile` }).click();
-    await expect(page.getByText("No home or workplace assigned.", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        "No home or workplace assigned. Open a Venue and choose Residents or Workers to make an assignment.",
+        { exact: true },
+      ),
+    ).toBeVisible();
     await expect(
       page
         .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })

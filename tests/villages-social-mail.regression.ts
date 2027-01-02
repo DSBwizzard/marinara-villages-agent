@@ -1,3 +1,16 @@
+import { agendaFixture } from "./helpers/agenda.fixture.js";
+import { accessExits, captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { sceneAudienceMatches } from "../packages/villages/src/server/domain/rules/scene-send-audience.js";
+import { villagePresence } from "../packages/villages/src/server/domain/rules/village-projections.js";
+import { evaluateZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
+import {
+  agendaWeek,
+  confirmAgendaAppointment,
+  scenePlanDestination,
+  mailPlanningOptions,
+  cancelAgendaAppointment,
+} from "../packages/villages/src/server/domain/rules/agenda-overview.js";
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 // Test cases: social-mail/one-request, social-mail/romantic-interest, social-mail/saved-recovery, social-mail/authority, social-mail/admission, social-mail/fail-before-spend, social-mail/background-recovery, social-mail/visitor, social-mail/neutral-visitor
 import assert from "node:assert/strict";
@@ -203,7 +216,167 @@ async function fixture() {
   };
 }
 
+async function checkPostedMeeting(home = false) {
+  const f = await fixture();
+  const now = new Date();
+  const date = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
+  await f.mutate((s: Awaited<ReturnType<typeof f.read>>) => {
+    s.timeZone = "UTC";
+    if (home) {
+      const house = s.venues[0]!;
+      house.occupancy.playerHome = true;
+      house.destinations = { player: { home: "community", sleep: "community" } };
+      const living = house.zones!.find((z) => z.id === "community")!;
+      living.kind = "restricted";
+      living.access!.mode = "permission-required";
+      living.access!.memberRoles = ["residents"];
+    }
+    s.villagers[0].agenda = agendaFixture({
+      generatedAt: now.toISOString(),
+      day: [
+        {
+          venueId: s.venues[0].id,
+          zoneId: "exterior",
+          startMinute: 0,
+          endMinute: 1440,
+          activity: "Free time",
+          flexible: true,
+        },
+      ],
+    });
+  });
+  const venueId = (await f.read()).venues[0].id;
+  const plan = {
+    actorId: "ada",
+    activity: "Share lunch",
+    time: { venueId, zoneId: home ? "community" : "exterior", date, startMinute: 720, endMinute: 750 },
+  };
+  const send = { scope: f.scope, residentId: "ada", requestId: "post-date", text: "Lunch on the steps?", plan };
+  await f.service.send(send);
+  await assert.rejects(f.service.send({ ...send, plan: { ...plan, activity: "Change lunch" } }));
+  await assert.rejects(f.service.send({ ...send, requestId: "foreign", plan: { ...plan, actorId: "other" } }));
+  f.answer({
+    content: JSON.stringify({
+      reply: {
+        text: "I'll bring bread. " + "好".repeat(900),
+        meet: true,
+        keep: Array.from({ length: 32 }, (_, i) => ({
+          id: `extra-${i}`,
+          for: ["player"],
+          text: "test".repeat(300),
+          source: ["letter"],
+          independent: true,
+        })),
+      },
+    }),
+    finishReason: "stop",
+  });
+  const input = f.input();
+  assert.deepEqual(input.incoming.proposal?.plan, plan);
+  assert.match(input.identity, /reply.meet/);
+  assert(input.canMeet);
+  const result = await f.service.handler.generate(input);
+  const changed = structuredClone(await f.read());
+  delete changed.villagers[0].agenda;
+  f.service.handler.apply(changed, input, result, { retrying: false });
+  assert(!changed.continuity.versions.some((v) => v.agenda), "A stale slot must not create an offer");
+  assert.equal(changed.mailbox.messages[input.incoming.id].status, "delivered");
+  const saved = await f.apply(input, result);
+  assert(!agendaWeek(saved, "ada", now, false).pending?.length, "Unread letters cannot grant appointment controls");
+  const get = async () => {
+    const row = (await f.service.readMailbox({ scope: f.scope })).letters[0];
+    return f.service.getLetter(row.thread.id, row.message.id, f.scope, row.message.token);
+  };
+  const unread = await get();
+  assert(!unread.meeting && !unread.proposal);
+  await f.service.readLetter(unread.thread.id, unread.message.id, f.scope, unread.message.token);
+  const seen = await get();
+  assert(seen.meeting, JSON.stringify(seen));
+  assert.deepEqual(seen.meeting.time, plan.time);
+  assert.equal(seen.meeting.activity, plan.activity);
+  assert(!(await f.read()).residentPlans.appointments?.length);
+  await f.mutate((s: Awaited<ReturnType<typeof f.read>>) => {
+    assert.throws(() => confirmAgendaAppointment(s, "ada", "a".repeat(64), now));
+    assert(confirmAgendaAppointment(s, "ada", seen.meeting!.token, now));
+    assert(!confirmAgendaAppointment(s, "ada", seen.meeting!.token, now));
+  });
+  assert(!(await get()).meeting);
+  const booked = await f.read();
+  assert.equal(booked.residentPlans.appointments?.length, 1);
+  const confirmed = agendaWeek(booked, "ada", now, false).confirmed![0]!;
+  assert.equal(confirmed.activity, plan.activity);
+  if (home) {
+    const room = (s: typeof booked) => s.venues[0]!.zones!.find((z) => z.id === "community")!;
+    const present = (s: typeof booked, m: number) =>
+      villagePresence(s, m, new ZonedDate(new Date(date + "T12:00:00Z").getTime() + (m - 720) * 60000, "UTC")).get(
+        "ada",
+      )?.zoneId;
+    const offered = (s: typeof booked) =>
+      mailPlanningOptions(s, "ada", now)
+        .places.find((v) => v.id === venueId)
+        ?.zones.some((z) => z.id === "community");
+    assert(offered(saved));
+    assert(!evaluateZoneAccess(booked.venues[0]!, room(booked), "ada").allowed);
+    assert.notEqual(present(saved, 720), "community");
+    assert.notEqual(present(booked, 719), "community");
+    assert.equal(present(booked, 720), "community");
+    assert.equal(present(booked, 749), "community");
+    assert.notEqual(present(booked, 750), "community");
+    for (const policy of [
+      { accompanied: true },
+      { managerIds: ["other"], memberRoles: [], memberIds: ["player"] },
+      { visitorHours: [] },
+    ]) {
+      const denied = structuredClone(saved);
+      Object.assign(room(denied).access!, policy);
+      assert(!scenePlanDestination(denied, undefined, plan, now));
+      assert.throws(() => confirmAgendaAppointment(denied, "ada", seen.meeting!.token, now));
+    }
+    const at = new ZonedDate(date + "T12:04:00Z", "UTC");
+    const venue = booked.venues[0]!;
+    const scene = {
+      id: "home",
+      placeId: venue.id,
+      zoneId: "community",
+      activeIds: ["ada"],
+      startedAt: at.toISOString(),
+      sceneAttendance: captureSceneAttendance(booked, venue.id, at),
+    } as any;
+    const readset = { setupAt: booked.setupAt, source: { seed: booked.seed, scene, actors: [] } } as any;
+    assert(scene.sceneAttendance.occupants.some((row: any) => row.characterId === "ada" && row.zoneId === "community"));
+    assert.deepEqual(accessExits(scene, booked, venue), []);
+    assert(sceneAudienceMatches(booked, scene, readset, at));
+    assert(!sceneAudienceMatches(booked, scene, readset, new ZonedDate(date + "T12:30:00Z", "UTC")));
+    const denied = structuredClone(booked);
+    denied.venues[0]!.access!.visitDenials.push({ sceneId: "home", zoneId: "community", visitorId: "ada" } as any);
+    assert(!sceneAudienceMatches(denied, scene, readset, at));
+    const shared = structuredClone(saved);
+    shared.venues[0]!.residentIds = ["other"];
+    room(shared).access!.inviterIds = ["player"];
+    assert(!offered(shared));
+    const fold = structuredClone(booked);
+    fold.timeZone = "America/Los_Angeles";
+    const time = { date: "2027-11-07", startMinute: 60, endMinute: 90 };
+    Object.assign(fold.residentPlans.appointments![0]!.time, time);
+    const booking = fold.villagers[0]!.agenda!.reservations!.find((r) => r.source === "appointment")!;
+    Object.assign(booking, { dateKey: time.date, startMinute: 60, endMinute: 90 });
+    const repeat = (hour: string) =>
+      villagePresence(fold, 75, new ZonedDate(time.date + "T" + hour + ":15:00Z", fold.timeZone)).get("ada")?.zoneId;
+    assert.equal(repeat("08"), "community");
+    assert.notEqual(repeat("09"), "community");
+    const banned = structuredClone(booked);
+    banned.venues[0]!.access!.bans.push({ active: true, visitorId: "ada", zoneId: null } as any);
+    assert(!offered(banned));
+    assert.notEqual(present(banned, 720), "community");
+    cancelAgendaAppointment(booked, "ada", confirmed.token, now);
+    assert.notEqual(present(booked, 720), "community");
+  }
+  assert.equal(f.requests, 1);
+}
+
 await runCase("social-mail/romantic-interest", async () => {
+  await checkPostedMeeting();
+  await checkPostedMeeting(true);
   const f = await fixture();
   await f.send("ask-out", "I would love to take you on a date.");
   f.answer({
@@ -377,7 +550,7 @@ await runCase("social-mail/visitor", async () => {
     queueVillagerAgenda: async () => {},
     retireBackgroundResident: () => {},
   });
-  await roster.addVillager("ada", undefined, undefined, f.scope);
+  await roster.addVillager("ada", undefined, undefined, { kind: "visitor", scope: f.scope });
   const promoted = await f.read();
   assert.equal(promoted.visitors?.length, 0);
   assert.equal(promoted.villagers[0].incarnation, input.incarnation);
@@ -445,6 +618,50 @@ await runCase("social-mail/one-request", async () => {
   assert.equal(f.requests, 1);
 });
 
+await runCase("social-mail/independent-reply-and-quoted-words", async () => {
+  const f = await fixture();
+  await f.send();
+  assert.deepEqual((await f.service.readMailbox()).pendingCorrespondents, ["ada"]);
+  const text = 'I called it "dusk" once. I want to walk at dusk.';
+  const raw = JSON.stringify({
+    reply: {
+      text,
+      keep: [
+        {
+          id: "feeling",
+          class: "perspective",
+          owner: "ada",
+          for: ["ada"],
+          about: ["player"],
+          relationship: true,
+          current: true,
+          source: ["self", "letter"],
+          text: "I trust the player.",
+        },
+        {
+          class: "desire",
+          owner: "ada",
+          for: ["ada"],
+          about: ["player"],
+          source: ["letter"],
+          text: "I want to walk at dusk.",
+        },
+      ],
+    },
+  });
+  const content = raw.replace(JSON.stringify(text), '"' + text + '"');
+  f.answer({ content, finishReason: "stop" });
+  const input = f.input();
+  const result = await f.service.handler.generate(input);
+  const saved = await f.apply(input, result);
+  assert.equal((await f.service.readMailbox()).letters.length, 1);
+  assert.deepEqual((await f.service.readMailbox()).pendingCorrespondents, []);
+  assert.equal(saved.mailbox.messages[input.incoming.id + ":reply"].text, text);
+  assert(saved.episodes.records.some((e: any) => e.rejectedEffects?.some((r: any) => r.id === "feeling")));
+  assert(saved.continuity.versions.some((v) => v.class === "desire" && v.text.includes("I want to walk at dusk.")));
+  assert.equal(f.requests, 1);
+});
+
 await runCase("social-mail/saved-recovery", async () => {
   const f = await fixture();
   await f.send();
@@ -470,6 +687,27 @@ await runCase("social-mail/saved-recovery", async () => {
     },
   ] as any);
   assert.deepEqual(recovered, result);
+  for (const [content, cause] of [
+    ['{"reply":{"text":"A "phrase" here.","meet":true,"meet":false}}', "invalid_json"],
+    ['{"reply":{"text":"A "phrase" here.","keep":[{"text":"A "phrase" here."}]}}', "invalid_json"],
+    ['{"reply":{"text":"A "phrase" here.",}}', "invalid_json"],
+    ['{"reply":{"text":"Yes"},"meet":true}', "invalid_reply"],
+    ['{"reply":{"text":"Yes"},"meet":true}}', "invalid_json"],
+  ]) {
+    assert.throws(
+      () =>
+        f.service.handler.recoverSavedResult!(input, [
+          {
+            key: options.checkpointId,
+            fingerprint: "exact",
+            status: "completed",
+            response: { content, finishReason: "stop" },
+          },
+        ] as any),
+      (err: any) => err.failure?.cause === cause,
+    );
+  }
+  assert.equal(f.requests, 1);
   assert.equal(
     f.service.handler.recoverSavedResult!(input, [
       { key: "unrelated", status: "completed", response: { content: "{}" } },
@@ -570,11 +808,30 @@ await runCase("social-mail/admission", async () => {
   f.jobs.push(job);
   await f.service.retry(recovery.threadId, source.id, "saved-retry", f.scope, recovery.token);
   assert.deepEqual(f.retries, [[job.id, 3, "saved-retry", job.instanceId]]);
+  // Recoverable replies and uncertain sends can only use recovery.
+  assert(!(await f.service.getLetter(recovery.threadId, source.id, f.scope, recovery.token)).stopToken);
+  job.canStopMail = true;
+  const stop = (await f.service.getLetter(recovery.threadId, source.id, f.scope, recovery.token)).stopToken!;
+  assert(stop);
+  const cancel = (token: string) =>
+    f.service.retry(recovery.threadId, source.id, "stop-mail", f.scope, recovery.token, token);
   job.status = "running";
+  await assert.rejects(cancel(stop));
   await assert.rejects(
     f.service.retry(recovery.threadId, source.id, "busy-retry", f.scope, recovery.token),
     /already being processed/,
   );
+  job.status = "failed";
+  job.attempt++;
+  await assert.rejects(cancel(stop));
+  await assert.rejects(f.send("new-letter"), /pending letter/);
+  await cancel((await f.service.getLetter(recovery.threadId, source.id, f.scope, recovery.token)).stopToken!);
+  const cancelled = (await f.read()).mailbox.messages[source.id];
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.text, source.text);
+  await assert.rejects(f.send(), /stopped this delivery/);
+  await f.send("new-letter");
+  assert.equal(f.queued.length, 2);
   assert.equal(f.requests, 0);
 });
 

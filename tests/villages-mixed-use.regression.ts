@@ -150,7 +150,7 @@ const duplicate = structuredClone(cafe);
 duplicate.id = "other-cafe";
 assert.throws(() => assertWorkSchedules([cafe, duplicate]), /overlapping/);
 const routine = [
-  { startMinute: 0, endMinute: 600, venueId: "", activity: "Sleeping", flexible: false },
+  { startMinute: 0, endMinute: 600, venueId: "", activity: "Sleeping", restKind: "sleep" as const, flexible: false },
   { startMinute: 600, endMinute: 720, venueId: "", activity: "Free", flexible: true },
   { startMinute: 720, endMinute: 780, venueId: "", activity: "Lunch", essential: true },
   { startMinute: 780, endMinute: 1440, venueId: "", activity: "Free", flexible: true },
@@ -176,9 +176,9 @@ const appointment = {
   replaces: "flexible" as const,
 };
 const day = composeAgenda(routine, [appointment, work]);
-for (const activity of ["Napping", "Sleeping (nap)"]) {
+for (const activity of ["Napping", "Under the oak"]) {
   const overlappedNap = composeAgenda(
-    [{ startMinute: 600, endMinute: 645, venueId: "", activity, flexible: true }],
+    [{ startMinute: 600, endMinute: 645, venueId: "", activity, restKind: "nap", flexible: true }],
     [work],
   );
   assert.equal(overlappedNap[0]?.activity, "Serving coffee", "Established work takes priority over a flexible nap");

@@ -54,6 +54,9 @@ await runCase("mailbox-pages/growth", () => {
   assert.equal(hasUnreadMail(unread.state), true);
   unread.first().status = "pending";
   assert.equal(hasUnreadMail(unread.state), false, "unpublished incoming mail has no notification");
+  unread.first().admissionFailed = true;
+  assert.deepEqual(unread.present().mailbox({}).pendingCorrespondents, []);
+  assert.equal(unread.present().mailbox({}).recoveryTotal, 0);
   unread.first().status = "delivered";
   unread.first().to.id = "bea";
   assert.equal(hasUnreadMail(unread.state), false, "other residents' correspondence stays private");
@@ -139,6 +142,16 @@ await runCase("mailbox-pages/privacy", () => {
     message.text,
     "exact Player-authored source stays visible",
   );
+  message.status = "delivered";
+  const delivered = () => f.present().mailbox({ folder: "sent" }).letters[0].message;
+  assert.equal(delivered().replyStatus, "none");
+  const replyId = message.id + ":reply";
+  f.state.messages[replyId] = { ...message, id: replyId, replyTo: message.id, from: message.to, to: message.from };
+  assert.equal(delivered().replyStatus, "received");
+  f.state.messages[replyId].withheld = "protection-changed";
+  assert.equal(delivered().replyStatus, "unavailable");
+  delete f.state.messages[replyId];
+  message.status = "pending";
   message.from.id = "bea";
   assert.throws(() => f.present().letter("personal:ada", message.id), /unavailable/);
   assert.throws(() => f.present().letter("__proto__", message.id), /unavailable/);
@@ -200,6 +213,11 @@ await runCase("mailbox-pages/recovery", () => {
     const page = f.present().mailbox({ recoveryCursor: cursor });
     assert(page.recovery.length <= 50);
     assert.equal(page.recoveryTotal, 105);
+    assert(
+      page.recovery.every(
+        (row) => row.recipient === f.village.villagers[0].cardSnapshot.name && row.at === f.village.setupAt,
+      ),
+    );
     assert(Buffer.byteLength(JSON.stringify(page)) < 96 * 1024);
     assert(!JSON.stringify(page).includes("Private provider diagnostic sentinel"));
     ids.push(...page.recovery.map((row) => row.messageId));
@@ -208,6 +226,17 @@ await runCase("mailbox-pages/recovery", () => {
   } while (cursor);
   assert.equal(ids.length, 105);
   assert.equal(new Set(ids).size, 105);
+  const saved = f.jobs.at(-1)!;
+  saved.savedWork = true;
+  saved.failure = {
+    stage: "application",
+    cause: "storage_application",
+    message: "Private provider diagnostic sentinel",
+  };
+  const recovery = f.present().mailbox({}).recovery;
+  assert.match(recovery.find((row) => row.messageId === saved.subjectId)!.label, /couldn’t apply the reply/);
+  assert.match(recovery.find((row) => row.messageId === "held:103")!.label, /may use model credits/);
+  assert(!JSON.stringify(recovery).includes("Private provider diagnostic sentinel"));
   f.jobs.push({ id: "active", subjectId: "held:000", kind: "personal-mail", status: "running" } as BackgroundSummary);
   assert.equal(f.present().mailbox({}).recoveryTotal, 104, "an active owner takes precedence over prior failed work");
 });

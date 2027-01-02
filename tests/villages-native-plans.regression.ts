@@ -416,6 +416,7 @@ await runCase("native-plans/planner-publication", async () => {
       activeVenueSession: async () => null,
       readEffectiveVillagerCard,
       backgroundJobSnapshot: async () => null,
+      prepareResidentPlanningSlot: async () => null,
       queueBackgroundJob: async (input) => {
         queued.push(input);
       },

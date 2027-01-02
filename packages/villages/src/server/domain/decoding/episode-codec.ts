@@ -1,4 +1,4 @@
-import { MAX_PASSAGE_SEGMENTS } from "../rules/narration-contract.js";
+import { MAX_PASSAGE_SEGMENTS, MAX_NARRATION_COMMANDS } from "../rules/narration-contract.js";
 import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
@@ -249,7 +249,7 @@ const episode = z
           })
           .strict(),
       )
-      .max(16),
+      .max(MAX_NARRATION_COMMANDS),
     dependencies: z.record(z.string(), z.array(z.string().min(1).max(700))),
     room: continuityHolderSchema.optional(),
     holderDependencies: z.record(z.string(), z.record(z.string(), z.array(z.string().min(1).max(700)))).optional(),
@@ -259,7 +259,7 @@ const episode = z
         contactEndedIds: ids.max(32),
         closed: z.literal(true).optional(),
         trespassReactionId: z.string().regex(trespassReactionIdPattern).optional(),
-        receiptIds: ids.max(16),
+        receiptIds: ids.max(MAX_NARRATION_COMMANDS),
       })
       .strict()
       .optional(),

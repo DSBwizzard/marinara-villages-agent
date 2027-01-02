@@ -4,7 +4,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { agendaBlocksFor } from "./agenda-week.js";
 
 import { planRoutineDays } from "./resident-agenda.js";
-import { tripParticipant, visitorPosition } from "./visitors.js";
+import { tripParticipants, visitorPositions } from "./visitors.js";
 import { sharedVisits, localDateKey } from "./resident-planning.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
@@ -66,8 +66,8 @@ export function returnCatchupOpportunities(
         ]),
       ].filter((minute) => Number.isInteger(minute) && minute >= 0 && minute <= 1440),
     );
-    const guest = captured.villageLife && residentsEligible ? captured.visitors?.[0] : undefined;
-    if (guest?.trip) {
+    const guests = captured.villageLife && residentsEligible ? (captured.visitors ?? []) : [];
+    if (guests.length) {
       for (const m of [420, 720, 1020, 1320]) scheduleBoundaries.add(m);
       for (const p of captured.residentPlans.plans)
         if (p.dateKey === localDateKey(day)) {
@@ -78,9 +78,10 @@ export function returnCatchupOpportunities(
     const nextDay = new ZonedDate(day, zone);
     nextDay.setDate(nextDay.getDate() + 1);
     const boundaries = [day.getTime()];
-    if (guest?.trip)
-      for (const t of [Date.parse(guest.trip.arrivedAt), Date.parse(guest.trip.leavesAt)])
-        if (t > day.getTime() && t < nextDay.getTime()) boundaries.push(t);
+    for (const guest of guests)
+      if (guest.trip)
+        for (const t of [Date.parse(guest.trip.arrivedAt), Date.parse(guest.trip.leavesAt)])
+          if (t > day.getTime() && t < nextDay.getTime()) boundaries.push(t);
     let previousMinute = -1;
     // Walk actual instants so repeated local minutes are included twice and
     // nonexistent spring-forward minutes never become opportunities.
@@ -143,18 +144,19 @@ export function returnCatchupOpportunities(
         const key = JSON.stringify([venue.id, place.zoneId]);
         groups.set(key, [...(groups.get(key) ?? []), resident.characterId]);
       }
-      if (
-        guest &&
-        tripParticipant(projected, at)?.characterId === guest.characterId &&
-        Date.parse(guest.addedAt) <= start &&
-        Date.parse(guest.cardSnapshot.capturedAt) <= start
-      ) {
-        const pos = visitorPosition(projected, at, presence);
-        if (pos && !pos.sleeping) {
-          const key = JSON.stringify([pos.venueId, pos.zoneId]);
-          groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+      if (guests.length)
+        for (const pos of visitorPositions(projected, at, presence)) {
+          const guest = pos.person;
+          if (
+            !pos.sleeping &&
+            tripParticipants(projected, at).includes(guest) &&
+            Date.parse(guest.addedAt) <= start &&
+            Date.parse(guest.cardSnapshot.capturedAt) <= start
+          ) {
+            const key = JSON.stringify([pos.venueId, pos.zoneId]);
+            groups.set(key, [...(groups.get(key) ?? []), guest.characterId]);
+          }
         }
-      }
       const instant = at.toISOString();
       for (const { id: identity, actorIds, venueId, zoneId } of sharedVisits(projected, at, groups)) {
         if (seen.has(identity)) continue;

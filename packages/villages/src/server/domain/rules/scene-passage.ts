@@ -1,3 +1,4 @@
+import { expandSharedHours } from "./flat-scene-reply.js";
 import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
@@ -167,6 +168,7 @@ export function readScenePassage(
   player?: { name: string; unique: boolean },
   everyoneAware = true,
   wishOutcomes?: Record<string, string>,
+  agendaOptions?: import("../models/narration-model.js").NarrationReadset["agendaOptions"],
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -356,15 +358,31 @@ export function readScenePassage(
   // A speaker caption can hide a private list, even without an assessment.
   if (scope.kind === "room" && scope.boundedNotes && /\[\s*"/u.test(prose.normalize("NFKC"))) return invalid;
   const removedNotes = prose !== raw;
-  // The writer can put the removal marker immediately after the opening observation.
+  if (scope.room && /\bNo room lines\b/iu.test(prose) && /\[(?:room|remove|repair)\b/iu.test(prose)) return invalid;
+  // Drop only the writer's opening no-change label. Retain the observation after it.
+  if (scope.room && !scope.privateGuidance && !scope.privateReply) {
+    prose = prose.replace(/^No room lines\.?[ \t]*\r?\n(?:[ \t]*\r?\n)?(?=\S)/u, "");
+    if (!scope.actors.length)
+      prose = prose.replace(/^No room lines—(\p{Ll})/u, (_, first: string) => first.toUpperCase());
+  }
+  // A single removal marker can sit beside the opening observation in either order.
   // Never attach it to a caption, speech, another result or a later paragraph.
   if (scope.room && everyoneAware) {
-    const removal = /^([^\r\n]+)\r?\n(?:[ \t]*\r?\n)?(\[remove [1-9]\d*\])(?=\r?\n|$)/u.exec(prose);
+    const onlyAction = scope.contributions
+      ? scope.contributions.attempt && scope.contributions.words === 0
+      : !scope.actors.length;
+    const leading =
+      scope.meetLocal && onlyAction
+        ? /^(\[remove [1-9]\d*\])\r?\n(?:[ \t]*\r?\n)?([^\r\n]+)(?=\r?\n|$)/u.exec(prose)
+        : null;
+    const removal = leading
+      ? [leading[0], leading[2], leading[1]]
+      : /^([^\r\n]+)\r?\n(?:[ \t]*\r?\n)?(\[remove [1-9]\d*\])(?=\r?\n|$)/u.exec(prose);
     if (removal && !/[:\[\]{}<>\p{Quotation_Mark}\x60\\\u2028\u2029]/u.test(removal[1].normalize("NFKC"))) {
       const rest = prose.slice(removal[0].length);
       if (/\[(?:room|remove|repair)\b/iu.test(rest)) return invalid;
       prose = removal[2] + " " + removal[1] + rest;
-    }
+    } else if (leading) return invalid;
   }
   // A separate trailing bracketed aside has no public or mechanical authority.
   // Never strip a speaker label, quoted line, or a block between paragraphs.
@@ -378,7 +396,26 @@ export function readScenePassage(
     if (!label.includes(" ") || !resolveSpeaker || resolveSpeaker(label)) return invalid;
   }
   const suffix = movement || aside;
-  const body = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
+  const passageBody = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
+  // Markdown emphasis around the complete control token only. No prose,
+  // dialogue or player-authored text is searched for action words.
+  let body = passageBody;
+  if (
+    scope.kind === "room" &&
+    scope.room &&
+    !scope.actors.length &&
+    !scope.privateReply &&
+    !scope.privateGuidance &&
+    body.startsWith("**[room ")
+  ) {
+    const rows = body.split(/\r?\n/u);
+    for (const [i, line] of rows.entries()) {
+      const plain = line.replace(/^\*\*(\[room (?:new|[1-9]\d*)\])\*\*(?=[ \t]+\S)/u, "$1");
+      if (plain === line) break;
+      rows[i] = plain;
+    }
+    body = rows.join("\n");
+  }
   const captions =
     !scope.privateGuidance &&
     (scope.publicLines || scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
@@ -392,12 +429,14 @@ export function readScenePassage(
     contributorId?: string;
     readingBeat?: string;
     suggestsPlan?: true;
+    shareAgenda?: true;
     narratorOnly?: boolean;
     actors?: string[];
     id?: string;
     requires?: string[];
   }[] = [];
   const results: { line: (typeof segments)[number]; entries: string[]; remove: boolean; repair?: string }[] = [];
+  const sharedHours = new Map<(typeof segments)[number], NonNullable<typeof agendaOptions>[number]>();
   const markedWishes = new Map<string, { line: (typeof segments)[number]; ref: string; goal?: string } | null>();
   const openings: number[] = [];
   for (const [index, original] of paragraphs.entries()) {
@@ -432,7 +471,9 @@ export function readScenePassage(
       if (target?.repair && results.some((other) => other.repair === target.repair && other.line.text === state))
         return invalid;
       const changed = !target?.prior.includes(memoryHash(state));
-      const line = { kind: "narration" as const, text: state, ...(changed && { actors: ["player"] }) };
+      // A changed room describes a result. Only an actual action line can
+      // identify who performed it (including when the player only looked).
+      const line = { kind: "narration" as const, text: state };
       segments.push(line);
       // An exact restatement is scenery. It cannot evidence a deed or create a version.
       if (changed)
@@ -623,6 +664,8 @@ export function readScenePassage(
         rawLine = wish[1] + ": " + speech;
       }
       if (scope.inlineWishes && /\[\s*wish\b/iu.test(rawLine.normalize("NFKC"))) return invalid;
+      const share = maySpeak && publicRoom && /^([^:\r\n]+):[ \t]*\[share (\d+)\][ \t]+(.+)$/u.exec(rawLine.trim());
+      if (share) rawLine = share[1] + ": " + share[3];
       const markedLine = maySpeak && scope.planners && /^([^:\r\n]+):[ \t]*\[plan\][ \t]+(\S.*)$/u.exec(rawLine.trim());
       const invitation = markedLine && passageSpeakerLabel(markedLine[1]) && markedLine;
       const inviter = invitation && resolveSpeaker?.(invitation[1]);
@@ -632,7 +675,19 @@ export function readScenePassage(
         maySpeak &&
         /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
       const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
-      const quoted = caption ? (caption[2] ?? caption[3]) : undefined;
+      const mayShare =
+        maySpeak &&
+        publicRoom &&
+        everyoneAware &&
+        !wish &&
+        !share &&
+        caption &&
+        speakerId &&
+        scope.planners?.includes(speakerId) &&
+        resolveSpeaker?.(caption[1], true) === speakerId;
+      const shared =
+        caption && expandSharedHours(caption[2] ?? caption[3], mayShare ? speakerId : undefined, agendaOptions);
+      const quoted = shared ? shared.text : undefined;
       // Only the first token of a complete public quotation can be a misplaced cue.
       // Keep the normal speaker, eligibility and speech checks below.
       const inside =
@@ -659,6 +714,7 @@ export function readScenePassage(
         !scope.actors.includes(speakerId) ||
         !words ||
         caption[0].length > NARRATION_SEGMENT_CHARACTERS ||
+        words.length > NARRATION_SEGMENT_CHARACTERS ||
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
         words.replace(emphasizedWord, "").includes("*")
       ) {
@@ -702,6 +758,7 @@ export function readScenePassage(
         text: words,
         ...((suggestsPlan || inside) && { suggestsPlan: true as const }),
       });
+      if (shared && shared.option) sharedHours.set(segments.at(-1)!, shared.option);
       if (
         wish &&
         /[\p{L}\p{N}]/u.test(words) &&
@@ -729,6 +786,11 @@ export function readScenePassage(
 
     function flushLocal() {
       remaining = local.join("\n").trim();
+      // An interrupted or ambiguous quote cannot carry a choice into narration.
+      if (publicRoom && remaining.includes("[share ")) {
+        remaining = expandSharedHours(remaining, undefined, undefined).text;
+        if (!/[\p{L}\p{N}]/u.test(remaining)) return false;
+      }
       local = [];
       if (contributorId && !localPlan && remaining.length <= NARRATION_SEGMENT_CHARACTERS)
         openings.push(segments.length);
@@ -822,6 +884,25 @@ export function readScenePassage(
   // New requests offer a line per part. Older grouped results stay atomic.
   function passage(keep: unknown[]) {
     const commands: unknown[] = [];
+    for (const [line, option] of sharedHours) {
+      const at = (line.id ??= "hours-" + segments.indexOf(line));
+      const id = "decision-" + at;
+      line.shareAgenda = true;
+      line.requires = [id];
+      keep.push({
+        id,
+        for: ["player"],
+        about: [option.actorId],
+        class: "information",
+        agenda: {
+          actorId: option.actorId,
+          kind: "told",
+          time: option.time,
+          ...(option.available && { available: true }),
+        },
+        source: [{ segment: at }],
+      });
+    }
     for (const { line, entries, remove, repair } of results) {
       const at = (line.id ??= "result-" + segments.indexOf(line));
       const source = [{ segment: at, perceive: { kind: "seen", by: ["player"] } }];

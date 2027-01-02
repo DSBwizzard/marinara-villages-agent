@@ -9,6 +9,7 @@ import {
   coerceVillageState,
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { agendaRevision } from "../packages/villages/src/server/domain/rules/agenda-revision.js";
 import { parsePlace } from "../packages/villages/src/server/domain/rules/founding-record.js";
 import { readFoundingResidentAdmissions } from "../packages/villages/src/server/domain/rules/resident-admission.js";
@@ -106,6 +107,15 @@ const service = createResidentRoster({
   retireBackgroundResident() {},
 });
 await assert.rejects(service.addVillager("buster", 1, { homeworld: 3, startingSituation: "" }), /120/);
+await assert.rejects(
+  service.addVillager("buster", undefined, undefined, { kind: "library", scope: "b".repeat(64) }),
+  /Village changed/,
+);
+state.foundedAt = new Date().toISOString();
+await assert.rejects(
+  service.addVillager("buster", undefined, undefined, { kind: "library", scope: villageWorldScope(state) }),
+  /Village changed/,
+);
 await assert.rejects(service.addVillager("buster", 99), /Sprite revision/);
 assert.equal(state.villagers.length, 0);
 await service.addVillager("buster", undefined, { homeworld: " Koront ", startingSituation: " Visiting the Village. " });
@@ -201,6 +211,7 @@ assert.equal(state.villagers[0].cardSnapshot.personality, "Patient");
 assert.match(renderResidentAdmission("Buster", EMPTY_RESIDENT_ADMISSION), /Preserve complete source identity/);
 const app = Fastify();
 registerResidentRoutes(app);
+assert.equal((await app.inject({ method: "POST", url: "/villagers", payload: { characterId: "a" } })).statusCode, 400);
 assert.equal((await app.inject({ method: "POST", url: "/villagers/background/draft", payload: {} })).statusCode, 404);
 await app.close();
 console.log(

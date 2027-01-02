@@ -62,18 +62,19 @@ export function RosterScreen({
         <main className={`${ELEMENT_TAG}-directory-paper`} aria-label={`${selectedTab} directory`}>
           <header className={`${ELEMENT_TAG}-directory-head`}>
             <StorybookHeading>People</StorybookHeading>
-            {showVisitors && snapshot ? (
+            {!showNpcs && snapshot ? (
               <button
                 type="button"
-                aria-label="Add Visitor"
-                title="Add Visitor"
+                aria-label={showVisitors ? "Add Visitor" : "Add Villager"}
+                title={showVisitors ? "Add Visitor" : "Add Villager"}
                 onClick={(event) =>
                   setAddingVisitor(event.currentTarget.closest<HTMLElement>(`.${ELEMENT_TAG}-desk-workspace`))
                 }
               >
                 <span aria-hidden="true">+</span>
               </button>
-            ) : selectedTab === "Villagers" && visitVenue && notice ? (
+            ) : null}
+            {selectedTab === "Villagers" && visitVenue && notice ? (
               <button
                 type="button"
                 className={`${ELEMENT_TAG}-directory-find-visitor`}
@@ -183,6 +184,9 @@ export function RosterScreen({
           {addingVisitor && snapshot
             ? createPortal(
                 <AddVisitorDialog
+                  key={snapshot.worldScope + selectedTab}
+                  resident={!showVisitors}
+                  onAdded={() => setPage(Math.floor(people.length / 4))}
                   snapshot={snapshot}
                   setSnapshot={controller.setSnapshot}
                   scope={addingVisitor}

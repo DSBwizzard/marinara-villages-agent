@@ -55,7 +55,7 @@ await runCase("world-mutation/capacity", () => {
   const world = defaultVillageState();
   world.foundedAt = at;
   world.seed = "at-capacity";
-  world.venues = Array.from({ length: 16 }, (_, index) => venue(index));
+  world.venues = Array.from({ length: 21 }, (_, index) => venue(index));
   normalizeVillageMutation(world, (state) => {
     state.name = "At the current Venue limit";
   });
@@ -66,7 +66,7 @@ await runCase("world-mutation/capacity", () => {
       normalizeVillageMutation(
         world,
         (state) => {
-          state.venues.push(venue(16));
+          state.venues.push(venue(21));
         },
         {
           now() {
@@ -79,7 +79,7 @@ await runCase("world-mutation/capacity", () => {
           },
         },
       ),
-    /maximum 16 total/,
+    /maximum 21 total/,
   );
   assert.equal(generated, 0, "rejected capacity growth generates no time or identity effects");
 });

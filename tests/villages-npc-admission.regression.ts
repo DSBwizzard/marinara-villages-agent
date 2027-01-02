@@ -239,6 +239,48 @@ await runCase("npc-admission/tagged-turn", () => {
       npcSpeakerNames: {},
     };
     assert(captured.npcCandidates.some((row) => row.npc.id === id && row.met));
+    const ordinary = {
+      ...captured,
+      localNpcBeats: true as const,
+      scenePassage: { kind: "room" as const, actors: [], meetLocal: true as const },
+    };
+    const greeting = 'The host looks up.\n\n"Good morning." A quick wave.';
+    assert.equal(decodeTaggedSceneReply(greeting, ordinary).issue, "unknown_speaker");
+    assert.equal(decodeTaggedSceneReply("The keeper waves. “Hi.”", ordinary).issue, "unknown_speaker");
+    assert.equal(
+      decodeTaggedSceneReply(f.existing.name + ": “Hi.”", {
+        ...ordinary,
+        scenePassage: { ...ordinary.scenePassage, actors: ["host"] },
+      }).issue,
+      "unknown_speaker",
+    );
+    const mention = "There is a note from " + f.existing.name + " on the door.";
+    assert(decodeTaggedSceneReply(mention, ordinary).value);
+    const reentry = decodeTaggedSceneReply("[meet " + f.existing.name + " | Host] " + greeting, ordinary);
+    assert(reentry.value, reentry.issue);
+    const tag = "[meet " + f.existing.name + " | Host]";
+    for (const separator of ["\n", "\r\n\r\n"])
+      assert.deepEqual(decodeTaggedSceneReply(tag + separator + greeting, ordinary), reentry);
+    for (const bad of [
+      "“Earlier.”\n\n" + tag + "\n" + greeting,
+      tag + "\n\nAbsent guest: “Here.”",
+      tag.replace("|", "\n|") + "\n" + greeting,
+      tag + "\n[room change] Fresh paint.",
+      "A bell rings.\n\nYou hide the note.\n\n" + tag + "\nA bell rings.\nThe host enters.",
+      "A bell rings.\n\nYou hide the note.\n\n" + tag + " A bell rings.\nThe host enters.",
+      "The sign reads “BAY HOURS”.",
+      "You call out “Anybody home?”",
+    ]) {
+      assert(!decodeTaggedSceneReply(bad, ordinary).value, bad);
+    }
+    for (const prose of ["The sign reads *BAY HOURS*.", "Two passersby hurry past."]) {
+      const quiet = decodeTaggedSceneReply(prose, ordinary);
+      assert(quiet.value && !quiet.value.commands?.length, prose);
+    }
+    assert.deepEqual(
+      reentry.value.commands?.map((c) => [c.existingId, c.returning]),
+      [[id, true]],
+    );
     const entrance = { ...captured, groundedEntrance: true as const };
     const modern = {
       ...entrance,
@@ -284,6 +326,62 @@ await runCase("npc-admission/tagged-turn", () => {
     applyAcceptedSceneDelta(f.scene, returned.episode!);
     assert(f.scene.participants.some((person) => person.characterId === id));
     assert.equal(Object.keys(f.state.worldPlaces.npcs).length, count);
+  }
+  for (const scenario of [
+    "same name",
+    "exact mononym",
+    "omitted",
+    "never met",
+    "wrong place",
+    "wrong role",
+    "address only",
+    "name as role",
+    "generic role at address",
+    "player only",
+  ]) {
+    const f = fixture();
+    f.existing.name = "Inês Marchetti";
+    f.existing.label = "Cafe, dock fabricator";
+    if (scenario === "wrong place") f.existing.associations = [];
+    if (scenario === "name as role") f.existing.label = f.existing.name;
+    if (scenario === "generic role at address") f.existing.label = "Stranger, Cafe";
+    if (scenario === "player only") {
+      f.state.playerPersonaId = "player-persona";
+      f.state.playerPersonaName = "Inês Day";
+      f.existing.name = "Nola Vale";
+    }
+    if (scenario === "same name" || scenario === "exact mononym")
+      f.state.worldPlaces.npcs["npc:other"] = {
+        ...f.existing,
+        id: "npc:other",
+        name: scenario === "same name" ? "Inês Day" : "Inês",
+      };
+    const pub = f.publication({}, "I ring the bell.", "door", at, true);
+    const captured = {
+      ...pub.readset,
+      taggedSceneReply: true as const,
+      localNpcBeats: true as const,
+      scenePassage: { kind: "room" as const, actors: [], meetLocal: true as const },
+      npcCandidates: pub.readset.npcCandidates
+        .filter(({ npc }) => scenario !== "omitted" && (scenario !== "same name" || npc.id !== "npc:other"))
+        .map((row) => ({ ...row, met: scenario !== "never met" })),
+    };
+    let role = "dock fabricator";
+    if (scenario === "address only") role = "Cafe";
+    if (scenario === "wrong role") role = "baker";
+    if (scenario === "name as role" || scenario === "generic role at address") role = f.existing.label;
+    const content = `[meet Inês | ${role}] A hand waves.`;
+    const raw = decodeTaggedSceneReply(content, captured).value!;
+    assert(raw, scenario);
+    const save = memoryHash(f.state);
+    const result = acceptNarration(
+      f.state,
+      { raw, readset: captured, responseDigest: memoryHash(content) },
+      "door",
+      at,
+    );
+    assert(result.held && !result.episode, scenario);
+    assert.equal(memoryHash(f.state), save, scenario);
   }
   const f = fixture(),
     readset = f.publication({}).readset;

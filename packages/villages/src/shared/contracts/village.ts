@@ -56,7 +56,14 @@ export type VillageVisitorView = VillageVillagerView & {
   met: boolean;
   firstMetAt?: string;
   visitsEnabled: boolean;
-  visit?: { arrivedAt: string; leavesAt: string; offerHome: boolean; stayingWithPlayer: boolean; introductory?: true };
+  visit?: {
+    venueId?: string;
+    arrivedAt: string;
+    leavesAt: string;
+    offerHome: boolean;
+    stayingWithPlayer: boolean;
+    introductory?: true;
+  };
 };
 
 export type VillageNpcView = {
@@ -175,11 +182,13 @@ export type AgendaCatchupView = {
   expired: boolean;
   completed: number;
   total: number;
+  basic?: string[];
   admissionPending?: true;
   working?: true;
   automaticRetryReason?: string;
   failure?: {
     name: string;
+    currentWeek?: true;
     message: string;
     id: string;
     expectedAttempt: number;
@@ -226,6 +235,7 @@ export type VillageSnapshot = {
   foundingPreparation: {
     canPlay: boolean;
     basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
+    retryingOptionalRoutines?: true;
     startingHistoryReady?: boolean;
     historyConflict?: true;
     startingLoreReview?: import("./relationships.js").StartingLoreReview;

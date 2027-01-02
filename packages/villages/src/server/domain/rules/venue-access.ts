@@ -280,6 +280,39 @@ export function mayHostLodging(venue: VillageVenue, zone: VillageVenueZone, acto
     zoneManagers(venue, zone).every((manager) => manager === actor)
   );
 }
+/** Only the booked guest may share the player's home for an appointment.
+ * A sole occupant can host in their ordinary living space without taking
+ * over management of the building or issuing a standing permission. */
+export function canHostAppointment(venue: VillageVenue, zone: VillageVenueZone) {
+  if (
+    !venue.occupancy.playerHome ||
+    zone.closed ||
+    zone.kind === "personal" ||
+    zone.ownerId ||
+    !zone.access ||
+    zone.access.accompanied ||
+    zone.kind === "exterior"
+  )
+    return false;
+  return (
+    !venue.residentIds?.length &&
+    venue.destinations?.player?.home === zone.id &&
+    zone.access.memberRoles.includes("residents") &&
+    (mayInvite(venue, zone, "player") || !zoneManagers(venue, zone).length)
+  );
+}
+
+export function appointmentEntry(venue: VillageVenue, zone: VillageVenueZone, actor: string, at: Date) {
+  const access = evaluateZoneAccess(venue, zone, actor, { at });
+  return (
+    access.allowed ||
+    (actor !== "player" &&
+      access.reason === "permission-required" &&
+      canHostAppointment(venue, zone) &&
+      evaluateZoneAccess(venue, zone, "player", { at }).allowed)
+  );
+}
+
 function members(venue: VillageVenue, zone: VillageVenueZone, at?: Date): string[] {
   const policy = zone.access;
   return [

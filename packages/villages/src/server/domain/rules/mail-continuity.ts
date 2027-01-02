@@ -29,6 +29,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { episodeContextActors, episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 
 export type MailPublication = MailContinuityPlan & {
+  meetingId?: string;
   mail: MailIdentity;
   text: string;
   requestId: string;
@@ -69,7 +70,14 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     state.seed === publication.admission.seed && state.setupAt === publication.setupAt,
     "mail world changed",
   );
-  memoryRequire(publication.keep.length <= 32 && publication.requires.length <= 48, "too many mail effects");
+  // The server may add one shared offer beyond the model’s 32 notes.
+  const hasPlan =
+    publication.meetingId ||
+    (phase === "read" && original?.replyTo && state.mailbox.messages[original.replyTo]?.proposal);
+  memoryRequire(
+    publication.keep.length <= (hasPlan ? 33 : 32) && publication.requires.length <= 48,
+    "too many mail effects",
+  );
   memoryRequire(
     publication.admission.episodeId === receipt.id &&
       publication.admission.operationId === receipt.id &&
@@ -331,7 +339,8 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           operationId: receipt.id,
           actors,
           subjects: admission.subjects,
-          exactObservedMemory: true,
+          // The server-authored offer preserves the exact plan, independent of the prose reply.
+          exactObservedMemory: header.id !== publication.meetingId,
           bindSource(ref, owner) {
             if (ref === "letter") return mailEvidence(receipt.id, state.seed, receipt, act);
             if (ref === "self") {
@@ -371,6 +380,20 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       if (knownDisclosures.has(id)) continue;
       const keep = prepared.get(id)!;
       try {
+        if (publication.meetingId === id) {
+          const sent = publication.replyTo && state.mailbox.messages[publication.replyTo];
+          memoryRequire(
+            phase === "written" &&
+              sent &&
+              sent.proposal &&
+              sent.to.id === mail.from.id &&
+              sent.to.incarnation === mail.from.incarnation &&
+              sent.from.incarnation === mail.to.incarnation &&
+              keep.write.offer?.proposer === mail.from.id,
+            "A meeting needs the original proposed terms",
+          );
+          keep.write.agenda = { ...sent.proposal.plan, kind: "offer", confirmable: true };
+        }
         assertCurrentOfferDecision(scheduledWorld, keep.write, publication.admission.at);
         const next = applyContinuityWrite(continuity, keep.write, keep.admission);
         if (keep.write.accept || keep.write.closeOffer) {
@@ -482,6 +505,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
               ? {
                   ...mail,
                   ...(original?.visitRequest ? { visitRequest: original.visitRequest } : {}),
+                  ...(original?.proposal && { proposal: original.proposal }),
                   requestId: publication.requestId,
                   text,
                   status: "delivered",

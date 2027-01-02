@@ -143,8 +143,16 @@ function PreparationProgress({ controller }: { controller: PreparationScreenCont
 
   return (
     <section className="villages-setting-dialogue villages-founding-progress" aria-labelledby="founding-progress-title">
-      <h1 id="founding-progress-title">{failed ? "Founding paused" : "Preparing your village"}</h1>
-      {showHistory ? (
+      <h1 id="founding-progress-title">
+        {preparation.retryingOptionalRoutines
+          ? "Updating the Agenda"
+          : failed
+            ? "Founding paused"
+            : "Preparing your village"}
+      </h1>
+      {preparation.retryingOptionalRoutines ? (
+        <p role="status">{current ? `Planning ${current.name}’s week…` : "Planning the week…"}</p>
+      ) : showHistory ? (
         <StartingHistoryPreparation
           loreReview={startingLoreReview}
           conflict={historyConflict}

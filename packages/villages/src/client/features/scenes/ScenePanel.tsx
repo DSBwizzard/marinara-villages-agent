@@ -4,11 +4,12 @@ import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import {
   onlySpokenSceneDraft,
+  sceneDraftParts,
   sceneDraftSpeech,
   type SceneComposition,
   type SceneMode,
 } from "../../../shared/helpers/scene-composer.js";
-import { ScenePlanning } from "./ScenePlanning.js";
+import { ScenePlanning } from "../residents/ScenePlanning.js";
 import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
@@ -42,7 +43,7 @@ import { drawVillagesNodes, villagesSpeechPaintStyle } from "../../shared/presen
 import type { Portrait, PortraitMap } from "../../shared/types.js";
 import { AvatarFace } from "../residents/ResidentPanels.js";
 import { NpcSprite, SceneFace } from "./SceneFace.js";
-import type { SceneReadingSession } from "./reading-session.js";
+import { rememberScenePosition, type SceneReadingSession } from "./reading-session.js";
 import { SceneErrorChip, type SceneErrorItem } from "./scene-errors.js";
 import { isSceneConnectionError } from "./scene-error-message.js";
 import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
@@ -602,16 +603,19 @@ export function RoomPanel({
               step.run === (checkpoint.current.bookmark?.run ?? 0),
           ),
         )
-      : 0,
+      : Math.max(
+          0,
+          steps.findIndex((step) => step.key === checkpoint.current.cursor.key),
+        ),
   }));
   const at = selection.key === replyKey ? Math.min(selection.index, Math.max(0, steps.length - 1)) : 0;
   const step = steps[at];
   useLayoutEffect(() => {
-    if (!ownsBookmark(checkpoint.current.bookmark)) {
+    if (!ownsBookmark(checkpoint.current.bookmark) && sceneReading.anchor.current.key !== step?.key) {
       sceneReading.anchor.current = { key: "", offset: 0 };
       sceneReading.enterAtEnd.current = false;
     }
-  }, [replyKey, checkpoint, ownsBookmark, sceneReading.anchor, sceneReading.enterAtEnd]);
+  }, [replyKey, step?.key, checkpoint, ownsBookmark, sceneReading.anchor, sceneReading.enterAtEnd]);
   const reveal = at === 0 && ownsBookmark(checkpoint.current.bookmark) && !!checkpoint.current.bookmark?.reveal;
   const readingPages = useReadingPages(step?.text ?? "", step?.key ?? replyKey, readingRef, sceneReading, {
     reveal,
@@ -644,6 +648,30 @@ export function RoomPanel({
     canReadNext,
     reveal,
     readingPages.revealing,
+  ]);
+  useLayoutEffect(() => {
+    // Wait for real pagination. The provisional one-page layout would mark
+    // unread text as finished. Preserve the end on a narrower screen.
+    const position = sceneReading.anchor.current;
+    if (!open || retrying || !replyId || !readingPages.measured || step?.key !== position.key || readingPages.revealing)
+      return;
+    if (!canReadNext) {
+      sceneReading.anchor.current = { key: position.key, offset: readingPages.visibleEnd };
+      checkpoint.current.cursor = sceneReading.anchor.current;
+    }
+    rememberScenePosition(sceneReading.anchor.current);
+  }, [
+    open,
+    retrying,
+    checkpoint,
+    replyId,
+    step?.key,
+    readingPages.measured,
+    readingPages.revealing,
+    readingPages.index,
+    readingPages.visibleEnd,
+    canReadNext,
+    sceneReading.anchor,
   ]);
   const register =
     step?.kind === "narration" || !step || step.speakerId === "__venue_scene__"
@@ -704,6 +732,8 @@ export function RoomPanel({
   const canCompose = canDraft && !historyOpen && !waitingToCompose;
   const canSend = canCompose && !contactRecovery && !agendaWaiting;
   const spoken = sceneDraftSpeech(draft, draftComposition);
+  const privateSay =
+    !spoken.length && !!draft.trim() && sceneDraftParts(draft, draftComposition).every(({ kind }) => kind === "say");
   const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
   const visits = travel ? [travel, ...(travel.alternatives ?? [])] : [];
@@ -1639,6 +1669,7 @@ export function RoomPanel({
         </DialogueReader>
         {!waitingToCompose && !ended && !room.visitorIntroduction && room.status === "active" && (
           <SceneOffers
+            portraits={portraits}
             key={JSON.stringify([replyKey, room.sceneRevision])}
             sceneId={room.id}
             disabled={!canSend}
@@ -1784,6 +1815,25 @@ export function RoomPanel({
               <p className={`${ELEMENT_TAG}-scene-spoken-preview`}>
                 Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
               </p>
+            ) : canCompose && privateSay ? (
+              <div className={`${ELEMENT_TAG}-scene-spoken-preview`}>
+                Only the GM sees this.{" "}
+                {/["“”\r\n]/u.test(draft) ? (
+                  "Quote speech on each line."
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const value = '"' + draft + '"';
+                      onDraft(value, [{ kind: "say", end: value.length }]);
+                      requestAnimationFrame(() => composerRef.current?.switchTo("say"));
+                    }}
+                  >
+                    Quote as speech
+                  </button>
+                )}
+              </div>
             ) : null}
             <div className={`${ELEMENT_TAG}-composer-row`} hidden={waitingToCompose}>
               <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-composer-box`}>

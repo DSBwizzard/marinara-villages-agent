@@ -1,7 +1,12 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { sharedVenuesFixture, venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
-import { keyedFoundingSetup, keyedStarterReply, starterAgendaReply } from "./helpers/agenda.fixture.js";
+import {
+  personalStarterReply,
+  keyedFoundingSetup,
+  keyedStarterReply,
+  starterAgendaReply,
+} from "./helpers/agenda.fixture.js";
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import {
@@ -335,9 +340,9 @@ const release = configureVillagesRuntime({
         assert.doesNotMatch(messages[1].content, /UNSCOPED-OLD-ROOM-PROSE/);
         const packet = JSON.parse(messages[1].content);
         const firstWeek = typeof packet.residents?.[0]?.characterCard === "object";
-        assert.equal(options.reasoningEffort, packet.setup ? "none" : undefined);
+        assert.equal(options.reasoningEffort, packet.setup || packet.existing ? "none" : undefined);
         assert.equal(options.responseFormat.type, "json_object");
-        if (messages[0].content.includes("{wish:null}")) {
+        if (messages[0].content.includes('{"wish":null}')) {
           calls.push("wish");
           if (mode === "wish-invalid-clock" && JSON.parse(messages[1].content).identity.id === "feddy")
             return {
@@ -372,11 +377,109 @@ const release = configureVillagesRuntime({
           throw new Error("Provider request exceeded 30 seconds.");
         if (mode === "json-unsupported") throw new Error("response_format json_object is not supported");
         assert.equal(options.maxTokens, Math.min(limit, firstWeek ? 4096 : packet.residents ? 8192 : 2048));
+        if (mode === "broken-once" && actorId === "aqua") {
+          assert.doesNotMatch(messages[0].content, /previous answer/);
+          mode = "retry-broken";
+          return { content: '{"activities":[', finishReason: "length" };
+        }
+        if (mode === "retry-broken" && actorId === "aqua") {
+          assert.match(messages[0].content, /previous answer/);
+          assert.match(messages[0].content, /"setup".*"rest"/);
+          assert.doesNotMatch(messages[0].content, /"rhythm"|"when"|project/);
+          mode = "valid";
+        }
+        if (mode === "spread") {
+          const [start, end] = packet.residents[0].week;
+          return {
+            content: JSON.stringify({
+              setup: personalStarterReply().setup,
+              activities: [
+                ...Array.from({ length: 6 }, (_, i) => ({
+                  label: "Paint " + i,
+                  date: new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),
+                })),
+                { label: "Rest", kind: "nap", minutes: 30, date: end },
+                { label: "Fold the letter", rhythm: "once" },
+              ],
+            }),
+            finishReason: "stop",
+          };
+        }
+        if (mode === "thin-week" && actorId === "feddy") {
+          // The only proposed activity conflicts with recurring sleep.
+          if (packet.existing) {
+            assert.deepEqual(packet.existing, []);
+            const tomorrow = packet.residents[0].calendar[1];
+            assert.ok(tomorrow.free.length);
+            assert.match(tomorrow.free[0], /^08:00-/);
+            assert.match(tomorrow.free.at(-1), /-22:00$/);
+            return { content: '{"activities":[', finishReason: "length" };
+          }
+          return {
+            content: JSON.stringify({
+              setup: personalStarterReply().setup,
+              activities: [{ label: "Stargaze", when: "overnight", place: 0 }],
+            }),
+            finishReason: "stop",
+          };
+        }
+        if (mode === "thin-week" && actorId !== "feddy") {
+          if (packet.existing) {
+            const calendar = packet.residents[0].calendar;
+            assert.doesNotMatch(messages[0].content, /"setup"|"rhythm"|"when"|previous answer/);
+            if (actorId === "aqua") {
+              assert.equal(calendar.filter((day: any) => day.free.length).length, 1);
+              assert.match(messages[0].content, /one new personal activity/);
+            } else {
+              assert.deepEqual(packet.existing, ["Weave a basket"]);
+              assert.match(messages[0].content, /dates with openings/);
+            }
+            assert.deepEqual(calendar[1].free, []);
+            assert.ok(calendar.at(-1).free.length);
+            return actorId === "aqua"
+              ? { content: '{"activities":[', finishReason: "length" }
+              : {
+                  content: JSON.stringify({
+                    activities: [
+                      { label: "Weave a basket" },
+                      { label: "Float the basket", rhythm: "once", date: packet.residents[0].week[1] },
+                    ],
+                  }),
+                  finishReason: "stop",
+                };
+          }
+          const day = new Date(Date.parse(packet.residents[0].week[0]) + 86400000).toISOString().slice(0, 10);
+          return {
+            content: JSON.stringify({
+              setup: personalStarterReply().setup,
+              activities:
+                actorId === "aqua"
+                  ? Array.from({ length: 6 }, (_, i) => ({
+                      label: i === 1 ? "Weave a basket" : "Sketch pattern " + i,
+                      date: new Date(Date.parse(packet.residents[0].week[0]) + i * 86400000).toISOString().slice(0, 10),
+                    }))
+                  : [{ label: "Weave a basket", rhythm: "once", date: day }],
+            }),
+            finishReason: "stop",
+          };
+        }
         if (mode === "routine-recovery-malformed" && actorId === "aqua") return { content: "{}", finishReason: "stop" };
+        if (mode === "routine-recovery-truncated" && actorId === "aqua")
+          return { content: '{"activities":[', finishReason: "length" };
         const invalid = mode === "routine-invalid" || (mode === "routine-one-fail" && actorId === "aqua");
         if (packet.residents) {
           if (packet.setup) assert.equal(packet.residents.length, 1, "Founding sends one character card at a time");
-          const planned = keyedStarterReply(packet, "Station activity", invalid ? "unlisted" : 0);
+          const personal = packet.residents[0].week;
+          if (personal) {
+            assert.equal(packet.residents[0].days, undefined);
+            assert.match(messages[0].content, /No day lists/);
+          }
+          const planned = personal
+            ? {
+                ...personalStarterReply("Station activity", invalid ? "unlisted" : 0),
+                plans: {} as Record<string, unknown[]>,
+              }
+            : keyedStarterReply(packet, "Station activity", invalid ? "unlisted" : 0);
           if (mode === "routine-recovery-current" && actorId === "aqua")
             planned.setup.rest = [
               { kind: "sleep", startMinute: 0, endMinute: 360 },
@@ -386,15 +489,17 @@ const release = configureVillagesRuntime({
             content: JSON.stringify({
               ...planned,
               plans:
-                mode === "daily-sleep"
-                  ? Object.values(planned.plans).map((day, i) => [
-                      { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
-                      "Read chapter " + (i + 1),
-                      ...Object.values(planned.plans)[0]!.slice(1),
-                    ])
-                  : firstWeek
-                    ? Object.values(planned.plans)
-                    : planned.plans,
+                personal && mode !== "daily-sleep"
+                  ? undefined
+                  : mode === "daily-sleep"
+                    ? Array.from({ length: 7 }, (_, i) => [
+                        { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
+                        "Read chapter " + (i + 1),
+                        ...starterAgendaReply().starterDays[i]!.slice(1),
+                      ])
+                    : firstWeek
+                      ? Object.values(planned.plans)
+                      : planned.plans,
               setup:
                 mode === "daily-sleep"
                   ? {}
@@ -760,8 +865,8 @@ async function main() {
       );
       assert.equal(
         calls.filter((call) => call === "routine").length,
-        3,
-        "Each Agenda has one independent request before deliberate retries",
+        failure === "routine-one-fail" ? 4 : 3,
+        "Only a confirmed unusable Agenda gets a second request",
       );
       assert.equal(
         calls.filter((call) => call === "wish").length,
@@ -772,6 +877,25 @@ async function main() {
         kind = failure === "wish-one-fail" ? "wish" : "routine";
       const task = state.foundingPreparation!.tasks![failedId]![kind]!;
       const other = JSON.stringify(state.foundingPreparation!.tasks![failedId]![kind === "wish" ? "routine" : "wish"]);
+      const laterDate = (offset: number) => new Date(Date.parse(stamp) + offset * 86400000).toISOString().slice(0, 10);
+      if (failure === "routine-one-fail")
+        await mutateVillageState((live) => {
+          const agenda = live.villagers.find((row) => row.characterId === failedId)!.agenda!;
+          agenda.weeklyFrom = laterDate(7);
+          agenda.weeklyThrough = laterDate(13);
+          agenda.plannedDays = {
+            [laterDate(8)]: [
+              {
+                startMinute: 0,
+                endMinute: 1440,
+                activity: "Newer plan",
+                purpose: "ordinary",
+                venueId: "",
+                flexible: true,
+              },
+            ],
+          };
+        });
       const before = calls.length;
       await foundingPreparationSnapshot();
       await recoverBackgroundWork();
@@ -790,6 +914,11 @@ async function main() {
       state = await readVillageState({ memories: true });
       assert.equal(state.foundingPreparation?.status, "ready");
       assert.equal(calls.length, before + 1, "targeted retry uses exactly one replacement request");
+      if (failure === "routine-one-fail") {
+        const agenda = state.villagers.find((row) => row.characterId === failedId)!.agenda!;
+        assert.equal(agenda.weeklyThrough, laterDate(13));
+        assert.ok(agenda.plannedDays?.[laterDate(8)]?.some((b) => b.activity === "Newer plan"));
+      }
       assert.equal(
         JSON.stringify(state.foundingPreparation!.tasks![failedId]![kind === "wish" ? "routine" : "wish"]),
         other,
@@ -817,6 +946,54 @@ async function main() {
       JSON.stringify((await readVillageState({ memories: true })).foundingPreparation),
     );
 
+    install();
+    mode = "spread";
+    await prepareFoundedVillage();
+    const spread = await readVillageState();
+    assert.equal(spread.foundingPreparation?.status, "ready");
+    assert.equal(
+      calls.filter((c) => c === "routine").length,
+      3,
+      "Coverage from the original activities costs no second request",
+    );
+    for (const { agenda } of spread.villagers) {
+      const last = agenda!.plannedDays![agenda!.starterWeekThrough!]!;
+      assert(last.some((b) => b.restKind === "nap"));
+      assert(last.some((b) => b.activity === "Fold the letter"));
+      assert.equal(
+        Object.values(agenda!.plannedDays!)
+          .flat()
+          .filter((b) => b.activity === "Fold the letter").length,
+        1,
+      );
+    }
+    install();
+    mode = "thin-week";
+    await prepareFoundedVillage();
+    const thin = await readVillageState();
+    assert.equal(thin.foundingPreparation?.status, "ready");
+    assert.equal(calls.filter((c) => c === "routine").length, 6, "Each sparse founder gets one extra request");
+    for (const person of thin.villagers.filter((p) => p.characterId !== "feddy")) {
+      const plans = Object.values(person.agenda!.plannedDays!).flat();
+      assert.equal(plans.filter((b) => b.activity === "Weave a basket").length, 1);
+      assert.equal(
+        plans.some((b) => b.activity === "Float the basket"),
+        person.characterId === "sneak",
+      );
+      assert(person.agenda!.week!.Monday.some((b) => b.restKind === "sleep"));
+    }
+    const blocked = thin.villagers.find((p) => p.characterId === "feddy")!.agenda!;
+    assert.equal(thin.foundingPreparation?.tasks?.feddy?.routine?.status, "completed");
+    assert(blocked.week!.Monday.some((b) => b.restKind === "sleep"));
+    assert(blocked.starterWeekThrough && !blocked.personalizationPending);
+    assert(
+      !Object.values(blocked.plannedDays ?? {})
+        .flat()
+        .some((b) => b.activity === "Stargaze"),
+    );
+    const spent = calls.length;
+    await prepareFoundedVillage();
+    assert.equal(calls.length, spent, "No third purchase after partial or clipped supplements");
     install();
     mode = "optional-profile";
     await prepareFoundedVillage();
@@ -886,11 +1063,11 @@ async function main() {
         recovery !== "new-wish",
       );
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "agenda-days-v1");
+      assert.equal(checkpoint.data.steps[0].key, "agenda-ideas-v1");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
-        assert.ok(JSON.parse(saved.content!).plans);
+        assert.ok(JSON.parse(saved.content!).activities);
       } else assert.equal(checkpoint.data.hasResult, false);
       if (recovery === "new-wish") {
         checkpoint.data.status = "interrupted";
@@ -995,6 +1172,22 @@ async function main() {
     assert.equal(rows.get(retainedWish.id).data.status, "completed");
     retainedWishProof = undefined;
 
+    install();
+    mode = "broken-once";
+    await prepareFoundedVillage();
+    const restoredStarter = [...rows.values()].find(
+      (row) => row.kind === "background-work" && row.data.kind === "agenda" && row.data.subjectId === "aqua",
+    )!.data;
+    assert.equal(restoredStarter.status, "completed");
+    assert.equal(restoredStarter.requests, 2);
+    assert.equal(restoredStarter.attemptHistory[0].failure.cause, "output_limit");
+    const restoredAgenda = (await readVillageState()).villagers.find((row) => row.characterId === "aqua")!.agenda!;
+    assert.ok(restoredAgenda.generatedAt && !restoredAgenda.personalizationFailure);
+    assert.ok(
+      Object.values(restoredAgenda.plannedDays!).some((day) =>
+        day.some((b) => b.activity.startsWith("Station activity")),
+      ),
+    );
     // Recover the write gap between a terminal arrival job and releasing its basic schedule.
     for (const stopped of ["failed", "interrupted"]) {
       install();

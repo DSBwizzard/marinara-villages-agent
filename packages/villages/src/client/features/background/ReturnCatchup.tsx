@@ -8,6 +8,10 @@ import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { requestNotice, supportReason, type SupportNotice } from "../../shared/support-report.js";
 
+// Count basic schedules during catch-up without leaving a permanent warning on the Map.
+const basicOnly = (view: AgendaCatchupView | null | undefined) =>
+  !!view?.basic?.length && !view.failure && !view.working && view.completed + view.basic.length === view.total;
+
 const reviewActivities = {
   world: "Checking for Village changes",
   residents: "Reviewing resident activity",
@@ -102,7 +106,7 @@ function positionOverlay(overlay: HTMLDivElement, venue: boolean, mobile: boolea
   overlay.toggleAttribute("data-phone-settings", phoneSettings);
   const selectors = desk
     ? `.villages-mailbox-dialog > header, .villages-letter-list-head, .${ELEMENT_TAG}-sectioned-menu > header, .${ELEMENT_TAG}-locations-phone-header`
-    : `.repair-chrome, .repair-area-tabs, .repair-mobile-area, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-tools, .${ELEMENT_TAG}-map-scene-return, .${ELEMENT_TAG}-chat-head`;
+    : `.repair-chrome, .repair-area-tabs, .repair-mobile-area, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-scene-return, .${ELEMENT_TAG}-chat-head`;
   const headers = [
     ...(desk ?? frame).querySelectorAll<HTMLElement>(
       selectors +
@@ -199,6 +203,7 @@ export function ReturnCatchup({
   const [readProblem, setReadProblem] = useState<SupportNotice>();
   const [startProblem, setStartProblem] = useState<SupportNotice>();
   const [starting, setStarting] = useState(false);
+  const [agendaRetry, setAgendaRetry] = useState<{ instance: string; problem?: SupportNotice }>();
   const [retrying, setRetrying] = useState(false);
   const [retryProblem, setRetryProblem] = useState<{ batchId: string; message: string }>();
   const previous = useRef({ blocked: false, preparing: false });
@@ -224,9 +229,10 @@ export function ReturnCatchup({
         if (stopped) return;
         const active = !!next && !["completed", "cancelled"].includes(next.status);
         const blocked = active || !!plans?.expired;
-        if ((previous.current.blocked && !blocked) || (previous.current.preparing && !plans)) await onSettled();
+        const preparing = !!plans && !basicOnly(plans);
+        if ((previous.current.blocked && !blocked) || (previous.current.preparing && !preparing)) await onSettled();
         if (stopped) return;
-        previous.current = { blocked, preparing: !!plans };
+        previous.current = { blocked, preparing };
         setBatch(active ? next : null);
         setAgenda(plans ?? null);
         setSettlingScene(!!settling);
@@ -271,7 +277,7 @@ export function ReturnCatchup({
           ? "Catch-up blocked"
           : checking || settlingScene || batch
             ? "Catching up…"
-            : agenda
+            : agenda && !basicOnly(agenda)
               ? waiting && !agenda.working
                 ? "Agendas need attention"
                 : "Preparing Agendas"
@@ -314,6 +320,32 @@ export function ReturnCatchup({
     }
   };
 
+  const failure = agenda?.failure;
+  const retryAgenda = async (weekChoice?: "routine" | "renew") => {
+    if (!failure || starting) return;
+    const { id, expectedAttempt, expectedInstanceId: instance } = failure;
+    setStarting(true);
+    setAgendaRetry({ instance });
+    try {
+      await request("/background/retry", {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          expectedAttempt,
+          expectedInstanceId: instance,
+          actionId: createVillagesClientId(),
+          weekChoice,
+        }),
+      });
+    } catch (cause) {
+      setAgendaRetry({
+        instance,
+        problem: requestNotice(cause, "agenda", messageFrom(cause, "Couldn’t prepare the Agenda.")),
+      });
+    } finally {
+      setStarting(false);
+    }
+  };
   const retryTarget = batch?.savedApplication ?? batch?.retryPreparation ?? batch?.retryGeneration;
 
   const retryCatchup = async () => {
@@ -443,28 +475,58 @@ export function ReturnCatchup({
                     {agenda || waiting ? (
                       <li>
                         <strong>
-                          {agenda?.failure
-                            ? "Agendas couldn’t be prepared"
-                            : canStart || startProblem || (waiting && !agenda?.working && !batch)
-                              ? "Today’s Agendas need preparation"
-                              : waiting
-                                ? "Preparing today’s Agendas"
-                                : "Preparing next week’s Agendas"}
+                          {basicOnly(agenda)
+                            ? "Agendas"
+                            : agenda?.failure
+                              ? "Agendas couldn’t be prepared"
+                              : canStart || startProblem || (waiting && !agenda?.working && !batch)
+                                ? "Today’s Agendas need preparation"
+                                : waiting
+                                  ? "Preparing today’s Agendas"
+                                  : "Preparing next week’s Agendas"}
                         </strong>
                         {agenda ? (
                           <small>
                             {agenda.completed} of {agenda.total} ready
                           </small>
                         ) : null}
+                        {agenda?.basic?.map((name, index) => (
+                          <p key={index}>{name} follows a basic routine.</p>
+                        ))}
                         {batch && waiting && !agenda?.working && !agenda?.failure ? (
                           <p>Waiting for Village catch-up to finish</p>
                         ) : null}
-                        {agenda?.failure ? (
-                          <ErrorNotice
-                            action="agenda"
-                            message={agenda.failure.message}
-                            diagnostic={agenda.failure.diagnostic}
-                          />
+                        {failure ? (
+                          <>
+                            <ErrorNotice action="agenda" message={failure.message} diagnostic={failure.diagnostic} />
+                            {!batch && !checking && !settlingScene && !checkProblem && failure.name ? (
+                              <>
+                                {failure.currentWeek ? (
+                                  <>
+                                    <p>{failure.name} can keep their regular routine this week at no cost.</p>
+                                    <button
+                                      type="button"
+                                      disabled={starting}
+                                      onClick={() => void retryAgenda("routine")}
+                                    >
+                                      Use regular routine
+                                    </button>
+                                  </>
+                                ) : null}
+                                <p>Trying again may use model credits.</p>
+                                <button
+                                  type="button"
+                                  disabled={starting}
+                                  onClick={() => void retryAgenda(failure.currentWeek ? "renew" : undefined)}
+                                >
+                                  {starting ? "Preparing…" : "Retry " + failure.name + "’s Agenda"}
+                                </button>
+                                {agendaRetry?.instance === failure.expectedInstanceId && agendaRetry.problem ? (
+                                  <ErrorNotice action="agenda" message={agendaRetry.problem} />
+                                ) : null}
+                              </>
+                            ) : null}
+                          </>
                         ) : null}
                       </li>
                     ) : null}

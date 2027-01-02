@@ -18,7 +18,13 @@ import { generateResidentSignature, readResidentSignature } from "./resident-sig
 import { socialMail } from "./social-mail.js";
 import { continuityWishes } from "../../domain/rules/continuity-library.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { agendaWeek, cancelAgendaAppointment, confirmAgendaAppointment } from "../../domain/rules/agenda-overview.js";
+import {
+  playerAgenda,
+  agendaWeek,
+  cancelAgendaAppointment,
+  confirmAgendaAppointment,
+  mailPlanningOptions,
+} from "../../domain/rules/agenda-overview.js";
 import { readKeepsakes } from "../../domain/rules/mailbox-view.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { keepsakeArt } from "./keepsake-art.js";
@@ -66,6 +72,20 @@ export function registerRelationshipRoutes(engine: VillageRoutes) {
       return { wishes: continuityWishes(state, resident.characterId, true, villageNow().toISOString()) };
     } catch (error) {
       return fail(reply, error, "inspect Wishes");
+    }
+  });
+  engine.get<{ Querystring: { scope: string; actorId: string } }>("/mailbox/planning", async (request, reply) => {
+    try {
+      reply.header("Cache-Control", "no-store");
+      const world = await readVillageState({ memories: true });
+      if (villageWorldScope(world) !== request.query.scope) throw badRequest("Open this Village’s mailbox.");
+      return mailPlanningOptions(
+        world,
+        readCharacterId(request.query.actorId),
+        villageNow(world.clock?.advanceMs ?? 0),
+      );
+    } catch (error) {
+      return fail(reply, error, "reading meeting places");
     }
   });
   engine.get("/mailbox", async (request, reply) => {
@@ -120,14 +140,22 @@ export function registerRelationshipRoutes(engine: VillageRoutes) {
     "/mailbox/threads/:threadId/messages/:messageId/retry",
     async (request, reply) => {
       try {
-        const { requestId, scope, token } = z
-          .object({
-            requestId: z.string(),
-            scope: z.string().regex(/^[a-f0-9]{64}$/),
-            token: z.string().regex(/^[a-f0-9]{64}$/),
-          })
+        const digest = z.string().regex(/^[a-f0-9]{64}$/u);
+        // A stop body has no requestId, so even older retry handlers must reject it.
+        const body = z
+          .union([
+            z.object({ scope: digest, token: digest, requestId: z.string() }).strict(),
+            z.object({ scope: digest, token: digest, cancel: digest }).strict(),
+          ])
           .parse(request.body);
-        return await socialMail().retry(request.params.threadId, request.params.messageId, requestId, scope, token);
+        return await socialMail().retry(
+          request.params.threadId,
+          request.params.messageId,
+          "requestId" in body ? body.requestId : "stop",
+          body.scope,
+          body.token,
+          "cancel" in body ? body.cancel : undefined,
+        );
       } catch (error) {
         return fail(reply, error, "retry personal mail");
       }
@@ -195,7 +223,7 @@ export function registerResidentRoutes(engine: VillageRoutes) {
   app.post<{ Params: CharacterParams }>("/visitors/:characterId/move-in", async (request, reply) => {
     try {
       const { scope } = z.object({ scope: scopeId }).strict().parse(request.body);
-      await addVillager(readCharacterId(request.params.characterId), undefined, undefined, scope);
+      await addVillager(readCharacterId(request.params.characterId), undefined, undefined, { kind: "visitor", scope });
       return await buildVillageSnapshot();
     } catch (error) {
       return fail(reply, error, "moving a Visitor in");
@@ -228,14 +256,17 @@ export function registerResidentRoutes(engine: VillageRoutes) {
       }
     },
   );
-  app.post<{ Body: { characterId?: unknown; admission?: unknown; spriteSetupRevision?: number } }>(
+  app.post<{ Body: { characterId?: unknown; admission?: unknown; spriteSetupRevision?: number; scope?: unknown } }>(
     "/villagers",
     async (request, reply) => {
       try {
+        const scope = scopeId.safeParse(request.body?.scope);
+        if (!scope.success) throw badRequest("Reopen People in the current Village.");
         await addVillager(
           readCharacterId(request.body?.characterId),
           request.body?.spriteSetupRevision,
           request.body?.admission,
+          { kind: "library", scope: scope.data },
         );
         return await buildVillageSnapshot();
       } catch (error) {
@@ -283,22 +314,23 @@ export function registerResidentRoutes(engine: VillageRoutes) {
 export function registerAgendaRoutes(engine: VillageRoutes) {
   const app = engine;
 
-  app.get<{ Querystring: { characterId?: string; inspect?: string } }>("/agendas", async (request, reply) => {
-    try {
-      if (request.query.characterId !== undefined) {
-        reply.header("Cache-Control", "no-store");
-        return agendaWeek(
-          await readVillageState({ memories: true }),
-          readCharacterId(request.query.characterId),
-          villageNow(),
-          request.query.inspect === "true",
-        );
+  app.get<{ Querystring: { characterId?: string; inspect?: string; player?: string } }>(
+    "/agendas",
+    async (request, reply) => {
+      try {
+        if (request.query.player === "true" || request.query.characterId !== undefined) {
+          reply.header("Cache-Control", "no-store");
+          const state = await readVillageState({ memories: true });
+          const now = villageNow(state.clock?.advanceMs ?? 0);
+          if (request.query.player === "true") return playerAgenda(state, now);
+          return agendaWeek(state, readCharacterId(request.query.characterId), now, request.query.inspect === "true");
+        }
+        return { villagers: await buildVillageAgendas() };
+      } catch (error) {
+        return fail(reply, error, "reading Agendas");
       }
-      return { villagers: await buildVillageAgendas() };
-    } catch (error) {
-      return fail(reply, error, "reading Agendas");
-    }
-  });
+    },
+  );
   app.post<{ Params: CharacterParams }>("/agendas/:characterId/appointments", async (request, reply) => {
     try {
       const id = readCharacterId(request.params.characterId);

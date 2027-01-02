@@ -23,7 +23,12 @@ import {
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
-import { sceneAgendaContext, scenePlanDestination, scenePlanningContext } from "../../domain/rules/agenda-overview.js";
+import {
+  sceneAgendaContext,
+  scenePlanDestination,
+  scenePlanningContext,
+  spokenAgendaOptions,
+} from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
@@ -73,7 +78,7 @@ import {
   sharedSceneReturn,
   rejoinedSceneListeners,
 } from "../../domain/rules/scene-continuity.js";
-import { familiarWithZone } from "../../domain/rules/venue-model.js";
+import { familiarWithZone, venueAssignedCount } from "../../domain/rules/venue-model.js";
 import { evaluateZoneAccess } from "../../domain/rules/venue-access.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
 import { assertCurrentSceneGeneration, completeSceneObject } from "../../domain/rules/scene-writing-contract.js";
@@ -524,6 +529,7 @@ export function createSceneWriting({
       reaction: boolean | "named" = false,
       wishSpeakers: string[] = [],
       room?: SceneRoomTargets,
+      agendaOptions?: NarrationReadset["agendaOptions"],
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -539,6 +545,18 @@ export function createSceneWriting({
       );
       return {
         ...readset,
+        ...(agendaOptions?.length &&
+          evidenceIds.includes("spoken-hours") && {
+            agendaOptions,
+            agendaAvailability: Object.fromEntries(
+              agendaOptions
+                .filter((row) => row.available)
+                .map(({ actorId, time }) => [
+                  actorId,
+                  { [time.date]: [[time.startMinute, time.endMinute] as [number, number]] },
+                ]),
+            ),
+          }),
         source: { ...readset.source, ...sceneCompositionFields(inputComposition!) },
         scenePassage: passage && {
           ...passage,
@@ -577,6 +595,12 @@ export function createSceneWriting({
     }
 
     async function assembleRequest(selectedContext: typeof initialContext): Promise<Request> {
+      // A disclosure needs witnessed evidence. A protected memory or recalled room
+      // requires screening that a simple spoken choice cannot supply.
+      const canShareAgenda =
+        !unaware.size &&
+        !selectedContext.protections.length &&
+        !selectedContext.roomReferences?.scopes.some((room) => room.protectedRoots.length);
       const remoteVoice = passage?.kind === "voice" ? passage.actors[0] : undefined;
       const addressed = remoteVoice ?? target;
       const origin = remoteVoice ? contactPosition(scene, remoteVoice) : playerZoneId;
@@ -589,6 +613,10 @@ export function createSceneWriting({
       );
       const frame = {
         venue: venue.name,
+        ...(passage?.meetLocal &&
+          venueAssignedCount(venue) > 0 && {
+            home: "Keep the existing household. A local introduced here does not live here.",
+          }),
         zone: venue.zones?.find((row) => row.id === origin)?.name ?? origin,
         calendar: sceneWritingCalendar(selectedContext.calendar),
         ...(familiarWithRoom.length && { familiarWithRoom }),
@@ -694,7 +722,7 @@ export function createSceneWriting({
                   ? " Credit the original speaker or witnessed deed even when someone retells it differently. Distinguish what someone chose then from what they want now. Leave unknowns open."
                   : ""),
             },
-            ...(!remote && !solo
+            ...(!remote && !solo && !passage?.privateGuidance
               ? [
                   {
                     text:
@@ -805,19 +833,27 @@ export function createSceneWriting({
         const outcome =
           "Show its outcome once. It can fail. Keep concealed details private." +
           (passage.meetLocal
-            ? "\nWhat will someone see here afterward? An object placed here counts even if someone could take it back. Start with one line per visible change:" +
-              "\n[room new] What is now here and where it is." +
+            ? "\nWhat will someone see here on a later visit? Keep passing effects in the story. Start with one line per lasting change:" +
+              "\n[room new] What is now here and where it is. Never assign a number to a new detail." +
               (Object.values(room).some((target) => !target.repair)
-                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true.\n[remove N] Show what left when an entire [room N] line is gone."
+                ? "\n[room N] Rewrite a changed line with its original number. Keep everything still true. Use each listed number at most once.\n[remove N] When the entire detail leaves, say what left and where it went on this line. Never write a bare tag."
                 : "") +
               (Object.values(room).some((target) => target.repair)
                 ? "\n[repair N] Show the result of fixing or clearing damage. Use [room new] for separate objects left behind."
                 : "") +
-              "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. Never restore old details from memory." +
+              "\nSkip failed attempts, uncertain changes and gestures when writing Room lines. If nothing changed, give only the story. Never restore old details from memory." +
               (reaction
-                ? " A Room line is the deed. Use [action player]: only for a different witnessed deed. Never add an action summary."
+                ? " Room lines describe results. Use [action player]: only on the witnessed deed itself when credit matters. Never repeat the result."
                 : "")
             : "");
+        const shares =
+          passage.kind === "room" &&
+          !passage.privateReply &&
+          !passage.privateGuidance &&
+          canShareAgenda &&
+          labels.length
+            ? planning.flatMap((person) => person.shares).slice(0, 23)
+            : [];
         const cue = planning.length
           ? "If " +
             (planning.length === 1 ? planning[0].name : "a resident with listed hours") +
@@ -843,7 +879,11 @@ export function createSceneWriting({
               writerInput
             : passage.privateGuidance || solo
               ? [
-                  attempt ? "Resolve only the listed attempts. " + outcome : "No player action or handoff.",
+                  attempt
+                    ? "Resolve only the listed attempts. " + outcome
+                    : passage.privateGuidance
+                      ? "Private direction only. Nobody heard the player speak. Do not quote, answer or give these words to someone else. Let the moment pass quietly."
+                      : "No player action or handoff.",
                   JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
                 ].join("\n")
               : [
@@ -859,7 +899,8 @@ export function createSceneWriting({
         const pace =
           attempt && !speeches
             ? "For routine actions, show just the result. For a quiet pause, give one brief sensory detail without dialogue, then stop."
-            : "Match the player's pace. In casual talk, let one person answer in a line or two, then stop. No need to ask something back. Give a story or decision room.";
+            : (attempt ? "" : "Speech alone cannot move or transfer an object. ") +
+              "Match the player's pace. In casual talk, let one person answer in a line or two, then stop. No need to ask something back. Give a story or decision room.";
         // Submission-specific eligibility follows history, outside both cache boundaries.
         const subject = [
           ...(namedSubjects
@@ -954,6 +995,21 @@ export function createSceneWriting({
                 : "",
             },
             { text: exchange ? subject : peers ? "" : changes },
+            ...(shares.length
+              ? [
+                  {
+                    evidenceId: "spoken-hours",
+                    optional: "memory" as const,
+                    text: [
+                      "To share hours, put one [share N] inside the speaker’s quote. It becomes the listed words. Don’t repeat the hours. Omit for vague times. You can also use [plan] on that line.",
+                      ...shares.map(
+                        ({ actorId, spoken }, index) =>
+                          labels[named.indexOf(actorId)] + " [share " + (index + 1) + "] " + JSON.stringify(spoken),
+                      ),
+                    ].join("\n"),
+                  },
+                ]
+              : []),
             ...(wishSpeakers.length
               ? [
                   {
@@ -973,7 +1029,7 @@ export function createSceneWriting({
             ...(passage.meetLocal
               ? [
                   {
-                    text: "Only if Do actually meets a supporting local, start their first contribution with [meet Name | public role]. Include their greeting or reaction there. Reuse a supplied local by name. Omit for bystanders and present people. Keep unlearned names out of prose.",
+                    text: "Only people here can speak. Use plain text or italics for signs and writing. Quote only speech. For a local arrival start a new paragraph after a blank line. Put the tag first, then the action on the same line. Copy a supplied arrival tag exactly. Give them speech only after the arrival.\n\n[meet Name | public role] They step in.\n\nKeep unlearned names out of prose. Omit for bystanders and people already here.",
                   },
                 ]
               : []),
@@ -1019,6 +1075,7 @@ export function createSceneWriting({
                   ),
                 )
               : undefined,
+            shares,
           ),
         };
       }
@@ -1223,21 +1280,22 @@ export function createSceneWriting({
         doing: scene.sceneAttendance?.occupants.find((row) => row.characterId === characterId)?.doing ?? doing,
       }));
       // The selected resident can disclose one free interval and one activity on the requested date.
-      const disclosure = availability
-        ? sceneAgendaContext(
-            authority,
-            activities
-              .filter(({ actorId }) => actorId === availability.actorId)
-              .map(({ actorId, doing }) => ({
-                characterId: actorId,
-                doing,
-                zoneId: contactPosition(scene, actorId) ?? undefined,
-              })),
-            requestTime,
-            scene.placeId,
-            [{ id: venue.id, zones: (venue.zones ?? []).filter((z) => z.seen || z.id === scene.zoneId) }],
-          )
-        : undefined;
+      const disclosure =
+        availability && canShareAgenda
+          ? sceneAgendaContext(
+              authority,
+              activities
+                .filter(({ actorId }) => actorId === availability.actorId)
+                .map(({ actorId, doing }) => ({
+                  characterId: actorId,
+                  doing,
+                  zoneId: contactPosition(scene, actorId) ?? undefined,
+                })),
+              requestTime,
+              scene.placeId,
+              [{ id: venue.id, zones: (venue.zones ?? []).filter((z) => z.seen || z.id === scene.zoneId) }],
+            )
+          : undefined;
       const windows = Object.entries(disclosure?.available ?? {}).flatMap(([actor, days]) => {
         for (const [date, ranges] of Object.entries(days)) {
           if (date === availability?.date && ranges.length) return [{ actor, date, range: ranges[0]! }];
@@ -1251,6 +1309,15 @@ export function createSceneWriting({
               row.actorId === actorId && row.time.date === availability?.date && row.time.venueId === scene.placeId,
           ) ?? [],
       );
+      const sharedHours = spokenAgendaOptions(authority, scene, requestTime, [
+        ...slots,
+        ...windows.map(({ actor, date, range: [startMinute, endMinute] }) => ({
+          actorId: actor,
+          activity: "Free time",
+          available: true as const,
+          time: { date, startMinute, endMinute, venueId: "" },
+        })),
+      ]);
       const destination = plan && scenePlanDestination(authority, scene, plan, requestTime);
       if (
         plan &&
@@ -1697,21 +1764,14 @@ export function createSceneWriting({
                 },
               ]
             : []),
-          ...(windows.length || slots.length
+          ...(sharedHours.length
             ? [
                 {
                   evidenceId: "agenda-sharing",
-                  text: JSON.stringify({
-                    activities: slots.map((s, i) => [
-                      i + 1,
-                      s.actorId,
-                      s.activity,
-                      s.time.date,
-                      s.time.startMinute,
-                      s.time.endMinute,
-                    ]),
-                    free: windows.map((w) => [w.actor, w.date, ...w.range]),
-                  }),
+                  text: [
+                    "To share hours, use one [share N] in the answer. It becomes the listed words. Don’t repeat the hours. Omit for vague or withheld answers.",
+                    ...sharedHours.map(({ spoken }, i) => "[share " + (i + 1) + "] " + JSON.stringify(spoken)),
+                  ].join("\n"),
                 },
               ]
             : []),
@@ -1896,13 +1956,11 @@ export function createSceneWriting({
                     JSON.stringify([focused.actorId, companyZoneName(moveWith!.zoneId)]),
                 ]),
         });
-      const sharedTerms = windows.length ? { free: true } : slots.length ? { slot: 1 } : undefined;
       const answerFormat = JSON.stringify({
         scene: [
           {
             kind: "speech",
             who: conversationalAction?.actorId,
-            ...(sharedTerms && { choice: "agenda", terms: sharedTerms }),
             text: "<answer>",
           },
         ],
@@ -1926,16 +1984,7 @@ export function createSceneWriting({
             availability
               ? "Answer their words first. The selected date is private. Decide whether to share any of it. Use one speech entry with only spoken words."
               : "",
-            sharedTerms
-              ? "If sharing " +
-                (windows.length ? "the entire listed free interval" : "the listed activity") +
-                ", use this exact format once."
-              : "",
             "Scene format: " + answerFormat,
-            windows.length && slots.length
-              ? 'For a listed activity use "choice":"agenda","terms":{"slot":1} instead.'
-              : "",
-            sharedTerms ? "For a simple yes or no, partial, vague or withheld answers omit choice and terms." : "",
           ]),
           ...portraitContext,
           circumstances: [
@@ -2160,7 +2209,7 @@ export function createSceneWriting({
           ...(visitorIds?.length ? { visitorIds } : {}),
           explicitPlanning: true as const,
           ...(fitted.evidenceIds.includes("agenda-sharing") && {
-            agendaOptions: slots,
+            agendaOptions: sharedHours,
             agendaAvailability: Object.fromEntries(windows.map((w) => [w.actor, { [w.date]: [w.range] }])),
           }),
           ...(plan && destination && fitted.evidenceIds.includes("appointment-proposal")

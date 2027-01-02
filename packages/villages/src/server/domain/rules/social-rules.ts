@@ -2,7 +2,7 @@ import {
   cardCharacters,
   findCardCharacter,
   planningPeople,
-  tripParticipant,
+  tripParticipants,
   tripRevision,
   tripWindows,
   withVisitorPresence,
@@ -112,7 +112,7 @@ export function socialPlanValid(
       agenda: resident.agenda ? { ...resident.agenda } : null,
     })),
   };
-  const visitor = tripParticipant(village, now);
+  const visitors = tripParticipants(village, now);
   if (future) now = nextPlanningDay(now);
   refreshAgendaReservations(projected);
   return (
@@ -138,7 +138,8 @@ export function socialPlanValid(
         )
           return false;
       }
-      if (!actor && visitor?.characterId === actorId) {
+      const visitor = visitors.find((v) => v.characterId === actorId);
+      if (!actor && visitor) {
         const zone = venueZones(venue).find((z) => z.id === plan.zoneId);
         return !!(
           plan.followThrough &&
@@ -159,9 +160,6 @@ export function socialPlanValid(
             ?.agenda?.reservations?.filter((reservation) => reservation.id !== plan.id),
         },
         now,
-        village.residentPlans.plans.some((p) => p.id === plan.id && p.status === "planned")
-          ? "original-starter"
-          : undefined,
       );
       if (
         plan.continuation?.hold &&
@@ -332,7 +330,10 @@ export function socialPlanCandidates(
         // A long flexible interval can support later plans, even when the review itself is early.
         const starts = initiator ? new Set([Math.ceil(earliest / 15) * 15, 600, 750, 960, 1080, 1200]) : [earliest];
         for (const startMinute of starts) {
-          if (startMinute < earliest || (initiator && startMinute < 420 && first.startMinute === 0 && !first.venueId))
+          if (
+            startMinute < earliest ||
+            (initiator && startMinute < 420 && (first.purpose === "unplanned" || second.purpose === "unplanned"))
+          )
             continue;
           const endMinute = Math.min(first.endMinute, second.endMinute, startMinute + 60);
           if (endMinute - startMinute < 30) continue;
@@ -397,7 +398,7 @@ export function socialPlanCandidates(
     const rotation = [...pools.keys()]
       .filter((k) => k !== initiator)
       .sort((a, b) => (visits.get(a) ?? 0) - (visits.get(b) ?? 0) || tie(a) - tie(b));
-    const guest = tripParticipant(village, now)?.characterId;
+    const guests = tripParticipants(village, now).map((p) => p.characterId);
     const own = residents.find((r) => r.characterId === initiator);
     const destinations = own?.agenda
       ? agendaBlocksFor(own.agenda, day).filter(
@@ -431,7 +432,6 @@ export function socialPlanCandidates(
           ),
       );
     const rank = (p: SocialPlan) =>
-      (p.startMinute < 480 || p.startMinute >= 1320 ? 4 : 0) +
       (destinations.some(
         (b) =>
           b.venueId === p.venueId &&
@@ -461,7 +461,7 @@ export function socialPlanCandidates(
     const overlap = rotation.find((id) => crossing(id) && viable(id));
     const contacts = [
       ...new Set(
-        [guest, pendingPeer, returning, overlap, ...rotation].filter(
+        [...guests, pendingPeer, returning, overlap, ...rotation].filter(
           (id): id is string => !!id && id !== initiator && pools.has(id),
         ),
       ),

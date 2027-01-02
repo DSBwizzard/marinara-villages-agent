@@ -1,5 +1,22 @@
 import type { NarrationReadset } from "../models/narration-model.js";
 
+// A number only has meaning in the named speaker's own complete line.
+export function expandSharedHours(
+  words: string,
+  actorId: string | undefined,
+  options: NarrationReadset["agendaOptions"],
+) {
+  const markers = [...words.matchAll(/\[share (\d+)\]/gu)];
+  const marker = markers.length === 1 ? markers[0] : undefined;
+  if (marker && !marker[1].startsWith("0")) {
+    const slot = Number(marker[1]);
+    const option = options?.[slot - 1];
+    const spoken = option?.spoken;
+    if (spoken && option.actorId === actorId) return { text: words.replace(marker[0], () => spoken), option, slot };
+  }
+  return { text: markers.length ? words.replace(/\[share \d+\]/gu, "").trim() : words };
+}
+
 type Fields = Record<string, unknown>;
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);
 const channels = { speech: "words", visible: "visible", impression: "private", room: "room", writing: "room" } as const;
@@ -109,7 +126,9 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
         row = { ...row, kind: "impression" };
     }
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
-    const { kind, text, who: named, performedBy, evidence, choice, terms, ...details } = row;
+    const { kind, text: rawText, who: named, performedBy, evidence, choice, terms: rawTerms, ...details } = row;
+    let text = rawText,
+      terms = rawTerms;
     if (
       Object.hasOwn(row, "performedBy") &&
       (!readset.sceneReplyContract ||
@@ -157,6 +176,19 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
     if (readset.sceneReplyContract && choice === null && terms === undefined && evidence === undefined)
       selection = undefined;
     if (readset.scopedSceneActions) {
+      if (
+        action?.kind === "availability" &&
+        // A saved reply to a prompt without spoken options already carries its choice for validation below.
+        (!readset.agendaOptions || readset.agendaOptions.some((option) => option.spoken)) &&
+        kind === "speech" &&
+        who === action.actorId &&
+        (selection === undefined || selection === "agenda")
+      ) {
+        const shared = expandSharedHours(text, action.actorId, readset.agendaOptions);
+        text = shared.text;
+        selection = shared.option ? "agenda" : undefined;
+        terms = shared.option?.available ? { free: true } : shared.option ? { slot: shared.slot } : undefined;
+      }
       if (kind === "room") {
         if (action?.kind !== "room" || details.hidden !== undefined) return null;
         roomResults++;

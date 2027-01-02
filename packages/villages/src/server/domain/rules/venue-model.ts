@@ -11,7 +11,7 @@ export function familiarWithZone(venue: VillageVenue, zoneId: string, id: string
   );
 }
 
-export const MAX_ZONE_VILLAGERS = 4;
+export { MAX_ZONE_VILLAGERS } from "../../../shared/helpers/founding-venues.js";
 export function venueResidentIds(venue: Pick<VillageVenue, "residentIds" | "occupancy">): string[] {
   return venue.residentIds ?? [];
 }

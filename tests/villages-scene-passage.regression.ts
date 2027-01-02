@@ -1,4 +1,4 @@
-// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/player-name, scene-passage/placeholder, scene-passage/return-evidence
+// Test cases: scene-passage/visitor, scene-passage/meet-from-do, scene-passage/composed-whisper, scene-passage/promises, scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/room-history, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply, scene-passage/assessment-boundaries, scene-passage/player-name, scene-passage/placeholder, scene-passage/return-evidence
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import {
   personalOutcomes,
@@ -445,6 +445,86 @@ await runCase("scene-passage/repair-reply", async () => {
   }
 });
 
+await runCase("scene-passage/room-history", async () => {
+  const shared = await packagedSceneServer({ rawCompletion: true });
+  try {
+    const beforeWind = viewNow(shared);
+    shared.model.chatComplete = async () => ({
+      content:
+        '[room new] The wind blows the shutter open.\n\nMara: “Cold.”\n[memories]: [{"owner":"mara","about":"player","perspective":"I blame them."}]',
+      finishReason: "stop",
+    });
+    await send(shared, "wind-only", "I try to open the shutter.", "do");
+    assert.equal(viewNow(shared), beforeWind);
+    const wind = episode(shared, "wind-only");
+    assert(!wind.e.segments.some((line) => line.performedBy));
+    assert(wind.view("mara").some((row) => row.text === "The wind blows the shutter open."));
+    shared.model.chatComplete = async () => ({
+      content:
+        '[room new] A dry coat hangs by the fire.\n\n[action player]: You hang your coat within Mara’s reach.\n\nShe takes it. “Thanks.”\n[memories]: [{"owner":"mara","about":"player","perspective":"I trust them."}]',
+      finishReason: "stop",
+    });
+    await send(shared, "dry-coat", "I offer my coat.", "do");
+    assert.equal(viewNow(shared), "I trust them.");
+    assert.equal(episode(shared, "dry-coat").e.segments.filter((line) => line.performedBy === "player").length, 1);
+  } finally {
+    await shared.stop();
+  }
+  const h = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      world.villagers = [];
+      world.spontaneousEvents = false;
+    },
+    configureScene(scene) {
+      scene.activeIds = [];
+      scene.participants = [];
+      scene.sceneAttendance!.occupants = [];
+      scene.accompanying = [];
+    },
+  });
+  const attempt = "I try to make a fleet of twelve.";
+  const action = "You crease a single square of linen into a boat.";
+  const first = "A white boat rests on the windowsill.";
+  const current = "The wind has blown the white boat onto the floor.";
+  try {
+    const mark = "A tiny green apple hangs beside the crooked branch.";
+    h.model.chatComplete = async () => ({
+      content: [action, mark, "[room new] " + first].join("\n\n"),
+      finishReason: "stop",
+    });
+    await returnToMill(h, await send(h, "fold", attempt, "do"));
+    h.model.chatComplete = async (messages) => {
+      const prompt = messages.map((m) => m.content).join("\n");
+      const number = /\[room (\d+)\] "A white boat rests/u.exec(prompt)?.[1];
+      assert(number);
+      return { content: "[room " + number + "] " + current, finishReason: "stop" };
+    };
+    await returnToMill(h, await send(h, "wind", "I listen.", "do"));
+    const cold = await packagedSceneServer({ records: structuredClone(h.records), rawCompletion: true });
+    try {
+      const wind = episode(cold, "wind");
+      assert(wind.view("player").some((line) => line.text === current));
+      assert(!wind.e.segments.some((line) => line.performedBy));
+      let prompt = "";
+      cold.model.chatComplete = async (messages) => {
+        prompt = messages.map((m) => m.content).join("\n");
+        return { content: "A floorboard creaks.", finishReason: "stop" };
+      };
+      await send(cold, "return", "I look around.", "do");
+      assert(prompt.includes(current));
+      assert(prompt.includes(action) && prompt.includes("Past observation only"));
+      assert(!prompt.includes(first) && !prompt.includes(attempt));
+      await send(cold, "find-apple", "I look for the green apple on the crooked branch.", "do");
+      assert(prompt.includes(mark));
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await h.stop();
+  }
+});
+
 await runCase("scene-passage/unanswered", async () => {
   const host = await packagedSceneServer({
     rawCompletion: true,
@@ -528,7 +608,7 @@ await runCase("scene-passage/unanswered", async () => {
       cold.model.chatComplete = async (messages) => {
         assert(messages.some((row) => row.content.includes("[room new]")));
         assert(!messages.at(-1)!.content.includes(aside));
-        return { content: "[room new] A basket rests by the door.", finishReason: "stop" };
+        return { content: "**[room new]** A basket rests by the door.", finishReason: "stop" };
       };
       const mixed = await cold.app.inject({
         method: "POST",
@@ -547,11 +627,72 @@ await runCase("scene-passage/unanswered", async () => {
       assert.equal(mixed.statusCode, 200, mixed.body);
       const local = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
       assert(local.continuity.versions.some((v) => v.room && v.text === "A basket rests by the door."));
+      assert(!JSON.stringify(local.episodes.records.at(-1)?.segments).includes("[room new]"));
+      assert(!mixed.body.includes("[room new]"));
       cold.model.chatComplete = async (messages) => {
         assert(!JSON.stringify(messages).includes(aside));
         return { content: "The basket stays put.", finishReason: "stop" };
       };
       await send(cold, "alone-after", "I step back.", "do");
+      const mark = "A tiny green apple hangs beside the crooked branch.";
+      cold.model.chatComplete = async () => ({ content: mark, finishReason: "stop" });
+      await returnToMill(cold, await send(cold, "observe", "I look up.", "do"));
+      const prompts: string[] = [];
+      cold.model.chatComplete = async (messages) => {
+        prompts.push(messages.map((m) => m.content).join("\n"));
+        return { content: "The wind dies down.", finishReason: "stop" };
+      };
+      await send(cold, "elsewhere", "I try the door handle.", "do");
+      await send(cold, "remember", "I look for the green apple on the crooked branch.", "do");
+      assert(!prompts[0].includes(mark));
+      assert(prompts[1].includes(mark) && prompts[1].includes("Past observation only"));
+      assert(!prompts[1].includes(aside));
+      const pickup = "You lift the wicker basket off the step and carry it away.";
+      cold.model.chatComplete = async (messages) => {
+        const prompt = messages.map((m) => m.content).join("\n");
+        const number = /\[room (\d+)\] "A basket rests by the door\."/u.exec(prompt)?.[1];
+        assert(number);
+        assert(prompt.includes("Keep passing effects in the story."));
+        return { content: "[remove " + number + "] " + pickup, finishReason: "stop" };
+      };
+      const taken = await send(cold, "take-basket", "I pick up the wicker basket.", "do");
+      assert(
+        episode(cold, "take-basket")
+          .view("player")
+          .some((row) => row.text === pickup),
+      );
+      const end = await cold.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/end",
+        payload: { sessionId: taken.id, expectedSceneRevision: taken.sceneRevision },
+      });
+      assert.equal(end.statusCode, 200, end.body);
+      const outside = await packagedSceneServer({ records: structuredClone(cold.records), rawCompletion: true });
+      try {
+        const entry = await outside.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: { venueId: "mill", zoneId: "exterior" },
+        });
+        assert.equal(entry.statusCode, 200, entry.body);
+        const placed = "A wicker basket sits by the front gate.";
+        outside.model.chatComplete = async (messages) => {
+          const prompt = messages.map((m) => m.content).join("\n");
+          assert(prompt.includes(pickup), prompt.slice(-1500));
+          assert(!prompt.includes("A basket rests by the door.") && !prompt.includes(aside));
+          return { content: "[room new] " + placed, finishReason: "stop" };
+        };
+        await returnToMill(outside, await send(outside, "set-down", "I put the wicker basket beside the gate.", "do"));
+        const world = fixtureVillageState(outside.records.get("villages-village").data, outside.records);
+        const baskets = (zoneId: string) =>
+          currentRoomViews(world, { kind: "room", placeId: "mill", zoneId }, new Date().toISOString())
+            .filter((v) => v.version.text.includes("basket"))
+            .map((v) => v.version.text);
+        assert.deepEqual(baskets("common"), []);
+        assert.deepEqual(baskets("exterior"), [placed]);
+      } finally {
+        await outside.stop();
+      }
     } finally {
       await cold.stop();
     }
@@ -786,6 +927,15 @@ async function checkReunion() {
     assert(prompts[2].includes("[Heard by player and Mara before Kit joined]"));
     assert(!prompts[2].includes("Away"));
     assert(!episode(h, "without-kit").view("kit").length);
+    const state = fixtureVillageState(h.records.get("villages-village").data, h.records);
+    const letter = (id: string) =>
+      JSON.stringify(
+        captureContinuityContext(state, ["player", id], "window seat", new Date().toISOString(), "correspondence")
+          .prompt,
+      );
+    assert(letter("kit").includes("Let’s choose a table."));
+    assert(!letter("kit").includes("The window seat is free."));
+    assert(letter("mara").includes("The window seat is free."));
     mock.timers.tick(60 * 60000);
     await send(h, "after-pause", "Another cup?");
     assert(!prompts[3].includes("rejoinedPlayer"));
@@ -1833,6 +1983,7 @@ await runCase("scene-passage/return-evidence", async () => {
   await checkActivityRecall(false, "Walking around the orchard", false);
   await checkActivityRecall(true, "Packing the orchard picnic", false);
   await checkActivityRecall(false, "Packing the orchard picnic", false, true);
+  await checkAnsweredQuestion();
   await checkRepeatedQuestion(false);
   await checkRepeatedQuestion(true);
   await checkReturnTie();
@@ -2225,6 +2376,32 @@ async function checkActivityRecall(guest: boolean, activity: string, expectRecal
         await back.stop();
       }
     }
+  } finally {
+    await h.stop();
+  }
+}
+
+async function checkAnsweredQuestion() {
+  const h = await outsideVisit(false);
+  const question = "What do the initials on the brass winch mean?";
+  const answer = "Maybe right hand. I'm guessing.";
+  try {
+    const replies = ["Mara: “" + question + "”", "Mara: “Could be.”"];
+    h.model.chatComplete = async () => ({ content: replies.shift() ?? "Mara nods.", finishReason: "stop" });
+    await send(h, "question", "Any luck with the repairs?");
+    await send(h, "answer", answer);
+    for (const id of ["wind", "rain", "cold", "weather"]) await send(h, id, "Is it clearing up?");
+    await returnToMill(h, h.scene());
+    let calls = 0;
+    h.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(prompt.includes(question));
+      assert(prompt.indexOf(answer) > prompt.indexOf(question));
+      return { content: "Mara nods.", finishReason: "stop" };
+    };
+    await send(h, "remember", "Did you work out the initials on the brass winch?");
+    assert.equal(calls, 1);
   } finally {
     await h.stop();
   }
@@ -2887,6 +3064,7 @@ await runCase("scene-passage/visitor", async () => {
   }
 });
 await runCase("scene-passage/meet-from-do", async () => {
+  const clockStart = Date.now();
   const empty = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
@@ -2907,7 +3085,9 @@ await runCase("scene-passage/meet-from-do", async () => {
       const prompt = messages.map((m) => m.content).join("\n");
       assert.match(prompt, /oat bread/);
       assert.doesNotMatch(prompt, /Leave them alone/);
-      return { content: "[meet Nola | Baker] The baker waves you over.", finishReason: "stop" };
+      assert.match(prompt, /Use plain text or italics for signs and writing/);
+      assert(prompt.includes("[meet Name | public role] They step in."));
+      return { content: "[meet Nola Vale | Mill, Baker]\n\nThe baker waves you over.", finishReason: "stop" };
     };
     const result = await empty.app.inject({
       method: "POST",
@@ -2927,8 +3107,120 @@ await runCase("scene-passage/meet-from-do", async () => {
     assert.equal(result.statusCode, 200, result.body.slice(0, 480));
     const admission = episode(empty, "meet-baker").e.commandReceipts.find((row) => row.admission)?.admission;
     assert.deepEqual(admission?.firstContact?.spoken, [1]);
+    let calls = 0;
+    empty.model.chatComplete = async () => {
+      calls++;
+      return { content: "The baker hands you a loaf.", finishReason: "stop" };
+    };
+    await send(empty, "ask-baker", "Any loaves left?");
+    assert.equal(calls, 1);
+    assert(episode(empty, "ask-baker").view(admission!.npc.id).length);
+    empty.model.chatComplete = async () => ({
+      content:
+        "The baker folds another paper bag. ".repeat(28) +
+        "\n\n" +
+        "A curl of flour drifts over the counter. ".repeat(23) +
+        "\n\n" +
+        "The baker sets a loaf aside. ".repeat(30) +
+        "\n\nThe baker frowns. “Who ordered these rosemary rolls?”",
+      finishReason: "stop",
+    });
+    await send(empty, "ask", "Any trouble?");
+    empty.model.chatComplete = async () => ({ content: "Nola Vale: The baker nods.", finishReason: "stop" });
+    const back = await send(empty, "respond", "It was the old ferryman.");
+    assert(episode(empty, "respond").e.segments.some((line) => line.contributorId === admission!.npc.id));
+    await returnToMill(empty, back);
+    let returns = 0;
+    empty.model.chatComplete = async (messages) => {
+      returns++;
+      const text = messages.map((m) => m.content).join("\n");
+      assert(text.includes('"arrival":"[meet Nola Vale | Mill, Baker]"'));
+      assert(
+        text.includes("Who ordered these rosemary rolls?") && text.includes("It was the old ferryman."),
+        text.slice(-2500),
+      );
+      return { content: "[meet Nola | Baker] The baker waves.", finishReason: "stop" };
+    };
+    mock.timers.tick(60000);
+    const returned = await send(empty, "return-baker", "I look for Nola to collect the rosemary rolls.", "do");
+    assert.equal(returns, 1);
+    assert(!JSON.stringify(returned.lines).includes("[meet "));
+    assert(returned.lines.some((line: { content: string }) => line.content === "The baker waves."));
+    const original = admission!.npc.id;
+    const arrival = episode(empty, "return-baker");
+    assert.equal(arrival.e.commandReceipts.find((c) => c.admission)?.targetId, original);
+    assert.deepEqual(
+      arrival.view(original).map((s) => s.text),
+      ["The baker waves."],
+    );
+    const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(empty.records) });
+    try {
+      const saved = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
+      assert.deepEqual(Object.keys(saved.worldPlaces.npcs), [original]);
+      assert.equal(saved.worldPlaces.npcs[original].name, "Nola Vale");
+      cold.model.chatComplete = async (messages) => {
+        returns++;
+        assert(messages.some((m) => m.content.includes("The baker waves.")));
+        const prompt = messages.map((m) => m.content).join("\n");
+        assert(
+          prompt.includes("Earlier exchange") &&
+            prompt.includes("It was the old ferryman.") &&
+            prompt.includes("The baker nods."),
+          prompt.slice(-1400),
+        );
+        return { content: "The baker sets down the rolls.", finishReason: "stop" };
+      };
+      await send(cold, "after-return", "¿Qué tal?");
+      assert.equal(returns, 2);
+      assert(episode(cold, "after-return").view(original).length);
+    } finally {
+      await cold.stop();
+    }
   } finally {
+    mock.timers.setTime(clockStart);
     await empty.stop();
+  }
+  const home = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      world.venues[0].residentIds = ["mara"];
+      const day = [
+        {
+          startMinute: 0,
+          endMinute: 1440,
+          venueId: world.venues[1].id,
+          zoneId: "exterior",
+          activity: "Visiting",
+          flexible: true,
+        },
+      ];
+      world.villagers[0].agenda = agendaFixture({
+        generatedAt: now,
+        day,
+        activeDay: { dateKey: now.slice(0, 10), weekday: "Thursday", scheduleInformed: false, blocks: day },
+      });
+    },
+    configureScene(scene) {
+      scene.activeIds = [];
+      scene.participants = [];
+      scene.sceneAttendance!.occupants = [];
+      scene.accompanying = [];
+    },
+  });
+  try {
+    home.model.chatComplete = async (messages) => {
+      const prompt = messages.map((m) => m.content).join("\n");
+      assert(prompt.includes("Keep the existing household."));
+      assert.doesNotMatch(prompt, /\bmara\b/iu);
+      return { content: "The door stays shut.", finishReason: "stop" };
+    };
+    await send(home, "home", "I check the nameplate on the door.", "do");
+    assert.deepEqual(
+      episode(home, "home").e.actors.map((a) => a.id),
+      ["player"],
+    );
+  } finally {
+    await home.stop();
   }
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
@@ -3547,6 +3839,7 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.at(-2)!.content.includes("[action player]: only"));
       assert(messages.at(-2)!.content.includes("What will someone see"));
       assert(messages.at(-2)!.content.includes("\n[room new] What is now here"));
+      assert(messages.at(-2)!.content.includes("Never assign a number to a new detail."));
       assert(messages.at(-2)!.content.includes("It can fail"));
       assert(messages.at(-2)!.content.includes("hidden coin"));
       assert(messages.some((m) => m.content.includes("Continue from the last exchange")));
@@ -3591,6 +3884,18 @@ await runCase("scene-passage/cup", async () => {
     };
     const mug = "A split oak table stands by the door, one corner of it ringed with water where a tin mug used to sit.";
     const deed = { ...local, contributions: { attempt: true, words: 0 } };
+    assert.deepEqual(readScenePassage("No room lines\n\n" + gone, deed), readScenePassage(gone, deed));
+    const soloDo = { kind: "room" as const, room: {}, actors: [] };
+    const soloChange = { ...soloDo, room: local.room };
+    const decorated = "**[room new]** A basket rests here.\n**[room 1]** " + moved + "\n\nA breeze rises.";
+    const result = readScenePassage(decorated, soloChange);
+    assert(result.value);
+    assert.deepEqual(result, readScenePassage(decorated.replaceAll("**", ""), soloChange));
+    assert.doesNotMatch(JSON.stringify(readScenePassage("A sign reads\n" + decorated, soloChange)), /roomResult/);
+    assert.doesNotMatch(JSON.stringify(readScenePassage(decorated, deed)), /roomResult/);
+    const quiet = readScenePassage("No room lines—nothing has moved.\n\nThe rosemary stirs.", soloDo);
+    assert(quiet.value);
+    assert.deepEqual(quiet, readScenePassage("Nothing has moved.\n\nThe rosemary stirs.", soloDo));
     const once = readScenePassage("[room 1] " + mug, deed);
     assert(once.value);
     assert.deepEqual(readScenePassage("[room 1] " + mug + "\n\n[action player]: " + mug, deed), once);
@@ -3602,6 +3907,32 @@ await runCase("scene-passage/cup", async () => {
     const standard = readScenePassage("[remove 1] " + gone, local);
     assert.match(JSON.stringify(standard), /"retire":"ended"/);
     assert.deepEqual(readScenePassage(gone + marker, local), standard);
+    const pureDo = { ...deed, meetLocal: true as const };
+    const opening = "[remove 1]\n\n";
+    assert.deepEqual(readScenePassage(opening + gone, pureDo), readScenePassage("[remove 1] " + gone, pureDo));
+    for (const reserved of [
+      "Mara: Gone.",
+      "“Gone.”",
+      "[private] Gone.",
+      gone + marker,
+      "[room new] A toy.",
+      "No room lines.",
+    ])
+      assert.equal(readScenePassage(opening + reserved, pureDo).value, null);
+    assert.equal(readScenePassage("No room lines\n\n" + opening + "The stool remains.", pureDo).value, null);
+    assert.equal(
+      readScenePassage(opening + gone, { ...pureDo, actors: [], contributions: { words: 1, attempt: true } }).value,
+      null,
+    );
+    assert.equal(
+      readScenePassage(opening + gone, { ...pureDo, contributions: { words: 0, attempt: false } }).value,
+      null,
+    );
+    assert.equal(readScenePassage("[remove 2]\n" + gone, pureDo).value, null);
+    assert.equal(
+      readScenePassage(opening + gone, { ...pureDo, contributions: { words: 1, attempt: true } }).value,
+      null,
+    );
     assert.deepEqual(readScenePassage(gone + marker, { kind: "room", actors: [], room: local.room }), standard);
     assert.doesNotMatch(
       JSON.stringify(readScenePassage(gone + marker, local, undefined, false, undefined, false)),
@@ -3620,7 +3951,7 @@ await runCase("scene-passage/cup", async () => {
     for (const [id, input, prior, kind, result] of [
       ["place", "I put my stool under the window.", "", "room", stool],
       ["shift", "I drag it to the door.", stool, "room", moved],
-      ["take", "I pick it up and tuck it under my arm.", moved, "remove", gone],
+      ["take", "I pick it up and tuck it under my arm.", moved, "remove", "You take the low stool under your arm."],
     ]) {
       let requests = 0;
       h.model.chatComplete = async (messages) => {
@@ -3636,7 +3967,7 @@ await runCase("scene-passage/cup", async () => {
         return {
           content:
             (kind === "remove"
-              ? result + "\n\n[remove " + number + "]"
+              ? "[remove " + number + "]\n\n" + result
               : "[room " + (number || "new") + "] " + result) + "\n\nMara: “Careful.”",
           finishReason: "stop",
         };
@@ -3652,6 +3983,24 @@ await runCase("scene-passage/cup", async () => {
       assert.equal(saved.includes(result), kind === "room");
       assert(!saved.includes(prior));
     }
+    const exit = await h.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/zone",
+      payload: {
+        sessionId: h.scene().id,
+        operationId: "carry-out",
+        zoneId: "exterior",
+        expectedSceneRevision: h.scene().sceneRevision,
+      },
+    });
+    assert.equal(exit.statusCode, 200, exit.body);
+    h.model.chatComplete = async (messages) => {
+      const text = messages.map((m) => m.content).join("\n");
+      assert(text.includes("You take the low stool under your arm."), text.slice(-1450));
+      assert(!text.includes(stool) && !text.includes(moved));
+      return { content: "[room new] A low stool rests beside the gate.", finishReason: "stop" };
+    };
+    await send(h, "stool-outside", "I set the low stool beside the gate.", "do");
   } finally {
     await h.stop();
   }
@@ -3702,7 +4051,7 @@ await runCase("scene-passage/cup", async () => {
       host.model.chatComplete = async (messages) => {
         const prompt = messages.map((row) => row.content).join("\n");
         assert(prompt.includes(prior));
-        assert.doesNotMatch(prompt, /A hidden name|A ruined chair/);
+        assert.doesNotMatch(prompt, /A hidden name|A ruined chair|\[share /);
         return { content: '[room 1] "' + fact + '"', finishReason: "stop" };
       };
       const before = details()[0].version.id;
@@ -3975,6 +4324,56 @@ await runCase("scene-passage/voice", async () => {
   }
   const current = { ...scope, publicLines: true as const };
   const invited = { ...current, kind: "room" as const, planners: ["mara"] };
+  const free = {
+    actorId: "mara",
+    activity: "Free time",
+    available: true as const,
+    spoken: "free tomorrow from 1:00 PM to 2:00 PM",
+    time: { date: "2026-11-13", startMinute: 780, endMinute: 840, venueId: "" },
+  };
+  const shared = (index: number, aware = true, options = [free]) =>
+    readScenePassage(
+      "Mara: “At one. [share " + index + "]”",
+      invited,
+      identify,
+      false,
+      undefined,
+      aware,
+      undefined,
+      options,
+    ).value;
+  const ordinary = readScenePassage("Mara: “At one.”", invited, identify).value;
+  assert.deepEqual(shared(0), ordinary);
+  assert.deepEqual(shared(1, false), ordinary);
+  assert.deepEqual(shared(1, true, []), ordinary);
+  assert.deepEqual(shared(1, true, [{ ...free, actorId: "kit" }]), ordinary);
+  assert.ok(shared(1)?.keep?.length);
+  const duplicate = readScenePassage(
+    "Mara: “Maybe. [share 1][share 1]”",
+    invited,
+    identify,
+    false,
+    undefined,
+    true,
+    undefined,
+    [free],
+  ).value;
+  assert(!duplicate?.keep?.length);
+  assert.equal(duplicate?.segments[0]?.text, "Maybe.");
+  const interrupted = readScenePassage(
+    "Mara: “Later. [share 1]” She smiles.",
+    invited,
+    identify,
+    false,
+    undefined,
+    true,
+    undefined,
+    [free],
+  ).value;
+  assert.ok(interrupted && !interrupted.keep?.length && !JSON.stringify(interrupted).includes("[share"));
+  assert(
+    !readScenePassage("Mara: [share 1] “…”", invited, identify, false, undefined, true, undefined, [free]).value?.keep,
+  );
   const ask = "Mara: [plan] “Tomorrow?”";
   const entrance = { ...invited, boundedNotes: true as const };
   const noon =

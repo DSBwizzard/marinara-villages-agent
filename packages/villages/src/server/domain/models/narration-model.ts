@@ -23,11 +23,7 @@ export type NarrationReadset = {
   explicitPlanning?: true;
   proposedTime?: import("../../../shared/contracts/agenda.js").ScenePlan;
   agendaAvailability?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaAvailability>;
-  agendaOptions?: {
-    actorId: string;
-    activity: string;
-    time: import("../../../shared/contracts/agenda.js").AgendaTime;
-  }[];
+  agendaOptions?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaOptions>;
   agendaVenues?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaVenues>;
   format: 1;
   setupAt: string;

@@ -19,6 +19,7 @@ export type PersonalMailSummary = {
   read: boolean;
   withheld?: "protection-changed";
   replyPending: boolean;
+  replyStatus?: "received" | "unavailable" | "none";
   error?: string;
   processingDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   retryAvailable: boolean;
@@ -29,6 +30,9 @@ export type PersonalLetter = {
   thread: PersonalMailThread;
   message: PersonalMailSummary & { text: string };
   keepsake?: Keepsake;
+  stopToken?: string;
+  proposal?: { plan: import("./agenda.js").ScenePlan; place: string };
+  meeting?: import("./agenda.js").AgendaAppointmentOffer;
 };
 export type Keepsake = { id: string; caption: string; sender: string; at: string };
 export type MailboxMutation = { scope: string; threadId: string; messageId: string; token: string };
@@ -36,6 +40,7 @@ export type MailboxView = {
   scope: string;
   folder: MailboxFolder;
   letters: PersonalLetterSummary[];
+  pendingCorrespondents: string[];
   total: number;
   nextCursor?: string;
   recovery: {
@@ -43,6 +48,8 @@ export type MailboxView = {
     threadId: string;
     messageId: string;
     label: string;
+    recipient: string;
+    at: string;
     reinterpretRequired: boolean;
     processingDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   }[];
