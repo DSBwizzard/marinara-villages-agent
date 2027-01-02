@@ -7,7 +7,7 @@ import type {
   ScenePlan,
   ScenePlanningOptions,
 } from "../../../shared/contracts/agenda.js";
-import { workTime } from "../../../shared/helpers/venue-work.js";
+import { clockText, workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { actorEpisodeViews, gmEpisodeView } from "./episodes.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
@@ -153,6 +153,61 @@ export function suggestedPlanning(world: VillageState, scene: VenueScene, actorI
     return line;
 }
 
+// The same captured words go into the prompt and the witnessed line, even on recovery.
+export function spokenAgendaOptions(
+  world: VillageState,
+  scene: VenueScene,
+  now: Date,
+  options: NonNullable<NarrationReadset["agendaOptions"]>,
+) {
+  const local = dateAt(world, now);
+  const today = agendaDateKey(local),
+    tomorrow = agendaDateKey(dayOffset(local, 1));
+  return options.flatMap((option) => {
+    const { time, actorId } = option;
+    const day =
+      time.date === today
+        ? "today"
+        : time.date === tomorrow
+          ? "tomorrow"
+          : "on " +
+            new Date(time.date + "T12:00:00Z").toLocaleDateString("en-US", {
+              weekday: "long",
+              month: "long",
+              day: "numeric",
+              timeZone: "UTC",
+            });
+    const when =
+      day +
+      " from " +
+      clockText(time.startMinute) +
+      " to " +
+      (time.endMinute === 1440 ? "midnight" : clockText(time.endMinute));
+    if (option.available) return [{ ...option, spoken: "free " + when }];
+    const place = findLocation(world, time.venueId);
+    const room = place && resolveVenueZone(place, time.zoneId ?? "exterior");
+    const known = world.worldPlaces.places[time.venueId]?.knownBy;
+    if (
+      !place ||
+      !room ||
+      roomRole(place, room, actorId) !== "public" ||
+      room.ownerId ||
+      room.access?.accompanied ||
+      (known && (!known.includes("player") || !known.includes(actorId))) ||
+      !(room.seen || (place.id === scene.placeId && room.id === scene.zoneId)) ||
+      !evaluateZoneAccess(place, room, "player", {
+        at: calendarAt(local, time.date, time.startMinute),
+        environment: world.narrative,
+      }).allowed
+    )
+      return [];
+    const where = room.kind === "exterior" ? place.name : place.name + ", " + room.name;
+    const spoken = option.activity + " at " + where + " " + when;
+    if (spoken.length > 700 || /[\[\]{}<>*\x60"“”\p{Cc}\u2028\u2029]/u.test(spoken.normalize("NFKC"))) return [];
+    return [{ ...option, spoken }];
+  });
+}
+
 function planningDays(
   world: VillageState,
   agenda: NonNullable<VillageState["villagers"][number]["agenda"]>,
@@ -233,81 +288,37 @@ export function scenePlanningContext(world: VillageState, scene: VenueScene, act
     const shares: NonNullable<NarrationReadset["agendaOptions"]> = [];
     if (free) {
       const [startMinute, endMinute] = free.free[0]!;
-      shares.push({
-        actorId: id,
-        activity: "Free time",
-        available: true,
-        time: { date: free.date, startMinute, endMinute, venueId: "" },
-      });
+      shares.push(
+        ...spokenAgendaOptions(world, scene, now, [
+          {
+            actorId: id,
+            activity: "Free time",
+            available: true,
+            time: { date: free.date, startMinute, endMinute, venueId: "" },
+          },
+        ]),
+      );
     }
     // Offer only a personal activity in an already known public room. An
     // appointment, a private room or somebody else's plan is never a choice.
     outing: for (const day of days) {
       if (agendaPersonalPlansPending(resident.agenda, day.date)) continue;
       for (const block of day.outings) {
-        const place = findLocation(world, block.venueId);
-        const room = place && resolveVenueZone(place, block.zoneId ?? "exterior");
-        const known = world.worldPlaces.places[block.venueId]?.knownBy;
-        if (
-          !place ||
-          !room ||
-          roomRole(place, room, id) !== "public" ||
-          room.ownerId ||
-          room.access?.accompanied ||
-          (known && (!known.includes("player") || !known.includes(id))) ||
-          !(room.seen || (place.id === scene.placeId && room.id === scene.zoneId)) ||
-          !evaluateZoneAccess(place, room, "player", {
-            at: calendarAt(dateAt(world, now), day.date, block.startMinute),
-            environment: world.narrative,
-          }).allowed
-        )
-          continue;
         const { startMinute, endMinute, venueId, zoneId, activity } = block;
-        shares.push({
-          actorId: id,
-          activity,
-          time: { date: day.date, startMinute, endMinute, venueId, ...(zoneId && { zoneId }) },
-        });
+        const [outing] = spokenAgendaOptions(world, scene, now, [
+          {
+            actorId: id,
+            activity,
+            time: { date: day.date, startMinute, endMinute, venueId, ...(zoneId && { zoneId }) },
+          },
+        ]);
+        if (!outing) continue;
+        shares.push(outing);
         break outing;
       }
     }
     return [{ id, name: resident.cardSnapshot.name, opening, text, shares }];
   });
-}
-
-/** A willing resident shares a few workable times, never their underlying Agenda. */
-export function suggestedMeetingTimes(
-  world: VillageState,
-  scene: VenueScene,
-  actorId: string,
-  now: Date,
-  places: ScenePlanningOptions["places"],
-) {
-  const resident = world.villagers.find((v) => v.characterId === actorId);
-  const venue = places.find((v) => v.id === scene.placeId);
-  if (!resident?.agenda || !venue || !suggestedPlanning(world, scene, actorId)) return [];
-  const zones = [...new Set([scene.zoneId ?? "exterior", "exterior"])].filter((id) =>
-    venue.zones.some((zone) => zone.id === id),
-  );
-  const choices: AgendaTime[] = [];
-  for (const day of planningDays(world, resident.agenda, now)) {
-    search: for (const [from, to] of day.free) {
-      for (
-        let startMinute = Math.ceil(from / 15) * 15;
-        startMinute + 30 <= to && startMinute + 30 < 1440;
-        startMinute += 15
-      ) {
-        for (const zoneId of zones) {
-          const time = { date: day.date, startMinute, endMinute: startMinute + 30, venueId: venue.id, zoneId };
-          if (availableProposalAppointment(world, actorId, time, now.toISOString())) {
-            choices.push(time);
-            break search;
-          }
-        }
-      }
-    }
-  }
-  return choices;
 }
 
 export function scenePlanDestination(world: VillageState, scene: VenueScene | undefined, plan: ScenePlan, at: Date) {
@@ -349,6 +360,11 @@ export function sceneAgendaContext(
       ...(block.zoneId ? { zoneId: block.zoneId } : {}),
     },
   });
+  // A visible room does not make someone else's booking public.
+  const shareable = (block: VillageAgendaBlock) =>
+    !block.commitmentId &&
+    !restingAgendaBlock(block) &&
+    (block.purpose === "work" || block.purpose === "ordinary" || !block.purpose);
   const current = schedules.flatMap(({ speaker, agenda }) => {
     const block = agendaBlocksFor(agenda, at).find(
       (entry) =>
@@ -357,7 +373,7 @@ export function sceneAgendaContext(
         entry.venueId === currentVenueId &&
         (!entry.zoneId || !speaker.zoneId || entry.zoneId === speaker.zoneId),
     );
-    return block && knownSlot(block) ? [option(speaker.characterId, block, today)] : [];
+    return block && shareable(block) && knownSlot(block) ? [option(speaker.characterId, block, today)] : [];
   });
   const calendar = days.map((day) => {
     const date = agendaDateKey(day);
@@ -375,7 +391,7 @@ export function sceneAgendaContext(
     schedules
       .flatMap(({ actorId, blocks }) =>
         blocks
-          .filter((block) => block.startMinute >= start && scheduledAgendaActivity(block))
+          .filter((block) => block.startMinute >= start && shareable(block))
           .map((block) => option(actorId, block, date)),
       )
       .toSorted((a, b) => a.time.startMinute - b.time.startMinute),
@@ -784,7 +800,12 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
     return { date: agendaDateKey(date), weekday: VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!, entries: [] };
   });
   const residents = world.villagers.map((row) => ({ id: row.characterId, name: row.cardSnapshot.name }));
-  const week = { worldScope: villageWorldScope(world), days, residents };
+  const week = {
+    worldScope: villageWorldScope(world),
+    minuteOfDay: at.getHours() * 60 + at.getMinutes(),
+    days,
+    residents,
+  };
   // The planner allows an appointment beyond this week. Keep only dates with a known meeting.
   const later = new Map<string, PlayerWeek["days"][number]>();
   function datePage(key: string, meeting: boolean) {
@@ -876,7 +897,21 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
         booking ? { id, token: appointmentCancellationToken(world, booking) } : undefined,
       );
     }
-    for (const free of disclosures) add(free, "Last shared as free", "free");
+    // Reconcile only with commitments the player knows. A hidden edit must not redraw the book.
+    for (const free of disclosures) {
+      const day = days.find((d) => d.date === free.date);
+      if (!day) continue;
+      const commitments = day.entries
+        .filter((e) => e.actorId === actorId && (e.source === "agreed" || e.source === "work"))
+        .sort((a, b) => a.startMinute - b.startMinute);
+      let startMinute = free.startMinute;
+      for (const busy of commitments) {
+        if (busy.startMinute >= free.endMinute) break;
+        if (busy.startMinute > startMinute) add({ ...free, startMinute, endMinute: busy.startMinute }, "Free", "free");
+        startMinute = Math.max(startMinute, busy.endMinute);
+      }
+      if (startMinute < free.endMinute) add({ ...free, startMinute }, "Free", "free");
+    }
     for (const { id, token, activity, time, place, booked } of pending) {
       if (!booked) add(time, activity, "invitation", place, { id, token });
     }

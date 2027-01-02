@@ -730,20 +730,18 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     for (const selected of [{ available: true }, { slot: 1 }]) {
       await exchange(
         (prompt) => {
-          const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
-          const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
-          assert(share.free.length);
-          return [
-            decision("mara", "agenda", {
-              ...(selected.slot ? selected : { free: true }),
-              line: "The kettle is blue.",
-            }),
-          ];
+          const option = prompt
+            .split("\n")
+            .find((line) => /^\[share \d+\] "/u.test(line) && line.includes('"free ') === !!selected.available);
+          assert.ok(option);
+          return [says("mara", "The kettle is blue. " + option.slice(0, option.indexOf("]") + 1) + ".")];
         },
         async ({ versions, episode, session, api, readWorld }) => {
           const version = versions.find((entry) => entry.agenda?.kind === "told");
           assert.ok(version);
-          const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
+          const speech = session.lines.find((l) => l.content.startsWith("The kettle is blue."));
+          assert.ok(speech && !speech.content.includes("[share") && speech.content.includes(" from "));
+          const detail = speech.agendaDetail;
           assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
           assert.equal(episode.segments[0].agendaDetail, detail);
           const agenda = (await api("GET", "/agendas?characterId=mara")).json();
@@ -812,7 +810,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
             const speech = recalled.segments
               .filter((segment) => segment.channel === "words")
               .map((segment) => segment.text);
-            assert.ok(speech.includes("The kettle is blue."));
+            assert.ok(speech.some((line) => line.startsWith("The kettle is blue.")));
           }
         },
         (prompt) => {
@@ -827,14 +825,13 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     for (const when of ["today", "tomorrow", "rollover"]) {
       await exchange(
         (prompt) => {
-          const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
-          const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+          const free = prompt.match(/(\[share \d+\]) "free tomorrow from /u);
           if (when === "today") {
-            assert.deepEqual(share.free, []);
+            assert(!prompt.includes('"free today from'));
             return [says("mara", "It's too late today.")];
           }
-          assert(share.free.length);
-          return [decision("mara", "agenda", { free: true, line: "Tomorrow works." })];
+          assert.ok(free);
+          return [says("mara", "I’m " + free[1] + ".")];
         },
         ({ versions }) => {
           assert.equal(

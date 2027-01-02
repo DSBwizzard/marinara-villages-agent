@@ -4051,7 +4051,7 @@ await runCase("scene-passage/cup", async () => {
       host.model.chatComplete = async (messages) => {
         const prompt = messages.map((row) => row.content).join("\n");
         assert(prompt.includes(prior));
-        assert.doesNotMatch(prompt, /A hidden name|A ruined chair/);
+        assert.doesNotMatch(prompt, /A hidden name|A ruined chair|\[share /);
         return { content: '[room 1] "' + fact + '"', finishReason: "stop" };
       };
       const before = details()[0].version.id;
@@ -4328,11 +4328,12 @@ await runCase("scene-passage/voice", async () => {
     actorId: "mara",
     activity: "Free time",
     available: true as const,
+    spoken: "free tomorrow from 1:00 PM to 2:00 PM",
     time: { date: "2026-11-13", startMinute: 780, endMinute: 840, venueId: "" },
   };
   const shared = (index: number, aware = true, options = [free]) =>
     readScenePassage(
-      "Mara: [share " + index + "] “At one.”",
+      "Mara: “At one. [share " + index + "]”",
       invited,
       identify,
       false,
@@ -4347,6 +4348,29 @@ await runCase("scene-passage/voice", async () => {
   assert.deepEqual(shared(1, true, []), ordinary);
   assert.deepEqual(shared(1, true, [{ ...free, actorId: "kit" }]), ordinary);
   assert.ok(shared(1)?.keep?.length);
+  const duplicate = readScenePassage(
+    "Mara: “Maybe. [share 1][share 1]”",
+    invited,
+    identify,
+    false,
+    undefined,
+    true,
+    undefined,
+    [free],
+  ).value;
+  assert(!duplicate?.keep?.length);
+  assert.equal(duplicate?.segments[0]?.text, "Maybe.");
+  const interrupted = readScenePassage(
+    "Mara: “Later. [share 1]” She smiles.",
+    invited,
+    identify,
+    false,
+    undefined,
+    true,
+    undefined,
+    [free],
+  ).value;
+  assert.ok(interrupted && !interrupted.keep?.length && !JSON.stringify(interrupted).includes("[share"));
   assert(
     !readScenePassage("Mara: [share 1] “…”", invited, identify, false, undefined, true, undefined, [free]).value?.keep,
   );

@@ -31,6 +31,33 @@ dialog.villages-agenda-paper.villages-founding-dialog[data-headerless]{
 & .inv-options button:last-child{color:#fffdf4;background:#375f4a;border-color:#375f4a;font-weight:600}
 & .inv-options button.danger{background:#944836;border-color:#944836}
 & .inv-options button.long{flex:1.55}
+& .proposal-footer{border-top:1px solid var(--fine);padding-top:12px;gap:10px;justify-content:flex-end}
+& .proposal-footer button{max-width:192px;min-height:44px}
+& .proposal-footer button:only-child{max-width:none;flex:none;padding-inline:14px}
+& .proposal-footer button[disabled], & .proposal button[disabled]{background:#d9dfcb;color:#66735b;border-color:#c2c6aa}
+& .plan:has(.pick-hours){padding-right:25px}
+& .pick-hours{position:absolute;right:8px;display:flex;color:var(--pine)}
+& .pick-hours svg{width:14px;height:16px}
+& .inv-card:has(.proposal){max-height:calc(100dvh - 28px);overflow:auto}
+& .proposal .inv-heading{flex:1;overflow-wrap:anywhere}
+& .proposal h2:focus{outline:none}
+& .proposal-date{display:block;color:var(--muted);font:16px/1.4 var(--serif);position:relative;min-height:23px}
+& .proposal-date input{font:inherit;position:absolute;inset:0;width:100%;height:100%;padding:0;min-width:0;opacity:0;cursor:pointer}
+& .proposal-date input::-webkit-calendar-picker-indicator{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+& .proposal-date:focus-within input{opacity:1;background:#fffaf0!important;color:var(--ink)!important;color-scheme:light}
+& .proposal .proposal-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px;margin:17px 0 20px;padding-top:14px}
+& .proposal-fields label{font:15px/1.3 var(--serif);color:var(--ink);display:grid;gap:4px;margin:0;min-width:0}
+& .proposal-fields label:nth-child(n+3){grid-column:1/-1}
+& .proposal-fields :is(input,select){min-width:0;width:100%;height:44px;border:1px solid #a7af8c!important;border-radius:7px;padding:4px 8px;background:#fffef7!important;box-shadow:none;color:var(--ink)!important;font:16px/1.2 var(--serif)!important;color-scheme:light}
+& .proposal .inv-options button:last-child{flex:1.54}
+@media(max-width:600px){& .proposal-footer button{font-size:14px}}
+@media(max-width:360px),(max-height:625px){
+ & .proposal .proposal-fields{gap:8px;margin:10px 0 13px;padding-top:10px}
+ & .proposal-fields :is(input,select){font-size:14px!important;padding:4px}
+ & .proposal .inv-options button{font-size:14px}
+ & .proposal-footer button{font-size:13px}
+ & .book-inside:has(.proposal-footer) .empty-day{height:auto;min-height:106px}
+}
 & .inv-card.another .inv-head h2{font-size:23px}
 & .inv-card.another .inv-head p{font-size:15px}
 & .wrap{padding:11px 12px 15px;background:linear-gradient(102deg,#426d57,#254d40 59%,#3c6753);border:1px solid #214332;border-radius:23px 19px 18px 22px;position:relative;box-shadow:0 3px 0 #193e31,0 6px 12px #0d231a45,0 19px 58px #10231955;}
@@ -174,6 +201,8 @@ dialog.villages-agenda-paper.villages-founding-dialog[data-headerless]{
  & .leaves{margin:6px 0}
  & .portion{--row-height:clamp(81px,calc((100dvh - 250px) / var(--rows)),90px)}
  & .roomy .portion{--row-height:99px}
+ /* Reserve the 44px action row, padding and rule in addition to page navigation. */
+ & .book-inside:has(.proposal-footer) .portion{--row-height:clamp(81px,calc((100dvh - 250px - 57px) / var(--rows)),99px)}
  & .plan{padding:5px 5px 5px 6px;grid-template-columns:72px 40px minmax(0,1fr);gap:10px}
  & .plan[data-kind=agreed]{height:calc(100% - 5px)}
  & .entry-copy{gap:3px}

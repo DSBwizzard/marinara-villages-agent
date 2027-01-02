@@ -23,7 +23,12 @@ import {
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
-import { sceneAgendaContext, scenePlanDestination, scenePlanningContext } from "../../domain/rules/agenda-overview.js";
+import {
+  sceneAgendaContext,
+  scenePlanDestination,
+  scenePlanningContext,
+  spokenAgendaOptions,
+} from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import { MARI_VILLAGES_CONTEXT } from "../../domain/rules/professor-mari.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
@@ -590,6 +595,12 @@ export function createSceneWriting({
     }
 
     async function assembleRequest(selectedContext: typeof initialContext): Promise<Request> {
+      // A disclosure needs witnessed evidence. A protected memory or recalled room
+      // requires screening that a simple spoken choice cannot supply.
+      const canShareAgenda =
+        !unaware.size &&
+        !selectedContext.protections.length &&
+        !selectedContext.roomReferences?.scopes.some((room) => room.protectedRoots.length);
       const remoteVoice = passage?.kind === "voice" ? passage.actors[0] : undefined;
       const addressed = remoteVoice ?? target;
       const origin = remoteVoice ? contactPosition(scene, remoteVoice) : playerZoneId;
@@ -836,7 +847,11 @@ export function createSceneWriting({
                 : "")
             : "");
         const shares =
-          passage.kind === "room" && !passage.privateReply && labels.length
+          passage.kind === "room" &&
+          !passage.privateReply &&
+          !passage.privateGuidance &&
+          canShareAgenda &&
+          labels.length
             ? planning.flatMap((person) => person.shares).slice(0, 23)
             : [];
         const cue = planning.length
@@ -986,25 +1001,11 @@ export function createSceneWriting({
                     evidenceId: "spoken-hours",
                     optional: "memory" as const,
                     text: [
-                      "Only when volunteering an exact entry below, put [share number] before that resident’s opening quote. Omit for vague times or invitations.",
-                      ...shares.map(({ actorId, activity, time }, index) => {
-                        const place = time.venueId && findLocation(authority, time.venueId);
-                        return (
-                          index +
-                          1 +
-                          " " +
-                          labels[named.indexOf(actorId)] +
-                          " " +
-                          time.date +
-                          " " +
-                          workTime(time.startMinute) +
-                          "–" +
-                          workTime(time.endMinute) +
-                          " " +
-                          JSON.stringify(activity) +
-                          (place ? " at " + JSON.stringify(place.name) : "")
-                        );
-                      }),
+                      "To share hours, put one [share N] inside the speaker’s quote. It becomes the listed words. Don’t repeat the hours. Omit for vague times. You can also use [plan] on that line.",
+                      ...shares.map(
+                        ({ actorId, spoken }, index) =>
+                          labels[named.indexOf(actorId)] + " [share " + (index + 1) + "] " + JSON.stringify(spoken),
+                      ),
                     ].join("\n"),
                   },
                 ]
@@ -1279,21 +1280,22 @@ export function createSceneWriting({
         doing: scene.sceneAttendance?.occupants.find((row) => row.characterId === characterId)?.doing ?? doing,
       }));
       // The selected resident can disclose one free interval and one activity on the requested date.
-      const disclosure = availability
-        ? sceneAgendaContext(
-            authority,
-            activities
-              .filter(({ actorId }) => actorId === availability.actorId)
-              .map(({ actorId, doing }) => ({
-                characterId: actorId,
-                doing,
-                zoneId: contactPosition(scene, actorId) ?? undefined,
-              })),
-            requestTime,
-            scene.placeId,
-            [{ id: venue.id, zones: (venue.zones ?? []).filter((z) => z.seen || z.id === scene.zoneId) }],
-          )
-        : undefined;
+      const disclosure =
+        availability && canShareAgenda
+          ? sceneAgendaContext(
+              authority,
+              activities
+                .filter(({ actorId }) => actorId === availability.actorId)
+                .map(({ actorId, doing }) => ({
+                  characterId: actorId,
+                  doing,
+                  zoneId: contactPosition(scene, actorId) ?? undefined,
+                })),
+              requestTime,
+              scene.placeId,
+              [{ id: venue.id, zones: (venue.zones ?? []).filter((z) => z.seen || z.id === scene.zoneId) }],
+            )
+          : undefined;
       const windows = Object.entries(disclosure?.available ?? {}).flatMap(([actor, days]) => {
         for (const [date, ranges] of Object.entries(days)) {
           if (date === availability?.date && ranges.length) return [{ actor, date, range: ranges[0]! }];
@@ -1307,6 +1309,15 @@ export function createSceneWriting({
               row.actorId === actorId && row.time.date === availability?.date && row.time.venueId === scene.placeId,
           ) ?? [],
       );
+      const sharedHours = spokenAgendaOptions(authority, scene, requestTime, [
+        ...slots,
+        ...windows.map(({ actor, date, range: [startMinute, endMinute] }) => ({
+          actorId: actor,
+          activity: "Free time",
+          available: true as const,
+          time: { date, startMinute, endMinute, venueId: "" },
+        })),
+      ]);
       const destination = plan && scenePlanDestination(authority, scene, plan, requestTime);
       if (
         plan &&
@@ -1753,21 +1764,14 @@ export function createSceneWriting({
                 },
               ]
             : []),
-          ...(windows.length || slots.length
+          ...(sharedHours.length
             ? [
                 {
                   evidenceId: "agenda-sharing",
-                  text: JSON.stringify({
-                    activities: slots.map((s, i) => [
-                      i + 1,
-                      s.actorId,
-                      s.activity,
-                      s.time.date,
-                      s.time.startMinute,
-                      s.time.endMinute,
-                    ]),
-                    free: windows.map((w) => [w.actor, w.date, ...w.range]),
-                  }),
+                  text: [
+                    "To share hours, use one [share N] in the answer. It becomes the listed words. Don’t repeat the hours. Omit for vague or withheld answers.",
+                    ...sharedHours.map(({ spoken }, i) => "[share " + (i + 1) + "] " + JSON.stringify(spoken)),
+                  ].join("\n"),
                 },
               ]
             : []),
@@ -1952,13 +1956,11 @@ export function createSceneWriting({
                     JSON.stringify([focused.actorId, companyZoneName(moveWith!.zoneId)]),
                 ]),
         });
-      const sharedTerms = windows.length ? { free: true } : slots.length ? { slot: 1 } : undefined;
       const answerFormat = JSON.stringify({
         scene: [
           {
             kind: "speech",
             who: conversationalAction?.actorId,
-            ...(sharedTerms && { choice: "agenda", terms: sharedTerms }),
             text: "<answer>",
           },
         ],
@@ -1982,16 +1984,7 @@ export function createSceneWriting({
             availability
               ? "Answer their words first. The selected date is private. Decide whether to share any of it. Use one speech entry with only spoken words."
               : "",
-            sharedTerms
-              ? "If sharing " +
-                (windows.length ? "the entire listed free interval" : "the listed activity") +
-                ", use this exact format once."
-              : "",
             "Scene format: " + answerFormat,
-            windows.length && slots.length
-              ? 'For a listed activity use "choice":"agenda","terms":{"slot":1} instead.'
-              : "",
-            sharedTerms ? "For a simple yes or no, partial, vague or withheld answers omit choice and terms." : "",
           ]),
           ...portraitContext,
           circumstances: [
@@ -2216,7 +2209,7 @@ export function createSceneWriting({
           ...(visitorIds?.length ? { visitorIds } : {}),
           explicitPlanning: true as const,
           ...(fitted.evidenceIds.includes("agenda-sharing") && {
-            agendaOptions: slots,
+            agendaOptions: sharedHours,
             agendaAvailability: Object.fromEntries(windows.map((w) => [w.actor, { [w.date]: [w.range] }])),
           }),
           ...(plan && destination && fitted.evidenceIds.includes("appointment-proposal")

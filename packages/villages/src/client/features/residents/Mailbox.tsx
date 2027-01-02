@@ -1221,6 +1221,7 @@ export function Mailbox({
           key={planner}
           mailScope={scope}
           actor={proposer}
+          prior={proposals[scope + ":" + proposer.id]?.plan}
           disabled={busy}
           onClose={() => setPlanner("")}
           onPlan={(plan, label) => {

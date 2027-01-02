@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ScenePlan, ScenePlanningOptions } from "../../../shared/contracts/agenda.js";
-import { messageFrom, request } from "../../shared/api.js";
-import { ModalDialog } from "../../shared/ModalDialog.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
+import { messageFrom, request } from "../../shared/api.js";
+import type { Portrait } from "../../shared/types.js";
+import { AgendaFace, Paper } from "./AgendaPaper.js";
 import { PlayerAgenda } from "./PlayerAgenda.js";
 
 export function ScenePlanning({
@@ -13,6 +14,7 @@ export function ScenePlanning({
   onPlan,
   onAvailability,
   onClose,
+  prior,
 }: {
   sceneId?: string;
   mailScope?: string;
@@ -21,16 +23,19 @@ export function ScenePlanning({
   onPlan: (plan: ScenePlan, message: string) => void;
   onAvailability?: (date: string, message: string) => void;
   onClose: () => void;
+  prior?: ScenePlan;
 }) {
-  const [options, setOptions] = useState<ScenePlanningOptions>();
   const resident = actor.id;
-  const [destination, setDestination] = useState("");
-  const [from, setFrom] = useState("");
-  const [until, setUntil] = useState("");
-  const [date, setDate] = useState("");
-  const [showWeek, setShowWeek] = useState(false);
+  const [options, setOptions] = useState<ScenePlanningOptions>();
   const [error, setError] = useState("");
-  const [inquiry, setInquiry] = useState(false);
+  const [draft, setDraft] = useState<{ date: string; from: string; until: string; portrait?: Portrait } | undefined>(
+    prior
+      ? { date: prior.time.date, from: workTime(prior.time.startMinute), until: workTime(prior.time.endMinute % 1440) }
+      : undefined,
+  );
+  const [activity, setActivity] = useState(prior?.activity ?? "");
+  const [placeId, setPlaceId] = useState("");
+  const [issue, setIssue] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     void request<ScenePlanningOptions>(
@@ -44,192 +49,175 @@ export function ScenePlanning({
       .then((result) => {
         if (controller.signal.aborted) return;
         setOptions(result);
-        setDate(result.today);
+        if (prior) {
+          const index = result.places
+            .flatMap((v) => v.zones.map((z) => [v.id, z.id]))
+            .findIndex(([venue, zone]) => venue === prior.time.venueId && zone === prior.time.zoneId);
+          if (index >= 0) setPlaceId(String(index));
+        }
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(messageFrom(cause, "Unable to load planning options."));
       });
     return () => controller.abort();
-  }, [sceneId, resident, mailScope]);
+  }, [sceneId, resident, mailScope, prior]);
   const locations = options?.places.flatMap((venue) => venue.zones.map((zone) => ({ venue, zone }))) ?? [];
-  const place = destination ? locations[Number(destination)] : undefined;
+
+  const place = placeId ? locations[Number(placeId)] : undefined;
+  const eligible = options?.residents.some(({ id }) => id === resident);
+  const back = () => {
+    setDraft(undefined);
+    setIssue("");
+  };
   return (
-    <ModalDialog
-      title={"Plan a time with " + actor.name}
-      onClose={onClose}
-      className="villages-scene-appointment villages-scene-planning"
-      compact
-      focusHeaderOnMobile
-    >
-      <form
-        autoComplete="off"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!options?.residents.some(({ id }) => id === resident) || disabled) return;
-          const fields = new FormData(event.currentTarget);
-          if (inquiry) {
-            onAvailability?.(date, "Availability on " + date);
-            return;
-          }
-          if (!place) return;
-          const start = String(fields.get("start")),
-            end = String(fields.get("end"));
-          const minute = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
-          const startMinute = minute(start),
-            endMinute = minute(end);
-          if (endMinute <= startMinute) {
-            setError("Choose an end time after the start.");
-            return;
-          }
-          const activity = String(fields.get("activity")).trim();
-          if (!activity) {
-            setError("Enter an activity.");
-            return;
-          }
-          const plan = {
-            actorId: resident,
-            activity,
-            time: { date, startMinute, endMinute, venueId: place.venue.id, zoneId: place.zone.id },
-          };
-          onPlan(plan, [activity, place.venue.name, place.zone.name, date, start + "–" + end].join(" — "));
+    <>
+      <PlayerAgenda
+        actorId={resident}
+        onClose={onClose}
+        initialDate={prior?.time.date}
+        planning={{
+          disabled: disabled || !eligible,
+          error:
+            error ||
+            (options && !eligible
+              ? "This resident is unavailable."
+              : options && !locations.length
+                ? "No known meeting place is available."
+                : ""),
+          ask: onAvailability && ((date) => onAvailability(date, "Availability on " + date)),
+          propose: locations.length
+            ? (date, entry, portrait) => {
+                setDraft({
+                  date,
+                  portrait,
+                  from: entry?.startMinute !== undefined ? workTime(entry.startMinute) : "",
+                  until: entry ? workTime(entry.endMinute % 1440) : "",
+                });
+              }
+            : undefined,
         }}
-      >
-        {error && <p role="alert">{error}</p>}
-        {!options && !error && <p role="status">Loading residents and places…</p>}
-        {options?.residents.length && onAvailability ? (
-          <button
-            type="button"
-            onClick={() => {
-              setInquiry(!inquiry);
-              setError("");
+      />
+      {draft && options && eligible && locations.length > 0 && (
+        <Paper title={"Propose a time with " + actor.name} card onClose={back}>
+          <form
+            autoComplete="off"
+            className="proposal"
+            onChange={() => setIssue("")}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (disabled || !eligible || !draft.date || !place || !activity.trim() || !draft.from || !draft.until)
+                return;
+              const minute = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+              const startMinute = minute(draft.from),
+                endMinute = minute(draft.until) || 1440;
+              if (endMinute <= startMinute || draft.until === draft.from) {
+                setIssue("Choose an end time after the start.");
+                return;
+              }
+              onPlan(
+                {
+                  actorId: resident,
+                  activity: activity.trim(),
+                  time: { date: draft.date, startMinute, endMinute, venueId: place.venue.id, zoneId: place.zone.id },
+                },
+                [activity.trim(), place.venue.name, place.zone.name, draft.date, draft.from + "–" + draft.until].join(
+                  " — ",
+                ),
+              );
             }}
           >
-            {inquiry ? "Propose a time" : "Ask about availability"}
-          </button>
-        ) : null}
-        {options &&
-          (!options.residents.length ? (
-            <p>No resident is here to make plans.</p>
-          ) : !inquiry && !locations.length ? (
-            <p>No known meeting place is available.</p>
-          ) : (
-            <>
-              {!inquiry && (
-                <>
-                  {!!options.suggestions?.length && (
-                    <fieldset>
-                      <legend>Possible times</legend>
-                      <p>Pick one or enter your own. You’ll confirm after you both agree.</p>
-                      {options.suggestions.map((time) => {
-                        const index = locations.findIndex(
-                          ({ venue, zone }) => venue.id === time.venueId && zone.id === time.zoneId,
-                        );
-                        const location = locations[index];
-                        if (!location) return null;
-                        const start = workTime(time.startMinute),
-                          end = workTime(time.endMinute);
-                        return (
-                          <button
-                            key={time.date}
-                            type="button"
-                            onClick={() => {
-                              setDate(time.date);
-                              setDestination(String(index));
-                              setFrom(start);
-                              setUntil(end);
-                              setError("");
-                            }}
-                          >
-                            {new Date(time.date + "T00:00:00Z").toLocaleDateString(undefined, {
-                              weekday: "short",
-                              month: "short",
-                              day: "numeric",
-                              timeZone: "UTC",
-                            })}{" "}
-                            {start}–{end} — {location.venue.name}, {location.zone.name}
-                          </button>
-                        );
-                      })}
-                    </fieldset>
-                  )}
-                  <label>
-                    Activity
-                    <input autoComplete="off" name="activity" maxLength={240} required />
-                  </label>
-                  <label>
-                    Place
-                    <select required value={destination} onChange={(e) => setDestination(e.target.value)}>
-                      <option value="">Choose a place</option>
-                      {locations.map(({ venue, zone }, i) => (
-                        <option key={i} value={i}>
-                          {venue.name} — {zone.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
+            <div className="inv-head">
+              <AgendaFace name={actor.name} portrait={draft.portrait} />
+              <div className="inv-heading">
+                <h2
+                  tabIndex={-1}
+                  ref={(heading) => {
+                    if (heading) heading.autofocus = true;
+                  }}
+                >
+                  {actor.name}
+                </h2>
+                <label className="proposal-date">
+                  {draft.date
+                    ? new Date(draft.date + "T12:00:00Z").toLocaleDateString("en-US", {
+                        weekday: "long",
+                        month: "long",
+                        day: "numeric",
+                        year: draft.date.slice(0, 4) === options.today.slice(0, 4) ? undefined : "numeric",
+                        timeZone: "UTC",
+                      })
+                    : "Choose a date"}
+                  <input
+                    aria-label="Village date"
+                    type="date"
+                    required
+                    min={options.today}
+                    value={draft.date}
+                    onChange={(e) => setDraft({ ...draft, date: e.target.value })}
+                  />
+                </label>
+              </div>
+            </div>
+            <div className="inv-list proposal-fields">
               <label>
-                Village date
+                From
                 <input
-                  autoComplete="off"
-                  type="date"
-                  value={date}
-                  min={options.today}
-                  max={
-                    inquiry
-                      ? new Date(Date.parse(options.today) + 6 * 86_400_000).toISOString().slice(0, 10)
-                      : undefined
-                  }
-                  onChange={(e) => setDate(e.target.value)}
+                  name="start"
+                  type="time"
                   required
+                  value={draft.from}
+                  onChange={(e) => setDraft({ ...draft, from: e.target.value })}
                 />
               </label>
-              {!inquiry && (
-                <>
-                  <label>
-                    From
-                    <input
-                      autoComplete="off"
-                      type="time"
-                      name="start"
-                      value={from}
-                      onChange={(e) => setFrom(e.target.value)}
-                      required
-                    />
-                  </label>
-                  <label>
-                    Until
-                    <input
-                      autoComplete="off"
-                      type="time"
-                      name="end"
-                      value={until}
-                      onChange={(e) => setUntil(e.target.value)}
-                      required
-                    />
-                  </label>
-                </>
-              )}
-
-              <button type="button" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
-                Known Agenda
+              <label>
+                Until
+                <input
+                  name="end"
+                  type="time"
+                  required
+                  value={draft.until}
+                  onChange={(e) => setDraft({ ...draft, until: e.target.value })}
+                />
+              </label>
+              <label>
+                Activity
+                <input
+                  name="activity"
+                  maxLength={240}
+                  required
+                  value={activity}
+                  onChange={(e) => setActivity(e.target.value)}
+                />
+              </label>
+              <label>
+                Place
+                <select required value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
+                  <option value="">Choose a place</option>
+                  {locations.map(({ venue, zone }, i) => (
+                    <option key={i} value={i}>
+                      {venue.name} — {zone.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {issue && <p role="alert">{issue}</p>}
+            <div className="inv-options">
+              <button type="button" onClick={back}>
+                Back
               </button>
-              <button type="submit" disabled={disabled}>
+              <button
+                type="submit"
+                disabled={
+                  disabled || !eligible || !place || !activity.trim() || !draft.from || !draft.until || !draft.date
+                }
+              >
                 {mailScope ? "Attach to letter" : "Continue in Say"}
               </button>
-            </>
-          ))}
-      </form>
-      {showWeek && resident && (
-        <PlayerAgenda
-          key={resident}
-          actorId={resident}
-          initialDate={date}
-          onDate={setDate}
-          onClose={() => setShowWeek(false)}
-        />
+            </div>
+          </form>
+        </Paper>
       )}
-    </ModalDialog>
+    </>
   );
 }

@@ -79,7 +79,7 @@ export function WeeklyAgenda({
         <div key={id}>
           <strong>{date}</strong>
           <p>
-            Last shared as free {timeLabel(startMinute)}–{timeLabel(endMinute)}
+            Free {timeLabel(startMinute)}–{timeLabel(endMinute)}
           </p>
         </div>
       ))}

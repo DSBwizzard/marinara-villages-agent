@@ -37,6 +37,7 @@ function send(host: Awaited<ReturnType<typeof packagedSceneServer>>, id: string,
 await runCase("scene-focused/availability", async () =>
   exercise(async (host) => {
     let calls = 0;
+    let spoken = "";
     host.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map(({ content }) => content).join("\n");
@@ -47,21 +48,28 @@ await runCase("scene-focused/availability", async () =>
       assert(prompt.includes("availability inquiry for 2026-11-09"));
       const example = prompt.split("\n").find((line) => line.startsWith("Scene format: "))!;
       const decision = JSON.parse(example.slice("Scene format: ".length)).scene[0];
-      assert.equal(decision.choice, "agenda");
-      assert.deepEqual(decision.terms, { free: true });
+      assert.equal(decision.choice, undefined);
+      assert.equal(decision.terms, undefined);
       assert.equal(decision.who, "mara");
       assert.equal(decision.kind, "speech");
       assert(prompt.includes("Use one speech entry"));
-      assert(prompt.includes("simple yes or no"));
-      assert(prompt.includes("withheld answers omit choice and terms"));
+      const free = prompt.match(/(\[share \d+\]) "(free today from [^"]+)"/u);
+      assert.ok(
+        free,
+        prompt
+          .split("\n")
+          .filter((line) => line.includes("[share"))
+          .join("\n"),
+      );
+      spoken = free[2];
       return {
         content: JSON.stringify({
           scene: [
             {
               kind: "speech",
               who: "mara",
-              text: calls === 3 ? "I'm free from 10:01 through the rest of today." : "Ask me again after lunch.",
-              ...(calls === 3 ? { choice: decision.choice, terms: decision.terms } : {}),
+              text: calls === 3 ? "I’m " + free[1] + "." : "Ask me again after lunch.",
+              ...(calls === 2 ? { choice: "agenda", terms: { free: true } } : {}),
             },
           ],
         }),
@@ -95,6 +103,7 @@ await runCase("scene-focused/availability", async () =>
       sceneAction: { kind: "availability", actorId: "mara", date: "2026-11-09" },
     });
     assert.equal(exact.statusCode, 200, exact.body);
+    assert.equal(host.scene().lines.at(-1)!.content, "I’m " + spoken + ".");
     assert(exact.json().recordEvents.some((event: { text: string }) => event.text === "Shared availability"));
     const repo = createVillageRepository(() => host.documents as never);
     const saved = await repo.readAuthority({ memories: true });

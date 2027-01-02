@@ -290,7 +290,7 @@ When a resident invites you to meet later, **Plan with** and their name can appe
 
 During ordinary conversation, a resident can share an exact free interval or a personal outing in a known public place. The Agenda records what you heard. Select an underlined location in an entry to open its About page. Back returns to the same Agenda page. Choose Visit separately to go there. A suggestion alone leaves the time open.
 
-You can also select **Plan a time** on a portrait. Choose **Ask about availability** for a particular day or propose an activity, date, time and place. Continue in Say and write your own question. A resident can decline. Confirm an agreed time from the Scene or the Agenda. **Cancel appointment** releases the reservation.
+Choose **Plan a time** on a portrait or in a letter, or **Plan with** when a Villager suggests meeting. The Agenda opens on that Villager. Choose a day and select **Free** to use hours they shared, or propose your own time. You can change the hours, enter an activity and choose a place. In a Scene, **Ask when free** lets you ask about a day without shared hours. **Continue in Say** keeps your draft so you can write your own question. **Attach to letter** adds the proposal to your draft. A resident can decline. Confirm an agreed time from the Scene or the Agenda. **Cancel appointment** releases the reservation.
 
 Open a letter to reveal any attached Keepsake. **Mailbox → Keepsakes** collects the gifts you’ve opened. **Generate illustration** uses your configured image connection for that gift. The letter and caption are saved independently.
 

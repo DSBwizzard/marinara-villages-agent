@@ -1,3 +1,4 @@
+import { clockText } from "../../../shared/helpers/venue-work.js";
 import { useState, type ReactNode } from "react";
 import { ModalDialog } from "../../shared/ModalDialog.js";
 import { useLetterFont } from "../../shared/letter-font-css.js";
@@ -220,15 +221,7 @@ export function Paper({
     </ModalDialog>
   );
 }
-export function clockText(minute: number) {
-  return (
-    (Math.floor(minute / 60) % 12 || 12) +
-    ":" +
-    String(minute % 60).padStart(2, "0") +
-    " " +
-    (minute % 1440 < 720 ? "AM" : "PM")
-  );
-}
+export { clockText };
 function timeRange(start: number, end: number) {
   const a = clockText(start),
     b = clockText(end);

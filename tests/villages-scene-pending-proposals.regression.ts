@@ -7,9 +7,9 @@ import { createVillageRepository } from "../packages/villages/src/server/adapter
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import {
   sceneAppointmentChoices,
+  sceneAgendaContext,
   suggestedPlanning,
   scenePlanningContext,
-  suggestedMeetingTimes,
   confirmAgendaAppointment,
   agendaWeek,
   playerAgenda,
@@ -214,13 +214,17 @@ await runCase("scene-proposals/sharing", async () => {
     await send(
       "What are you up to?",
       "Mara: “I might carve something later.”",
-      ["[share number]", "Carve a weather vane"],
+      ["[share N]", "Carve a weather vane"],
       ["Hidden household errand"],
     );
     assert.equal((await entries()).length, 0);
-    await send("This afternoon?", "Mara: [share 2] “I’ll be at the mill carving a weather vane from one to three.”", [
-      "13:00–15:00",
-    ]);
+    await send("What time?", "Mara: [share 1] “I’m free from one to two.”", []);
+    assert.equal((await entries()).length, 0);
+    await send("This afternoon?", "Mara: “My plan? [share 2].”", ["1:00 PM to 3:00 PM"]);
+    assert.match(
+      host.scene().lines.at(-1)!.content,
+      /My plan\? Carve a weather vane at .* today from 1:00 PM to 3:00 PM\./u,
+    );
     const entry = (await entries()).find((e) => e.source === "told")!;
     assert.equal(entry.venueId, "mill");
     const changed = await world();
@@ -248,7 +252,11 @@ await runCase("scene-proposals/sharing", async () => {
       new Date().toISOString(),
     );
     assert.equal(playerAgenda(saved, new Date()).days[0]!.entries.length, 0);
-    await send("Could I stop by?", "Mara: [share 1] “I’m free from now until three.”", ["Free time"]);
+    await send("Could I stop by?", "Mara: [plan] “I’m [share 1]. Tea?”", ["free today from 10:01 AM to 3:00 PM"]);
+    const invitation = host.scene().lines.at(-1)!;
+    assert.equal(invitation.content, "I’m free today from 10:01 AM to 3:00 PM. Tea?");
+    assert.equal(suggestedPlanning(await world(), host.scene(), "mara")?.id, invitation.id);
+    assert.equal((await world()).residentPlans.appointments?.length ?? 0, 0);
     const free = (await entries()).find((e) => e.source === "free")!;
     assert.deepEqual([free.startMinute, free.endMinute], [601, 900]);
     assert(!free.venueId && !free.place);
@@ -256,6 +264,33 @@ await runCase("scene-proposals/sharing", async () => {
     await send("And later?", "Mara: [share 99] “I haven’t decided.”", []);
     assert.equal((await entries()).length, 2);
     assert(!host.scene().lines.some((l) => l.content.includes("[share")));
+    const plan = {
+      actorId: "mara",
+      activity: "Private lunch",
+      time: { date: "2026-11-10", startMinute: 720, endMinute: 750, venueId: "mill", zoneId: "common" },
+    };
+    await send("Lunch with me?", "[accept] See you there.", [], [], true, undefined, false, plan);
+    const booked = await world();
+    const [meeting] = sceneAppointmentChoices(booked, host.scene(), new Date());
+    assert(meeting);
+    confirmAgendaAppointment(booked, "mara", meeting.token, new Date());
+    const known = playerAgenda(booked, new Date()).days[0]!.entries;
+    assert(known.some((e) => e.source === "agreed"));
+    assert.deepEqual(
+      known.filter((e) => e.source === "free").map((e) => [e.startMinute, e.endMinute]),
+      [
+        [601, 720],
+        [750, 900],
+      ],
+    );
+    const choices = sceneAgendaContext(
+      booked,
+      [{ characterId: "mara", doing: "Waiting" }],
+      new Date("2026-11-10T12:10:00Z"),
+      "mill",
+      [{ id: "mill", zones: [{ id: "common" }] }],
+    );
+    assert(!choices.agendaOptions.some((e) => e.activity === plan.activity));
   } finally {
     await host.stop();
     mock.timers.reset();
@@ -351,7 +386,7 @@ await runCase("scene-proposals/planning", async () => {
       (await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/" + suffix })).json();
     assert(host.scene().lines.every((line) => !line.content.includes("[plan]")));
     assert.equal((await read("offers")).residents.find((x: { id: string }) => x.id === "mara").suggestsPlan, true);
-    assert((await read("planning?actorId=mara")).suggestions.length > 0);
+    assert.equal((await read("planning?actorId=mara")).suggestions, undefined);
     assert.equal((await read("offers")).appointments.length, 0);
     const sample = await world();
     const invitation = suggestedPlanning(sample, host.scene(), "mara")!;
@@ -376,7 +411,6 @@ await runCase("scene-proposals/planning", async () => {
         ),
       );
     }
-    const places = (await read("planning?actorId=mara")).places;
     const agenda = sample.villagers[0].agenda!;
     const room = sample.venues[0].zones!.find((z) => z.id === "common")!;
     room.access!.visitorHours = [{ days: ["Wednesday"], start: "07:00", end: "16:00" }];
@@ -397,13 +431,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.match(hours, /Wed work 07:00–16:00/);
     assert.match(opening, /Public hours here: Wed 07:00–16:00/);
     assert(!hours.includes("Secret work description"));
-    assert.equal(
-      suggestedMeetingTimes(sample, host.scene(), "mara", new Date(), places).find((t) => t.date === plan.time.date)
-        ?.zoneId,
-      "exterior",
-    );
     Object.assign(agenda, { calendarVersion: 1, personalizationPending: true });
-    assert.deepEqual(suggestedMeetingTimes(sample, host.scene(), "mara", new Date(), places), []);
     assert(!scenePlanningContext(sample, host.scene(), ["mara"], new Date())[0].text.includes(" free "));
     repairSceneLine(
       sample,
@@ -420,7 +448,6 @@ await runCase("scene-proposals/planning", async () => {
       ["[plan] “Shall"],
     );
     assert.equal((await read("offers")).residents[0].suggestsPlan, undefined);
-    assert.equal((await read("planning?actorId=mara")).suggestions.length, 0);
     assert((await read("planning")).residents.some((r: { id: string }) => r.id === "mara"));
     assert(
       host.scene().lines.some((l) => l.id === invitation.id && l.content === invitation.content && l.suggestsPlan),

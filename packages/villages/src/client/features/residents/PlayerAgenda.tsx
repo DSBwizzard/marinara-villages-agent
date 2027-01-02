@@ -3,7 +3,7 @@ import { createContext, useContext, useState, useEffect, useRef, type ReactNode 
 import type { PlayerWeek, PlayerPlan } from "../../../shared/contracts/agenda.js";
 import { request, messageFrom, VILLAGE_ACCESS_DENIED, villageAccessRevision } from "../../shared/api.js";
 import { useVillageActivity, useFocusRevision } from "../../shared/activity.js";
-import type { PortraitMap } from "../../shared/types.js";
+import type { Portrait, PortraitMap } from "../../shared/types.js";
 import { readPortraits } from "./ResidentPanels.js";
 import {
   Paper,
@@ -100,9 +100,14 @@ type Props = {
   actorId?: string;
   onClose: () => void;
   initialDate?: string;
-  onDate?: (date: string) => void;
+  planning?: {
+    disabled: boolean;
+    error: string;
+    ask?: (date: string) => void;
+    propose?: (date: string, entry?: { startMinute?: number; endMinute: number }, portrait?: Portrait) => void;
+  };
 };
-export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }: Props) {
+export function PlayerAgenda({ actorId, onClose, initialDate, planning, bookmark }: Props) {
   // The embedded picker belongs to an unfinished proposal. Keep its draft in place.
   const locations = useContext(AgendaPlaces);
   const { visible, backgroundRevision, worldScope, viewing } = useVillageActivity();
@@ -120,7 +125,7 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }
   const [size, setSize] = useState(layout);
   const trigger = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLDivElement>(null);
-  const { wide, phone, capacity, height } = size;
+  const { wide, phone, height } = size;
   useEffect(() => {
     const resize = () => setSize(layout());
     const deny = () => {
@@ -229,9 +234,14 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }
         ? ["agreed", "invitation", "cancelled"].includes(entry.source)
         : active.key === "actor:" + entry.actorId),
   );
+  const actions = actorId && active.key === "actor:" + actorId ? planning : undefined;
+  const canPick = (entry: PlayerPlan) =>
+    entry.source === "free" && (dayIndex > 0 || entry.endMinute > week.minuteOfDay + 1);
+  const hasHours = entries.some(canPick);
+  const capacity = actions ? Math.max(1, size.capacity - (wide ? 2 : 1)) : size.capacity;
   const total = Math.max(1, Math.ceil(entries.length / capacity));
   const current = Math.min(total - 1, page);
-  const site = !onDate && detail?.entry.venueId && locations?.venues.find((v) => v.id === detail.entry.venueId);
+  const site = !planning && detail?.entry.venueId && locations?.venues.find((v) => v.id === detail.entry.venueId);
   const pageSize = Math.ceil(entries.length / total);
   const items = entries.slice(current * pageSize, (current + 1) * pageSize);
   const two = wide && pageSize > 1;
@@ -245,19 +255,30 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }
   const jump = (key: string) => {
     chooseDate(key);
     go(0);
-    onDate?.(key);
   };
   const portion = (list: PlayerPlan[]) => (
     <div className="portion">
       {list.map((entry, index) => {
         const { source, name, actorId } = entry;
+        const pick = canPick(entry) && !actions?.disabled && actions?.propose;
         return (
           <button
             key={index}
             type="button"
             className="plan"
             data-kind={source}
-            onClick={() => select({ entry, date: day.date })}
+            onClick={() =>
+              pick
+                ? pick(
+                    day.date,
+                    {
+                      startMinute: dayIndex || entry.startMinute > week.minuteOfDay ? entry.startMinute : undefined,
+                      endMinute: entry.endMinute,
+                    },
+                    portraits[actorId],
+                  )
+                : select({ entry, date: day.date })
+            }
           >
             <span className="clock">
               <b>
@@ -279,6 +300,7 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }
               <span className="entry-what">{entry.activity}</span>
               {entry.place && <span className="entry-place">{entry.place}</span>}
             </span>
+            {pick && <span className="pick-hours">{chevron}</span>}
           </button>
         );
       })}
@@ -419,6 +441,27 @@ export function PlayerAgenda({ actorId, onClose, initialDate, onDate, bookmark }
             )}
           </div>
           <Turns page={current} count={total} turn={go} />
+          {actions && actorId && (
+            <>
+              {actions.error && <p role="alert">{actions.error}</p>}
+              <div className="inv-options proposal-footer">
+                {actions.ask && !hasHours && dayIndex < 7 && (
+                  <button type="button" disabled={actions.disabled} onClick={() => actions.ask?.(day.date)}>
+                    Ask when free
+                  </button>
+                )}
+                {actions.propose && (
+                  <button
+                    type="button"
+                    disabled={actions.disabled}
+                    onClick={() => actions.propose?.(day.date, undefined, portraits[actorId])}
+                  >
+                    {hasHours ? "Propose another time" : "Propose a time"}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </Paper>
       {detail && (

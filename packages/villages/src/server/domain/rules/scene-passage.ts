@@ -1,3 +1,4 @@
+import { expandSharedHours } from "./flat-scene-reply.js";
 import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, MAX_PASSAGE_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
@@ -674,7 +675,19 @@ export function readScenePassage(
         maySpeak &&
         /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
       const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
-      const quoted = caption ? (caption[2] ?? caption[3]) : undefined;
+      const mayShare =
+        maySpeak &&
+        publicRoom &&
+        everyoneAware &&
+        !wish &&
+        !share &&
+        caption &&
+        speakerId &&
+        scope.planners?.includes(speakerId) &&
+        resolveSpeaker?.(caption[1], true) === speakerId;
+      const shared =
+        caption && expandSharedHours(caption[2] ?? caption[3], mayShare ? speakerId : undefined, agendaOptions);
+      const quoted = shared ? shared.text : undefined;
       // Only the first token of a complete public quotation can be a misplaced cue.
       // Keep the normal speaker, eligibility and speech checks below.
       const inside =
@@ -701,6 +714,7 @@ export function readScenePassage(
         !scope.actors.includes(speakerId) ||
         !words ||
         caption[0].length > NARRATION_SEGMENT_CHARACTERS ||
+        words.length > NARRATION_SEGMENT_CHARACTERS ||
         /[\[\]{}<>\x60]/u.test(words.normalize("NFKC")) ||
         words.replace(emphasizedWord, "").includes("*")
       ) {
@@ -744,20 +758,7 @@ export function readScenePassage(
         text: words,
         ...((suggestsPlan || inside) && { suggestsPlan: true as const }),
       });
-      if (
-        share &&
-        /[\p{L}\p{N}]/u.test(words) &&
-        everyoneAware &&
-        !share[2].startsWith("0") &&
-        !wish &&
-        !inside &&
-        !invitation &&
-        resolveSpeaker?.(share[1], true) === speakerId &&
-        scope.planners?.includes(speakerId)
-      ) {
-        const option = agendaOptions?.[Number(share[2]) - 1];
-        if (option?.actorId === speakerId) sharedHours.set(segments.at(-1)!, option);
-      }
+      if (shared && shared.option) sharedHours.set(segments.at(-1)!, shared.option);
       if (
         wish &&
         /[\p{L}\p{N}]/u.test(words) &&
@@ -785,6 +786,11 @@ export function readScenePassage(
 
     function flushLocal() {
       remaining = local.join("\n").trim();
+      // An interrupted or ambiguous quote cannot carry a choice into narration.
+      if (publicRoom && remaining.includes("[share ")) {
+        remaining = expandSharedHours(remaining, undefined, undefined).text;
+        if (!/[\p{L}\p{N}]/u.test(remaining)) return false;
+      }
       local = [];
       if (contributorId && !localPlan && remaining.length <= NARRATION_SEGMENT_CHARACTERS)
         openings.push(segments.length);

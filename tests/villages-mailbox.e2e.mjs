@@ -1,10 +1,11 @@
 // Test cases: mailbox/desktop, mailbox/phone
+import { playerWeek } from "./fixtures/villages-scene-browser.fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { build } from "../scripts/esbuild.mjs";
 import { runCase } from "../scripts/test-cases.mjs";
-import { chromium, expect, fulfill, withBrowser } from "./fixtures/browser-diagnostics.mjs";
+import { chromium, expect, fulfill, withBrowser, mockEngineLookups } from "./fixtures/browser-diagnostics.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import {
@@ -97,6 +98,7 @@ await withBrowser(browser, async () => {
         booked = false;
       let readCommands = 0;
       const page = await browser.newPage({ viewport: { width, height } });
+      await mockEngineLookups(page);
       await page.route("http://mailbox.test/", (route) =>
         fulfill(route, {
           contentType: "text/html",
@@ -124,6 +126,10 @@ await withBrowser(browser, async () => {
           assert.deepEqual(body, { token: "e".repeat(64) });
           booked = true;
           return fulfill(route, { json: { days: [], confirmed: [{ id: "meeting" }] } });
+        }
+        if (url.pathname.endsWith("/agendas")) {
+          assert.equal(url.searchParams.get("player"), "true");
+          return fulfill(route, { json: playerWeek(snapshot.worldScope, time.date) });
         }
         const presentation = createMailboxPresentation(state, state.mailbox, []);
         assert.equal(body?.scope ?? url.searchParams.get("scope"), snapshot.worldScope);
@@ -231,13 +237,31 @@ await withBrowser(browser, async () => {
       );
       await page.screenshot({ path: resolve(output, name + ".png") });
       await mail.getByRole("button", { name: "Plan a time" }).click();
-      const picker = page.getByRole("dialog", { name: "Plan a time with Mara" });
+      const book = page.getByRole("dialog", { name: "Agenda", exact: true });
+      const propose = book.getByRole("button", { name: "Propose a time" });
+      await expect(propose).toBeEnabled();
+      await expect(book.getByRole("button", { name: "Ask when free" })).toHaveCount(0);
+      await propose.click();
+      const picker = page.getByRole("dialog", { name: "Propose a time with Mara" });
+      await picker.getByLabel("Village date").fill("2027-05-19");
       await picker.getByLabel("Activity").fill(plan.activity);
       await picker.getByLabel("Place").selectOption("0");
       await picker.getByLabel("From").fill("12:00");
       await picker.getByLabel("Until").fill("12:30");
       await picker.getByRole("button", { name: "Attach to letter" }).click();
       await mail.getByLabel("Personal message").fill("Lunch tomorrow?");
+      await mail.getByRole("button", { name: "Edit time" }).click();
+      await expect(picker.getByLabel("Activity")).toHaveValue(plan.activity);
+      await expect(picker.getByLabel("Place")).toHaveValue("0");
+      await expect(picker.getByLabel("From")).toHaveValue("12:00");
+      await expect(picker.getByLabel("Village date")).toHaveValue("2027-05-19");
+      await picker.getByLabel("Village date").fill(time.date);
+      await picker.getByRole("button", { name: "Attach to letter" }).click();
+      await mail.getByRole("button", { name: "Edit time" }).click();
+      await expect(picker.getByLabel("Village date")).toHaveValue(time.date);
+      await picker.getByRole("button", { name: "Back" }).click();
+      await book.getByRole("button", { name: "Close Agenda" }).click();
+      await expect(mail.getByLabel("Personal message")).toHaveValue("Lunch tomorrow?");
       await mail.getByRole("button", { name: "Send letter" }).click();
       if (name === "desktop") {
         await sending.promise;

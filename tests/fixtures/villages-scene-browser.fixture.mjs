@@ -2,6 +2,22 @@ import { projectVenueAccess, projectZoneAccess } from "../../packages/villages/s
 import { venueFixture } from "../helpers/venues.fixture.js";
 const now = new Date().toISOString();
 
+export function playerWeek(worldScope, today, residents = [{ id: "mara", name: "Mara" }]) {
+  return {
+    worldScope,
+    residents,
+    minuteOfDay: 600,
+    days: Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(Date.parse(today) + i * 86_400_000);
+      return {
+        date: date.toISOString().slice(0, 10),
+        weekday: date.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }),
+        entries: [],
+      };
+    }),
+  };
+}
+
 export function emptyAgendaWeek(inspect) {
   return {
     visibility: inspect ? "inspect" : "known",

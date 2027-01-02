@@ -2434,6 +2434,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       },
     });
     let calls = 0;
+    let spokenPlan = "";
     const offer = "Let's look through maps here tomorrow from noon to one.";
     host.model.chatComplete = async (messages: { content: string }[]) => {
       calls++;
@@ -2453,28 +2454,20 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           finishReason: "stop",
         };
       }
-      const line = prompt.split("\n").find((row) => row.startsWith('{"activities"'))!;
-      const packet = JSON.parse(line);
-      const slot = packet.activities.find((row: unknown[]) => row[2] === "Sort maps")?.[0];
-      if (calls === 1) {
-        assert(slot, line);
-        return {
-          content: maraReply({ words: "I sort maps here from nine until eleven.", choice: "agenda", terms: { slot } }),
-          finishReason: "stop",
-        };
-      }
-      assert(
-        packet.free.some(
-          (row: unknown[]) => row[0] === "mara" && row[1] === tomorrow && row[2] === 720 && row[3] === 780,
-        ),
-        line,
+      const shared =
+        calls === 1
+          ? prompt.match(/(\[share \d+\]) "(Sort maps at .* today from 9:00 AM to 11:00 AM)"/u)
+          : prompt.match(/(\[share \d+\]) "free tomorrow from 12:00 PM to 1:00 PM"/u);
+      assert.ok(
+        shared,
+        prompt
+          .split("\n")
+          .filter((line) => line.includes("[share"))
+          .join("\n"),
       );
+      if (calls === 1) spokenPlan = "My list says " + shared[2] + ".";
       return {
-        content: maraReply({
-          words: "I have an hour free right after lunch tomorrow.",
-          choice: "agenda",
-          terms: { free: true },
-        }),
+        content: maraReply({ words: calls === 1 ? "My list says " + shared[1] + "." : "I’m " + shared[1] + "." }),
         finishReason: "stop",
       };
     };
@@ -2523,12 +2516,12 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       );
       const repaired = structuredClone(state);
       const source = repaired.episodes.records.find((episode) =>
-        episode.segments.some(({ content }) => content === "I sort maps here from nine until eleven."),
+        episode.segments.some(({ content }) => content === spokenPlan),
       )!;
       const original = source.segments[0];
       repairSceneLine(repaired, source.id + ":" + original.id, "Mara sorted maps at home.", "repair-disclosure", later);
       assert.equal(sceneLineCorrections(repaired, source.sceneId!).get(original.id), "Mara sorted maps at home.");
-      assert.equal(source.segments[0].content, "I sort maps here from nine until eleven.");
+      assert.equal(source.segments[0].content, spokenPlan);
       assert(
         !gmEpisodeView(
           source,

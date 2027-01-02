@@ -4,7 +4,7 @@ import { mockEngineLookups, fulfill } from "./fixtures/browser-diagnostics.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium, expect, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { snapshot, residents, now } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { playerWeek, snapshot, residents, now } from "./fixtures/villages-scene-browser.fixture.mjs";
 
 const tag = "marinara-capability-villages";
 const browser = await chromium.launch({
@@ -117,19 +117,34 @@ await withBrowser(browser, async () => {
           value = {
             scope: snapshot.worldScope,
             folder: "inbox",
+            pendingCorrespondents: [],
             letters: [],
             total: 0,
             recovery: [],
             recoveryTotal: 0,
           };
-        else if (path.endsWith("/rooms/" + session.id + "/planning")) {
+        else if (path.endsWith("/agendas")) {
+          value = playerWeek(
+            snapshot.worldScope,
+            "2027-04-02",
+            residents.map((r) => ({ id: r.characterId, name: r.name })),
+          );
+          const who = { actorId: residents[1].characterId, name: residents[1].name };
+          value.days[0].entries.push({ ...who, source: "free", activity: "Free", startMinute: 360, endMinute: 390 });
+          value.days[1].entries.push({ ...who, source: "free", activity: "Free", startMinute: 360, endMinute: 390 });
+          value.days[2].entries.push({ ...who, source: "free", activity: "Free", startMinute: 1200, endMinute: 1440 });
+          value.days[3].entries = Array.from({ length: 12 }, (_, i) => ({
+            ...who,
+            source: "told",
+            activity: "Errand " + i,
+            startMinute: 360 + i * 60,
+            endMinute: 390 + i * 60,
+          }));
+        } else if (path.endsWith("/rooms/" + session.id + "/planning")) {
           const actorId = new URL(route.request().url()).searchParams.get("actorId");
           assert.equal(actorId, residents[1].characterId);
           value = {
             today: "2027-04-02",
-            suggestions: [
-              { date: "2027-04-03", startMinute: 360, endMinute: 390, venueId: "mill", zoneId: "workshop" },
-            ],
             residents: [{ id: actorId, name: residents[1].name }],
             places: [
               {
@@ -304,10 +319,13 @@ await withBrowser(browser, async () => {
         await expect(page.getByRole("button", { name: "Move with " + second })).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Whisper to " + second })).toHaveCount(0);
         await page.getByRole("button", { name: "Plan a time with " + second }).click();
-        const plan = page.getByRole("dialog", { name: "Plan a time with " + second });
-        await expect(plan.getByRole("textbox", { name: "Activity" })).toBeVisible();
-        await expect(plan.getByRole("combobox", { name: "Resident" })).toHaveCount(0);
-        await plan.getByRole("button", { name: /Close/ }).click();
+        const plan = page.getByRole("dialog", { name: "Agenda", exact: true });
+        await expect(plan.locator(".filter-trigger")).toContainText(second);
+        await expect(plan.locator(".pick-hours")).toHaveCount(0);
+        await plan.getByRole("button", { name: "Ask when free" }).click();
+        await expect(plan).toHaveCount(0);
+        await expect(page.getByText(/Availability on 2027-04-02/)).toBeVisible();
+        await page.getByRole("button", { name: "Remove request" }).click();
         assert.equal(turns, 0);
       }
       if (count === 2) {
@@ -315,12 +333,38 @@ await withBrowser(browser, async () => {
         const invitation = page.getByRole("button", { name: "Plan with " + residents[1].name });
         await expect(invitation).toBeInViewport();
         await invitation.click();
-        const planner = page.getByRole("dialog", { name: "Plan a time with " + residents[1].name });
-        await planner.getByRole("button", { name: /06:00–06:30/ }).click();
+        const agenda = page.getByRole("dialog", { name: "Agenda", exact: true });
+        await agenda.getByRole("button", { name: /Monday/ }).click();
+        const later = agenda.getByRole("button", { name: "Later", exact: true });
+        await expect(later).toBeEnabled();
+        await later.click();
+        await expect(agenda.locator(".proposal-footer")).toBeInViewport({ ratio: 1 });
+        await expect(agenda.getByRole("heading", { name: "Agenda" })).toBeInViewport({ ratio: 1 });
+        await agenda.getByRole("button", { name: /Sunday/ }).click();
+        await agenda.locator("[data-kind=free]").click();
+        const late = page.getByRole("dialog", { name: "Propose a time with " + residents[1].name });
+        await expect(late.getByLabel("Until")).toHaveValue("00:00");
+        await late.getByRole("button", { name: "Back" }).click();
+        await expect(agenda.getByRole("button", { name: /Sunday/ })).toHaveAttribute("aria-pressed", "true");
+        await agenda.getByRole("button", { name: /Saturday/ }).click();
+        await expect(agenda.getByRole("button", { name: "Propose another time" })).toBeEnabled();
+        await expect(agenda.getByRole("button", { name: "Ask when free" })).toHaveCount(0);
+        await agenda.locator(".filter-trigger").click();
+        await agenda.getByRole("button", { name: "Everyone" }).click();
+        await expect(agenda.locator(".proposal-footer")).toHaveCount(0);
+        await expect(agenda.locator(".pick-hours")).toHaveCount(0);
+        await agenda.locator(".filter-trigger").click();
+        await agenda
+          .getByRole("group", { name: "Filter Agenda" })
+          .getByRole("button", { name: residents[1].name })
+          .click();
+        await agenda.locator("[data-kind=free]").click();
+        const planner = page.getByRole("dialog", { name: "Propose a time with " + residents[1].name });
         await expect(planner.getByLabel("From", { exact: true })).toHaveValue("06:00");
         await expect(planner.getByLabel("Until")).toHaveValue("06:30");
         await expect(planner.getByLabel("Village date")).toHaveValue("2027-04-03");
-        await expect(planner.getByRole("combobox", { name: "Place" })).toHaveValue("1");
+        await expect(planner.getByRole("combobox", { name: "Place" })).toHaveValue("");
+        await planner.getByLabel("Place").selectOption("1");
         await planner.getByRole("textbox", { name: "Activity" }).fill("Compare maps");
         await planner.getByRole("button", { name: "Continue in Say" }).click();
         await expect(page.getByText(/Compare maps.*Workshop.*06:00/)).toBeVisible();

@@ -10,7 +10,6 @@ export type AgendaTime = {
 
 export type ScenePlan = { actorId: string; activity: string; time: AgendaTime };
 export type ScenePlanningOptions = {
-  suggestions?: AgendaTime[];
   residents: { id: string; name: string }[];
   places: { id: string; name: string; zones: { id: string; name: string }[] }[];
   today: string;
@@ -60,6 +59,7 @@ export type PlayerPlan = {
 };
 export type PlayerWeek = {
   worldScope: string;
+  minuteOfDay: number;
   residents: { id: string; name: string }[];
   days: { date: string; weekday: string; entries: PlayerPlan[] }[];
 };

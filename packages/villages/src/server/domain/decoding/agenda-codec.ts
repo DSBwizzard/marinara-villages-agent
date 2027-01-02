@@ -71,7 +71,11 @@ export const savedAgendaEvidence = agendaEvidence
   .refine(({ kind, time, available }) => (time.venueId ? !available : kind === "told" && !time.zoneId));
 
 export const agendaOptions = z
-  .array(agendaEvidence.omit({ kind: true }).extend({ work: z.literal(true).optional() }))
+  .array(
+    agendaEvidence
+      .omit({ kind: true })
+      .extend({ work: z.literal(true).optional(), spoken: z.string().min(1).max(700).optional() }),
+  )
   .max(23);
 export const agendaVenues = z
   .array(
