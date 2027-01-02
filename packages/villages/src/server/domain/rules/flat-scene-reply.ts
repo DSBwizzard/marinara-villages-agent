@@ -178,6 +178,8 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
     if (readset.scopedSceneActions) {
       if (
         action?.kind === "availability" &&
+        // A saved reply to a prompt without spoken options already carries its choice for validation below.
+        (!readset.agendaOptions || readset.agendaOptions.some((option) => option.spoken)) &&
         kind === "speech" &&
         who === action.actorId &&
         (selection === undefined || selection === "agenda")

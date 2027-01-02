@@ -194,7 +194,7 @@ await withBrowser(browser, async () => {
     await expect(paragraph).toContainText("I'm off to see the stalls.");
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
-    await expect(paragraph).toContainText("A story can bump into you here.");
+    await expect(paragraph).toContainText("I'm off to see the stalls.");
     for (let i = 0; i < 20 && !(await page.getByRole("button", { name: "Continue", exact: true }).isVisible()); i++) {
       await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     }

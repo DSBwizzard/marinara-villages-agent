@@ -90,7 +90,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(desktopRetry).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(composer).toBeVisible();
-    await composer.fill("Hello from browser");
+    await composer.fill('"Hello from browser"');
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => turns.length).toBe(1);
     assert.equal(server.calls(), 1, "one combined GM response");
@@ -145,14 +145,14 @@ await withBrowser({ close: server.stop }, async () => {
     await phone.addScriptTag({ path: resolve("packages/villages/client.js") });
     const phoneComposer = phone.getByRole("textbox", { name: "Message at The Mill" });
     await expect(phoneComposer).toBeVisible();
-    await phoneComposer.fill("Should we wait for the rain?");
+    await phoneComposer.fill('"Should we wait for the rain?"');
     failedRetryExpected = true;
     await phone.getByRole("button", { name: "Send", exact: true }).click();
     const sceneError = phone.getByRole("button", { name: /Scene errors?/ });
     await sceneError.click();
     const retry = phone.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toHaveCount(0);
-    await expect(phoneComposer).toHaveText("Should we wait for the rain?");
+    await expect(phoneComposer).toHaveText('"Should we wait for the rain?"');
     assert.equal(attempts, 1);
     const failed = turns.at(-1).input;
     assert(!server.scene().lines.some((line) => line.inputOf === failed.submissionId));

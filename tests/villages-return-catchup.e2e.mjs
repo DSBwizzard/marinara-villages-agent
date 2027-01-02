@@ -169,7 +169,14 @@ await withBrowser(browser, async () => {
       else if (path.endsWith("/town-map")) value = { image: mapImage };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
       else if (path.endsWith("/mailbox"))
-        value = { scope: letter.scope, letters: [letter], total: 1, recovery: [], recoveryTotal: 0 };
+        value = {
+          scope: letter.scope,
+          letters: [letter],
+          total: 1,
+          pendingCorrespondents: [],
+          recovery: [],
+          recoveryTotal: 0,
+        };
       else if (path.endsWith("/messages/letter")) value = letter;
       else if (path.endsWith("/mailbox/threads/personal%3Amara/read")) {
         readWrites++;

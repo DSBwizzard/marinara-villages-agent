@@ -842,6 +842,36 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
     const access = evaluateZoneAccess(venue, zone, "player", { at, environment: world.narrative });
     if (access.allowed || access.reason === "outside-hours") return { venueId };
   };
+  // Restore bookings the player still believes are in force before subtracting busy hours.
+  // An unread withdrawal must not open a gap in the player's Agenda.
+  for (const row of visible) {
+    if (!row.offer || recalledAppointment(world, row, at)?.status !== "cancelled") continue;
+    const booking = bookings.find((b) => b.id === row.id && b.cancelled);
+    const person = residents.find((r) => r.id === booking?.resident.id);
+    if (!booking || !person) continue;
+    const day = datePage(booking.time.date, true);
+    const venue = findLocation(world, booking.time.venueId);
+    const zone = venue && resolveVenueZone(venue, booking.time.zoneId ?? "exterior");
+    const closed = world.continuity.records
+      .find((r) => r.id === row.id)
+      ?.offer?.events.find((e) => e.act === "refuse" || e.act === "withdraw");
+    const unseen = !booking.cancelledByPlayer && closed && !row.version.offerEvents?.includes(closed.id);
+    const prior = { ...booking };
+    delete prior.cancelled;
+    day?.entries.push({
+      actorId: person.id,
+      name: person.name,
+      activity: booking.activity,
+      ...(unseen
+        ? { source: "agreed" as const, action: { id: row.id, token: appointmentCancellationToken(world, prior) } }
+        : { source: "cancelled" as const }),
+      startMinute: booking.time.startMinute,
+      endMinute: booking.time.endMinute,
+      ...(venue && zone
+        ? { ...destination(booking.time), place: zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name }
+        : {}),
+    });
+  }
   const shifts = world.venues.flatMap((venue) =>
     (projectVenueAccess(venue, "player")?.work ?? []).map((work) => ({ venue, work })),
   );
@@ -915,35 +945,6 @@ export function playerAgenda(world: VillageState, now: Date): PlayerWeek {
     for (const { id, token, activity, time, place, booked } of pending) {
       if (!booked) add(time, activity, "invitation", place, { id, token });
     }
-  }
-  // Withdrawals stay legible only to someone who can still recall this exact booking.
-  for (const row of visible) {
-    if (!row.offer || recalledAppointment(world, row, at)?.status !== "cancelled") continue;
-    const booking = bookings.find((b) => b.id === row.id && b.cancelled);
-    const person = residents.find((r) => r.id === booking?.resident.id);
-    if (!booking || !person) continue;
-    const day = datePage(booking.time.date, true);
-    const venue = findLocation(world, booking.time.venueId);
-    const zone = venue && resolveVenueZone(venue, booking.time.zoneId ?? "exterior");
-    const closed = world.continuity.records
-      .find((r) => r.id === row.id)
-      ?.offer?.events.find((e) => e.act === "refuse" || e.act === "withdraw");
-    const unseen = !booking.cancelledByPlayer && closed && !row.version.offerEvents?.includes(closed.id);
-    const prior = { ...booking };
-    delete prior.cancelled;
-    day?.entries.push({
-      actorId: person.id,
-      name: person.name,
-      activity: booking.activity,
-      ...(unseen
-        ? { source: "agreed" as const, action: { id: row.id, token: appointmentCancellationToken(world, prior) } }
-        : { source: "cancelled" as const }),
-      startMinute: booking.time.startMinute,
-      endMinute: booking.time.endMinute,
-      ...(venue && zone
-        ? { ...destination(booking.time), place: zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name }
-        : {}),
-    });
   }
   days.push(...[...later.values()].sort((a, b) => a.date.localeCompare(b.date)));
   for (const day of days) {

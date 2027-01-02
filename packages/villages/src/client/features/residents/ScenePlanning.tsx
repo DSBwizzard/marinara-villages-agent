@@ -148,6 +148,7 @@ export function ScenePlanning({
                       })
                     : "Choose a date"}
                   <input
+                    autoComplete="off"
                     aria-label="Village date"
                     type="date"
                     required
@@ -162,6 +163,7 @@ export function ScenePlanning({
               <label>
                 From
                 <input
+                  autoComplete="off"
                   name="start"
                   type="time"
                   required
@@ -172,6 +174,7 @@ export function ScenePlanning({
               <label>
                 Until
                 <input
+                  autoComplete="off"
                   name="end"
                   type="time"
                   required
@@ -182,6 +185,7 @@ export function ScenePlanning({
               <label>
                 Activity
                 <input
+                  autoComplete="off"
                   name="activity"
                   maxLength={240}
                   required
@@ -191,7 +195,7 @@ export function ScenePlanning({
               </label>
               <label>
                 Place
-                <select required value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
+                <select autoComplete="off" required value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
                   <option value="">Choose a place</option>
                   {locations.map(({ venue, zone }, i) => (
                     <option key={i} value={i}>

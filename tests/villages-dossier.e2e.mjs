@@ -371,7 +371,7 @@ await withBrowser(browser, async () => {
               fromId: "player",
               text: body.text,
               at: now,
-              status: "pending",
+              status: "delivered",
               read: false,
               replyPending: false,
             });
@@ -398,6 +398,7 @@ await withBrowser(browser, async () => {
             const source = mailbox.threads
               .find((thread) => thread.id === threadId)
               .messages.find((message) => message.id === messageId);
+            source.status = "delivered";
             source.retryAvailable = false;
             delete source.error;
           }
@@ -1405,6 +1406,7 @@ await withBrowser(browser, async () => {
     await expect(mail.getByText("pending", { exact: true })).toHaveCount(0);
     if (width === 390) {
       const outgoing = mailbox.threads[0].messages.findLast((message) => message.fromId === "player");
+      outgoing.status = "pending";
       outgoing.retryAvailable = true;
       outgoing.error = "Letter processing needs attention.";
       await reopenLetter("Sent");

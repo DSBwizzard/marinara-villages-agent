@@ -4,6 +4,8 @@ import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import { flatSceneBeats } from "../packages/villages/src/server/domain/rules/flat-scene-reply.js";
+import { archivedSceneCapture } from "./helpers/archived-scene.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 
 async function exercise(work: (input: Awaited<ReturnType<typeof packagedSceneServer>>) => Promise<void>) {
@@ -36,6 +38,26 @@ function send(host: Awaited<ReturnType<typeof packagedSceneServer>>, id: string,
 
 await runCase("scene-focused/availability", async () =>
   exercise(async (host) => {
+    const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+    const captured = archivedSceneCapture(world, host.scene(), "When are you free?", "saved-inquiry");
+    captured.source.scene.contactGeneration!.sceneAction = {
+      kind: "availability",
+      actorId: "mara",
+      date: "2026-11-09",
+    };
+    captured.agendaOptions = [];
+    captured.agendaAvailability = { mara: { "2026-11-09": [[601, 1440]] } };
+    const words = "I'm free until midnight.";
+    const answer = flatSceneBeats(
+      { scene: [{ kind: "speech", who: "mara", text: words, choice: "agenda", terms: { free: true } }] },
+      captured,
+    );
+    assert.deepEqual(
+      answer?.[0].parts,
+      [{ words, choice: "agenda", terms: { available: { date: "2026-11-09", startMinute: 601, endMinute: 1440 } } }],
+      "A saved reply uses the availability terms offered when its request was admitted",
+    );
+
     let calls = 0;
     let spoken = "";
     host.model.chatComplete = async (messages) => {

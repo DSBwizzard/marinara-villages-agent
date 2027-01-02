@@ -35,6 +35,21 @@ const terms = {
   endMinute: 600,
 };
 import { agendaFixture } from "./helpers/agenda.fixture.js";
+function checkWithdrawal(state: Parameters<typeof playerAgenda>[0], meetingTime: Date, bookingId: string) {
+  const during = playerAgenda(state, meetingTime).days[0]!.entries;
+  // The resident wrote a withdrawal, but the player has not read it yet.
+  const unread = structuredClone(state);
+  const booking = unread.residentPlans.appointments!.find((a) => a.id === bookingId)!;
+  const live = unread.continuity.records.find((r) => r.id === bookingId)!.offer!;
+  live.events.push({ id: "unread", act: "withdraw", by: "mara", sources: [] });
+  booking.cancelled = true;
+  assert.deepEqual(playerAgenda(unread, meetingTime).days[0].entries, during);
+  for (const version of unread.continuity.versions)
+    if (version.offerEvents?.some((id) => live.events.some((e) => e.id === id))) version.offerEvents.push("unread");
+  const after = playerAgenda(unread, meetingTime).days[0]!.entries;
+  assert(after.some((e) => e.source === "cancelled" && e.activity === booking.activity));
+  return after;
+}
 async function fixture(outings = false) {
   const host = await packagedSceneServer({
     rawCompletion: true,
@@ -291,6 +306,11 @@ await runCase("scene-proposals/sharing", async () => {
       [{ id: "mill", zones: [{ id: "common" }] }],
     );
     assert(!choices.agendaOptions.some((e) => e.activity === plan.activity));
+    const read = checkWithdrawal(booked, new Date(), known.find((e) => e.source === "agreed")!.action!.id);
+    assert.deepEqual(
+      read.filter((e) => e.source === "free").map((e) => [e.startMinute, e.endMinute]),
+      [[601, 900]],
+    );
   } finally {
     await host.stop();
     mock.timers.reset();
@@ -731,15 +751,7 @@ await runCase("scene-proposals/counter", async () => {
     assert.equal(during[0].activity, "Compare atlases");
     assert.equal(during[0].source, "agreed");
     assert.equal(during[0].action?.id, booked.id);
-    // The resident wrote a withdrawal, but the player has not read it yet.
-    const unread = structuredClone(await world());
-    const live = unread.continuity.records.find((r) => r.id === booked.id)!.offer!;
-    live.events.push({ id: "unread", act: "withdraw", by: "mara", sources: [] });
-    unread.residentPlans.appointments!.find((a) => a.id === booked.id)!.cancelled = true;
-    assert.deepEqual(playerAgenda(unread, meetingTime).days[0].entries, during);
-    for (const version of unread.continuity.versions)
-      if (version.offerEvents?.some((id) => live.events.some((e) => e.id === id))) version.offerEvents.push("unread");
-    assert.equal(playerAgenda(unread, meetingTime).days[0].entries[0].source, "cancelled");
+    checkWithdrawal(await world(), meetingTime, booked.id);
     await discuss(
       "Compare atlases",
       "What about the atlases?",
